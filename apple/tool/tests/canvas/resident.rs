@@ -1235,7 +1235,7 @@ fn canvas_key_product_keeps_its_editor_and_button() -> Result<(), String> {
     taps = taps + 1
   view
     column
-      input value=value input=edit key=key aria-label="Editor" width=180 height=40 testId="field"
+      input value=value input=edit keydown=key aria-label="Editor" width=180 height=40 testId="field"
       button "Tap" press=tap width=180 height=44 testId="tap"
       text `${value}:${taps}` testId="status"
       canvas surface=rectangle(36,"#d02020") width=160 height=32 testId="drawing"
@@ -1309,8 +1309,9 @@ fn field_change_fixture(out: &Path, options: Value, readers: bool) -> Result<Pat
 "##
     .to_owned();
     if readers {
-        source
-            .push_str("      input key=key aria-label=\"Key\"\n      text \"Hover\" hover=hover\n");
+        source.push_str(
+            "      input keydown=key aria-label=\"Key\"\n      text \"Hover\" hover=hover\n",
+        );
     }
     fs::write(staged.join("app.contract"), source).map_err(|error| error.to_string())?;
     Ok(staged)

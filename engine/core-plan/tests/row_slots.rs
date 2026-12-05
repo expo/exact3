@@ -283,22 +283,22 @@ const HELD: [(&str, &str, bool); 6] = [
     ),
     (
         "a list mounted whole",
-        "    column\n      button \"more\" press=more testId=\"more\"\n      list appearance=\"none\" height=96 width=120\n        L\n          R\n",
+        "    column\n      button \"more\" press=more testId=\"more\"\n      list listStyle=\"none\" height=96 width=120\n        L\n          R\n",
         true,
     ),
     (
         "a list mounted whole beside a row of its own",
-        "    column\n      button \"more\" press=more testId=\"more\"\n      list appearance=\"none\" height=96 width=120\n        view height=24\n        L\n          R\n",
+        "    column\n      button \"more\" press=more testId=\"more\"\n      list listStyle=\"none\" height=96 width=120\n        view height=24\n        L\n          R\n",
         true,
     ),
     (
         "a list mounted whole beside a second region",
-        "    column\n      button \"more\" press=more testId=\"more\"\n      list appearance=\"none\" height=96 width=120\n        L\n          R\n        if seen == \"never\"\n          view height=24\n",
+        "    column\n      button \"more\" press=more testId=\"more\"\n      list listStyle=\"none\" height=96 width=120\n        L\n          R\n        if seen == \"never\"\n          view height=24\n",
         false,
     ),
     (
         "a windowed list",
-        "    column\n      button \"more\" press=more testId=\"more\"\n      list appearance=\"none\" virtualized=true estimated-item-height=24 height=96 width=120\n        L\n          R\n",
+        "    column\n      button \"more\" press=more testId=\"more\"\n      list listStyle=\"none\" virtualized=true estimated-item-height=24 height=96 width=120\n        L\n          R\n",
         true,
     ),
 ];

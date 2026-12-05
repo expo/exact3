@@ -307,7 +307,7 @@ component App
                             display="flex" align-items="center"
                             text s.label font-size=13 font-weight=(sort == s.id ? 600 : 500) white-space="nowrap" color=(sort == s.id ? "#FFFFFF" : "#1C1B19")
                     if collReady
-                      list id=`content-${e.id}` virtualized=true appearance="none" testId="product-grid" flex=1 min-height=0
+                      list id=`content-${e.id}` virtualized=true listStyle="none" testId="product-grid" flex=1 min-height=0
                         reachend=moreCollection reach-margin="100%" estimated-item-height=330
                         for r in coll.rows.concat((pending(collRaw) or pending(nextCollection)) ? [CardRow(key="loading", kind="loading", cards=[])] : (failed(collRaw) or failed(nextCollection)) ? [CardRow(key="error", kind="error", cards=[])] : []) key=r.key
                           column
@@ -374,7 +374,7 @@ component App
                         text-align="center" font-size=15 line-height="22px" color="#6E6A63"
                     else if searchReady
                       text `${found.total} ${found.total == 1 ? "result" : "results"}` padding-top=4 padding-bottom=8 padding-left=16 padding-right=16 font-size=13 color="#6E6A63" testId="search-count"
-                      list id=`content-${e.id}` virtualized=true appearance="none" testId="search-results" flex=1 min-height=0
+                      list id=`content-${e.id}` virtualized=true listStyle="none" testId="search-results" flex=1 min-height=0
                         reachend=moreSearch reach-margin="100%" estimated-item-height=101
                         for r in found.results.concat((pending(foundRaw) or pending(nextSearch)) ? [ResultRow(key="loading", kind="loading", card=Card(id="", handle="", title="", image="", price="", compare="", index=0))] : (failed(foundRaw) or failed(nextSearch)) ? [ResultRow(key="error", kind="error", card=Card(id="", handle="", title="", image="", price="", compare="", index=0))] : []) key=r.key
                           column

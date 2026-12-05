@@ -68,7 +68,7 @@ component App
           button "Flag" id="cell-action" press=remove("other-flag")
       row delete=remove("outside") testId="outside"
         text "Outside a list"
-      list appearance="none"
+      list listStyle="none"
         row delete=remove("optout") testId="optout"
           text "Authored rows"
           list

@@ -54,7 +54,7 @@ pub(super) fn read(engine: usize, plan: &Plan, seed: Option<Defect>) -> (scene::
 /// A windowed list of forty rows in a window that shows four, so that its children are
 /// the holders of the rows in the window and a gap where the others would stand.
 fn windowed() -> Subject {
-    let source = "component App\n  view\n    list appearance=\"none\" virtualized=true estimated-item-height=24 height=96 width=160 testId=\"list\"\n      for i in range(40) key=i\n        view height=24\n          text \"row\"\n";
+    let source = "component App\n  view\n    list listStyle=\"none\" virtualized=true estimated-item-height=24 height=96 width=160 testId=\"list\"\n      for i in range(40) key=i\n        view height=24\n          text \"row\"\n";
     let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e:?}"));
     Subject::of("a windowed list", Plan::decode(&plan.encode()).unwrap())
 }

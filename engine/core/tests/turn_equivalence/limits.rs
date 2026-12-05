@@ -331,7 +331,7 @@ fn nodes_found_before_their_publication_keep_distinct_names() {
 /// defect on it (`Defect::Shifted`): the list stated at the view's place, the holder at
 /// the list's, and the view at none; the text stays where it is.
 fn one_row() -> (Subject, Defect) {
-    let source = "component App\n  view\n    list appearance=\"none\" virtualized=true estimated-item-height=24 height=96 width=160 testId=\"list\"\n      for i in range(1) key=i\n        view height=24\n          text \"row\"\n";
+    let source = "component App\n  view\n    list listStyle=\"none\" virtualized=true estimated-item-height=24 height=96 width=160 testId=\"list\"\n      for i in range(1) key=i\n        view height=24\n          text \"row\"\n";
     let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e:?}"));
     let subject = Subject::of(
         "a windowed list of one row",

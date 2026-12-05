@@ -62,7 +62,7 @@ fn id(r: &Runner<NoData>, test_id: &str) -> u32 {
 #[test]
 fn a_row_has_the_platforms_separator_under_it_unless_its_author_wrote_that_edge() {
     let r = boot(
-        "list testId=\"it\"\n  text \"One\" testId=\"one\"\n  row press=go testId=\"two\" role=\"button\"\n    text \"Two\" testId=\"inside\"\n  text \"Its own line\" border-bottom=\"2px solid red\" testId=\"own\"\n  text \"Before a row with a top edge\" testId=\"before\"\n  text \"No line above\" border-top=\"none\" testId=\"top\"\n  text \"Last\" testId=\"last\"\nlist appearance=\"none\" testId=\"opted-out\"\n  text \"The author's\" testId=\"none-1\"\n  text \"rows\"",
+        "list testId=\"it\"\n  text \"One\" testId=\"one\"\n  row press=go testId=\"two\" role=\"button\"\n    text \"Two\" testId=\"inside\"\n  text \"Its own line\" border-bottom=\"2px solid red\" testId=\"own\"\n  text \"Before a row with a top edge\" testId=\"before\"\n  text \"No line above\" border-top=\"none\" testId=\"top\"\n  text \"Last\" testId=\"last\"\nlist listStyle=\"none\" testId=\"opted-out\"\n  text \"The author's\" testId=\"none-1\"\n  text \"rows\"",
     );
     let k = r.kernel();
     let list = id(&r, "it");
@@ -137,7 +137,7 @@ fn a_list_whose_rows_go_down_the_page_is_marked() {
 #[test]
 fn the_author_opts_out_and_the_grouped_form_has_its_own_rows() {
     assert!(!marked(
-        "list testId=\"it\" appearance=\"none\"\n  text \"a\""
+        "list testId=\"it\" listStyle=\"none\"\n  text \"a\""
     ));
     assert!(!marked(
         "list testId=\"it\" listStyle=\"inset-grouped\"\n  section\n    text \"a\""

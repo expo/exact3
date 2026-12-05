@@ -168,7 +168,7 @@ fn eager_list_and_keyed_rows_publish_and_scroll() {
         "      for i in [1, 2, 3, 4] key=i\n        view height=48 testId=`item-${i}`",
     ] {
         compare(
-            &format!("component App\n  view\n    list appearance=\"none\" height=96 width=120 testId=\"list\"\n{rows}\n"),
+            &format!("component App\n  view\n    list listStyle=\"none\" height=96 width=120 testId=\"list\"\n{rows}\n"),
             &inputs,
         )
         .unwrap();
@@ -213,7 +213,7 @@ fn document(n: usize, margin: &str, unequal: bool, seed: usize) -> String {
         ROW.to_string()
     };
     format!(
-        "component App\n  state rows = range({n})\n  state edges = 0\n  state divisor = 1\n  action reached\n    edges = edges + 1 / divisor\n  action fail\n    divisor = 0\n  action repair\n    divisor = 1\n  action append\n    rows = rows.concat([{}])\n{actions}  view\n    column\n      list appearance=\"none\" virtualized=true estimated-item-height={ROW} height={PORT} width=120 reach-margin=\"{margin}\" reachend=reached testId=\"list\"\n        for i in rows key=i\n          view height={h} testId=`row-${{i}}`\n      text `${{edges}}` height=24 testId=\"edges\"\n{buttons}      button aria-label=\"edit\" height=24 testId=\"fail\" press=fail\n      button aria-label=\"edit\" height=24 testId=\"repair\" press=repair\n      button aria-label=\"edit\" height=24 testId=\"append\" press=append\n",
+        "component App\n  state rows = range({n})\n  state edges = 0\n  state divisor = 1\n  action reached\n    edges = edges + 1 / divisor\n  action fail\n    divisor = 0\n  action repair\n    divisor = 1\n  action append\n    rows = rows.concat([{}])\n{actions}  view\n    column\n      list listStyle=\"none\" virtualized=true estimated-item-height={ROW} height={PORT} width=120 reach-margin=\"{margin}\" reachend=reached testId=\"list\"\n        for i in rows key=i\n          view height={h} testId=`row-${{i}}`\n      text `${{edges}}` height=24 testId=\"edges\"\n{buttons}      button aria-label=\"edit\" height=24 testId=\"fail\" press=fail\n      button aria-label=\"edit\" height=24 testId=\"repair\" press=repair\n      button aria-label=\"edit\" height=24 testId=\"append\" press=append\n",
         n + 4
     )
 }
@@ -396,7 +396,7 @@ fn changing_the_viewport_changes_the_measured_window() {
     let source = r#"component App
   view
     column height="100%"
-      list appearance="none" virtualized=true estimated-item-height=24 height="50%" width="100%" testId="list"
+      list listStyle="none" virtualized=true estimated-item-height=24 height="50%" width="100%" testId="list"
         for i in range(100) key=i
           view height=(i == 30 ? 48 : 24)
 "#;
@@ -432,7 +432,7 @@ fn a_body_change_invalidates_the_measured_rows_of_a_list() {
     let source = r#"component App
   view
     column height="100%"
-      list appearance="none" virtualized=true estimated-item-height=24 height="50%" width="100%" testId="list"
+      list listStyle="none" virtualized=true estimated-item-height=24 height="50%" width="100%" testId="list"
         for i in range(100) key=i
           view font-size="-exact-title1" height="1em"
 "#;
@@ -463,7 +463,7 @@ const NAMED_ROWS: &str = r#"component App
     rows = rows.slice(0, 60)
   view
     column height="100%"
-      list appearance="none" virtualized=true estimated-item-height=24 height="50%" width="100%" testId="list"
+      list listStyle="none" virtualized=true estimated-item-height=24 height="50%" width="100%" testId="list"
         for i in rows key=i
           view font-size="-exact-title1" height="1em"
       button aria-label="edit" height=24 testId="fewer" press=fewer
@@ -622,7 +622,7 @@ component App
   derive rows = range(window.height == 640 ? 100 : 60)
   view
     column height="100%"
-      list appearance="none" virtualized=true estimated-item-height=24 height=320 width="100%" testId="list"
+      list listStyle="none" virtualized=true estimated-item-height=24 height=320 width="100%" testId="list"
         for i in rows key=i
           view font-size="-exact-title1" height="1em"
 "#;
@@ -720,7 +720,7 @@ fn a_row_can_press_after_leaving_and_returning_to_the_window() {
     chosen = value
   view
     column
-      list appearance="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list"
+      list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list"
         for i in range(100) key=i
           button height=24 testId=`pick-${i}` press=pick(i) aria-label="Select"
       text `${chosen}` height=24 testId="chosen"
@@ -999,7 +999,7 @@ fn an_unimplemented_window_policy_names_the_authored_repair() {
         ),
         ("padding-top=8", "list.window-insets", "inside each row"),
     ] {
-        check(&format!("component App\n  view\n    list appearance=\"none\" virtualized=true height=96 width=120 {opt}\n      for i in range(100) key=i\n        view width=24 height=24\n"),key,repair);
+        check(&format!("component App\n  view\n    list listStyle=\"none\" virtualized=true height=96 width=120 {opt}\n      for i in range(100) key=i\n        view width=24 height=24\n"),key,repair);
     }
     for (parent, option, key, repair) in [
         (
@@ -1203,7 +1203,7 @@ fn an_extent_beyond_the_layout_range_keeps_the_previous_window() {
     n = 100
   view
     column
-      list appearance="none" virtualized=true estimated-item-height=1000000 height=96 width=160 testId="list"
+      list listStyle="none" virtualized=true estimated-item-height=1000000 height=96 width=160 testId="list"
         for i in range(n) key=i
           view height=24 testId=`item-${i}`
       button aria-label="Grow" press=grow height=24 testId="grow"
@@ -1224,7 +1224,7 @@ fn an_extent_beyond_the_layout_range_keeps_the_previous_window() {
 
 #[test]
 fn an_intrinsic_text_row_cannot_move_a_window_by_a_rounded_line() {
-    let source = "component App\n  view\n    list appearance=\"none\" virtualized=true height=96 width=160\n      for i in range(40) key=i\n        view\n          text \"row\" testId=`item-${i}`\n";
+    let source = "component App\n  view\n    list listStyle=\"none\" virtualized=true height=96 width=160\n      for i in range(40) key=i\n        view\n          text \"row\" testId=`item-${i}`\n";
     compare(
         &source
             .replace("text \"row\"", "text \"row\" height=24")
@@ -1254,7 +1254,7 @@ fn an_intrinsic_text_row_cannot_move_a_window_by_a_rounded_line() {
 #[test]
 fn a_fractional_row_does_not_accumulate_rounding_across_the_window() {
     fn source(height: &str) -> String {
-        format!("component App\n  view\n    list appearance=\"none\" virtualized=true estimated-item-height=24 height=96 width=160 testId=\"list\"\n      for i in range(120) key=i\n        view height={height} testId=`item-${{i}}`\n")
+        format!("component App\n  view\n    list listStyle=\"none\" virtualized=true estimated-item-height=24 height=96 width=160 testId=\"list\"\n      for i in range(120) key=i\n        view height={height} testId=`item-${{i}}`\n")
     }
     let moves = [
         Input::Scroll(ScrollMotion::By(24.)),
@@ -1274,7 +1274,7 @@ fn a_fractional_row_does_not_accumulate_rounding_across_the_window() {
 #[test]
 fn eager_list_offsets_follow_the_contents_at_a_collapsed_cross_size_and_visible_overflow() {
     let source = |width: u32, child: &str, overflow: &str| {
-        format!("component App\n  view\n    column width=200 height=200\n      list appearance=\"none\" testId=\"list\" width={width} height=40 overflow-y=\"{overflow}\"\n        view {child} height=120\n")
+        format!("component App\n  view\n    column width=200 height=200\n      list listStyle=\"none\" testId=\"list\" width={width} height=40 overflow-y=\"{overflow}\"\n        view {child} height=120\n")
     };
     for overflow in ["visible", "clip"] {
         let p = contract::compile(&source(120, "width=24", overflow)).unwrap();
@@ -1332,7 +1332,7 @@ fn a_list_keyed_and_shown_by_subtraction_remainder_and_ordering_agrees() {
         (" virtualized=true estimated-item-height=24", windowed),
     ] {
         let source = format!(
-            "shape Item\n  n: number\n\ncomponent App\n  state items = [{}]\n  action more\n    items = items.concat([Item(n=items.length)])\n  view\n    column\n      list appearance=\"none\"{mode} height={PORT} width=120 testId=\"list\"\n        for item, i in items key=(i - 1)\n{rows}      button aria-label=\"edit\" height=24 testId=\"more\" press=more\n",
+            "shape Item\n  n: number\n\ncomponent App\n  state items = [{}]\n  action more\n    items = items.concat([Item(n=items.length)])\n  view\n    column\n      list listStyle=\"none\"{mode} height={PORT} width=120 testId=\"list\"\n        for item, i in items key=(i - 1)\n{rows}      button aria-label=\"edit\" height=24 testId=\"more\" press=more\n",
             items.join(", ")
         );
         compare(&source, &inputs).unwrap_or_else(|why| panic!("{mode:?}: {why}\n{source}"));

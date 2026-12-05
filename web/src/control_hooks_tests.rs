@@ -88,7 +88,7 @@ fn seeded_writer_is_linked_only_by_a_control_that_writes() {
     let (windowed, needs) = published(
         draft,
         "",
-        "      list virtualized=true estimated-item-height=40 appearance=\"none\" display=\"block\" height=120 overflow-y=\"auto\"\n        for item in [1] key=item\n          row height=40\n            input value=draft aria-label=\"Field\"\n",
+        "      list virtualized=true estimated-item-height=40 listStyle=\"none\" display=\"block\" height=120 overflow-y=\"auto\"\n        for item in [1] key=item\n          row height=40\n            input value=draft aria-label=\"Field\"\n",
     );
     assert_eq!(writer(&windowed), [0, 0], "{windowed}");
     assert!(windowed.contains(" readonly"), "{windowed}");
@@ -708,7 +708,7 @@ fn facts(source: &str, fragment: bool, development: bool) -> [bool; 5] {
 fn structural_facts_read_each_page_shape() {
     let under = |head: &str| format!("      {head}\n        {FIELD}\n");
     let editor = "component Editor\n  state draft = \"A\"\n  action edit(v: string)\n    draft = v\n  view\n    input value=draft input=edit aria-label=\"Draft\"\n";
-    let window = format!("      list virtualized=true estimated-item-height=40 appearance=\"none\" display=\"block\" height=120 overflow-y=\"auto\"\n        for item in [1] key=item\n          row height=40\n            {FIELD}\n");
+    let window = format!("      list virtualized=true estimated-item-height=40 listStyle=\"none\" display=\"block\" height=120 overflow-y=\"auto\"\n        for item in [1] key=item\n          row height=40\n            {FIELD}\n");
     let tabs = "routes nav\n  tab home \"/\"\n  tab other \"/other\"\n\n";
     let select = "      select value=draft input=edit aria-label=\"Choice\"\n        option \"A\" value=\"A\"\n        option \"B\" value=\"B\"\n";
     let unread = "      input value=draft readonly=false aria-label=\"Unread\"\n";

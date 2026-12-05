@@ -331,7 +331,7 @@ fn canvas_standalone_simulator_links_its_clock_and_key_reader() -> Result<()> {
     after(300, tick)
   view
     column
-      input key=readKey aria-label="Keyboard" width=160 height=32
+      input keydown=readKey aria-label="Keyboard" width=160 height=32
       canvas surface=rectangle(36, "#d02020") width=160 height=32
 "##,
     )

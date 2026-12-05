@@ -102,7 +102,7 @@ export function measuredSource(source, selection, port) {
   source = once(source, 'row height=96 gap=8', `row height=${height}${maximum} overflow="hidden" gap=8`);
   source = once(source, 'height=96 flex=1', 'height="100%" flex=1');
   if (selection.startsWith('-deep-mixed')) source = source.trimEnd() + '\n' + [
-    '          list virtualized=true appearance="none" height=100 overflow-y="auto" testId="proven"',
+    '          list virtualized=true listStyle="none" height=100 overflow-y="auto" testId="proven"',
     '            for position in range(count) key=position',
     '              row height=64',
     '                text `${position}`',

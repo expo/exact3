@@ -24,12 +24,12 @@ component App
       else
         column
           input type="password" value=draft input=edit aria-label="Password" testId="password"
-          list virtualized=true estimated-item-height=80 appearance="none" display="block" height=120 overflow-y="auto" scroll=carry testId="source-list"
+          list virtualized=true estimated-item-height=80 listStyle="none" display="block" height=120 overflow-y="auto" scroll=carry testId="source-list"
             for i in range(draft == "initial" ? 0 : 8) key=`${draft}-${i}`
               row height=80
                 text `Source ${i}`
           text carried testId="carried"
-          list virtualized=true estimated-item-height=80 appearance="none" display="block" height=120 overflow-y="auto" testId="list"
+          list virtualized=true estimated-item-height=80 listStyle="none" display="block" height=120 overflow-y="auto" testId="list"
             for i in range(carried == "unset" || carried == "missing" ? 0 : 1) key=carried
               row height=80 testId="row"
                 button press=depart testId="inside"

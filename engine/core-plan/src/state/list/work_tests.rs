@@ -10,7 +10,7 @@ const DOC: &str = r#"component App
   action changeHeight
     taller = not taller
   view
-    list appearance="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list"
+    list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list"
       for i in values key=i
         view height=(taller ? 25 : 24)
 "#;
@@ -523,7 +523,7 @@ component App
   action replace(rows: Row[])
     values = rows
   view
-    list appearance="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list"
+    list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list"
       for item in values key=item.id
         text item.title height=24 testId=`row-${item.id}`
 "#;

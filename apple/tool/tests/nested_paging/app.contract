@@ -47,7 +47,7 @@ component App
               if pending(first)
                 text "Loading records"
               else
-                list id="records" testId="records" aria-label="Records" appearance="none" virtualized=true reachend=requestMore reach-margin="0px" estimated-item-height=1000 flex=1 min-height=0
+                list id="records" testId="records" aria-label="Records" listStyle="none" virtualized=true reachend=requestMore reach-margin="0px" estimated-item-height=1000 flex=1 min-height=0
                   for item in records key=item.key
                     text item.title height=1000
         else

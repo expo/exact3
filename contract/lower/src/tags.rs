@@ -418,6 +418,11 @@ pub fn attr_valued(name: &str, value: &contract_syntax::Expr) -> Option<AttrTarg
     {
         return Some(AttrTarget::Styles(&[]));
     }
+    // A list of rows of its author's own drawing (`grouped::style`, `cells::rows`) takes
+    // none of the platform's list look: CSS's `appearance: none` on its box.
+    if name == "listStyle" && matches!(value, Expr::Str(v, _) if v == "none") {
+        return Some(AttrTarget::Styles(&[StyleId::Appearance]));
+    }
     attr(name)
 }
 /// The style rows an attribute writes: its own, a shorthand's longhands,

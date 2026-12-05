@@ -795,7 +795,7 @@ fn virtualized_row(selected: bool, kind: &str) -> String {
     column width=600 testId="holder"
       button press=toggle testId="toggle"
         text "Toggle"
-      list appearance="none" {list} height={viewport}
+      list listStyle="none" {list} height={viewport}
         for row in [0] key=row
 {wrapper}{indent}          box testId="list-row" width=(count == 1 ? "60px" : "30px") height={height}
 "#,

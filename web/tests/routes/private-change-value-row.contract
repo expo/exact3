@@ -20,7 +20,7 @@ component App
           column change=carry
             input type="password" aria-label="Password" testId="password"
           text carried testId="carried"
-          list appearance="none" testId="list"
+          list listStyle="none" testId="list"
             for i in range(carried == "unset" || carried == "missing" ? 0 : 1) key=carried
               row height=80 testId="row"
                 button press=depart testId="inside"

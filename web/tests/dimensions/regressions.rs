@@ -81,7 +81,7 @@ fn windowed_list(port: &str, row: &str, development: bool) -> String {
         r#"component Dimensions
   view
     column testId="holder"
-      list appearance="none" virtualized=true height="{port}"
+      list listStyle="none" virtualized=true height="{port}"
         for row in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] key=row
           box testId="window-row" height={row}
 "#

@@ -335,6 +335,65 @@ fn authatt2_retired_spellings_are_refused_with_replacements() {
     assert!(tags.contains(&"strong") && tags.contains(&"em"));
 }
 
+/// The plan `list appearance="none"` lowered to before `listStyle` held the
+/// projection choice (the base control's build of the same view).
+const OWN_ROWS_DIGEST: &str = "66dc83d84ba4b12c438aab735e38bb6be5137cad575894540322df0953666531";
+
+#[test]
+fn a_lists_projection_is_its_list_style() {
+    let rows = |plan: &Plan| {
+        plan.nodes
+            .iter()
+            .flat_map(|node| node.bindings.iter())
+            .map(|id| plan.binding(id))
+            .any(|row| {
+                row.kind == exact_plan::BindingKind::Prop
+                    && row.id == exact_kernel::PropId::ListRows as u16
+            })
+    };
+    let own = "list listStyle=\"none\" testId=\"feed\"\n      text \"Row\"\n      text \"Row\"";
+    for mapped in [false, true] {
+        // Rows of the author's own drawing: no cells, and the plan the old
+        // spelling made, byte for byte.
+        let plan = lower(own, mapped).unwrap();
+        assert!(!rows(&plan));
+        assert_eq!(sha(&plan), OWN_ROWS_DIGEST);
+        // A list that says nothing is a list of cells, `appearance` or not
+        // being no part of the choice.
+        assert!(rows(
+            &lower("list testId=\"feed\"\n      text \"Row\"", mapped).unwrap()
+        ));
+        for written in ["appearance=\"none\"", "appearance=\"auto\""] {
+            refused(
+                &format!("list {written}\n      text \"Row\""),
+                "listStyle=\"none\"",
+                mapped,
+            );
+        }
+        refused(
+            "column listStyle=\"none\"\n      text \"Row\"",
+            "listStyle",
+            mapped,
+        );
+        // A shared style chooses it too, and the list-owner check holds
+        // after the class is expanded.
+        for style in ["inset-grouped", "none"] {
+            let source = format!("style Look\n  listStyle=\"{style}\"\n\ncomponent App\n  view\n    list class=Look\n      section\n        text \"Row\"\n");
+            compile(&source, mapped).unwrap_or_else(|e| panic!("{style}: {e:?}"));
+        }
+        let Err(errors) = compile(
+            "style Look\n  listStyle=\"inset-grouped\"\n\ncomponent App\n  view\n    column class=Look\n      text \"Row\"\n",
+            mapped,
+        ) else {
+            panic!("a column took a list style");
+        };
+        assert!(
+            errors.iter().any(|e| e.id == "lower-grouped-list"),
+            "{errors:?}"
+        );
+    }
+}
+
 #[test]
 fn time_names_a_link_from_datetime() {
     for mapped in [false, true] {

@@ -23,7 +23,7 @@ component App
           for board in (second ? ["a", "b"] : ["a"]) key=board
             column testId=`board-${board}`
               for lane in ["todo", "done"] key=lane
-                list virtualized=true estimated-item-height=64 appearance="none" display="block" height=168 overflow-y="auto" testId=`list-${board}-${lane}`
+                list virtualized=true estimated-item-height=64 listStyle="none" display="block" height=168 overflow-y="auto" testId=`list-${board}-${lane}`
                   for position in range(board == "a" ? 84 : 43).filter(i => board == "a" or i != 19) key=position
                     row height=(board == "a" ? (position == 0 ? 72 : 77) : (position == 0 ? 99 : 101)) overflow="hidden" testId=`row-${position}`
                       text `Row ${position}`

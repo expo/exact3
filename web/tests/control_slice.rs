@@ -133,7 +133,7 @@ fn text_writer_typing_publications() {
         (
             "list-row-editor",
             format!(
-                "{app}  state rows = [0]\n  action add\n    rows = [0, 1]\n{view}      list virtualized=false appearance=\"none\"\n        for row in rows key=row\n          column\n            {field}\n      button press=add\n        text \"Add\"\n{value}"
+                "{app}  state rows = [0]\n  action add\n    rows = [0, 1]\n{view}      list virtualized=false listStyle=\"none\"\n        for row in rows key=row\n          column\n            {field}\n      button press=add\n        text \"Add\"\n{value}"
             ),
             "function each(",
         ),

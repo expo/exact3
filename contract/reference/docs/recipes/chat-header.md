@@ -30,7 +30,7 @@ component Chat
               text "online" font="-exact-footnote" color="-exact-secondary-label"
             button aria-label="Call"
               image "symbol:phone"
-          list id="transcript" appearance="none" virtualized=true scroll-start="end" flex=1 min-height=0
+          list id="transcript" listStyle="none" virtualized=true scroll-start="end" flex=1 min-height=0
             for m in thread key=m.id
               column padding="3px 12px"
                 if m.newDay

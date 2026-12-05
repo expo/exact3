@@ -39,7 +39,7 @@ function source(size, port, rowHeight, checked, count) {
       button press=quiet testId="quiet"
         text \`\${unrelated}\`
       text \`\${checked}:\${count}\` testId="accepted"
-      list appearance="none" virtualized=true estimated-item-height=96 aria-label=caption testId="list" ${scroll}
+      list listStyle="none" virtualized=true estimated-item-height=96 aria-label=caption testId="list" ${scroll}
         for row in [${Array.from({length:size}, (_, i) => i)}] key=row
           column height=${rowHeight} testId="row"
             input type="checkbox" checked=checked aria-label="Mark"

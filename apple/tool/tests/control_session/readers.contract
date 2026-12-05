@@ -14,7 +14,7 @@ component NativeReaders
     touched = touched + 1
   view
     column
-      input key=keyDown aria-label="Keyboard field" width=240 height=36
+      input keydown=keyDown aria-label="Keyboard field" width=240 height=36
       button "Below hover" press=tap width=240 height=48
       column hover=hoverMoved width=240 height=48 background-color="#ffffff"
         text "Pointer anchor" width=100
@@ -27,6 +27,6 @@ component NativeReaders
       input value="Initial" readonly=false aria-label="Authored editable" width=180 height=32
       dialog id="prompt" role="alertdialog" aria-label="Prompt"
         text "Enter a value."
-        input key=keyDown hover=hoverMoved aria-label="Prompt field" placeholder="Prompt field" width=240 height=32
+        input keydown=keyDown hover=hoverMoved aria-label="Prompt field" placeholder="Prompt field" width=240 height=32
         button "Done" press=tap command="close" commandfor="prompt"
         button "Cancel" command="close" commandfor="prompt"

@@ -133,7 +133,7 @@ fn literal(keys: &[&str]) -> String {
     format!("[{}]", quoted.join(","))
 }
 
-const PORT: &str = "list appearance=\"none\" virtualized=true estimated-item-height=32 height=96 width=120 testId=\"port\"";
+const PORT: &str = "list listStyle=\"none\" virtualized=true estimated-item-height=32 height=96 width=120 testId=\"port\"";
 
 /// The shape's nodes, at no indentation.
 fn body(shape: Shape, t: &mut Tables) -> String {

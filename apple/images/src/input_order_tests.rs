@@ -92,7 +92,7 @@ fn order(input: Input, rows: usize, overtakes: bool) -> Result<(), String> {
       image "symbol:star"
       button "Remove" press=remove testId="remove"
       if visible
-        input value=draft input=edit key=hearKey hover=hearHover testId="owner" aria-label="owner"
+        input value=draft input=edit keydown=hearKey hover=hearHover testId="owner" aria-label="owner"
       for row in range({rows}) key=row
         text `${{row}}`
 "#,
@@ -420,7 +420,7 @@ fn image_field_capture_stays_secure_when_an_earlier_turn_reveals_the_field() {
     column
       image "symbol:star"
       button "Reveal" press=reveal testId="reveal"
-      input type=(revealed ? "text" : "password") value=draft input=store key=store testId="owner" aria-label="Owner"
+      input type=(revealed ? "text" : "password") value=draft input=store keydown=store testId="owner" aria-label="Owner"
 "#,
     )
     .unwrap()

@@ -11,7 +11,7 @@ shape Note
 component Voice
   resource notes = loadNotes() as shape Note[] else empty()
   view
-    list virtualized=true appearance="none" flex=1 min-height=0
+    list virtualized=true listStyle="none" flex=1 min-height=0
       for n in notes key=n.id
         row align-items="flex-end" padding="3px 12px"
           row align-items="center" gap=8 padding="8px 12px" border-radius="18px 18px 4px 18px"

@@ -34,7 +34,7 @@ fn control_readers_link_by_use() -> Result<()> {
         ),
         (
             "control-link-key",
-            "    input key=readKey aria-label=\"Key\"\n",
+            "    input keydown=readKey aria-label=\"Key\"\n",
             [true, true, false, false],
         ),
         (

@@ -48,7 +48,7 @@ component App
               text "Refuse"
             text `${edges}` testId="edges"
             text "/*control.window-children*/" display="none" testId="literal"
-          list virtualized=true estimated-item-height=64 appearance="none" display="block" height=480 overflow-y="auto" reachend=reached reach-margin="0px" testId="list"
+          list virtualized=true estimated-item-height=64 listStyle="none" display="block" height=480 overflow-y="auto" reachend=reached reach-margin="0px" testId="list"
             for position in range(count + prepended) key=position - prepended
               row height=(position == 0 ? 131 : 132) overflow="hidden" gap=8 id=`row-${position - prepended}` testId=`row-${position - prepended}`
                 for card in [(position - prepended) * 2, (position - prepended) * 2 + 1] key=card

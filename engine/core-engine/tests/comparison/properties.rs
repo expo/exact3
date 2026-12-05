@@ -438,7 +438,7 @@ fn drawn_rows(
                 "image",
                 "image \"/asset.png\" width=20 height=20 alt=\"Image\" testId=\"image\"",
             ),
-            ("list", "list appearance=\"none\" virtualized=true height=96 width=160 testId=\"list\"\n        for i in range(24) key=i\n          view height=24"),
+            ("list", "list listStyle=\"none\" virtualized=true height=96 width=160 testId=\"list\"\n        for i in range(24) key=i\n          view height=24"),
             (
                 "menu",
                 "column id=\"options\" role=\"menu\" testId=\"menu\"\n        text \"Choice\"",

@@ -312,7 +312,7 @@ fn text_width_uses_grouped_list_typography() {
         ("column font-size=16\n  list listStyle=\"inset-grouped\"\n    section\n      column width=48 font-size=16\n        text \"Monday\"", false),
         ("column font-size=16\n  list listStyle=\"inset-grouped\"\n    section\n      column width=48 class=On\n        text \"Monday\"", false),
         ("column font-size=16\n  list listStyle=\"inset-grouped\"\n    section\n      row\n        text \"Monday\" width=120 font-size=16", false),
-        ("column font-size=16\n  list appearance=\"none\"\n    section\n      column width=48\n        text \"Monday\"", false),
+        ("column font-size=16\n  list listStyle=\"none\"\n    section\n      column width=48\n        text \"Monday\"", false),
     ]);
 }
 

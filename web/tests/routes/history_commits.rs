@@ -135,7 +135,7 @@ fn publish_history_commit_matrix() {
             "column height=44 width=100",
         )
         .replace(
-            "              list appearance=\"none\"",
+            "              list listStyle=\"none\"",
             "              column",
         );
     let paths_ordinary = paths.replace("type=\"password\"", "type=\"text\"");
@@ -196,8 +196,8 @@ fn publish_history_commit_matrix() {
             ),
         );
     let paths_windowed = paths.replace(
-        "list appearance=\"none\"",
-        "list virtualized=true estimated-item-height=96 appearance=\"none\" display=\"block\" height=130 overflow-y=\"auto\"",
+        "list listStyle=\"none\"",
+        "list virtualized=true estimated-item-height=96 listStyle=\"none\" display=\"block\" height=130 overflow-y=\"auto\"",
     );
     let paths_legacy = paths_windowed.replace(
         "state draft = \"initial\"",

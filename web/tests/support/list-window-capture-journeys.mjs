@@ -69,7 +69,7 @@ export function journeySource(source, selection, port) {
   const rows = 'range((other ? count + (reverse ? 1 : 0) : count) + added).map(i => reverse ? count - i - 1 : (swapped and i >= count + added - 2 ? 2 * (count + added) - 3 - i : i) - added)';
   const list = [
     'if shown',
-    `  list virtualized=true estimated-item-height=${selection === '-shrunk-inset' ? 100 : 40} appearance="none" display="block" ${style} testId="list"${width ? ' width=(narrow ? 340 : 420)' : ''}`,
+    `  list virtualized=true estimated-item-height=${selection === '-shrunk-inset' ? 100 : 40} listStyle="none" display="block" ${style} testId="list"${width ? ' width=(narrow ? 340 : 420)' : ''}`,
     `    for id in ${rows} key=id`,
     `      row height=${rowHeight} overflow="hidden" testId=\`row-\${id}\``,
     '        text (edited and id == 100 ? "Edited" : `${id}`)',

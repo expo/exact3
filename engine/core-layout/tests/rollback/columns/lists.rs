@@ -14,7 +14,7 @@ enum Place {
 }
 
 fn plan(place: Place) -> exact_plan::Plan {
-    let list = r#"list appearance="none" virtualized=true estimated-item-height=24 width=120 height=72 testId="list"
+    let list = r#"list listStyle="none" virtualized=true estimated-item-height=24 width=120 height=72 testId="list"
   for key in rows key=key
     view height=(tall ? 37 : 24)"#;
     let mut source = String::from(

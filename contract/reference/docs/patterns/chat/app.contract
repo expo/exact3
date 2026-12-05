@@ -124,7 +124,7 @@ component App
         column navigationKey=`${e.id}` navigationScroll="transcript" position="absolute" inset=0
           header
             h2 "One"
-          list id="transcript" appearance="none" virtualized=true scroll-start="end" scrollFollowEnd=(not feed.hasLater)
+          list id="transcript" listStyle="none" virtualized=true scroll-start="end" scrollFollowEnd=(not feed.hasLater)
             reachstart=earlier reachend=later scroll=moved flex=1 min-height=0 testId="transcript"
             for r in feed.rows key=r.id
               column padding="3px 12px"

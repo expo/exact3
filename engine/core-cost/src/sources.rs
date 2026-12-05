@@ -21,7 +21,7 @@ pub fn list(rows: &str, windowed: bool) -> String {
     let edits = [
         (
             "      for item in list key=item.id\n        Counter(item=item)\n".to_string(),
-            format!("      list appearance=\"none\"{window} height=96 testId=\"window\"\n        for item in list key=item.id\n          Counter(item=item)\n"),
+            format!("      list listStyle=\"none\"{window} height=96 testId=\"window\"\n        for item in list key=item.id\n          Counter(item=item)\n"),
         ),
         (
             "    button press=increment testId=`row-${item.id}`\n".to_string(),

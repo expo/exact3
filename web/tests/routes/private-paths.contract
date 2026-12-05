@@ -31,7 +31,7 @@ component RecordedPaths
                 text "Open detail"
               scroll height=68 width=150 overflow-y="auto" testId="public-scroll"
                 view height=600 min-height=600
-              list appearance="none" testId="list"
+              list listStyle="none" testId="list"
                 for key, i in [draft] key=key
                   row height=96
                     button press=depart testId="inside"

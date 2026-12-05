@@ -67,7 +67,7 @@ component App
         for e in t.stack key=e.id
           column navigationKey=`${e.id}` display=(e.id == top(nav).id ? "flex" : "none")
             if e.name == "home" or e.name == "collection"
-              list appearance="none" height=240 overflow-y="auto" testId="rows"
+              list listStyle="none" height=240 overflow-y="auto" testId="rows"
                 for card in cards key=card.id
                   column
                     text card.price

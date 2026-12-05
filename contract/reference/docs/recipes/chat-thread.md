@@ -34,7 +34,7 @@ component Chat
         column navigationKey=`${e.id}` navigationScroll="transcript" position="absolute" inset=0
           header
             h2 "One"
-          list id="transcript" appearance="none" virtualized=true scroll-start="end" scrollFollowEnd=true flex=1 min-height=0
+          list id="transcript" listStyle="none" virtualized=true scroll-start="end" scrollFollowEnd=true flex=1 min-height=0
             for m in thread key=m.id
               row justify-content=(m.mine ? "flex-end" : "flex-start") padding="3px 12px"
                 text m.body padding="8px 12px" border-radius=18 max-width="75%" white-space="pre-wrap" overflow-wrap="break-word"

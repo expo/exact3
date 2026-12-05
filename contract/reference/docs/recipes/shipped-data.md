@@ -13,7 +13,7 @@ shape City
 component Cities
   resource cities = loadCities() as shape City[] else empty()
   view
-    list appearance="none"
+    list listStyle="none"
       for c in cities key=c.id
         row gap=8 padding="8px 16px"
           text c.name testId=`city-${c.id}`

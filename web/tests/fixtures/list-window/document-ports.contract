@@ -25,11 +25,11 @@ component App
           link href="/detail" height=40 testId="leave"
             text "Leave"
           row align-items="start"
-            list virtualized=true estimated-item-height=80 appearance="none" display="block" width="50%" max-height="none" testId="first"
+            list virtualized=true estimated-item-height=80 listStyle="none" display="block" width="50%" max-height="none" testId="first"
               for position in range(84 + first) key=position - first
                 row height=(position - first < 0 ? 81 : 80) overflow="hidden" testId=`row-${position - first}`
                   text `First ${position - first}`
-            list virtualized=true estimated-item-height=80 appearance="none" display="block" width="50%" max-height="none" testId="second"
+            list virtualized=true estimated-item-height=80 listStyle="none" display="block" width="50%" max-height="none" testId="second"
               for position in range(84 + second) key=position - second
                 row height=(position - second < 0 ? 81 : 80) overflow="hidden" testId=`row-${position - second}`
                   text `Second ${position - second}`

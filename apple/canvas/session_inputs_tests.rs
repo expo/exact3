@@ -49,7 +49,7 @@ fn canvas_text_then_return(take_between_runs: bool) -> (bool, String, u64) {
   view
     column
       canvas surface=tile width=40 height=40
-      input input=edit key=key submit=submit value=value testId="field" aria-label="Editor"
+      input input=edit keydown=key submit=submit value=value testId="field" aria-label="Editor"
       button "Tap" press=press testId="button"
       text `${value}:${taps}` testId="read"
 "#,

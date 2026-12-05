@@ -33,7 +33,7 @@ component App
         else
           column navigationKey=`${visit.id}`
             column height=(collapsed ? 0 : 480)
-              list virtualized=true estimated-item-height=64 appearance="none" display="block" height=480 flex-shrink=1 min-height=0 overflow-y="auto" testId="list"
+              list virtualized=true estimated-item-height=64 listStyle="none" display="block" height=480 flex-shrink=1 min-height=0 overflow-y="auto" testId="list"
                 for position in range(84 + prepended) key=position - prepended
                   row height=(position - prepended == 0 ? 72 : 77) testId=`row-${position - prepended}`
                     text `Row ${position - prepended}`

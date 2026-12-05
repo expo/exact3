@@ -405,7 +405,7 @@ fn copied_list_counter_publications() {
         text "Toggle"
       button press=bump testId="bump"
         text "Count"
-      list appearance="none" virtualized=false
+      list listStyle="none" virtualized=false
         text `${count}` testId="count"
         input type="checkbox" checked=true aria-label="Constant"
 "#;

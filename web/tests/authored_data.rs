@@ -975,7 +975,7 @@ const WINDOW_DRAFT: &str = r#"component App
     main data-count=count
       button press=change testId="change"
         text "Change"
-      list virtualized=true estimated-item-height=40 appearance="none" display="block" height=120 overflow-y="auto"
+      list virtualized=true estimated-item-height=40 listStyle="none" display="block" height=120 overflow-y="auto"
         for item in [1] key=item
           row height=40
             input value=draft readonly=false aria-label="Draft" testId="field-1"

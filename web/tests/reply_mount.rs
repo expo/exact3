@@ -34,7 +34,7 @@ component App
 
 const FLAT: &str = r#"component App
   view
-    list virtualized=false appearance="none"
+    list virtualized=false listStyle="none"
       for row in [1, 2] key=row
         column
           text "Row"

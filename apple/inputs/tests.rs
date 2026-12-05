@@ -671,7 +671,7 @@ fn field_session_with_reader(
     field_type: &str,
 ) -> (SelectedSession, ShownIdentity, exact_scene::Target) {
     let reader = match key {
-        Some(true) => "key=save",
+        Some(true) => "keydown=save",
         Some(false) => "hover=show",
         None => "",
     };

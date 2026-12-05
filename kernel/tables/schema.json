@@ -1491,7 +1491,7 @@
       "id": 225,
       "name": "listStyle",
       "kind": "str",
-      "_comment": "@ref LLP 1084 D2: a grouped list's style, `inset-grouped`, `grouped` or `plain`; set by Contract on every `list` whose appearance is `auto` (UICollectionLayoutListConfiguration.Appearance on iOS)."
+      "_comment": "@ref LLP 1084 D2: a grouped list's style, `inset-grouped`, `grouped` or `plain`; set by Contract on every `list` whose author wrote one of them, on the list or in its class (UICollectionLayoutListConfiguration.Appearance on iOS). `listStyle=\"none\"`, rows of the author's own drawing, sets no prop: it is CSS's `appearance: none` on the list."
     },
     {
       "id": 226,
@@ -1716,7 +1716,7 @@
       "id": 264,
       "name": "listRows",
       "kind": "bool",
-      "_comment": "@ref LLP 1115.000 D16: the list's rows are cells. Set by Contract, never written by an author, on every `list` whose rows go down the page and whose `appearance` is unsaid (`contract/lower/src/cells.rs` is the rule): each child of the list is then a row its platform draws as its own list's, with the platform's separator and press. Absent on `appearance=\"none\"` (the author's rows), on the grouped form (`listStyle`), and on a list that lays its items out sideways."
+      "_comment": "@ref LLP 1115.000 D16: the list's rows are cells. Set by Contract, never written by an author, on every `list` whose rows go down the page and whose `listStyle` is unsaid (`contract/lower/src/cells.rs` is the rule): each child of the list is then a row its platform draws as its own list's, with the platform's separator and press. Absent on `listStyle=\"none\"` (the author's rows), on the grouped form (any other `listStyle`), and on a list that lays its items out sideways."
     },
     {
       "id": 265,

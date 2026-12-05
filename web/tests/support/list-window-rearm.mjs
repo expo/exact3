@@ -27,7 +27,7 @@ export function rearmSource(source, selection, port) {
     '                text `${i}`',
     '            text `${edges}` testId="edges"',
     '            text `${kind}` testId="kind"',
-    `          list virtualized=true estimated-item-height=50 appearance="none" display="block" ${scroller} reachend=reached reach-margin="150px" testId="list"`,
+    `          list virtualized=true estimated-item-height=50 listStyle="none" display="block" ${scroller} reachend=reached reach-margin="150px" testId="list"`,
     '            for position in range(kind >= 7 ? (kind == 9 ? 4 : 0) : (kind == 1 or kind == 2 or kind == 3 ? 13 : (kind == 5 ? 11 : 12))) key=(kind == 1 ? position - 1 : (kind == 2 and position == 12 ? 11 : (kind == 2 and position == 11 ? 12 : (kind == 6 and position == 11 ? 13 : position))))',
     `              row height=${size}${maximum} overflow="hidden" testId=\`row-\${position}\``,
     '                text `${position}`',

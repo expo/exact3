@@ -23,7 +23,7 @@ component App
       FOR
 "#;
 const PLAIN: &str = "for item in list key=item.id\n        text item.title";
-const WINDOW: &str = r#"list appearance="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list"
+const WINDOW: &str = r#"list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list"
         for item in list key=item.id
           text item.title height=24 testId=`row-${item.id}`"#;
 

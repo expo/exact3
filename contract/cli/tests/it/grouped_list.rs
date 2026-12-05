@@ -269,7 +269,7 @@ fn liststyle_names_the_style_and_is_checked() {
             .contains("appearance=\"none\"")
     );
     assert!(
-        refused("list appearance=(on ? \"auto\" : \"none\")\n  text \"x\"").contains("literal")
+        refused("list appearance=(on ? \"auto\" : \"none\")\n  text \"x\"").contains("listStyle")
     );
     assert!(refused("list listStyle=\"inset-grouped\" virtualized=true estimated-item-height=52\n  section\n    text \"x\"").contains("virtualized"));
 }

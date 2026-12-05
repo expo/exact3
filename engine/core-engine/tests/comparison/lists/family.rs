@@ -5,7 +5,7 @@ use exact_plan::{builder::PlanBuilder, BindingKind, Value};
 
 const WINDOW: &str = r#"component App
   view
-    list appearance="none" virtualized=true estimated-item-height=32 height=96 width=120 testId="port"
+    list listStyle="none" virtualized=true estimated-item-height=32 height=96 width=120 testId="port"
       for i in range(32) key=i
         view height=24 testId="row"
           view height=8 testId="child"
@@ -281,7 +281,7 @@ fn percentage_spacing_on_eager_siblings_and_nested_rows_agrees_or_names_the_repa
         let siblings = format!("      view {style}\n        view height=24\n").repeat(32);
         let nested = format!("      for i in range(32) key=i\n        view\n          if i == i\n            view {style}\n              view height=24\n");
         for (kind, content) in [("siblings", siblings), ("nested", nested)] {
-            let source = format!("component App\n  view\n    list appearance=\"none\" height=96 width=120 testId=\"port\"\n{content}");
+            let source = format!("component App\n  view\n    list listStyle=\"none\" height=96 width=120 testId=\"port\"\n{content}");
             let plan = contract::compile(&source).unwrap();
             let missing = exact_core_link::admit(&plan).unwrap().missing;
             if missing.is_empty() {

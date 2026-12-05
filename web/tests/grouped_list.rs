@@ -280,13 +280,13 @@ fn grouped_list_browser_products() {
             emit(format!("edges-{hidden}-{development}"), edges(hidden));
         }
         for grouped in [false, true] {
-            let appearance = if grouped { "auto" } else { "none" };
+            let style = if grouped { "inset-grouped" } else { "none" };
             emit(
                 format!("one-{grouped}-{development}"),
                 format!(
                     r#"component App
   view
-    list appearance="{appearance}"
+    list listStyle="{style}"
       section
         row
           text "First"

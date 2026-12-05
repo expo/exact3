@@ -320,7 +320,7 @@ const COLUMNS: [(&str, &str); 5] = [
         "a column of any display",
     ),
     (
-        "component App\n  state count = 4\n  view\n    list appearance=\"none\" virtualized=true estimated-item-height=24 height=96 width=120\n      for n in range(count) key=n\n        view height=24\n",
+        "component App\n  state count = 4\n  view\n    list listStyle=\"none\" virtualized=true estimated-item-height=24 height=96 width=120\n      for n in range(count) key=n\n        view height=24\n",
         "a window that makes columns of its rows",
     ),
 ];

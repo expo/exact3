@@ -11,7 +11,7 @@ fn an_end_action_replaces_membership_through_the_engine_settle_loop() {
   action reached
     values = page
   view
-    list appearance="none" virtualized=true estimated-item-height=24 width=120 height=96 reach-margin="0px" testId="list" reachend=reached
+    list listStyle="none" virtualized=true estimated-item-height=24 width=120 height=96 reach-margin="0px" testId="list" reachend=reached
       for i in shown key=i
         view height=24 testId=`row-${i}`
 "#;

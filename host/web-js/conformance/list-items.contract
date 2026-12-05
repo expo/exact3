@@ -22,7 +22,7 @@ component ListItems
       list testId="rows" width=320
         for name in items key=name
           Item(name=name, prefix="row")
-      list testId="grid" appearance="none" display="grid" gap=8 width=320
+      list testId="grid" listStyle="none" display="grid" gap=8 width=320
         for name in items key=name
           Item(name=name, prefix="grid")
       column testId="reference" display="grid" gap=8 width=320
@@ -31,7 +31,7 @@ component ListItems
       list testId="virtual" virtualized=true estimated-item-height=40 height=120 width=320
         for name in items key=name
           Item(name=name, prefix="virtual")
-      list testId="conditional" appearance="none"
+      list testId="conditional" listStyle="none"
         text "First"
         if shown
           link href="#conditional" testId="conditional-link"

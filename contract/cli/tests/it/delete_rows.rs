@@ -433,7 +433,7 @@ fn a_sectioned_list_with_no_appearance_is_named() {
     assert!(
         found[0].1.contains("write `listStyle=\"inset-grouped\"`")
             && found[0].1.contains("drop the `section`")
-            && found[0].1.contains("say `appearance=\"none\"`")
+            && found[0].1.contains("say `listStyle=\"none\"`")
             && found[0]
                 .1
                 .contains("put each of its children in a `section`"),
@@ -446,7 +446,7 @@ fn a_sectioned_list_with_no_appearance_is_named() {
     for list in [
         "list listStyle=\"inset-grouped\" flex=1",
         "list listStyle=\"plain\" flex=1",
-        "list appearance=\"none\" flex=1",
+        "list listStyle=\"none\" flex=1",
     ] {
         assert!(warned(&format!("{list}\n{section}")).is_empty(), "{list}");
     }
@@ -468,11 +468,13 @@ fn a_sectioned_list_with_no_appearance_is_named() {
             .collect::<Vec<_>>()
     };
     let classed = |style: &str| listed("Look", "", style);
+    // A shared style may choose the list's projection: a grouped list by class alone.
+    assert_eq!(classed("listStyle=\"inset-grouped\""), Vec::<String>::new());
     assert_eq!(
         listed("Look", "listStyle=\"inset-grouped\"", "padding=8"),
         Vec::<String>::new()
     );
-    assert_eq!(classed("appearance=\"none\""), ["lower-delete-row"]);
+    assert_eq!(classed("listStyle=\"none\""), ["lower-delete-row"]);
     // In rank order (`contract_lower::warning_rank`): the row that cannot delete first.
     assert_eq!(
         classed("padding=8"),
@@ -487,7 +489,7 @@ fn a_sectioned_list_with_no_appearance_is_named() {
         ["lower-delete-row", "lower-list-section"]
     );
     assert_eq!(
-        listed(chosen, "appearance=\"none\"", "padding=8"),
+        listed(chosen, "listStyle=\"none\"", "padding=8"),
         ["lower-delete-row"]
     );
     assert_eq!(

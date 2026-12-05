@@ -34,7 +34,7 @@ component Shop
     if catalog.hasNext and not loading
       send more = nextPage()
   view
-    list id="products" testId="products" virtualized=true appearance="none"
+    list id="products" testId="products" virtualized=true listStyle="none"
       height="100%" estimated-item-height=124 reachend=loadMore reach-margin="100%"
       for r in rows key=r.id
         row gap=12 padding=12

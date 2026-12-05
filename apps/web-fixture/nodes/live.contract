@@ -25,5 +25,5 @@ component LiveNodes
       progress value="25" max="100" testId="progress"
       scroll overflow="auto" width=64 height=32 testId="scroll"
         view width=128 height=64
-      list appearance="none" testId="list"
+      list listStyle="none" testId="list"
         text "One"

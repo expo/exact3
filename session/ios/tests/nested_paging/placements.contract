@@ -61,7 +61,7 @@ component App
                       if pending(first)
                         text "Waiting for records" testId="waiting"
                       else
-                        list id="records" testId="records" appearance="none" virtualized=true reachend=nextPage reach-margin="0px" estimated-item-height=1000 flex=1 min-height=0
+                        list id="records" testId="records" listStyle="none" virtualized=true reachend=nextPage reach-margin="0px" estimated-item-height=1000 flex=1 min-height=0
                           for item in records key=item.key
                             text item.title height=1000
       row role="tablist" position="absolute" bottom=0 left=0 right=0 height=48

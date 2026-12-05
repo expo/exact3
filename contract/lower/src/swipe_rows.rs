@@ -786,7 +786,7 @@ fn section_list(all: &[Attr], children: &[Node], span: Span, out: &mut Vec<Lower
     {
         out.push(LowerError {
             id: "lower-list-section",
-            message: "this `list` holds a `section` but has no `listStyle`, so it is neither a grouped list nor a list of cells: its rows are drawn as written, with none of the platform's separators or pressed-row highlight, and a row's `delete=` does nothing. Sections are a grouped list's: write `listStyle=\"inset-grouped\"` (`\"grouped\"`, or `\"plain\"` for a plain list's look) on the list and put each of its children in a `section`, or drop the `section` so each child of the list is a cell; rows of your own drawing say `appearance=\"none\"` (docs/recipes/list-rows.md)".into(),
+            message: "this `list` holds a `section` but has no `listStyle`, so it is neither a grouped list nor a list of cells: its rows are drawn as written, with none of the platform's separators or pressed-row highlight, and a row's `delete=` does nothing. Sections are a grouped list's: write `listStyle=\"inset-grouped\"` (`\"grouped\"`, or `\"plain\"` for a plain list's look) on the list and put each of its children in a `section`, or drop the `section` so each child of the list is a cell; rows of your own drawing say `listStyle=\"none\"` (docs/recipes/list-rows.md)".into(),
             span,
         });
     }

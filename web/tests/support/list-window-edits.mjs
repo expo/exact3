@@ -6,7 +6,7 @@ import { suiteBrowser } from '../../../tools/browser/launch.mjs';
 import { once, rejectionMessage } from './differential.mjs';
 
 const list = (windowed, rows, body, port = 160) => `
-      list virtualized=${windowed}${windowed ? ' estimated-item-height=96' : ''} appearance="none" height=${port} overflow-y="auto" testId="list"
+      list virtualized=${windowed}${windowed ? ' estimated-item-height=96' : ''} listStyle="none" height=${port} overflow-y="auto" testId="list"
         for row in ${rows} key=row
           column height=96
 ${body}`;
@@ -55,7 +55,7 @@ export const edits = {
   view
     column
       button press=reset testId="advance"
-        text "Reset"${list(windowed, '[0]', `            list virtualized=false appearance="none"
+        text "Reset"${list(windowed, '[0]', `            list virtualized=false listStyle="none"
               for child in [0] key=child
                 input value=draft${edit} aria-label="Draft" testId="draft"`)}
 `,

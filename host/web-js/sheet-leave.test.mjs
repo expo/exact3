@@ -132,7 +132,7 @@ test('a sheet the JS runtime removes, holding a field whose decorations the brow
   expect([painted, await press(page, 'pop')]).toEqual([true, null]);
 }), 120000);
 
-test('a sheet in an ordinary list survives whole-loop replacement until its exit ends', () => served(SOURCE.replace('main navigationKey', 'list appearance="none" navigationKey'), async (url, browser) => {
+test('a sheet in an ordinary list survives whole-loop replacement until its exit ends', () => served(SOURCE.replace('main navigationKey', 'list listStyle="none" navigationKey'), async (url, browser) => {
   const page = await (await browser.newContext({ viewport: { width: 400, height: 700 }, reducedMotion: 'no-preference' })).newPage();
   await page.goto(url);
   await page.getByTestId('route-sheet').waitFor({ state: 'attached' });
