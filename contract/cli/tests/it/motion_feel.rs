@@ -1,4 +1,4 @@
-//! LLP 1061: `-exact-press-scale` is a style row the hosts own; the user's motion
+//! LLP 1061: `:active`'s `scale` lowers to a style row the hosts own; the user's motion
 //! and transparency preferences are `exactViewport()` fields, re-answered in
 //! one commit, so an app collapses its own motion.
 
@@ -46,6 +46,46 @@ fn press_scale_is_a_row_set_only_where_authored() {
     let root = style(&r, "root");
     assert!(!root.mask.has(StyleId::PressScale));
     assert_eq!(root.press_scale, 1.0);
+}
+
+/// `:active`'s `scale` is CSS's: the scale the node takes while pressed. The
+/// hosts multiply the node's own `scale` by the press row, so over `scale=2`
+/// the row is 0.25: 0.5 held, and 2 again once released (a factor of 1). A
+/// class's base is the node's as well.
+#[test]
+fn an_active_scale_is_the_pressed_scale_over_the_nodes_own() {
+    let r = boot(concat!(
+        "style Big\n  scale=2\n\n",
+        "component App\n  view\n    column\n",
+        "      button testId=\"own\" scale=2\n        :active\n          scale=0.5\n        text \"own\"\n",
+        "      button testId=\"class\" class=Big\n        :active\n          scale=0.5\n        text \"class\"\n",
+        "      button testId=\"one\" scale=1\n        :active\n          scale=0.5\n        text \"one\"\n",
+        "      button testId=\"bare\"\n        :active\n          scale=0.5\n        text \"bare\"\n",
+    ));
+    for id in ["own", "class", "one", "bare"] {
+        let s = style(&r, id);
+        let base = if matches!(id, "own" | "class") {
+            2.0
+        } else {
+            1.0
+        };
+        assert_eq!(s.scale, base, "{id}: the node's own scale");
+        assert_eq!(s.scale * s.press_scale, 0.5, "{id}: held");
+        assert_eq!(s.scale * 1.0, base, "{id}: released, a factor of 1");
+    }
+    // A base the quotient cannot be computed from names the fix.
+    for view in [
+        "button scale=0\n      :active\n        scale=0.5\n      text \"b\"",
+        "button scale=(on ? 2 : 1)\n      :active\n        scale=0.5\n      text \"b\"",
+        "button scale=2\n      :active\n        scale=(on ? 0.5 : 1)\n      text \"b\"",
+    ] {
+        let src = format!("component App\n  state on = true\n  view\n    {view}\n");
+        let e = contract::compile(&src).unwrap_err();
+        assert!(
+            e.message.contains("computes from two numbers"),
+            "{view}: {e}"
+        );
+    }
 }
 
 #[test]

@@ -394,6 +394,52 @@ fn a_lists_projection_is_its_list_style() {
     }
 }
 
+/// The press fixtures moved from `-exact-press-scale` to `:active` `scale`,
+/// each with the plan the base control's build of its old spelling encoded:
+/// the `:active` part written where the old row stood among the node's rows
+/// lowers at that place.
+const PRESS_FIXTURES: &[(&str, &str, &str)] = &[
+    (
+        "press",
+        include_str!("../../../host/web-js/conformance/press.contract"),
+        "c2c8f8f23a52263a0a6c7da1d97f78608e55ba03f863d2ac5e67919db6e1d5a5",
+    ),
+    (
+        "press-paint",
+        include_str!("../../../host/web-js/conformance/press-paint.contract"),
+        "de239a2358d1fb2bbd487acb8b23fc0f0359e411a256c4e38a70fa1a38c37eb5",
+    ),
+    (
+        "rowsmore",
+        include_str!("../../../host/web-js/conformance/rowsmore.contract"),
+        "4a318a601a35fb2e8a9817112637ec748983aeb20508afd07dff568e137f15e9",
+    ),
+    (
+        "motion-feel",
+        include_str!("../../corpus/motion-feel.contract"),
+        "99f77a33b5bc15d3fef3f69b7899168d742a1a6d95460eaccadd998e427e2d32",
+    ),
+];
+
+#[test]
+fn migrated_press_fixtures_keep_their_plans() {
+    for mapped in [false, true] {
+        for (name, source, digest) in PRESS_FIXTURES {
+            let plan = compile(source, mapped).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert_eq!(sha(&plan), *digest, "{name}");
+        }
+        // The same rows with the part after the node's other rows lower it
+        // after them: another plan.
+        let (_, press, digest) = PRESS_FIXTURES[0];
+        let after = press.replace(
+            "      button press=press\n        :active\n          scale=0.8\n        testId=\"shrinks\" width=200 height=80 background-color=\"#2563eb\" border-width=0 border-radius=12\n",
+            "      button press=press testId=\"shrinks\" width=200 height=80 background-color=\"#2563eb\" border-width=0 border-radius=12\n        :active\n          scale=0.8\n",
+        );
+        assert_ne!(after, press, "the seed's anchor matches");
+        assert_ne!(sha(&compile(&after, mapped).unwrap()), digest);
+    }
+}
+
 #[test]
 fn time_names_a_link_from_datetime() {
     for mapped in [false, true] {

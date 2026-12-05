@@ -12,7 +12,10 @@
 //!   `background-color`, `color` and `scale` to
 //!   the node's press rows, its `opacity` to the press's absolute
 //!   target (`-exact-press-opacity-to`, lowering's alone), each row keeping
-//!   its `:active` span; the host's one press shows them.
+//!   its `:active` span; the host's one press shows them. Its `scale` is
+//!   CSS's, the scale held: over the node's own `scale` the press row is
+//!   their quotient (`press_row`). A node's own `:active` part written
+//!   before one of its own rows lowers at that place.
 //! - `:hover` and `:focus-visible` are recorded for the hosts to apply on
 //!   their own tracking: their rows by longhand ([`Folded::looks`]).
 //! - Hover and focus looks are literal; active targets may compute.
@@ -101,6 +104,10 @@ pub(crate) struct Folded {
     pub base_len: usize,
     /// Where `:active`'s press paint rows start in `attrs` (the last).
     pub pressed: usize,
+    /// The node's own press rows written before one of its own rows, each at
+    /// its written place among the base rows (an index in `attrs`, below
+    /// `base_len`).
+    pub early: Vec<usize>,
     pub by_class: Vec<bool>,
     /// Each fold's sources, parallel to `by_class`, for the map.
     pub folds: Vec<Fold>,
@@ -412,6 +419,39 @@ pub(crate) fn row_name(id: exact_kernel::StyleId) -> Option<&'static str> {
     })
 }
 
+/// The press row an `:active` row lowers to (LLP 1061 D7). Its `scale` is
+/// CSS's: the value the node takes while pressed. The hosts multiply the
+/// node's own `scale` by the press's, so over a written `scale` other than 1
+/// the row is the target over that base, which Contract computes from two
+/// numbers; any other pair names the fix.
+fn press_row(row: &Attr, base: &[Attr]) -> Result<Attr, LowerError> {
+    if row.name != "scale" {
+        return Ok(row.clone());
+    }
+    let Some(own) = base.iter().rev().find(|a| a.name == "scale") else {
+        return Ok(row.clone());
+    };
+    let number = |e: &Expr| match e {
+        Expr::Number(n, _) => Some(*n),
+        Expr::None(_) => Some(1.0),
+        Expr::Str(s, _) if s.trim() == "none" => Some(1.0),
+        Expr::Str(s, _) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    };
+    match (number(&own.value), number(&row.value)) {
+        (Some(base), _) if base == 1.0 => Ok(row.clone()),
+        (Some(base), Some(target)) if base != 0.0 => Ok(Attr {
+            value: Expr::Number(target / base, row.value.span()),
+            ..row.clone()
+        }),
+        _ => err(
+            "lower-attr-value",
+            "`scale` in `:active` over the node's own `scale`: the press scales the node's own scale, so Contract writes their quotient, which it computes from two numbers; write both as numbers (a base of 0 has no quotient), or leave the base at 1",
+            row.span,
+        ),
+    }
+}
+
 impl Lowerer<'_> {
     /// Fold `expanded`'s state parts; `None` when it has none. `target` is
     /// which states the platform alone handles (all on other native controls,
@@ -642,7 +682,53 @@ impl Lowerer<'_> {
             .iter()
             .filter(|a| state_of(&a.name).is_none())
             .count();
-        let mut attrs = base;
+        // `:active`'s rows as the press paint's. The node's own row written
+        // before one of its own rows lowers at its written place; every
+        // other follows the base rows and the folds, the class's then the
+        // node's (the node's wins), each at its `:active` row's span.
+        let mut early: Vec<(usize, Attr)> = Vec::new();
+        let mut late: Vec<(Attr, bool)> = Vec::new();
+        for (i, a) in expanded.iter().enumerate() {
+            let Some(("active", row)) = state_of(&a.name) else {
+                continue;
+            };
+            let row = press_row(
+                &Attr {
+                    name: row.to_string(),
+                    ..a.clone()
+                },
+                &base,
+            )?;
+            let row = Attr {
+                name: a.name.clone(),
+                ..row
+            };
+            let class = i < class_len;
+            let followed = expanded[i + 1..]
+                .iter()
+                .any(|b| state_of(&b.name).is_none());
+            if !class && followed {
+                let at = expanded[..i]
+                    .iter()
+                    .filter(|b| state_of(&b.name).is_none())
+                    .count();
+                early.push((at, row));
+            } else {
+                late.retain(|(r, _)| r.name != row.name);
+                late.push((row, class));
+            }
+        }
+        late.retain(|(r, _)| !early.iter().any(|(_, e)| e.name == r.name));
+        let mut attrs = Vec::with_capacity(base.len() + early.len());
+        let mut placed = Vec::new();
+        let mut early_rows = early.into_iter().peekable();
+        for (i, a) in base.into_iter().enumerate() {
+            while let Some((_, row)) = early_rows.next_if(|(at, _)| *at == i) {
+                placed.push(attrs.len());
+                attrs.push(row);
+            }
+            attrs.push(a);
+        }
         let base_len = attrs.len();
         let (mut by_class, mut folds) = (Vec::new(), Vec::new());
         for (name, value, span, written, class, fold) in folded {
@@ -655,20 +741,10 @@ impl Lowerer<'_> {
             by_class.push(class);
             folds.push(fold);
         }
-        // `:active`'s rows as the press paint's, the class's then the
-        // node's (the node's wins), each at its `:active` row's span.
         let pressed = attrs.len();
-        for (_, row, class) in parts.iter().filter(|(s, ..)| *s == "active") {
-            let name = contract_syntax::state::state_attr(":active", &row.name);
-            if let Some(at) = (pressed..attrs.len()).find(|i| attrs[*i].name == name) {
-                attrs.remove(at);
-                by_class.remove(at - base_len);
-            }
-            attrs.push(Attr {
-                name,
-                ..row.clone()
-            });
-            by_class.push(*class);
+        for (row, class) in late {
+            attrs.push(row);
+            by_class.push(class);
         }
         Ok(Some(Folded {
             attrs,
@@ -677,6 +753,7 @@ impl Lowerer<'_> {
             class_len,
             base_len,
             pressed,
+            early: placed,
             by_class,
             folds,
         }))

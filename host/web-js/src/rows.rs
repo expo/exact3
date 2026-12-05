@@ -391,7 +391,7 @@ impl Em<'_> {
                     ("--exact-button-title-overflow".into(), String::new(), Some("v=>v==null?null:v>0?\"hidden\":\"clip\"".into())),
                 ]
             }
-            // @ref LLP 1077 D14 — host-owned, as `-exact-press-scale`: the custom
+            // @ref LLP 1077 D14 — host-owned, as `:active` `scale` is: the custom
             // property input-glue.js plays at the press (css.rs).
             StyleId::PressHaptic => {
                 let press = self.uses.rt("pressFeedback");
@@ -431,7 +431,7 @@ impl Em<'_> {
                     .into_iter()
                     .any(|r| binding(r).is_some())
                 {
-                    return refuse("a dynamic `-exact-press-scale` beside `scale`, `transition` or `animation`");
+                    return refuse("a dynamic `:active` `scale` beside `scale`, `transition` or `animation`");
                 }
                 let press = self.uses.rt("pressFeedback");
                 let _ = write!(self.out, "{press}();");

@@ -661,3 +661,28 @@ fn a_mode_boundarys_implied_colour_is_not_authored() {
         assert_eq!(said(&host, "bound-under"), written(v), "after {v}");
     }
 }
+
+/// LLP 1061 D7: `:active`'s `scale` is the scale held. The page multiplies
+/// the node's own `--exact-scale` by the press's factor, so over `scale=2`
+/// the factor is 0.25: 0.5 held, 2 once released.
+#[test]
+fn an_active_scale_over_the_nodes_own_is_the_held_scale() {
+    let view = "component App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    button appearance=\"none\" testId=\"b\" press=go scale=2\n      :active\n        scale=0.5\n      text \"b\"\n";
+    let out = emitted("press-scale", DESIGN, view);
+    let all = format!("{}{}", out.css, out.js);
+    let number = |name: &str| -> f64 {
+        let at = all.find(name).unwrap_or_else(|| panic!("{name}: {all}")) + name.len();
+        let end = at
+            + all[at..]
+                .find(|c: char| c != '.' && !c.is_ascii_digit())
+                .unwrap();
+        all[at..end].parse().unwrap()
+    };
+    assert!(
+        all.contains("scale:calc(var(--exact-scale,1) * var(--exact-press-factor,1))"),
+        "{all}"
+    );
+    let (own, press) = (number("--exact-scale:"), number("--exact-press:"));
+    assert_eq!(own * press, 0.5, "held");
+    assert_eq!(own * 1.0, 2.0, "released");
+}

@@ -710,6 +710,7 @@ impl Lowerer<'_> {
                 // A folded state part's (LLP 1121 D8): its class's where
                 // the class wrote every state row in it.
                 let (class_len, folded) = match &states {
+                    Some(s) if s.early.contains(&index) => (s.class_len, Some(false)),
                     Some(s) => (
                         s.class_len,
                         (index >= s.base_len).then(|| s.by_class[index - s.base_len]),
@@ -717,7 +718,9 @@ impl Lowerer<'_> {
                     None => (class_len, None),
                 };
                 let class = class_label.is_some();
-                let pressed = states.as_ref().is_some_and(|s| index >= s.pressed);
+                let pressed = states
+                    .as_ref()
+                    .is_some_and(|s| index >= s.pressed || s.early.contains(&index));
                 // Where an author wrote it (LLP 1122 D6; the source map
                 // checks the name at the place against the source). A
                 // conditional class and folded state keep their choices in
