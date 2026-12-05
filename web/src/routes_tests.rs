@@ -367,3 +367,88 @@ if (counts.some(c => c !== 0)) process.exit(1);
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+fn check_route_source_contract(
+    src_root: &std::path::Path,
+    repo_root: &std::path::Path,
+    extra_text: Option<&str>,
+) -> Vec<String> {
+    let mut violations = Vec::new();
+    let forbidden_tokens = ["precommitHandler", "NavigationPrecommitController"];
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| matches!(e, "rs" | "js" | "mjs"))
+            {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(src_root, &mut files);
+    for file in files {
+        if file.file_name().and_then(|n| n.to_str()) == Some("routes_tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        for token in forbidden_tokens {
+            if text.contains(token) {
+                violations.push(format!("{}: contains forbidden `{token}`", file.display()));
+            }
+        }
+    }
+    if let Some(extra) = extra_text {
+        for token in forbidden_tokens {
+            if extra.contains(token) {
+                violations.push(format!("seeded: contains forbidden `{token}`"));
+            }
+        }
+    }
+    let routes_rs = std::fs::read_to_string(src_root.join("routes.rs")).unwrap();
+    if routes_rs.contains("exact_route::canonical") {
+        violations.push("web/src/routes.rs: still uses exact_route::canonical".into());
+    }
+    for retired in [
+        "web/src/route-url.js",
+        "host/web-js/router.js",
+        "host/web/navigation/routes.js",
+    ] {
+        if repo_root.join(retired).exists() {
+            violations.push(format!("retired legacy file still exists: {retired}"));
+        }
+    }
+    violations
+}
+
+/// Source-contract test (LLP 1210.004 D2):
+/// - zero `precommitHandler` / `NavigationPrecommitController` references in `web/src/`
+/// - zero `exact_route::canonical` in `web/src/routes.rs`
+/// - `web/src/route-url.js`, `host/web-js/router.js`, and `host/web/navigation/routes.js` deleted
+#[test]
+fn seeded_route_source_contract_forbids_precommit_and_legacy_routers() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let src_root = manifest_dir.join("src");
+    let repo_root = manifest_dir.parent().unwrap();
+    let violations = check_route_source_contract(&src_root, repo_root, None);
+    assert!(
+        violations.is_empty(),
+        "route source contract violated:\n{}",
+        violations.join("\n")
+    );
+    // Seeded failures: injecting precommitHandler or NavigationPrecommitController must be caught.
+    for seed in [
+        "event.intercept({async precommitHandler(c){}})",
+        "typeof NavigationPrecommitController==='function'",
+    ] {
+        let seeded = check_route_source_contract(&src_root, repo_root, Some(seed));
+        assert!(
+            !seeded.is_empty(),
+            "contract check must refuse seeded `{seed}`"
+        );
+    }
+}

@@ -1,9 +1,9 @@
-function regionFallback({signal,destination:{url},navigationType},error){
+function regionFallback({signal,destination:{url}},error){
   if(!signal.aborted){
     regionState.native=true;
     try{
       if(location.href===url)location.reload();
-      else location[navigationType==='replace'?'replace':'assign'](url);
+      else location.replace(url);
     }finally{regionState.native=false;}
   }
   throw error;

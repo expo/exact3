@@ -494,7 +494,7 @@ const selections = {
     [['open', 'item', '/b', 3], ['home', 'count', '/', 0], ['open', 'item', '/b', 0], ['home', 'count', '/', 0]],
     html => html.includes('function regionFallback(')],
   redirect: [() => publishSite('redirect', redirectContract), [['open', 'other', '/other', 4]],
-    html => html.includes('precommitHandler(controller)')],
+    html => html.includes('fetchCode') && html.includes('regionFallback') && !html.includes('precommitHandler')],
   single: [() => publishSite('single', singleContract),
     [['open', 'count', '/items/one', 2], ['other-link', 'count', '/other/one', 0]],
     html => html.includes("press('addEventListener')") && html.includes('],name];')],

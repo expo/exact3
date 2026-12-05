@@ -44,8 +44,8 @@ published=nav;}finally{publishing--;}
 /*continuation{*/    /*route-scroll{*/previous=routeTop();/*}else{*//*}route-scroll*/
 /*}else{*//*}continuation*/    traversing=true;
     try{turn(()=>{
-      /*continuation{*/const raw=routeAddress(),arrival=current().router;
-      nav=routeMove('go',nav,raw,arrival?undefined:routeURL(raw,true),arrival);
+      /*continuation{*/const raw=routeAddress(),arrival=current().router,d=arrival?undefined:routeURL(raw,true);
+      nav=routeMove('go',nav,d?.redirected?d.url:raw,d,d?.redirected?undefined:arrival);
       /*}else{*/nav=routeMove('go',nav,routeAddress(),undefined,current().router);/*}continuation*/
     });}finally{traversing=false;}
   }

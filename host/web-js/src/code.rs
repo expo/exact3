@@ -900,7 +900,6 @@ mod tests {
             include_str!("../clock.js"),
             include_str!("../pieces.js"),
             include_str!("../roster.js"),
-            include_str!("../router.js"),
             include_str!("../format.js"),
             include_str!("../budget.js"),
         ]

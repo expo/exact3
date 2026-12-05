@@ -903,10 +903,10 @@ async function deferredRefusal(page, {dir, regions}, seed) {
       return route.fulfill({status:404});
     }
     if (seed && path === regions.continuation) {
-      const precommit = 'async precommitHandler(){await regionLoad(routeURL(destination).row.name);';
+      const handler = "async handler(){traversing='link';try{await regionLoad(routeURL(destination).row.name);";
       const source = readFileSync(join(dir, path), 'utf8');
-      const body = once(source, precommit,
-        'async precommitHandler(){' + earlyReset + 'await regionLoad(routeURL(destination).row.name);');
+      const body = once(source, handler,
+        "async handler(){traversing='link';try{" + earlyReset + 'await regionLoad(routeURL(destination).row.name);');
       return route.fulfill({body, contentType:'text/javascript'});
     }
     return route.fulfill({path:join(dir, path), contentType:'text/javascript'});

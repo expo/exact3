@@ -9,6 +9,8 @@ use crate::{
 };
 use serde_json::json;
 use std::collections::BTreeSet;
+#[path = "route_codec.rs"]
+pub(crate) mod codec;
 #[path = "route_kept.rs"]
 mod kept;
 pub(crate) use kept::build_note as kept_values_note;
@@ -120,7 +122,7 @@ pub(crate) fn href(plan: &Plan, raw: &str) -> Result<String, String> {
         };
         address(plan, &normalized)?
     } else {
-        exact_route::canonical(base)
+        exact_location::url::canonical(base)
     };
     Ok(base + &fragment.map_or(String::new(), |f| format!("#{f}")))
 }
@@ -163,10 +165,8 @@ fn navigation_helpers(
             ),
             (
                 "/*listener*/",
-                if literal_regions {
+                if deferred {
                     "const regionLink=event=>{if(regionState.native)return true;"
-                } else if deferred {
-                    "const regionLink=event=>{"
                 } else {
                     "navigation.addEventListener('navigate',event=>{"
                 },
@@ -196,39 +196,46 @@ fn navigation_helpers(
     }
     let prepare = deferred && crate::regions::redirects(plan);
     if literal_regions {
-        js.push_str("const name=routeURL(destination).row.name;let paint;");
-    } else if prepare {
-        js.push_str("let apply;");
+        js.push_str("const name=routeURL(destination).row.name;");
+    }
+    if deferred {
+        js.push_str("routeCapture();");
     }
     js.push_str("  event.intercept({focusReset:'manual',");
     js.push_str(mode);
     if deferred {
+        js.push_str("async handler(){traversing='link';try{");
         if literal_regions {
             js.push_str(concat!(
-                "async precommitHandler(){try{const factory=await regionLoad(name,event.signal);",
-                "event.signal.throwIfAborted();paint=regionPrepareView(name,factory,destination);",
-                "routeCapture();}catch(error){regionFallback(event,error);}},"
+                "const factory=await regionLoad(name,event.signal);",
+                "event.signal.throwIfAborted();",
+                "regionPrepareView(name,factory,destination)();",
+                "}catch(error){regionFallback(event,error);",
             ));
         } else if prepare {
-            js.push_str("async precommitHandler(controller){await regionLoad(routeURL(destination).row.name);const draft=await regionPrepare(destination,owner,event.signal);event.signal.throwIfAborted();if(draft.url!==destination)controller.redirect(draft.url);apply=draft.apply;routeCapture();},");
+            js.push_str(concat!(
+                "await regionLoad(routeURL(destination).row.name);",
+                "const draft=await regionPrepare(destination,owner,event.signal);",
+                "event.signal.throwIfAborted();",
+                "turn(draft.apply);",
+                "}catch(error){regionFallback(event,error);",
+            ));
         } else {
             js.push_str(concat!(
-                "async precommitHandler(){await regionLoad(routeURL(destination).row.name);",
-                "event.signal.throwIfAborted();routeCapture();},"
+                "await regionLoad(routeURL(destination).row.name);",
+                "event.signal.throwIfAborted();",
+                "routeInput(destination,owner);",
+                "}catch(error){regionFallback(event,error);",
             ));
         }
-    }
-    js.push_str("handler(){traversing='link';try{");
-    js.push_str(if literal_regions {
-        "paint();}catch(error){regionFallback(event,error);"
-    } else if prepare {
-        "turn(apply);"
+        js.push_str("}finally{traversing=false;");
+        js.push_str(reset);
+        js.push_str("}}});\n");
     } else {
-        "routeInput(destination,owner);"
-    });
-    js.push_str("}finally{traversing=false;");
-    js.push_str(reset);
-    js.push_str("}}});\n");
+        js.push_str("handler(){traversing='link';try{routeInput(destination,owner);}finally{traversing=false;");
+        js.push_str(reset);
+        js.push_str("}}});\n");
+    }
     if deferred {
         js.push_str("return true;};\nregionListen(navigation,'navigate',event=>{if(!regionLink(event))routeCapture();});\n");
     } else {
@@ -438,45 +445,11 @@ pub(crate) fn prelude(plan: &Plan, covered_in_head: bool, split: bool) -> String
 }
 
 fn url_prelude(plan: &Plan) -> String {
-    let mut names = vec![];
-    for r in &plan.routes {
-        for name in plan
-            .str(r.pattern)
-            .split('/')
-            .filter_map(|p| p.strip_prefix(':'))
-        {
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
-    }
-    let rows=plan.routes.iter().map(|r|{
-        let parts:Vec<&str>=if r.notfound || plan.str(r.pattern)=="/"{vec![]}else{plan.str(r.pattern).trim_start_matches('/').split('/').collect()};
-        // A literal is printed in the engine's spelling, written only where it differs from the pattern.
-        let spell:Vec<String>=parts.iter().map(|p|if p.starts_with(':'){(*p).into()}else{exact_route::canonical(&format!("/{p}"))[1..].into()}).collect();
-        let mut row=json!({"name":plan.str(r.name),"parts":parts,"parent":r.parent.map(|p|p.0),"notfound":r.notfound});
-        if spell.iter().zip(&parts).any(|(a,b)|a!=b){row["spell"]=json!(spell);}
-        row}).collect::<Vec<_>>();
-    let spelling = rows.iter().any(|row| row.get("spell").is_some());
-    let data = json!({"routeRows":rows,"paramNames":names,"queryNames":plan.query_params.iter().map(|q|plan.str(q.name)).collect::<Vec<_>>()});
-    let url = select_template(include_str!("route-url.js"), "spelling", spelling);
-    let url = select_template(&url, "path-params", !names.is_empty());
-    let url = select_template(&url, "query-params", !plan.query_params.is_empty());
-    let url = select_template(&url, "fallback", plan.routes.iter().any(|r| r.notfound));
-    format!(
-        "const {{routeRows,paramNames,queryNames}}={};{}{}{}",
-        crate::sanitize::escape_inline_script(&data.to_string()),
-        include_str!("route-url-input.js")
-            .lines()
-            .map(str::trim)
-            .collect::<String>(),
-        if prelude_encodes(plan) {
-            ROUTE_ENCODER.trim_end()
-        } else {
-            ""
-        },
-        url.lines().map(str::trim).collect::<String>()
-    )
+    plan.facts
+        .shared
+        .url_prelude
+        .get_or_init(|| codec::emit_for_plan(plan))
+        .clone()
 }
 
 const ROUTE_ENCODER: &str = include_str!("route-url-encode.js");

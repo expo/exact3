@@ -1,4 +1,4 @@
-import { queue, sheet, commit, root, log, settled } from "./routes.js";
+import { queue, sheet, commit, root, log, settled } from "./projection.js";
 // LLP 1047 D5: calls to motion-glue.js and collection-glue.js queue in order until their after-paint piece loads. Before use, drop no-op reconciliations and write styles immediately.
 // `o.wasm(name, bytes)` returns a wasm reply, or null before boot; `o.replayed()` reconciles after replay.
 // Work after a rendering opportunity (two animation frames) or a second, whichever is first, once: a page in a frame scrolled out of view gets no frames (LLP 1122); no timer under the agent, whose clock owns time.

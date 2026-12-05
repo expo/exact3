@@ -27,7 +27,7 @@ function routeMove(op,live,raw,d,arrival){
   /*}else{*//*}tabs*/d??=routeURL(raw);
   /*tabs{*/if(!out.tabs.length)for(const row of routeRows.filter(r=>!r.notfound&&r.parent===null)){/*visit-params{*/const selected=d.row===row;/*}else{*/const url=d.row===row?d.url:routePathname(row);/*}visit-params*/out.tabs.push([row.name,[mint(row,/*visit-params{*/selected?d.url:routePathname(row),selected?d.params:null/*}else{*/url/*}visit-params*/,row.name)]]);}/*}else{*//*}tabs*/
   const stack=out.stack,found=op==='go'?stack.findLastIndex(e=>e[2]===d.url):-1;
-  /*other-tabs{*/if(op==='go'&&found<0){let r=d.row;while(r.parent!==null)r=routeRows[r.parent];const own=r.name!==out.tab&&routeTab(out.tabs,r.name),tab=own?.[1].at(-1)?.[2]===d.url?own:out.tabs.find(t=>t[0]!==out.tab&&t[1].at(-1)?.[2]===d.url);if(tab){out.tab=tab[0];return out;}}/*}else{*//*}other-tabs*/
+  /*other-tabs{*/if(op==='go'&&found<0){let r=d.row;while(r.parent!==null)r=routeRows[r.parent];const own=r.name!==out.tab&&routeTab(out.tabs,r.name),tab=own?.[1]?.at(-1)?.[2]===d.url?own:out.tabs.find(t=>t[0]!==out.tab&&t[1].at(-1)?.[2]===d.url);if(tab){out.tab=tab[0];return out;}}/*}else{*//*}other-tabs*/
   if(op==='open'/*empty-stack{*/||!stack.length/*}else{*//*}empty-stack*/){
     const chain=[d];
     for(let row=/*fallback{*/d.row.notfound?/*}else{*//*}fallback*/
@@ -63,9 +63,9 @@ function routeMove(op,live,raw,d,arrival){
 /*tabs{*/let nav=routeShape({tabs:[],tab:'',next:0});/*}else{*/let nav={stack:[],next:0};/*}tabs*/
 let published,traversing,publishing=0/*native-pop{*/,entry,pending;const requests=new Map()/*}else{*//*}native-pop*/;
 let record,writing/*route-scroll{*/,foreign/*}else{*//*}route-scroll*//*continuation{*//*}else{*//*route-scroll{*/,fresh={}/*}else{*//*}route-scroll*//*}continuation*/;
-const historyEntry=()=>navigation.currentEntry,current=()=>record??=readRecord();
+/*continuation{*/const regionDepart=new Map();/*}else{*//*}continuation*/const historyEntry=()=>navigation.currentEntry,current=()=>record??=readRecord();
 function readRecord(){
-  const state=historyEntry().getState();
+  const state=/*continuation{*/!published&&regionState.depart?regionState.depart.state:(historyEntry().getState()||regionDepart.get(historyEntry().key))/*}else{*/historyEntry().getState()/*}continuation*/;
   if(!state)return /*continuation{*/{}/*}else{*//*route-scroll{*/state===void 0&&fresh||{}/*}else{*/{}/*}route-scroll*//*}continuation*/;
   if(typeof state.scope==='string'&&state.scope.startsWith(scopeKey))return state;
   /*route-scroll{*/if(!published&&!location.hash)foreign=true;/*}else{*//*}route-scroll*/

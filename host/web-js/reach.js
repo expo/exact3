@@ -8,7 +8,7 @@
 // - `"index": "add" | "delete" | "set" | "entries"`: entries by `id`, of a `kind`, in the order the app set them; `set`
 //   replaces one kind's and records the difference. At most 5,000 entries of at most 1,024 bytes each
 //   (`QuotaExceededError`). A source declared `entries` answers them, asked again when they change.
-import { routeMatches } from "./router.js";
+import { routeMatches } from "./route-pattern.js";
 
 const MOST = 5_000, TEXT = 1_024;
 const canon = v => Array.isArray(v) ? `[${v.map(canon).join(",")}]` : v && typeof v === "object"

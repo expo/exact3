@@ -41,7 +41,7 @@ test('the script marks and titles each bar as the kernel projects it', async () 
         const root = document.getElementById('exact-root');
         root.innerHTML = html;
         for (const el of root.querySelectorAll('[data-exact-bar]')) el.removeAttribute('data-exact-bar');
-        const { markBars, routeTitle } = await import('/navigation/routes.js');
+        const { markBars, routeTitle } = await import('/navigation/projection.js');
         markBars(root);
         return {
           marks: [...root.querySelectorAll('[data-exact-bar]')].map(el => el.getAttribute('data-testid')).sort(),

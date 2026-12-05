@@ -141,7 +141,8 @@ for (const dev of [false, true]) {
     }, {init: () => {
       delete window.NavigationPrecommitController;
       const intercept = NavigateEvent.prototype.intercept;
-      NavigateEvent.prototype.intercept = function({precommitHandler, ...options}) {
+      NavigateEvent.prototype.intercept = function(options) {
+        if (Object.hasOwn(options, 'precommitHandler')) throw new Error('precommitHandler is forbidden');
         return intercept.call(this, options);
       };
     }});
@@ -156,7 +157,7 @@ for (const dev of [false, true]) {
       await page.getByTestId('item').waitFor({timeout: 4000});
       assert.equal(await page.getByTestId('count').textContent(), '1', 'the request route reads the same counter');
       assert.deepEqual(documents, ['/']);
-    }, {init: () => { delete window.NavigationPrecommitController; }});
+    }, {init: () => { delete window.navigation; }});
   });
 }
 
@@ -180,7 +181,7 @@ test('an uncached literal Back restores window scroll and initializes the page-l
     assert.deepEqual(await page.evaluate(() => [scrollY, history.scrollRestoration]), [420, 'auto']);
     assert.equal(await draft.inputValue(), '', 'the input opts out of browser form restoration');
     assert.equal(await page.getByTestId('draft-text').textContent(), '', 'the page state starts from its declaration');
-  }, {init: () => { delete window.NavigationPrecommitController; }});
+  }, {init: () => { delete window.navigation; }});
 });
 
 async function checkDestination(page, expected) {

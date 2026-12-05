@@ -55,10 +55,8 @@ pub(crate) fn document(
         return Ok(Launch::default());
     }
     if plan.resources.is_empty()
-        || plan.facts.cold_region.is_some()
         || !super::stateful(plan)
         || !super::enabled(plan)
-        || sources::keyed(plan)
         || sources::platforms(plan)
     {
         return Ok(Launch::default());
@@ -100,7 +98,10 @@ pub(crate) fn document(
                 .params
                 .iter()
                 .any(|param| {
-                    plan.type_(plan.source_params[param.0 as usize].ty).kind != TypeKind::String
+                    !matches!(
+                        plan.type_(plan.source_params[param.0 as usize].ty).kind,
+                        TypeKind::String | TypeKind::Number | TypeKind::Bool
+                    )
                 })
         {
             return Ok(Launch::default());
@@ -108,7 +109,20 @@ pub(crate) fn document(
         // A declared source's `keep` is a native host's (LLP 1162.000 D2): the page asks as
         // it would without it.
         let selected = plan.resources[index].placeholder.is_none();
-        let args: Vec<_> = row.args.iter().map(|(_, a)| js(a)).collect();
+        let source_params = &plan.sources[fetch.source.0 as usize].params;
+        let args: Vec<_> = row
+            .args
+            .iter()
+            .enumerate()
+            .map(|(i, (_, a))| {
+                let kind = source_params
+                    .iter()
+                    .nth(i)
+                    .map(|p| plan.type_(plan.source_params[p.0 as usize].ty).kind)
+                    .unwrap_or(TypeKind::String);
+                js_for_kind(a, kind)
+            })
+            .collect();
         let args = args.join(",");
         let call = if selected {
             format!("start({index},{source},[{args}])")
@@ -279,6 +293,24 @@ fn js(t: &Term) -> String {
     }
 }
 
+/// Format a launch term for a declared source parameter kind (`Text`/`Enum`, `SafeUint`/`SafeInt`/`Number`, `Bool`).
+fn js_for_kind(t: &Term, kind: TypeKind) -> String {
+    match kind {
+        TypeKind::Number if !matches!(t, Term::Literal(Value::Number(_))) => {
+            format!("Number({})", js(t))
+        }
+        TypeKind::Bool
+            if !matches!(
+                t,
+                Term::Literal(Value::Bool(_)) | Term::Eq(..) | Term::Not(_)
+            ) =>
+        {
+            format!("({})==='true'", js(t))
+        }
+        _ => js(t),
+    }
+}
+
 /// The launch boot, with its development work counts and its comparison of a held request's
 /// arguments where a row it sends has any.
 fn launch_template(template: &str, development: bool, compares: bool) -> Result<String, String> {
@@ -311,6 +343,7 @@ pub(crate) struct Startup {
 const TRACE_REQUEST: &str = "const {request}=entry,forced=entry.forced||false;work.push({ticket,forced,method:request.method,url:request.url,body:request.body,headers:request.headers});";
 // Claim before yielding so the launch script's retirement preserves the reply.
 const LAUNCH_TAKE: &str = "const {request,forced=false}=entry,held=launch?.take(entry.resource,request,forced,routeTop()[2]);if(held)entry.controller=held.controller;";
+const LAUNCH_TAKE_KEYED: &str = "const {request,forced=false}=entry,held=launch?.take(resources[entry.resource]?.family??entry.resource,request,forced,routeTop()[2]);if(held)entry.controller=held.controller;";
 
 // A visible document can outlive a navigation whose signal never aborts.
 const STARTUP_BOUNDARY: &str = concat!(
@@ -440,10 +473,15 @@ pub(crate) fn startup_activation(
     js.push_str("})();</script>");
 }
 
-fn startup_carrier(sender: &str, launch: bool, mutations: bool) -> String {
+fn startup_carrier(sender: &str, launch: bool, mutations: bool, keyed: bool) -> String {
     // A replacement keeps the entry's key: `take` adopts only at the URL the launch read.
+    let take = if keyed {
+        LAUNCH_TAKE_KEYED
+    } else {
+        LAUNCH_TAKE
+    };
     let claim = if launch {
-        format!("launch?.attach();{LAUNCH_TAKE}")
+        format!("launch?.attach();{take}")
     } else {
         String::new()
     };
@@ -466,6 +504,7 @@ pub(crate) fn wire_transport(
     launch: bool,
     startup: Option<Startup>,
     normalized: bool,
+    keyed: bool,
 ) -> Result<String, String> {
     let prepare = if launch {
         "const requestFor=(source,args)=>{const request=sources[source](args);if(launch)request[requestArgs]=args;return request;};"
@@ -483,13 +522,22 @@ pub(crate) fn wire_transport(
             "function sendRequest(entry,referrer,held){const {capability,request,forced=false}=entry;(held?.reply??fetchRequest(request,entry.controller=new AbortController(),forced,referrer)).then(reply=>complete(capability,reply));}",
             true,
             startup.mutations,
+            keyed,
         ),
         (Some(startup), false) => startup_carrier(
             &transport(template, false, normalized, true)?,
             false,
             startup.mutations,
+            keyed,
         ),
-        (None, true) => "function carry(capability,request,controller,forced){const e=book.get(capability),held=launch?.take(e.resource,request,forced,routeTop()[2]);if(held)e.controller=held.controller;(held?held.reply:fetchRequest(request,controller,forced)).then(reply=>complete(capability,reply));}".to_owned(),
+        (None, true) => {
+            let target = if keyed {
+                "resources[e.resource]?.family??e.resource"
+            } else {
+                "e.resource"
+            };
+            format!("function carry(capability,request,controller,forced){{const e=book.get(capability),held=launch?.take({target},request,forced,routeTop()[2]);if(held)e.controller=held.controller;(held?held.reply:fetchRequest(request,controller,forced)).then(reply=>complete(capability,reply));}}")
+        }
         (None, false) => transport(template, false, normalized, false)?,
     };
     let grant = if startup.is_some() {
@@ -581,329 +629,6 @@ fn transport(
     Ok(format!("{signature}{{{prepare}{body}}}"))
 }
 
-#[test]
-fn seeded_route_request_templates_refuse_missing_and_duplicate_hooks() {
-    let template = include_str!("mutation.js");
-    for anchor in [
-        "/*request.factory*/",
-        "/*request.encode*/",
-        "/*request.transport*/",
-        "/*request.startup*/",
-        "/*request.grant*/",
-        "/*request.send*/",
-        "/*request.decode*/",
-        "/*request.retire*/",
-    ] {
-        for seed in ["".to_owned(), anchor.repeat(2)] {
-            assert!(
-                wire_transport(&template.replacen(anchor, &seed, 1), true, None, true).is_err()
-            );
-        }
-    }
-    let template = include_str!("request-transport.js");
-    for anchor in [
-        "/*request.options*/",
-        "/*request.dispatch*/",
-        "/*request.finish*/",
-        "/*reply{*/",
-    ] {
-        for seed in ["".to_owned(), anchor.repeat(2)] {
-            assert!(transport(&template.replacen(anchor, &seed, 1), true, true, false).is_err());
-        }
-    }
-    let template = include_str!("route-request-launch.js");
-    for (marker, seed) in [
-        ("/*work{*/", ""),
-        ("/*work{*/", "/*work{*//*work{*/"),
-        ("/*args{*/", ""),
-    ] {
-        assert!(launch_template(&template.replacen(marker, seed, 1), true, true).is_err());
-    }
-}
-
 #[cfg(test)]
-fn gates_close_on_the_other_route(at: impl Fn(&Term, &str) -> Option<Value>) -> Result<(), String> {
-    let source = include_str!("../tests/route-requests/route-gate.contract");
-    let original = r#"route.name == "detail" and query != "mute""#;
-    assert_eq!(source.matches(original).count(), 1);
-    for gate in [original, r#"query != "mute" and route.name == "detail""#] {
-        let temp = tempfile::tempdir().unwrap();
-        let app = temp.path().join("app.contract");
-        std::fs::write(&app, source.replace(original, gate)).unwrap();
-        let (plan, _) = contract::compile_path_mapped(&app).unwrap();
-        let set = LaunchSet::<String>::derive(&plan);
-        let [row] = &set.rows[..] else {
-            panic!("{gate}: {set:?}")
-        };
-        let decided = [at(&row.gate, "archive"), at(&row.gate, "detail")];
-        if decided != [Some(Value::Bool(false)), None] {
-            return Err(format!("{gate}: {decided:?}"));
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn either_order_of_a_query_and_route_gate_is_closed_on_the_other_route() {
-    gates_close_on_the_other_route(|t, name| at(t, name, &mut vec![])).unwrap();
-    // Seed: a branch the URL does not decide forgets its condition in each way.
-    let forgetful = |t: &Term, name: &str| match t {
-        Term::If(c, a, b) if at(c, name, &mut vec![]).is_none() => {
-            let (a, b) = (at(a, name, &mut vec![])?, at(b, name, &mut vec![])?);
-            (a == b).then_some(a)
-        }
-        t => at(t, name, &mut vec![]),
-    };
-    assert!(gates_close_on_the_other_route(forgetful).is_err());
-}
-
-#[cfg(test)]
-type Own = fn(&exact_route::Table, usize) -> Vec<u16>;
-
-#[cfg(test)]
-fn notes_detail_gate(own: Own) {
-    let app = concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/notes/app.contract");
-    let (plan, _) = contract::compile_path_mapped(std::path::Path::new(app)).unwrap();
-    let set = LaunchSet::<String>::derive(&plan);
-    let row = set
-        .rows
-        .iter()
-        .find(|row| row.resource == "detail")
-        .unwrap();
-    let draft = Plan::new(&plan);
-    let route = |find: &dyn Fn(&exact_plan::RoutesRow) -> bool| {
-        own(
-            draft.route_table(),
-            plan.routes.iter().position(find).unwrap(),
-        )
-    };
-    let decided = ["notes", "note"].map(|name| {
-        let own = route(&|r| plan.str(r.name) == name);
-        at(&on_route(&row.gate, &own), name, &mut vec![])
-    });
-    assert_eq!(decided, [Some(Value::Bool(false)), Some(Value::Bool(true))]);
-    // `isOpen` without its route test is closed at `/`: that route binds no `id`, which the
-    // router makes "" at every URL it matches there.
-    let bare = match &row.gate {
-        Term::If(_, open, _) => &**open,
-        gate => panic!("{gate:?}"),
-    };
-    let own = route(&|r| plan.str(r.pattern) == "/");
-    let closed = Some(Value::Bool(false));
-    assert_eq!(at(&on_route(bare, &own), "notes", &mut vec![]), closed);
-}
-
-#[test]
-fn a_document_whose_rows_never_open_publishes_no_launch_script() {
-    let source = r#"routes nav
-  tab list "/"
-    detail "/items/:id"
-  tab other "/other"
-shape Reply
-  value: string
-source item(id: string) as shape Reply
-  url "https://requests.example/api/item/{id}"
-component App
-  derive route = top(nav)
-  resource answer = item(route.params.id) when route.params.id != "" as shape Reply else empty()
-  action follow(url: string)
-    nav = go(nav, url)
-  action leave
-    nav = back(nav)
-  view
-    main navigationKey=`${route.id}` navigate=follow
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name == "list"
-              link href="/items/7" testId="item-link"
-                text "Open detail"
-            if visit.name == "detail"
-              button press=leave testId="back"
-                text "Back"
-              text answer.value testId="answer"
-"#;
-    let (_temp, mut request) = crate::regressions_tests::fixture(source);
-    for development in [false, true] {
-        request.development = development;
-        request.out = request
-            .out
-            .with_file_name(["release", "dev"][development as usize]);
-        let result = crate::build(&request);
-        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let mut launches = vec![];
-        for file in walkdir(&request.out) {
-            let html = std::fs::read_to_string(&file).unwrap();
-            if let Some((_, script)) = html.split_once("<script data-exact-route-requests>") {
-                launches.extend(
-                    ["list", "detail", "other"]
-                        .into_iter()
-                        .filter(|name| script.contains(&format!("row.name!=={}", quote(name)))),
-                );
-            }
-        }
-        assert_eq!(launches, ["detail"], "development {development}");
-    }
-}
-
-/// `route.params.id == route.params.slug` at `/items/:id`, where `slug` is unbound and so "":
-/// the route's own `id` is never empty, so the comparison is false there.
-#[test]
-fn a_comparison_with_an_unbound_parameter_folds_on_the_route() {
-    let gate = Term::Eq(Box::new(Term::Param(0)), Box::new(Term::Param(1)));
-    let decided = [&[0][..], &[1], &[]].map(|own| decide(&gate, Some(own), "items").1);
-    let closed = Some(Value::Bool(false));
-    assert_eq!(decided, [closed.clone(), closed, Some(Value::Bool(true))]);
-}
-
-#[cfg(test)]
-fn second_route_places(own: Own) {
-    let route = |name: &str, pattern: &str, notfound| exact_route::Route {
-        name: name.into(),
-        pattern: pattern.into(),
-        parent: None,
-        tab: false,
-        notfound,
-    };
-    let table = exact_route::Table {
-        routes: vec![
-            route("missing", "", true),
-            route("pair", "/pair/:a/:b", false),
-            route("swap", "/swap/:c/:a", false),
-        ],
-    };
-    assert_eq!(own(&table, 2), [2, 0]);
-}
-
-#[test]
-fn a_route_decides_a_test_of_its_own_path_parameter() {
-    notes_detail_gate(own_params);
-    second_route_places(own_params);
-    // Seeds: every parameter of the table taken as the route's own; the route's parameters
-    // placed in its own pattern's order rather than the table's.
-    let every: Own = |_, _| (0..8).collect();
-    assert!(std::panic::catch_unwind(|| notes_detail_gate(every)).is_err());
-    let pattern: Own = |table, route| {
-        let own = exact_route::Table {
-            routes: vec![table.routes[route].clone()],
-        };
-        (0..own.param_names().len() as u16).collect()
-    };
-    assert!(std::panic::catch_unwind(|| second_route_places(pattern)).is_err());
-}
-
-#[cfg(test)]
-fn an_or_gate_is_open_on_its_route(
-    at: impl Fn(&Term, &str) -> Option<Value>,
-) -> Result<(), String> {
-    let source = include_str!("../tests/route-requests/route-gate.contract");
-    let original = r#"route.name == "detail" and query != "mute""#;
-    let mut published = 0;
-    for gate in [
-        r#"query == "a" or route.name == "detail""#,
-        r#"route.name == "detail" or query == "a""#,
-    ] {
-        let source = source.replace(original, gate);
-        let (temp, mut request) = crate::regressions_tests::fixture(&source);
-        let (plan, _) = contract::compile_path_mapped(&request.app.join("app.contract")).unwrap();
-        let set = LaunchSet::<String>::derive(&plan);
-        let [row] = &set.rows[..] else {
-            panic!("{gate}: {set:?}")
-        };
-        let decided = [at(&row.gate, "archive"), at(&row.gate, "detail")];
-        if decided != [None, Some(Value::Bool(true))] {
-            return Err(format!("{gate}: {decided:?}"));
-        }
-        // The published call at the detail route is unguarded, as the decided gate is.
-        request.development = false;
-        let result = crate::build(&request);
-        assert_eq!(result.exit_code, 0, "{gate}: {:?}", result.findings);
-        for file in walkdir(&request.out) {
-            let html = std::fs::read_to_string(&file).unwrap();
-            let Some((_, script)) = html.split_once("<script data-exact-route-requests>") else {
-                continue;
-            };
-            if !script.contains(r#"row.name!=="detail""#) {
-                continue;
-            }
-            let calls = script.split_once("for(const send of [").unwrap().1;
-            let calls = calls.split_once("])send?.()").unwrap().0;
-            assert!(
-                calls.starts_with("start(") && !calls.contains('?'),
-                "{gate}: {calls}"
-            );
-            published += 1;
-        }
-        drop(temp);
-    }
-    assert_eq!(published, 2, "one launch script per order");
-    Ok(())
-}
-
-#[cfg(test)]
-fn walkdir(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let mut files = vec![];
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            files.extend(walkdir(&path));
-        } else if path.extension().is_some_and(|e| e == "html") {
-            files.push(path);
-        }
-    }
-    files
-}
-
-#[test]
-fn an_or_gate_holds_its_negated_condition_in_its_other_way() {
-    an_or_gate_is_open_on_its_route(|t, name| at(t, name, &mut vec![])).unwrap();
-    // Seed: a branch holds its condition as written, and not what its negation implies.
-    let literal = |t: &Term, name: &str| match t {
-        Term::If(c, a, b) if at(c, name, &mut vec![]).is_none() => {
-            let a = at(a, name, &mut vec![(&**c, true)])?;
-            (Some(&a) == at(b, name, &mut vec![(&**c, false)]).as_ref()).then_some(a)
-        }
-        t => at(t, name, &mut vec![]),
-    };
-    assert!(an_or_gate_is_open_on_its_route(literal).is_err());
-}
-
-#[test]
-#[ignore = "Publishes both modes and both request entry paths around the cold selection boundary"]
-fn cold_transport_selection_agrees_across_publication_modes_at_the_boundary() {
-    const SOURCE: &str = include_str!("../../apps/web-fixture/delivery-turn/startup/app.contract");
-    let split = SOURCE
-        .find("            if visit.name == \"other\" and marks != 0\n")
-        .unwrap();
-    let (shell, panels) = SOURCE.split_at(split);
-    let sections: Vec<_> = panels.split_inclusive(" : `Marked ${marks}`)\n").collect();
-    assert_eq!(sections.len(), 128);
-    for (count, size, expected) in [(62, 1193, false), (63, 1211, true)] {
-        let source = format!("{shell}{}", sections[..count].concat());
-        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
-        let (plan, _) = contract::compile_path_mapped(&request.app.join("app.contract")).unwrap();
-        assert_eq!(
-            plan.nodes.len() + plan.bindings.len() + plan.regions.len() + plan.arms.len(),
-            size
-        );
-        let selected = [false, true].map(|development| {
-            request.development = development;
-            request.out = request
-                .out
-                .with_file_name(if development { "dev" } else { "release" });
-            let result = crate::build(&request);
-            assert_eq!(result.exit_code, 0, "{development}: {:?}", result.findings);
-            ["index.html", "routes/1.html", "other/index.html"].map(|file| {
-                std::fs::read_to_string(request.out.join(file))
-                    .unwrap()
-                    .contains("function startupBoundary(activate)")
-            })
-        });
-        eprintln!("{count} panels, {size} rows: {selected:?}");
-        assert_eq!(
-            selected,
-            [[expected, expected, false]; 2],
-            "{size} authored view rows"
-        );
-    }
-}
+#[path = "route_requests_tests.rs"]
+mod tests;

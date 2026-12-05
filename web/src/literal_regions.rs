@@ -406,10 +406,7 @@ pub(super) fn opening(plan: &Plan) -> String {
         )
 }
 
-pub(super) const DOOR_GUARD: &str =
-    "if(!('navigation' in window)||!navigation||typeof NavigationPrecommitController!=='function')return;";
-pub(super) const DOOR_HANDLER: &str =
-    "},handler(){try{activate();}catch(error){regionFallback(event,error);}}});};\nnavigation.addEventListener('navigate',regionDoor);";
+pub(super) const DOOR_GUARD: &str = "if(!window.navigation)return;";
 // Admission restricts navigation to a single forward of the carried address.
 pub(super) const PREPARE_CONTINUATION: &str =
     "const name=routeURL(destination).row.name,paint=regionPrepareView(name,regionViews.get(name),destination);";

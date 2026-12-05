@@ -934,9 +934,33 @@ export { onResize, onIntersect } from './observers.js';
 export { decorationRecord, atomFacesRecord } from './shape.js';
 // ---------------------------------------------------------------- the roster (runner/src/stdlib.rs)
 export * from './roster.js'; // the roster's pure entries
-// the router (LLP 1038), its own file
-export * from './router.js';
-import { routerValid } from './router.js';
+// Legacy duplicate JS router retired (LLP 1210.004 D2); pure pattern helpers stay in route-pattern.js.
+export { canonical, locationOf, segmentOf, routes, routeAt, routeMatches, Routes } from './route-pattern.js';
+const retiredRouter = name => () => { throw new Refusal(`legacy host/web-js router (${name}) is retired; use exact-static-web compiled route codec`); };
+export const routerValid = () => true;
+export const launch = retiredRouter('launch');
+export const carryRouter = retiredRouter('carryRouter');
+export const router = retiredRouter('router');
+export const navigationRoots = () => {};
+export const navigateTo = () => {};
+export const navigateRoot = () => false;
+export const pageHistory = () => null;
+export const goTo = () => 'legacy host/web-js router is retired';
+export const setShared = () => {};
+export const x_open = retiredRouter('open');
+export const x_push = retiredRouter('push');
+export const x_replace = retiredRouter('replace');
+export const x_back = retiredRouter('back');
+export const x_select = retiredRouter('select');
+export const x_go = retiredRouter('go');
+export const x_stack = retiredRouter('stack');
+export const x_top = retiredRouter('top');
+export const x_depth = retiredRouter('depth');
+export const x_params = retiredRouter('params');
+export const x_fragment = retiredRouter('fragment');
+export const x_searchParam = retiredRouter('searchParam');
+export const x_sharedFiles = retiredRouter('sharedFiles');
+export const x_path = retiredRouter('path');
 export { queues, gated } from './schedule.js'; // queued sends and gated tasks (LLP 1092), their own file
 export { timerWaits } from './timer-waits.js';
 export { resEach } from './each.js';

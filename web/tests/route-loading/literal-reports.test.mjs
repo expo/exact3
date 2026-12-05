@@ -183,9 +183,9 @@ test('A9 a literal link opens under a policy that blocks eval', async () => {
     return errors;
   }, [], {csp: true, admitted: true});
   const publication = build(code, cli);
-  await inBrowser(browser, publication, 'precommit', async ({page, open, transfers, documents}) => {
+  await inBrowser(browser, publication, 'without-precommit', async ({page, open, transfers, documents}) => {
     await open();
-    assert.equal(await page.evaluate(() => typeof NavigationPrecommitController), 'function');
+    assert.equal(await page.evaluate(() => typeof NavigationPrecommitController), 'undefined');
     await clickRoute(page, 'open', 'item');
     assert.deepEqual(documents, ['/'], 'a policy that blocks eval opens the link in the same document');
     const {continuation, templates} = publication.regions;

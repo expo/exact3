@@ -53,6 +53,7 @@ pub(crate) struct SharedFacts {
     pub(crate) indexed: OnceCell<bool>,
     pub(crate) has_destructive: OnceCell<bool>,
     pub(crate) has_each_region: OnceCell<bool>,
+    pub(crate) url_prelude: OnceCell<String>,
 }
 
 /// Whole-plan (`route_arms == None`) facts shared across per-route projections in O(1).

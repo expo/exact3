@@ -77,7 +77,7 @@ function initialize({strip, noApi, seed, countWindow, countRetry, mode}, countRe
         url: location.pathname, view: this.text(view),
       };
     },
-    holdBack(phase = 'precommitHandler') {
+    holdBack(phase = 'handler') {
       let release;
       const open = new Promise((resolve, reject) => {
         release = failure => failure ? reject(new Error(failure)) : resolve();
@@ -166,11 +166,8 @@ function initialize({strip, noApi, seed, countWindow, countRetry, mode}, countRe
   NavigateEvent.prototype.intercept = function(options) {
     matrix.options.push([this.navigationType, Object.hasOwn(options, 'precommitHandler')]);
     const {precommitHandler, ...compatible} = options;
-    if (strip || !precommitHandler) return intercept.call(this, compatible);
-    return intercept.call(this, {...compatible, precommitHandler(...args) {
-      matrix.traversalTiming.push(['precommit', !!matrix.inTraverse]);
-      return precommitHandler.apply(this, args);
-    }});
+    if (strip && precommitHandler) throw new Error('precommitHandler must not be passed');
+    return intercept.call(this, compatible);
   };
   api.entries = function() {
     matrix.enumerations++;

@@ -287,7 +287,7 @@ async function drive(engine, site, run, options) {
       await page.goto(origin.href);
       // A guard that refuses the door imports no press loader.
       if (html(site, '/').includes(press)) await page.waitForFunction(() =>
-        self.doors > 0 || !self.navigation || typeof NavigationPrecommitController !== 'function');
+        self.doors > 0 || !self.navigation);
       const open = page.getByTestId('open');
       await open.waitFor();
       const point = await open.boundingBox();
@@ -307,8 +307,7 @@ async function drive(engine, site, run, options) {
 async function nativeDoor(site, capability, form, seed) {
   await drive('chromium', site, async ({page, open, arrived, responses, transfers}) => {
     assert.ok(site.regions, 'the source is a cold deferred document');
-    assert.deepEqual(await page.evaluate(() => ['navigation' in window, typeof NavigationPrecommitController]),
-      capability === 'navigation' ? [false, 'function'] : [true, 'undefined']);
+    assert.equal(await page.evaluate(() => 'navigation' in window), false);
     if (form) {
       await page.getByTestId('validate').click();
       assert.equal(await page.getByTestId('draft').getAttribute('aria-invalid'), 'true');
@@ -336,10 +335,8 @@ async function nativeDoor(site, capability, form, seed) {
 }
 
 for (const [shape, site] of [['literal form', () => literal], ['request route', () => release]]) {
-  for (const capability of shape === 'literal form' ? ['navigation', 'NavigationPrecommitController'] : ['navigation']) {
-    test(`${shape} opens a new document without ${capability}`, () =>
-      nativeDoor(site(), capability, shape === 'literal form'), 10000);
-  }
+  test(`${shape} opens a new document without navigation`, () =>
+    nativeDoor(site(), 'navigation', shape === 'literal form'), 10000);
 }
 
 test('the door without press listeners also falls back without either capability', async () => {
@@ -350,7 +347,7 @@ test('the door without press listeners also falls back without either capability
 }, 10000);
 
 test('the native fallback check refuses an unguarded press door', () =>
-  assert.rejects(() => nativeDoor(literal, 'NavigationPrecommitController', true,
+  assert.rejects(() => nativeDoor(literal, 'navigation', true,
     html => replaceOnce(html, literalDoorGuard, '')),
   /the unsupported door makes no template or continuation requests/), 10000);
 
@@ -1287,7 +1284,7 @@ test('a staged navigate turn joins its pressed template', () => {
     .replace('  state count = 0', '  state count = 0\n  state target = ""')
     .replace('    nav = go(nav, "/other")', '    nav = go(nav, target == "" ? url : target)'));
   const loader = readFileSync(join(site.out, pressModule(site.out)), 'utf8');
-  assert.ok(loader.includes('precommitHandler(controller)'), 'the publication stages the navigate turn');
+  assert.ok(loader.includes('fetchCode') && !loader.includes('precommitHandler'), 'the publication stages the navigate turn without precommitHandler');
   return joinPress('chromium', 'uncacheable', {site});
 }, 10000);
 

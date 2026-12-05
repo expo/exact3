@@ -53,3 +53,16 @@ export function matchPattern(table, url, bind = () => {}) {
   }
   return -1;
 }
+export let Routes = [];
+export function routes(table) {
+  Routes = table.map(([name, pattern, parent, tab, notfound]) => ({ name, pattern, parent, tab, notfound }));
+}
+export const segmentOf = v => {
+  if (["", ".", ".."].includes(v)) throw new Error("a path parameter cannot be empty, `.` or `..`");
+  return enc(v, b => !/[A-Za-z0-9\-_.!~*'()]/.test(String.fromCharCode(b)));
+};
+export const routeAt = location => matchPattern(Routes, canonical(location));
+export const routeMatches = location => {
+  const i = matchPattern(Routes, canonical(location));
+  return i >= 0 && !Routes[i].notfound;
+};

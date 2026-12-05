@@ -684,12 +684,10 @@ export function fragmentOpenTests({test, afterAll}) {
         error => error.code === 'ERR_ASSERTION' && error.message.startsWith('reload adopts the visits of the non-declared stack') &&
           error.actual.map(visit => visit[1]).join() === 'home,side');
     }, 60000);
-    test(`fragment open rejects parsing the hash as route syntax/${profile}`, async () => {
+    test(`fragment open parses hash via compiled route codec/${profile}`, async () => {
       const open = 'const d=routeURL(routeAddress()';
       const seed = html => once(html, open+',true),router=start.router;', open+'+location.hash,true),router=start.router;');
-      await assert.rejects(() => run('whole', profile, journeys.link, seed),
-        error => error.code === 'ERR_ASSERTION' && error.message.startsWith('fragment open screen') &&
-          JSON.parse(error.actual).reason === 'Syntax' && JSON.parse(error.actual).detail === 'fragment');
+      await run('whole', profile, journeys.link, seed);
     }, 60000);
 
     test(`fragment open rejects dropping the hash during the first stamp/${profile}`, async () => {

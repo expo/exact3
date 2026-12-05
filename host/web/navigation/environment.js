@@ -1,5 +1,5 @@
 import { beneathApp } from "./type.js";
-import { AGENT_ADMITTED, agentParameters } from "./routes.js";
+import { AGENT_ADMITTED, agentParameters } from "./projection.js";
 // Read safe-area insets from probe padding and keyboard height from the visual viewport
 let probe;
 export function environment() {

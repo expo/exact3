@@ -8,7 +8,7 @@ import {dirname, join, relative} from 'node:path';
 import {measureBytes} from '../bar-driver.mjs';
 import {admissionFixtures, flattenedSource, literalSource} from './admission-fixtures.mjs';
 
-export const literalDoorGuard = "if(!('navigation' in window)||!navigation||typeof NavigationPrecommitController!=='function')return;";
+export const literalDoorGuard = "if(!window.navigation)return;";
 export const doorGuard = "if(!window.navigation)return;";
 // An existing request door can gain only the Navigation API presence check.
 const guardBrotliGrowth = 63;

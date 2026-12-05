@@ -1,4 +1,4 @@
-import { log } from "./routes.js";
+import { log } from "./projection.js";
 import { textSource, textPosition } from "./selection.js";
 // LLP 1069.001 D4: restore controlled choices after options change or an edit is refused.
 // After the input action (`acted`), keep the person's choice.
