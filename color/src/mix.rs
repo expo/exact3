@@ -1,6 +1,7 @@
 //! Colour interpolation (CSS Color 4 §12).
 
-use crate::{linear_to_srgb, srgb_to_linear, Space, Wide};
+use crate::{linear_to_srgb, rem_euclid_f64, srgb_to_linear, Space, Wide};
+use alloc::{format, string::String};
 
 /// A `<color-interpolation-method>` space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -242,7 +243,7 @@ impl MixSpace {
 
 /// a/b to chroma/hue (degrees).
 fn polar([l, a, b]: [f64; 3]) -> [f64; 3] {
-    let h = libm::atan2(b, a).to_degrees().rem_euclid(360.0);
+    let h = rem_euclid_f64(libm::atan2(b, a).to_degrees(), 360.0);
     [l, libm::sqrt(a * a + b * b), h]
 }
 
@@ -257,7 +258,7 @@ fn rgb_to_hsl([r, g, b]: [f64; 3]) -> [f64; 3] {
     let h = if d == 0.0 {
         0.0
     } else if max == r {
-        60.0 * ((g - b) / d).rem_euclid(6.0)
+        60.0 * rem_euclid_f64((g - b) / d, 6.0)
     } else if max == g {
         60.0 * ((b - r) / d + 2.0)
     } else {
@@ -420,7 +421,7 @@ pub fn mix(a: &Wide, b: &Wide, t: f64, how: Interpolation) -> ([f64; 3], f64) {
     for i in 0..3 {
         let v = pa[i] + (pb[i] - pa[i]) * t;
         c[i] = if space.is_polar() && i == hi {
-            v.rem_euclid(360.0)
+            rem_euclid_f64(v, 360.0)
         } else if alpha > 0.0 {
             v / alpha
         } else {

@@ -6,6 +6,16 @@
 //! colour arithmetic, so host libm rounding cannot change Forma's IR or digests.
 //! Cubes use explicit multiplication rather than `powi`'s unspecified precision.
 
+#![cfg_attr(not(feature = "std"), no_std)]
+extern crate alloc;
+
+#[allow(unused_imports)]
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+
 mod mix;
 mod named;
 pub use mix::{hue_arc, mix, HueMethod, Interpolation, MixSpace};
@@ -359,7 +369,7 @@ fn component(t: &str) -> Option<Arg> {
     for (unit, per_degree) in [
         ("deg", 1.0),
         ("grad", 0.9),
-        ("rad", 180.0 / std::f64::consts::PI),
+        ("rad", 180.0 / core::f64::consts::PI),
         ("turn", 360.0),
     ] {
         if let Some(v) = t.strip_suffix(unit) {
@@ -444,8 +454,17 @@ fn alpha_value(t: Option<&str>) -> Option<f64> {
     Some(a.clamp(0.0, 1.0))
 }
 
+pub(crate) fn rem_euclid_f64(x: f64, rhs: f64) -> f64 {
+    let r = x % rhs;
+    if r < 0.0 {
+        r + rhs.abs()
+    } else {
+        r
+    }
+}
+
 fn channel(v: f64) -> u8 {
-    v.clamp(0.0, 255.0).round() as u8
+    libm::round(v.clamp(0.0, 255.0)) as u8
 }
 
 /// The 8-bit colour and the colour as written.
@@ -517,7 +536,7 @@ fn legacy(name: &str, body: &str) -> Option<(Rgba8, Wide)> {
                     b: channel(b * 255.0),
                     a,
                 },
-                written(space, [h.rem_euclid(360.0), s * 100.0, l * 100.0]),
+                written(space, [rem_euclid_f64(h, 360.0), s * 100.0, l * 100.0]),
             ))
         }
         _ => None,
@@ -525,7 +544,7 @@ fn legacy(name: &str, body: &str) -> Option<(Rgba8, Wide)> {
 }
 
 pub(crate) fn hsl(h: f64, s: f64, l: f64) -> (f64, f64, f64) {
-    let h = h.rem_euclid(360.0);
+    let h = rem_euclid_f64(h, 360.0);
     let f = |n: f64| {
         let k = (n + h / 30.0) % 12.0;
         let a = s * l.min(1.0 - l);
@@ -581,7 +600,7 @@ fn wide(name: &str, body: &str) -> Option<Wide> {
     }
     if polar {
         v[1] = v[1].max(0.0);
-        v[2] = v[2].rem_euclid(360.0);
+        v[2] = rem_euclid_f64(v[2], 360.0);
     }
     let mut missing = [false; 4];
     for (i, part) in parts.iter().enumerate() {
@@ -708,7 +727,7 @@ impl Wide {
 }
 
 fn quantized(alpha: f64) -> f64 {
-    (alpha * 255.0).round() / 255.0
+    libm::round(alpha * 255.0) / 255.0
 }
 
 /// Linear components, sRGB-encoded and clipped to 8 bits.

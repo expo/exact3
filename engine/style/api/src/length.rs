@@ -1,6 +1,8 @@
 //! Pure authored lengths, geometry primitives, and gradient/shadow descriptors
 //! (LLP 1210.000 D1; zero Taffy/layout code).
 
+use alloc::string::String;
+
 /// Most shadows one `box-shadow` takes: a bound on what crosses to a host.
 pub const MAX_SHADOWS: usize = 8;
 

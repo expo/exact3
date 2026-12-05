@@ -1,5 +1,9 @@
 //! Style boundary: pure CSS style enums, colors, lengths, `StyleId`/`StyleMask`
 //! (LLP 1210.000 D1) and development style trace records (LLP 1172.020 E10).
+#![cfg_attr(not(feature = "std"), no_std)]
+extern crate alloc;
+
+use alloc::{boxed::Box, string::String, vec::Vec};
 use serde::{Deserialize, Serialize};
 
 pub mod color;

@@ -7,5 +7,9 @@ rust-version = "1.97"
 [lib]
 path = "src/lib.rs"
 
+[features]
+default = ["std"]
+std = ["serde/std"]
+
 [dependencies]
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }

@@ -9,6 +9,14 @@
 
 use crate::location::decode;
 use crate::{canonical, CheckError, Destination, Match, Params, PathError, Table};
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 impl Table {
     /// Parameter names in first-declaration order, each exactly once.

@@ -14,8 +14,14 @@
 //! the same ordinary records across the data seam; the plan's positional
 //! records are somebody else's conversion.
 
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+
+extern crate alloc;
+
+use alloc::{format, string::String, vec::Vec};
+use core::fmt;
 
 mod location;
 mod project;
@@ -23,7 +29,6 @@ mod router;
 mod table;
 
 use serde::{Deserialize, Serialize};
-use std::fmt;
 
 pub use location::{
     canonical, encode_uri_component, fragment_id, fragment_of, location_of, protocol_location_of,
@@ -63,7 +68,7 @@ impl Params {
     /// Set `name` to `value`; the value it replaced, if any.
     pub fn insert(&mut self, name: String, value: String) -> Option<String> {
         match self.find(&name) {
-            Ok(i) => Some(std::mem::replace(&mut self.0[i].1, value)),
+            Ok(i) => Some(core::mem::replace(&mut self.0[i].1, value)),
             Err(i) => {
                 self.0.insert(i, (name, value));
                 None
@@ -103,7 +108,7 @@ impl<const N: usize> From<[(String, String); N]> for Params {
     }
 }
 
-impl std::ops::Index<&str> for Params {
+impl core::ops::Index<&str> for Params {
     type Output = String;
     fn index(&self, name: &str) -> &String {
         self.get(name).expect("no entry found for key")
@@ -271,12 +276,12 @@ pub struct Refusal {
 
 macro_rules! display_error {
     ($($ty:ty),*) => {$(
-        impl std::fmt::Display for $ty {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        impl core::fmt::Display for $ty {
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
                 f.write_str(&self.message)
             }
         }
-        impl std::error::Error for $ty {}
+        impl core::error::Error for $ty {}
     )*};
 }
 display_error!(CheckError, PathError, Refusal);

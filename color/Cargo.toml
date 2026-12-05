@@ -10,6 +10,10 @@ publish = false
 name = "exact_color"
 crate-type = ["rlib"]
 
+[features]
+default = ["std"]
+std = ["exact-num/std"]
+
 [dependencies]
-exact-num = { path = "../num" }
+exact-num = { path = "../num", default-features = false }
 libm = "=0.2.16"

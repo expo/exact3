@@ -1,6 +1,7 @@
 //! CSS Scroll Snap 1's `scroll-snap-type` (§5.1) and `scroll-snap-align` (§6.1).
 
 use crate::schema::{ScrollSnapAlign, ScrollSnapType};
+use alloc::{format, vec::Vec};
 
 /// Where a snap area rests along one axis: its start, centre or end at the snapport's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

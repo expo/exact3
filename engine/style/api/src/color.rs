@@ -1,5 +1,9 @@
 //! Pure sRGB color types and parsing (LLP 1210.000 D1; zero Taffy/layout code).
 
+fn round_u8(v: f64) -> u8 {
+    (v.clamp(0.0, 255.0) + 0.5) as u8
+}
+
 /// A packed RGBA color, `0xRRGGBBAA`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Color(pub u32);
@@ -46,7 +50,7 @@ impl Color {
         }
         Color::parse_hex(text).or_else(|| match exact_color::parse(text)? {
             exact_color::Parsed::Legacy(c, _) => {
-                Some(Color::rgba(c.r, c.g, c.b, (c.a * 255.0).round() as u8))
+                Some(Color::rgba(c.r, c.g, c.b, round_u8(c.a * 255.0)))
             }
             _ => None,
         })
@@ -80,9 +84,8 @@ impl Color {
 
     /// Extended linear sRGB and alpha, sRGB-encoded and clipped.
     pub fn from_linear_srgb(c: [f64; 3], a: f64) -> Color {
-        let [r, g, b] =
-            c.map(|v| (exact_color::linear_to_srgb(v).clamp(0.0, 1.0) * 255.0).round() as u8);
-        Color::rgba(r, g, b, (a * 255.0).round() as u8)
+        let [r, g, b] = c.map(|v| round_u8(exact_color::linear_to_srgb(v).clamp(0.0, 1.0) * 255.0));
+        Color::rgba(r, g, b, round_u8(a * 255.0))
     }
 }
 

@@ -1,7 +1,7 @@
 //! O(V + R) live-stack structural projection with modal boundary splitting (LLP 1209 D1/D3).
 
 use crate::{Router, Table};
-use std::collections::HashMap;
+use alloc::{collections::BTreeMap, vec::Vec};
 
 /// Presentation of a route row inside a live session stack.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,7 +45,7 @@ pub fn project_stacks(
     router: &Router,
     presentations: &[StackPresentation],
 ) -> Vec<ProjectedVisit> {
-    let mut route_indices: HashMap<&str, usize> = HashMap::with_capacity(table.routes.len());
+    let mut route_indices: BTreeMap<&str, usize> = BTreeMap::new();
     let mut selected_tab_index: u32 = 0;
     for (i, r) in table.routes.iter().enumerate() {
         route_indices.insert(r.name.as_str(), i);

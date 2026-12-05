@@ -17,6 +17,7 @@ check = "cargo test -p exact-model"
 seeded = "cargo test -p exact-model mutants_are_found_with_minimal_schedules"
 interface = "model/src/protocol.rs"
 ceiling = 3300
+grow = [[100, "Convert exact-model to #![no_std] + alloc with feature-gated std (LLP 1210.000 D2)."]]
 
 [[piece]]
 path = "explore"
@@ -38,6 +39,7 @@ check = "cargo test -p exact-location"
 seeded = "cargo test -p exact-location seeded_"
 interface = "location/src/lib.rs"
 ceiling = 3700
+grow = [[150, "Convert exact-location to #![no_std] + alloc with feature-gated std (LLP 1210.000 D2)."]]
 
 [[piece]]
 path = "web"
@@ -464,6 +466,7 @@ check = "cargo test -p exact-layout-unit -p exact-layout -p exact-layout-block -
 seeded = "cargo test -p exact-layout-block -p exact-layout-grid --tests -- --exact receipt_edits_moves_removals_and_cached_return non_finite_aspect_ratio_refuses_before_layout non_finite_fractional_tracks_refuse_before_layout"
 interface = "layout/api/src/lib.rs"
 ceiling = 59000
+grow = [[250, "Convert layout leaf crates to #![no_std] + alloc with pure IEEE-754 float math (LLP 1210.000 D2)."]]
 
 [[piece]]
 path = "text"

@@ -3,6 +3,7 @@
 //! @ref LLP 1038 §3 — Location and the searchParam read; D1, D3, D8; LLP 1153 D5.
 
 use crate::Entry;
+use alloc::string::String;
 
 pub use exact_location::url::canonical;
 pub use exact_location::{

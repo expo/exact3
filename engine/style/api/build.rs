@@ -703,7 +703,7 @@ fn generate(schema: &Schema) -> String {
         "    pub fn count(self) -> u32 { self.words.iter().map(|w| w.count_ones()).sum() }\n",
         "    pub fn iter(self) -> impl Iterator<Item = StyleId> {\n",
         "        let mut words = self.words; let mut i = 0;\n",
-        "        std::iter::from_fn(move || {\n",
+        "        core::iter::from_fn(move || {\n",
         "            while i < words.len() {\n",
         "                let word = words[i];\n",
         "                if word == 0 { i += 1; continue; }\n",

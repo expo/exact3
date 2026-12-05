@@ -1,5 +1,12 @@
 //! Finite test domains, not sound abstractions of unbounded app data.
 use crate::*;
+#[allow(unused_imports)]
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 pub const SOURCE: Source = Source {
     file: 1,

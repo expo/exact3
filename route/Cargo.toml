@@ -8,9 +8,13 @@ license.workspace = true
 description = "A location, a retained stack per tab, and six pure verbs"
 publish = false
 
+[features]
+default = ["std"]
+std = ["exact-location/std", "serde/std"]
+
 [dependencies]
-exact-location = { path = "../location" }
-serde = { version = "1.0", features = ["derive"] }
+exact-location = { path = "../location", default-features = false }
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
 
 [dev-dependencies]
 serde_json = "1.0"

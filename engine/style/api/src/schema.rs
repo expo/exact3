@@ -3,7 +3,11 @@
 
 #![allow(missing_docs, clippy::all)]
 
-use std::borrow::Cow;
+use alloc::{
+    borrow::Cow,
+    string::{String, ToString},
+    vec::Vec,
+};
 
 include!(concat!(env!("OUT_DIR"), "/style_schema.rs"));
 
