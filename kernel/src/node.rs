@@ -2,39 +2,7 @@
 
 use crate::generated::NodeType;
 use crate::kernel::NodeRef;
-use crate::{PropList, StyleProps, ViewId};
-
-/// A node's own facts, as a document projection reads them (LLP 1048.004):
-/// a kernel node's ([`NodeRef::facts`]), or those of a node a render host
-/// holds for a document it writes from the runner's instance tree, with no
-/// kernel. Its children and the ids it references are the tree's to answer.
-#[derive(Debug, Clone, Copy)]
-pub struct NodeFacts<'a> {
-    /// Wire id.
-    pub id: ViewId,
-    /// Type.
-    pub node_type: NodeType,
-    /// Style rows.
-    pub style: &'a StyleProps,
-    /// Props.
-    pub props: &'a PropList,
-    /// Whether the node has host-known state looks (LLP 1121 D8).
-    pub has_looks: bool,
-    /// Whether the node is a root.
-    pub is_root: bool,
-    /// A `Text` inside a `Text`: an inline run of its paragraph.
-    pub inline_run: bool,
-    /// A symbol image whose `color` its author wrote, on it or on the
-    /// nearest ancestor that sets one ([`NodeRef::symbol_color_said`]).
-    pub symbol_color: bool,
-}
-
-impl NodeFacts<'_> {
-    /// Whether the node is an inline run of its parent paragraph.
-    pub fn is_inline_run(&self) -> bool {
-        self.inline_run
-    }
-}
+pub use exact_style_api::css::NodeFacts;
 
 impl<'a> NodeRef<'a> {
     /// This node's [`NodeFacts`].

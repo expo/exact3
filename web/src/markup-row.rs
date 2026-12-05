@@ -3,8 +3,8 @@ use super::{parse, text_binding, Content};
 use crate::vm_code as vm;
 use crate::{census::Census, expr::Scope, plan::Plan};
 use contract_syntax::{Component, Expr, File, Node, Span};
+use exact_engine_api::host_seams::web_runtime::WebRunner as Runner;
 use exact_plan::{ArmsId, BindingsRow, Code, NodesId, Opcode, RegionKind, RegionsId, Value};
-use exact_runner::Runner;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},

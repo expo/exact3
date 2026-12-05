@@ -7,7 +7,26 @@ fn app() -> std::path::PathBuf {
 
 #[test]
 fn pages_navigation_slice_holds_through_the_engine() {
-    let mut engine = exact_engine_interim::Interim::new(&app().join("app.contract"), 1).unwrap();
+    let mut engine = contract::compile_path(&app().join("app.contract"))
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                p,
+                1,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(
+                std::path::Path::new(&app().join("app.contract"))
+                    .parent()
+                    .unwrap()
+                    .to_path_buf(),
+            )
+        })
+        .unwrap();
     let report = exact_engine_slice::run(&mut engine, &app()).unwrap();
     assert!(report.failures().is_empty(), "{:?}", report.failures());
     assert_eq!(report.0.len(), 16);
@@ -16,7 +35,26 @@ fn pages_navigation_slice_holds_through_the_engine() {
 #[test]
 fn pages_cold_detail_and_authored_back_cancel_through_the_engine() {
     use exact_engine_api::*;
-    let mut engine = exact_engine_interim::Interim::new(&app().join("app.contract"), 1).unwrap();
+    let mut engine = contract::compile_path(&app().join("app.contract"))
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                p,
+                1,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(
+                std::path::Path::new(&app().join("app.contract"))
+                    .parent()
+                    .unwrap()
+                    .to_path_buf(),
+            )
+        })
+        .unwrap();
     assert_eq!(engine.open("/notes/2").unwrap(), "/notes/2");
     let work = engine.take_work();
     assert_eq!(
@@ -41,7 +79,9 @@ fn pages_cold_detail_and_authored_back_cancel_through_the_engine() {
     assert_eq!(engine.url(), "/");
     assert_eq!(
         engine.take_cancelled(),
-        vec![exact_engine_interim::Interim::info(&work[1].capability).ticket]
+        vec![
+            exact_engine_api::host_seams::web_runtime::WebEngine::info(&work[1].capability).ticket
+        ]
     );
     assert_eq!(
         engine.deliver(
@@ -133,8 +173,26 @@ fn pages_generated_urls_agree_with_location() {
                 let expected_admitted = expected
                     .as_ref()
                     .is_some_and(|url| table.open(url).is_ok() || fallback.open(url).is_ok());
-                let mut engine =
-                    exact_engine_interim::Interim::new(&app().join("app.contract"), 1).unwrap();
+                let mut engine = contract::compile_path(&app().join("app.contract"))
+                    .map_err(|e| e.to_string())
+                    .map(|p| {
+                        exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                            p,
+                            1,
+                            exact_engine_api::Viewport {
+                                width: 390.0,
+                                height: 844.0,
+                                font: 17.0,
+                            },
+                        )
+                        .with_app_dir(
+                            std::path::Path::new(&app().join("app.contract"))
+                                .parent()
+                                .unwrap()
+                                .to_path_buf(),
+                        )
+                    })
+                    .unwrap();
                 let actual = engine.open(&url).ok();
                 let actual_admitted = actual.is_some()
                     && matches!(

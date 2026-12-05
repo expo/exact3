@@ -1,6 +1,6 @@
 use crate::load;
-use exact_kernel::svg::scene::{Item, Kind, TextRun};
-use exact_kernel::FontStyle;
+use exact_style_api::FontStyle;
+use exact_vector::svg::scene::{Item, Kind, TextRun};
 
 fn runs(body: &str) -> Vec<TextRun> {
     let loaded = load(&format!("<svg viewBox=\"0 0 200 40\">{body}</svg>")).unwrap();
@@ -258,12 +258,12 @@ fn a_text_paint_server_resolves_as_a_shapes_does() {
     let color = |i: usize| runs[i].fill.as_ref().map(|f| f.color.resolve(false));
     assert_eq!(
         color(0),
-        Some(exact_kernel::Color(0xff0000ff)),
+        Some(exact_style_api::Color(0xff0000ff)),
         "the fallback"
     );
     assert_eq!(
         color(1),
-        Some(exact_kernel::Color(0x0000ffff)),
+        Some(exact_style_api::Color(0x0000ffff)),
         "the one stop"
     );
     assert!(

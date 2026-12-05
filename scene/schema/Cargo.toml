@@ -9,6 +9,13 @@ build = "build.rs"
 [features]
 default = ["std"]
 std = []
+# Opt-in DOM identity, sorted collections, PropValue/PropList, and form control value helpers
+# extracted from kernel/src/ (LLP 1210.000 D1). Excluded from default/--no-default-features (P9).
+dom = ["std", "dep:exact-num", "dep:smol_str"]
+
+[dependencies]
+exact-num = { path = "../../num", optional = true }
+smol_str = { version = "0.2.2", optional = true }
 
 [build-dependencies]
 serde = { version = "1", features = ["derive"] }

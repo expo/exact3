@@ -16,8 +16,8 @@ mod text_tests;
 
 pub use lower::{MAX_DEPTH, MAX_ELEMENTS};
 
-use exact_kernel::svg::scene::{self, Scene};
-use exact_kernel::{Kernel, Op};
+use exact_vector::svg::scene::{self, Scene};
+use exact_vector::svg::tree::{SvgArena as Kernel, SvgOp as Op, SvgTree};
 use std::fmt;
 
 /// Why a file is not an SVG this host reads, with the line it was found on.
@@ -230,7 +230,10 @@ pub struct Loaded {
 }
 
 /// Nothing presented: an image has no running animation (§3).
-fn still(_: exact_kernel::NodeKey, _: exact_motion::Property) -> Option<exact_motion::Value> {
+fn still(
+    _: exact_scene_schema::dom::NodeKey,
+    _: exact_motion::Property,
+) -> Option<exact_motion::Value> {
     None
 }
 
@@ -238,9 +241,9 @@ fn still(_: exact_kernel::NodeKey, _: exact_motion::Property) -> Option<exact_mo
 /// processing as [`parse`].
 pub fn load(text: &str) -> Result<Loaded, Error> {
     let document = parse(text)?;
-    let mut kernel = Kernel::with_monospace_on_demand();
+    let mut kernel = Kernel::new();
     kernel
-        .apply(document.root, 0, &document.ops)
+        .apply(&document.ops)
         .map_err(|e| Error::at(0, format!("the kernel refused the document: {e:?}")))?;
     Ok(Loaded { kernel, document })
 }
@@ -278,7 +281,7 @@ impl Loaded {
     /// by `exact_runner::svg_islands`'s rule for a plan: a `mask` or
     /// `filter` element, or `filter` set on an SVG element.
     pub fn islands(&self) -> bool {
-        use exact_kernel::NodeType;
+        use exact_scene_schema::NodeType;
         self.document.ops.iter().any(|op| {
             let Op::CreateView { id, .. } = op else {
                 return false;
@@ -476,7 +479,7 @@ mod tests {
                     };
                     assert_eq!(
                         shape.fill.as_ref().unwrap().color.resolve(false),
-                        exact_kernel::Color(0xff0000ff),
+                        exact_style_api::Color(0xff0000ff),
                         "{text}"
                     );
                 }
@@ -649,7 +652,7 @@ mod tests {
                 if !attrs.is_empty() {
                     assert_eq!(
                         fill.color.resolve(false),
-                        exact_kernel::Color(0x0000ffff),
+                        exact_style_api::Color(0x0000ffff),
                         "{text}"
                     );
                 }
@@ -706,7 +709,7 @@ mod tests {
     }
 
     fn check_expansion_limits(deadline: Option<std::time::Duration>) {
-        use exact_kernel::svg::scene::Limit;
+        use exact_vector::svg::scene::Limit;
         const NS: &str = "xmlns=\"http://www.w3.org/2000/svg\"";
         let zigzag =
             |n: usize| -> String { (0..n).map(|i| format!("l1 {}", i % 2)).collect::<String>() };

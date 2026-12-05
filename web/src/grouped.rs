@@ -2,17 +2,14 @@
 //! neutral column and leaves adjacency and paint to the browser.
 
 use crate::plan::Plan;
-use exact_kernel::{
-    style::{
-        relative::{self, Unit},
-        roles,
-    },
-    ColorValue,
-};
 use exact_plan::{
     ArmsId, BindingKind, BindingsId, Code, NodesId, Opcode, RegionKind, StrId, Value,
 };
 use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::css::{
+    relative::{self, Unit},
+    roles, ColorValue,
+};
 use exact_style_api::{
     metrics::{self, Column},
     MetricValue, StyleId,
@@ -216,7 +213,8 @@ fn css_length(text: &str) -> String {
     match relative::named_length(text) {
         Some(unit @ Unit::Ramp(_)) => {
             let medium = relative::MEDIUM;
-            let amount = unit.basis(medium, medium, 1.0, &Default::default()) / medium;
+            let amount =
+                unit.basis(medium, medium, 1.0, &exact_style_api::css::Env::default()) / medium;
             format!("{amount}rem")
         }
         _ => text.to_owned(),
@@ -291,8 +289,14 @@ fn fixed_length(plan: &Plan, node: &exact_plan::NodesRow, id: StyleId) -> Option
         }
         styles
     } else {
-        let mut styles = exact_kernel::StyleProps::default();
-        exact_runner::bridge::set_binding_style(&mut styles, &binding, &value, plan).ok()?;
+        let mut styles = exact_style_api::css::StyleProps::default();
+        exact_engine_api::host_seams::bridge::set_binding_style(
+            &mut styles,
+            &binding,
+            &value,
+            plan,
+        )
+        .ok()?;
         styles
     };
     let declaration = crate::projection::styles::declaration(&styles, id, plan).ok()?;
@@ -356,7 +360,7 @@ pub(crate) fn selected(plan: &exact_plan::Plan) -> bool {
 
 pub(crate) fn document_sheet(
     plan: &Plan,
-    runner: &exact_runner::Runner<()>,
+    runner: &exact_engine_api::host_seams::web_runtime::WebRunner<()>,
     changes_route: bool,
 ) -> String {
     let mut document = Plan::new(plan);

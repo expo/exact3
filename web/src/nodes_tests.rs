@@ -554,7 +554,7 @@ fn seeded_viewport_metadata_refuses_conflicting_values() {
 }
 #[test]
 fn image_sources_refuse_unsafe_constant_urls_by_name() {
-    use exact_kernel::PropValue;
+    use exact_scene_schema::dom::PropValue;
     use exact_scene_schema::PropId;
     for source in [
         "javascript:alert(1)",
@@ -669,7 +669,7 @@ fn seeded_email_selection_hook_refuses_missing_and_duplicate_anchors() {
 
 #[test]
 fn href_refuses_unsafe_constant_and_svg_urls_by_name() {
-    use exact_kernel::PropValue;
+    use exact_scene_schema::dom::PropValue;
     use exact_scene_schema::PropId;
     for bad in [
         "javascript:alert(1)",
@@ -733,7 +733,7 @@ fn chrome_properties_without_a_presenter_refuse_with_the_mechanism_and_fix() {
         );
         let result = props::attribute(
             id,
-            &exact_kernel::PropValue::Bool(true),
+            &exact_scene_schema::dom::PropValue::Bool(true),
             "button",
             nodes::HTML,
             &[],
@@ -751,7 +751,7 @@ fn chrome_properties_without_a_presenter_refuse_with_the_mechanism_and_fix() {
 fn grouped_separator_uses_its_site_presentation() {
     let emission = props::attribute(
         P::GroupedRowSeparator,
-        &exact_kernel::PropValue::Bool(true),
+        &exact_scene_schema::dom::PropValue::Bool(true),
         "div",
         nodes::HTML,
         &[],

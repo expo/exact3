@@ -69,10 +69,10 @@ fn focus_guide_keeps_the_native_hint_and_emits_no_web_bytes() {
         );
         if !hint.is_empty() {
             let plan = contract::compile(&source).unwrap();
-            let native = exact_runner::Runner::boot(
+            let native = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
                 plan,
                 (),
-                exact_kernel::Kernel::with_monospace(),
+                exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
                 Default::default(),
                 "/",
             )
@@ -82,7 +82,7 @@ fn focus_guide_keeps_the_native_hint_and_emits_no_web_bytes() {
                 .node_by_key(kernel.find_by_test_id("container")[0])
                 .unwrap();
             assert_eq!(
-                node.props.str(exact_kernel::PropId::FocusGuide),
+                node.props.str(exact_scene_schema::PropId::FocusGuide),
                 Some("auto")
             );
         }

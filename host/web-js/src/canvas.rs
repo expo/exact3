@@ -5,7 +5,7 @@
 //! `html` rule reads `--exact-root-background` (`neutral.css`). A static background sets it in a `:root` rule of the
 //! page's first sheet, there before the runtime runs; a bound one sets it on the `html` element (rows.rs, said.js `canvasColor`).
 
-use exact_kernel::style::{Color, ColorValue};
+use exact_style_api::css::{Color, ColorValue};
 
 /// The `:root` rule that gives the canvas the root's background, from its class `css`, unless the kernel reads that
 /// colour as translucent in either scheme; a `var()` it cannot read is taken as written. A bound background is not in

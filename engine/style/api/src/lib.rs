@@ -24,7 +24,10 @@ pub use length::{
 };
 pub use schema::*;
 pub use snap::SnapAlign;
-pub use symbol::{apple_symbol_name, Icon, WHITE_SPACE_PRE_WRAP};
+pub use symbol::{
+    apple_symbol_name, symbol, symbol_glyph, symbol_path, symbol_path_in, symbol_role, Icon,
+    SymbolPath, SymbolSet, SYMBOL_ROLES, WHITE_SPACE_PRE_WRAP,
+};
 
 /// A public source identity and its half-open byte range, with one-based positions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

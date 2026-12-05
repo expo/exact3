@@ -108,14 +108,14 @@ struct Read {
     title: String,
 }
 
-fn test_id(k: &exact_kernel::Kernel, id: u32) -> String {
+fn test_id(k: &exact_engine_api::host_seams::web_runtime::WebDom, id: u32) -> String {
     k.node(id)
         .and_then(|n| n.props.str(PropId::TestId).map(str::to_owned))
         .unwrap_or_else(|| format!("#{id}"))
 }
 
 /// The kernel's reading: each route's bar header, and the selected route's bar title.
-fn kernel(runner: &exact_runner::Runner<()>) -> Read {
+fn kernel(runner: &exact_engine_api::host_seams::web_runtime::WebRunner<()>) -> Read {
     let k = runner.kernel();
     let handlers = runner.handlers();
     let pressed = |id| {
@@ -171,7 +171,10 @@ fn escape(s: &str) -> String {
 /// is printed, `bar-table {json}`, for the browser test to read the script's.
 #[test]
 fn the_renderer_marks_and_titles_each_bar_as_the_kernel_projects_it() {
-    crate::link::link_for_tests();
+    crate::link::link(crate::Linked {
+        router: Some(exact_engine_api::host_seams::routing),
+        ..crate::Linked::CORE
+    });
     let mut wrong = vec![];
     for row in rows() {
         let source = match row.whole {
@@ -180,10 +183,18 @@ fn the_renderer_marks_and_titles_each_bar_as_the_kernel_projects_it() {
                 .replace("ROUTE", row.route)
                 .replace("BODY", &row.body.replace("HEADING", HEADING)),
         };
-        let (host, _) = crate::Host::boot(&plan(&source), (), Default::default(), "/").unwrap();
-        let document = crate::document::project(host.runner()).unwrap();
+        let decoded = exact_plan::Plan::decode(&plan(&source)).unwrap();
+        let runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
+            decoded,
+            (),
+            exact_engine_api::host_seams::web_runtime::WebDom::new(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let document = crate::document::project(&runner).unwrap();
         let web = rendered(&document.root, document.route_title.clone());
-        let native = kernel(host.runner());
+        let native = kernel(&runner);
         let marks: Vec<String> = native.marks.iter().map(|m| format!("\"{m}\"")).collect();
         println!(
             "bar-table {{\"name\":\"{}\",\"html\":\"{}\",\"marks\":[{}],\"title\":\"{}\",\"differs\":{}}}",

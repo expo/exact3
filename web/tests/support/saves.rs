@@ -1,6 +1,9 @@
 use super::saves_product::{self, Scenario};
-use exact_kernel::{Kernel, PropId};
-use exact_runner::{FailureKind, Outcome, Response, Runner, Value};
+use exact_engine_api::host_seams::{
+    web_runtime::{WebDom as Kernel, WebRunner as Runner},
+    FailureKind, Outcome, Response, Value,
+};
+use exact_scene_schema::PropId;
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -762,7 +765,15 @@ fn retired_callback(s: &Scenario) -> exact_engine_api::Verdict {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("app.contract");
     std::fs::write(&path, saves_product::source(s)).unwrap();
-    let mut e = exact_engine_interim::Interim::new(&path, 1).unwrap();
+    let mut e = exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+        contract::compile_path(&path).unwrap(),
+        1,
+        exact_engine_api::Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 17.0,
+        },
+    );
     e.open("/").unwrap();
     let first = e.take_work().remove(0);
     let response = |body| Reply::Response {

@@ -2,8 +2,8 @@ const _: &str = include_str!("../ratchets/root_height_css.toml");
 #[allow(dead_code)]
 #[path = "support/records.rs"]
 mod recorded;
-use exact_kernel::{Kernel, Offer};
-use exact_runner::{Runner, Viewport};
+use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
+use exact_engine_api::host_seams::{web_runtime::WebRunner as Runner, Viewport};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::Path;
@@ -49,7 +49,12 @@ fn model_after(source: &str, width: f32, height: f32, press: bool) -> Value {
     if press {
         let key = runner.kernel().find_by_test_id("toggle")[0];
         let id = runner.kernel().node_by_key(key).unwrap().id;
-        runner.dispatch(id, exact_runner::Event::Press).unwrap();
+        runner
+            .dispatch(
+                id,
+                exact_engine_api::host_seams::web_runtime::WebEvent::Press,
+            )
+            .unwrap();
     }
     if source.contains("env(safe-area-inset-bottom)") {
         let mut env = runner.kernel().env();

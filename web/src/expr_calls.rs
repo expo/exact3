@@ -43,8 +43,8 @@ pub(crate) fn can_refuse(function: Stdlib) -> bool {
 #[test]
 fn runner_refusals_are_ordered_standard_calls() {
     use crate::vm_code::MAX_LIST_STEPS;
+    use exact_engine_api::host_seams::vm::{self, Env, Trap};
     use exact_plan::{asm::Asm, builder::PlanBuilder, Value};
-    use exact_runner::vm::{self, Env, Trap};
 
     let mut builder = PlanBuilder::new(exact_scene_schema::SCHEMA_DIGEST, 1);
     let programs = Stdlib::ALL.map(|function| {
@@ -89,8 +89,7 @@ fn runner_refusals_are_ordered_standard_calls() {
                 plan: &plan,
                 strings: &strings,
                 router: None,
-                lists: None,
-                format: Some(exact_runner::formatting),
+                format: Some(exact_engine_api::host_seams::formatting),
                 geometry: None,
                 slots: &[],
                 derives: &[],

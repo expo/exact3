@@ -135,7 +135,7 @@ pub(crate) fn fold_function(plan: &Plan, f: Stdlib, args: &[Value]) -> Option<Va
     if f.arity() == 0 || f == Stdlib::PerformanceNow {
         return None;
     }
-    exact_runner::stdlib::call(f, args, 0., plan, None, None, None).ok()
+    exact_engine_api::host_seams::stdlib::call(f, args, 0., plan, None, None, None).ok()
 }
 
 pub(crate) fn event_arguments(
@@ -198,7 +198,7 @@ pub(super) fn joins_strings(instruction: &crate::vm_code::Instruction) -> bool {
 }
 
 pub(super) fn check_list(plan: &Plan, value: &mut Entry) {
-    use exact_runner::vm::{MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES};
+    use exact_engine_api::host_seams::vm::{MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES};
     Helper::CheckedList.require(plan);
     value.js = format!(
         "$checkedList({},{MAX_VALUE_BYTES},{MAX_VALUE_NODES},{MAX_VALUE_DEPTH})",

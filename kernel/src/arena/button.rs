@@ -1,5 +1,6 @@
 //! Semantic button faces, shared by host queries and layout. LLP 1069.011.001 D1–D3.
 use super::*;
+use crate::text::WhiteSpaceExt;
 use crate::{ButtonFaceStyle, ButtonImagePlacement, ControlKind, PressFace};
 
 const TITLE_ROWS: &[StyleId] = &[

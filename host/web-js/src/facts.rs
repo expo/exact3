@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 /// `exactSurface` readers with their surface and shape. `exactTime`'s
 /// readers too, though the entry answers it (build.mjs). Returns the import.
 pub fn reserved(plan: &Plan, body: &mut String) -> Result<String, String> {
-    use exact_runner::{delivery, page, surface_record, time, viewport};
+    use exact_engine_api::host_seams::{delivery, page, surface_record, time, viewport};
     let mut imports = Vec::new();
     for (source, fields, name) in [
         ("exactViewport", viewport::FIELDS, "viewport"),
@@ -40,7 +40,7 @@ pub fn reserved(plan: &Plan, body: &mut String) -> Result<String, String> {
             }
             let entry = if matches!(source, "exactSurface" | "exactCanvasPerformance") {
                 if source == "exactCanvasPerformance" {
-                    exact_runner::canvas_performance::validate(plan, r.ty)?;
+                    exact_engine_api::host_seams::canvas_performance::validate(plan, r.ty)?;
                 }
                 let surface = surface_record::surface_name(plan, r).ok_or_else(|| {
                     format!("resource {resource}: `{source}` takes one string-literal surface name")
@@ -170,7 +170,7 @@ fn fetches(plan: &Plan, body: &mut String) -> String {
                 json(plan.str(row.pointer)),
                 types.join(","),
                 crate::emit::type_json(plan, signature.ty),
-                exact_runner::grants::normalized_json(&grant),
+                exact_engine_api::host_seams::grants::normalized_json(&grant),
             )
         })
         .collect();
@@ -287,9 +287,9 @@ fn modules(plan: &Plan, body: &mut String) -> String {
 /// against the viewport a render saw; `[]` for a plan that reads no viewport,
 /// or that reads it in a way no media query tells (`activation`'s `kept`).
 pub fn viewport_media(plan: &Plan) -> String {
+    use exact_engine_api::host_seams::viewport_reads::Constant;
     use exact_plan::Opcode;
-    use exact_runner::viewport_reads::Constant;
-    let Some(media) = exact_runner::activation::wake(plan) else {
+    let Some(media) = exact_engine_api::host_seams::activation::wake(plan) else {
         return "[]".into();
     };
     let rows: Vec<String> = media
@@ -319,16 +319,16 @@ pub fn viewport_media(plan: &Plan) -> String {
 }
 
 /// What an undeclared route's inferred activation asks of a render (LLP
-/// 1048.007 D1, `exact_runner::activation`), for `render.mjs`.
+/// 1048.007 D1, `exact_engine_api::host_seams::activation`), for `render.mjs`.
 pub fn activation(plan: &Plan) -> String {
-    use exact_runner::activation::{runtime_kept, REPLAYED, WOKEN};
+    use exact_engine_api::host_seams::activation::{runtime_kept, REPLAYED, WOKEN};
     let waits: Vec<&str> = REPLAYED.iter().chain(&WOKEN).map(|k| k.name()).collect();
     format!(
         "{{waits:{},kept:{},viewport:{},tools:{}}}",
         serde_json::to_string(&waits).unwrap(),
-        runtime_kept(plan) || exact_runner::activation::wake(plan).is_none(),
-        exact_runner::viewport_reads::Reads::of(plan).any(),
-        exact_runner::activation::offers_tools(plan)
+        runtime_kept(plan) || exact_engine_api::host_seams::activation::wake(plan).is_none(),
+        exact_engine_api::host_seams::viewport_reads::Reads::of(plan).any(),
+        exact_engine_api::host_seams::activation::offers_tools(plan)
     )
 }
 

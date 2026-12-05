@@ -16,15 +16,15 @@
 
 use crate::emit::Sites;
 use crate::style;
-use exact_kernel::StyleProps;
+use exact_engine_api::host_seams::{bridge, row_json};
 use exact_plan::{BindingKind, Plan, RegionKind};
-use exact_runner::{agent, bridge};
+use exact_style_api::css::StyleProps;
 use exact_style_api::StyleId;
 use serde_json::{json, Map, Value as Json};
 
 fn row_value(row: StyleId, props: &StyleProps) -> Json {
     let mut s = String::new();
-    agent::row_json(row, props.get(row), &mut s);
+    row_json(row, props.get(row), &mut s);
     serde_json::from_str(&s).unwrap_or(Json::Null)
 }
 
@@ -111,7 +111,7 @@ pub fn table(plan: &Plan, sites: &Sites) -> Result<String, String> {
                         .map(|k| {
                             k.node(i as u32 + 1).map_or(Json::Null, |n| {
                                 let mut s = String::new();
-                                agent::row_json(row, n.computed(row), &mut s);
+                                row_json(row, n.computed(row), &mut s);
                                 serde_json::from_str(&s).unwrap_or(Json::Null)
                             })
                         })
@@ -136,7 +136,7 @@ pub fn table(plan: &Plan, sites: &Sites) -> Result<String, String> {
                     // row (a control's start stops it: the page must not
                     // inherit it).
                     let mut s = String::new();
-                    agent::row_json(row, view.computed(row), &mut s);
+                    row_json(row, view.computed(row), &mut s);
                     let v: Json = serde_json::from_str(&s).unwrap_or(Json::Null);
                     let mut up = view.parent;
                     let mut stopped = false;
@@ -168,7 +168,7 @@ pub fn table(plan: &Plan, sites: &Sites) -> Result<String, String> {
                         );
                         let before = bridge::set_tuple(t as u32);
                         let mut patch = StyleProps::default();
-                        let (_, read) = exact_kernel::style::theme::recorded(|| {
+                        let (_, read) = exact_style_api::css::theme::recorded(|| {
                             bridge::set_binding_style(&mut patch, &b, v, plan)
                         });
                         bridge::set_tuple(before);
@@ -201,7 +201,7 @@ pub fn table(plan: &Plan, sites: &Sites) -> Result<String, String> {
                 (Some(v @ exact_plan::str_value!()), false) => json!(v.text()),
                 (Some(v), false) => {
                     let mut s = String::new();
-                    agent::untyped_json(v, &mut s);
+                    exact_engine_api::host_seams::json_fmt::untyped_json(v, &mut s);
                     json!(s)
                 }
                 _ => Json::Null,
@@ -221,13 +221,13 @@ pub fn table(plan: &Plan, sites: &Sites) -> Result<String, String> {
             // root: a limit.)
             let relative = literal.as_ref().and_then(|v| v.as_str()).is_some_and(|t| {
                 matches!(
-                    exact_kernel::style::relative::parse(t),
+                    exact_style_api::css::relative::parse(t),
                     Some((
-                        exact_kernel::style::relative::Unit::Em
-                            | exact_kernel::style::relative::Unit::Rem
-                            | exact_kernel::style::relative::Unit::Hairline
-                            | exact_kernel::style::relative::Unit::Viewport(_)
-                            | exact_kernel::style::relative::Unit::Ramp(_),
+                        exact_style_api::css::relative::Unit::Em
+                            | exact_style_api::css::relative::Unit::Rem
+                            | exact_style_api::css::relative::Unit::Hairline
+                            | exact_style_api::css::relative::Unit::Viewport(_)
+                            | exact_style_api::css::relative::Unit::Ramp(_),
                         _
                     ))
                 )

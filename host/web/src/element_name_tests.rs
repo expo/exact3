@@ -1,8 +1,9 @@
 //! `host_css_of`'s control sizing against the page's reset, and prop names.
 
 use super::host_css_of;
-use exact_kernel::{NodeFacts, PropList, PropValue, StyleProps};
+use exact_scene_schema::dom::{PropList, PropValue};
 use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::css::{NodeFacts, StyleProps};
 
 #[test]
 fn prop_names_are_ascii() {

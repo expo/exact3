@@ -1,8 +1,10 @@
 //! SVG attributes shared by the live host, documents and JS templates.
 
 use super::{dom_id, Resolve};
-use exact_kernel::{Kernel, NodeFacts, NodeRef, SortedMap};
+use exact_engine_api::host_seams::web_runtime::{WebDom as Kernel, WebNodeRef as NodeRef};
+use exact_scene_schema::dom::SortedMap;
 use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::css::NodeFacts;
 
 /// Nested viewports, use instances and paint servers do not consistently
 /// read geometry CSS across browsers. Project these rows as SVG attributes
@@ -57,8 +59,8 @@ pub fn svg_props_of(
         // against the instance's inherited font.
         if let Some((unit, n)) = node.style.relative.get(*row) {
             let suffix = match unit {
-                exact_kernel::style::relative::Unit::Rem => Some("rem"),
-                exact_kernel::style::relative::Unit::Em => Some("em"),
+                exact_style_api::css::relative::Unit::Rem => Some("rem"),
+                exact_style_api::css::relative::Unit::Em => Some("em"),
                 _ => None,
             };
             if let Some(suffix) = suffix {
@@ -67,18 +69,20 @@ pub fn svg_props_of(
             }
         }
         let text = match node.style.get(*row) {
-            exact_kernel::RowValue::Dimension(exact_kernel::Dimension::Points(v)) => {
-                exact_num::Shortest(v as f64).to_string()
-            }
-            exact_kernel::RowValue::Dimension(exact_kernel::Dimension::Percent(p)) => {
+            exact_style_api::css::RowValue::Dimension(exact_style_api::css::Dimension::Points(
+                v,
+            )) => exact_num::Shortest(v as f64).to_string(),
+            exact_style_api::css::RowValue::Dimension(
+                exact_style_api::css::Dimension::Percent(p),
+            ) => {
                 format!("{}%", exact_num::Shortest(p as f64))
             }
-            exact_kernel::RowValue::Dimension(
-                d @ exact_kernel::Dimension::Viewport(
-                    exact_kernel::ViewportUnit::Vw
-                    | exact_kernel::ViewportUnit::Vh
-                    | exact_kernel::ViewportUnit::Vmin
-                    | exact_kernel::ViewportUnit::Vmax,
+            exact_style_api::css::RowValue::Dimension(
+                d @ exact_style_api::css::Dimension::Viewport(
+                    exact_style_api::css::ViewportUnit::Vw
+                    | exact_style_api::css::ViewportUnit::Vh
+                    | exact_style_api::css::ViewportUnit::Vmin
+                    | exact_style_api::css::ViewportUnit::Vmax,
                     _,
                 ),
             ) => {

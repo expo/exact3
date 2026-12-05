@@ -10,12 +10,26 @@ build = "build.rs"
 default = ["std"]
 std = ["exact-color/std", "exact-num/std", "serde/std"]
 # Opt-in CSS style authoring/parsing/theme/scale/role/shadow modules extracted from kernel/src/style/ (LLP 1210.000 D1).
-css = ["std"]
+css = [
+    "std",
+    "dep:cssparser",
+    "dep:exact-motion",
+    "dep:exact-scene-schema",
+    "dep:exact-stdlib",
+    "dep:exact-svg-filter",
+    "dep:icu_properties",
+]
 
 [dependencies]
 exact-color = { path = "../../../color", default-features = false }
 exact-num = { path = "../../../num", default-features = false }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+cssparser = { version = "0.37.0", default-features = false, optional = true }
+exact-motion = { path = "../../../motion", optional = true }
+exact-scene-schema = { path = "../../../scene/schema", features = ["dom"], optional = true }
+exact-stdlib = { path = "../../stdlib", optional = true }
+exact-svg-filter = { path = "../../../svg-filter", optional = true }
+icu_properties = { version = "2.3.0", optional = true }
 
 [build-dependencies]
 serde = { version = "1", features = ["derive"] }

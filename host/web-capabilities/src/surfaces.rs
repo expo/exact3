@@ -11,7 +11,7 @@ use exact_web::Linked;
 /// and Canvas 2D's engine, since a canvas with a surface is a 2D one when
 /// its source draws it (LLP 1056).
 pub const fn link(mut linked: Linked) -> Linked {
-    linked.surface_answer = Some(exact_runner::surface_record::answer);
-    linked.canvas = Some(exact_runner::canvas_engine);
+    linked.surface_answer = Some(exact_engine_api::host_seams::surface_record::answer);
+    linked.canvas = true;
     linked
 }

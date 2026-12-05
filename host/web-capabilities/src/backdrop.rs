@@ -6,6 +6,6 @@ use exact_web::Linked;
 
 /// Link `backdrop-filter` into `linked`.
 pub const fn link(mut linked: Linked) -> Linked {
-    linked.backdrop = Some(exact_kernel::style::link_backdrop_filter);
+    linked.backdrop = Some(exact_style_api::css::link_backdrop_filter);
     linked
 }

@@ -427,22 +427,25 @@ fn events_paging_fixture_publishes_its_list_edge() {
 
 #[derive(Default)]
 struct Held;
-impl exact_runner::DataSource for Held {
+impl exact_engine_api::host_seams::DataSource for Held {
     fn query(
         &mut self,
         _: &str,
         _: &[exact_plan::Value],
-    ) -> Result<exact_plan::Value, exact_runner::DataError> {
+    ) -> Result<exact_plan::Value, exact_engine_api::host_seams::DataError> {
         Ok(exact_plan::Value::list(vec![]))
     }
 }
-fn runner_state(r: &exact_runner::Runner<Held>) -> String {
+fn runner_state(r: &exact_engine_api::host_seams::web_runtime::WebRunner<Held>) -> String {
     let k = r.kernel();
     let node = k.node_by_key(k.find_by_test_id("state")[0]).unwrap();
-    node.props.str(exact_kernel::PropId::Text).unwrap().into()
+    node.props
+        .str(exact_scene_schema::PropId::Text)
+        .unwrap()
+        .into()
 }
 fn cases() -> serde_json::Value {
-    use exact_runner::{ControlValue as C, Event as V, KeyboardEvent as K, ScrollEvent};
+    use exact_engine_api::host_seams::web_runtime::{ControlValue as C, WebEvent as V};
     let source = include_str!("../../apps/web-fixture/events/app.contract");
     let plan =
         contract::compile_path(&root().join("apps/web-fixture/events/app.contract")).unwrap();
@@ -513,10 +516,10 @@ fn cases() -> serde_json::Value {
         actual, expected,
         "every lowered kind must reach the real emitter fixture"
     );
-    let mut active_runner = exact_runner::Runner::boot(
+    let mut active_runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         plan.clone(),
         Held,
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -550,10 +553,10 @@ fn cases() -> serde_json::Value {
         active_runner.dispatch(view, event).unwrap();
         active_states.push(runner_state(&active_runner));
     }
-    let mut r = exact_runner::Runner::boot(
+    let mut r = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         plan,
         Held,
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -821,9 +824,26 @@ fn events_recorded_app_census() {
 #[test]
 fn events_public_scroll_input_retains_its_named_engine_dependency() {
     use exact_engine_api::{Answered, Engine, Event, Question, ScrollMotion, Verdict};
-    let mut engine =
-        exact_engine_interim::Interim::new(&root().join("apps/web-fixture/events/app.contract"), 1)
-            .unwrap();
+    let mut engine = contract::compile_path(&root().join("apps/web-fixture/events/app.contract"))
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                p,
+                1,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(
+                std::path::Path::new(&root().join("apps/web-fixture/events/app.contract"))
+                    .parent()
+                    .unwrap()
+                    .to_path_buf(),
+            )
+        })
+        .unwrap();
     engine.open("/").unwrap();
     let Answered::Node(Some(scroll)) = engine
         .sync(Question::Find {
@@ -1064,20 +1084,22 @@ fn control_free_apps_keep_current_main_artifacts() {
     for (app, files) in baseline {
         let plan = contract::compile_path(&root().join(&app).join("app.contract")).unwrap();
         if plan.nodes.iter().any(|n| {
-            n.node_type == exact_kernel::NodeType::Control as u8
+            n.node_type == exact_scene_schema::NodeType::Control as u8
                 && n.bindings.iter().any(|id| {
                     let b = plan.binding(id);
                     b.kind == exact_plan::BindingKind::Prop
-                        && b.id == exact_kernel::PropId::Type as u16
-                        && exact_runner::vm::instructions(plan.code(b.expr)).any(|op| {
-                            op.is_ok_and(|op| {
-                                op.op == exact_plan::Opcode::Str
-                                    && matches!(
-                                        plan.str(exact_plan::StrId(op.args[0] as u32)),
-                                        "checkbox" | "switch" | "range" | "select"
-                                    )
-                            })
-                        })
+                        && b.id == exact_scene_schema::PropId::Type as u16
+                        && exact_engine_api::host_seams::vm::instructions(plan.code(b.expr)).any(
+                            |op| {
+                                op.is_ok_and(|op| {
+                                    op.op == exact_plan::Opcode::Str
+                                        && matches!(
+                                            plan.str(exact_plan::StrId(op.args[0] as u32)),
+                                            "checkbox" | "switch" | "range" | "select"
+                                        )
+                                })
+                            },
+                        )
                 })
         }) {
             continue;

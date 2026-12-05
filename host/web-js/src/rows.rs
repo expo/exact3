@@ -208,7 +208,7 @@ impl Em<'_> {
         let f = measure.as_deref().unwrap_or(f);
         // A list on a corner is the elliptical radius no row holds, which
         // the browser would draw: refused whole, as the kernel refuses it.
-        let corner = (exact_kernel::style::sides::FAMILIES[8].contains(&id)
+        let corner = (exact_style_api::css::sides::FAMILIES[8].contains(&id)
             && style::literal(plan, plan.code(b.expr)).is_none())
         .then(|| {
             self.uses.rt("say");
@@ -512,7 +512,7 @@ impl Em<'_> {
                     // here too, and journaled as they journal it, so the web
                     // never paints what a Mac drops.
                     let map = if matches!(id, StyleId::BackgroundImage | StyleId::MaskImage) {
-                        let names = exact_kernel::gradient::REFUSED
+                        let names = exact_style_api::css::gradient::REFUSED
                             .iter()
                             .map(|(p, _)| p.trim_end_matches('('))
                             .collect::<Vec<_>>()
@@ -882,7 +882,7 @@ impl Em<'_> {
         tag: &str,
         e: &str,
         attrs: &[(String, String)],
-        props: &exact_kernel::SortedMap<String, String>,
+        props: &exact_scene_schema::dom::SortedMap<String, String>,
     ) {
         for name in ["value", "scrollTop", "scrollLeft"] {
             if let Some(v) = props
@@ -927,7 +927,7 @@ impl Em<'_> {
 /// for a static prop: `(attributes, text content, extra CSS)`.
 pub(super) fn attributes(
     element: &str,
-    props: &exact_kernel::SortedMap<String, String>,
+    props: &exact_scene_schema::dom::SortedMap<String, String>,
 ) -> (Vec<(String, String)>, Option<String>, String) {
     let mut attrs = Vec::new();
     let mut content = None;
@@ -1057,7 +1057,7 @@ fn package_scheme(src: &str) -> bool {
 /// (`element_extras`), keeping it to decide again as the sandbox changes.
 fn sandboxed_source<'a>(
     element: &str,
-    props: &'a exact_kernel::SortedMap<String, String>,
+    props: &'a exact_scene_schema::dom::SortedMap<String, String>,
 ) -> Option<&'a String> {
     use exact_web::host::document::{frame_navigable, navigable};
     props.get("src").filter(|v| {
@@ -1089,7 +1089,7 @@ mod tests {
         for node in plan.nodes.iter() {
             attrs.extend(crate::style::canvas_bitmap(&plan, &node).unwrap());
         }
-        let mut props = exact_kernel::SortedMap::default();
+        let mut props = exact_scene_schema::dom::SortedMap::default();
         props.insert("src".into(), "app:/movie.mp4".into());
         props.insert("poster".into(), "app:/poster.png".into());
         props.insert("autofocus".into(), "false".into());
@@ -1101,7 +1101,7 @@ mod tests {
             .map(|(name, _)| name.as_str())
             .filter(|name| name.starts_with("data-"))
             .collect();
-        let mut picture = exact_kernel::SortedMap::default();
+        let mut picture = exact_scene_schema::dom::SortedMap::default();
         picture.insert("src".into(), "swatch:red".into());
         let picture_attrs = super::attributes("img", &picture).0;
         assert!(picture_attrs.contains(&("decoding".into(), "async".into())));
@@ -1139,7 +1139,7 @@ mod tests {
         // which is handed the source (no attribute until then); a
         // same-origin one refuses it.
         let attrs = |sandbox: Option<&str>| {
-            let mut props = exact_kernel::SortedMap::default();
+            let mut props = exact_scene_schema::dom::SortedMap::default();
             props.insert("src".to_string(), "data:text/html,hi".to_string());
             if let Some(s) = sandbox {
                 props.insert("sandbox".to_string(), s.to_string());

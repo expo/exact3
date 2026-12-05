@@ -57,10 +57,13 @@ fn publish(
 #[test]
 fn viewport_unprovided_fields_and_embedded_mounts_are_refused() {
     let declarations = include_str!("fixtures/viewport/unprovided.contract");
-    for field in exact_runner::viewport::FIELDS.iter().filter(|f| {
-        !["width", "height", "pointer"].contains(f)
-            && !TOPOLOGY_FIELDS.iter().any(|(field, ..)| field == *f)
-    }) {
+    for field in exact_engine_api::host_seams::viewport::FIELDS
+        .iter()
+        .filter(|f| {
+            !["width", "height", "pointer"].contains(f)
+                && !TOPOLOGY_FIELDS.iter().any(|(field, ..)| field == *f)
+        })
+    {
         let declaration = declarations
             .lines()
             .find(|line| line.trim_start().starts_with(&format!("{field}:")))
@@ -662,11 +665,11 @@ fn viewport_gate_without_facts_keeps_the_guard_bytes() {
 
 #[test]
 fn viewport_topology_comparisons() {
-    use exact_plan::Opcode::{self, Eq, Ge, Gt, Le, Lt, Ne};
-    use exact_runner::{
+    use exact_engine_api::host_seams::{
         viewport::{Posture, Viewport},
         viewport_reads::{Comparison, Constant},
     };
+    use exact_plan::Opcode::{self, Eq, Ge, Gt, Le, Lt, Ne};
     let operators: [(&str, Opcode); 6] = [
         ("<", Lt),
         ("<=", Le),

@@ -14,17 +14,20 @@ mod sized;
 mod svg;
 #[path = "element_symbol.rs"]
 mod symbol;
-use exact_kernel::svg::Paint;
-use exact_kernel::SortedMap;
-use exact_kernel::{Kernel, NodeFacts, NodeRef, PropValue};
+use exact_engine_api::host_seams::web_runtime::{WebDom as Kernel, WebNodeRef as NodeRef};
+use exact_scene_schema::dom::PropValue;
+use exact_scene_schema::dom::SortedMap;
 use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::css::svg::Paint;
+use exact_style_api::css::NodeFacts;
 use exact_style_api::{ObjectFit, StyleId};
 pub(super) use svg::svg_props;
 pub use svg::{attribute_rows, svg_props_of};
 
 /// How a projection finds the element an SVG reference names: the kernel's
 /// `resolve_id`, or a tree's own (LLP 1055.000 D3).
-pub type Resolve<'r> = &'r dyn Fn(exact_kernel::ViewId, &str) -> Option<exact_kernel::ViewId>;
+pub type Resolve<'r> =
+    &'r dyn Fn(exact_scene_schema::dom::ViewId, &str) -> Option<exact_scene_schema::dom::ViewId>;
 
 /// A canvas's element hosts its surface element under its children
 /// (`glue.js`, LLP 1014 D2): a containing block for it, unless the author
@@ -76,7 +79,7 @@ pub fn folds(
 /// flex button becomes one only where its height is its content's: none of
 /// its own, nothing to grow into, and not stretched across a row by `outer`.
 fn content_tall(b: &NodeFacts<'_>, outer: Option<&NodeFacts<'_>>) -> bool {
-    use exact_kernel::Dimension;
+    use exact_style_api::css::Dimension;
     use exact_style_api::{AlignItems, AlignSelf, Display, FlexDirection, PositionType};
     let s = b.style;
     let Some(o) = outer.map(|o| o.style) else {
@@ -139,7 +142,7 @@ pub(super) fn folded(kernel: &Kernel, node: &NodeRef<'_>, handled: bool) -> bool
 pub(super) fn holds_folded(
     kernel: &Kernel,
     node: &NodeRef<'_>,
-    handled: &dyn Fn(exact_kernel::ViewId) -> bool,
+    handled: &dyn Fn(exact_scene_schema::dom::ViewId) -> bool,
 ) -> bool {
     let children = node.children();
     let outer = node.parent.and_then(|o| kernel.node(o)).map(|o| o.facts());
@@ -202,19 +205,6 @@ pub fn restricts_touch(n: &NodeFacts<'_>) -> bool {
 }
 
 /// A node of `kernel`'s CSS with its fold's ([`contents`]), as its tree stands.
-#[cfg(any(test, feature = "reference-host"))]
-pub(super) fn folded_css(
-    kernel: &Kernel,
-    node: &NodeRef<'_>,
-    css: String,
-    handled: bool,
-) -> String {
-    contents(
-        css,
-        folded(kernel, node, handled),
-        touch_scoped(kernel, node),
-    )
-}
 
 /// Whether a node of `kernel` sits under a box that [`restricts_touch`].
 pub(super) fn touch_scoped(kernel: &Kernel, node: &NodeRef<'_>) -> bool {
@@ -230,10 +220,10 @@ pub(super) fn touch_scoped(kernel: &Kernel, node: &NodeRef<'_>) -> bool {
 
 /// [`host_css`], from a node's facts.
 /// `grouped-separator` in this page's column, as a colour row reads it.
-fn grouped_separator_color() -> Option<exact_kernel::ColorValue> {
-    let name = exact_kernel::StyleValue::Text("-exact-grouped-separator".into());
-    let value = exact_kernel::style::metrics::of(StyleId::BorderColorBottom, &name)??;
-    let mut style = exact_kernel::StyleProps::default();
+fn grouped_separator_color() -> Option<exact_style_api::css::ColorValue> {
+    let name = exact_style_api::css::StyleValue::Text("-exact-grouped-separator".into());
+    let value = exact_style_api::css::metrics::of(StyleId::BorderColorBottom, &name)??;
+    let mut style = exact_style_api::css::StyleProps::default();
     style.set_dynamic(StyleId::BorderColorBottom, &value).ok()?;
     style.border_color_bottom
 }
@@ -258,7 +248,7 @@ pub fn host_css_of(
     if node.props.bool(PropId::GroupedRowSeparator) == Some(true) {
         if let Some(line) = grouped_separator_color() {
             css.push_str("--exact-grouped-separator:");
-            exact_kernel::gradient::color_css(&mut css, line);
+            exact_style_api::css::gradient::color_css(&mut css, line);
             css.push(';');
         }
         // Always said, so a grouped list inside the row inherits none. A
@@ -274,8 +264,8 @@ pub fn host_css_of(
         css.push(';');
         // After a leading symbol the line starts at the text, the symbol's
         // lead past the content edge (index.html, `grouped-symbol-lead`).
-        let mut probe = exact_kernel::StyleProps::default();
-        let lead = exact_kernel::StyleValue::Text("-exact-grouped-symbol-lead".into());
+        let mut probe = exact_style_api::css::StyleProps::default();
+        let lead = exact_style_api::css::StyleValue::Text("-exact-grouped-symbol-lead".into());
         if probe.set_dynamic(StyleId::MarginLeft, &lead).is_ok()
             && probe.mask.has(StyleId::MarginLeft)
         {
@@ -354,16 +344,16 @@ pub fn host_css_of(
 
 /// Whether the node is an indeterminate `progress` (LLP 1069.001), which the page draws as a ring in a box.
 fn is_progress(node: &NodeFacts<'_>) -> bool {
-    exact_kernel::ControlKind::of(node.node_type, node.props)
-        == Some(exact_kernel::ControlKind::Progress)
+    exact_scene_schema::controls::ControlKind::of(node.node_type, node.props)
+        == Some(exact_scene_schema::controls::ControlKind::Progress)
 }
 
 /// Whether the node is a determinate `progress` (LLP 1116 D8): HTML's own
 /// `<progress value max>`, which the browser draws and sizes (its UA
 /// sheet's `10em` by `1em`, as the kernel's `control::progress_box`).
 fn is_progress_bar(node: &NodeFacts<'_>) -> bool {
-    exact_kernel::ControlKind::of(node.node_type, node.props)
-        == Some(exact_kernel::ControlKind::ProgressBar)
+    exact_scene_schema::controls::ControlKind::of(node.node_type, node.props)
+        == Some(exact_scene_schema::controls::ControlKind::ProgressBar)
 }
 
 /// The element for a node: its type, refined by `semanticTag`. A `<button>`
@@ -510,7 +500,7 @@ fn element(node: &NodeFacts<'_>) -> &'static str {
         NodeType::Text => {
             if node.is_inline_run() {
                 "span"
-            } else if exact_kernel::control::is_option_node(node.node_type, node.props) {
+            } else if exact_scene_schema::dom::is_option_node(node.node_type, node.props) {
                 // @ref LLP 1069.001 D2 — the select's own options.
                 "option"
             } else {
@@ -594,20 +584,12 @@ const FE_TAGS: [&str; 24] = [
 /// `width` and `height` as attributes instead ([`props_for`]): Chrome 154
 /// lays one out from its attributes and ignores those CSS properties
 /// (LLP 1055.000 D4).
-#[cfg(any(test, feature = "reference-host"))]
-pub(super) fn css_style<'a>(
-    kernel: &Kernel,
-    node: &NodeRef<'a>,
-) -> std::borrow::Cow<'a, exact_kernel::StyleProps> {
-    let style = css_style_of(&|from, id| kernel.resolve_id(from, id), &node.facts());
-    with_style_rows(animation_style(kernel, node, style), node)
-}
 
 pub(super) fn animation_style<'a>(
     kernel: &Kernel,
     node: &NodeRef<'_>,
-    mut style: std::borrow::Cow<'a, exact_kernel::StyleProps>,
-) -> std::borrow::Cow<'a, exact_kernel::StyleProps> {
+    mut style: std::borrow::Cow<'a, exact_style_api::css::StyleProps>,
+) -> std::borrow::Cow<'a, exact_style_api::css::StyleProps> {
     if !node.style.animation.0.is_empty() && kernel.awaits_view(node) {
         style.to_mut().animation = kernel.animation_row(node).into();
     }
@@ -617,9 +599,9 @@ pub(super) fn animation_style<'a>(
 /// `style` with the weight and leading a text style named on `node` gives it
 /// (LLP 1115.000 D12.2), for a writer that declares them where it is named.
 pub(super) fn with_style_rows<'a>(
-    mut style: std::borrow::Cow<'a, exact_kernel::StyleProps>,
+    mut style: std::borrow::Cow<'a, exact_style_api::css::StyleProps>,
     node: &NodeRef<'_>,
-) -> std::borrow::Cow<'a, exact_kernel::StyleProps> {
+) -> std::borrow::Cow<'a, exact_style_api::css::StyleProps> {
     use exact_style_api::StyleId::{FontWeight, LineHeight};
     if let Some(rows) = node.style_given(FontWeight) {
         let style = style.to_mut();
@@ -638,12 +620,12 @@ pub(super) fn with_style_rows<'a>(
 pub fn css_style_of<'a>(
     resolve: Resolve<'_>,
     node: &NodeFacts<'a>,
-) -> std::borrow::Cow<'a, exact_kernel::StyleProps> {
+) -> std::borrow::Cow<'a, exact_style_api::css::StyleProps> {
     let as_attributes = attribute_rows(node.node_type);
     let url = |p: &Paint| matches!(p, Paint::Url(..));
     // @ref LLP 1069.001 D2 — an option is `display: none` to layout, never
     // to the browser's menu, which a hidden `<option>` leaves out.
-    if exact_kernel::control::is_option_node(node.node_type, node.props) {
+    if exact_scene_schema::dom::is_option_node(node.node_type, node.props) {
         let mut style = node.style.clone();
         let mut mask = exact_style_api::StyleMask::EMPTY;
         mask.set(exact_style_api::StyleId::Display);
@@ -679,13 +661,15 @@ pub fn css_style_of<'a>(
         .url()
         .and_then(|id| resolve(node.id, id))
     {
-        if let Some(c) = exact_kernel::clip::ClipPath::parse(&format!("url(#{})", dom_id(target))) {
+        if let Some(c) =
+            exact_style_api::css::clip::ClipPath::parse(&format!("url(#{})", dom_id(target)))
+        {
             style.rare.clip_path = c;
         }
     }
     // @ref LLP 1055.000 D14 — a filter by the id the page gives it.
     for f in style.filter.0.iter_mut() {
-        if let exact_kernel::svg::filter::FilterFn::Url(id) = f {
+        if let exact_style_api::css::svg::filter::FilterFn::Url(id) = f {
             if let Some(target) = resolve(node.id, id) {
                 *id = dom_id(target).into();
             }
@@ -698,7 +682,7 @@ pub fn css_style_of<'a>(
         .url()
         .and_then(|id| resolve(node.id, id))
     {
-        style.rare.svg_mask = exact_kernel::svg::MarkerRef(Some(dom_id(target).into()));
+        style.rare.svg_mask = exact_style_api::css::svg::MarkerRef(Some(dom_id(target).into()));
     }
     // @ref LLP 1055.000 D9 — a marker by the id the page gives it.
     let rows = &mut *style.ordinary;
@@ -708,7 +692,7 @@ pub fn css_style_of<'a>(
         &mut rows.marker_end,
     ] {
         if let Some(target) = marker.url().and_then(|id| resolve(node.id, id)) {
-            *marker = exact_kernel::svg::MarkerRef(Some(dom_id(target).into()));
+            *marker = exact_style_api::css::svg::MarkerRef(Some(dom_id(target).into()));
         }
     }
     // @ref LLP 1055.000 D3 — a paint server by the id the page gives it.
@@ -724,7 +708,7 @@ pub fn css_style_of<'a>(
 
 /// The DOM id of an SVG element: unique by construction, so forty
 /// instances of one component's `id="fade"` are forty ids (LLP 1055.000 D3).
-fn dom_id(view: exact_kernel::ViewId) -> String {
+fn dom_id(view: exact_scene_schema::dom::ViewId) -> String {
     format!("x{view}")
 }
 
@@ -779,7 +763,7 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
     }
     if node.node_type == NodeType::Text
         && !node.is_inline_run()
-        && !exact_kernel::control::is_option_node(node.node_type, node.props)
+        && !exact_scene_schema::dom::is_option_node(node.node_type, node.props)
     {
         out.insert("data-exact-text".into(), String::new());
     }
@@ -1119,11 +1103,11 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
         // page's field look (index.html) while its appearance is the platform's.
         if node.style.appearance == exact_style_api::Appearance::Auto
             && matches!(
-                exact_kernel::ControlKind::of(node.node_type, node.props),
+                exact_scene_schema::controls::ControlKind::of(node.node_type, node.props),
                 Some(
-                    exact_kernel::ControlKind::Date
-                        | exact_kernel::ControlKind::Time
-                        | exact_kernel::ControlKind::DateTimeLocal
+                    exact_scene_schema::controls::ControlKind::Date
+                        | exact_scene_schema::controls::ControlKind::Time
+                        | exact_scene_schema::controls::ControlKind::DateTimeLocal
                 )
             )
         {
@@ -1164,7 +1148,7 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
     // a spinner's own `color`, a grouped list's own ground, and a button's
     // fill, which hovers in its own ink (LLP 1129 D1; a fill computed at run
     // time is not seen here).
-    use exact_kernel::ControlKind;
+    use exact_scene_schema::controls::ControlKind;
     use exact_style_api::StyleId;
     let kind = ControlKind::of(node.node_type, node.props);
     if node.style.appearance == exact_style_api::Appearance::Auto
@@ -1295,9 +1279,10 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
             .and_then(|s| s.strip_prefix("symbol:"))
         {
             // A role, an icon token's form, or `sf/` a role's Apple name (LLP 1121 D10).
-            let symbol = exact_kernel::symbol_path(role);
+            let symbol = exact_style_api::symbol_path(role);
             out.insert("data-symbol-source".into(), format!("symbol:{role}"));
-            match exact_kernel::Icon::parse(role).filter(|i| i.path.is_empty() && !i.svg.is_empty())
+            match exact_style_api::Icon::parse(role)
+                .filter(|i| i.path.is_empty() && !i.svg.is_empty())
             {
                 // An icon's SVG that is no template: the page draws the file.
                 Some(icon) => {
@@ -1353,107 +1338,12 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
 #[path = "element_name_tests.rs"]
 mod name_tests;
 
-#[cfg(any(test, feature = "reference-host"))]
-impl<D: exact_runner::DataSource> super::Host<D> {
-    pub(super) fn reveal_animations(
-        &mut self,
-        receipt: &exact_kernel::CommitReceipt,
-        batch: &mut super::Batch,
-    ) {
-        let kernel = self.runner.kernel();
-        let mut pending: Vec<_> = receipt
-            .revealed
-            .iter()
-            .filter_map(|key| kernel.node_by_key(*key).map(|n| n.id))
-            .collect();
-        let mut changed = std::collections::BTreeSet::new();
-        while let Some(id) = pending.pop() {
-            let Some(node) = kernel.node(id) else {
-                continue;
-            };
-            if !node.style.animation.0.is_empty()
-                && node.style.rare.animation_trigger == exact_style_api::AnimationTrigger::View
-            {
-                changed.insert(id);
-            }
-            pending.extend(node.children());
-        }
-        for id in changed {
-            self.update(id, batch);
-        }
-    }
-
-    /// A view's CSS as the page has it: the rows, the host's additions, a
-    /// folded text's (LLP 1007.001) and its paint isolation.
-    pub(crate) fn view_css(&self, node: &exact_kernel::NodeRef<'_>) -> String {
-        let kernel = self.runner.kernel();
-        let m = self.mirror.get(&node.id);
-        let (css, _) = crate::css::css_text(&css_style(kernel, node), &self.font_names);
-        let css = host_css(
-            kernel,
-            node,
-            css,
-            tag_for(node, m.is_some_and(|m| m.in_button)),
-        );
-        let css = folded_css(kernel, node, css, m.is_some_and(|m| m.handled));
-        let handled = |c| self.mirror.get(&c).is_some_and(|m| m.handled);
-        let css = blocks(css, holds_folded(kernel, node, &handled), &node.facts());
-        self.paint_css(node, css)
-    }
-
-    /// Refresh isolation in newly computed or server-cached CSS. An authored
-    /// `isolate` keeps its value; required isolation overrides authored `auto`.
-    pub(super) fn paint_css(&self, node: &NodeRef<'_>, css: String) -> String {
-        if node.style.mask.has(StyleId::Isolation) && !self.layers.isolated(node.id) {
-            return css;
-        }
-        let css = css
-            .split_inclusive(';')
-            .filter(|row| !row.starts_with("isolation:"))
-            .collect();
-        super::layers::with_isolation(css, self.layers.isolated(node.id))
-    }
-
-    /// Refresh child dependencies: text folds (LLP 1007.001), button metrics
-    /// and a progress's or canvas's width in block flow.
-    pub(super) fn refold(&mut self, id: exact_kernel::ViewId, batch: &mut crate::batch::Batch) {
-        let kernel = self.runner.kernel();
-        let children = kernel.node(id).map(|n| n.children()).unwrap_or_default();
-        // A button's fold reads its parent's rows ([`content_tall`]): a
-        // button child is refolded, and so is the one text it holds.
-        let held = |c: &exact_kernel::ViewId| {
-            let n = kernel
-                .node(*c)
-                .filter(|n| n.node_type == NodeType::Pressable)?;
-            let t = n.children();
-            (t.len() == 1).then(|| t[0])
-        };
-        let texts: Vec<_> = children.iter().filter_map(held).collect();
-        for child in std::iter::once(id).chain(children).chain(texts) {
-            let Some(node) = kernel.node(child) else {
-                continue;
-            };
-            if child != id
-                && !matches!(node.node_type, NodeType::Text | NodeType::Pressable)
-                && !is_progress(&node.facts())
-                && node.node_type != NodeType::Canvas
-            {
-                continue;
-            }
-            let css = self.view_css(&node);
-            if let Some(m) = self.mirror.get_mut(&child).filter(|m| m.css != css) {
-                batch.style(child, &css);
-                m.css = css;
-            }
-        }
-    }
-}
 #[cfg(test)]
 #[path = "element_tests.rs"]
 mod dataset_tests;
 
 fn datetime_text(n: f64) -> Option<String> {
-    if !exact_kernel::time::instant(n) {
+    if !exact_style_api::css::time::instant(n) {
         return None;
     }
     let n = n.trunc();

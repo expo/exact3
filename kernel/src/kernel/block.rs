@@ -23,6 +23,7 @@
 //! HTML's top layer (a popover; `Kernel::imply_blocks`), fitting its
 //! content as the UA sheet's `fit-content` does. A host's block for the
 //! same box wins, and taking it back leaves the viewport.
+use crate::position_try::BlockTacticExt;
 
 use super::{engine, Kernel};
 use crate::arena::NodeArena;

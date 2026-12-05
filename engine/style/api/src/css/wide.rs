@@ -212,3 +212,6 @@ fn intern(text: &str, legacy: bool) -> Option<ColorValue> {
 pub use reclaim::{refusals, stale, table, used, Batch, Holder, Keep, WideMark, GRACE, SPAN};
 
 mod reclaim;
+
+pub mod marks;
+pub use marks::{coloured, Colors};

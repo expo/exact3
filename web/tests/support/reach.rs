@@ -1,6 +1,6 @@
 const _: &str = include_str!("../../ratchets/reach_helper.toml");
 use super::*;
-use exact_runner::{CollectionFeedback, RowMeasurement, Runner};
+use exact_engine_api::host_seams::web_runtime::WebRunner as Runner;
 use serde_json::json;
 const REACH: &str = include_str!("../../../apps/web-fixture/reach/app.contract");
 
@@ -87,7 +87,7 @@ fn reach_boundary_and_growth_cases() {
         let mut r = Runner::boot(
             contract::compile(&source).unwrap(),
             Held,
-            exact_kernel::Kernel::with_monospace(),
+            exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
             Default::default(),
             "/",
         )
@@ -194,7 +194,7 @@ fn page_rows(count: usize) -> serde_json::Value {
         .map(|i| json!({"id":i.to_string(),"title":format!("Row {i}"),"final":count==60}))
         .collect::<Vec<_>>())
 }
-fn journey_feedback<D: exact_runner::DataSource>(r: &mut Runner<D>, offset: f64) {
+fn journey_feedback<D: exact_engine_api::host_seams::DataSource>(r: &mut Runner<D>, offset: f64) {
     let c = r.collections().remove(0);
     let result = r
         .collection_feedback(CollectionFeedback {
@@ -221,13 +221,13 @@ fn journey_feedback<D: exact_runner::DataSource>(r: &mut Runner<D>, offset: f64)
         .unwrap();
     assert!(result.error.is_none(), "{:?}", result.error);
 }
-fn journey_state<D: exact_runner::DataSource>(r: &Runner<D>) -> String {
+fn journey_state<D: exact_engine_api::host_seams::DataSource>(r: &Runner<D>) -> String {
     let k = r.kernel();
     let id = k.find_by_test_id("state")[0];
     k.node_by_key(id)
         .unwrap()
         .props
-        .str(exact_kernel::PropId::Text)
+        .str(exact_scene_schema::PropId::Text)
         .unwrap()
         .into()
 }
@@ -235,8 +235,8 @@ fn journey_state<D: exact_runner::DataSource>(r: &Runner<D>) -> String {
 fn reach_served_journey_cases() {
     let mut r = Runner::boot(
         contract::compile(REACH).unwrap(),
-        exact_engine_interim::Declared,
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::Declared,
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -259,14 +259,16 @@ fn reach_served_journey_cases() {
             let request = requests.remove(0);
             r.fulfill(
                 request.ticket,
-                exact_runner::Outcome::Response(exact_runner::Response {
-                    status: step["status"].as_u64().unwrap_or(200) as u16,
-                    headers: vec![],
-                    body: serde_json::to_vec(&page_rows(
-                        step["rows"].as_u64().unwrap_or(0) as usize
-                    ))
-                    .unwrap(),
-                }),
+                exact_engine_api::host_seams::Outcome::Response(
+                    exact_engine_api::host_seams::Response {
+                        status: step["status"].as_u64().unwrap_or(200) as u16,
+                        headers: vec![],
+                        body: serde_json::to_vec(&page_rows(
+                            step["rows"].as_u64().unwrap_or(0) as usize
+                        ))
+                        .unwrap(),
+                    },
+                ),
             )
             .unwrap();
         }

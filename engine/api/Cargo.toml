@@ -13,9 +13,16 @@ dev-authority = []
 host-seams = [
     "dep:exact-canvas",
     "dep:exact-grants",
+    "dep:exact-js-value",
+    "dep:exact-motion",
     "dep:exact-num",
     "dep:exact-plan",
+    "dep:exact-route",
+    "dep:exact-scene-schema",
+    "dep:exact-stdlib",
+    "dep:exact-style-api",
     "dep:serde_json",
+    "dep:sha2",
 ]
 
 [dependencies]
@@ -25,9 +32,16 @@ exact-location = { path = "../../location" }
 serde = { version = "1", features = ["derive"] }
 exact-canvas = { path = "../../canvas", optional = true }
 exact-grants = { path = "../../grants", optional = true }
+exact-js-value = { path = "../../js/value", optional = true }
+exact-motion = { path = "../../motion", optional = true }
 exact-num = { path = "../../num", optional = true }
 exact-plan = { path = "../../plan", optional = true }
+exact-route = { path = "../../route", optional = true }
+exact-scene-schema = { path = "../../scene/schema", features = ["dom"], optional = true }
+exact-stdlib = { path = "../stdlib", optional = true }
+exact-style-api = { path = "../style/api", features = ["css"], optional = true }
 serde_json = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_canvas_draw)', 'cfg(exact_canvas_field_events)', 'cfg(exact_native)'] }

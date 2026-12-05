@@ -633,7 +633,7 @@ fn seeded_url_lowering_compares_every_engine_url_row() {
         let source = url_lowering_source(&plan);
         let rows=urls.iter().flat_map(|raw|[false,true].map(|external| {
         let result=if subject.ends_with("/punctuation") {
-            let mut runner=exact_runner::Runner::boot(plan.clone(),(),exact_kernel::Kernel::with_monospace(),Default::default(),raw).unwrap();
+            let mut runner=exact_engine_api::host_seams::web_runtime::WebRunner::boot(plan.clone(),(),exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),Default::default(),raw).unwrap();
             Ok(runner.take_router_change().unwrap().location())
         } else if external {exact_engine_host::web_entry_url(&plan,raw)}else{exact_engine_host::canonical_url(&plan,Some(raw))};
         json!({"raw":raw,"external":external,"expected":match result {Ok(url)=>json!({"url":url}),Err(e)=>json!({"refusal":{"reason":format!("{:?}",e.reason),"detail":e.detail,"fix":e.fix}})}})

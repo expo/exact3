@@ -8,10 +8,10 @@
 //! by then). Writing a row changes neither, so the first row to ask gets what
 //! every row would.
 
-use exact_kernel::style::theme::Kind;
+use exact_engine_api::host_seams::{RowDependencies, SiteIndex};
 use exact_plan::{BindingKind, Plan, RegionsId};
-use exact_runner::instance::{RowDependencies, SiteIndex};
 use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::css::theme::Kind;
 use exact_style_api::StyleId;
 use std::collections::{HashMap, HashSet};
 

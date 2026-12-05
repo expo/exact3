@@ -90,6 +90,12 @@ line_pattern = '(?:purpose[.]lan|10[.]0[.]0[.]1|192[.]168[.]1[.]40|wled-a1b2c3[.
 reason = "Purpose tokens are identifiers; network fixtures exercise grant boundaries."
 
 [[exemption]]
+path = "engine/style/api/src/css"
+category = "internal-host"
+line_pattern = '\b(?:env|self)[.]local\b'
+reason = "Local inset geometry is accessed through fields and methods."
+
+[[exemption]]
 path = "runner"
 category = "internal-host"
 line_pattern = 'play[.]local'

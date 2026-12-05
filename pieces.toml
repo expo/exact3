@@ -76,6 +76,7 @@ ceiling = 10750
 grow = [
   [600, "Extract NodeType, PropId, OpCode, ARIA_ROLES, ROLE_KEYS, and CONTROLS from retiring kernel into scene/schema (LLP 1210.000 D1)."],
   [300, "Extract pure no_std ControlKind and header-bar projection rules into scene/schema to decouple exact-core-engine from exact-kernel (LLP 1210.000 D1)."],
+  [600, "Extract pure DOM PropList, PropValue, Range, ViewId, and SortedMap/SortedSet types from kernel into scene/schema behind the dom feature (LLP 1210.004 D4)."],
 ]
 
 [[piece]]
@@ -110,6 +111,7 @@ grow = [
   [11600, "Extract opt-in host-seams data/door/carrier modules from runner into engine/api and opt-in css style authoring/parsing/theme/scale/role/shadow modules from kernel into engine/style/api (LLP 1210.000 D1)."],
   [500, "Implement Tier-2 apps/shop admission (CSS Grid, images, SVG paint styles, timers, commands, scroll handlers, and computed region styles) across engine/core* (LLP 1210.000 D2)."],
   [450, "Decouple engine/core* crates off exact-kernel, exact-runner, and exact-engine-interim onto exact-style-api/css, exact-scene-schema, and exact-core-eval (LLP 1210.000 D1)."],
+  [30600, "Extract remaining pure CSS/style modules into engine/style/api behind css, pure VM/plan/bridge/router/formatting/capability seams into engine/api/src/host_seams behind host-seams, and layout-free WebDom/WebRunner/WebEngine for web decoupling (LLP 1210.004 D4)."],
 ]
 
 [[piece]]
@@ -343,7 +345,10 @@ check = "cargo test -p exact-vector"
 seeded = "cargo test -p exact-vector seeds_change_what_they_name"
 interface = "vector/src/record.rs"
 ceiling = 1200
-grow = [[850, "Extract pure SVG path, transform, shape, and paint descriptors from retiring kernel into vector/src/svg (LLP 1210.000 D1)."]]
+grow = [
+  [850, "Extract pure SVG path, transform, shape, and paint descriptors from retiring kernel into vector/src/svg (LLP 1210.000 D1)."],
+  [2300, "Extract pure SVG scene resolver from retiring kernel into vector/src/svg to decouple host/svg-file (LLP 1210.004 D4)."],
+]
 
 [[piece]]
 path = "store"

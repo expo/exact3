@@ -32,7 +32,7 @@ fn entry(
 /// A role's entries: by its name, and (`sf`) by its Apple name as an SF
 /// Symbol, which draws the role where no SF Symbol is.
 fn role(name: &str, sf: bool) -> Vec<String> {
-    let Some((apple, path, filled)) = exact_kernel::generated::symbol(name) else {
+    let Some((apple, path, filled)) = exact_style_api::symbol(name) else {
         return Vec::new();
     };
     let mut out = vec![entry(name, path, filled, "", "", false)];
@@ -51,7 +51,7 @@ pub(crate) fn table(plan: &Plan, bound: bool) -> String {
     for i in &plan.icons {
         // The row through its one reader, which strips an even-odd icon's
         // marker into its rule; a row it can't read is no entry.
-        let Some(icon) = exact_runner::icon_of(plan, i) else {
+        let Some(icon) = exact_engine_api::host_seams::icon_of(plan, i) else {
             continue;
         };
         let (path, file) = match icon.path {
@@ -90,7 +90,7 @@ pub(crate) fn table(plan: &Plan, bound: bool) -> String {
 /// Every role, which symbols.js loads when a bound source names one the
 /// plan's strings don't (`symbol-roles.js`).
 pub(crate) fn every() -> String {
-    let roles: Vec<String> = exact_kernel::generated::SYMBOL_ROLES
+    let roles: Vec<String> = exact_style_api::SYMBOL_ROLES
         .iter()
         .flat_map(|r| role(r, true))
         .collect();
@@ -111,7 +111,7 @@ mod tests {
     use super::table;
 
     /// An even-odd icon's row is read through
-    /// `exact_kernel::Icon`: its entry's path without the marker and a fifth
+    /// `exact_style_api::Icon`: its entry's path without the marker and a fifth
     /// `1`; a nonzero icon's entry is as before; a row with a rule no reader
     /// knows is no entry.
     #[test]

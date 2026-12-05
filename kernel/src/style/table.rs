@@ -17,6 +17,7 @@
 //! fixture `table-widths`). Columns that fit their content, spans over
 //! columns of equal widths, row spans, captions and rows are the browser's
 //! to 0.5 px (fixture `table`).
+use super::{DimensionFloorExt, DimensionTaffyExt};
 
 use crate::arena::NodeArena;
 use crate::generated::{Direction, Display, NodeType, PropId, StyleId, VerticalAlign};

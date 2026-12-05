@@ -1,9 +1,9 @@
 //! Plan facts shared by cold projection and the browser window.
 use crate::events::reach::EdgeMargin;
 use crate::plan::Plan;
-use exact_kernel::{Dimension, RowValue, StyleProps, StyleValue};
 use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode, RegionKind, RegionsId, Value};
 use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::css::{Dimension, RowValue, StyleProps, StyleValue};
 use exact_style_api::StyleId;
 use std::collections::BTreeMap;
 

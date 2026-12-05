@@ -1,7 +1,8 @@
 //! `props_of`, `tag_of` and `host_css_of` on single nodes: what the DOM is told.
 
-use exact_kernel::{NodeFacts, PropList, PropValue, StyleProps};
+use exact_scene_schema::dom::{PropList, PropValue};
 use exact_scene_schema::{NodeType, PropId, PropKind};
+use exact_style_api::css::{NodeFacts, StyleProps};
 
 fn written(
     node_type: NodeType,
@@ -204,7 +205,7 @@ fn a_progress_is_a_busy_progressbar_box_the_page_draws_a_ring_in() {
 /// to canvases both in flow and absolutely positioned with automatic insets.
 #[test]
 fn a_progress_or_canvas_follows_the_parents_justify_items() {
-    use exact_kernel::StyleValue;
+    use exact_style_api::css::StyleValue;
     use exact_style_api::{PositionType, StyleId};
     let mut props = PropList::default();
     props.set(PropId::Type, PropValue::Str("progress".into()));
@@ -512,7 +513,7 @@ fn a_dataset_is_one_attribute_per_word() {
 
 #[test]
 fn svg_geometry_attributes_preserve_css_lengths() {
-    use exact_kernel::StyleValue;
+    use exact_style_api::css::StyleValue;
     use exact_style_api::StyleId;
     let props = PropList::new();
     for (length, expected) in [
@@ -552,9 +553,9 @@ fn svg_geometry_attributes_preserve_css_lengths() {
 
 #[test]
 fn complex_svg_geometry_attributes_take_the_initial_value() {
-    use exact_kernel::StyleValue;
+    use exact_style_api::css::StyleValue;
     use exact_style_api::StyleId;
-    exact_kernel::link_segments();
+    exact_style_api::css::link_segments();
     for (kind, row, name) in [
         (NodeType::SvgViewport, StyleId::Height, "height"),
         (NodeType::SvgRadialGradient, StyleId::Cx, "cx"),
@@ -603,7 +604,7 @@ fn complex_svg_geometry_attributes_take_the_initial_value() {
 /// and any calculation around it kept.
 #[test]
 fn a_layout_region_is_the_browsers_safe_area() {
-    use exact_kernel::StyleValue;
+    use exact_style_api::css::StyleValue;
     use exact_style_api::StyleId;
     for (text, css) in [
         (
@@ -644,7 +645,7 @@ fn a_layout_region_is_the_browsers_safe_area() {
 /// registered custom property it reads, alone or in a calculation.
 #[test]
 fn a_local_inset_is_the_browsers_custom_property() {
-    use exact_kernel::StyleValue;
+    use exact_style_api::css::StyleValue;
     use exact_style_api::StyleId;
     for (text, css) in [
         (

@@ -2,12 +2,12 @@
 use crate::{
     active::events::replace_once as hook, census::Census, mode, plan::Plan, resource::quote,
 };
+use exact_engine_api::host_seams::{bridge, web_runtime::WebRunner as Runner};
 use exact_plan::{
     EventKind, HandlersId,
     Opcode::{Command, Return, Str},
     StrId,
 };
-use exact_runner::{bridge, Runner};
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
     crate::commands::selected(plan).window
@@ -88,7 +88,7 @@ pub(crate) fn setter(plan: &Plan, axis: &str, value: &str) -> String {
 
 fn literal_tuple(plan: &Plan, axis: &str, value: &str) -> Option<u32> {
     (plan.axes.len() == 1)
-        .then(|| exact_runner::runner::window_with(plan, 0, &[(axis, value)]))
+        .then(|| exact_engine_api::host_seams::window_with(plan, 0, &[(axis, value)]))
         .flatten()
 }
 

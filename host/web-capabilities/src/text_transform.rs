@@ -6,6 +6,6 @@ use exact_web::Linked;
 
 /// Link `text-transform` into `linked`.
 pub const fn link(mut linked: Linked) -> Linked {
-    linked.text_transform = Some(exact_kernel::link_text_transform);
+    linked.text_transform = Some(exact_style_api::css::link_text_transform);
     linked
 }

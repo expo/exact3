@@ -1,7 +1,7 @@
 //! Browser posture and viewport segments rendered only for selected viewport reads.
 
 use super::{quote, value, viewport_size, Checked, Plan};
-use exact_runner::{
+use exact_engine_api::host_seams::{
     viewport::{Pointer, Viewport},
     viewport_reads::{Constant, Reads},
 };
@@ -138,7 +138,7 @@ fn pointer_difference(reads: &Reads, baked: Viewport) -> Option<String> {
 pub(crate) fn paint_guard(
     plan: &Plan,
     document: bool,
-    painted: Option<&exact_runner::viewport_reads::Reads>,
+    painted: Option<&exact_engine_api::host_seams::viewport_reads::Reads>,
 ) -> Checked<String> {
     if !document {
         return Err(

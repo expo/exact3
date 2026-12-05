@@ -25,11 +25,14 @@ const COMPUTED: [&str; 5] = ["bogus", "260ms  ease", "d 1s,  200ms ease", "  ", 
 /// Whether the runner holds the row for `v`: not cleared before parsing
 /// (`bridge::unsets`), and parsed.
 fn runner_holds(v: &str) -> bool {
-    let mut p = exact_kernel::StyleProps::default();
-    !exact_runner::bridge::unsets(StyleId::LayoutTransition as u16, &exact_plan::Value::str(v))
-        && p.set_dynamic(
+    let mut p = exact_style_api::css::StyleProps::default();
+    !exact_engine_api::host_seams::bridge::unsets(
+        StyleId::LayoutTransition as u16,
+        &exact_plan::Value::str(v),
+    ) && p
+        .set_dynamic(
             StyleId::LayoutTransition,
-            &exact_kernel::StyleValue::Text(v.into()),
+            &exact_style_api::css::StyleValue::Text(v.into()),
         )
         .is_ok()
         && p.mask.has(StyleId::LayoutTransition)
@@ -222,23 +225,27 @@ fn exit_plan() -> exact_plan::Plan {
 }
 
 fn native_exit(plan: &exact_plan::Plan, value: &str, press: bool) -> (bool, Option<String>) {
-    let mut style = exact_kernel::StyleProps::default();
-    if exact_runner::bridge::unsets(
+    let mut style = exact_style_api::css::StyleProps::default();
+    if exact_engine_api::host_seams::bridge::unsets(
         StyleId::ExitAnimation as u16,
         &exact_plan::Value::str(value),
     ) || style
         .set_dynamic(
             StyleId::ExitAnimation,
-            &exact_kernel::StyleValue::Text(value.into()),
+            &exact_style_api::css::StyleValue::Text(value.into()),
         )
         .is_err()
     {
         return (false, None);
     }
-    let _ = exact_runner::bridge::keyframes(plan).resolve(&mut style.rare.exit_animation);
+    let _ = exact_engine_api::host_seams::bridge::keyframes(plan)
+        .resolve(&mut style.rare.exit_animation);
     if press {
         style
-            .set_dynamic(StyleId::PressScale, &exact_kernel::StyleValue::Number(0.97))
+            .set_dynamic(
+                StyleId::PressScale,
+                &exact_style_api::css::StyleValue::Number(0.97),
+            )
             .unwrap();
     }
     let (css, _) = exact_web::css::css_text(&style, &[]);

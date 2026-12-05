@@ -3,9 +3,9 @@ use crate::{
     provenance,
 };
 use exact_diag::{Diagnostic, Range};
-use exact_kernel::{Kernel, NodeRef};
+use exact_engine_api::host_seams::web_runtime::WebRunner as Runner;
+use exact_engine_api::host_seams::web_runtime::{WebDom as Kernel, WebNodeRef as NodeRef};
 use exact_plan::{ArmsId, NodesId};
-use exact_runner::Runner;
 use exact_scene_schema::{NodeType, PropId};
 use exact_style_api::StyleId;
 use std::{collections::BTreeMap, path::Path};
@@ -52,7 +52,7 @@ pub(crate) struct Page {
     pub viewport_activation: bool,
     pub(crate) has_inline_script: bool,
     pub(crate) window_baked: bool,
-    pub viewport_reads: Option<exact_runner::viewport_reads::Reads>,
+    pub viewport_reads: Option<exact_engine_api::host_seams::viewport_reads::Reads>,
     pub root_height: bool,
     pub drag_style: String,
     pub covered: bool,
@@ -60,7 +60,7 @@ pub(crate) struct Page {
     pub grouped_style: String,
     pub paired_paint: bool,
     pub destructive_ink: bool,
-    pub head: exact_runner::head::Head,
+    pub head: exact_engine_api::host_seams::head::Head,
     pub elements: BTreeMap<String, Range>,
     pub region_links: Vec<String>,
     pub region_sites: BTreeMap<NodesId, bool>,
@@ -553,8 +553,8 @@ fn project_plan<'p>(
 fn painted_viewport_reads(
     plan: &crate::plan::Plan,
     runner: &Runner<()>,
-) -> Result<exact_runner::viewport_reads::Reads, String> {
-    use exact_runner::instance::InstanceStep;
+) -> Result<exact_engine_api::host_seams::viewport_reads::Reads, String> {
+    use exact_engine_api::host_seams::InstanceStep;
     use std::collections::BTreeSet;
 
     let mut sites = BTreeSet::new();
@@ -593,9 +593,7 @@ fn painted_viewport_reads(
         }
     }
     viewport_inputs(plan, &mut codes);
-    Ok(exact_runner::viewport_reads::Reads::of_codes(
-        plan, &codes, &handlers,
-    ))
+    Ok(exact_engine_api::host_seams::viewport_reads::Reads::of_codes(plan, &codes, &handlers))
 }
 
 fn viewport_inputs(plan: &crate::plan::Plan, codes: &mut Vec<exact_plan::Code>) {
@@ -632,9 +630,9 @@ fn viewport_empty_arms(
     sites: &std::collections::BTreeSet<NodesId>,
     active: &mut std::collections::BTreeSet<ArmsId>,
 ) -> Result<(), String> {
+    use exact_engine_api::host_seams::viewport_reads::Reads;
     use exact_engine_api::viewport::FIELDS;
     use exact_plan::NodesRow;
-    use exact_runner::viewport_reads::Reads;
     use std::collections::BTreeSet;
 
     let reads_viewport = |code| {
@@ -680,15 +678,15 @@ fn viewport_empty_arms(
     let location = carried
         .router
         .as_ref()
-        .and_then(|(_, router)| exact_route::top(router))
+        .and_then(exact_route::top)
         .map_or_else(|| "/".to_owned(), |entry| entry.location());
     let probe = Runner::boot_carrying(
         probe,
         (),
         Kernel::detached(),
-        &carried,
         runner.viewport(),
         &location,
+        carried,
     )
     .map_err(|error| format!("Cannot settle viewport membership for first paint: {error:?}"))?;
     active.extend(probe.sites_all().into_iter().filter_map(|(_, site, _)| {
@@ -1016,7 +1014,7 @@ fn emit_checked(
     if stepped_range {
         attrs.push_str(&format!(
             " min=\"{}\"",
-            exact_kernel::Range::of(node.props).min
+            exact_scene_schema::dom::Range::of(node.props).min
         ));
     }
     if *split && namespace == nodes::HTML && crate::resource::navigation_shell(plan, site) {
@@ -1300,13 +1298,13 @@ fn emit_checked(
                 .site_of(child.id)
                 .and_then(|(_, path)| {
                     path.into_iter().rev().find_map(|step| match step {
-                        exact_runner::instance::InstanceStep::Row { key, .. } => Some(key),
-                        exact_runner::instance::InstanceStep::Arm { .. } => None,
+                        exact_engine_api::host_seams::InstanceStep::Row { key, .. } => Some(key),
+                        exact_engine_api::host_seams::InstanceStep::Arm { .. } => None,
                     })
                 })
                 .ok_or_else(|| unsupported("A baked row needs its item key"))?;
             let mut key = String::new();
-            exact_runner::agent::untyped_json(&item, &mut key);
+            exact_engine_api::host_seams::untyped_json(&item, &mut key);
             let ordinal = occurrences.entry(key.clone()).or_insert(0);
             page.html.push_str(&format!(
                 "<div role=\"listitem\" aria-posinset=\"{}\" aria-setsize=\"{total}\" data-window-item=\"{}:{ordinal}\"",
@@ -1416,7 +1414,7 @@ fn styles(
         let declaration = if let Some(((_, value, _, _), binding)) =
             token.and_then(|token| Some((token, binding()?)))
         {
-            let tuples = (0..exact_runner::bridge::tuples(plan)).collect();
+            let tuples = (0..exact_engine_api::host_seams::bridge::tuples(plan)).collect();
             crate::mode::leaf(
                 plan,
                 &binding,
@@ -1474,7 +1472,9 @@ pub(crate) fn boot(mut plan: exact_plan::Plan, route: &str) -> Result<Runner<()>
     .map_err(|e| unsupported(format!("Static settlement failed: {e:?}")).into())
 }
 
-pub(crate) fn heading_tag(props: &exact_kernel::PropList) -> Result<Option<String>, String> {
+pub(crate) fn heading_tag(
+    props: &exact_scene_schema::dom::PropList,
+) -> Result<Option<String>, String> {
     let level = props.heading();
     if level.is_some_and(|n| !(1..=6).contains(&n)) {
         return Err("Heading level must be 1 to 6".into());

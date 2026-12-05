@@ -7,7 +7,7 @@ pub(super) fn presentation<'a>(name: &str, value: &'a str, weight: u16) -> Cow<'
         "font-weight" => match value.to_ascii_lowercase().as_str() {
             "normal" => Some(400),
             "bold" => Some(700),
-            relative => exact_kernel::svg::scene::relative_font_weight(relative, weight),
+            relative => exact_vector::svg::scene::relative_font_weight(relative, weight),
         }
         .map(|n| n.to_string()),
         "font-style" if value.eq_ignore_ascii_case("oblique") => Some("italic".into()),
@@ -41,7 +41,7 @@ pub(super) fn families(value: &str) -> Option<Vec<(bool, String)>> {
             let first = p.expect_ident_cloned()?;
             let mut name = first.to_string();
             let (installed, canonical) =
-                exact_kernel::style::theme::typeface::family_members(&name).remove(0);
+                exact_style_api::css::theme::typeface::family_members(&name).remove(0);
             let generic = !installed;
             while !p.is_exhausted() {
                 if generic {

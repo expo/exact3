@@ -1,7 +1,8 @@
-//! Build-time DOM and CSS rules, without the native reference host.
+//! Build-time DOM and CSS rules, decoupled from `exact-kernel` and `exact-runner` (LLP 1210.004 D4).
 
+use exact_engine_api::host_seams::web_runtime::WebRunner as Runner;
+use exact_engine_api::host_seams::DataSource;
 use exact_plan::Plan;
-use exact_runner::{DataSource, Runner};
 
 #[path = "host/fonts.rs"]
 pub mod fonts;

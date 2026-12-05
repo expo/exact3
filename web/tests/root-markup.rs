@@ -43,10 +43,10 @@ fn constant_markdown_lowers_to_existing_rows() {
         include_str!("root-markup.contract"),
     )
     .unwrap();
-    let runner = exact_runner::Runner::boot(
+    let runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         plan,
         (),
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -57,7 +57,7 @@ fn constant_markdown_lowers_to_existing_rows() {
         .node_by_key(key)
         .unwrap()
         .props
-        .str(exact_kernel::PropId::Text)
+        .str(exact_scene_schema::PropId::Text)
         .unwrap();
     let pieces = exact_markdown::pieces(text)
         .into_iter()

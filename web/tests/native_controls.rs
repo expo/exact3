@@ -87,12 +87,18 @@ fn select_static_uses_selected_options_without_script() {
 }
 #[test]
 fn select_semantics_from_the_copied_runner() {
-    use exact_kernel::{Kernel, PropId};
+    use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
+    use exact_scene_schema::PropId;
     use serde_json::json;
     let plan = contract::compile(include_str!("fixtures/native-select.contract")).unwrap();
-    let mut runner =
-        exact_runner::Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/")
-            .unwrap();
+    let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
+        plan,
+        (),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
     let id = runner
         .kernel()
         .node_by_key(runner.kernel().find_first_by_test_id("choice").unwrap())
@@ -102,7 +108,10 @@ fn select_semantics_from_the_copied_runner() {
     for event in [None, Some("a"), Some("c")] {
         if let Some(value) = event {
             runner
-                .dispatch(id, exact_runner::Event::Change(value.into()))
+                .dispatch(
+                    id,
+                    exact_engine_api::host_seams::web_runtime::WebEvent::Change(value.into()),
+                )
                 .unwrap();
         }
         let mut producer = exact_scene::Producer::new(1, 1).unwrap();
@@ -181,7 +190,8 @@ fn checkbox_native_and_controlled_event_paths_publish() {
 
 #[test]
 fn checkbox_semantics_from_the_copied_runner() {
-    use exact_kernel::{Kernel, PropId};
+    use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
+    use exact_scene_schema::PropId;
     use serde_json::json;
     for name in ["checkbox", "switch"] {
         for accepted in [false, true] {
@@ -199,7 +209,7 @@ fn checkbox_semantics_from_the_copied_runner() {
                 source
             };
             let plan = contract::compile(&source).unwrap();
-            let mut runner = exact_runner::Runner::boot(
+            let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
                 plan,
                 (),
                 Kernel::with_monospace(),
@@ -216,7 +226,12 @@ fn checkbox_semantics_from_the_copied_runner() {
             for event in [None, Some(true), Some(false)] {
                 if let Some(value) = event {
                     runner
-                        .dispatch(id, exact_runner::Event::Input(value.into()))
+                        .dispatch(
+                            id,
+                            exact_engine_api::host_seams::web_runtime::WebEvent::Input(
+                                value.into(),
+                            ),
+                        )
                         .unwrap();
                 }
                 let mut producer = exact_scene::Producer::new(1, 1).unwrap();
@@ -348,12 +363,18 @@ fn range_native_values_and_event_paths_publish() {
 
 #[test]
 fn range_semantics_from_the_copied_runner() {
-    use exact_kernel::{Kernel, PropId};
+    use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
+    use exact_scene_schema::PropId;
     use serde_json::json;
     let plan = contract::compile(include_str!("fixtures/native-range.contract")).unwrap();
-    let mut runner =
-        exact_runner::Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/")
-            .unwrap();
+    let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
+        plan,
+        (),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
     let id = runner
         .kernel()
         .node_by_key(runner.kernel().find_first_by_test_id("amount").unwrap())
@@ -370,7 +391,10 @@ fn range_semantics_from_the_copied_runner() {
     ] {
         if let Some(value) = event {
             runner
-                .dispatch(id, exact_runner::Event::Input(value.into()))
+                .dispatch(
+                    id,
+                    exact_engine_api::host_seams::web_runtime::WebEvent::Input(value.into()),
+                )
                 .unwrap();
         }
         let mut producer = exact_scene::Producer::new(1, 1).unwrap();
@@ -379,7 +403,7 @@ fn range_semantics_from_the_copied_runner() {
             .unwrap();
         let snap = producer.snapshot();
         let node = runner.kernel().node(id).unwrap();
-        let range = exact_kernel::Range::of(node.props);
+        let range = exact_scene_schema::dom::Range::of(node.props);
         expected.push(json!({"role":format!("{:?}",snap.role(id).unwrap()).to_lowercase(),"name":snap.name(id).unwrap(),"value":range.shown(node.props),"min":range.min,"max":range.max}));
         assert!(node.props.str(PropId::Value).is_some());
     }
@@ -604,12 +628,13 @@ fn readonly_on_nontext_controls_refuses_instead_of_emitting_an_inert_attribute()
 
 #[test]
 fn select_option_projection_carries_implicit_values_and_disabled_state() {
-    use exact_kernel::{Kernel, PropId};
+    use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
+    use exact_scene_schema::PropId;
     use serde_json::json;
     let source = "component App\n  view\n    select value=\"b\" autocomplete=\"off\" aria-label=\"Choices\"\n      option \" Alpha \"\n      option \"Beta\" value=\"b\" disabled=true\n      option \"Gamma\" value=\"g\"\n";
     let html = publish("select-options", source, false);
     assert!(!html.contains("<script"));
-    let runner = exact_runner::Runner::boot(
+    let runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         contract::compile(source).unwrap(),
         (),
         Kernel::with_monospace(),
@@ -830,10 +855,10 @@ fn range_value_step_base_publications() {
         false,
     );
     let compiled = contract::compile(source).unwrap();
-    let mut runner = exact_runner::Runner::boot(
+    let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         compiled,
         (),
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -843,11 +868,16 @@ fn range_value_step_base_publications() {
         if update {
             let button = runner.kernel().find_first_by_test_id("update").unwrap();
             let id = runner.kernel().node_by_key(button).unwrap().id;
-            runner.dispatch(id, exact_runner::Event::Press).unwrap();
+            runner
+                .dispatch(
+                    id,
+                    exact_engine_api::host_seams::web_runtime::WebEvent::Press,
+                )
+                .unwrap();
         }
         let key = runner.kernel().find_first_by_test_id("amount").unwrap();
         let node = runner.kernel().node_by_key(key).unwrap();
-        expected.push(exact_kernel::control::Range::of(node.props).shown(node.props));
+        expected.push(exact_scene_schema::dom::Range::of(node.props).shown(node.props));
     }
     if let Some(dest) = std::env::var_os("EXACT_NATIVE_CONTROLS") {
         fs::write(

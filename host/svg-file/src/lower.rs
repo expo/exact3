@@ -9,7 +9,11 @@
 use crate::css;
 use crate::xml::Event;
 use crate::{Document, Error, Natural};
-use exact_kernel::{NodeType, Op, PropId, PropKind, PropValue, StyleId, StyleProps, StyleValue};
+use exact_scene_schema::dom::PropValue;
+use exact_scene_schema::{NodeType, PropId, PropKind};
+use exact_style_api::css::{StyleProps, StyleValue};
+use exact_style_api::StyleId;
+use exact_vector::svg::tree::SvgOp as Op;
 use std::collections::HashMap;
 
 /// Elements past this count are a file no picture needs (D2's bound).

@@ -3,7 +3,7 @@ use super::{css_string, generic_stack, is_generic_family};
 
 /// A runtime list as safe CSS family members in authored fallback order.
 pub fn runtime_font_family(list: &str) -> String {
-    exact_runner::bridge::runtime_family_members(list)
+    exact_engine_api::host_seams::bridge::runtime_family_members(list)
         .iter()
         .map(|member| {
             let lower = member.name.to_ascii_lowercase();

@@ -278,7 +278,26 @@ fn window_refusal_publications() {
         ),
     )
     .unwrap();
-    let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+    let mut engine = contract::compile_path(&app.join("app.contract"))
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                p,
+                1,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(
+                std::path::Path::new(&app.join("app.contract"))
+                    .parent()
+                    .unwrap()
+                    .to_path_buf(),
+            )
+        })
+        .unwrap();
     engine.open("/").unwrap();
     let node = |engine: &mut Interim, id: &str| {
         let Answered::Node(Some(node)) =
@@ -364,7 +383,26 @@ fn window_cold_publications() {
                 DESIGN.replace("compact | roomy", axis),
             )
             .unwrap();
-            let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+            let mut engine = contract::compile_path(&app.join("app.contract"))
+                .map_err(|e| e.to_string())
+                .map(|p| {
+                    exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                        p,
+                        1,
+                        exact_engine_api::Viewport {
+                            width: 390.0,
+                            height: 844.0,
+                            font: 17.0,
+                        },
+                    )
+                    .with_app_dir(
+                        std::path::Path::new(&app.join("app.contract"))
+                            .parent()
+                            .unwrap()
+                            .to_path_buf(),
+                    )
+                })
+                .unwrap();
             engine.open("/").unwrap();
             let Answered::Node(Some(reader)) = engine
                 .sync(Question::Find {
@@ -502,7 +540,26 @@ component App
         fixture(&app, source);
         let design = format!("{}  ink = light-dark(#111111, #222222)\n    when density=roomy: light-dark(#aaaaaa, #bbbbbb)\n  caret = #112233\n    when density=roomy: #aabbcc\n", DESIGN.replace("compact | roomy\n", if name=="dialog" { "compact | roomy\n  tone = soft | strong\n" } else { "compact | roomy\n" }));
         std::fs::write(app.join("app.forma"), design).unwrap();
-        let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+        let mut engine = contract::compile_path(&app.join("app.contract"))
+            .map_err(|e| e.to_string())
+            .map(|p| {
+                exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                    p,
+                    1,
+                    exact_engine_api::Viewport {
+                        width: 390.0,
+                        height: 844.0,
+                        font: 17.0,
+                    },
+                )
+                .with_app_dir(
+                    std::path::Path::new(&app.join("app.contract"))
+                        .parent()
+                        .unwrap()
+                        .to_path_buf(),
+                )
+            })
+            .unwrap();
         engine.open("/").unwrap();
         let press = |engine: &mut Interim, id: &str| {
             let Answered::Node(Some(node)) =
@@ -537,7 +594,7 @@ component App
             "caret" => resolved_color(
                 &mut engine,
                 "reader",
-                exact_kernel::StyleId::CaretColor,
+                exact_style_api::StyleId::CaretColor,
                 None,
             )
             .unwrap(),

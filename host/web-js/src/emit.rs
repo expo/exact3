@@ -156,7 +156,7 @@ struct Em<'a> {
     /// The JS dev loop's state checkpoint. Ordinary builds emit none of it.
     dev_reload: bool,
     /// The tab panels whose contents wait for their first selection
-    /// (`exact_runner::instance::panel_sites`; tabs.js).
+    /// (`exact_engine_api::host_seams::panel_sites`; tabs.js).
     panels: Vec<exact_plan::NodesId>,
 }
 
@@ -179,9 +179,9 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     // A development build makes every token a property (LLP 1121).
     let _every = crate::modes::every_for(plan, dev_reload);
     // And every overridden role its sheet's property.
-    let _live = exact_kernel::style::roles::live_properties(dev_reload);
+    let _live = exact_style_api::css::roles::live_properties(dev_reload);
     // @ref LLP 1095 D4 — the roles the theme replaces, as the runner sets them.
-    let _roles = exact_runner::bridge::set_role_overrides(plan);
+    let _roles = exact_engine_api::host_seams::bridge::set_role_overrides(plan);
     let fonts = crate::faces::fonts(plan)?;
     let sites = Sites::new(plan)?;
     let mut warnings = Vec::new();
@@ -244,7 +244,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         refs: rows::can_refer(plan),
         site_attrs,
         dev_reload,
-        panels: exact_runner::instance::tabs::panel_sites(plan),
+        panels: exact_engine_api::host_seams::panel_sites(plan),
     };
     em.heights = em.drag_targets(PropId::HeightDragFor);
     em.transforms = em.drag_targets(PropId::TransformDragFor);
@@ -809,7 +809,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             (em.symbols.0, "import{symbols as $symbols}from\"./symbols.js\";"),
             (modes.is_some(), "import{modes as $modes,Sx}from\"./modes.js\";"),
             (plan.slots.iter().any(|s| s.persist), "import{stored as $stored,keep as $keep}from\"./persist.js\";"),
-            (exact_runner::uses::chooses_locale(plan), "import{localeSlot as $localeSlot,setLocale as $setLocale}from\"./chosen.js\";"),
+            (exact_engine_api::host_seams::uses::chooses_locale(plan), "import{localeSlot as $localeSlot,setLocale as $setLocale}from\"./chosen.js\";"),
             (plan.format.is_some(), "import{formats as $formats,formatSlot as $formatSlot}from\"./format-locale.js\";"),
         ]
         .iter()
@@ -831,7 +831,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     };
     let mut css = fonts.css.clone();
     // @ref LLP 1095 D4 — the theme's reach into the host's own sheet.
-    css.push_str(&(exact_kernel::style::roles::theme_css() + &crate::base_scale::css(plan)));
+    css.push_str(&(exact_style_api::css::roles::theme_css() + &crate::base_scale::css(plan)));
     css.push_str("#exact-root#exact-root{");
     for (i, c) in em.classes.iter().enumerate() {
         let _ = write!(css, ".c{}{{{c}}}", i + 1);
@@ -853,7 +853,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         }
     }
     // The classes that set a scheme read the theme's text on it.
-    css.push_str(&exact_kernel::style::roles::scheme_classes(&em.classes));
+    css.push_str(&exact_style_api::css::roles::scheme_classes(&em.classes));
     css.push_str(&modes.as_ref().map_or(String::new(), |m| m.css(plan)));
     // The plan's `@keyframes` (LLP 1055 D5, D7), as the document's head
     // carries them: the browser runs `animation` rows.
@@ -982,7 +982,9 @@ impl Em<'_> {
         }
         let (mut attrs, content, extra) = rows::attributes(element, &parts.props);
         crate::symbols::path_in_source(&mut attrs);
-        if element == "img" && exact_runner::rows::repeated(plan, exact_plan::NodesId(i)) {
+        if element == "img"
+            && exact_engine_api::host_seams::rows::repeated(plan, exact_plan::NodesId(i))
+        {
             attrs.push(("loading".into(), "lazy".into()));
         }
         let mut css = parts.css.clone();
@@ -1188,7 +1190,7 @@ impl Em<'_> {
                 }
                 // Refused SVG literals still run their binding to journal the refusal.
                 if b.kind != BindingKind::Prop
-                    || !exact_runner::bridge::prop_value(b.id, &v)
+                    || !exact_engine_api::host_seams::bridge::prop_value(b.id, &v)
                         .is_err_and(|e| crate::svg_lengths::refused(&e))
                 {
                     continue;

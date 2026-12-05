@@ -3,7 +3,7 @@
 //! once as `--exact-<name>` from the kernel's table, a bound row's value
 //! reads it, and a design's own definition stays its token.
 
-use exact_kernel::style::{metrics, scale};
+use exact_style_api::css::{metrics, scale};
 
 /// A base name's CSS in this build's column, from the kernel's table.
 fn kernel(name: &str) -> String {
@@ -176,7 +176,7 @@ fn an_alias_to_an_unset_base_reads_its_property_and_one_the_app_sets_folds() {
     };
     let unset = compile("forma t\n\ntheme\n  card.pad: length = space.md\n", "unset");
     assert_eq!(
-        crate::measures::css(exact_kernel::style::theme::Kind::Length, "space.md"),
+        crate::measures::css(exact_style_api::css::theme::Kind::Length, "space.md"),
         "var(--exact-space-md)"
     );
     for dev in [false, true] {
@@ -499,7 +499,7 @@ fn the_grid_track_check_names_the_scale() {
 /// attribute, which reads no property, that px too.
 #[test]
 fn an_expression_over_base_names_is_a_calc_over_their_properties() {
-    use exact_kernel::style::theme::Kind;
+    use exact_style_api::css::theme::Kind;
     let expr = "calc(space.md * 2 + 4px)";
     assert_eq!(
         crate::measures::css(Kind::Length, expr),
@@ -605,7 +605,7 @@ fn an_expression_over_base_names_is_a_calc_over_their_properties() {
 /// px, as the kernel folds it.
 #[test]
 fn a_shadow_over_base_names_writes_their_properties() {
-    use exact_kernel::style::theme::Kind;
+    use exact_style_api::css::theme::Kind;
     let text = "inset 0px space.md calc(space.sm * 2) #000000ff, 0px 1px 2px #000000ff";
     let css = crate::measures::css(Kind::BoxShadow, text);
     assert!(
@@ -632,8 +632,8 @@ fn a_shadow_over_base_names_writes_their_properties() {
     ] {
         let css = crate::measures::css(kind, text);
         let plain = match kind {
-            Kind::BoxShadow => exact_kernel::style::BoxShadows::parse(text).map(|s| s.css()),
-            _ => exact_kernel::style::TextShadow::parse(text).map(|s| s.css()),
+            Kind::BoxShadow => exact_style_api::css::BoxShadows::parse(text).map(|s| s.css()),
+            _ => exact_style_api::css::TextShadow::parse(text).map(|s| s.css()),
         };
         assert!(!css.contains("var("), "{kind:?}: {css}");
         assert_eq!(Some(css), plain, "{kind:?}");
@@ -641,7 +641,7 @@ fn a_shadow_over_base_names_writes_their_properties() {
     // Over no base name: the row's CSS, as before.
     assert_eq!(
         crate::measures::css(Kind::BoxShadow, "0px 1px 2px #000000ff"),
-        exact_kernel::style::BoxShadows::parse("0px 1px 2px #000000ff")
+        exact_style_api::css::BoxShadows::parse("0px 1px 2px #000000ff")
             .unwrap()
             .css()
     );

@@ -13,7 +13,26 @@ fn feed_builds_a_first_paint_before_its_reply() {
     let html = std::fs::read_to_string(options.out.join("index.html")).unwrap();
     assert!(html.contains("data-testid=\"count\">0</div>"));
     assert!(html.contains("function deliver("));
-    let mut engine = exact_engine_interim::Interim::new(&app.join("app.contract"), 1).unwrap();
+    let mut engine = contract::compile_path(&app.join("app.contract"))
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                p,
+                1,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(
+                std::path::Path::new(&app.join("app.contract"))
+                    .parent()
+                    .unwrap()
+                    .to_path_buf(),
+            )
+        })
+        .unwrap();
     let report = exact_engine_slice::run(&mut engine, &app).unwrap();
     assert!(report.failures().is_empty(), "{:?}", report.failures());
 }

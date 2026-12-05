@@ -7,8 +7,9 @@
 //! ([`crate::css::css_text_relative`]).
 
 use super::{browser_kernel, font_names, host_css, in_button, props_for, svg_props, tag_for};
-use exact_kernel::{Kernel, SortedMap, ViewId};
+use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
 use exact_plan::Plan;
+use exact_scene_schema::dom::{SortedMap, ViewId};
 
 pub use super::element::attribute_rows;
 // A node's state looks as page rules (LLP 1121 D8), for the JS target's sheet.

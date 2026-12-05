@@ -1,12 +1,4 @@
-//! Re-exported from `exact-style-api` (LLP 1210.000 D1).
 pub use exact_style_api::css::roles::*;
-
-/// What an authored colour writes beside itself under a theme that replaces
-/// `CanvasText`: [`SCHEME_COLOR`] unset, so its subtree inherits it.
-#[track_caller]
-pub fn scheme_color(style: &super::StyleProps) -> &'static str {
-    exact_style_api::css::roles::scheme_color_for_mask(style.mask)
-}
 
 #[cfg(test)]
 mod tests {

@@ -9,7 +9,26 @@ fn draft() -> PathBuf {
 }
 #[test]
 fn draft_engine_steps() {
-    let mut engine = exact_engine_interim::Interim::new(&draft().join("app.contract"), 4).unwrap();
+    let mut engine = contract::compile_path(&draft().join("app.contract"))
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                p,
+                4,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(
+                std::path::Path::new(&draft().join("app.contract"))
+                    .parent()
+                    .unwrap()
+                    .to_path_buf(),
+            )
+        })
+        .unwrap();
     let report = exact_engine_slice::run(&mut engine, &draft()).unwrap();
     assert!(report.failures().is_empty(), "{:?}", report.failures());
 }

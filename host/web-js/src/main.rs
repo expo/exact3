@@ -36,8 +36,6 @@ mod measures_tests;
 mod modes;
 #[cfg(test)]
 mod modes_tests;
-#[cfg(test)]
-mod module_tests;
 mod paint;
 #[cfg(test)]
 mod paint_tests;
@@ -64,7 +62,7 @@ const USAGE: &str =
 /// for it, not by every build: seconds for a large app.
 fn inspect_table(plan: &str, out: &str) -> ExitCode {
     exact_web::link(exact_web_capabilities::ALL);
-    exact_kernel::style::roles::set_column(exact_kernel::style::roles::Column::Neutral);
+    exact_style_api::css::roles::set_column(exact_style_api::css::roles::Column::Neutral);
     let _every = modes::every(true);
     let written = std::fs::read(plan)
         .map_err(|e| e.to_string())
@@ -86,7 +84,7 @@ fn inspect_table(plan: &str, out: &str) -> ExitCode {
 /// written.
 fn scrub_design(input: &std::path::Path, text: &str) -> ExitCode {
     exact_web::link(exact_web_capabilities::ALL);
-    exact_kernel::style::roles::set_column(exact_kernel::style::roles::Column::Neutral);
+    exact_style_api::css::roles::set_column(exact_style_api::css::roles::Column::Neutral);
     let read = if text == "-" {
         std::io::read_to_string(std::io::stdin())
     } else {
@@ -128,13 +126,13 @@ fn scrub_design(input: &std::path::Path, text: &str) -> ExitCode {
 fn design_serve(input: &std::path::Path) -> ExitCode {
     use std::io::{BufRead, Write};
     exact_web::link(exact_web_capabilities::ALL);
-    exact_kernel::style::roles::set_column(exact_kernel::style::roles::Column::Neutral);
+    exact_style_api::css::roles::set_column(exact_style_api::css::roles::Column::Neutral);
     let _every = modes::every(true);
     let mut held: Option<(String, exact_plan::Plan, modes::Declared)> = None;
     let mut out = std::io::stdout();
     // What this process holds of the wide colour table between frames:
     // nothing (a plan keeps its colours as text).
-    let holder = exact_kernel::style::wide::Holder::new();
+    let holder = exact_style_api::css::wide::Holder::new();
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let request: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
         let id = request["id"].clone();
@@ -143,11 +141,11 @@ fn design_serve(input: &std::path::Path) -> ExitCode {
             held = None;
             match contract::compile_path_all_inline(input, false) {
                 Ok((plan, _)) => {
-                    let tokens = exact_runner::design::tokens(&plan);
+                    let tokens = exact_engine_api::host_seams::design::tokens(&plan);
                     let digest = format!(
                         "{} {}",
-                        exact_runner::design::shape(&plan),
-                        exact_runner::design::digest(&tokens)
+                        exact_engine_api::host_seams::design::shape(&plan),
+                        exact_engine_api::host_seams::design::digest(&tokens)
                     );
                     let declared = modes::Declared::of(&plan);
                     held = Some((digest, plan, declared));
@@ -173,10 +171,10 @@ fn design_serve(input: &std::path::Path) -> ExitCode {
                     |next| {
                         // The runner's theme-table cache knows a plan by its
                         // buffers, which a patched copy may reuse: started over.
-                        let _ = exact_runner::bridge::role_overrides(&next);
-                        let tokens = exact_runner::design::tokens(&next);
+                        let _ = exact_engine_api::host_seams::bridge::role_overrides(&next);
+                        let tokens = exact_engine_api::host_seams::design::tokens(&next);
                         let structure = modes::structure_of(plan, &next);
-                        serde_json::json!({"id": id, "digest": exact_runner::design::digest(&tokens), "structure": structure, "tokens": modes::rows(&next, declared, Some(&names))})
+                        serde_json::json!({"id": id, "digest": exact_engine_api::host_seams::design::digest(&tokens), "structure": structure, "tokens": modes::rows(&next, declared, Some(&names))})
                     },
                 )
             }
@@ -187,7 +185,7 @@ fn design_serve(input: &std::path::Path) -> ExitCode {
         // The frame's wide colours are text in its reply now: this process
         // holds none, so the table may sweep them (a sweep waits for a
         // holder, and this one's empty mark closes the frame's batch).
-        holder.publish(exact_kernel::style::wide::WideMark::default());
+        holder.publish(exact_style_api::css::wide::WideMark::default());
     }
     ExitCode::SUCCESS
 }
@@ -244,14 +242,16 @@ fn main() -> ExitCode {
             return match std::fs::read_to_string(file) {
                 Ok(spec) => {
                     // The web build uses the runner's grant admission policy.
-                    match exact_runner::auth::session_grant_refusal(&spec) {
+                    match exact_engine_api::host_seams::auth::session_grant_refusal(&spec) {
                         Some(refusal) => println!("{}", serde_json::json!({ "error": refusal })),
                         None => {
-                            let mut set: serde_json::Value =
-                                serde_json::from_str(&exact_runner::grants::normalized_json(&spec))
-                                    .expect("normalized grants JSON");
+                            let mut set: serde_json::Value = serde_json::from_str(
+                                &exact_engine_api::host_seams::grants::normalized_json(&spec),
+                            )
+                            .expect("normalized grants JSON");
                             set["keepsNoAnswers"] =
-                                exact_runner::device::keeps_no_answers(&spec).into();
+                                exact_engine_api::host_seams::device::keeps_no_answers(&spec)
+                                    .into();
                             println!("{set}");
                         }
                     }
@@ -302,7 +302,7 @@ fn main() -> ExitCode {
     // linked, as the render host links them (LLP 1047 D7).
     exact_web::link(exact_web_capabilities::ALL);
     // Direct compiler invocations use the same roles and metrics as web builds.
-    exact_kernel::style::roles::set_column(exact_kernel::style::roles::Column::Neutral);
+    exact_style_api::css::roles::set_column(exact_style_api::css::roles::Column::Neutral);
     let path = std::path::Path::new(input);
     // The dev loop watches every package the Contract reads (LLP 1091 D10),
     // even when this compile fails: the fix may be in the library.
@@ -561,7 +561,7 @@ fn main() -> ExitCode {
             // A file input, `saveFile` or `share` (files.js, LLP 1069.002,
             // 1069.010 D3, 1069.003).
             {
-                use exact_runner::uses::{uses, Capability};
+                use exact_engine_api::host_seams::uses::{uses, Capability};
                 let u = uses(&plan);
                 if [Capability::Picker, Capability::Documents, Capability::Share]
                     .into_iter()
@@ -572,7 +572,7 @@ fn main() -> ExitCode {
                 // A declared sound or a sound command (sounds.js, LLP 1096
                 // D5): the flag holds the table, `[src, frames, rate]` each.
                 let _ = std::fs::remove_file(dir.join("sounds.flag"));
-                if exact_runner::uses::runs_sounds(&plan) {
+                if exact_engine_api::host_seams::uses::runs_sounds(&plan) {
                     let table: Vec<_> = plan
                         .sounds
                         .iter()
@@ -597,12 +597,12 @@ fn main() -> ExitCode {
             }
             // `wakelock` (wakelock.js, LLP 1125 D11).
             let _ = std::fs::remove_file(dir.join("wakelock.flag"));
-            if exact_runner::wakelock::bound(&plan) {
+            if exact_engine_api::host_seams::wakelock::bound(&plan) {
                 let _ = std::fs::write(dir.join("wakelock.flag"), "");
             }
             // `orientationlock` (orientationlock.js, LLP 1133.029 D7).
             let _ = std::fs::remove_file(dir.join("orientationlock.flag"));
-            if exact_runner::wakelock::bound_prop(
+            if exact_engine_api::host_seams::wakelock::bound_prop(
                 &plan,
                 exact_scene_schema::PropId::Orientationlock,
             ) {

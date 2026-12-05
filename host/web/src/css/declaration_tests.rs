@@ -1,5 +1,5 @@
 use super::*;
-use exact_kernel::StyleValue;
+use exact_style_api::css::StyleValue;
 
 fn css(rows: &[(StyleId, StyleValue)], fonts: &[&str]) -> String {
     let mut style = StyleProps::default();
@@ -44,7 +44,7 @@ fn font_feature_settings_are_their_css() {
 
 #[test]
 fn backdrop_filters_keep_order_and_identity_in_css() {
-    exact_kernel::style::link_backdrop_filter();
+    exact_style_api::css::link_backdrop_filter();
     for value in [
         "none",
         "blur(0px)",

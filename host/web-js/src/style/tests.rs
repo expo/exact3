@@ -24,17 +24,13 @@ fn a_native_buttons_cleared_display_matches_the_wasm_face() {
     );
     let sites = crate::emit::Sites::new(&plan).unwrap();
     let (mut kernel, _) = static_tree(&plan, &sites).unwrap();
-    let mut patch = exact_kernel::StyleProps::default();
+    let mut patch = exact_style_api::css::StyleProps::default();
     patch.written.set(StyleId::Display);
     kernel
-        .apply(
-            1,
-            2,
-            &[Op::SetStyle {
-                id: 1,
-                patch: Box::new(patch),
-            }],
-        )
+        .apply(&[Op::SetStyle {
+            id: 1,
+            patch: Box::new(patch),
+        }])
         .unwrap();
     let css = exact_web::host::template::parts(&kernel, &plan, 1)
         .unwrap()
@@ -378,13 +374,16 @@ fn a_bound_tint_clear_restores_the_symbol_role() {
 /// The role's CSS, as the literal path writes it, in the web's column, which
 /// [`SYSTEM_COLOR_MAP`] is built in.
 pub(crate) fn role(name: &str) -> String {
-    exact_kernel::style::roles::set_column(exact_kernel::style::roles::Column::Neutral);
+    exact_style_api::css::roles::set_column(exact_style_api::css::roles::Column::Neutral);
     let id = exact_style_api::COLOR_ROLES
         .iter()
         .position(|r| r.name == name)
         .unwrap();
     let mut css = String::new();
-    exact_kernel::gradient::color_css(&mut css, exact_kernel::ColorValue::Role(id as u8));
+    exact_style_api::css::gradient::color_css(
+        &mut css,
+        exact_style_api::css::ColorValue::Role(id as u8),
+    );
     css
 }
 
@@ -451,9 +450,9 @@ fn a_bound_control_size_writes_the_literal_declarations() {
             .zip(&mapped)
             .filter_map(|(w, out)| out[i].as_str().map(|v| format!("{}:{v};", w.name)))
             .collect();
-        let mut style = exact_kernel::StyleProps::default();
+        let mut style = exact_style_api::css::StyleProps::default();
         if value != "null" {
-            let size = exact_kernel::StyleValue::Text(value.into());
+            let size = exact_style_api::css::StyleValue::Text(value.into());
             style.set_dynamic(StyleId::ControlSize, &size).unwrap();
         }
         assert_eq!(bound, exact_web::css::css_text(&style, &[]).0, "{value}");
@@ -494,16 +493,19 @@ fn bound_spring_transitions_match_the_static_css_writer() {
 
 pub(crate) fn assert_spring_transitions(map: &str, pressed: bool) {
     let expected = |value: &str| {
-        let mut style = exact_kernel::StyleProps::default();
+        let mut style = exact_style_api::css::StyleProps::default();
         style
             .set_dynamic(
                 StyleId::Transition,
-                &exact_kernel::StyleValue::Text(value.into()),
+                &exact_style_api::css::StyleValue::Text(value.into()),
             )
             .unwrap();
         if pressed {
             style
-                .set_dynamic(StyleId::PressScale, &exact_kernel::StyleValue::Number(0.9))
+                .set_dynamic(
+                    StyleId::PressScale,
+                    &exact_style_api::css::StyleValue::Number(0.9),
+                )
                 .unwrap();
         }
         let css = exact_web::css::css_text(&style, &[]).0;
@@ -629,9 +631,9 @@ fn a_bound_platform_color_is_admitted_only_as_a_plan_literal() {
     plan.strings
         .extend([literal.to_string(), gradient.to_string()]);
     let mut css = String::new();
-    exact_kernel::gradient::color_css(
+    exact_style_api::css::gradient::color_css(
         &mut css,
-        exact_kernel::ColorValue::parse_light_dark(literal).unwrap(),
+        exact_style_api::css::ColorValue::parse_light_dark(literal).unwrap(),
     );
     assert!(!css.contains("platform-color"), "{css}");
     let map = color_map(&plan);

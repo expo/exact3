@@ -70,8 +70,8 @@ fn native_field_templates_keep_the_marker_for_runtime_and_rendering() {
 
 #[test]
 fn dynamic_backdrop_grammar_agrees_with_the_kernel() {
-    use exact_kernel::style::BackdropFilter;
-    exact_kernel::style::link_backdrop_filter();
+    use exact_style_api::css::BackdropFilter;
+    exact_style_api::css::link_backdrop_filter();
     let cases: Vec<_> = [
         "none",
         "blur()",
@@ -488,11 +488,15 @@ fn compare_cases(dir: &std::path::Path, labels: &[impl AsRef<str>]) {
 fn write_case(dir: &std::path::Path, plan: &Plan, steps: &[&str]) {
     std::fs::create_dir_all(dir).unwrap();
     let emitted = crate::emit::emit(plan, false, false).unwrap();
-    let (mut host, _) = exact_web::Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
-    let tree = host.runner_mut().document_tree().unwrap();
-    let (document, _) =
-        exact_web::document::project_tree(&tree, host.runner(), Default::default()).unwrap();
-    assert_eq!(document.root, host.document().unwrap().root);
+    let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
+        plan.clone(),
+        (),
+        exact_engine_api::host_seams::web_runtime::WebDom::new(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let document = exact_web::document::project(&runner).unwrap();
     for (name, value) in [
         ("app.js", emitted.js),
         ("paint.js", emitted.paint),
@@ -504,13 +508,18 @@ fn write_case(dir: &std::path::Path, plan: &Plan, steps: &[&str]) {
     }
     let mut snapshots = Vec::new();
     for action in steps {
-        let kernel = host.runner().kernel();
+        let kernel = runner.kernel();
         let id = kernel
             .node_by_key(kernel.find_by_test_id(action)[0])
             .unwrap()
             .id;
-        host.dispatch(id, exact_runner::Event::Press);
-        let kernel = host.runner().kernel();
+        runner
+            .dispatch(
+                id,
+                exact_engine_api::host_seams::web_runtime::WebEvent::Press,
+            )
+            .unwrap();
+        let kernel = runner.kernel();
         let isolation: BTreeMap<_, _> = kernel
             .paint_order()
             .into_iter()
@@ -545,8 +554,8 @@ fn write_case(dir: &std::path::Path, plan: &Plan, steps: &[&str]) {
                             .filter(|_| node.style.mask.has(StyleId::ZIndex))
                         {
                             z.clamp(
-                                -exact_kernel::paint_order::Z_MAX,
-                                exact_kernel::paint_order::Z_MAX,
+                                -exact_style_api::css::paint_order::Z_MAX,
+                                exact_style_api::css::paint_order::Z_MAX,
                             )
                             .to_string()
                         } else {
@@ -561,7 +570,7 @@ fn write_case(dir: &std::path::Path, plan: &Plan, steps: &[&str]) {
             .into_iter()
             .filter_map(|(id, p)| {
                 let node = kernel.node(id).unwrap();
-                let own = exact_kernel::paint_order::own(kernel.arena(), node.key.index);
+                let own = kernel.paint_own_of(node.id);
                 node.props.str(PropId::TestId).map(|name| {
                     (
                         name.to_owned(),
@@ -592,8 +601,12 @@ fn write_case(dir: &std::path::Path, plan: &Plan, steps: &[&str]) {
 }
 
 struct Items;
-impl exact_runner::DataSource for Items {
-    fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, exact_runner::DataError> {
+impl exact_engine_api::host_seams::DataSource for Items {
+    fn query(
+        &mut self,
+        _: &str,
+        _: &[Value],
+    ) -> Result<Value, exact_engine_api::host_seams::DataError> {
         Ok(Value::list(
             (1..=4)
                 .map(|i| Value::record(vec![Value::Number(f64::from(i))]))
@@ -807,20 +820,21 @@ fn bound_transition_stacking_matches_kernel() {
     let actual: Vec<bool> = serde_json::from_slice(&output.stdout).unwrap();
     let mut disagreements = Vec::new();
     for (value, actual) in values.into_iter().zip(actual) {
-        let mut style = exact_kernel::StyleProps::default();
+        let mut style = exact_style_api::css::StyleProps::default();
         let _ = style.set_dynamic(
             StyleId::Transition,
-            &exact_kernel::StyleValue::Text(value.as_str().into()),
+            &exact_style_api::css::StyleValue::Text(value.as_str().into()),
         );
-        let own = exact_kernel::paint_order::own_from(exact_kernel::paint_order::Facts {
-            style: &style,
-            props: &Default::default(),
-            kind: NodeType::View,
-            root: false,
-            parent_display: None,
-            beside_exclusion: false,
-            holds_layout_transition: false,
-        });
+        let own =
+            exact_style_api::css::paint_order::own_from(exact_style_api::css::paint_order::Facts {
+                style: &style,
+                props: &Default::default(),
+                kind: NodeType::View,
+                root: false,
+                parent_display: None,
+                beside_exclusion: false,
+                holds_layout_transition: false,
+            });
         if actual != own.policy {
             disagreements.push(format!("{value:?}: JS {actual}, kernel {}", own.policy));
         }
@@ -834,8 +848,12 @@ fn bound_transition_stacking_matches_kernel() {
 }
 
 struct ManyItems;
-impl exact_runner::DataSource for ManyItems {
-    fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, exact_runner::DataError> {
+impl exact_engine_api::host_seams::DataSource for ManyItems {
+    fn query(
+        &mut self,
+        _: &str,
+        _: &[Value],
+    ) -> Result<Value, exact_engine_api::host_seams::DataError> {
         Ok(Value::list(
             (1..=200)
                 .map(|i| Value::record(vec![Value::Number(f64::from(i))]))
@@ -1047,21 +1065,22 @@ fn bound_animation_stacking_matches_kernel() {
     let mut disagreements = Vec::new();
     for (value, actual) in values.into_iter().zip(actual) {
         // The native path: the row's grammar, then the plan's keyframes by name.
-        let mut style = exact_kernel::StyleProps::default();
+        let mut style = exact_style_api::css::StyleProps::default();
         if let Ok(mut list) = exact_motion::Animations::parse(&value) {
             list.resolve(|name| rules.get(name));
             style.animation = list.into();
             style.mask.set(StyleId::Animation);
         }
-        let own = exact_kernel::paint_order::own_from(exact_kernel::paint_order::Facts {
-            style: &style,
-            props: &Default::default(),
-            kind: NodeType::View,
-            root: false,
-            parent_display: None,
-            beside_exclusion: false,
-            holds_layout_transition: false,
-        });
+        let own =
+            exact_style_api::css::paint_order::own_from(exact_style_api::css::paint_order::Facts {
+                style: &style,
+                props: &Default::default(),
+                kind: NodeType::View,
+                root: false,
+                parent_display: None,
+                beside_exclusion: false,
+                holds_layout_transition: false,
+            });
         if actual != own.policy {
             disagreements.push(format!("{value:?}: JS {actual}, kernel {}", own.policy));
         }

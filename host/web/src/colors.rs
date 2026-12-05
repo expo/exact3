@@ -2,8 +2,8 @@
 //! as a platform host reports its own (`roles::set_reported`): what the kernel resolves itself, such as a canvas's
 //! ink, is then what the page draws.
 
-use exact_kernel::style::roles;
-use exact_kernel::ColorValue;
+use exact_style_api::css::roles;
+use exact_style_api::css::ColorValue;
 use exact_style_api::Color;
 
 /// The page's resolution of each role it holds, `[[name, dark, css colour], …]`, the names look.mjs gives

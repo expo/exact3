@@ -31,7 +31,26 @@ component App
     );
     fixture(&app, &source);
     use exact_engine_api::{Event, Verdict};
-    let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+    let mut engine = contract::compile_path(&app.join("app.contract"))
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                p,
+                1,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(
+                std::path::Path::new(&app.join("app.contract"))
+                    .parent()
+                    .unwrap()
+                    .to_path_buf(),
+            )
+        })
+        .unwrap();
     engine.open("/").unwrap();
     for id in ["flip", "other"] {
         let Answered::Node(Some(node)) =

@@ -2,10 +2,10 @@
 use crate::vm_code::instructions;
 use crate::{diagnostic, lowering, plan::Plan, provenance};
 use exact_diag::Diagnostic;
+use exact_engine_api::host_seams::{DataError, DataSource};
 use exact_plan::{
     asm::Asm, builder::PlanBuilder, DerivesId, Opcode, Operand, TypeKind, TypesId, Value,
 };
-use exact_runner::{DataError, DataSource};
 use std::{fs::File, io::Read, path::Path};
 
 #[path = "app_data_rust.rs"]

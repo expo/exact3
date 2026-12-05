@@ -58,21 +58,16 @@ fn routed_input_publications_hold_their_byte_ceiling() {
 }
 
 fn link_trace(case: &generate::Case) -> serde_json::Value {
-    use exact_kernel::{Kernel, PropId};
+    use exact_engine_api::host_seams::web_runtime::{
+        WebDom as Kernel, WebEvent, WebNodeRef, WebRunner,
+    };
+    use exact_scene_schema::PropId;
     let plan =
         contract::compile_path(&generate::root().join(&case.subject).join("app.contract")).unwrap();
-    let links = exact_runner::RunnerLinks {
-        router: Some(exact_engine_interim::checked_router),
-        ..exact_runner::RunnerLinks::ALL
-    };
-    let mut runner = exact_runner::Runner::boot_with_delivery_linked(
-        links,
+    let mut runner = WebRunner::boot(
         plan,
         (),
         Kernel::with_monospace(),
-        None,
-        vec![],
-        Default::default(),
         Default::default(),
         &case.entry,
     )
@@ -96,10 +91,7 @@ fn link_trace(case: &generate::Case) -> serde_json::Value {
             } else if step["op"] == "navigate" {
                 let id = node.id;
                 verdict = if runner
-                    .dispatch(
-                        id,
-                        exact_runner::Event::Navigate(step["url"].as_str().unwrap().into()),
-                    )
+                    .dispatch(id, WebEvent::Navigate(step["url"].as_str().unwrap().into()))
                     .is_ok()
                 {
                     "Accepted"
@@ -108,7 +100,7 @@ fn link_trace(case: &generate::Case) -> serde_json::Value {
                 };
             } else {
                 let id = node.id;
-                runner.dispatch(id, exact_runner::Event::Press).unwrap();
+                runner.dispatch(id, WebEvent::Press).unwrap();
             }
         }
         if let Some(change) = runner.take_router_change() {
@@ -116,7 +108,7 @@ fn link_trace(case: &generate::Case) -> serde_json::Value {
             visits = change.visits;
         }
         fn read(
-            node: exact_kernel::NodeRef<'_>,
+            node: WebNodeRef<'_>,
             plan: &exact_plan::Plan,
             texts: &mut std::collections::BTreeSet<String>,
             links: &mut std::collections::BTreeMap<String, String>,

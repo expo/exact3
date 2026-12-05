@@ -81,26 +81,33 @@ fn seeded_clock_document_growth_is_refused() {
 
 #[derive(Default)]
 struct Held;
-impl exact_runner::DataSource for Held {
+impl exact_engine_api::host_seams::DataSource for Held {
     fn query(
         &mut self,
         _: &str,
         _: &[exact_plan::Value],
-    ) -> Result<exact_plan::Value, exact_runner::DataError> {
+    ) -> Result<exact_plan::Value, exact_engine_api::host_seams::DataError> {
         panic!("clock fixture uses asynchronous requests")
     }
     fn answer(
         &mut self,
-        _: &mut exact_runner::Store,
+        _: &mut exact_engine_api::host_seams::Store,
         _: &str,
         args: &[exact_plan::Value],
-    ) -> Result<exact_runner::Answer, exact_runner::DataError> {
-        Ok(exact_runner::Answer::Later(exact_runner::Request::get(
-            &format!("https://clock.example/search/{}", args[0].text()),
-        )))
+    ) -> Result<exact_engine_api::host_seams::Answer, exact_engine_api::host_seams::DataError> {
+        Ok(exact_engine_api::host_seams::Answer::Later(
+            exact_engine_api::host_seams::Request::get(&format!(
+                "https://clock.example/search/{}",
+                args[0].text()
+            )),
+        ))
     }
 }
-fn event(r: &mut exact_runner::Runner<Held>, id: &str, event: exact_runner::Event) {
+fn event(
+    r: &mut exact_engine_api::host_seams::web_runtime::WebRunner<Held>,
+    id: &str,
+    event: exact_engine_api::host_seams::web_runtime::WebEvent,
+) {
     let k = r.kernel();
     let view = k.node_by_key(k.find_by_test_id(id)[0]).unwrap().id;
     r.dispatch(view, event).unwrap();
@@ -118,16 +125,20 @@ fn clock_tabs_runner_trace() {
 }
 fn runner_trace(path: PathBuf, pushed: bool) {
     let plan = contract::compile_path(&path).unwrap();
-    let mut r = exact_runner::Runner::boot(
+    let mut r = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         plan,
         Held,
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
     .unwrap();
     if pushed {
-        event(&mut r, "enter", exact_runner::Event::Press);
+        event(
+            &mut r,
+            "enter",
+            exact_engine_api::host_seams::web_runtime::WebEvent::Press,
+        );
     }
     let mut requests = vec![];
     let mut trace = vec![];
@@ -145,7 +156,11 @@ fn runner_trace(path: PathBuf, pushed: bool) {
         (100000., None, true),
     ] {
         if at == 100000. {
-            event(&mut r, "leave", exact_runner::Event::Press);
+            event(
+                &mut r,
+                "leave",
+                exact_engine_api::host_seams::web_runtime::WebEvent::Press,
+            );
         }
         let advanced = r.advance_timed(at);
         assert!(advanced.error.is_none(), "{:?}", advanced.error);
@@ -153,7 +168,9 @@ fn runner_trace(path: PathBuf, pushed: bool) {
             event(
                 &mut r,
                 "search",
-                exact_runner::Event::Input(exact_runner::ControlValue::Text(text.into())),
+                exact_engine_api::host_seams::web_runtime::WebEvent::Input(
+                    exact_engine_api::host_seams::web_runtime::ControlValue::Text(text.into()),
+                ),
             );
         }
         requests.extend(

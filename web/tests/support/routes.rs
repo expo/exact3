@@ -1,12 +1,13 @@
 use super::generate::{self, Case};
-use exact_kernel::{Kernel, NodeType, PropId, ViewId};
+use exact_engine_api::host_seams::vm::instructions;
+use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
+use exact_engine_api::host_seams::InstanceStep;
+use exact_engine_api::host_seams::{web_runtime::WebRunner as Runner, Value as Vm};
 use exact_plan::{
     BindingKind, Code, EventKind, NodesId, NodesRow, Opcode, Plan, RegionKind, RegionsId, Stdlib,
     StrId,
 };
-use exact_runner::instance::InstanceStep;
-use exact_runner::vm::instructions;
-use exact_runner::{Runner, Value as Vm};
+use exact_scene_schema::{dom::ViewId, NodeType, PropId};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 struct BrowserEntry {
     tab: String,
     stack: Vec<(u64, String)>,
-    router: (String, exact_route::Router),
+    router: exact_route::Router,
     kept: BTreeMap<u64, KeptRow>,
 }
 type KeptRow = BTreeMap<usize, String>;
@@ -256,7 +257,7 @@ impl Trace {
         if entry.tab != self.browser[self.history_position].tab {
             press(&mut self.runner, &format!("tab-{}", entry.tab))?;
         }
-        let (_, router) = self.runner.carry().router.unwrap();
+        let router = self.runner.carry().router.unwrap();
         let selected = exact_route::stack(&router);
         if let Some(visit) = selected
             .iter()
@@ -292,14 +293,14 @@ impl Trace {
                 if visit.url != url {
                     return true;
                 }
-                let after = self.runner.carry().router.unwrap().1;
+                let after = self.runner.carry().router.unwrap();
                 exact_route::top(&after).is_some_and(|top| top.id != visit.id)
             });
         if redo && !pushed {
             self.missing_pushes.push((self.frames.len(), url.clone()));
         }
         if let Some(row) = row {
-            let after = self.runner.carry().router.unwrap().1;
+            let after = self.runner.carry().router.unwrap();
             let top = exact_route::top(&after).unwrap();
             if top.url == url
                 && !router
@@ -364,12 +365,12 @@ impl Trace {
                 self.names.insert(id, name);
             }
             let router = self.runner.carry().router.unwrap();
-            let stack = exact_route::stack(&router.1)
+            let stack = exact_route::stack(&router)
                 .iter()
                 .map(|v| (self.names[&v.id], v.url.clone()))
                 .collect::<Vec<_>>();
             let entry = BrowserEntry {
-                tab: router.1.tab.clone(),
+                tab: router.tab.clone(),
                 stack,
                 router,
                 kept: BTreeMap::new(),
@@ -425,8 +426,8 @@ impl Trace {
                 && !self.runner.holds(ticket)
                 && self.retired.insert(ticket)
             {
-                let aborted = exact_runner::Outcome::Failed {
-                    kind: exact_runner::FailureKind::Refused,
+                let aborted = exact_engine_api::host_seams::Outcome::Failed {
+                    kind: exact_engine_api::host_seams::FailureKind::Refused,
                     message: "aborted".into(),
                 };
                 self.runner
@@ -456,26 +457,34 @@ impl Trace {
         } else {
             "home"
         };
-        let tables = exact_scene::walk(
-            self.runner.kernel(),
-            &exact_scene::Facts {
-                visits: &self.visits,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let mut scene = exact_scene::Snapshot::default();
-        scene
-            .apply(
-                &exact_scene::Producer::new(1, 1)
-                    .unwrap()
-                    .next(tables)
-                    .unwrap()
-                    .unwrap(),
-            )
-            .unwrap();
-        let nodes:Vec<Value>=scene.reading_order().into_iter().map(|id|{let n=self.runner.kernel().node(id).unwrap();
-            json!({"id":n.props.str(PropId::TestId).unwrap_or(""),"text":n.props.str(PropId::Text).unwrap_or(""),"input":scene.item(id).is_some_and(|n|n.node.flags & exact_scene::flag::FOCUSABLE !=0),"press":scene.item(id).is_some_and(|n|n.node.flags & exact_scene::flag::PRESSABLE !=0)})}).collect();
+        let mut nodes: Vec<Value> = Vec::new();
+        fn collect_nodes(dom: &Kernel, id: ViewId, out: &mut Vec<Value>) {
+            let Some(n) = dom.node(id) else { return };
+            if n.style.display == exact_style_api::Display::None {
+                return;
+            }
+            let disabled = n.props.bool(PropId::Disabled) == Some(true);
+            let press = n.node_type == NodeType::Pressable
+                || (n.node_type == NodeType::Control
+                    && n.props.str(PropId::Type) == Some("button"));
+            let input = !disabled
+                && matches!(
+                    n.node_type,
+                    NodeType::Pressable | NodeType::TextInput | NodeType::Control
+                );
+            out.push(json!({
+                "id": n.props.str(PropId::TestId).unwrap_or(""),
+                "text": n.props.str(PropId::Text).unwrap_or(""),
+                "input": input,
+                "press": press,
+            }));
+            for &child in n.child_ids() {
+                collect_nodes(dom, child, out);
+            }
+        }
+        for root in self.runner.kernel().roots() {
+            collect_nodes(self.runner.kernel(), root, &mut nodes);
+        }
         let notes =
             self.runner.plan().resources.len() > 1 && self.runner.plan().mutations.len() == 1;
         let visits: Vec<_> = self
@@ -549,16 +558,18 @@ impl Trace {
                         .fulfill(
                             ticket,
                             if step["status"] == 0 {
-                                exact_runner::Outcome::Failed {
-                                    kind: exact_runner::FailureKind::Network,
+                                exact_engine_api::host_seams::Outcome::Failed {
+                                    kind: exact_engine_api::host_seams::FailureKind::Network,
                                     message: "scheduled failure".into(),
                                 }
                             } else {
-                                exact_runner::Outcome::Response(exact_runner::Response {
-                                    status: step["status"].as_u64().unwrap_or(200) as u16,
-                                    headers: vec![],
-                                    body: body.to_string().into_bytes(),
-                                })
+                                exact_engine_api::host_seams::Outcome::Response(
+                                    exact_engine_api::host_seams::Response {
+                                        status: step["status"].as_u64().unwrap_or(200) as u16,
+                                        headers: vec![],
+                                        body: body.to_string().into_bytes(),
+                                    },
+                                )
                             },
                         )
                         .map_err(|e| format!("{e:?}"))?;
@@ -570,7 +581,7 @@ impl Trace {
             "quiet" => {}
             "reload" => {
                 let entry = &self.browser[self.history_position];
-                let carried = exact_runner::Carried {
+                let carried = exact_engine_api::host_seams::web_runtime::Carried {
                     router: Some(entry.router.clone()),
                     ..Default::default()
                 };
@@ -580,16 +591,15 @@ impl Trace {
                     plan,
                     (),
                     Kernel::with_monospace(),
-                    &carried,
                     Default::default(),
                     &self.url,
+                    carried,
                 )
                 .map_err(|e| format!("{e:?}"))?;
                 // Carried holds root slots and tab-panel slots. The draft is in a
                 // visit row, so replay it through that instance's authored editor.
                 let rows = entry
                     .router
-                    .1
                     .tabs
                     .iter()
                     .flat_map(|tab| &tab.stack)
@@ -661,7 +671,10 @@ impl Trace {
 }
 fn edit(runner: &mut Runner<()>, view: ViewId, value: &str) -> Result<(), String> {
     runner
-        .dispatch(view, exact_runner::Event::Input(value.into()))
+        .dispatch(
+            view,
+            exact_engine_api::host_seams::web_runtime::WebEvent::Input(value.into()),
+        )
         .map(|_| ())
         .map_err(|e| format!("{e:?}"))
 }
@@ -672,7 +685,10 @@ fn press(runner: &mut Runner<()>, control: &str) -> Result<(), String> {
         .ok_or_else(|| format!("missing {control} control"))?;
     let view = runner.kernel().node_by_key(key).unwrap().id;
     runner
-        .dispatch(view, exact_runner::Event::Press)
+        .dispatch(
+            view,
+            exact_engine_api::host_seams::web_runtime::WebEvent::Press,
+        )
         .map_err(|e| format!("{e:?}"))?;
     Ok(())
 }

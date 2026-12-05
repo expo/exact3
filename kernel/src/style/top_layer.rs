@@ -15,25 +15,9 @@ pub(crate) fn layout_position(arena: &NodeArena, slot: u32) -> PositionType {
     of(style, arena.props(slot))
 }
 
-/// [`layout_position`] from a node's rows and props, for a tree that isn't
-/// the arena (`paint_order::Facts`). A popover keeps its `sticky` only where
-/// its author wrote it: a platform start's (the neutral route header's) is
-/// no author's, and the box goes to the top layer as any other popover.
-pub(crate) fn of(style: &crate::StyleProps, props: &crate::PropList) -> PositionType {
-    of_popover(style, props.str(crate::PropId::Popover).is_some())
-}
-
-/// [`of`], with whether the node says `popover`.
-pub(crate) fn of_popover(style: &crate::StyleProps, popover: bool) -> PositionType {
-    let authored = style.position_type;
-    let sticky =
-        authored == PositionType::Sticky && style.written.has(crate::StyleId::PositionType);
-    if popover && !sticky {
-        PositionType::Absolute
-    } else {
-        authored
-    }
-}
+pub(crate) use exact_style_api::css::{
+    top_layer_position as of, top_layer_position_popover as of_popover,
+};
 
 /// Whether `slot` is in the top layer: a popover its author didn't make
 /// `sticky`. It is laid out in the viewport (`Kernel::imply_blocks`).
@@ -66,7 +50,7 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
         let direction = arena
             .computed_source(slot, crate::StyleId::Direction)
             .direction;
-        s.inset = style.env_resolved(&env).taffy_insets(direction, &env);
+        s.inset = super::sides::taffy_insets(&style.env_resolved(&env), direction, &env);
     }
 }
 

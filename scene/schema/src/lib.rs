@@ -5,6 +5,8 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 extern crate alloc;
 pub mod controls;
+#[cfg(feature = "dom")]
+pub mod dom;
 pub mod header_bars;
 include!(concat!(env!("OUT_DIR"), "/scene_schema.rs"));
 

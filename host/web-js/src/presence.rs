@@ -25,7 +25,7 @@ fn named_values(
         .filter_map(|i| i.ok().filter(|i| i.op == Opcode::Str))
         .map(|i| plan.str(exact_plan::StrId(i.args[0] as u32)));
     for value in strings {
-        if exact_kernel::StyleValue::text_unsets(value, row) {
+        if exact_style_api::css::StyleValue::text_unsets(value, row) {
             out.unsets.push(value.to_string());
         } else if let Some(css) = parse(value) {
             out.held.insert(value.to_string(), css);
@@ -40,13 +40,13 @@ pub fn layout_transition_map(parser: &str, view: &str, say: &str) -> String {
 }
 
 pub fn exit_animations(plan: &Plan, code: &[u8], press: bool) -> PresenceValues {
-    let keyframes = exact_runner::bridge::keyframes(plan);
+    let keyframes = exact_engine_api::host_seams::bridge::keyframes(plan);
     named_values(plan, code, StyleId::ExitAnimation, |value| {
-        let mut style = exact_kernel::StyleProps::default();
+        let mut style = exact_style_api::css::StyleProps::default();
         style
             .set_dynamic(
                 StyleId::ExitAnimation,
-                &exact_kernel::StyleValue::Text(value.into()),
+                &exact_style_api::css::StyleValue::Text(value.into()),
             )
             .ok()?;
         // Attach the plan's keyframes: whether they animate `scale` decides if a pressable
@@ -61,11 +61,11 @@ pub fn exit_animations(plan: &Plan, code: &[u8], press: bool) -> PresenceValues 
 /// The kernel's CSS for a bound layout transition, or no declaration.
 #[cfg(test)]
 pub fn layout_transition(value: &str) -> Option<Option<String>> {
-    let mut style = exact_kernel::StyleProps::default();
+    let mut style = exact_style_api::css::StyleProps::default();
     style
         .set_dynamic(
             StyleId::LayoutTransition,
-            &exact_kernel::StyleValue::Text(value.into()),
+            &exact_style_api::css::StyleValue::Text(value.into()),
         )
         .ok()?;
     let (text, _) = exact_web::css::css_text(&style, &[]);

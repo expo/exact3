@@ -1,9 +1,9 @@
 //! The neutral destructive ink for buttons with no authored or grouped ink.
 use super::{binding, literal};
 use crate::plan::Plan;
-use exact_kernel::style::roles;
 use exact_plan::{BindingKind, NodesId};
 use exact_scene_schema::PropId;
+use exact_style_api::css::roles;
 use exact_style_api::StyleId;
 use std::collections::BTreeSet;
 
@@ -34,7 +34,10 @@ pub(crate) fn uses_ink(plan: &Plan, site: usize) -> bool {
     }
 }
 
-pub(crate) fn live(plan: &Plan, runner: &exact_runner::Runner<()>) -> (bool, BTreeSet<NodesId>) {
+pub(crate) fn live(
+    plan: &Plan,
+    runner: &exact_engine_api::host_seams::web_runtime::WebRunner<()>,
+) -> (bool, BTreeSet<NodesId>) {
     if !plan.has_destructive() {
         return (false, BTreeSet::new());
     }
@@ -109,7 +112,10 @@ pub(crate) fn stylesheet(scheme: Option<&str>) -> String {
         css.push(';');
     }
     css.push_str("color:var(--exact-system-red,");
-    exact_kernel::gradient::color_css(&mut css, roles::role_pair(id, roles::Column::Neutral));
+    exact_style_api::css::gradient::color_css(
+        &mut css,
+        roles::role_pair(id, roles::Column::Neutral),
+    );
     // The button's inline reset supplies inherited color. Only nodes with no
     // authored color receive the marker, so this rule only overrides the reset.
     css.push_str(")!important}");

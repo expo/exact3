@@ -990,14 +990,3 @@ mod tests {
         assert_eq!(shared.len(), 0);
     }
 }
-
-impl StyleProps {
-    /// Clear the rows in `cleared` to their defaults, written where `authored` (an author's
-    /// explicit clear): what [`crate::Op::ClearStyle`] leaves of a style.
-    pub(crate) fn clear_authored(&mut self, cleared: StyleMask, authored: bool) {
-        self.clear(cleared);
-        if authored {
-            self.written = self.written.union(cleared);
-        }
-    }
-}

@@ -32,6 +32,8 @@ struct Schema {
     symbols: Vec<[String; 3]>,
     #[serde(rename = "symbolAliases", default)]
     symbol_aliases: Vec<[String; 2]>,
+    #[serde(rename = "symbolGlyphs", default)]
+    symbol_glyphs: Vec<(String, String, String, bool)>,
 }
 
 type TextStyleRow = (
@@ -76,6 +78,10 @@ struct StyleRow {
     text: bool,
     #[serde(default)]
     inherited: bool,
+    #[serde(default)]
+    default: serde_json::Value,
+    #[serde(default)]
+    ends: bool,
     #[serde(default)]
     rare: bool,
     #[serde(default)]
@@ -383,9 +389,6 @@ fn generate(schema: &Schema) -> String {
     w.push_str("];\n");
     // ---- Pure CSS enums --------------------------------------------------
     for (name, def) in &schema.enums {
-        if matches!(name.as_str(), "WhiteSpace" | "TextTransform") {
-            continue;
-        }
         writeln!(w, "#[repr(u8)]").unwrap();
         writeln!(w, "#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]").unwrap();
         writeln!(w, "pub enum {name} {{").unwrap();
@@ -535,25 +538,12 @@ fn generate(schema: &Schema) -> String {
     .unwrap();
     for row in &schema.styles {
         if let (_, Some(enum_name)) = codec_variant(&row.codec) {
-            if matches!(enum_name, "WhiteSpace" | "TextTransform") {
-                writeln!(
-                    w,
-                    "        StyleId::{} => match name {{",
-                    pascal(&row.field)
-                )
-                .unwrap();
-                for (i, v) in schema.enums[enum_name].values.iter().enumerate() {
-                    writeln!(w, "            {v:?} => Some({i}u8),").unwrap();
-                }
-                writeln!(w, "            _ => None, }},").unwrap();
-            } else {
-                writeln!(
-                    w,
-                    "        StyleId::{} => {enum_name}::from_name(name).map(|v| v as u8),",
-                    pascal(&row.field)
-                )
-                .unwrap();
-            }
+            writeln!(
+                w,
+                "        StyleId::{} => {enum_name}::from_name(name).map(|v| v as u8),",
+                pascal(&row.field)
+            )
+            .unwrap();
         }
     }
     writeln!(w, "        _ => None, }} }}").unwrap();
@@ -945,6 +935,19 @@ fn generate_symbols(schema: &Schema) -> String {
         writeln!(w, "    {key:?} => Some({role:?}),").unwrap();
     }
     writeln!(w, "    _ => None, }} }}").unwrap();
+    writeln!(
+        w,
+        "pub fn symbol_glyph(role: &str, platform: &str) -> Option<(&'static str, bool)> {{ match (role, platform) {{"
+    )
+    .unwrap();
+    for (role, platform, path, filled) in &schema.symbol_glyphs {
+        writeln!(
+            w,
+            "    ({role:?}, {platform:?}) => Some(({path:?}, {filled})),"
+        )
+        .unwrap();
+    }
+    writeln!(w, "    _ => None, }} }}").unwrap();
     let pre_wrap = schema.enums["WhiteSpace"]
         .values
         .iter()
@@ -968,7 +971,17 @@ fn main() {
     let mut scale_out = String::new();
     write_scale(&mut scale_out, &manifest, &schema.scale, &schema.metrics);
     fs::write(out_dir.join("scale_schema.rs"), scale_out).unwrap();
+    println!("cargo:rerun-if-changed=build");
+    if env::var_os("CARGO_FEATURE_CSS").is_some() {
+        fs::write(
+            out_dir.join("style_props.rs"),
+            generate_style_props(&schema),
+        )
+        .unwrap();
+    }
 }
+
+include!("build/style_props.rs");
 
 // The base scale (LLP 1121 stage 11 B; `scale` in tables/schema.json): nine
 // names an app's views read with no design defining them, a length in each

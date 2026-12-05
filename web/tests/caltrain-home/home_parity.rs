@@ -5,9 +5,13 @@ use super::{
     node,
     timetable::{Caltrain, DAY_START_MS, STATIONS},
 };
-use exact_kernel::{Kernel, PropId};
+use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
+use exact_engine_api::host_seams::{
+    web_runtime::{WebEvent as Event, WebRunner as Runner},
+    DataError, DataSource,
+};
 use exact_plan::{Plan, Value};
-use exact_runner::{DataError, DataSource, Event, Runner};
+use exact_scene_schema::PropId;
 use std::{cell::Cell, collections::BTreeSet, rc::Rc, time::Instant};
 
 #[path = "home_oracle.rs"]

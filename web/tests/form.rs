@@ -109,8 +109,9 @@ fn form_uses_the_runner_answers_in_chromium() {
     );
 }
 
-use exact_kernel::{Kernel, PropId, ViewId};
-use exact_runner::{Event, Runner};
+use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
+use exact_engine_api::host_seams::web_runtime::{WebEvent as Event, WebRunner as Runner};
+use exact_scene_schema::{dom::ViewId, PropId};
 use serde_json::{json, Value};
 
 fn node(runner: &Runner<()>, id: &str) -> ViewId {

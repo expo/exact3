@@ -277,7 +277,7 @@ fn seeded_matrix_coverage_refuses_a_missing_pair_and_repeated_publication() {
 }
 #[test]
 fn repaired_scalar_visit_handlers_match_the_copied_runner() {
-    use exact_runner::{ControlValue as C, Event as E, KeyboardEvent as K};
+    use exact_engine_api::host_seams::web_runtime::{ControlValue as C, WebEvent as E};
     let rows = mechanisms();
     let href = rows.iter().position(|r| r.name == "routed-href").unwrap();
     let mut frames = vec![];
@@ -311,10 +311,10 @@ fn repaired_scalar_visit_handlers_match_the_copied_runner() {
                 }
             })
             .collect::<String>();
-        let mut runner = exact_runner::Runner::boot(
+        let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
             contract::compile(&source).unwrap(),
             (),
-            exact_kernel::Kernel::with_monospace(),
+            exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
             Default::default(),
             "/",
         )
@@ -332,7 +332,7 @@ fn repaired_scalar_visit_handlers_match_the_copied_runner() {
             .node_by_key(key)
             .unwrap()
             .props
-            .str(exact_kernel::PropId::Text)
+            .str(exact_scene_schema::PropId::Text)
             .unwrap();
         assert_eq!(text, "Changed");
         frames.push(json!({"name":format!("{name}+routed-href"),"id":format!("m{id}"),"event":dom,"value":text}));

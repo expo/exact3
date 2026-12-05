@@ -6,6 +6,6 @@ use exact_web::Linked;
 
 /// Link CSS grid's grammar, validation and serialization into `linked`.
 pub const fn link(mut linked: Linked) -> Linked {
-    linked.grid = Some(exact_kernel::style::link_grid);
+    linked.grid = Some(exact_style_api::css::link_grid);
     linked
 }

@@ -1,8 +1,9 @@
 //! Paint facts carried by templates and bindings. Isolation is always decided
 //! on the instance tree by paint.js, never on the flattened template tree.
-use exact_kernel::{paint_order, NodeFacts, SortedMap, StyleProps};
 use exact_plan::{BindingKind, BindingsRow, Plan};
+use exact_scene_schema::dom::SortedMap;
 use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::css::{paint_order, NodeFacts, StyleProps};
 use exact_style_api::StyleId;
 
 /// The CSS value, with NaN for a value outside the row's grammar.

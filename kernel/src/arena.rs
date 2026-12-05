@@ -6,6 +6,7 @@
 //! keyed by slot, and producers resolve wire ids through the id lookup.
 //!
 //! Rehydration rebuilds frames and Taffy handles from authored columns.
+use crate::text::WhiteSpaceExt;
 
 use crate::id::{BoxInset, IdMap};
 use crate::shared_style::SharedStyles;

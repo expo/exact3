@@ -9,8 +9,11 @@ mod map_body;
 #[path = "../../apps/caltrain/data/src/lib.rs"]
 mod timetable;
 
-use exact_kernel::{Kernel, PropId};
-use exact_runner::{ControlValue, Event, Runner};
+use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
+use exact_engine_api::host_seams::web_runtime::{
+    ControlValue, WebEvent as Event, WebRunner as Runner,
+};
+use exact_scene_schema::PropId;
 use serde_json::{json, Value};
 
 #[path = "support/script_bytes.rs"]
@@ -21,7 +24,7 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const BOARDS: [&str; 2] = ["board-north", "board-south"];
 type Home = Runner<timetable::Caltrain>;
 
-fn node<D: exact_runner::DataSource>(runner: &Runner<D>, name: &str) -> u32 {
+fn node<D: exact_engine_api::host_seams::DataSource>(runner: &Runner<D>, name: &str) -> u32 {
     let kernel = runner.kernel();
     kernel
         .node_by_key(kernel.find_by_test_id(name)[0])
@@ -47,7 +50,7 @@ fn texts(runner: &Home, name: &str) -> Vec<String> {
 }
 
 fn map_commands(runner: &mut Home, width: f64, height: f64, scale: f64) -> Value {
-    use exact_runner::{exact_canvas::list, runner::Geometry};
+    use exact_engine_api::host_seams::exact_canvas::list;
     let view = node(runner, "line-map");
     runner.set_canvas_geometry(
         view,
@@ -77,7 +80,7 @@ fn map_commands(runner: &mut Home, width: f64, height: f64, scale: f64) -> Value
 
 #[test]
 fn typed_map_body_matches_the_native_door() {
-    use exact_runner::{
+    use exact_engine_api::host_seams::{
         exact_canvas::{list, Context2d, Frame},
         DataSource, Value as PlanValue,
     };

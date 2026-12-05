@@ -1,8 +1,8 @@
 //! Text-style fills for a page without a kernel (LLP 1115.000 D12.2).
 
-use exact_kernel::style::relative::{text_style_leading, text_style_weight, Unit};
-use exact_kernel::{NodeFacts, StyleProps};
 use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::css::relative::{text_style_leading, text_style_weight, Unit};
+use exact_style_api::css::{NodeFacts, StyleProps};
 use exact_style_api::metrics::Column;
 use exact_style_api::StyleId;
 use std::fmt::Write;
@@ -40,7 +40,7 @@ pub fn fills(node: &NodeFacts<'_>, out: &mut String) {
         return;
     };
     let shorthand = node.props.bool(PropId::FontShorthand) == Some(true);
-    use exact_kernel::ControlKind;
+    use exact_scene_schema::controls::ControlKind;
     let kind = ControlKind::of(node.node_type, node.props);
     let button = kind == Some(ControlKind::Button);
     let shell_leading = kind == Some(ControlKind::Select)

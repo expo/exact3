@@ -35,10 +35,10 @@ fn submit_uses_a_native_form_and_keeps_input_delivery() {
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(html.contains("<form"));
     let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
-    let mut runner = exact_runner::Runner::boot(
+    let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         plan,
         (),
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -46,11 +46,15 @@ fn submit_uses_a_native_form_and_keeps_input_delivery() {
     let mut frames = vec![];
     for event in [
         None,
-        Some(exact_runner::Event::Input("invalid".into())),
-        Some(exact_runner::Event::Submit),
-        Some(exact_runner::Event::Input("valid@example.invalid".into())),
-        Some(exact_runner::Event::Submit),
-        Some(exact_runner::Event::Submit),
+        Some(exact_engine_api::host_seams::web_runtime::WebEvent::Input(
+            "invalid".into(),
+        )),
+        Some(exact_engine_api::host_seams::web_runtime::WebEvent::Submit),
+        Some(exact_engine_api::host_seams::web_runtime::WebEvent::Input(
+            "valid@example.invalid".into(),
+        )),
+        Some(exact_engine_api::host_seams::web_runtime::WebEvent::Submit),
+        Some(exact_engine_api::host_seams::web_runtime::WebEvent::Submit),
     ] {
         if let Some(event) = event {
             let k = runner.kernel().find_by_test_id("field")[0];
@@ -67,7 +71,7 @@ fn submit_uses_a_native_form_and_keeps_input_delivery() {
                     .node_by_key(k)
                     .unwrap()
                     .props
-                    .str(exact_kernel::PropId::Text)
+                    .str(exact_scene_schema::PropId::Text)
                     .unwrap()
                     .into(),
             );

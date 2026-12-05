@@ -13,7 +13,7 @@
 //! row that differs.
 
 use super::expr::{function, opcode, Disposition};
-use exact_engine_api::{Answered, Engine, Metrics, Platform, Question, Reply, Viewport};
+use exact_engine_api::{Metrics, Platform};
 use exact_plan::{BindingKind, Opcode, Stdlib};
 use exact_scene_schema::PropId;
 use serde_json::{json, Value};
@@ -459,43 +459,49 @@ impl Platform for Mono {
 
 /// What the hostless engine presents for each id, once the rows are delivered.
 pub(crate) fn engine(source: &str, ids: &[String]) -> BTreeMap<String, String> {
-    use exact_engine_interim::{Interim, Links};
-    let plan = contract::compile(source).unwrap().encode();
-    let mut engine = Interim::from_plan(
-        &plan,
-        1,
-        Box::new(Mono),
-        Viewport {
-            width: 390.,
-            height: 844.,
-            font: 17.,
-        },
-        Links::ALL,
-    )
-    .unwrap();
-    engine.open("/").unwrap();
+    use exact_engine_api::host_seams::{
+        web_runtime::{WebDom, WebRunner},
+        Outcome, Response,
+    };
+    let plan = contract::compile(source).unwrap();
+    let mut runner =
+        WebRunner::boot(plan, (), WebDom::with_monospace(), Default::default(), "/").unwrap();
     let body = serde_json::to_vec(&rows()).unwrap();
-    for work in engine.take_work() {
-        assert!(work.url.ends_with("/rows"), "{}", work.url);
-        engine.deliver(
-            &work.capability,
-            Reply::Response {
-                status: 200,
-                headers: vec![],
-                body: body.clone(),
-            },
-        );
+    for req in runner.take_requests() {
+        assert!(req.request.url.ends_with("/rows"), "{}", req.request.url);
+        runner
+            .fulfill(
+                req.ticket,
+                Outcome::Response(Response {
+                    status: 200,
+                    headers: vec![],
+                    body: body.clone(),
+                }),
+            )
+            .unwrap();
+    }
+    fn collect_text(dom: &WebDom, id: exact_scene_schema::dom::ViewId, out: &mut String) {
+        let Some(node) = dom.node(id) else { return };
+        if let Some(t) = node.props.str(exact_scene_schema::PropId::Text) {
+            out.push_str(t);
+        }
+        for &child in node.child_ids() {
+            collect_text(dom, child, out);
+        }
     }
     let mut texts = BTreeMap::new();
     for id in ids {
-        let text = match engine.sync(Question::Find {
-            test_id: id.clone(),
-        }) {
-            Ok(Answered::Node(Some(node))) => match engine.sync(Question::Text { node }) {
-                Ok(Answered::Texts(t)) => t.join(""),
-                other => format!("unread: {other:?}"),
-            },
-            _ => "missing".into(),
+        let text = match runner
+            .kernel()
+            .find_first_by_test_id(id)
+            .and_then(|key| runner.kernel().node_by_key(key))
+        {
+            Some(node) => {
+                let mut out = String::new();
+                collect_text(runner.kernel(), node.id, &mut out);
+                out
+            }
+            None => "missing".into(),
         };
         texts.insert(id.clone(), text);
     }

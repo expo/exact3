@@ -7,6 +7,6 @@ use exact_web::Linked;
 
 /// Link the viewport segment grammar into `linked`.
 pub const fn link(mut linked: Linked) -> Linked {
-    linked.segments = Some(exact_kernel::style::link_segments);
+    linked.segments = Some(exact_style_api::css::link_segments);
     linked
 }

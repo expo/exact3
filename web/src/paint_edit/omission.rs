@@ -1,8 +1,8 @@
 //! Restore a direct colour reader without projecting the route again.
 use super::{same_code, same_tables, value, Delta, Publication, Record};
 use crate::{census::Census, paint_ranges::Shift, plan::Plan as WebPlan};
-use exact_kernel::{style::theme::Kind, ColorValue};
 use exact_plan::{BindingsRow, Code, Plan, Value};
+use exact_style_api::css::{theme::Kind, ColorValue};
 use exact_style_api::{Color, StyleId};
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet, HashMap};

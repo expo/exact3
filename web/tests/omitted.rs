@@ -1,6 +1,6 @@
 //! Omitted bindings retain intent without changing their reader's default.
+use exact_engine_api::host_seams::web_runtime::WebEngine as Interim;
 use exact_engine_api::{Answered, Engine, Question};
-use exact_engine_interim::Interim;
 use exact_style::StyleRead;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -36,7 +36,21 @@ fn chain(trace: &serde_json::Value) -> Result<(), String> {
 #[test]
 fn engine_style_explains_the_starters_omitted_accent() {
     let app = root().join("apps/forma-starter/app.contract");
-    let mut engine = Interim::new(&app, 1).unwrap();
+    let mut engine = contract::compile_path(&app)
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                p,
+                1,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(std::path::Path::new(&app).parent().unwrap().to_path_buf())
+        })
+        .unwrap();
     engine.open("/").unwrap();
     let Answered::Node(Some(node)) = engine
         .sync(Question::Find {
@@ -73,7 +87,26 @@ fn publication_fixtures_starter() {
     let dest = std::env::var_os("EXACT_OMITTED_PUBLICATIONS").map(std::path::PathBuf::from);
     let temp = tempfile::tempdir().unwrap();
     let dest = dest.as_deref().unwrap_or(temp.path());
-    let mut engine = Interim::new(&root().join("apps/forma-starter/app.contract"), 1).unwrap();
+    let mut engine = contract::compile_path(&root().join("apps/forma-starter/app.contract"))
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                p,
+                1,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(
+                std::path::Path::new(&root().join("apps/forma-starter/app.contract"))
+                    .parent()
+                    .unwrap()
+                    .to_path_buf(),
+            )
+        })
+        .unwrap();
     engine.open("/").unwrap();
     let Answered::Node(Some(node)) = engine
         .sync(Question::Find {
@@ -679,7 +712,25 @@ fn read_test_style_with_table(
     id: &str,
     table: Option<&[u8]>,
 ) -> Result<serde_json::Value, String> {
-    let mut engine = Interim::new(&app.join("app.contract"), 1)?;
+    let mut engine = contract::compile_path(&app.join("app.contract"))
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                p,
+                1,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(
+                std::path::Path::new(&app.join("app.contract"))
+                    .parent()
+                    .unwrap()
+                    .to_path_buf(),
+            )
+        })?;
     engine.open("/").unwrap();
     let Answered::Node(Some(node)) = engine.sync(Question::Find { test_id: id.into() }).unwrap()
     else {
@@ -1002,7 +1053,26 @@ fn publication_fixtures_shared_style() {
 
 #[test]
 fn omitted_radius_expansion_is_refused_by_name() {
-    let mut engine = Interim::new(&root().join("apps/forma-starter/app.contract"), 1).unwrap();
+    let mut engine = contract::compile_path(&root().join("apps/forma-starter/app.contract"))
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                p,
+                1,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(
+                std::path::Path::new(&root().join("apps/forma-starter/app.contract"))
+                    .parent()
+                    .unwrap()
+                    .to_path_buf(),
+            )
+        })
+        .unwrap();
     engine.open("/").unwrap();
     let Answered::Node(Some(node)) = engine
         .sync(Question::Find {
@@ -1039,7 +1109,26 @@ fn publication_fixtures_explicit_clears() {
         "component App\n  view\n    column\n      column color=\"#112233\" font-size=20 testId=\"outer\"\n        column color=\"inherit\" font-size=\"inherit\" testId=\"mid-inherit\"\n          text \"Leaf\" testId=\"leaf-inherit\"\n        column color=\"unset\" testId=\"mid-unset\"\n          text \"Leaf\" testId=\"leaf-unset\"\n        column color=\"currentColor\" testId=\"mid-current\"\n          text \"Leaf\" testId=\"leaf-current\"\n      column color=\"inherit\" testId=\"bare-inherit\"\n        text \"Bare\" testId=\"bare-leaf\"\n",
     )
     .unwrap();
-    let mut engine = Interim::new(&app.path().join("app.contract"), 1).unwrap();
+    let mut engine = contract::compile_path(&app.path().join("app.contract"))
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                p,
+                1,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(
+                std::path::Path::new(&app.path().join("app.contract"))
+                    .parent()
+                    .unwrap()
+                    .to_path_buf(),
+            )
+        })
+        .unwrap();
     engine.open("/").unwrap();
     let mut expected = serde_json::Map::new();
     for (id, prop) in [

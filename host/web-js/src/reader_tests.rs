@@ -1,6 +1,7 @@
-use exact_kernel::Kernel;
+use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
+use exact_engine_api::host_seams::web_runtime::WebRunner as Runner;
+use exact_engine_api::host_seams::{DataError, DataSource};
 use exact_plan::{BindingKind, Value};
-use exact_runner::{DataError, DataSource, Runner};
 
 struct Empty;
 impl DataSource for Empty {
@@ -116,7 +117,7 @@ fn child_aliases_keep_static_values_tags_styles_and_image_priority() {
                 generated.css,
                 doc.root,
                 doc.hero_image,
-                exact_runner::uses(runner.plan()),
+                exact_engine_api::host_seams::uses(runner.plan()),
             ));
         }
         assert_eq!(observations[0], observations[1], "{value}: {view}");

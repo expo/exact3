@@ -1,6 +1,6 @@
 //! The host CSS of the boxes that keep their own width in block flow, where
 //! a `div` would stretch: a canvas and an indeterminate progress.
-use exact_kernel::NodeFacts;
+use exact_style_api::css::NodeFacts;
 
 /// A canvas's `div` sized as a `<canvas>` is: a replaced element whose
 /// natural size is 300×150, ratio 2:1, and whose children never size it.
@@ -15,7 +15,7 @@ use exact_kernel::NodeFacts;
 /// sizes it as a `<canvas>` everywhere but a flex row's automatic minimum
 /// width, which would need the parent's direction (LLP 1001 §1).
 pub(super) fn canvas_css(node: &NodeFacts<'_>, parent: Option<&NodeFacts<'_>>, css: &mut String) {
-    use exact_kernel::Dimension;
+    use exact_style_api::css::Dimension;
     use exact_style_api::{PositionType, StyleId};
     let style = &node.style;
     let given = |id: StyleId, value: Dimension| style.mask.has(id) && value != Dimension::Auto;

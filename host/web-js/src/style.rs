@@ -4,14 +4,15 @@
 //! Every node site of the plan becomes a view of one kernel tree (regions
 //! flattened: every arm's children under the region's parent node), with
 //! its literal bindings applied through the runner's own bridge
-//! (`exact_runner::bridge`). `exact_web::host::template::parts` then gives
+//! (`exact_engine_api::host_seams::bridge`). `exact_web::host::template::parts` then gives
 //! the tag, props and CSS the live host would compute. A computed binding or
 //! a refused SVG length is left out and emitted as an effect instead.
 
 use crate::vm_code::instructions;
-use exact_kernel::{Kernel, Op, PropValue, ViewId};
+use exact_engine_api::host_seams::bridge;
+use exact_engine_api::host_seams::web_runtime::{WebDom as Kernel, WebOp as Op};
 use exact_plan::{BindingKind, Opcode, Plan};
-use exact_runner::bridge;
+use exact_scene_schema::dom::{PropValue, ViewId};
 use exact_scene_schema::{NodeType, PropId, PropKind};
 use exact_style_api::{StyleCodec, StyleId};
 use exact_web::host::template::{self, Parts};
@@ -144,7 +145,7 @@ pub fn static_tree(
             id: view(i),
             node_type,
         });
-        let mut patch = exact_kernel::StyleProps::default();
+        let mut patch = exact_style_api::css::StyleProps::default();
         let mut styled = false;
         for b in node.bindings.iter() {
             let row = plan.binding(b);
@@ -219,7 +220,7 @@ pub fn static_tree(
             .iter()
             .take_while(|l| l.node.0 as usize == i)
         {
-            let mut patch = exact_kernel::StyleProps::default();
+            let mut patch = exact_style_api::css::StyleProps::default();
             for row in look.bindings.iter().map(|b| plan.binding(b)) {
                 let v = literal(plan, plan.code(row.expr)).ok_or("a look's row is literal")?;
                 if bridge::unsets(row.id, &v) {
@@ -242,7 +243,7 @@ pub fn static_tree(
     for (i, children) in tree.iter().cloned().enumerate() {
         if !children.is_empty() {
             ops.push(Op::SetChildren {
-                id: view(i),
+                parent: view(i),
                 children: children.into_iter().map(|c| view(c as usize)).collect(),
             });
         }
@@ -251,7 +252,7 @@ pub fn static_tree(
         id: view(sites.root as usize),
     });
     kernel
-        .apply(0, 1, &ops)
+        .apply(&ops)
         .map_err(|e| format!("kernel refused the static tree: {e:?}"))?;
     Ok((kernel, tree))
 }
@@ -324,7 +325,8 @@ pub fn project(
                 .props
                 .insert("data-exact-animation-trigger".into(), "none".into());
         }
-        if let Some(writes) = exact_runner::press_writes_router(plan, exact_plan::NodesId(i as u32))
+        if let Some(writes) =
+            exact_engine_api::host_seams::press_writes_router(plan, exact_plan::NodesId(i as u32))
         {
             parts
                 .props
@@ -442,7 +444,7 @@ pub fn prop_name(node_type: NodeType, prop: PropId) -> Result<String, String> {
                 value: sample(prop.kind()),
             });
         }
-        k.apply(0, 1, &ops).map_err(|e| format!("{e:?}"))?;
+        k.apply(&ops).map_err(|e| format!("{e:?}"))?;
         // The plan only matters for fonts, which a lone node has none of.
         let plan = exact_plan::builder::PlanBuilder::new(exact_scene_schema::SCHEMA_DIGEST, 1)
             .finish()
@@ -485,19 +487,19 @@ pub struct Write {
 /// and an ident is matched whole, so `context-fill`, `--exact-label` and
 /// `url(label.png)` stay as written.
 pub static SYSTEM_COLOR_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    use exact_kernel::ColorValue;
+    use exact_style_api::css::ColorValue;
     use exact_style_api::COLOR_ROLES;
     // `main` sets the web's column before it emits; a test process does here,
     // so the map does not depend on which test builds it first.
     #[cfg(test)]
-    exact_kernel::style::roles::set_column(exact_kernel::style::roles::Column::Neutral);
+    exact_style_api::css::roles::set_column(exact_style_api::css::roles::Column::Neutral);
     let mut pairs = Vec::new();
     for (i, r) in COLOR_ROLES.iter().enumerate() {
         let mut css = String::new();
-        exact_kernel::gradient::color_css(&mut css, ColorValue::Role(i as u8));
+        exact_style_api::css::gradient::color_css(&mut css, ColorValue::Role(i as u8));
         // A CSS colour by its name; an Exact role as `-exact-<role>` (LLP
         // 1081 D2), so a bare role name stays as written and is no colour.
-        let name = if exact_kernel::style::roles::is_css_system(r) {
+        let name = if exact_style_api::css::roles::is_css_system(r) {
             r.name.to_ascii_lowercase()
         } else {
             format!("-exact-{}", r.name)
@@ -535,8 +537,9 @@ fn theme_map(plan: &Plan) -> Option<String> {
     if plan.theme.is_empty() {
         return None;
     }
-    let _theme = exact_kernel::style::theme::bind(&exact_runner::bridge::theme_table(plan));
-    let _profiles = exact_kernel::style::profiled::declarations(
+    let _theme =
+        exact_style_api::css::theme::bind(&exact_engine_api::host_seams::bridge::theme_table(plan));
+    let _profiles = exact_style_api::css::profiled::declarations(
         plan.profiles
             .iter()
             .map(|row| (plan.str(row.name), plan.str(row.src), plan.str(row.intent))),
@@ -545,19 +548,21 @@ fn theme_map(plan: &Plan) -> Option<String> {
     let varying = crate::modes::properties(plan);
     for row in &plan.theme {
         let value = plan.str(row.value);
-        let Some(colour) = exact_kernel::ColorValue::parse_light_dark(value)
-            .or_else(|| exact_style_api::Color::parse(value).map(exact_kernel::ColorValue::Fixed))
+        let Some(colour) =
+            exact_style_api::css::ColorValue::parse_light_dark(value).or_else(|| {
+                exact_style_api::Color::parse(value).map(exact_style_api::css::ColorValue::Fixed)
+            })
         else {
             continue;
         };
         let role = plan.str(row.role);
         // The tint's roles stay themselves (`ColorValue::themed`): the page's
         // `--exact-accent` carries the theme's colour under an authored one.
-        if exact_kernel::style::roles::role(role).is_some_and(exact_kernel::style::roles::tint) {
+        if exact_style_api::css::roles::role(role).is_some_and(exact_style_api::css::roles::tint) {
             continue;
         }
         let mut css = String::new();
-        exact_kernel::gradient::color_css(&mut css, colour);
+        exact_style_api::css::gradient::color_css(&mut css, colour);
         // A token that varies by an app axis is its property (LLP 1121 D7).
         if let Some((_, prop)) = varying.iter().find(|(n, _)| n == plan.str(row.name)) {
             css = format!("var({prop})");
@@ -626,7 +631,7 @@ const PLATFORM: &str = "-exact-platform-color(";
 /// nothing where the look has no row (`null`: the row unset). `None` when
 /// the code names none.
 pub fn metric_map(plan: &Plan, code: &[u8]) -> Option<String> {
-    use exact_kernel::style::metrics::column;
+    use exact_style_api::css::metrics::column;
     use exact_style_api::metrics::{named, value};
     let mut pairs: Vec<String> = Vec::new();
     for i in crate::vm_code::transitive_instructions(plan, code).flatten() {
@@ -668,14 +673,14 @@ pub fn metric_map(plan: &Plan, code: &[u8]) -> Option<String> {
 /// A length ramp's text (LLP 1137) as the JS target writes it: its length at
 /// CSS's `medium` in `rem`, as a literal one is (`exact_web::css`).
 fn ramp_rem(text: &str) -> Option<String> {
-    use exact_kernel::style::relative::{named_length, Unit, MEDIUM};
+    use exact_style_api::css::relative::{named_length, Unit, MEDIUM};
     let unit @ Unit::Ramp(_) = named_length(text)? else {
         return None;
     };
     Some(format!(
         "{}rem",
         exact_web::css::num(
-            unit.basis(MEDIUM, MEDIUM, 1.0, &exact_kernel::Env::default()) / MEDIUM
+            unit.basis(MEDIUM, MEDIUM, 1.0, &exact_style_api::css::Env::default()) / MEDIUM
         )
     ))
 }
@@ -759,8 +764,8 @@ fn platform_css(text: &str) -> String {
                 None
             })
             .unwrap_or(call.len());
-        match exact_kernel::ColorValue::parse_light_dark(&call[..end]) {
-            Some(c) => exact_kernel::gradient::color_css(&mut out, c),
+        match exact_style_api::css::ColorValue::parse_light_dark(&call[..end]) {
+            Some(c) => exact_style_api::css::gradient::color_css(&mut out, c),
             None => out.push_str(&call[..end]),
         }
         rest = &call[end..];
@@ -773,12 +778,15 @@ fn platform_css(text: &str) -> String {
 /// writes a literal one: the ramp's size at CSS's `medium`, in `rem`. Any
 /// other value is written as it is (a number takes the row's `px`).
 pub static TEXT_STYLE_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    use exact_kernel::style::relative::{Unit, MEDIUM};
+    use exact_style_api::css::relative::{Unit, MEDIUM};
     let mut pairs = Vec::new();
     for (i, s) in exact_style_api::TEXT_STYLES.iter().enumerate() {
-        let rem =
-            Unit::TextStyle(i as u8).basis(MEDIUM, MEDIUM, 1.0, &exact_kernel::Env::default())
-                / MEDIUM;
+        let rem = Unit::TextStyle(i as u8).basis(
+            MEDIUM,
+            MEDIUM,
+            1.0,
+            &exact_style_api::css::Env::default(),
+        ) / MEDIUM;
         let css = format!("{rem}rem");
         pairs.push(format!("{:?}:{css:?}", format!("-exact-{}", s.name)));
         if !s.alias.is_empty() {
@@ -795,7 +803,7 @@ pub static TEXT_STYLE_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::ne
 /// and the leading the web's column gives it, as the template writes a
 /// literal one's: `[weight, line-height]` maps, `null` for any other value.
 pub static TEXT_STYLE_ROWS: std::sync::LazyLock<[String; 2]> = std::sync::LazyLock::new(|| {
-    use exact_kernel::style::relative::{text_style_leading, text_style_weight};
+    use exact_style_api::css::relative::{text_style_leading, text_style_weight};
     use exact_style_api::metrics::Column;
     let (mut weights, mut leadings) = (Vec::new(), Vec::new());
     for (i, s) in exact_style_api::TEXT_STYLES.iter().enumerate() {
@@ -908,9 +916,9 @@ static CONTROL_SIZE_MAPS: std::sync::LazyLock<[String; 2]> = std::sync::LazyLock
 
 static TINT_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let mut initial = String::new();
-    exact_kernel::gradient::color_css(
+    exact_style_api::css::gradient::color_css(
         &mut initial,
-        exact_kernel::StyleProps::default()
+        exact_style_api::css::StyleProps::default()
             .tint_color
             .expect("schema initial tint color"),
     );
@@ -928,11 +936,14 @@ fn one(name: impl Into<String>, unit: impl Into<String>) -> Vec<Write> {
 /// A blank's declarations come from the wasm serializer, including companion
 /// properties. A property absent here keeps its map's internal absence rule.
 pub(super) fn clear_css(id: StyleId, press: bool) -> String {
-    let mut style = exact_kernel::StyleProps::default();
+    let mut style = exact_style_api::css::StyleProps::default();
     style.written.set(id);
     if press {
         style
-            .set_dynamic(StyleId::PressScale, &exact_kernel::StyleValue::Number(0.9))
+            .set_dynamic(
+                StyleId::PressScale,
+                &exact_style_api::css::StyleValue::Number(0.9),
+            )
             .expect("a press scale");
     }
     exact_web::css::css_text(&style, &[]).0
@@ -1161,7 +1172,7 @@ pub fn style_writes(id: u16, timeline: bool, written: bool) -> Result<Vec<Write>
         // A bound colour unsets the theme's scheme text for its subtree, as
         // a literal one does (roles.rs `scheme_color`); a value that unsets
         // the row (StyleValue::text_unsets) authors none.
-        StyleId::TextColor if exact_kernel::style::roles::overridden_canvas_text() => {
+        StyleId::TextColor if exact_style_api::css::roles::overridden_canvas_text() => {
             let (name, unit) = style_row(id, written)?;
             let mut writes = one(name, unit);
             writes.push(with("--exact-scheme-color", r"v=>v==null||/^\s*(unset|inherit|currentcolor)?\s*$/i.test(v)?null:'initial'"));
@@ -1258,8 +1269,8 @@ pub fn style_row(id: u16, written: bool) -> Result<(String, String), String> {
             row.codec()
         ));
     }
-    let sample = |v: exact_kernel::StyleValue| {
-        let mut p = exact_kernel::StyleProps::default();
+    let sample = |v: exact_style_api::css::StyleValue| {
+        let mut p = exact_style_api::css::StyleProps::default();
         p.set_dynamic(row, &v).ok()?;
         // Said as its binding says who wrote it: a side its author wrote
         // stays that side right to left; one only the sheet binds (a grouped
@@ -1276,12 +1287,12 @@ pub fn style_row(id: u16, written: bool) -> Result<(String, String), String> {
         let (name, value) = declaration.split_once(':')?;
         Some((name.to_string(), value.to_string()))
     };
-    if let Some((name, value)) = sample(exact_kernel::StyleValue::Number(7.0)) {
+    if let Some((name, value)) = sample(exact_style_api::css::StyleValue::Number(7.0)) {
         if let Some(unit) = value.strip_prefix('7') {
             return Ok((name, unit.to_string()));
         }
     }
-    let name = sample(exact_kernel::StyleValue::Text("#000000".into()))
+    let name = sample(exact_style_api::css::StyleValue::Text("#000000".into()))
         .map(|(n, _)| n)
         .unwrap_or_else(|| css_property(row));
     Ok((name, String::new()))
@@ -1324,10 +1335,10 @@ pub fn font_family_table(plan: &Plan) -> Vec<String> {
     let names = exact_web::css::font_family_names(plan);
     (0..names.len())
         .map(|i| {
-            let mut p = exact_kernel::StyleProps::default();
+            let mut p = exact_style_api::css::StyleProps::default();
             let _ = p.set_dynamic(
                 StyleId::FontFamily,
-                &exact_kernel::StyleValue::Number(i as f64),
+                &exact_style_api::css::StyleValue::Number(i as f64),
             );
             let (text, _) = exact_web::css::css_text(&p, &names);
             text.trim_end_matches(';')

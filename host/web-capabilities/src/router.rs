@@ -6,6 +6,6 @@ use exact_web::Linked;
 
 /// Link the router into `linked`.
 pub const fn link(mut linked: Linked) -> Linked {
-    linked.router = Some(exact_runner::routing);
+    linked.router = Some(exact_engine_api::host_seams::routing);
     linked
 }

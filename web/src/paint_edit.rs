@@ -1,7 +1,7 @@
 //! A development publication keeps the positions of its editable CSS declarations.
 use crate::{census::Census, paint_ranges::Shift, plan::Plan as WebPlan};
-use exact_kernel::style::theme::{self, Kind};
 use exact_plan::{BindingKind, BindingsRow, Code, Opcode, Operand, Plan, StrId, Value};
+use exact_style_api::css::theme::{self, Kind};
 use exact_style_api::{Color, StyleId};
 use serde_json::Value as Json;
 use std::{
@@ -349,7 +349,7 @@ fn literal(plan: &Plan, row: BindingsRow) -> Option<Value> {
             matches!(value, Value::Number(n) if (0.0..=1.0).contains(&n)).then_some(value)
         }
         x if x == StyleId::BoxShadow as u16 => {
-            exact_kernel::style::BoxShadows::check(value.as_str()?).ok()?;
+            exact_style_api::css::BoxShadows::check(value.as_str()?).ok()?;
             Some(value)
         }
         _ => {
@@ -384,7 +384,7 @@ fn paint_tokens<'a>(
         let kind = Kind::of(a.kind)?;
         let plain = |text: &str| match kind {
             Kind::Color => Color::parse(text).is_some(),
-            Kind::BoxShadow => exact_kernel::style::BoxShadows::check(text).is_ok(),
+            Kind::BoxShadow => exact_style_api::css::BoxShadows::check(text).is_ok(),
             _ => false,
         };
         if !plain(before)

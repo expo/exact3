@@ -9,8 +9,8 @@
 
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
 use cssparser::{Parser, ParserInput, Token};
-use exact_kernel::style::env::{Edge, LOCAL_PREFIX};
-use exact_kernel::{Dimension, RowValue, StyleProps};
+use exact_style_api::css::env::{Edge, LOCAL_PREFIX};
+use exact_style_api::css::{Dimension, RowValue, StyleProps};
 use exact_style_api::{StyleId, StyleMask};
 use std::borrow::Cow;
 
@@ -233,7 +233,7 @@ pub(crate) fn paired_shadow(style: &StyleProps) -> bool {
 }
 
 pub(crate) fn paired_value(value: RowValue<'_>) -> bool {
-    use exact_kernel::{
+    use exact_style_api::css::{
         svg::{Paint, PaintFallback},
         ColorValue::LightDark,
     };
@@ -478,7 +478,7 @@ pub(crate) fn value(
     printer: Printer,
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
-    use exact_kernel::style::relative::Unit;
+    use exact_style_api::css::relative::Unit;
     if !style.mask.has(id) {
         return Ok("unset".into());
     }
@@ -488,8 +488,14 @@ pub(crate) fn value(
             Unit::Em => format!("{value}em"),
             Unit::Viewport(unit) => format!("{value}{}", unit.name()),
             Unit::TextStyle(_) => {
-                let medium = exact_kernel::style::relative::MEDIUM;
-                let rem = relative.px(value, medium, medium, 1., &Default::default()) / medium;
+                let medium = exact_style_api::css::relative::MEDIUM;
+                let rem = relative.px(
+                    value,
+                    medium,
+                    medium,
+                    1.,
+                    &exact_style_api::css::Env::default(),
+                ) / medium;
                 format!("{rem}rem")
             }
             _ => return Err(format!("relative style {} projection", id.name())),
@@ -505,7 +511,7 @@ pub(crate) fn value(
         }
         (Printer::Color, RowValue::ColorValue(color)) => {
             let mut css = String::new();
-            exact_kernel::gradient::color_css(&mut css, color);
+            exact_style_api::css::gradient::color_css(&mut css, color);
             css
         }
         (Printer::Number, RowValue::Number(n)) if id == StyleId::StrokeMiterlimit => {
@@ -540,12 +546,12 @@ pub(crate) fn value(
             }
             Dimension::Segment(var, x, y, plus) => {
                 let mut css = String::new();
-                exact_kernel::style::env::css(var, x, y, plus, &mut css);
+                exact_style_api::css::env::css(var, x, y, plus, &mut css);
                 css
             }
             Dimension::Compare(calculation) => {
                 let mut css = String::new();
-                exact_kernel::style::env::browser_css(calculation, &mut css);
+                exact_style_api::css::env::browser_css(calculation, &mut css);
                 comparison_css(plan, id, css)?
             }
         },
@@ -570,7 +576,8 @@ pub(crate) fn value(
                 }
                 if !matches!(
                     shadow.color,
-                    exact_kernel::ColorValue::Fixed(_) | exact_kernel::ColorValue::LightDark(..)
+                    exact_style_api::css::ColorValue::Fixed(_)
+                        | exact_style_api::css::ColorValue::LightDark(..)
                 ) {
                     return Err("box-shadow: use a plain or light-dark colour".into());
                 }

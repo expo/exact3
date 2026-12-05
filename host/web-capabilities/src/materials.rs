@@ -15,8 +15,8 @@ pub const fn link(mut linked: Linked) -> Linked {
 /// (only a computed one reaches here) draws `ultra-thin`'s.
 pub fn css(css: &mut String, name: &str) {
     use std::fmt::Write as _;
-    let m = exact_kernel::generated::material(name)
-        .or_else(|| exact_kernel::generated::material("ultra-thin"))
+    let m = exact_style_api::material(name)
+        .or_else(|| exact_style_api::material("ultra-thin"))
         .expect("the schema declares ultra-thin");
     let hex = |c: [u8; 4]| format!("#{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3]);
     let _ = write!(
@@ -35,7 +35,7 @@ std::thread_local! {
 
 /// The line to log for a name the table lacks, the first time it is seen.
 pub fn note(name: &str) -> Option<String> {
-    if exact_kernel::generated::material(name).is_some() {
+    if exact_style_api::material(name).is_some() {
         return None;
     }
     NOTED.with_borrow_mut(|noted| {

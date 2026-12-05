@@ -6,6 +6,6 @@ use exact_web::Linked;
 
 /// Link the `format` capability into `linked`.
 pub const fn link(mut linked: Linked) -> Linked {
-    linked.format = Some(exact_runner::formatting);
+    linked.format = Some(exact_engine_api::host_seams::formatting);
     linked
 }

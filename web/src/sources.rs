@@ -871,7 +871,7 @@ pub(crate) fn resource(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<S
         }
     }
     value(
-        &exact_runner::runner::resource_placeholder(plan, row, &[], false)
+        &exact_engine_api::host_seams::resource_placeholder(plan, row, &[], false)
             .ok_or("resource placeholder has no source value representation")?,
     )
 }
@@ -1182,15 +1182,18 @@ component App
     assert!(exact_plan::Value::str("open").conforms(&compiled, status));
     assert!(!exact_plan::Value::str("outside").conforms(&compiled, status));
     for status in ["\"outside\"", "42"] {
-        let answer = exact_runner::Outcome::Response(exact_runner::Response {
-            status: 200,
-            headers: vec![],
-            body: format!("{{\"status\":{status},\"verified\":true}}").into_bytes(),
-        });
-        let error = exact_runner::runner::decode_source_reply(&compiled, ty, "getReply", answer)
-            .unwrap_err();
+        let answer = exact_engine_api::host_seams::Outcome::Response(
+            exact_engine_api::host_seams::Response {
+                status: 200,
+                headers: vec![],
+                body: format!("{{\"status\":{status},\"verified\":true}}").into_bytes(),
+            },
+        );
+        let error =
+            exact_engine_api::host_seams::decode_source_reply(&compiled, ty, "getReply", answer)
+                .unwrap_err();
         assert!(
-            matches!(error, exact_runner::DataError::Failed(code, _, _) if code.name() == "shape"),
+            matches!(error, exact_engine_api::host_seams::DataError::Failed(code, _, _) if code.name() == "shape"),
             "{error:?}"
         );
     }

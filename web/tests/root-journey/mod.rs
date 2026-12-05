@@ -1,6 +1,7 @@
-use exact_kernel::{Kernel, NodeRef, PropId};
+use exact_engine_api::host_seams::web_runtime::{WebDom as Kernel, WebNodeRef as NodeRef};
+use exact_engine_api::host_seams::web_runtime::{WebEvent as Event, WebRunner as Runner};
 use exact_plan::Plan;
-use exact_runner::{Event, Runner};
+use exact_scene_schema::PropId;
 use serde_json::{json, Value};
 
 fn text(node: NodeRef<'_>) -> String {

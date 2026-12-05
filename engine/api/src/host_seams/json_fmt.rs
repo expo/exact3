@@ -222,3 +222,11 @@ fn after_key<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     }
     None
 }
+
+/// `{"error":"..."}`.
+pub fn error(message: &str) -> String {
+    let mut s = String::from("{\"error\":");
+    quote(message, &mut s);
+    s.push('}');
+    s
+}

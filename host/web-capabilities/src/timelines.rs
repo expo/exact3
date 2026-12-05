@@ -6,6 +6,6 @@ use exact_web::Linked;
 
 /// Link drag timelines into `linked`.
 pub const fn link(mut linked: Linked) -> Linked {
-    linked.timelines = Some(exact_kernel::timeline::link);
+    linked.timelines = Some(exact_style_api::css::timeline::link);
     linked
 }

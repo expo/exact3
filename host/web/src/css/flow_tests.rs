@@ -10,11 +10,14 @@ fn clamp_does_not_replace_layout_visibility_or_scrolling() {
     ] {
         let mut style = StyleProps::default();
         style
-            .set_dynamic(row, &exact_kernel::StyleValue::Text(value.into()))
+            .set_dynamic(row, &exact_style_api::css::StyleValue::Text(value.into()))
             .unwrap();
         let (before, _) = css_text(&style, &[]);
         style
-            .set_dynamic(StyleId::LineClamp, &exact_kernel::StyleValue::Number(2.0))
+            .set_dynamic(
+                StyleId::LineClamp,
+                &exact_style_api::css::StyleValue::Number(2.0),
+            )
             .unwrap();
         let (after, skipped) = css_text(&style, &[]);
         assert_eq!(before, after, "{row:?}: {value}");
@@ -23,7 +26,10 @@ fn clamp_does_not_replace_layout_visibility_or_scrolling() {
             [StyleId::LineClamp]
         );
         style
-            .set_dynamic(StyleId::LineClamp, &exact_kernel::StyleValue::Number(0.0))
+            .set_dynamic(
+                StyleId::LineClamp,
+                &exact_style_api::css::StyleValue::Number(0.0),
+            )
             .unwrap();
         assert!(css_text(&style, &[]).1.is_empty());
     }
@@ -37,7 +43,7 @@ fn exclusion_rows_keep_authored_css_visible() {
         (StyleId::ShapeOutside, "circle()"),
         (StyleId::ShapeMargin, "8px"),
     ] {
-        s.set_dynamic(id, &exact_kernel::StyleValue::Text(value.into()))
+        s.set_dynamic(id, &exact_style_api::css::StyleValue::Text(value.into()))
             .unwrap();
     }
     let (css, skipped) = css_text(&s, &[]);
@@ -59,7 +65,7 @@ fn color_scheme_is_passed_through() {
         let mut s = StyleProps::default();
         s.set_dynamic(
             StyleId::ColorScheme,
-            &exact_kernel::StyleValue::Text(value.into()),
+            &exact_style_api::css::StyleValue::Text(value.into()),
         )
         .unwrap();
         let (css, skipped) = css_text(&s, &[]);

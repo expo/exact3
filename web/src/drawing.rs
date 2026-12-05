@@ -160,7 +160,11 @@ impl Drawings {
         self.enabled() && matches!(self.transport, Some(Transport::Worker))
     }
 
-    pub(crate) fn on_route(&self, plan: &Plan, runner: &exact_runner::Runner<()>) -> bool {
+    pub(crate) fn on_route(
+        &self,
+        plan: &Plan,
+        runner: &exact_engine_api::host_seams::web_runtime::WebRunner<()>,
+    ) -> bool {
         if !self.enabled() {
             return false;
         }

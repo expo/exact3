@@ -1,8 +1,8 @@
 //! Count visits to the clock predicate in the compiled board derives.
 
 use super::{boot, fixture_plan, oracle};
+use exact_engine_api::host_seams::vm::{self, Demand, Env, Outcome, Read, Strings, Trap};
 use exact_plan::{Opcode, Plan, Value};
-use exact_runner::vm::{self, Demand, Env, Outcome, Read, Strings, Trap};
 use std::{cell::Cell, fs, rc::Rc, time::Instant};
 
 struct Visits<'a> {

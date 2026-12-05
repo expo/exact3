@@ -1,5 +1,7 @@
+use exact_engine_api::host_seams::web_runtime::{
+    Links, WebCapability as Capability, WebEngine as Interim,
+};
 use exact_engine_api::*;
-use exact_engine_interim::{Capability, Interim, Links};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;

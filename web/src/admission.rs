@@ -32,7 +32,7 @@ pub(crate) fn authored_data(manifest: &serde_json::Value) -> Result<(), Box<Diag
 
 pub(crate) fn snapshot_data(
     plan: &Plan,
-    runner: &exact_runner::Runner<()>,
+    runner: &exact_engine_api::host_seams::web_runtime::WebRunner<()>,
     route: &str,
     map: &contract::SourceMap,
     app: &Path,

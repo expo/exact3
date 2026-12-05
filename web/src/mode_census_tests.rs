@@ -3,9 +3,9 @@ use crate::{
     plan::Plan,
     projection::styles,
 };
-use exact_kernel::{style::theme, StyleProps};
+use exact_engine_api::host_seams::{bridge, vm};
 use exact_plan::{BindingKind, Opcode, StrId, Value};
-use exact_runner::{bridge, vm};
+use exact_style_api::css::{theme, StyleProps};
 use exact_style_api::StyleId;
 use std::{
     collections::BTreeSet,

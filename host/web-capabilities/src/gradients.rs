@@ -6,6 +6,6 @@ use exact_web::Linked;
 
 /// Link the gradient grammar into `linked` (LLP 1066, LLP 1077 D2).
 pub const fn link(mut linked: Linked) -> Linked {
-    linked.gradients = Some(exact_kernel::style::link_gradients);
+    linked.gradients = Some(exact_style_api::css::link_gradients);
     linked
 }

@@ -39,10 +39,10 @@ fn independent_route_roots_share_the_existing_transaction() {
         return;
     }
     let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
-    let mut runner = exact_runner::Runner::boot(
+    let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         plan,
         (),
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -65,9 +65,9 @@ fn independent_route_roots_share_the_existing_transaction() {
                 .dispatch(
                     view,
                     if op == "press" {
-                        exact_runner::Event::Press
+                        exact_engine_api::host_seams::web_runtime::WebEvent::Press
                     } else {
-                        exact_runner::Event::Navigate(arg.into())
+                        exact_engine_api::host_seams::web_runtime::WebEvent::Navigate(arg.into())
                     },
                 )
                 .unwrap();
@@ -80,7 +80,7 @@ fn independent_route_roots_share_the_existing_transaction() {
                 .node_by_key(key)
                 .unwrap()
                 .props
-                .str(exact_kernel::PropId::Text)
+                .str(exact_scene_schema::PropId::Text)
                 .unwrap()
                 .into();
         }

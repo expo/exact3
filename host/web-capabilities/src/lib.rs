@@ -40,7 +40,7 @@ pub mod wide_colors;
 pub mod shadows {
     /// Register the grammars (LLP 1047 D3).
     pub const fn link(mut linked: exact_web::Linked) -> exact_web::Linked {
-        linked.shadows = Some(exact_kernel::style::link_shadows);
+        linked.shadows = Some(exact_style_api::css::link_shadows);
         linked
     }
 }
@@ -49,7 +49,7 @@ pub mod shadows {
 pub mod corners {
     /// Register the grammar (LLP 1047 D3).
     pub const fn link(mut linked: exact_web::Linked) -> exact_web::Linked {
-        linked.corners = Some(exact_kernel::style::link_corners);
+        linked.corners = Some(exact_style_api::css::link_corners);
         linked
     }
 }
@@ -58,7 +58,7 @@ pub mod corners {
 pub mod rotate {
     /// Register the grammars (LLP 1047 D3).
     pub const fn link(mut linked: exact_web::Linked) -> exact_web::Linked {
-        linked.rotate = Some(exact_kernel::style::link_rotate);
+        linked.rotate = Some(exact_style_api::css::link_rotate);
         linked
     }
 }
@@ -67,7 +67,7 @@ pub mod rotate {
 pub mod text_stroke {
     /// Register the grammar (LLP 1047 D3).
     pub const fn link(mut linked: exact_web::Linked) -> exact_web::Linked {
-        linked.text_stroke = Some(exact_kernel::style::link_text_stroke);
+        linked.text_stroke = Some(exact_style_api::css::link_text_stroke);
         linked
     }
 }
@@ -76,7 +76,7 @@ pub mod text_stroke {
 pub mod symbol_palette {
     /// Register the grammar (LLP 1047 D3).
     pub const fn link(mut linked: exact_web::Linked) -> exact_web::Linked {
-        linked.symbol_palette = Some(exact_kernel::style::link_symbol_palette);
+        linked.symbol_palette = Some(exact_style_api::css::link_symbol_palette);
         linked
     }
 }

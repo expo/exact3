@@ -2,8 +2,8 @@
 use crate::diagnostic::{refusal, STATIC};
 use crate::plan::Plan;
 use exact_diag::Diagnostic;
+use exact_engine_api::host_seams::{web_runtime::WebRunner as Runner, Outcome, Response};
 use exact_plan::{asm::Asm, BindingKind, NodesId, Stdlib};
-use exact_runner::{Outcome, Response, Runner};
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::Path};
 

@@ -16,7 +16,7 @@ cssparser = { version = "0.37.0", default-features = false }
 exact-color = { path = "../color" }
 exact-motion = { path = "../motion" }
 exact-num = { path = "../num" }
-exact-scene-schema = { path = "../scene/schema" }
+exact-scene-schema = { path = "../scene/schema", features = ["dom"] }
 exact-stdlib = { path = "../engine/stdlib" }
 exact-style-api = { path = "../engine/style/api", features = ["css"] }
 exact-svg-filter = { path = "../svg-filter" }

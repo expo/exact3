@@ -242,88 +242,7 @@ fn time_value(s: &str) -> Option<i128> {
 /// A range's `min`, `max` and `step` by HTML's rules (the value
 /// sanitization algorithm of `input type=range`): `min` 0 and `max` 100 by
 /// default, a `max` below `min` is `min`, `step` 1 by default and none for
-/// `any`, an unusable one the default.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Range {
-    /// The least value.
-    pub min: f64,
-    /// The greatest value.
-    pub max: f64,
-    /// The step from `min`; `None` for `any`.
-    pub step: Option<f64>,
-}
-
-fn number(s: Option<&str>) -> Option<f64> {
-    s.and_then(|s| exact_num::parse_f64(s.trim()).ok())
-        .filter(|n| n.is_finite())
-}
-
-impl Range {
-    /// A range's bounds from its props.
-    pub fn of(props: &PropList) -> Range {
-        let min = number(props.str(PropId::Min)).unwrap_or(0.0);
-        let max = number(props.str(PropId::Max)).unwrap_or(100.0).max(min);
-        let step = match props.str(PropId::Step) {
-            Some(s) if s.trim().eq_ignore_ascii_case("any") => None,
-            s => Some(number(s).filter(|n| *n > 0.0).unwrap_or(1.0)),
-        };
-        Range { min, max, step }
-    }
-
-    /// `value` clamped and snapped as HTML sanitizes it: to the nearest
-    /// step from `min` (half up), within `min` and `max`.
-    pub fn sanitize(&self, value: f64) -> f64 {
-        let clamped = value.clamp(self.min, self.max);
-        let Some(step) = self.step else {
-            return clamped;
-        };
-        let mut snapped = self.min + ((clamped - self.min) / step + 0.5).floor() * step;
-        if snapped > self.max {
-            snapped -= step;
-        }
-        // Tidy the float: a step of 0.01 lands on 0.85, not 0.8500000000000001.
-        let tidy = (snapped * 1e9).round() / 1e9;
-        tidy.clamp(self.min, self.max)
-    }
-
-    /// The value a range shows: its `value` sanitized, or with none (or an
-    /// unreadable one) the midpoint, as HTML's default is.
-    pub fn shown(&self, props: &PropList) -> f64 {
-        let value =
-            number(props.str(PropId::Value)).unwrap_or(self.min + (self.max - self.min) / 2.0);
-        self.sanitize(value)
-    }
-}
-
-/// A determinate progress's `value` and `max` by HTML's rules (the
-/// `progress` element's current value and maximum): `max` is 1 unless it
-/// reads as a number above 0; `value` is 0 unless it reads as one, and
-/// then held to 0 and `max` (LLP 1116 D8).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Progress {
-    /// The current value.
-    pub value: f64,
-    /// The maximum.
-    pub max: f64,
-}
-
-impl Progress {
-    /// A progress's value and maximum from its props.
-    pub fn of(props: &PropList) -> Progress {
-        let max = number(props.str(PropId::Max))
-            .filter(|m| *m > 0.0)
-            .unwrap_or(1.0);
-        let value = number(props.str(PropId::Value))
-            .unwrap_or(0.0)
-            .clamp(0.0, max);
-        Progress { value, max }
-    }
-
-    /// How much of the bar is filled, 0 to 1 (HTML's `position`).
-    pub fn fraction(&self) -> f64 {
-        self.value / self.max
-    }
-}
+pub use exact_scene_schema::dom::control::{Progress, Range};
 
 /// A determinate `progress`'s box (LLP 1116 D8; LLP 1115.000 D10.2). It is
 /// HTML's `<progress>` made a block: a box with no content of its own whose
@@ -444,50 +363,7 @@ pub fn is_option(node: &NodeRef<'_>) -> bool {
     is_option_node(node.node_type, node.props)
 }
 
-/// [`is_option`], from a node's type and props.
-pub fn is_option_node(node_type: NodeType, props: &crate::PropList) -> bool {
-    node_type == NodeType::Text && props.str(PropId::SemanticTag) == Some("option")
-}
-
-/// Collapse HTML's ASCII whitespace in an option's text.
-pub fn option_label(text: &str) -> String {
-    text.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// Where an arrow, Home or End at a member of a painted group goes
-/// (`Kernel::role_step_order`, LLP 1166.000 D2): to the first of `order` the
-/// host can focus; with none, the key is consumed where it is. For a host
-/// the kernel cannot ask while it decides: the Apple host's views live on
-/// the main thread, its runtime on another.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoleStep {
-    /// The group whose key it is.
-    pub group: ViewId,
-    /// The group's role, a row of the `roles` table.
-    pub role: &'static str,
-    /// The eligible members the key moves to, in the order they are tried.
-    /// Home's and End's hold the focused member in its place when it is
-    /// eligible: reached first, it is that end and the key moves nothing.
-    pub order: Vec<ViewId>,
-    /// Whether a move presses the member it reaches.
-    pub press: bool,
-}
-
-/// A painted group's one Tab stop (`Kernel::role_tab_order`, LLP 1166.000
-/// D2). A menu has no stop.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoleStop {
-    /// The member's group.
-    pub group: ViewId,
-    /// The group's role, a row of the `roles` table.
-    pub role: &'static str,
-    /// A member has the focus: the first of `order` is the stop whatever
-    /// the host can focus, and none when that member's `tabindex` is negative.
-    pub held: bool,
-    /// The members that can be the stop, in the order they are tried: the
-    /// first the host can focus is the stop.
-    pub order: Vec<ViewId>,
-}
+pub use exact_scene_schema::dom::control::{is_option_node, option_label, RoleStep, RoleStop};
 
 impl Kernel {
     /// A select's options in order, from its children (LLP 1069.001 D2);

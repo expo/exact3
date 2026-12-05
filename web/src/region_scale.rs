@@ -2,8 +2,8 @@
 //! for multi-route static web builds (LLP 1177.022 §4.3, LLP 1210.004 D3).
 
 use crate::{census::Census, plan::Plan, projection, resource};
+use exact_engine_api::host_seams::{vm, web_runtime::WebRunner as Runner};
 use exact_plan::{Opcode, Stdlib, Value};
-use exact_runner::{vm, Runner};
 use std::collections::{BTreeMap, HashMap};
 
 /// Pre-parsed route-name guard index for a plan.
@@ -112,15 +112,16 @@ impl GuardMatcher {
             .iter()
             .map(|d| runner.derive(plan.str(d.name)).cloned())
             .collect::<Vec<_>>();
-        let Ok(routing) = exact_runner::runner::routing(plan) else {
+        let Ok(routing) = exact_engine_api::host_seams::routing(plan) else {
             return;
         };
         let env = vm::Env {
             demand: None,
             plan,
             strings: &strings,
-            router: routing.as_deref(),
-            lists: None,
+            router: routing
+                .as_ref()
+                .map(|r| r as &dyn exact_engine_api::host_seams::RouterEval),
             format: None,
             geometry: None,
             slots: &slots,

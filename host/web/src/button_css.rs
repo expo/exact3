@@ -1,11 +1,11 @@
 /// Face layout metadata beside the authored CSS; reset on each native button so
 /// a parent's gap/direction/alignment never configures its semantic children.
 pub(super) fn rows(
-    style: &exact_kernel::StyleProps,
+    style: &exact_style_api::css::StyleProps,
     out: &mut String,
     authored: &dyn Fn(&mut String, exact_style_api::StyleId) -> bool,
 ) {
-    use exact_kernel::WhiteSpace;
+    use exact_style_api::WhiteSpace;
     use exact_style_api::{FlexDirection, StyleId, TextAlign};
     for (id, value, gap, space) in [
         (
@@ -71,7 +71,7 @@ pub(super) fn rows(
 }
 
 /// Project a native button and its semantic face rows before browser layout.
-pub(super) fn face(node: &exact_kernel::NodeFacts<'_>, mut css: String) -> String {
+pub(super) fn face(node: &exact_style_api::css::NodeFacts<'_>, mut css: String) -> String {
     use exact_scene_schema::{NodeType, PropId};
     use exact_style_api::StyleId;
     if node.node_type == NodeType::Control && node.props.str(PropId::Type) == Some("button") {
@@ -153,7 +153,7 @@ pub(super) fn face(node: &exact_kernel::NodeFacts<'_>, mut css: String) -> Strin
 mod tests {
     #[test]
     fn a_column_without_authored_gap_uses_a_font_line_box() {
-        use exact_kernel::{StyleProps, StyleValue};
+        use exact_style_api::css::{StyleProps, StyleValue};
         use exact_style_api::StyleId;
         let mut style = StyleProps::default();
         style
@@ -177,8 +177,9 @@ mod tests {
 
     #[test]
     fn a_bare_button_copies_its_inline_padding_for_the_menu_mark() {
-        use exact_kernel::{NodeFacts, PropList, StyleProps};
+        use exact_scene_schema::dom::PropList;
         use exact_scene_schema::NodeType;
+        use exact_style_api::css::{NodeFacts, StyleProps};
         let style = StyleProps::default();
         let props = PropList::new();
         let node = |node_type| NodeFacts {

@@ -1,7 +1,7 @@
 //! Every generated kind has a web disposition. The element's namespace is
 //! data in both the static markup and the live row (LLP 1172.011 E3).
-use exact_kernel::{ControlKind, PropList};
 use exact_plan::{BindingKind, EventKind, NodesRow};
+use exact_scene_schema::{controls::ControlKind, dom::PropList};
 use exact_scene_schema::{NodeType, PropId};
 use exact_style_api::StyleId;
 
@@ -113,7 +113,8 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &str), 
         return Ok(("svg", SVG));
     }
     if kind == NodeType::Control {
-        let control = exact_kernel::ControlKind::of(kind, props).expect("a control has its kind");
+        let control = exact_scene_schema::controls::ControlKind::of(kind, props)
+            .expect("a control has its kind");
         return match control_row(control) {
             Disposition::Element(tag, ns) => Ok((tag, ns)),
             Disposition::Behaviour(why) | Disposition::NotYet(why) => {
@@ -502,8 +503,8 @@ fn hook(text: &mut String, from: &str, to: &str, name: &str) -> Result<(), Strin
 }
 
 pub(crate) fn extra_attributes(
-    node: exact_kernel::NodeRef<'_>,
-    kernel: &exact_kernel::Kernel,
+    node: exact_engine_api::host_seams::web_runtime::WebNodeRef<'_>,
+    kernel: &exact_engine_api::host_seams::web_runtime::WebDom,
 ) -> String {
     node.parent
         .and_then(|id| kernel.select_chosen(id))

@@ -1,164 +1,8 @@
-//! What holds a wide colour: each type that keeps `ColorValue`s visits
-//! them into a [`WideMark`], for the sweep (`reclaim`). A type that comes to
-//! hold a colour needs its visit here, or the sweep frees what it holds; a
-//! stale read then says so (debug builds assert).
-
 use super::WideMark;
-use crate::generated::{StyleCodec, StyleId, StyleMask, StyleProps};
-use crate::gradient::{BackgroundImage, Gradient};
-use crate::style::symbols::SymbolPalette;
-use crate::style::{BoxShadows, TextShadow};
-use crate::style::{ColorValue, RowValue};
-use crate::svg::filter::{FilterFn, FilterList};
+use crate::style::ColorValue;
 use crate::svg::scene::ShapePaint;
-use crate::svg::{Item, Kind, Scene};
-use crate::svg::{Paint, PaintFallback};
-use std::sync::LazyLock;
-
-/// Visit each colour held.
-pub trait Colors {
-    /// Mark each `ColorValue` this holds.
-    fn colors(&self, m: &mut WideMark);
-}
-
-impl Colors for ColorValue {
-    fn colors(&self, m: &mut WideMark) {
-        m.color(*self);
-    }
-}
-
-impl<T: Colors> Colors for Option<T> {
-    fn colors(&self, m: &mut WideMark) {
-        if let Some(c) = self {
-            c.colors(m);
-        }
-    }
-}
-
-impl<T: Colors> Colors for [T] {
-    fn colors(&self, m: &mut WideMark) {
-        for c in self {
-            c.colors(m);
-        }
-    }
-}
-
-impl Colors for Paint {
-    fn colors(&self, m: &mut WideMark) {
-        match self {
-            Paint::Color(c) | Paint::Url(_, PaintFallback::Color(c)) => m.color(*c),
-            _ => {}
-        }
-    }
-}
-
-impl Colors for BoxShadows {
-    fn colors(&self, m: &mut WideMark) {
-        for s in &self.0 {
-            m.color(s.color);
-        }
-    }
-}
-
-impl Colors for TextShadow {
-    fn colors(&self, m: &mut WideMark) {
-        if let Some(s) = self.shadow() {
-            s.color.colors(m);
-        }
-    }
-}
-
-impl Colors for Gradient {
-    fn colors(&self, m: &mut WideMark) {
-        for s in &self.stops {
-            m.color(s.color);
-        }
-    }
-}
-
-impl Colors for BackgroundImage {
-    fn colors(&self, m: &mut WideMark) {
-        self.layers().colors(m);
-    }
-}
-
-impl Colors for FilterList {
-    fn colors(&self, m: &mut WideMark) {
-        for f in &self.0 {
-            if let FilterFn::DropShadow(.., Some(c)) = f {
-                m.color(*c);
-            }
-        }
-    }
-}
-
-impl Colors for SymbolPalette {
-    fn colors(&self, m: &mut WideMark) {
-        self.0.colors(m);
-    }
-}
-
-impl Colors for RowValue<'_> {
-    fn colors(&self, m: &mut WideMark) {
-        match self {
-            RowValue::ColorValue(c) => m.color(*c),
-            RowValue::Paint(p) => p.colors(m),
-            RowValue::BoxShadow(s) => s.colors(m),
-            RowValue::TextShadow(s) => s.colors(m),
-            RowValue::BackgroundImage(i) | RowValue::MaskImage(i) => i.colors(m),
-            RowValue::Filter(f) => f.colors(m),
-            RowValue::SymbolPalette(p) => p.colors(m),
-            _ => {}
-        }
-    }
-}
-
-/// The rows whose values can hold a colour.
-static COLOURED: LazyLock<Vec<StyleId>> = LazyLock::new(|| {
-    StyleId::ALL
-        .into_iter()
-        .filter(|id| {
-            matches!(
-                id.codec(),
-                StyleCodec::ColorValue
-                    | StyleCodec::KeywordColor
-                    | StyleCodec::Paint
-                    | StyleCodec::Filter
-                    | StyleCodec::BackgroundImage
-                    | StyleCodec::BoxShadow
-                    | StyleCodec::TextShadow
-                    | StyleCodec::MaskImage
-                    | StyleCodec::SymbolPalette
-            )
-        })
-        .collect()
-});
-
-/// The rows whose values can hold a colour, as a mask: what a copy that
-/// lays out and never paints (the Linux host's lookahead) clears.
-pub fn coloured() -> StyleMask {
-    let mut mask = StyleMask::EMPTY;
-    for &id in COLOURED.iter() {
-        mask.set(id);
-    }
-    mask
-}
-
-impl Colors for StyleProps {
-    fn colors(&self, m: &mut WideMark) {
-        for &id in COLOURED.iter() {
-            self.get(id).colors(m);
-        }
-    }
-}
-
-impl Colors for crate::wire::Op {
-    fn colors(&self, m: &mut WideMark) {
-        if let crate::wire::Op::SetStyle { patch, .. } = self {
-            patch.colors(m);
-        }
-    }
-}
+use crate::svg::{Item, Kind, Paint, PaintFallback, Scene};
+pub use exact_style_api::css::wide::marks::{coloured, Colors};
 
 impl Colors for ShapePaint {
     fn colors(&self, m: &mut WideMark) {
@@ -296,5 +140,13 @@ impl Settle for Item {
 impl Settle for Scene {
     fn settle(&mut self) {
         self.items.settle();
+    }
+}
+
+impl Colors for crate::wire::Op {
+    fn colors(&self, m: &mut WideMark) {
+        if let crate::wire::Op::SetStyle { patch, .. } = self {
+            patch.colors(m);
+        }
     }
 }

@@ -1,7 +1,9 @@
 use crate::{census::Census, prepare_checked, Build};
-use exact_kernel::{Dimension, Kernel, NodeType, PropId};
+use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
+use exact_engine_api::host_seams::web_runtime::{WebEvent as Event, WebRunner as Runner};
 use exact_plan::{asm::Asm, builder::PlanBuilder, Opcode, SlotsId};
-use exact_runner::{Event, Runner};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::css::Dimension;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
@@ -53,7 +55,7 @@ fn observe(runner: &Runner<()>, ids: &[&str]) -> Value {
         .collect::<Vec<_>>())
 }
 
-fn view(runner: &Runner<()>, id: &str) -> exact_kernel::ViewId {
+fn view(runner: &Runner<()>, id: &str) -> exact_scene_schema::dom::ViewId {
     let key = runner.kernel().find_first_by_test_id(id).unwrap();
     runner.kernel().node_by_key(key).unwrap().id
 }
@@ -150,8 +152,9 @@ fn read_case_with(
     };
     hear(&mut runner, 0);
     if let Some(at) = case.browser_event["timer"].as_f64() {
-        let receipts = runner.as_mut().unwrap().advance(at).unwrap();
-        assert_eq!(receipts.len(), 1, "one timer turn");
+        let receipts = runner.as_mut().unwrap().advance(at);
+        assert!(receipts.error.is_none(), "{:?}", receipts.error);
+        assert_eq!(receipts.commits, 1, "one timer turn");
     }
     hear(&mut runner, 1);
     let mut turn_refusal = Value::Null;
@@ -267,7 +270,9 @@ fn read_case_with(
         runner
             .dispatch(
                 view(runner, id),
-                Event::Change(exact_runner::ControlValue::Checked(true)),
+                Event::Change(
+                    exact_engine_api::host_seams::web_runtime::ControlValue::Checked(true),
+                ),
             )
             .unwrap();
         checkbox_after = Some(true);
@@ -350,7 +355,7 @@ fn local_scalar(runner: &Runner<()>, id: &str, slot: usize) -> Option<exact_plan
         .find(|binding| {
             binding.kind == exact_plan::BindingKind::Prop && binding.id == PropId::Text as u16
         })?;
-    let reads = exact_runner::vm::instructions(plan.code(binding.expr))
+    let reads = exact_engine_api::host_seams::vm::instructions(plan.code(binding.expr))
         .map(Result::unwrap)
         .filter(|op| op.op == Opcode::LoadSlot)
         .map(|op| op.args[0] as usize)
@@ -368,8 +373,8 @@ fn local_scalar(runner: &Runner<()>, id: &str, slot: usize) -> Option<exact_plan
     })
 }
 
-fn refusal(error: &exact_runner::RunnerError) -> Value {
-    use exact_runner::{vm::Trap, RunnerError};
+fn refusal(error: &exact_engine_api::host_seams::web_runtime::WebError) -> Value {
+    use exact_engine_api::host_seams::{vm::Trap, web_runtime::WebError as RunnerError};
     fn trap(value: &Trap) -> Value {
         match value {
             Trap::PathParameter { .. } => json!({"reason":"PathParameter"}),

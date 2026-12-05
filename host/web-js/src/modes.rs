@@ -27,9 +27,9 @@
 //! set any of them in place ([`every`], [`design`]); a release build folds
 //! the others inline, as before, byte for byte.
 
-use exact_kernel::style::theme::Kind;
+use exact_engine_api::host_seams::bridge;
 use exact_plan::{BindingKind, Plan};
-use exact_runner::bridge;
+use exact_style_api::css::theme::Kind;
 use exact_style_api::StyleId;
 use exact_web::host::template::Parts;
 use std::fmt::Write as _;
@@ -92,7 +92,7 @@ pub fn active(plan: &Plan) -> bool {
 /// In a development build every token, and a role override (not the tint's,
 /// which rows keep as the role) as its role's sheet property (LLP 1121), so a row naming the role reads the property a live edit sets.
 pub fn properties(plan: &Plan) -> Vec<(String, String)> {
-    use exact_kernel::style::roles;
+    use exact_style_api::css::roles;
     let mut out: Vec<(String, String)> = Vec::new();
     // A number token a font weight names stays inline (`measures`).
     let inline = crate::measures::inline_tokens(plan);
@@ -312,7 +312,7 @@ impl Modes {
                 continue;
             };
             let mut declared = false;
-            let Some(css) = exact_kernel::style::theme::math_with(text, |word| {
+            let Some(css) = exact_style_api::css::theme::math_with(text, |word| {
                 if let Some((_, prop, _)) = self.tokens.iter().find(|(n, ..)| n == word) {
                     declared = true;
                     return Some(format!("var({prop})"));
@@ -397,10 +397,10 @@ impl Modes {
             // What the literal read: a token, or none (a host's own colour).
             let named = has(*id).is_some_and(|b| {
                 crate::style::literal(plan, plan.code(b.expr)).is_some_and(|v| {
-                    exact_kernel::style::theme::take_named();
-                    let mut scratch = exact_kernel::StyleProps::default();
+                    exact_style_api::css::theme::take_named();
+                    let mut scratch = exact_style_api::css::StyleProps::default();
                     let ok = bridge::set_binding_style(&mut scratch, b, &v, plan).is_ok();
-                    exact_kernel::style::theme::take_named() != 0 && ok
+                    exact_style_api::css::theme::take_named() != 0 && ok
                 })
             });
             let at = match named {
@@ -522,10 +522,10 @@ impl Modes {
         let design = match every_token() {
             true => format!(
                 ",{},{}",
-                json(&exact_runner::design::digest(
-                    &exact_runner::design::tokens(plan)
+                json(&exact_engine_api::host_seams::design::digest(
+                    &exact_engine_api::host_seams::design::tokens(plan)
                 )),
-                json(&exact_runner::design::shape(plan))
+                json(&exact_engine_api::host_seams::design::shape(plan))
             ),
             false => String::new(),
         };
@@ -557,7 +557,7 @@ fn rules(plan: &Plan, props: &[(String, String)]) -> (String, Vec<String>) {
         .iter()
         .map(|a| (plan.str(a.name), plan.str(a.values).split('|').collect()))
         .collect();
-    let _profiles = exact_kernel::style::profiled::declarations(
+    let _profiles = exact_style_api::css::profiled::declarations(
         plan.profiles
             .iter()
             .map(|row| (plan.str(row.name), plan.str(row.src), plan.str(row.intent))),
@@ -622,16 +622,17 @@ fn type_part_at(plan: &Plan, name: &str, id: StyleId, tuple: u32) -> Option<Stri
 
 /// A token's text as the page's rules declare it: a colour's CSS, a length's
 /// or number's (`measures::css`).
-fn css_of(entry: &exact_kernel::style::theme::Entry) -> String {
+fn css_of(entry: &exact_style_api::css::theme::Entry) -> String {
     if entry.kind != Kind::Color {
         return crate::measures::css(entry.kind, &entry.value);
     }
     let value = &*entry.value;
-    let colour = exact_kernel::ColorValue::parse_light_dark(value)
-        .or_else(|| exact_style_api::Color::parse(value).map(exact_kernel::ColorValue::Fixed));
+    let colour = exact_style_api::css::ColorValue::parse_light_dark(value).or_else(|| {
+        exact_style_api::Color::parse(value).map(exact_style_api::css::ColorValue::Fixed)
+    });
     let mut text = String::new();
     match colour {
-        Some(c) => exact_kernel::gradient::color_css(&mut text, c),
+        Some(c) => exact_style_api::css::gradient::color_css(&mut text, c),
         None => text.push_str("transparent"),
     }
     text
@@ -642,7 +643,7 @@ fn css_of(entry: &exact_kernel::style::theme::Entry) -> String {
 /// each token the page declares, its property and its CSS per full tuple, as
 /// [`rules`] writes them. The dev loop sends the changed ones as a batch.
 pub fn design(plan: &Plan) -> serde_json::Value {
-    use exact_runner::design;
+    use exact_engine_api::host_seams::design;
     let tokens = design::tokens(plan);
     serde_json::json!({
         "structure": structure(plan),
@@ -664,7 +665,7 @@ pub fn structure(plan: &Plan) -> String {
 /// `design-serve`): the plan's own, as patching appends to its pool, and the
 /// base names the patched values may read.
 pub fn structure_of(plan: &Plan, values: &Plan) -> String {
-    let structure = exact_runner::design::structure(plan);
+    let structure = exact_engine_api::host_seams::design::structure(plan);
     match crate::base_scale::named(values).join(" ") {
         bases if bases.is_empty() => structure,
         bases => format!("{structure} {bases}"),
@@ -693,9 +694,9 @@ impl Declared {
 /// The design rows of `plan`'s tokens, as [`design`] gives them: every one,
 /// or those `only` names.
 pub fn rows(plan: &Plan, declared: &Declared, only: Option<&[String]>) -> Vec<serde_json::Value> {
-    use exact_runner::design;
+    use exact_engine_api::host_seams::design;
     // The app's profiles, as `rules` reads a profile colour.
-    let _profiles = exact_kernel::style::profiled::declarations(
+    let _profiles = exact_style_api::css::profiled::declarations(
         plan.profiles
             .iter()
             .map(|row| (plan.str(row.name), plan.str(row.src), plan.str(row.intent))),
@@ -755,7 +756,7 @@ pub fn rows(plan: &Plan, declared: &Declared, only: Option<&[String]>) -> Vec<se
                 // authored `accent-color` redeclares below (LLP 1121 stage
                 // 5); a tuple's rule would mask an authored one above it.
                 row["prop"] = prop.into();
-                row["css"] = vec![css_of(&exact_kernel::style::theme::Entry {
+                row["css"] = vec![css_of(&exact_style_api::css::theme::Entry {
                     name: t.name.as_str().into(),
                     value: t.value.as_str().into(),
                     role: false,
@@ -773,7 +774,7 @@ pub fn rows(plan: &Plan, declared: &Declared, only: Option<&[String]>) -> Vec<se
 /// The sheet property of the tint's override `name` (`AccentColor`), if it
 /// is one: [`properties`] leaves it out, as rows keep the tint as the role.
 fn tint_property(plan: &Plan, name: &str) -> Option<String> {
-    use exact_kernel::style::roles;
+    use exact_style_api::css::roles;
     let row = plan.theme.iter().find(|r| plan.str(r.name) == name)?;
     let id = roles::role(plan.str(row.role)).filter(|id| roles::tint(*id))?;
     roles::role_of(id).map(roles::theme_property)

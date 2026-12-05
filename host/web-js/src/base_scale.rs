@@ -22,8 +22,8 @@
 //! token path writes (`modes`, `measures`). The web has no iOS or Mac look
 //! class to declare a second column under; one would add its rules here.
 
-use exact_kernel::style::{metrics, scale};
 use exact_plan::{BindingKind, Opcode, Plan};
+use exact_style_api::css::{metrics, scale};
 use exact_style_api::StyleId;
 use std::collections::BTreeSet;
 
@@ -81,7 +81,7 @@ fn reads(plan: &Plan) -> Vec<&'static str> {
     let mut every = false;
     let mut said: BTreeSet<&str> = BTreeSet::new();
     for row in &plan.theme {
-        use exact_kernel::style::theme::Kind;
+        use exact_style_api::css::theme::Kind;
         if !matches!(
             Kind::of(row.kind),
             Some(Kind::Length | Kind::BoxShadow | Kind::TextShadow)
@@ -139,13 +139,13 @@ fn reads(plan: &Plan) -> Vec<&'static str> {
 /// refused either way, and counting it would declare the scale in an app
 /// that never uses it. Asked of the codec itself, with `1px`.
 pub fn reads_length(id: StyleId) -> bool {
-    use exact_kernel::style::theme::{admits, Kind};
+    use exact_style_api::css::theme::{admits, Kind};
     if !admits(Kind::Length, id) {
         return false;
     }
-    let mut probe = exact_kernel::StyleProps::default();
+    let mut probe = exact_style_api::css::StyleProps::default();
     probe
-        .set_dynamic(id, &exact_kernel::StyleValue::Text("1px".into()))
+        .set_dynamic(id, &exact_style_api::css::StyleValue::Text("1px".into()))
         .is_ok()
         && probe.mask.has(id)
 }
@@ -567,8 +567,8 @@ pub fn folded(value: &str) -> Option<String> {
 /// said), each length written over a base name then its property's `var()`
 /// or [`expression`]'s `calc()` over them, for the browser to fold. `None`
 /// for any other text, or a kind no shadow is.
-pub fn shadow(kind: exact_kernel::style::theme::Kind, value: &str) -> Option<String> {
-    use exact_kernel::style::theme::Kind;
+pub fn shadow(kind: exact_style_api::css::theme::Kind, value: &str) -> Option<String> {
+    use exact_style_api::css::theme::Kind;
     let value = value.trim();
     if !matches!(kind, Kind::BoxShadow | Kind::TextShadow) || scale::named_in(value).is_empty() {
         return None;
@@ -577,8 +577,8 @@ pub fn shadow(kind: exact_kernel::style::theme::Kind, value: &str) -> Option<Str
     // The row's CSS writes `inset`, then every length (a box shadow's four,
     // a text shadow's three), then the colour.
     let css = match kind {
-        Kind::BoxShadow => exact_kernel::style::BoxShadows::parse(&px)?.css(),
-        _ => exact_kernel::style::TextShadow::parse(&px)?.css(),
+        Kind::BoxShadow => exact_style_api::css::BoxShadows::parse(&px)?.css(),
+        _ => exact_style_api::css::TextShadow::parse(&px)?.css(),
     };
     let written = top(value, ',');
     let mut out = Vec::new();

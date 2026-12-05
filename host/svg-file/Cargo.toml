@@ -15,7 +15,9 @@ publish = false
 name = "exact_svg_file"
 
 [dependencies]
-exact-kernel = { path = "../../kernel" }
 exact-motion = { path = "../../motion" }
 exact-num = { path = "../../num" }
+exact-scene-schema = { path = "../../scene/schema", features = ["dom"] }
+exact-style-api = { path = "../../engine/style/api", features = ["css"] }
+exact-vector = { path = "../../vector" }
 cssparser = { version = "0.37.0", default-features = false }

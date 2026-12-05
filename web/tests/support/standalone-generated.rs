@@ -1,10 +1,11 @@
 use super::{Active, Expr};
 use crate::{census::Census, plan::Plan};
-use exact_kernel::{Kernel, PropId};
+use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
+use exact_engine_api::host_seams::web_runtime::{WebEvent as Event, WebRunner as Runner};
 use exact_plan::{
     asm::Asm, builder::PlanBuilder, ActionsId, DerivesId, NodesId, Opcode, SlotsId, Stdlib, Value,
 };
-use exact_runner::{Event, Runner};
+use exact_scene_schema::PropId;
 use serde_json::{json, Value as Json};
 use std::{fs, path::Path, process::Command};
 
@@ -295,8 +296,8 @@ fn program(builder: &mut PlanBuilder, i: usize, random: &mut Random) -> (&'stati
     (kind, input_len, body)
 }
 
-fn reason(error: &exact_runner::RunnerError) -> Json {
-    use exact_runner::{vm::Trap, RunnerError};
+fn reason(error: &exact_engine_api::host_seams::web_runtime::WebError) -> Json {
+    use exact_engine_api::host_seams::{vm::Trap, web_runtime::WebError as RunnerError};
     match error {
         RunnerError::NonFiniteValue { name } => json!({"reason":"NonFiniteValue","name":name}),
         RunnerError::Trap(Trap::StringTooLong { .. }) => json!({"reason":"StringTooLong"}),
@@ -379,7 +380,7 @@ fn generated_standalone_handlers_match_the_runner() {
         builder.set_action_body(ActionsId(0), body);
         let raw = builder.finish().unwrap();
         let plan = Plan::new(&raw);
-        let code: Vec<_> = exact_runner::vm::instructions(plan.code(body))
+        let code: Vec<_> = exact_engine_api::host_seams::vm::instructions(plan.code(body))
             .map(|i| {
                 let i = i.unwrap();
                 match i.op {

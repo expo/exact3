@@ -22,6 +22,7 @@ pub(crate) mod native_navigation;
 #[path = "vector.rs"]
 mod vector;
 use exact_kernel::generated::StyleId;
+use exact_kernel::StylePropsTaffyExt;
 use exact_kernel::{ControlKind, Kernel, NodeRef, PropId, StyleMask, TextAlign};
 use scroll_work::text;
 /// The selected reader of a node's accessibility state and progress (R11).

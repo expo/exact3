@@ -1,5 +1,5 @@
 use super::*;
-use exact_runner::Runner;
+use exact_engine_api::host_seams::web_runtime::WebRunner as Runner;
 use std::{cell::Cell, rc::Rc, time::Instant};
 
 const SCRIPT: &[u8] = include_bytes!("../../apps/web-fixture/data/app.ts");
@@ -31,7 +31,7 @@ fn open(plan: exact_plan::Plan, data: Count, url: &str) -> Runner<Count> {
     Runner::boot(
         plan,
         data,
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         url,
     )
@@ -81,7 +81,7 @@ fn opposite_baked_guards_resolve_in_cold_route_evaluation() {
         let runner = Runner::boot(
             compiled.clone(),
             (),
-            exact_kernel::Kernel::with_monospace(),
+            exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
             Default::default(),
             route,
         )
@@ -287,7 +287,7 @@ component App
     let runner = Runner::boot(
         folded,
         (),
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )

@@ -34,10 +34,10 @@ fn multiple_events_keep_separate_current_handlers() {
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
     let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
-    let mut runner = exact_runner::Runner::boot(
+    let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         plan,
         (),
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -45,12 +45,18 @@ fn multiple_events_keep_separate_current_handlers() {
     let mut frames = vec![];
     for event in [
         None,
-        Some(exact_runner::Event::Focus),
-        Some(exact_runner::Event::Input("a".into())),
-        Some(exact_runner::Event::Input("ab".into())),
-        Some(exact_runner::Event::Blur),
-        Some(exact_runner::Event::Focus),
-        Some(exact_runner::Event::Input("c".into())),
+        Some(exact_engine_api::host_seams::web_runtime::WebEvent::Focus),
+        Some(exact_engine_api::host_seams::web_runtime::WebEvent::Input(
+            "a".into(),
+        )),
+        Some(exact_engine_api::host_seams::web_runtime::WebEvent::Input(
+            "ab".into(),
+        )),
+        Some(exact_engine_api::host_seams::web_runtime::WebEvent::Blur),
+        Some(exact_engine_api::host_seams::web_runtime::WebEvent::Focus),
+        Some(exact_engine_api::host_seams::web_runtime::WebEvent::Input(
+            "c".into(),
+        )),
     ] {
         if let Some(event) = event {
             let k = runner.kernel().find_by_test_id("field")[0];
@@ -67,7 +73,7 @@ fn multiple_events_keep_separate_current_handlers() {
                     .node_by_key(k)
                     .unwrap()
                     .props
-                    .str(exact_kernel::PropId::Text)
+                    .str(exact_scene_schema::PropId::Text)
                     .unwrap()
                     .into(),
             );

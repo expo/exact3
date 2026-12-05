@@ -29,8 +29,6 @@ use super::element::{
 };
 use super::fonts::font_names_for_runner;
 use super::layers;
-#[cfg(any(test, feature = "reference-host"))]
-use super::Host;
 
 #[path = "document_url.rs"]
 mod document_url;
@@ -47,11 +45,13 @@ use crate::css;
 mod before;
 use before::Before;
 pub use before::HeroImage;
-use exact_kernel::paint_order::{self, Child, Facts};
-use exact_kernel::{NodeFacts, SortedMap, SortedSet, ViewId};
+use exact_engine_api::host_seams::web_runtime::WebRunner as Runner;
+use exact_engine_api::host_seams::DataSource;
 use exact_plan::EventKind;
-use exact_runner::{DataSource, DocTree, Runner};
+use exact_scene_schema::dom::{SortedMap, SortedSet, ViewId};
 use exact_scene_schema::PropId;
+use exact_style_api::css::paint_order::{self, Child, Facts};
+use exact_style_api::css::NodeFacts;
 pub use markup::dataset;
 use markup::{markup_pieces, Json};
 pub use page::{
@@ -78,7 +78,7 @@ pub struct Document {
     pub interactive_widget: Option<String>,
     /// The active head's fields: the page's `<head>` (LLP 1048.003 D1). A
     /// head node has no element in the root.
-    pub head: exact_runner::Head,
+    pub head: exact_engine_api::host_seams::Head,
     /// The selected route's header heading (LLP 1115.000 D4.1).
     pub route_title: Option<String>,
     /// Every `@keyframes` rule an element's `animation` names, once each
@@ -111,14 +111,6 @@ impl fmt::Display for DocumentError {
 
 impl std::error::Error for DocumentError {}
 
-#[cfg(any(test, feature = "reference-host"))]
-impl<D: DataSource> Host<D> {
-    /// This page's document: [`project`] over the host's runner.
-    pub fn document(&self) -> Result<Document, DocumentError> {
-        project(&self.runner)
-    }
-}
-
 /// The document of `runner`'s current tree.
 pub fn project<D: DataSource>(runner: &Runner<D>) -> Result<Document, DocumentError> {
     walk(runner, None, true).map(|(document, _)| document)
@@ -131,16 +123,6 @@ pub fn project_for_js<D: DataSource>(runner: &Runner<D>) -> Result<Document, Doc
 }
 
 /// [`project`], and what it computed for each view, for the first batch.
-#[cfg(any(test, feature = "reference-host"))]
-pub(crate) fn project_keeping<D: DataSource>(
-    runner: &Runner<D>,
-) -> Result<(Document, Computed), DocumentError> {
-    walk(runner, Some(Computed::new()), true).map(|(document, computed)| {
-        let mut computed = computed.unwrap_or_default();
-        computed.reverse();
-        (document, computed)
-    })
-}
 
 /// A tree a document is written from: a kernel's nodes, or those a render
 /// holds without one ([`DocTree`], LLP 1048.004). One walk writes both, so
@@ -163,15 +145,15 @@ pub trait Source {
     fn with_style_rows<'s>(
         &self,
         _id: ViewId,
-        style: Cow<'s, exact_kernel::StyleProps>,
-    ) -> Cow<'s, exact_kernel::StyleProps> {
+        style: Cow<'s, exact_style_api::css::StyleProps>,
+    ) -> Cow<'s, exact_style_api::css::StyleProps> {
         style
     }
 }
 
 /// A kernel's tree; `bare`: the live wasm host's resolved text-style fills.
 struct KernelSource<'k> {
-    kernel: &'k exact_kernel::Kernel,
+    kernel: &'k exact_engine_api::host_seams::web_runtime::WebDom,
     bare: bool,
 }
 
@@ -196,8 +178,8 @@ impl Source for KernelSource<'_> {
     fn with_style_rows<'s>(
         &self,
         id: ViewId,
-        style: Cow<'s, exact_kernel::StyleProps>,
-    ) -> Cow<'s, exact_kernel::StyleProps> {
+        style: Cow<'s, exact_style_api::css::StyleProps>,
+    ) -> Cow<'s, exact_style_api::css::StyleProps> {
         match self.kernel.node(id) {
             Some(node) if self.bare => super::element::with_style_rows(
                 super::element::animation_style(self.kernel, &node, style),
@@ -205,18 +187,6 @@ impl Source for KernelSource<'_> {
             ),
             _ => style,
         }
-    }
-}
-
-impl Source for DocTree {
-    fn facts(&self, id: ViewId) -> Option<NodeFacts<'_>> {
-        DocTree::facts(self, id)
-    }
-    fn children(&self, id: ViewId) -> Cow<'_, [ViewId]> {
-        Cow::Borrowed(self.node(id).map_or(&[][..], |n| n.children.as_slice()))
-    }
-    fn resolve(&self, from: ViewId, id: &str) -> Option<ViewId> {
-        self.resolve_id(from, id)
     }
 }
 
@@ -243,84 +213,6 @@ pub type StyleRewrite<'w> = &'w dyn Fn(&str, &mut String) -> bool;
 /// The run of HTML [`Writing::sink`] is handed at a time.
 pub const STREAM_CHUNK: usize = 16 << 10;
 
-/// The document of a render's own tree ([`exact_runner::Runner::document_tree`]),
-/// written as [`project`] writes a kernel's, and in `writing`'s form. The
-/// head, handlers and first root's policies are the tree's.
-pub fn project_tree<D: DataSource>(
-    tree: &DocTree,
-    runner: &Runner<D>,
-    writing: Writing<'_>,
-) -> Result<(Document, String), DocumentError> {
-    let handlers = tree.handlers(runner.plan());
-    let presses = tree
-        .nodes()
-        .iter()
-        .filter_map(|n| {
-            exact_runner::press_writes_router(runner.plan(), n.site?).map(|writes| (n.id, writes))
-        })
-        .collect();
-    let lazy = |id: ViewId| {
-        tree.node(id)
-            .and_then(|n| n.site)
-            .is_some_and(|site| exact_runner::rows::repeated(runner.plan(), site))
-    };
-    let (out, keyframes, scroll_document, _, sent, hero_image, controls) = write(
-        tree,
-        tree.roots(),
-        handlers,
-        presses,
-        &lazy,
-        font_names_for_runner(runner),
-        None,
-        writing,
-    )?;
-    let document = Document {
-        lang: runner.resolved_locale().into(),
-        dir: runner.direction().into(),
-        viewport_fit: first_prop(tree, tree.roots(), PropId::ViewportFit),
-        interactive_widget: first_prop(tree, tree.roots(), PropId::InteractiveWidget),
-        head: tree.head(),
-        route_title: page::route_title(tree, tree.roots()),
-        keyframes,
-        scroll_document,
-        hero_image,
-        root: out,
-        controls,
-    };
-    Ok((document, sent))
-}
-
-/// What a document's head and body need before its root is written, from
-/// its tree alone (a streamed page sends them first): the `@keyframes`
-/// rules its elements' animations name, whether an element is the page's
-/// scroller, and the first eager image — as the walk finds them.
-pub fn before_root(tree: &DocTree, plan: &exact_plan::Plan) -> (String, bool, Option<HeroImage>) {
-    let mut keyframes = SortedMap::new();
-    let mut scroll = false;
-    for node in tree.nodes() {
-        if node.node_type.is_metadata() {
-            continue;
-        }
-        animations(&node.style, &mut keyframes);
-        // `props_for` names it `data-scrolldocument` but on a filter's
-        // elements, which take every prop by its own name.
-        scroll |= !matches!(
-            node.node_type,
-            exact_scene_schema::NodeType::SvgFe | exact_scene_schema::NodeType::SvgFilter
-        ) && node.props.bool(PropId::ScrollDocument) == Some(true);
-    }
-    let before = Before::new(tree, tree.roots(), &tree.handlers(plan), &|id| {
-        tree.node(id)
-            .and_then(|n| n.site)
-            .is_some_and(|site| exact_runner::rows::repeated(plan, site))
-    });
-    (
-        keyframes.values().map(String::as_str).collect(),
-        scroll,
-        before.hero.map(|(_, hero)| hero),
-    )
-}
-
 fn first_prop<S: Source>(src: &S, roots: &[ViewId], id: PropId) -> Option<String> {
     roots
         .first()
@@ -345,9 +237,9 @@ fn walk<D: DataSource>(
         .filter_map(|id| runner.press_writes_router(*id).map(|writes| (*id, writes)))
         .collect();
     let lazy = |id: ViewId| {
-        runner
-            .site_of(id)
-            .is_some_and(|(site, _)| exact_runner::rows::repeated(runner.plan(), site))
+        runner.site_of(id).is_some_and(|(site, _)| {
+            exact_engine_api::host_seams::rows::repeated(runner.plan(), site)
+        })
     };
     let (out, keyframes, scroll_document, computed, _, hero_image, controls) = write(
         &src,
@@ -510,7 +402,7 @@ fn isolation<S: Source>(src: &S, roots: &[ViewId]) -> SortedMap<ViewId, Child> {
 
 /// Add the rules `style`'s animations name, once each by name, for the
 /// head: a reader without JavaScript sees them play (LLP 1055 D7).
-fn animations(style: &exact_kernel::StyleProps, keyframes: &mut SortedMap<String, String>) {
+fn animations(style: &exact_style_api::css::StyleProps, keyframes: &mut SortedMap<String, String>) {
     if let Some(link) = crate::link::linked().animations {
         let press = css::press_composes(style);
         for a in style.animation.0.iter().chain(&style.rare.exit_animation.0) {
@@ -730,7 +622,7 @@ impl<S: Source> Walk<'_, '_, S> {
             Cow::Borrowed(style) => {
                 let fonts = &self.fonts;
                 self.css
-                    .entry(style as *const exact_kernel::StyleProps as usize)
+                    .entry(style as *const exact_style_api::css::StyleProps as usize)
                     .or_insert_with(|| {
                         if src.js_styles() {
                             css::css_text_relative(style, fonts).0
@@ -1282,7 +1174,7 @@ fn option_label(src: &impl Source, id: ViewId) -> String {
             pending.extend(src.children(id).iter().rev());
         }
     }
-    exact_kernel::control::option_label(&text)
+    exact_scene_schema::dom::option_label(&text)
 }
 
 /// Append `text` escaped for HTML text (`attribute` false) or a

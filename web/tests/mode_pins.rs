@@ -1,7 +1,24 @@
+use exact_engine_api::host_seams::web_runtime::WebEngine as Interim;
 use exact_engine_api::{Answered, Engine, Question};
-use exact_engine_interim::Interim;
 use exact_style::StyleRead;
 use std::path::Path;
+
+fn open_engine(path: &Path) -> Result<Interim, String> {
+    contract::compile_path(path)
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            Interim::from_decoded_plan(
+                p,
+                1,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(path.parent().unwrap().to_path_buf())
+        })
+}
 
 const SOURCE: &str = r#"component App
   view
@@ -67,7 +84,7 @@ fn static_mode_pins_fold_to_the_engines_css_without_release_script() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     fixture(&app, SOURCE);
-    let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+    let mut engine = open_engine(&app.join("app.contract")).unwrap();
     engine.open("/").unwrap();
     for (target, expected) in [("reader", "8px"), ("nearer", "4px")] {
         let Answered::Node(Some(node)) = engine
@@ -400,13 +417,13 @@ fn resolved_ink(engine: &mut Interim, target: &str) -> Option<String> {
 }
 
 fn ink_in_scheme(engine: &mut Interim, target: &str, scheme: Option<bool>) -> Option<String> {
-    resolved_color(engine, target, exact_kernel::StyleId::TextColor, scheme)
+    resolved_color(engine, target, exact_style_api::StyleId::TextColor, scheme)
 }
 
 fn resolved_color(
     engine: &mut Interim,
     target: &str,
-    row: exact_kernel::StyleId,
+    row: exact_style_api::StyleId,
     scheme: Option<bool>,
 ) -> Option<String> {
     let Answered::Node(node) = engine
@@ -422,15 +439,17 @@ fn resolved_color(
         engine
             .read_development(|runner, _, _| {
                 let node = runner.kernel().node(node).unwrap();
-                let exact_kernel::RowValue::ColorValue(color) = node.computed(row) else {
+                let exact_style_api::css::RowValue::ColorValue(color) = node.computed(row) else {
                     panic!("expected themed colour");
                 };
                 let color =
                     color.resolve(scheme.or_else(|| node.color_scheme_dark()).unwrap_or(false));
                 let mut rendered = String::new();
-                exact_runner::agent::row_json(
+                exact_engine_api::host_seams::row_json(
                     row,
-                    exact_kernel::RowValue::ColorValue(exact_kernel::ColorValue::Fixed(color)),
+                    exact_style_api::css::RowValue::ColorValue(
+                        exact_style_api::css::ColorValue::Fixed(color),
+                    ),
                     &mut rendered,
                 );
                 Ok(serde_json::from_str::<String>(&rendered).unwrap())
@@ -454,7 +473,7 @@ fn scheme_boundary_publications() {
         "component App\n  view\n    column color-scheme=\"light\" color=\"ink\"\n      column color-scheme=\"dark\"\n        text \"Inherited\" testId=\"inherited\"\n      column color-scheme=\"dark\" color=\"ink\"\n        text \"Redeclared\" testId=\"redeclared\"\n",
     );
     std::fs::write(app.join("app.forma"), design).unwrap();
-    let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+    let mut engine = open_engine(&app.join("app.contract")).unwrap();
     engine.open("/").unwrap();
     for target in ["inherited", "redeclared"] {
         assert_eq!(
@@ -473,7 +492,7 @@ fn scheme_boundary_publications() {
     let source = "component App\n  state dark = false\n  action flip\n    dark = not dark\n  view\n    column color-scheme=\"light\" color=\"ink\"\n      button \"Flip\" press=flip testId=\"flip\"\n      input type=\"checkbox\" checked=dark aria-label=\"Dark\"\n      column color-scheme=(dark ? \"dark\" : \"light\") testId=\"boundary\"\n        text \"Inherited\" testId=\"inherited\"\n        if dark\n          text \"Mounted later\" testId=\"late\"\n        column color=\"#123456\"\n          column color-scheme=\"dark\"\n            text \"Fixed\" testId=\"fixed\"\n";
     fixture(&app, source);
     std::fs::write(app.join("app.forma"), design).unwrap();
-    let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+    let mut engine = open_engine(&app.join("app.contract")).unwrap();
     engine.open("/").unwrap();
     let mut expected = Vec::new();
     for step in 0..3 {
@@ -507,7 +526,7 @@ fn scheme_boundary_publications() {
 
 fn readings(app: &Path, ids: &[&str]) -> serde_json::Value {
     use exact_engine_api::{Event, Verdict};
-    let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+    let mut engine = open_engine(&app.join("app.contract")).unwrap();
     engine.open("/").unwrap();
     let steps: Vec<_> = (0..3)
         .map(|step| {
@@ -764,7 +783,7 @@ fn trapping_pin_publications() {
                     "component App\n  state n = {n}\n  action flip\n    n = {bad}\n  action reset\n    n = {initial}\n  view\n    column{outer}\n{FLIP}      button \"Reset\" press=reset testId=\"reset\"\n      text `${{n}}` testId=\"state\"\n      column -exact-mode=({condition} ? \"density=roomy\" : \"density=compact\") gap=\"space\" testId=\"boundary\"\n"
                 ),
             );
-            let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+            let mut engine = open_engine(&app.join("app.contract")).unwrap();
             engine.open("/").unwrap();
             let find = |engine: &mut Interim, id: &str| {
                 let Answered::Node(Some(node)) =
@@ -853,7 +872,7 @@ fn changing_pin_token_edit_publications() {
     };
     let spare = host.prepare_token_edit("spare", "3px").unwrap().table;
     assert_eq!(std::fs::read_to_string(&path).unwrap(), design);
-    let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+    let mut engine = open_engine(&app.join("app.contract")).unwrap();
     engine.open("/").unwrap();
     engine
         .sync(Question::SetToken {
@@ -1030,7 +1049,7 @@ theme
 ",
     )
     .unwrap();
-    let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+    let mut engine = open_engine(&app.join("app.contract")).unwrap();
     engine.open("/").unwrap();
     let ids = [
         "literal", "unset", "themed", "disabled", "link", "select", "field",
@@ -1093,7 +1112,7 @@ fn pinned_ink_publications() {
         };
         fixture(&app, &source);
         std::fs::write(app.join("app.forma"), design).unwrap();
-        let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+        let mut engine = open_engine(&app.join("app.contract")).unwrap();
         engine.open("/").unwrap();
         let mut rows = vec![ids.map(|id| resolved_ink(&mut engine, id).unwrap())];
         if starting != "literal" {
@@ -1147,7 +1166,7 @@ fn pinned_ink_publications() {
 
 #[test]
 fn inherited_rows_awaiting_live_pin_projection_are_named() {
-    use exact_kernel::StyleId;
+    use exact_style_api::StyleId;
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     let design = "forma pins\n\naxes\n  density = compact | roomy\n\ntheme\n  ink = #112233 scheme=fixed\n    when density=roomy: #aabbcc\n";
@@ -1178,7 +1197,7 @@ fn inherited_rows_awaiting_live_pin_projection_are_named() {
         );
         fixture(&app, &source);
         std::fs::write(app.join("app.forma"), design).unwrap();
-        let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+        let mut engine = open_engine(&app.join("app.contract")).unwrap();
         engine.open("/").unwrap();
         let read = |engine: &mut Interim, target| {
             let Answered::Node(Some(node)) =
@@ -1190,7 +1209,7 @@ fn inherited_rows_awaiting_live_pin_projection_are_named() {
                 .read_development(|runner, _, _| {
                     let node = runner.kernel().node(node).unwrap();
                     let mut css = String::new();
-                    exact_runner::agent::row_json(row, node.computed(row), &mut css);
+                    exact_engine_api::host_seams::row_json(row, node.computed(row), &mut css);
                     Ok(css)
                 })
                 .unwrap()
@@ -1282,7 +1301,7 @@ fn fragment_ink_publications() {
             format!("forma ink\n\n{axes}theme\n  ink = light-dark({light}, {dark})\n{variants}"),
         )
         .unwrap();
-        let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+        let mut engine = open_engine(&app.join("app.contract")).unwrap();
         engine.open("/").unwrap();
         assert_eq!(
             resolved_ink(&mut engine, &format!("{name}-themed")).as_deref(),
@@ -1386,7 +1405,7 @@ fn pin_cascade_publications() {
         for dev in [false, true] {
             build(&app, &out.join(format!("cascade-{case}-{dev}")), dev);
         }
-        let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+        let mut engine = open_engine(&app.join("app.contract")).unwrap();
         engine.open("/").unwrap();
         let readers = ["below", "both", "link", "select", "under-scheme"];
         for id in readers {

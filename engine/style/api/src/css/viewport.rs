@@ -83,3 +83,7 @@ pub fn parse_unit(text: &str) -> Option<(ViewportUnit, f32)> {
             .map(|n| (unit, n))
     })
 }
+
+pub fn parse(text: &str) -> Option<super::Dimension> {
+    parse_unit(text).map(|(unit, n)| super::Dimension::Viewport(unit, n))
+}

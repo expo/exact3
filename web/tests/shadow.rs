@@ -1,4 +1,5 @@
-use exact_kernel::{Kernel, RowValue, StyleId};
+use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
+use exact_style_api::{css::RowValue, StyleId};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
@@ -339,22 +340,32 @@ fn two_build_routes_publish_the_same_local_shadow_region() {
 #[test]
 fn shadow_runner_values() {
     let plan = contract::compile(SOURCE).unwrap();
-    let mut runner =
-        exact_runner::Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/")
-            .unwrap();
+    let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
+        plan,
+        (),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
     let key = runner.kernel().find_first_by_test_id("shadow").unwrap();
     let id = runner.kernel().node_by_key(key).unwrap().id;
     let mut values = vec![];
     for changed in [false, true] {
         if changed {
-            runner.dispatch(id, exact_runner::Event::Press).unwrap();
+            runner
+                .dispatch(
+                    id,
+                    exact_engine_api::host_seams::web_runtime::WebEvent::Press,
+                )
+                .unwrap();
         }
         let node = runner.kernel().node(id).unwrap();
         let RowValue::BoxShadow(shadows) = node.style.get(StyleId::BoxShadow) else {
             panic!("typed shadow")
         };
         assert_eq!(shadows.shadows().len(), 1);
-        let exact_kernel::style::BoxShadow {
+        let exact_style_api::css::BoxShadow {
             color,
             offset,
             blur,
@@ -614,7 +625,7 @@ fn shadow_refused_turn_keeps_the_accepted_style() {
     let source = format!(
         "component Shadow\n  state changed = false\n  state amount = 1\n  state zero = 0\n  action change\n    changed = true\n  action refuse\n    changed = true\n    amount = amount / zero\n  view\n    column\n      button box-shadow=(changed ? \"3px -1px 4px 2px light-dark(#224466, #aaccee)\" : \"{FIRST}\") press=change testId=\"shadow\"\n        text \"Change\"\n      button press=refuse testId=\"refuse\"\n        text \"Refuse\"\n      text `${{amount}}` testId=\"amount\"\n"
     );
-    let mut runner = exact_runner::Runner::boot(
+    let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         contract::compile(&source).unwrap(),
         (),
         Kernel::with_monospace(),
@@ -622,14 +633,17 @@ fn shadow_refused_turn_keeps_the_accepted_style() {
         "/",
     )
     .unwrap();
-    let id = |runner: &exact_runner::Runner<()>, name| {
+    let id = |runner: &exact_engine_api::host_seams::web_runtime::WebRunner<()>, name| {
         let key = runner.kernel().find_first_by_test_id(name).unwrap();
         runner.kernel().node_by_key(key).unwrap().id
     };
     let shadow = id(&runner, "shadow");
     let before = runner.kernel().node(shadow).unwrap().style.clone();
     assert!(runner
-        .dispatch(id(&runner, "refuse"), exact_runner::Event::Press)
+        .dispatch(
+            id(&runner, "refuse"),
+            exact_engine_api::host_seams::web_runtime::WebEvent::Press
+        )
         .is_err());
     assert_eq!(runner.kernel().node(shadow).unwrap().style, &before);
     for development in [false, true] {

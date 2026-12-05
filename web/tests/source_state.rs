@@ -1,8 +1,8 @@
 const _: &str = include_str!("../ratchets/src3_items.toml");
 const _: &str = include_str!("../ratchets/src3_members.toml");
 const _: &str = include_str!("../ratchets/src3_constructors.toml");
+use exact_engine_api::host_seams::web_runtime::{Links, WebEngine as Interim};
 use exact_engine_api::*;
-use exact_engine_interim::{Interim, Links};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::{collections::BTreeMap, io::Write};
@@ -543,10 +543,10 @@ fn initializer_activation_order_retention_and_retirement_match_engine() {
 fn dialog_commands_release_only_after_the_runner_accepts() {
     let source = include_str!("../../apps/web-fixture/dialog-command/app.contract");
     let plan = contract::compile(source).unwrap();
-    let mut runner = exact_runner::Runner::boot(
+    let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         plan,
         (),
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -557,7 +557,10 @@ fn dialog_commands_release_only_after_the_runner_accepts() {
     for id in ["refuse", "reveal"] {
         let key = runner.kernel().find_first_by_test_id(id).unwrap();
         let node = runner.kernel().node_by_key(key).unwrap().id;
-        let result = runner.dispatch(node, exact_runner::Event::Press);
+        let result = runner.dispatch(
+            node,
+            exact_engine_api::host_seams::web_runtime::WebEvent::Press,
+        );
         assert_eq!(result.is_ok(), id == "reveal");
         effects += runner.take_commands().len();
         expected_effects.push(effects);
@@ -568,7 +571,7 @@ fn dialog_commands_release_only_after_the_runner_accepts() {
                 .node_by_key(key)
                 .unwrap()
                 .props
-                .str(exact_kernel::PropId::Text)
+                .str(exact_scene_schema::PropId::Text)
                 .unwrap()
                 .to_string(),
         );

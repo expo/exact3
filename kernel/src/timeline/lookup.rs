@@ -17,7 +17,7 @@
 //! placed it (`place.rs`); until then its consumer keeps the last placement.
 
 use super::place::{Binding, TimelineScroller};
-use super::{Axis, TimelineScope, LINKED};
+use super::{Axis, TimelineScope};
 use crate::arena::NodeArena;
 use crate::generated::StyleProps;
 use crate::id::NodeKey;
@@ -111,8 +111,8 @@ impl crate::kernel::Kernel {
 /// leaving out any the commit created or touched (their rows reach the
 /// engine anyway). Nothing while unlinked.
 pub(crate) fn refresh(arena: &mut NodeArena, receipt: &CommitReceipt) -> Vec<NodeKey> {
-    match LINKED.get() {
-        Some(grammar) => (grammar.resolve)(arena, receipt),
+    match super::linked_resolve() {
+        Some(resolve) => resolve(arena, receipt),
         None => Vec::new(),
     }
 }

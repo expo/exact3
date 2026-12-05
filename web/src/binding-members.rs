@@ -3,10 +3,10 @@ use crate::{
     expr::{lower, Scope},
     plan::Plan,
 };
+use exact_engine_api::host_seams::vm;
 use exact_plan::{
     ArmsId, BindingKind, Code, NodesId, NodesRow, Opcode, RegionKind, RegionsId, Stdlib, Value,
 };
-use exact_runner::vm;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -97,7 +97,6 @@ fn visit_answer(
         strings,
         frames: &frames,
         router: None,
-        lists: None,
         format: None,
         geometry: None,
         slots: &[],

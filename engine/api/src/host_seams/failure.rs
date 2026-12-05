@@ -131,3 +131,28 @@ impl Failure {
         }
     }
 }
+
+/// Resource `i`'s failure, or `None` while it has not failed.
+pub fn state<'a>(
+    failed: impl Into<super::vm::Column<'a, Option<Vec<exact_plan::Value>>>>,
+    why: impl Into<super::vm::Column<'a, Option<Failure>>>,
+    i: usize,
+) -> Option<Failure> {
+    let (failed, why) = (failed.into(), why.into());
+    failed.get(i)?.as_ref()?;
+    Some(
+        why.get(i)
+            .cloned()
+            .flatten()
+            .unwrap_or(Failure::error("it failed".into())),
+    )
+}
+
+/// Every resource's [`state`].
+pub fn states<'a>(
+    failed: impl Into<super::vm::Column<'a, Option<Vec<exact_plan::Value>>>>,
+    why: impl Into<super::vm::Column<'a, Option<Failure>>>,
+) -> Vec<Option<Failure>> {
+    let (failed, why) = (failed.into(), why.into());
+    (0..failed.len()).map(|i| state(failed, why, i)).collect()
+}

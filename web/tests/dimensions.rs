@@ -1,7 +1,9 @@
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
-use exact_kernel::{
-    style::Rect, wire::Op, Dimension, Env, Kernel, NodeType, Offer, RowValue, StyleId, StyleProps,
-    StyleValue,
+use exact_engine_api::host_seams::web_runtime::{WebDom as Kernel, WebOp as Op};
+use exact_scene_schema::NodeType;
+use exact_style_api::{
+    css::{Dimension, Env, Rect, RowValue, StyleProps, StyleValue},
+    StyleId,
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path};
@@ -460,7 +462,7 @@ fn dimensions_from_the_schema() {
         );
         return;
     }
-    exact_kernel::style::link_segments();
+    exact_style_api::css::link_segments();
     let rows = dimension_rows();
     let environment = env(true);
     let mut failures = Vec::new();
@@ -1013,7 +1015,7 @@ fn dimension_pages_publish_with_their_css_context_and_reachable_values() {
 
 #[test]
 fn generated_length_contexts() {
-    exact_kernel::style::link_segments();
+    exact_style_api::css::link_segments();
     let mut pages = BTreeMap::new();
     let mut failures = Vec::new();
     let mut admissions = BTreeMap::new();
@@ -1291,7 +1293,7 @@ fn generated_length_contexts() {
 
 #[test]
 fn bound_dimensions_publish_before_and_after_the_derive_changes() {
-    exact_kernel::style::link_segments();
+    exact_style_api::css::link_segments();
     let mut failures = Vec::new();
     let mut pages = BTreeMap::new();
     for (mode, development) in [("release", false), ("development", true)] {

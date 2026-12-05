@@ -40,7 +40,26 @@ fn window_ink_publications() {
                 "forma window-ink\n\naxes\n  density = compact | roomy\n  tone = {tone}\n\ntheme\n  space = 4px\n    when density=roomy: 8px\n  ink = #112233 scheme=fixed\n    when tone=strong: #aabbcc\n{extra}"
             );
             std::fs::write(app.join("app.forma"), design).unwrap();
-            let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+            let mut engine = contract::compile_path(&app.join("app.contract"))
+                .map_err(|e| e.to_string())
+                .map(|p| {
+                    exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                        p,
+                        1,
+                        exact_engine_api::Viewport {
+                            width: 390.0,
+                            height: 844.0,
+                            font: 17.0,
+                        },
+                    )
+                    .with_app_dir(
+                        std::path::Path::new(&app.join("app.contract"))
+                            .parent()
+                            .unwrap()
+                            .to_path_buf(),
+                    )
+                })
+                .unwrap();
             engine.open("/").unwrap();
             let read = |engine: &mut Interim| {
                 [
@@ -113,7 +132,26 @@ fn inherited_keyword_publications() {
         if on {
             continue;
         }
-        let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+        let mut engine = contract::compile_path(&app.join("app.contract"))
+            .map_err(|e| e.to_string())
+            .map(|p| {
+                exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                    p,
+                    1,
+                    exact_engine_api::Viewport {
+                        width: 390.0,
+                        height: 844.0,
+                        font: 17.0,
+                    },
+                )
+                .with_app_dir(
+                    std::path::Path::new(&app.join("app.contract"))
+                        .parent()
+                        .unwrap()
+                        .to_path_buf(),
+                )
+            })
+            .unwrap();
         engine.open("/").unwrap();
         let read = |engine: &mut Interim| -> Vec<_> {
             ids.iter()
@@ -177,7 +215,26 @@ fn reachable_ink_publications() {
                 ""
             };
             std::fs::write(app.join("app.forma"), format!("{design}{extra}")).unwrap();
-            let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+            let mut engine = contract::compile_path(&app.join("app.contract"))
+                .map_err(|e| e.to_string())
+                .map(|p| {
+                    exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                        p,
+                        1,
+                        exact_engine_api::Viewport {
+                            width: 390.0,
+                            height: 844.0,
+                            font: 17.0,
+                        },
+                    )
+                    .with_app_dir(
+                        std::path::Path::new(&app.join("app.contract"))
+                            .parent()
+                            .unwrap()
+                            .to_path_buf(),
+                    )
+                })
+                .unwrap();
             engine.open("/").unwrap();
             readings.push((kind, on, resolved_ink(&mut engine, "reader").unwrap()));
             for dev in [false, true] {
@@ -225,7 +282,26 @@ fn tint_boundary_publications() {
             format!("{THREE_MODES}  space = 4px\n    when density=roomy: 8px\n  ink = light-dark(#112233, #aabbcc)\n    when density=roomy: light-dark(#334455, #ccddee)\n  quiet = #223344 scheme=fixed\n    when density=wide: #334455\n"),
         )
         .unwrap();
-        let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+        let mut engine = contract::compile_path(&app.join("app.contract"))
+            .map_err(|e| e.to_string())
+            .map(|p| {
+                exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                    p,
+                    1,
+                    exact_engine_api::Viewport {
+                        width: 390.0,
+                        height: 844.0,
+                        font: 17.0,
+                    },
+                )
+                .with_app_dir(
+                    std::path::Path::new(&app.join("app.contract"))
+                        .parent()
+                        .unwrap()
+                        .to_path_buf(),
+                )
+            })
+            .unwrap();
         engine.open("/").unwrap();
         let [scheme, pin, spacing] =
             ["scheme", "pin", "spacing"].map(|id| resolved_ink(&mut engine, id).unwrap());
@@ -275,12 +351,31 @@ fn boundary_control_ink_publications() {
             format!("{THREE_MODES}  ink = #112233 scheme=fixed\n    when density=wide: #334455\n"),
         )
         .unwrap();
-        let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+        let mut engine = contract::compile_path(&app.join("app.contract"))
+            .map_err(|e| e.to_string())
+            .map(|p| {
+                exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                    p,
+                    1,
+                    exact_engine_api::Viewport {
+                        width: 390.0,
+                        height: 844.0,
+                        font: 17.0,
+                    },
+                )
+                .with_app_dir(
+                    std::path::Path::new(&app.join("app.contract"))
+                        .parent()
+                        .unwrap()
+                        .to_path_buf(),
+                )
+            })
+            .unwrap();
         engine.open("/").unwrap();
         rows.push(
             ids.iter()
                 .map(|id| {
-                    use exact_kernel::StyleId::TextColor;
+                    use exact_style_api::StyleId::TextColor;
                     let Answered::Node(Some(view)) = engine
                         .sync(Question::Find {
                             test_id: id.clone(),
@@ -370,7 +465,26 @@ fn edited_pin_ink_publications() {
         }
         for (stage, design) in [("equal", design), ("edited", edited)] {
             std::fs::write(&path, design).unwrap();
-            let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+            let mut engine = contract::compile_path(&app.join("app.contract"))
+                .map_err(|e| e.to_string())
+                .map(|p| {
+                    exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                        p,
+                        1,
+                        exact_engine_api::Viewport {
+                            width: 390.0,
+                            height: 844.0,
+                            font: 17.0,
+                        },
+                    )
+                    .with_app_dir(
+                        std::path::Path::new(&app.join("app.contract"))
+                            .parent()
+                            .unwrap()
+                            .to_path_buf(),
+                    )
+                })
+                .unwrap();
             engine.open("/").unwrap();
             expected.push(
                 ["edit-owner", "edit-reader"].map(|id| resolved_ink(&mut engine, id).unwrap()),
@@ -424,7 +538,26 @@ fn wide_scheme_ink_publications() {
             format!("{DESIGN}  ink = light-dark(color(display-p3 1 0 0), #ff0000)\n"),
         )
         .unwrap();
-        let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+        let mut engine = contract::compile_path(&app.join("app.contract"))
+            .map_err(|e| e.to_string())
+            .map(|p| {
+                exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                    p,
+                    1,
+                    exact_engine_api::Viewport {
+                        width: 390.0,
+                        height: 844.0,
+                        font: 17.0,
+                    },
+                )
+                .with_app_dir(
+                    std::path::Path::new(&app.join("app.contract"))
+                        .parent()
+                        .unwrap()
+                        .to_path_buf(),
+                )
+            })
+            .unwrap();
         engine.open("/").unwrap();
         let Answered::Node(Some(reader)) = engine
             .sync(Question::Find {
@@ -437,13 +570,14 @@ fn wide_scheme_ink_publications() {
         let light = engine
             .read_development(|runner, _, _| {
                 let node = runner.kernel().node(reader).unwrap();
-                let row = node.computed(exact_kernel::StyleId::TextColor);
-                let exact_kernel::RowValue::ColorValue(color @ exact_kernel::ColorValue::Wide(id)) =
-                    row
+                let row = node.computed(exact_style_api::StyleId::TextColor);
+                let exact_style_api::css::RowValue::ColorValue(
+                    color @ exact_style_api::css::ColorValue::Wide(id),
+                ) = row
                 else {
                     panic!("the engine must retain the colour spaces");
                 };
-                let pair = exact_kernel::style::wide::wide(id).unwrap();
+                let pair = exact_style_api::css::wide::wide(id).unwrap();
                 assert_eq!(color.resolve(false), color.resolve(true));
                 assert_eq!(node.color_scheme_dark(), Some(on));
                 assert_ne!(pair.light, pair.dark.unwrap());
@@ -503,7 +637,26 @@ fn scheme_only_fragment_publications() {
         "forma fragment\n\ntheme\n  ink = light-dark(#112233, #aabbcc)\n",
     )
     .unwrap();
-    let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+    let mut engine = contract::compile_path(&app.join("app.contract"))
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                p,
+                1,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(
+                std::path::Path::new(&app.join("app.contract"))
+                    .parent()
+                    .unwrap()
+                    .to_path_buf(),
+            )
+        })
+        .unwrap();
     engine.open("/").unwrap();
     let want =
         [false, true].map(|dark| ink_in_scheme(&mut engine, "fragment-text", Some(dark)).unwrap());

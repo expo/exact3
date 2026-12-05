@@ -1,8 +1,10 @@
 // The refused-turn product: each shape the web emits today, a turn the engine
 // refuses, a second delivery of a refused completion, then one accepted press and
 // one accepted reply. The engine is the definition; pages are compared with it.
+use exact_engine_api::host_seams::web_runtime::{
+    Links, WebCapability as Capability, WebEngine as Interim,
+};
 use exact_engine_api::*;
-use exact_engine_interim::{Capability, Interim, Links};
 use serde::Serialize;
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;

@@ -9,8 +9,9 @@ publish = false
 exact-motion = { path = "../motion" }
 exact-num = { path = "../num" }
 exact-plan = { path = "../plan" }
-exact-scene-schema = { path = "../scene/schema" }
-exact-style-api = { path = "../engine/style/api" }
+exact-scene-schema = { path = "../scene/schema", features = ["dom"] }
+exact-style-api = { path = "../engine/style/api", features = ["css"] }
+exact-svg-filter = { path = "../svg-filter" }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]

@@ -2,8 +2,8 @@
 
 use super::{style, value_js, Em};
 use crate::code::{self, Scope};
+use exact_engine_api::host_seams::Input;
 use exact_plan::{BindingKind, NodesId};
-use exact_runner::instance::Input;
 use exact_scene_schema::PropId;
 use exact_style_api::StyleId;
 use std::fmt::Write as _;

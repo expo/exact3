@@ -80,7 +80,7 @@ impl Roles {
     }
 
     /// The overridden role `id`'s colour, read in place.
-    pub(super) fn find(&self, id: u8) -> Option<ColorValue> {
+    pub fn find(&self, id: u8) -> Option<ColorValue> {
         self.table
             .borrow()
             .iter()
@@ -89,7 +89,7 @@ impl Roles {
     }
 
     /// Whether it overrides no role.
-    pub(super) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.table.borrow().is_empty()
     }
 }

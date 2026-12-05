@@ -1,7 +1,7 @@
 //! A `decoration` declaration's rows as the body of its `::highlight()` rule
 //! (LLP 1114.007), through the same style parser and CSS writer as nodes.
 
-use exact_kernel::{StyleProps, StyleValue};
+use exact_style_api::css::{StyleProps, StyleValue};
 use exact_style_api::StyleId;
 use serde_json::{Map, Value};
 
@@ -54,8 +54,8 @@ pub fn atom_faces(json: &str) -> String {
         for key in ["color", "backgroundColor"] {
             if let Some(Value::String(text)) = face.get_mut(key) {
                 let mut css = String::new();
-                if let Some(color) = exact_runner::decorations::face_color(text) {
-                    exact_kernel::gradient::color_css(&mut css, color);
+                if let Some(color) = exact_engine_api::host_seams::decorations::face_color(text) {
+                    exact_style_api::css::gradient::color_css(&mut css, color);
                 }
                 *text = css;
             }

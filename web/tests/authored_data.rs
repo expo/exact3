@@ -886,13 +886,13 @@ fn publish_data_browser_fixtures(root: &Path, development: bool) {
             draft.replace(" DATA_ATTRIBUTE", ""),
         ),
     ];
-    use exact_runner::{Event, Runner};
+    use exact_engine_api::host_seams::web_runtime::{WebEvent as Event, WebRunner as Runner};
 
     let plan = contract::compile(SNAPSHOT_CONSTANT).unwrap();
     let mut runner = Runner::boot(
         plan,
         (),
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -906,10 +906,11 @@ fn publish_data_browser_fixtures(root: &Path, development: bool) {
         let pane = runner.kernel().find_by_test_id("pane")[0];
         let node = runner.kernel().node_by_key(pane).unwrap();
         let attrs: serde_json::Value =
-            serde_json::from_str(node.props.str(exact_kernel::PropId::Dataset).unwrap()).unwrap();
+            serde_json::from_str(node.props.str(exact_scene_schema::PropId::Dataset).unwrap())
+                .unwrap();
         (
             node.props
-                .str(exact_kernel::PropId::Text)
+                .str(exact_scene_schema::PropId::Text)
                 .unwrap()
                 .to_owned(),
             attrs["fixed"].as_str().unwrap().to_owned(),
@@ -927,8 +928,8 @@ fn publish_data_browser_fixtures(root: &Path, development: bool) {
     )
     .unwrap();
 
+    use exact_engine_api::host_seams::stdlib::native_props;
     use exact_plan::Value;
-    use exact_runner::stdlib::native_props;
 
     let one = [Value::str("value"), Value::str("")];
     let many = [
@@ -944,7 +945,7 @@ fn publish_data_browser_fixtures(root: &Path, development: bool) {
         Value::str(""),
     ];
     let budgets = serde_json::json!({
-        "limit": exact_runner::vm::MAX_STRING,
+        "limit": exact_engine_api::host_seams::vm::MAX_STRING,
         "aggregate-single": native_props(&one).unwrap().len(),
         "aggregate-many": native_props(&many).unwrap().len(),
     });
@@ -1012,13 +1013,14 @@ const AGGREGATE: &str = r#"component App
 
 #[test]
 fn runner_refuses_two_individually_valid_strings_in_one_dataset() {
-    use exact_runner::vm;
+    use exact_engine_api::host_seams::vm;
     let plan = contract::compile(AGGREGATE).unwrap();
     let code = plan
         .bindings
         .iter()
         .find(|b| {
-            b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel::PropId::Dataset as u16
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_scene_schema::PropId::Dataset as u16
         })
         .unwrap()
         .expr;

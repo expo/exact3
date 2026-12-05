@@ -6,9 +6,9 @@
 //! naming it writes `var()`, found through a sentinel the plain projection
 //! never writes. A bound row's value naming one is mapped at run time.
 
-use exact_kernel::style::relative::{self, Unit};
-use exact_kernel::style::theme::Kind;
 use exact_plan::{BindingKind, Plan};
+use exact_style_api::css::relative::{self, Unit};
+use exact_style_api::css::theme::Kind;
 use exact_style_api::StyleId;
 
 /// A theme row's kind, when this build knows it.
@@ -28,11 +28,11 @@ pub fn css(kind: Kind, value: &str) -> String {
     // A shadow is its row's CSS, as css.rs writes the literal's.
     match kind {
         Kind::BoxShadow => {
-            return exact_kernel::style::BoxShadows::parse(value)
+            return exact_style_api::css::BoxShadows::parse(value)
                 .map_or_else(|| value.trim().to_string(), |s| s.css())
         }
         Kind::TextShadow => {
-            return exact_kernel::style::TextShadow::parse(value)
+            return exact_style_api::css::TextShadow::parse(value)
                 .map_or_else(|| value.trim().to_string(), |s| s.css())
         }
         Kind::Length => {}
@@ -54,7 +54,8 @@ pub fn css(kind: Kind, value: &str) -> String {
             format!(
                 "{}rem",
                 exact_web::css::num(
-                    n * unit.basis(medium, medium, 1.0, &exact_kernel::Env::default()) / medium
+                    n * unit.basis(medium, medium, 1.0, &exact_style_api::css::Env::default())
+                        / medium
                 )
             )
         }
@@ -67,7 +68,7 @@ pub fn css(kind: Kind, value: &str) -> String {
 /// Whether a length token's `value` is a bare base name (an alias the plan
 /// keeps unfolded: the design leaves the base unset).
 fn base(value: &str) -> bool {
-    exact_kernel::style::scale::is_base(value.trim())
+    exact_style_api::css::scale::is_base(value.trim())
 }
 
 /// Row `id`'s part of type token `value`, or family token `value`'s stack,
@@ -77,9 +78,9 @@ fn base(value: &str) -> bool {
 /// name, which the size's map turns into its `rem` and the weight and
 /// leading the style gives (`rows.rs`).
 fn font_part(plan: &Plan, kind: Kind, id: StyleId, value: &str) -> Option<String> {
-    use exact_kernel::style::theme::typeface;
+    use exact_style_api::css::theme::typeface;
     let family = |text: &str| {
-        let stack = exact_runner::bridge::plan_stack(plan, text)?;
+        let stack = exact_engine_api::host_seams::bridge::plan_stack(plan, text)?;
         exact_web::css::font_family_names(plan)
             .get(usize::from(stack))
             .cloned()
@@ -101,7 +102,7 @@ fn font_part(plan: &Plan, kind: Kind, id: StyleId, value: &str) -> Option<String
 /// Whether a row may read a length, number or shadow token: those the kernel
 /// resolves one in (`style::theme::admits`).
 pub fn row(id: StyleId) -> bool {
-    use exact_kernel::style::theme::admits;
+    use exact_style_api::css::theme::admits;
     [
         Kind::Length,
         Kind::Number,
@@ -148,8 +149,9 @@ pub fn inline_tokens(plan: &Plan) -> Vec<(String, String)> {
                         r.slices.len == 0
                             && kind(r).is_some_and(|k| {
                                 matches!(k, Kind::Length | Kind::Number)
-                                    && id
-                                        .is_some_and(|id| exact_kernel::style::theme::admits(k, id))
+                                    && id.is_some_and(|id| {
+                                        exact_style_api::css::theme::admits(k, id)
+                                    })
                             })
                     }) {
                         let name = plan.str(r.name);
@@ -284,7 +286,7 @@ pub fn size_styles(plan: &Plan, every: bool) -> Vec<(String, String)> {
         .filter(|(_, id, _)| *id == StyleId::FontSize)
         .filter_map(|(name, _, prop)| {
             let row = plan.theme.iter().find(|r| plan.str(r.name) == name)?;
-            let size = exact_kernel::style::theme::typeface::parts(value_at(plan, row, 0))?.size;
+            let size = exact_style_api::css::theme::typeface::parts(value_at(plan, row, 0))?.size;
             let style = size.starts_with("-exact-") || size.starts_with("-apple-system-");
             style.then(|| (format!("var({prop})"), size.to_string()))
         })
@@ -328,7 +330,7 @@ pub fn sentinel(kind: Kind, k: u32, i: usize) -> Vec<String> {
 /// The name of row `id`'s bound map ([`map`]): token kinds, inheritance,
 /// SVG attributes and the type and base-scale rules distinguish its contents.
 pub fn map_name(id: StyleId, attribute: bool, container: bool, bases: bool) -> String {
-    use exact_kernel::style::theme::admits;
+    use exact_style_api::css::theme::admits;
     format!(
         "$t{}{}{}{}{}{}{}",
         // A keyword row the kernel lets name a length token holds no base
@@ -392,7 +394,7 @@ pub fn map(
         .iter()
         .filter_map(|r| {
             let kind = kind(r)
-                .filter(|k| *k != Kind::Color && exact_kernel::style::theme::admits(*k, id))?;
+                .filter(|k| *k != Kind::Color && exact_style_api::css::theme::admits(*k, id))?;
             // An SVG attribute reads no property, and no tuple's rule reaches
             // it: a varying token's name stands there (the JS target does not
             // read one computed into an attribute). Nor does an inherited row

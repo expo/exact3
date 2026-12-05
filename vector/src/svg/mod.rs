@@ -5,9 +5,8 @@ pub mod path;
 pub mod shape;
 pub mod transform;
 
-pub use path::{parse_d, parse_d_motion, parse_d_whole, parse_points, Path, Seg};
-pub use shape::{circle, ellipse, parse_view_box, rect, view_box_transform, ViewBox};
-pub use transform::{invert, mul, Affine, TransformList, IDENTITY};
+pub use shape::{circle, dash_scale, ellipse, geometry, parse_view_box, rect, view_box, view_box_transform, ViewBox};
+pub use transform::{invert, mul, Affine, TransformList, TransformOrigin, IDENTITY};
 
 use exact_style_api::{AuthoredColor, COLOR_ROLES};
 
@@ -81,3 +80,15 @@ fn is_role_or_wide_color(s: &str) -> bool {
             || s.strip_prefix("-exact-").is_some_and(|rest| rest.eq_ignore_ascii_case(r.name))
     })
 }
+
+pub use exact_style_api::css::svg::{filter, length, DashArray, MarkerRef, Paint, PaintFallback, PaintOrder};
+pub use length::{Length, Viewport};
+pub use path::{parse_d, parse_d_motion, parse_d_whole, parse_points, Path, Seg};
+
+pub mod refs;
+pub mod scene;
+pub mod server;
+pub mod tree;
+
+pub use scene::{Item, Kind, Scene, Shape, Transform};
+pub use tree::{SvgArena, SvgNode, SvgOp, SvgTree};

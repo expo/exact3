@@ -1,20 +1,21 @@
 //! LLP 1115.000 D4.15 — a page built ahead of time marks the header that is
 //! its route's bar `data-exact-bar`, by the kernel's rule
-//! (`exact_kernel::bars::header_bar`), as navigation.js marks it (`barItems`).
+//! (`exact_style_api::css::bars::header_bar`), as navigation.js marks it (`barItems`).
 //! The mark sizes the bar's symbols (neutral.css), so they are the bar's size
 //! before the page adopts. A site's header is marked `data-exact-site`
 //! instead ([`site_header`]), so it is drawn as written before then too.
 
 use super::Source;
-use exact_kernel::{NodeFacts, SortedMap, SortedSet, ViewId};
 use exact_plan::EventKind;
+use exact_scene_schema::dom::{SortedMap, SortedSet, ViewId};
 use exact_scene_schema::PropId;
+use exact_style_api::css::NodeFacts;
 use exact_style_api::{StyleId, Visibility};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 /// The page's nodes and which hear `press`, as the kernel's header rule reads
-/// a tree ([`exact_kernel::bars::Tree`]), with each node's effective
+/// a tree ([`exact_style_api::css::bars::Tree`]), with each node's effective
 /// `visibility` as the rule reaches it from the route: one the page does not
 /// show is unshown (`fact::HIDDEN`), as `NodeRef::bar_facts` says of it.
 struct BarTree<'t, S: Source> {
@@ -30,7 +31,7 @@ pub(super) fn visibility<S: Source>(src: &S, id: ViewId, inherited: Visibility) 
         .map_or(inherited, |n| n.style.visibility)
 }
 
-impl<S: Source> exact_kernel::bars::Tree for BarTree<'_, S> {
+impl<S: Source> exact_style_api::css::bars::Tree for BarTree<'_, S> {
     type Node = ViewId;
     fn facts(&self, id: ViewId) -> u32 {
         let Some(node) = self.src.facts(id) else {
@@ -38,7 +39,7 @@ impl<S: Source> exact_kernel::bars::Tree for BarTree<'_, S> {
         };
         let unseen = (self.seen.borrow().get(&id)).is_some_and(|v| *v != Visibility::Visible);
         let unseen = if unseen {
-            exact_kernel::bars::fact::HIDDEN
+            exact_style_api::css::bars::fact::HIDDEN
         } else {
             0
         };
@@ -56,8 +57,8 @@ impl<S: Source> exact_kernel::bars::Tree for BarTree<'_, S> {
             self.src.facts(self.src.resolve(id, name)?)
         };
         let button = node.node_type == exact_scene_schema::NodeType::Pressable
-            || exact_kernel::ControlKind::of(node.node_type, props)
-                == Some(exact_kernel::ControlKind::Button);
+            || exact_scene_schema::controls::ControlKind::of(node.node_type, props)
+                == Some(exact_scene_schema::controls::ControlKind::Button);
         let is = |prop, words: &[&str]| {
             props
                 .str(prop)
@@ -77,7 +78,7 @@ impl<S: Source> exact_kernel::bars::Tree for BarTree<'_, S> {
                         && !is(PropId::Popovertargetaction, &["hide"])
                 }
             };
-        exact_kernel::bars::fact::of(&node, press, opens, None) | unseen
+        exact_style_api::css::bars::fact::of(&node, press, opens, None) | unseen
     }
     fn children(&self, id: ViewId) -> Vec<ViewId> {
         let children = self.src.children(id).into_owned();
@@ -105,7 +106,7 @@ pub(super) fn bar_header<S: Source>(
         handlers,
         seen: RefCell::new(seen),
     };
-    exact_kernel::bars::header_bar(&tree, route, false)
+    exact_style_api::css::bars::header_bar(&tree, route, false)
         .map(|shape| shape.header)
         .filter(|header| !site_header(src, *header))
 }
@@ -116,7 +117,7 @@ pub(super) fn bar_header<S: Source>(
 /// The shell draws it as written, with no app bar (`data-exact-site`), as
 /// navigation.js `siteHeader` decides on a live page.
 pub(super) fn site_header<S: Source>(src: &S, header: ViewId) -> bool {
-    exact_kernel::bars::site_header(
+    exact_style_api::css::bars::site_header(
         &BarTree {
             src,
             handlers: &SortedMap::new(),

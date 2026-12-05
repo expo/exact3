@@ -1,7 +1,7 @@
 //! How a symbol image's path is filled, as its element's attributes say
 //! (LLP 1121 D10): moved out of element.rs under its line cap.
 
-use exact_kernel::SortedMap;
+use exact_scene_schema::dom::SortedMap;
 
 /// A filled path is a silhouette, drawn filled, not stroked: a role's
 /// even-odd, an icon's paths each by its rule (`d`s joined by `;`): nonzero,
@@ -11,7 +11,7 @@ use exact_kernel::SortedMap;
 pub(super) fn fill_marks(
     out: &mut SortedMap<String, String>,
     role: &str,
-    symbol: Option<exact_kernel::SymbolPath<'_>>,
+    symbol: Option<exact_style_api::SymbolPath<'_>>,
 ) {
     if symbol.is_some_and(|s| s.filled) {
         out.insert("data-symbol-fill".into(), String::new());
@@ -20,7 +20,7 @@ pub(super) fn fill_marks(
         out.insert("data-symbol-nonzero".into(), String::new());
         out.insert("data-symbol-viewbox".into(), s.view_box.into());
     } else if let Some(s) =
-        symbol.filter(|s| s.filled && s.even_odd && exact_kernel::Icon::parse(role).is_some())
+        symbol.filter(|s| s.filled && s.even_odd && exact_style_api::Icon::parse(role).is_some())
     {
         out.insert("data-symbol-evenodd".into(), String::new());
         out.insert("data-symbol-viewbox".into(), s.view_box.into());

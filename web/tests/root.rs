@@ -43,10 +43,10 @@ fn root_style_choices() {
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
     let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
-    let mut runner = exact_runner::Runner::boot(
+    let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         plan,
         (),
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -57,12 +57,17 @@ fn root_style_choices() {
         for id in ["choice", "row-red", "row-blue"] {
             let key = runner.kernel().find_by_test_id(id)[0];
             let node = runner.kernel().node_by_key(key).unwrap();
-            styles.insert(id.into(), serde_json::json!({"color":format!("#{:08x}", match node.computed(exact_kernel::StyleId::TextColor) {exact_kernel::RowValue::ColorValue(exact_kernel::ColorValue::Fixed(c))=>c.0, _=>panic!("fixed color fixture")}), "width":format!("{:?}", node.style.width)}));
+            styles.insert(id.into(), serde_json::json!({"color":format!("#{:08x}", match node.computed(exact_style_api::StyleId::TextColor) {exact_style_api::css::RowValue::ColorValue(exact_style_api::css::ColorValue::Fixed(c))=>c.0, _=>panic!("fixed color fixture")}), "width":format!("{:?}", node.style.width)}));
         }
         states.push(styles);
         let key = runner.kernel().find_by_test_id("next")[0];
         let view = runner.kernel().node_by_key(key).unwrap().id;
-        runner.dispatch(view, exact_runner::Event::Press).unwrap();
+        runner
+            .dispatch(
+                view,
+                exact_engine_api::host_seams::web_runtime::WebEvent::Press,
+            )
+            .unwrap();
     }
     println!("STYLE_STATES={}", serde_json::to_string(&states).unwrap());
     if let Ok(path) = std::env::var("EXACT_ROOT_STYLES") {
@@ -145,10 +150,10 @@ fn root_document_head_cases() {
     }
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
-    let mut runner = exact_runner::Runner::boot(
+    let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         plan,
         (),
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -165,7 +170,12 @@ fn root_document_head_cases() {
         if press {
             let key = runner.kernel().find_by_test_id("change")[0];
             let view = runner.kernel().node_by_key(key).unwrap().id;
-            runner.dispatch(view, exact_runner::Event::Press).unwrap();
+            runner
+                .dispatch(
+                    view,
+                    exact_engine_api::host_seams::web_runtime::WebEvent::Press,
+                )
+                .unwrap();
         } else {
             runner.host_go(url).unwrap();
         }

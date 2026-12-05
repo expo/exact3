@@ -217,7 +217,7 @@ pub(crate) const RUNTIME: &str = include_str!("bindings.js");
 // Evaluate a binding proved independent of page inputs. Some plans keep derives
 // in settled slots, so their pure bodies are pulled from the same VM on demand.
 pub(crate) fn constant_value(plan: &Plan, code: Code) -> Option<exact_plan::Value> {
-    use exact_runner::vm;
+    use exact_engine_api::host_seams::vm;
     use std::cell::{Cell, RefCell};
 
     #[derive(Default)]
@@ -258,7 +258,6 @@ pub(crate) fn constant_value(plan: &Plan, code: Code) -> Option<exact_plan::Valu
         strings: &vm::intern(plan),
         demand: Some(&Derives::default()),
         router: None,
-        lists: None,
         format: None,
         geometry: None,
         slots: &[],

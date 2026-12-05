@@ -1433,17 +1433,24 @@ dependencies = [
  "exact-engine-interim",
  "exact-grants",
  "exact-image-api",
+ "exact-js-value",
  "exact-kernel",
  "exact-location",
  "exact-model",
+ "exact-motion",
  "exact-num",
  "exact-plan",
+ "exact-route",
  "exact-runner",
  "exact-scene",
  "exact-scene-images",
+ "exact-scene-schema",
  "exact-session",
+ "exact-stdlib",
+ "exact-style-api",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "toml 0.8.23",
 ]
@@ -2612,9 +2619,11 @@ dependencies = [
 name = "exact-scene-schema"
 version = "0.1.0"
 dependencies = [
+ "exact-num",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "smol_str",
 ]
 
 [[package]]
@@ -2816,10 +2825,8 @@ dependencies = [
  "exact-core-eval",
  "exact-diag",
  "exact-engine-api",
- "exact-engine-interim",
  "exact-engine-slice",
  "exact-forma",
- "exact-kernel",
  "exact-location",
  "exact-markdown",
  "exact-motion",
@@ -2827,7 +2834,6 @@ dependencies = [
  "exact-op",
  "exact-plan",
  "exact-route",
- "exact-runner",
  "exact-scene",
  "exact-scene-schema",
  "exact-session-host",
@@ -3010,8 +3016,14 @@ dependencies = [
 name = "exact-style-api"
 version = "0.1.0"
 dependencies = [
+ "cssparser 0.37.0",
  "exact-color",
+ "exact-motion",
  "exact-num",
+ "exact-scene-schema",
+ "exact-stdlib",
+ "exact-svg-filter",
+ "icu_properties",
  "serde",
  "serde_json",
 ]
@@ -3030,9 +3042,11 @@ name = "exact-svg-file"
 version = "0.1.0"
 dependencies = [
  "cssparser 0.37.0",
- "exact-kernel",
  "exact-motion",
  "exact-num",
+ "exact-scene-schema",
+ "exact-style-api",
+ "exact-vector",
 ]
 
 [[package]]
@@ -3235,6 +3249,7 @@ dependencies = [
  "exact-plan",
  "exact-scene-schema",
  "exact-style-api",
+ "exact-svg-filter",
  "serde",
  "serde_json",
 ]
@@ -3245,12 +3260,11 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "contract-lower",
- "exact-kernel",
+ "exact-engine-api",
  "exact-motion",
  "exact-num",
  "exact-plan",
  "exact-route",
- "exact-runner",
  "exact-scene-schema",
  "exact-style-api",
  "serde_json",
@@ -3279,10 +3293,10 @@ name = "exact-web-capabilities"
 version = "0.1.0"
 dependencies = [
  "contract",
- "exact-kernel",
+ "exact-engine-api",
  "exact-markdown",
  "exact-plan",
- "exact-runner",
+ "exact-style-api",
  "exact-web",
 ]
 
@@ -3292,11 +3306,10 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-eval",
- "exact-kernel",
+ "exact-engine-api",
  "exact-motion",
  "exact-num",
  "exact-plan",
- "exact-runner",
  "exact-scene-schema",
  "exact-style-api",
  "exact-web",
@@ -3316,16 +3329,16 @@ name = "exact-web-routes-check"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-engine-api",
  "exact-engine-host",
- "exact-engine-interim",
- "exact-kernel",
  "exact-location",
  "exact-op",
  "exact-plan",
  "exact-route",
- "exact-runner",
  "exact-scene",
+ "exact-scene-schema",
  "exact-static-web",
+ "exact-style-api",
  "proc-macro2",
  "serde",
  "serde_json",

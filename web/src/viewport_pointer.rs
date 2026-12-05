@@ -1,8 +1,8 @@
 //! Primary pointer presentation is a stylesheet; executable reads use the viewport carrier.
 use crate::{plan::Plan, projection::styles};
+use exact_engine_api::host_seams::{held::Held, vm, Pointer};
 use exact_plan::asm::Asm;
 use exact_plan::{ArmsId, BindingKind, Code, NodesId, Opcode as Op, RegionKind, TypeKind, Value};
-use exact_runner::{held::Held, vm, Pointer};
 use exact_scene_schema::{NodeType, PropId};
 use exact_style_api::StyleId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -179,7 +179,6 @@ impl<'a> Inputs<'a> {
                 plan: self.plan,
                 strings: &self.strings,
                 router: None,
-                lists: None,
                 format: None,
                 geometry: None,
                 slots: &[],
@@ -264,9 +263,11 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
                 continue;
             };
             let render = |value: &Value| {
-                let mut patch = exact_kernel::StyleProps::default();
-                let (applied, names) = exact_kernel::style::theme::recorded(|| {
-                    exact_runner::bridge::set_binding_style(&mut patch, &binding, value, plan)
+                let mut patch = exact_style_api::css::StyleProps::default();
+                let (applied, names) = exact_style_api::css::theme::recorded(|| {
+                    exact_engine_api::host_seams::bridge::set_binding_style(
+                        &mut patch, &binding, value, plan,
+                    )
                 });
                 // Compound declarations and themed values keep their original lowering.
                 applied.ok()?;
@@ -465,7 +466,7 @@ pub(crate) struct Subscriber {
 }
 
 pub(crate) fn subscriber(plan: &Plan) -> Option<Subscriber> {
-    use exact_runner::viewport_reads::{Constant, Reads};
+    use exact_engine_api::host_seams::viewport_reads::{Constant, Reads};
 
     if !declared(plan) {
         return None;

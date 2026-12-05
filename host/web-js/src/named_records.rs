@@ -61,7 +61,7 @@ impl Em<'_> {
 /// system colour, drawn in the accent, the name a bound colour gives it]`,
 /// which the colour map writes as the role's CSS.
 fn face_roles() -> String {
-    use exact_kernel::style::roles;
+    use exact_style_api::css::roles;
     let rows: Vec<String> = exact_style_api::COLOR_ROLES
         .iter()
         .map(|r| {
@@ -128,7 +128,7 @@ component App
     /// only: the Kelvin sign is no `k`), and the white space either trims.
     #[test]
     fn the_js_target_reads_a_role_as_the_kernel_does() {
-        use exact_kernel::style::roles;
+        use exact_style_api::css::roles;
         let mut corpus: Vec<String> = Vec::new();
         for r in exact_style_api::COLOR_ROLES.iter() {
             let name = r.name;
@@ -207,7 +207,7 @@ console.log(JSON.stringify({{ out: JSON.parse(out), journal }}));
     /// to the compiler's shape).
     #[test]
     fn a_faces_fields_land_under_their_names() {
-        let fields = exact_runner::decorations::ATOM_FACE_FIELDS;
+        let fields = exact_engine_api::host_seams::decorations::ATOM_FACE_FIELDS;
         let value = |name: &str| match name {
             "color" => "red".to_string(),
             "backgroundColor" => "blue".to_string(),

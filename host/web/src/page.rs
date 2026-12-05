@@ -14,9 +14,10 @@
 //! wasm (D3).
 
 use super::{escape, navigable, Document, DocumentError, Json, Source};
-use exact_kernel::ViewId;
+use exact_engine_api::host_seams::web_runtime::{Checkpoint, WebRunner as Runner};
+use exact_engine_api::host_seams::DataSource;
 use exact_plan::{Plan, RenderPolicy, Value};
-use exact_runner::{Checkpoint, DataSource, Runner};
+use exact_scene_schema::dom::ViewId;
 use exact_scene_schema::PropId;
 use std::fmt::Write as _;
 
@@ -308,7 +309,7 @@ pub fn checkpoint<D: DataSource>(runner: &Runner<D>, location: &str) -> String {
     let _ = write!(
         json,
         ",\"time\":{},\"logic\":",
-        exact_runner::agent::num(checkpoint.now_ms)
+        exact_engine_api::host_seams::json_fmt::num(checkpoint.now_ms)
     );
     match &checkpoint.logic {
         Some(logic) => crate::json::quote(logic, &mut json),
@@ -366,7 +367,7 @@ fn push_value(value: &Value, out: &mut String) {
         Value::Number(n) if n.is_infinite() && *n > 0.0 => out.push_str("{\"n\":\"Infinity\"}"),
         Value::Number(n) if n.is_infinite() => out.push_str("{\"n\":\"-Infinity\"}"),
         Value::Number(n) if *n == 0.0 && n.is_sign_negative() => out.push_str("-0"),
-        Value::Number(n) => exact_runner::agent::num(*n).push_to(out),
+        Value::Number(n) => exact_engine_api::host_seams::json_fmt::num(*n).push_to(out),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         text @ exact_plan::str_value!() => crate::json::quote(text.text(), out),
         Value::Unit => out.push_str("null"),
@@ -537,132 +538,6 @@ fn read_list<T>(
     Ok(items)
 }
 
-#[cfg(any(test, feature = "reference-host"))]
-impl<D: DataSource> crate::Host<D> {
-    /// Boot from a page the build or a server rendered (LLP 1048.000 D6):
-    /// `page` is its checkpoint as the page carries it, and `page_digest`
-    /// the digest the renderer wrote beside it. The checkpoint's answers
-    /// seed the runner; the first batch opens with an `adopt` op saying
-    /// whether the page's document is this runtime's own first tree — the
-    /// digests match — so the glue binds it rather than replacing it. A
-    /// checkpoint that doesn't read boots as a page without one, journaled.
-    #[allow(clippy::too_many_arguments)] // the boot facts, and the page's two
-    pub fn boot_checkpoint(
-        plan_bytes: &[u8],
-        data: D,
-        page: &str,
-        page_digest: &str,
-        snapshot: Vec<(String, Vec<u8>)>,
-        compat: Option<&str>,
-        viewport: exact_runner::Viewport,
-        launch: &str,
-    ) -> Result<(crate::Host<D>, String), crate::HostError> {
-        crate::Host::boot_checkpoint_linked(
-            crate::HostLinks::ALL,
-            plan_bytes,
-            data,
-            page,
-            page_digest,
-            snapshot,
-            compat,
-            viewport,
-            launch,
-        )
-    }
-
-    /// [`crate::Host::boot_checkpoint`], with what the artifact links (LLP
-    /// 1047 D3).
-    #[allow(clippy::too_many_arguments)] // the links, the boot facts, and the page's two
-    pub fn boot_checkpoint_linked(
-        links: crate::HostLinks<D>,
-        plan_bytes: &[u8],
-        data: D,
-        page: &str,
-        page_digest: &str,
-        snapshot: Vec<(String, Vec<u8>)>,
-        compat: Option<&str>,
-        viewport: exact_runner::Viewport,
-        launch: &str,
-    ) -> Result<(crate::Host<D>, String), crate::HostError> {
-        // A drive starts its clock at zero even when the document was rendered
-        // on a wall clock (the renderer's time, LLP 1048.000 D5): the glue
-        // marks the digest ` driven` under the agent, as the JS runtime starts
-        // a drive at zero. The digest still covers the page as it is.
-        let (page_digest, driven) = match page_digest.strip_suffix(" driven") {
-            Some(digest) => (digest, true),
-            None => (page_digest, false),
-        };
-        let checkpoint = match read_checkpoint(page) {
-            Ok(checkpoint) if driven => Checkpoint {
-                now_ms: 0.0,
-                ..checkpoint
-            },
-            Ok(checkpoint) => checkpoint,
-            Err(error) => {
-                let (mut host, batch) = crate::Host::boot_linked(
-                    links, plan_bytes, data, None, snapshot, compat, viewport, launch,
-                )?;
-                host.log(&format!("document: the checkpoint doesn't read ({error})"));
-                return Ok((host, batch));
-            }
-        };
-        // A page served at another path (a static host's 404.html, or its
-        // fallback to `/`) isn't this location's document: render fresh.
-        let Some(launch) = page_launch(launch, &checkpoint.location) else {
-            let (mut host, batch) = crate::Host::boot_linked(
-                links, plan_bytes, data, None, snapshot, compat, viewport, launch,
-            )?;
-            host.log(&format!(
-                "document: rendered at {}, not {launch}; rendering fresh",
-                checkpoint.location
-            ));
-            return Ok((host, batch));
-        };
-        let launch = launch.as_str();
-        let plan = crate::host::decode_plan(plan_bytes).map_err(crate::HostError::Plan)?;
-        crate::link::admit(&plan)?;
-        let delivery = compat.map_or_else(Default::default, |json| {
-            exact_runner::Delivery::default().with_compat(json)
-        });
-        let boot = || {
-            Runner::boot_checkpoint_linked(
-                crate::link::runner_links(),
-                plan,
-                data,
-                crate::host::browser_kernel(),
-                &checkpoint,
-                snapshot,
-                delivery,
-                viewport,
-                launch,
-            )
-        };
-        // A checkpoint on its renderer's clock is no clock the page's date
-        // is against: told after the boot. A drive's starts at zero.
-        let booted = if driven {
-            boot()
-        } else {
-            exact_runner::time::without_launch_time(boot)
-        };
-        let mut runner = booted.map_err(crate::HostError::Runner)?;
-        // @ref LLP 1079 D1 — as `Host::boot_linked`.
-        runner.measure_unless_production(compat, false);
-        // The renderer's location: the runtime's only input of its own is its
-        // first tree, so a query the app doesn't read adopts the same document.
-        // The projection's per-view results serve the first batch too.
-        let (adopted, computed) = match super::project_keeping(&runner) {
-            Ok((doc, computed)) => (
-                digest(plan_bytes, &checkpoint.location, page, &doc.root) == page_digest,
-                computed,
-            ),
-            Err(_) => (false, Default::default()),
-        };
-        let mut batch = crate::batch::Batch::new();
-        batch.adopt(adopted);
-        crate::Host::open(links, runner, launch, batch, computed)
-    }
-}
-
 /// The document's digest (LLP 1048.000 D6): MurmurHash3's x64 128-bit hash
 /// over the plan's bytes, the location the document was rendered at, the
 /// checkpoint as the page carries it, and the document — each
@@ -821,16 +696,6 @@ pub fn canonical_location(location: &str) -> String {
 /// (LLP 1048.000 D6): the page's path with the browser's query, when the two
 /// are one page once canonical — the route table reads no query, so the
 /// query can't make them two — else `None`, and the runtime renders fresh.
-#[cfg(any(test, feature = "reference-host"))]
-fn page_launch(launch: &str, location: &str) -> Option<String> {
-    let (browser, rendered) = (canonical_location(launch), canonical_location(location));
-    let path = |l: &str| l.split_once('?').map_or(l, |(path, _)| path).to_owned();
-    let page = path(&rendered);
-    (path(&browser) == page).then(|| match browser.split_once('?') {
-        Some((_, query)) => format!("{page}?{query}"),
-        None => page,
-    })
-}
 
 fn route_table(plan: &Plan) -> exact_route::Table {
     exact_route::Table {

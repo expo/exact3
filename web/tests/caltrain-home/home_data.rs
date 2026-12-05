@@ -1,7 +1,7 @@
 //! Fixed publication answers from the native timetable.
 
 use super::timetable::{Caltrain, DAY_START_MS, STATIONS};
-use exact_runner::{DataError, DataSource, Value};
+use exact_engine_api::host_seams::{DataError, DataSource, Value};
 use std::{fmt::Write, fs, path::Path};
 
 pub(super) struct HomeAnswers([(&'static str, Vec<Value>, Value); 4]);
@@ -64,7 +64,7 @@ impl HomeAnswers {
     pub(super) fn write_crate_source(&self, entry: &Path) {
         // The evaluator projects literal query arms from one app-local library.
         let mut source = String::from(
-            "use exact_runner::{DataError, DataSource, Value};\n\
+            "use exact_engine_api::host_seams::{DataError, DataSource, Value};\n\
              pub struct HomeAnswers;\n\
              impl DataSource for HomeAnswers {\n\
              fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {\n\
@@ -139,10 +139,10 @@ fn rust_bake_refuses_reordered_same_type_caltrain_fields() {
         baked
     };
     let latitude = |plan| {
-        let runner = exact_runner::Runner::boot(
+        let runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
             plan,
             (),
-            exact_kernel::Kernel::with_monospace(),
+            exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
             Default::default(),
             "/",
         )
@@ -153,7 +153,7 @@ fn rust_bake_refuses_reordered_same_type_caltrain_fields() {
             .node(node)
             .unwrap()
             .props
-            .str(exact_kernel::PropId::Text)
+            .str(exact_scene_schema::PropId::Text)
             .unwrap()
             .to_owned()
     };
@@ -251,10 +251,10 @@ fn rust_bake_checks_names_in_lists_and_nested_records() {
         let correct = compile("  lat: number\n  lon: number");
         let entry = exact_static_web::RustBakeEntry::new(&correct).unwrap();
         let baked = entry.evaluate(|_| Ok(answer.clone())).unwrap();
-        let runner = exact_runner::Runner::boot(
+        let runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
             entry.fold(baked).unwrap(),
             (),
-            exact_kernel::Kernel::with_monospace(),
+            exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
             Default::default(),
             "/",
         )
@@ -263,7 +263,7 @@ fn rust_bake_checks_names_in_lists_and_nested_records() {
             .kernel()
             .node(super::node(&runner, "latitude"))
             .unwrap();
-        assert_eq!(node.props.str(exact_kernel::PropId::Text), Some("10"));
+        assert_eq!(node.props.str(exact_scene_schema::PropId::Text), Some("10"));
         assert!(
             entry.evaluate(|_| Ok(value.clone())).is_err(),
             "unnamed positional records"

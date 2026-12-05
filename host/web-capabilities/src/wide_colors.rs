@@ -8,6 +8,6 @@ use exact_web::Linked;
 
 /// Link the wide colour forms into `linked`.
 pub const fn link(mut linked: Linked) -> Linked {
-    linked.wide_colors = Some(exact_kernel::style::link_wide_colors);
+    linked.wide_colors = Some(exact_style_api::css::link_wide_colors);
     linked
 }

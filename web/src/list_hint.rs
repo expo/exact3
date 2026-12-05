@@ -6,13 +6,13 @@ use crate::{
     plan::Plan,
     projection::{props, styles},
 };
-use exact_kernel::{Dimension, RowValue, StyleProps, StyleValue};
+use exact_engine_api::host_seams::web_runtime::WebRunner as Runner;
 use exact_plan::{
     ArmsId, BindingKind, BindingsRow, Code, NodesId, NodesRow, Opcode, RegionKind, RegionsId,
     Stdlib, StrId, TypeKind, TypesId, Value,
 };
-use exact_runner::Runner;
 use exact_scene_schema::NodeType;
+use exact_style_api::css::{Dimension, RowValue, StyleProps, StyleValue};
 use exact_style_api::StyleId;
 use serde::Serialize;
 use std::{
@@ -400,7 +400,7 @@ fn literal_length(plan: &Plan, code: Code, id: StyleId) -> Option<String> {
         }
         _ => return None,
     };
-    exact_kernel::style::link_segments();
+    exact_style_api::css::link_segments();
     let mut props = StyleProps::default();
     props.set_dynamic(id, &sv).ok()?;
     if props.relative.get(id).is_some()

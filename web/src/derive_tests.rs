@@ -43,19 +43,21 @@ fn conditional_dependencies_do_not_pull_an_unread_trap() {
     let source="component App\n  state show = false\n  state zero = 0\n  derive unused = zero\n  derive value = show ? 1 / zero : 1\n  view\n    text `${value}`\n";
     let compiled = contract::compile(source).unwrap();
     struct Declared;
-    impl exact_runner::DataSource for Declared {
+    impl exact_engine_api::host_seams::DataSource for Declared {
         fn query(
             &mut self,
             name: &str,
             _: &[exact_plan::Value],
-        ) -> Result<exact_plan::Value, exact_runner::DataError> {
-            Err(exact_runner::DataError::UnknownSource(name.into()))
+        ) -> Result<exact_plan::Value, exact_engine_api::host_seams::DataError> {
+            Err(exact_engine_api::host_seams::DataError::UnknownSource(
+                name.into(),
+            ))
         }
     }
-    let runner = exact_runner::Runner::boot(
+    let runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         compiled.clone(),
         Declared,
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     );
@@ -87,24 +89,26 @@ fn unread_root_refusals_keep_the_copied_runners_turn_boundary() {
     let source="component App\n  state zero = 1\n  derive bad = 1 / zero\n  action change\n    zero = 0\n  view\n    button press=change\n      text \"safe\"\n";
     let compiled = contract::compile(source).unwrap();
     struct Declared;
-    impl exact_runner::DataSource for Declared {
+    impl exact_engine_api::host_seams::DataSource for Declared {
         fn query(
             &mut self,
             name: &str,
             _: &[exact_plan::Value],
-        ) -> Result<exact_plan::Value, exact_runner::DataError> {
-            Err(exact_runner::DataError::UnknownSource(name.into()))
+        ) -> Result<exact_plan::Value, exact_engine_api::host_seams::DataError> {
+            Err(exact_engine_api::host_seams::DataError::UnknownSource(
+                name.into(),
+            ))
         }
     }
-    let mut runner = exact_runner::Runner::boot(
+    let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         compiled.clone(),
         Declared,
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
     .unwrap();
-    assert!(runner.act("change", vec![]).is_err());
+    assert!(runner.act("change", &[]).is_err());
     assert_eq!(runner.slot("zero").unwrap().as_number(), Some(1.));
     let plan = Plan::new(&compiled);
     plan.facts.derive_cache.set(true);

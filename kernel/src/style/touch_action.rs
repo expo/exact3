@@ -1,1 +1,1 @@
-//! `touch-action`: re-exported via `exact-style-api`.
+pub use exact_style_api::css::touch_action::*;

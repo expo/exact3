@@ -4,8 +4,8 @@ use super::{
     keyed, platform, platforms, topology, value, viewport_placeholder, viewport_size, Checked,
     Plan, VIEWPORT_PLACEHOLDER_REFUSAL,
 };
+use exact_engine_api::host_seams::viewport_reads::Reads;
 use exact_plan::TypeKind;
-use exact_runner::viewport_reads::Reads;
 
 // The data bake may stamp host answers as initial values and store readers.
 // Publish the viewport declarations the compiler supplied, then settle them
@@ -99,7 +99,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
     let projected = projected_viewport(plan, &all, !shared && gated_viewport(plan));
     let isolated = shared.then(|| declaration_reads(plan, row));
     let reads = isolated.as_ref().unwrap_or(&all);
-    let baked = exact_runner::viewport::Viewport::default();
+    let baked = exact_engine_api::host_seams::viewport::Viewport::default();
     for f in plan.type_(row.ty).fields.iter() {
         let name = plan.str(plan.field(f).name);
         let sample = viewport_sample(name).ok_or_else(|| {

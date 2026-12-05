@@ -7,6 +7,6 @@ use exact_web::Linked;
 
 /// Link the picker into `linked`.
 pub const fn link(mut linked: Linked) -> Linked {
-    linked.picker = Some(exact_runner::Picked::payload);
+    linked.picker = Some(exact_engine_api::host_seams::Picked::payload);
     linked
 }

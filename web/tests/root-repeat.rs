@@ -34,10 +34,10 @@ fn repeating_deadlines_follow_runner_turns() {
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
     let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
-    let mut runner = exact_runner::Runner::boot(
+    let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         plan,
         (),
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -61,7 +61,12 @@ fn repeating_deadlines_follow_runner_turns() {
         if !press.is_empty() {
             let k = runner.kernel().find_by_test_id(press)[0];
             let id = runner.kernel().node_by_key(k).unwrap().id;
-            runner.dispatch(id, exact_runner::Event::Press).unwrap();
+            runner
+                .dispatch(
+                    id,
+                    exact_engine_api::host_seams::web_runtime::WebEvent::Press,
+                )
+                .unwrap();
         }
         let k = runner.kernel().find_by_test_id("trace")[0];
         let trace = runner
@@ -69,7 +74,7 @@ fn repeating_deadlines_follow_runner_turns() {
             .node_by_key(k)
             .unwrap()
             .props
-            .str(exact_kernel::PropId::Text)
+            .str(exact_scene_schema::PropId::Text)
             .unwrap();
         frames.push(serde_json::json!({"at":at,"press":press,"trace":trace}));
     }

@@ -4,6 +4,8 @@
 //! an optional `header`, one group whose children are the rows, an optional
 //! `footer`. A row whose children are a standard cell's parts is read as
 //! data; any other row is custom, and the host carries its views.
+use crate::style::DimensionFloorExt;
+use crate::text::WhiteSpaceExt;
 
 use crate::arena::NodeArena;
 use crate::control::ControlKind;

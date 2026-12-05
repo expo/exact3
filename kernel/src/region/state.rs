@@ -1,4 +1,5 @@
 use super::{tree::Derived, *};
+use crate::style::StylePropsTaffyExt;
 use crate::{
     arena::NodeArena,
     generated::{Display, NodeType, Overflow, StyleMask, StyleProps},

@@ -114,3 +114,78 @@ pub fn elliptical(text: &str) -> bool {
         c == '/' && depth == 0
     })
 }
+
+use super::{Dimension, StyleProps};
+
+impl StyleProps {
+    /// The used top, right, bottom and left inset rows in horizontal writing.
+    /// The source row accompanies each value for callers resolving font-relative lengths.
+    pub fn inset_rows(
+        &self,
+        direction: impl FnOnce() -> crate::Direction,
+    ) -> [(StyleId, &Dimension); 4] {
+        use StyleId::*;
+        let mut rows = [
+            (Top, &self.top),
+            (Right, &self.right),
+            (Bottom, &self.bottom),
+            (Left, &self.left),
+        ];
+        let set = self.mask.union(self.written);
+        if ![
+            InsetBlockStart,
+            InsetBlockEnd,
+            InsetInlineStart,
+            InsetInlineEnd,
+        ]
+        .into_iter()
+        .any(|id| set.has(id))
+        {
+            return rows;
+        }
+        let mut logical = |side: usize, id, value| {
+            if self.written.has(id) || (self.mask.has(id) && !self.written.has(rows[side].0)) {
+                rows[side] = (id, value);
+            }
+        };
+        logical(0, InsetBlockStart, &self.rare.inset_block_start);
+        logical(2, InsetBlockEnd, &self.rare.inset_block_end);
+        if set.has(InsetInlineStart) || set.has(InsetInlineEnd) {
+            let (start, end) = if direction() == crate::Direction::Rtl {
+                (1, 3)
+            } else {
+                (3, 1)
+            };
+            logical(start, InsetInlineStart, &self.rare.inset_inline_start);
+            logical(end, InsetInlineEnd, &self.rare.inset_inline_end);
+        }
+        rows
+    }
+}
+
+impl StyleProps {
+    pub fn hit_slop(&self, env: &super::Env) -> [f32; 4] {
+        let r = &self.rare;
+        let sides = [
+            r.hit_slop_top.clone(),
+            r.hit_slop_right.clone(),
+            r.hit_slop_bottom.clone(),
+            r.hit_slop_left.clone(),
+        ];
+        if self.overflow_x != crate::Overflow::Visible
+            || self.overflow_y != crate::Overflow::Visible
+        {
+            return [0.0; 4];
+        }
+        sides.map(|d| d.at_basis(env, 0.0).max(0.0))
+    }
+}
+
+impl Dimension {
+    pub fn directionless(&self) -> bool {
+        !matches!(
+            self,
+            Self::Env(..) | Self::Region(..) | Self::Segment(..) | Self::Compare(..)
+        )
+    }
+}

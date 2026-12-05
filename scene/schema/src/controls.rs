@@ -21,6 +21,17 @@ pub enum ControlKind {
 }
 
 impl ControlKind {
+    /// The kind of a node from its type and `PropList`; `None` when it is not a `Control`.
+    #[cfg(feature = "dom")]
+    pub fn of(node_type: NodeType, props: &crate::dom::PropList) -> Option<ControlKind> {
+        Self::of_fields(
+            node_type,
+            props.str(crate::PropId::Type),
+            props.str(crate::PropId::AccessibilityRole),
+            props.get(crate::PropId::Value).is_some() || props.get(crate::PropId::Start).is_some(),
+        )
+    }
+
     /// The kind of a node from its type, `type` prop, `accessibilityRole`,
     /// and whether `value` or `start` is set; `None` when it is not a `Control`.
     pub fn of_fields(

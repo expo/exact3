@@ -326,11 +326,39 @@ pub(crate) fn targets(
 
 fn resolved_shape(arena: &NodeArena, slot: u32, frame: Frame) -> FlowShape {
     let s = arena.style(slot);
-    s.rare
-        .shape_outside
-        .resolve(frame.width, frame.height)
-        .grow(s.shape_margin)
-        .translate(frame.x, frame.y)
+    let shape = match s.rare.shape_outside.resolve(frame.width, frame.height) {
+        exact_style_api::css::FlowShape::Circle { cx, cy, r } => FlowShape::Circle { cx, cy, r },
+        exact_style_api::css::FlowShape::Ellipse { cx, cy, rx, ry } => {
+            FlowShape::Ellipse { cx, cy, rx, ry }
+        }
+        exact_style_api::css::FlowShape::RoundRect {
+            x,
+            y,
+            width,
+            height,
+            radius,
+        } => FlowShape::RoundRect {
+            x,
+            y,
+            width,
+            height,
+            radius,
+        },
+        exact_style_api::css::FlowShape::Polygon(pts) => FlowShape::Polygon(pts),
+        exact_style_api::css::FlowShape::EvenOddPolygon(pts) => FlowShape::EvenOddPolygon(pts),
+        exact_style_api::css::FlowShape::Spans {
+            x,
+            y,
+            row_height,
+            rows,
+        } => FlowShape::Spans {
+            x,
+            y,
+            row_height,
+            rows,
+        },
+    };
+    shape.grow(s.shape_margin).translate(frame.x, frame.y)
 }
 
 fn region_shell_exclusion(arena: &NodeArena, owner: u32, slot: u32) -> bool {

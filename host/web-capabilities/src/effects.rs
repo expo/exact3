@@ -6,6 +6,6 @@ use exact_web::Linked;
 
 /// Link `filter` and `clip-path` into `linked`.
 pub const fn link(mut linked: Linked) -> Linked {
-    linked.effects = Some(exact_kernel::style::link_effects);
+    linked.effects = Some(exact_style_api::css::link_effects);
     linked
 }

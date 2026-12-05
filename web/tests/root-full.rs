@@ -73,10 +73,10 @@ fn fixture_root_publishes_against_its_bar() {
         "/missing",
         "/products/absent?category=storage",
     ] {
-        let runner = exact_runner::Runner::boot(
+        let runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
             plan.clone(),
             (),
-            exact_kernel::Kernel::with_monospace(),
+            exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
             Default::default(),
             url,
         )

@@ -1,5 +1,8 @@
-use exact_kernel::{Kernel, NodeRef, PropId};
-use exact_runner::{ControlValue, Event, Runner, RunnerLinks};
+use exact_engine_api::host_seams::web_runtime::{
+    ControlValue, WebEvent as Event, WebRunner as Runner,
+};
+use exact_engine_api::host_seams::web_runtime::{WebDom as Kernel, WebNodeRef as NodeRef};
+use exact_scene_schema::PropId;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path};
@@ -167,7 +170,7 @@ struct Model<'a> {
 impl<'a> Model<'a> {
     fn new(fixture: &'a Fixture, plan: exact_plan::Plan) -> Self {
         let links = RunnerLinks {
-            router: Some(exact_engine_interim::checked_router),
+            router: Some(exact_engine_api::host_seams::web_runtime::checked_router),
             ..RunnerLinks::ALL
         };
         let runner = Runner::boot_with_delivery_linked(
@@ -304,7 +307,10 @@ impl<'a> Model<'a> {
             // The runner validates and sanitizes the payload before dispatch.
             // An invalid choice never enters an action.
             let result = self.runner.dispatch(id, event);
-            if !matches!(result, Err(exact_runner::RunnerError::InvalidValue { .. })) {
+            if !matches!(
+                result,
+                Err(exact_engine_api::host_seams::web_runtime::WebError::InvalidValue { .. })
+            ) {
                 self.turns += 1;
             }
             self.native = None;

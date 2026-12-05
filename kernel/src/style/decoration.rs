@@ -1,4 +1,4 @@
-//! CSS text-decoration-line grammar (re-exported via `exact-style-api`).
+pub use exact_style_api::css::decoration::*;
 
 #[cfg(test)]
 #[path = "decoration_tests.rs"]

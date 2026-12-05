@@ -1,8 +1,8 @@
 const _: &str = include_str!("../ratchets/requests_branches.toml");
 const _: &str = include_str!("../ratchets/requests_index.toml");
 const _: &str = include_str!("../ratchets/requests_resource.toml");
+use exact_engine_api::host_seams::web_runtime::{Links, WebEngine as Interim};
 use exact_engine_api::*;
-use exact_engine_interim::{Interim, Links};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -772,8 +772,8 @@ fn requests_present_optional_and_missing_argument_follow_runner_admission() {
     ];
     // Missing is refused before transport; it is distinct from the typed none above.
     assert!(
-        matches!(exact_runner::runner::declared_request(&plan, "read", &args, |_| None),
-        Err(exact_runner::DataError::BadArguments(message)) if message.contains("argument 4 is missing"))
+        matches!(exact_engine_api::host_seams::declared_request(&plan, "read", &args, |_| None),
+        Err(exact_engine_api::host_seams::DataError::BadArguments(message)) if message.contains("argument 4 is missing"))
     );
 }
 

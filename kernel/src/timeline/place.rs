@@ -17,7 +17,7 @@
 //! viewport and whose offset is the page's.
 
 use super::lookup::Found;
-use super::{reads_x, AnimationRange, Anonymous, RangeName, Scroller, ViewTimelineInset, LINKED};
+use super::{reads_x, AnimationRange, Anonymous, RangeName, Scroller, ViewTimelineInset};
 use crate::arena::NodeArena;
 use crate::generated::{Overflow, TimelineAxis};
 use crate::id::{NodeFlags, NodeKey, ViewId};
@@ -49,8 +49,8 @@ impl crate::kernel::Kernel {
     /// the engine bindings that changed since the last placement, to apply
     /// with `Engine::set_animation_timeline`. Nothing while unlinked.
     pub fn place_timelines(&mut self) -> Vec<(u64, Option<TimelineBinding>)> {
-        match LINKED.get() {
-            Some(grammar) => (grammar.place)(self.arena_mut()),
+        match super::linked_place() {
+            Some(place) => place(self.arena_mut()),
             None => Vec::new(),
         }
     }

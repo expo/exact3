@@ -13,10 +13,10 @@ pub mod text_style;
 pub use decorations::{atom_faces, decoration_styles};
 pub use fonts::{font_alias, font_family_names, runtime_font_family};
 
-use exact_kernel::style::ColorValue;
-use exact_kernel::{Dimension, RowValue, StyleProps};
 use exact_motion::{Easing, Property, TimingFunction, Transition, TransitionProperty, Transitions};
 use exact_num::{push_text, Piece, Shortest32};
+use exact_style_api::css::ColorValue;
+use exact_style_api::css::{Dimension, RowValue, StyleProps};
 use exact_style_api::{Color, Display, Overflow, StyleId};
 use std::fmt::Write as _;
 
@@ -53,7 +53,7 @@ fn css_text_in(
     relative: bool,
 ) -> (String, Vec<Skipped>) {
     let authored = |out: &mut String, id| {
-        use exact_kernel::style::relative::Unit;
+        use exact_style_api::css::relative::Unit;
         let Some((unit, n)) = style
             .relative
             .get(id)
@@ -78,10 +78,11 @@ fn css_text_in(
             // `medium`, in `rem`, so it follows the browser's root size.
             // @ref LLP 1137 — a length ramp likewise.
             Unit::TextStyle(_) | Unit::Ramp(_) => {
-                let medium = exact_kernel::style::relative::MEDIUM;
+                let medium = exact_style_api::css::relative::MEDIUM;
                 num_into(
                     out,
-                    n * unit.basis(medium, medium, 1.0, &exact_kernel::Env::default()) / medium,
+                    n * unit.basis(medium, medium, 1.0, &exact_style_api::css::Env::default())
+                        / medium,
                 );
                 out.push_str("rem");
             }
@@ -92,7 +93,7 @@ fn css_text_in(
         }
         true
     };
-    let mut out = String::from(exact_kernel::style::roles::scheme_color(style));
+    let mut out = String::from(exact_style_api::css::roles::scheme_color(style));
     let mut skipped = Vec::new();
     // @ref LLP 1061: row scale and host feedback multiply independently.
     let press = press_composes(style);
@@ -243,7 +244,7 @@ fn css_text_in(
             // browser resolves (scroll timelines, D5), and a custom property
             // the drag code's lookup reads (motion-glue.js `timelineSource`).
             (StyleId::TimelineScope, RowValue::TimelineScope(s)) => {
-                if **s != exact_kernel::timeline::TimelineScope::None {
+                if **s != exact_style_api::css::timeline::TimelineScope::None {
                     let s = s.css();
                     push_text!(
                         &mut out,
@@ -275,13 +276,14 @@ fn css_text_in(
             // to the same reach (kernel `APPLE_ON_THE_WEB`, declared in LLP
             // 1001). CSS's own keywords are the browser's.
             (StyleId::CornerShape, RowValue::CornerShape(c)) => {
-                let (k, _) = exact_kernel::corner::APPLE_ON_THE_WEB;
-                let web = exact_kernel::corner::CornerShape(c.0.map(|corner| match corner {
-                    exact_kernel::corner::Corner::AppleContinuous => {
-                        exact_kernel::corner::Corner::Superellipse(k)
-                    }
-                    other => other,
-                }));
+                let (k, _) = exact_style_api::css::corner::APPLE_ON_THE_WEB;
+                let web =
+                    exact_style_api::css::corner::CornerShape(c.0.map(|corner| match corner {
+                        exact_style_api::css::corner::Corner::AppleContinuous => {
+                            exact_style_api::css::corner::Corner::Superellipse(k)
+                        }
+                        other => other,
+                    }));
                 push_text!(&mut out, "corner-shape:{};", web.css());
             }
             (
@@ -299,7 +301,7 @@ fn css_text_in(
                 push_text!(
                     &mut out,
                     " * {});",
-                    exact_num::Shortest32(exact_kernel::corner::APPLE_ON_THE_WEB.1)
+                    exact_num::Shortest32(exact_style_api::css::corner::APPLE_ON_THE_WEB.1)
                 );
             }
             // @ref LLP 1077 D8 — `rotate` is the angle and its axis, and
@@ -578,24 +580,6 @@ pub fn keyframes_css(a: &exact_motion::animation::Animation, press: bool) -> Str
 
 /// Send each `@keyframes` rule `style`'s animations name, and its exit's,
 /// that the page lacks (`sent`), once, by name (LLP 1055 D7).
-#[cfg(any(test, feature = "reference-host"))]
-pub(crate) fn send_keyframes(
-    sent: &mut exact_kernel::SortedSet<String>,
-    style: &StyleProps,
-    batch: &mut crate::batch::Batch,
-) {
-    let Some(link) = crate::link::linked().animations else {
-        return;
-    };
-    let press = press_composes(style);
-    for a in style.animation.0.iter().chain(&style.rare.exit_animation.0) {
-        let name = (link.name)(a, press);
-        if !sent.contains(&name) {
-            batch.keyframes(&name, &(link.body)(a, press));
-            sent.insert(name);
-        }
-    }
-}
 
 /// An `animation` list as CSS, naming [`keyframes_name`]'s rules.
 pub fn animations_css(a: &exact_motion::animation::Animations, press: bool) -> String {
@@ -662,7 +646,7 @@ fn apple_corner(style: &StyleProps, id: StyleId) -> bool {
         StyleId::BorderRadiusBottomRight => 2,
         _ => 3,
     };
-    style.rare.corner_shape.0[i] == exact_kernel::corner::Corner::AppleContinuous
+    style.rare.corner_shape.0[i] == exact_style_api::css::corner::Corner::AppleContinuous
 }
 
 /// Whether a row's value is one CSS declaration here.
@@ -826,12 +810,6 @@ fn dashed(out: &mut String, name: &str) {
 }
 
 /// Colour `c` as CSS, as a colour row writes it.
-#[cfg(any(test, feature = "reference-host"))]
-pub(crate) fn colour(c: exact_kernel::ColorValue) -> String {
-    let mut out = String::new();
-    declared(&mut out, StyleId::TextColor, &RowValue::ColorValue(c));
-    out
-}
 
 fn declared(out: &mut String, id: StyleId, value: &RowValue<'_>) {
     match value {
@@ -845,7 +823,7 @@ fn declared(out: &mut String, id: StyleId, value: &RowValue<'_>) {
         // browser clamps it rather than dropping it (CSS Values 4 §10.12).
         RowValue::Dimension(
             d @ (Dimension::Points(v) | Dimension::Percent(v) | Dimension::Viewport(_, v)),
-        ) if *v < 0.0 && exact_kernel::style::calc::nonnegative_row(id) => {
+        ) if *v < 0.0 && exact_style_api::css::calc::nonnegative_row(id) => {
             out.push_str("calc(");
             dimension(out, d.clone());
             out.push(')');
@@ -865,7 +843,7 @@ fn declared(out: &mut String, id: StyleId, value: &RowValue<'_>) {
         }
         // @ref LLP 1095 D2 — a CSS system colour as is, an Exact role as
         // `var(--exact-<role>, <fallback>)`, a `-exact-platform-color()` as its web colour.
-        RowValue::ColorValue(c) => exact_kernel::gradient::color_css(out, *c),
+        RowValue::ColorValue(c) => exact_style_api::css::gradient::color_css(out, *c),
         RowValue::LineHeight(v) => out.push_str(&v.css()),
         RowValue::Enum(e) => out.push_str(e),
         RowValue::ClipPath(p) => out.push_str(&p.css()),
@@ -908,7 +886,7 @@ fn declared(out: &mut String, id: StyleId, value: &RowValue<'_>) {
             // @ref LLP 1093 §1 — the row's 0 is CSS's `auto`.
             StyleId::ColumnCount if *n == 0.0 => out.push_str("auto"),
             StyleId::ZIndex => {
-                let max = exact_kernel::paint_order::Z_MAX;
+                let max = exact_style_api::css::paint_order::Z_MAX;
                 out.push_str(&(*n as i32).clamp(-max, max).to_string());
             }
             StyleId::FlexGrow
@@ -1090,10 +1068,10 @@ pub(crate) fn dimension(out: &mut String, d: Dimension) {
         }
         // The browser resolves the segment itself too (LLP 1078 D6): the
         // text is CSS-ENV-1's, untouched.
-        Dimension::Segment(var, x, y, plus) => exact_kernel::style::env::css(var, x, y, plus, out),
+        Dimension::Segment(var, x, y, plus) => exact_style_api::css::env::css(var, x, y, plus, out),
         // CSS's own `min()`, `max()` and `clamp()`: the browser resolves
         // them, the insets with the rest (LLP 1001 §2).
-        Dimension::Compare(c) => exact_kernel::style::env::browser_css(c, out),
+        Dimension::Compare(c) => exact_style_api::css::env::browser_css(c, out),
     }
 }
 

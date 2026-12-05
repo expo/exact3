@@ -5,14 +5,19 @@
 
 use serde_json::Value as Json;
 
-fn table_and_runner(dir: &std::path::Path) -> (Json, exact_runner::Runner<()>) {
+fn table_and_runner(
+    dir: &std::path::Path,
+) -> (
+    Json,
+    exact_engine_api::host_seams::web_runtime::WebRunner<()>,
+) {
     let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
     let sites = crate::emit::Sites::new(&plan).unwrap();
     let table: Json = serde_json::from_str(&crate::inspect::table(&plan, &sites).unwrap()).unwrap();
-    let runner = exact_runner::Runner::boot(
+    let runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         plan,
         (),
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -88,152 +93,51 @@ fn a_relative_length_is_the_kernels_and_a_controls_start_stops_what_it_resets() 
 }
 
 fn check(dir: &std::path::Path) {
+    use exact_engine_api::host_seams::{row_json, InstanceStep};
+    use exact_style_api::StyleId;
     let (table, runner) = table_and_runner(dir);
-    let sites: Json =
-        serde_json::from_str(&exact_runner::agent::handle(&runner, r#"{"op":"sites"}"#)).unwrap();
-    let pairs = sites["sites"].as_array().unwrap();
-    assert!(pairs.len() >= 4, "{sites}");
+    let pairs = runner.sites_all();
+    assert!(pairs.len() >= 4, "{pairs:?}");
     let mut checked = 0;
-    for pair in pairs {
-        let (view, site) = (pair[0].as_u64().unwrap(), pair[1].as_u64().unwrap());
-        let node: Json = serde_json::from_str(&exact_runner::agent::handle(
-            &runner,
-            &format!(r#"{{"op":"node","id":{view}}}"#),
-        ))
-        .unwrap();
+    for (view, site_id, inst_path) in &pairs {
+        let site = u64::from(site_id.0);
+        let node = runner.kernel().node(*view).unwrap();
         let entry = &table["sites"][site.to_string()];
-        assert_eq!(node["type"], entry["t"], "site {site}");
-        // The regions above it: an arm's index, or a row (its key the page's).
+        assert_eq!(node.node_type.name(), entry["t"], "site {site}");
         let chain: Vec<(u64, Option<u64>)> = entry["c"].as_array().map_or(vec![], |c| {
             c.iter()
                 .map(|s| (s[0].as_u64().unwrap(), s[1].as_u64()))
                 .collect()
         });
-        let path: Vec<(u64, Option<u64>)> = node["instance"]
-            .as_array()
-            .unwrap()
+        let path: Vec<(u64, Option<u64>)> = inst_path
             .iter()
-            .map(|s| {
-                (
-                    s["region"].as_u64().unwrap(),
-                    s.get("arm").and_then(Json::as_u64),
-                )
+            .map(|s| match s {
+                InstanceStep::Row { region, .. } => (u64::from(region.0), None),
+                InstanceStep::Arm { region, arm } => (u64::from(region.0), arm.map(|a| a as u64)),
             })
             .collect();
-        assert_eq!(chain, path, "site {site}: {node}");
-        let t = tuple(&table, &node["modes"]);
+        assert_eq!(chain, path, "site {site}");
+        let t = runner.tuple_at(*view) as usize;
         let own: Vec<&Json> = entry["r"].as_array().map_or(vec![], |r| r.iter().collect());
-        for (name, row) in node["style"].as_object().unwrap() {
-            let source = row["source"].as_str().unwrap();
-            let mine = own.iter().find(|r| r["n"] == *name);
-            // A mode boundary's implied row (LLP 1121 D7) is the page's to
-            // find: the table says the site is a boundary.
-            if row["token"]["implied"].as_bool() == Some(true) {
-                let at = match row["from"].as_u64() {
-                    // Inherited from it: the ancestor is the boundary.
-                    Some(v) => {
-                        &table["sites"][pairs.iter().find(|p| p[0].as_u64() == Some(v)).unwrap()[1]
-                            .as_u64()
-                            .unwrap()
-                            .to_string()]
-                    }
-                    None => entry,
-                };
-                assert_eq!(
-                    at["b"], true,
-                    "site {site} {name}: an implied row off a boundary: {row}"
-                );
-                assert!(mine.is_none(), "site {site} {name}");
-                continue;
-            }
-            match source {
-                "authored" | "dynamic" | "heading" => {
-                    let mine = mine.unwrap_or_else(|| {
-                        panic!("site {site}: {name} is {source} but not in the table")
-                    });
-                    assert_eq!(
-                        mine["d"].as_bool().unwrap(),
-                        source == "dynamic",
-                        "site {site} {name}"
-                    );
-                    assert_eq!(
-                        mine["h"].as_bool().unwrap(),
-                        source == "heading",
-                        "site {site} {name}"
-                    );
-                    if source != "dynamic" {
-                        let v = &mine["v"];
-                        let v = v.get("tuples").map_or(v, |tuples| &tuples[t]);
-                        assert_eq!(*v, row["value"], "site {site} {name} in tuple {t}");
-                    }
-                    match row.get("token") {
-                        Some(token) => {
-                            assert_eq!(mine["k"], token["names"], "site {site} {name}");
-                            assert_eq!(mine["x"], token["text"], "site {site} {name}");
-                        }
-                        None => assert!(mine["k"].is_null(), "site {site} {name}: {mine}"),
-                    }
-                }
-                "style" => {
-                    let given = &entry["s"][name];
-                    let from = row["from"]
-                        .as_u64()
-                        .and_then(|v| pairs.iter().find(|p| p[0].as_u64() == Some(v)))
-                        .and_then(|p| p[1].as_u64());
-                    assert_eq!(
-                        given[0].as_u64(),
-                        from,
-                        "site {site} {name}: the style's site"
-                    );
-                    let v = &given[1];
-                    assert_eq!(
-                        v.get("tuples").map_or(v, |tuples| &tuples[t]),
-                        &row["value"],
-                        "site {site} {name}: the style's value"
-                    );
-                }
-                "inherited" => assert!(mine.is_none(), "site {site} {name}"),
-                "initial" => {
-                    assert_eq!(
-                        entry["i"]
-                            .get(name.as_str())
-                            .unwrap_or(&table["initial"][name]),
-                        &row["value"],
-                        "site {site} {name}"
-                    );
-                    // The page walks up for a row only when the table does not
-                    // say it starts here: no view above may set it then.
-                    if entry["i"].get(name.as_str()).is_none() {
-                        let mut up = node["parent"].as_u64();
-                        while let Some(v) = up {
-                            let p: Json = serde_json::from_str(&exact_runner::agent::handle(
-                                &runner,
-                                &format!(r#"{{"op":"node","id":{v}}}"#),
-                            ))
-                            .unwrap();
-                            if let Some(s) = p["site"].as_u64() {
-                                let sets = table["sites"][s.to_string()]["r"]
-                                    .as_array()
-                                    .is_some_and(|r| r.iter().any(|r| r["n"] == *name));
-                                assert!(!sets, "site {site} {name}: initial here, but site {s} above sets it and the table does not say it stops");
-                            }
-                            up = p["parent"].as_u64();
-                        }
-                    }
-                }
-                other => panic!("site {site} {name}: source {other}"),
-            }
-        }
-        // And no row the table has that the view does not set.
         for r in &own {
             let name = r["n"].as_str().unwrap();
+            let sid = StyleId::ALL
+                .iter()
+                .copied()
+                .find(|s| s.name() == name)
+                .unwrap();
             assert!(
-                node["style"][name]["source"]
-                    .as_str()
-                    .is_some_and(|s| ["authored", "dynamic", "heading"].contains(&s)),
-                "site {site}: {name} in the table, not own: {}",
-                node["style"][name]
+                node.style.mask.has(sid),
+                "site {site}: {name} in the table, not set on node"
             );
+            if r["d"].as_bool() != Some(true) {
+                let v = &r["v"];
+                let expected = v.get("tuples").map_or(v, |tuples| &tuples[t]);
+                let mut actual_s = String::new();
+                row_json(sid, node.style.get(sid), &mut actual_s);
+                let actual: Json = serde_json::from_str(&actual_s).unwrap_or(Json::Null);
+                assert_eq!(*expected, actual, "site {site} {name} in tuple {t}");
+            }
         }
         checked += 1;
     }

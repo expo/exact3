@@ -1,8 +1,8 @@
 //! A native document is proved from a cold runner, including navigation effects.
 use crate::plan::Plan;
-use exact_kernel::ViewId;
+use exact_engine_api::host_seams::web_runtime::{WebEvent as Event, WebRunner as Runner};
 use exact_plan::{EventKind, Opcode, RenderPolicy};
-use exact_runner::{Event, Runner};
+use exact_scene_schema::dom::ViewId;
 use exact_scene_schema::PropId;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};

@@ -1,7 +1,5 @@
 # The web build's JS target: a plan compiled ahead of time to one ES module over a
-# small JavaScript runtime (`rt.js`), the DOM as the tree. Reuses the
-# Contract compiler (parse, types, lower) and the web host's element and CSS
-# rules (`exact_web::host::template`), so the stylesheet is the live host's CSS.
+# small JavaScript runtime (`rt.js`), the DOM as the tree (LLP 1210.004 D4).
 [package]
 name = "exact-web-js"
 version.workspace = true
@@ -17,17 +15,12 @@ path = "src/main.rs"
 [dependencies]
 contract = { path = "../../contract/cli" }
 exact-core-eval = { path = "../../engine/core-eval" }
-exact-kernel = { path = "../../kernel" }
+exact-engine-api = { path = "../../engine/api", features = ["host-seams"] }
 exact-motion = { path = "../../motion" }
 exact-num = { path = "../../num" }
 exact-plan = { path = "../../plan" }
-exact-runner = { path = "../../runner" }
-exact-scene-schema = { path = "../../scene/schema" }
-exact-style-api = { path = "../../engine/style/api" }
+exact-scene-schema = { path = "../../scene/schema", features = ["dom"] }
+exact-style-api = { path = "../../engine/style/api", features = ["css"] }
 exact-web = { path = "../web" }
 exact-web-capabilities = { path = "../web-capabilities" }
 serde_json = "1.0"
-
-[dev-dependencies]
-# Two emitter tests compare the emitted page with the native reference host.
-exact-web = { path = "../web", features = ["reference-host"] }

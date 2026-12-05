@@ -93,101 +93,7 @@ pub(crate) struct TextRevisions {
 }
 
 /// Run-level style: everything that changes glyph metrics.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TextStyle {
-    /// Font size in points.
-    pub font_size: f32,
-    /// CSS weight 100–900.
-    pub font_weight: u16,
-    /// Normal or italic.
-    pub font_style: FontStyle,
-    /// CSS `font-stretch`, percent of normal width (100).
-    pub font_stretch: f32,
-    /// CSS `font-variation-settings`, set after weight, width and size.
-    pub font_variations: crate::style::FontVariations,
-    /// CSS `font-optical-sizing`: `auto` sets a face's `opsz` to the size.
-    pub font_optical_sizing: crate::FontOpticalSizing,
-    /// Index into the host's font registry (0 = system default).
-    pub font_family: u16,
-    /// Resolved logical length, or natural metrics. Zero remains explicit.
-    pub line_height: Option<f32>,
-    /// Additional advance per glyph, in points.
-    pub letter_spacing: f32,
-    /// OpenType numeric-feature bitmask.
-    pub font_variant_numeric: u8,
-    /// CSS `font-variant-ligatures` as [`crate::FontVariantLigatures`]'
-    /// bits: which OpenType ligature features are turned on or off.
-    pub font_variant_ligatures: u8,
-    /// CSS `font-feature-settings`, applied after `font_variant_numeric` and
-    /// `font_variant_ligatures` and winning for the same feature.
-    pub font_features: crate::style::FontFeatures,
-    /// Bold Text weights this run's font (LLP 1115.000 D12.3): its weight is
-    /// stepped already, and a weight a host gives a piece of it itself (a
-    /// Markdown piece's bold) takes the same step ([`crate::bolder`]).
-    pub bold_text: bool,
-}
-
-impl TextStyle {
-    /// The rows [`TextStyle::from_style`] reads.
-    pub const ROWS: [StyleId; 12] = [
-        StyleId::FontSize,
-        StyleId::FontWeight,
-        StyleId::FontStyle,
-        StyleId::FontStretch,
-        StyleId::FontVariationSettings,
-        StyleId::FontOpticalSizing,
-        StyleId::FontFamily,
-        StyleId::LineHeight,
-        StyleId::LetterSpacing,
-        StyleId::FontVariantNumeric,
-        StyleId::FontVariantLigatures,
-        StyleId::FontFeatureSettings,
-    ];
-
-    /// [`TextStyle::from_style`] of a computed style read row by row: the
-    /// node's `own` style, then `inherit(rows, take)` hands `take` each
-    /// ancestor that supplies inherited `rows` the node lacks, nearest first.
-    pub fn from_rows(
-        own: &StyleProps,
-        inherit: impl FnOnce(StyleMask, &mut dyn FnMut(&StyleProps, StyleMask)),
-    ) -> Self {
-        let mut rows = StyleMask::EMPTY;
-        for id in Self::ROWS {
-            rows.set(id);
-        }
-        let mut s = TextRows::of(own);
-        inherit(rows, &mut |from, mask| s.take(from, mask));
-        s.style()
-    }
-
-    /// This style drawn at `scale` of its size: its font size, a resolved
-    /// line height and its letter spacing (LLP 1116.001 D1.4, a fitted text).
-    pub fn scaled(mut self, scale: f32) -> Self {
-        self.font_size *= scale;
-        self.line_height = self.line_height.map(|h| h * scale);
-        self.letter_spacing *= scale;
-        self
-    }
-
-    /// The run style carried by a node's style rows.
-    pub fn from_style(s: &StyleProps) -> Self {
-        TextStyle {
-            font_size: s.font_size,
-            font_weight: s.font_weight,
-            font_style: s.font_style,
-            font_stretch: s.font_stretch,
-            font_variations: s.font_variation_settings,
-            font_optical_sizing: s.font_optical_sizing,
-            font_family: s.font_family,
-            line_height: s.line_height.resolve(s.font_size),
-            letter_spacing: s.letter_spacing,
-            font_variant_numeric: s.font_variant_numeric,
-            font_variant_ligatures: s.font_variant_ligatures,
-            font_features: s.font_feature_settings,
-            bold_text: false,
-        }
-    }
-}
+pub use exact_style_api::css::TextStyle;
 
 /// What the node's string is: plain text, or a markup the host styles.
 /// @ref LLP 1045 D3 — the kernel carries the prop and the source as one
@@ -663,10 +569,11 @@ enum Token {
     Box { width: f32, above: f32, below: f32 },
 }
 
-impl crate::WhiteSpace {
-    /// The walker's and hosts' model of this row: collapse × wrap mode.
-    /// @ref LLP 1053 §0 G5
-    pub fn model(self) -> exact_textflow::WhiteSpace {
+pub(crate) trait WhiteSpaceExt {
+    fn model(self) -> exact_textflow::WhiteSpace;
+}
+impl WhiteSpaceExt for crate::WhiteSpace {
+    fn model(self) -> exact_textflow::WhiteSpace {
         match self {
             crate::WhiteSpace::Normal => exact_textflow::WhiteSpace::Normal,
             crate::WhiteSpace::PreWrap => exact_textflow::WhiteSpace::PreWrap,

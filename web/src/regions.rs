@@ -1,7 +1,7 @@
 //! Cold scalar regions and route templates share the existing emitted session.
 use crate::{active, census::Census, plan::Plan, projection, resource};
+use exact_engine_api::host_seams::{vm, web_runtime::WebRunner as Runner};
 use exact_plan::{Code, Opcode, RegionKind, Stdlib, Value};
-use exact_runner::{vm, Runner};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "literal_regions.rs"]
 pub(crate) mod literal;
@@ -889,7 +889,7 @@ pub(crate) fn continues(plan: &Plan, runner: &Runner<()>) -> Result<bool, String
 }
 
 pub(crate) fn top(plan: &Plan, runner: &Runner<()>) -> Result<Value, String> {
-    let routing = exact_runner::runner::routing(plan)
+    let routing = exact_engine_api::host_seams::routing(plan)
         .map_err(|e| format!("{e:?}"))?
         .ok_or("region router")?;
     let value = runner
@@ -988,13 +988,14 @@ fn evaluate_with(
         .iter()
         .map(|d| runner.derive(plan.str(d.name)).cloned())
         .collect::<Vec<_>>();
-    let routing = exact_runner::runner::routing(plan).map_err(|e| format!("{e:?}"))?;
+    let routing = exact_engine_api::host_seams::routing(plan).map_err(|e| format!("{e:?}"))?;
     let env = vm::Env {
         demand,
         plan,
         strings: &strings,
-        router: routing.as_deref(),
-        lists: None,
+        router: routing
+            .as_ref()
+            .map(|r| r as &dyn exact_engine_api::host_seams::RouterEval),
         format: None,
         geometry: None,
         slots: &slots,

@@ -1,7 +1,7 @@
 //! Evaluate a length only after proving that every input is fixed at build time.
 use crate::{bindings::fixed_slot, plan::Plan};
+use exact_engine_api::host_seams::vm::{self, Env, Strings};
 use exact_plan::{Code, Opcode, Stdlib, Value};
-use exact_runner::vm::{self, Env, Strings};
 use std::collections::HashSet;
 
 pub(super) fn evaluate(plan: &Plan, code: Code) -> Option<Value> {
@@ -58,7 +58,6 @@ impl Constants<'_> {
             plan,
             strings: &self.strings,
             router: None,
-            lists: None,
             format: None,
             geometry: None,
             slots: &self.slots,

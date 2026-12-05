@@ -1,5 +1,5 @@
-use exact_kernel::StyleId;
 use exact_plan::{BindingKind, Plan};
+use exact_style_api::StyleId;
 use std::path::Path;
 
 fn compile(design: &str) -> Plan {

@@ -16,8 +16,8 @@ mod saves;
 mod saves_product;
 mod support;
 
-use exact_kernel::{Kernel, Offer, TextMeasureRequest, TextMeasurer, TextMetrics};
-use exact_runner::{Runner, Viewport};
+use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
+use exact_engine_api::host_seams::{viewport::Viewport, web_runtime::WebRunner as Runner};
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -118,7 +118,7 @@ fn layout_defaults_site(site: &std::path::Path) {
             runner
                 .dispatch(
                     node(&runner, "change"),
-                    exact_runner::Event::Input("After".into()),
+                    exact_engine_api::host_seams::web_runtime::WebEvent::Input("After".into()),
                 )
                 .unwrap();
         }
@@ -258,7 +258,12 @@ fn std_site() {
         .find_first_by_test_id("counter-increment")
         .unwrap();
     let button = engine.kernel().node_by_key(button).unwrap().id;
-    engine.dispatch(button, exact_runner::Event::Press).unwrap();
+    engine
+        .dispatch(
+            button,
+            exact_engine_api::host_seams::web_runtime::WebEvent::Press,
+        )
+        .unwrap();
     let count = engine
         .kernel()
         .find_first_by_test_id("counter-value")
@@ -268,7 +273,7 @@ fn std_site() {
         .node_by_key(count)
         .unwrap()
         .props
-        .str(exact_kernel::PropId::Text)
+        .str(exact_scene_schema::PropId::Text)
         .unwrap();
     std::fs::write(
         site.join("nested-state.json"),
@@ -837,13 +842,50 @@ fn seeded_text_geometry() {
 
 #[test]
 fn counter_engine_steps() {
-    let mut engine =
-        exact_engine_interim::Interim::new(&support::counter().join("app.contract"), 1).unwrap();
+    let mut engine = contract::compile_path(&support::counter().join("app.contract"))
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                p,
+                1,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(
+                std::path::Path::new(&support::counter().join("app.contract"))
+                    .parent()
+                    .unwrap()
+                    .to_path_buf(),
+            )
+        })
+        .unwrap();
     let report = exact_engine_slice::run(&mut engine, &support::counter()).unwrap();
     assert!(report.failures().is_empty(), "{:?}", report.failures());
     let temp = tempfile::tempdir().unwrap();
     let app = support::variant(temp.path());
-    let mut engine = exact_engine_interim::Interim::new(&app.join("app.contract"), 2).unwrap();
+    let mut engine = contract::compile_path(&app.join("app.contract"))
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                p,
+                2,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(
+                std::path::Path::new(&app.join("app.contract"))
+                    .parent()
+                    .unwrap()
+                    .to_path_buf(),
+            )
+        })
+        .unwrap();
     let report = exact_engine_slice::run(&mut engine, &app).unwrap();
     assert!(report.failures().is_empty(), "{:?}", report.failures());
 }

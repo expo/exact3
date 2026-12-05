@@ -12,8 +12,26 @@ fn products() -> PathBuf {
 }
 #[test]
 fn products_engine_steps() {
-    let mut engine =
-        exact_engine_interim::Interim::new(&products().join("app.contract"), 3).unwrap();
+    let mut engine = contract::compile_path(&products().join("app.contract"))
+        .map_err(|e| e.to_string())
+        .map(|p| {
+            exact_engine_api::host_seams::web_runtime::WebEngine::from_decoded_plan(
+                p,
+                3,
+                exact_engine_api::Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 17.0,
+                },
+            )
+            .with_app_dir(
+                std::path::Path::new(&products().join("app.contract"))
+                    .parent()
+                    .unwrap()
+                    .to_path_buf(),
+            )
+        })
+        .unwrap();
     use exact_engine_api::{Engine, Reply, Verdict};
     // Both targets begin with the same server-known answer, before common observations.
     let manifest: serde_json::Value =
