@@ -300,7 +300,7 @@ fn use_contexts(view: &[Node]) -> BTreeMap<&str, Vec<Option<(bool, bool)>>> {
 }
 
 pub(crate) struct Prepared {
-    pub(crate) expanded: contract_syntax::Expanded,
+    pub(crate) expanded: contract_types::Expanded,
     pub(crate) components: Vec<Component>,
     pub(crate) eligible: BTreeMap<String, bool>,
     pub(crate) types: Types,
@@ -391,7 +391,7 @@ pub(crate) fn prepare(
         if keep.is_empty() {
             return None;
         }
-        let (ex, called, errors) = contract_syntax::inline::expand_selective(file, &keep);
+        let (ex, called, errors) = contract_types::expand::expand_selective(file, &keep);
         let contexts = use_contexts(&ex.root.view);
         let mut kept = BTreeMap::new();
         let before = keep.len();
@@ -499,7 +499,7 @@ impl<'a> Lowerer<'a> {
         &mut self,
         called_comps: &'a [Component],
         eligible: &BTreeMap<String, bool>,
-        instances: &[contract_syntax::inline::Instance],
+        instances: &[contract_types::Instance],
     ) -> Result<(), LowerError> {
         let unit = self.b.constant(&Value::Unit);
         for (ci, c) in called_comps.iter().enumerate().skip(1) {

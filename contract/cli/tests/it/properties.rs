@@ -338,7 +338,7 @@ component App
       button press=roundedStep(3.5)
 "#;
     let file = contract_syntax::parse(source).unwrap();
-    let expanded = contract_syntax::expand(&file).unwrap();
+    let expanded = contract_types::expand(&file).unwrap();
     let candidates = contract::properties(
         r#"always "set"
   expect state mode in "one" "two"
@@ -396,7 +396,7 @@ fn suggestion_values_refuse_host_parameters_resets_and_fractional_or_shadowed_bu
         ("component App\n  state n = -0\n", "expect state n in 0", "set"),
     ] {
         let file = contract_syntax::parse(source).unwrap();
-        let expanded = contract_syntax::expand(&file).unwrap();
+        let expanded = contract_types::expand(&file).unwrap();
         let p = contract::properties(&format!("always \"p\"\n  {property}\n")).unwrap();
         let result = contract_analyze::check_suggestions(&expanded, &file, &p);
         assert!(matches!(&result[0], contract::SuggestionCheck::Drop { rule: r, .. } if *r == rule), "{source}: {result:?}");

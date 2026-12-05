@@ -3,7 +3,8 @@
 
 pub mod dag;
 
-use contract_syntax::{BinOp, Expanded, Expr, File, Stmt, TemplatePart, TypeExpr, UnOp};
+use contract_syntax::{BinOp, Expr, File, Stmt, TemplatePart, TypeExpr, UnOp};
+use contract_types::Expanded;
 use dag::{BodyObs, DagArena, DagNode, EffectObs, NodeId};
 use exact_plan::{bytes::Reader, Code, Opcode, Plan, Stdlib, StrId, TypeKind};
 use std::collections::{BTreeMap, BTreeSet};

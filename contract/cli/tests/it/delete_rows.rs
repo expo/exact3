@@ -300,7 +300,7 @@ fn an_embedded_rows_lock_belongs_only_to_its_delete_button() {
             .join("\n");
         let source = app(&format!("{list}\n{row}"));
         let file = contract_syntax::parse(&source).unwrap();
-        let expanded = contract_syntax::expand(&file).unwrap();
+        let expanded = contract_types::expand(&file).unwrap();
         let view = contract_lower::expand_row_deletes(&expanded.root.view, &file.styles);
         let content = attrs_for(&view, "locked").unwrap();
         assert!(content.iter().all(|a| a.name != "disabled"));

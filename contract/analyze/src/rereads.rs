@@ -6,8 +6,9 @@
 
 use super::sends::{exclusive, forget_where, scoped_facts, Guard};
 use super::{AnalyzeError, Related};
-use contract_syntax::inline::{calls::shown, Expanded};
 use contract_syntax::{BinOp, Component, Expr, File, Span, Stmt};
+use contract_types::expand::calls::shown;
+use contract_types::Expanded;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -555,7 +556,7 @@ mod tests {
         ] {
             let src = std::fs::read_to_string(root.join(fixture)).unwrap();
             let file = contract_syntax::parse(&src).unwrap();
-            let expanded = contract_syntax::expand(&file).unwrap();
+            let expanded = contract_types::expand(&file).unwrap();
             assert_eq!(
                 !check_with(&file, &expanded, Fault::None).is_empty(),
                 stale,

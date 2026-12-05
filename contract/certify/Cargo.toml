@@ -8,5 +8,6 @@ license.workspace = true
 contract-analyze = { path = "../analyze" }
 contract-certify-validator = { path = "../certify-validator" }
 contract-syntax = { path = "../syntax" }
+contract-types = { path = "../types" }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"

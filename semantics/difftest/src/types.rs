@@ -416,7 +416,7 @@ fn mutant(source: &str, seed: u64, name: &str) -> Option<(String, Result<(), Str
         let (rust, program) = match contract_types::check_all(&m, false, style, None) {
             Ok(checked) => (Ok(()), contract::lean::emit_checked(&checked, name)),
             Err(errors) => {
-                let (expanded, _) = contract_syntax::expand_all(&m, false);
+                let (expanded, _) = contract_types::expand_all(&m, false);
                 let checked = contract_types::Checked {
                     file: &m,
                     types: original.types.clone(),

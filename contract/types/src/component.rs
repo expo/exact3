@@ -9,8 +9,9 @@ use super::{
 mod derives;
 
 use crate::calls::CAPTURE;
-use contract_syntax::inline::calls::shown;
-use contract_syntax::{Binding, Component, Expr, Node, Owner, Param, Span, Stmt};
+use crate::expand::calls::shown;
+use crate::Owner;
+use contract_syntax::{Binding, Component, Expr, Node, Param, Span, Stmt};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[cfg(test)]

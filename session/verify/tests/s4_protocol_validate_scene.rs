@@ -334,7 +334,7 @@ component App
     text label
 "#;
     let file = contract_syntax::parse(src).unwrap();
-    let expanded = contract_syntax::expand(&file).unwrap();
+    let expanded = contract_types::expand(&file).unwrap();
     let plan = contract::compile(src).unwrap();
     let report = validate_plan(&file, &expanded, &plan);
     assert!(report.require_all_validated().is_ok(), "clean plan must validate: {report:?}");
@@ -375,7 +375,7 @@ component MapApp
     text `${doubled.length}`
 "#;
     let mf = contract_syntax::parse(map_src).unwrap();
-    let me = contract_syntax::expand(&mf).unwrap();
+    let me = contract_types::expand(&mf).unwrap();
     let mp = contract::compile(map_src).unwrap();
     let mrep = validate_plan(&mf, &me, &mp);
     assert!(
@@ -406,12 +406,12 @@ component MapApp
     let s64 = make_chain(64);
     let (f8, e8, p8) = (
         contract_syntax::parse(&s8).unwrap(),
-        contract_syntax::expand(&contract_syntax::parse(&s8).unwrap()).unwrap(),
+        contract_types::expand(&contract_syntax::parse(&s8).unwrap()).unwrap(),
         contract::compile(&s8).unwrap(),
     );
     let (f64, e64, p64) = (
         contract_syntax::parse(&s64).unwrap(),
-        contract_syntax::expand(&contract_syntax::parse(&s64).unwrap()).unwrap(),
+        contract_types::expand(&contract_syntax::parse(&s64).unwrap()).unwrap(),
         contract::compile(&s64).unwrap(),
     );
     let r8 = validate_plan(&f8, &e8, &p8);
@@ -544,7 +544,7 @@ component OccludedBtn
 
     // 4. Static quiet-scroll app-authoring advisory (distinct from `engine/cost` M2 laws).
     let file = contract_syntax::parse(clean_src).unwrap();
-    let expanded = contract_syntax::expand(&file).unwrap();
+    let expanded = contract_types::expand(&file).unwrap();
     let advisories = check_quiet_scroll_advisory(&file, &expanded);
     assert_eq!(advisories.len(), 1);
     assert!(!advisories[0].has_scroll_reader);

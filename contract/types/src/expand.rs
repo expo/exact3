@@ -14,11 +14,10 @@
 //! region arms around it, so each place a fill renders is its own instance
 //! with its own state (owned by the arm around that `children`).
 
-use crate::ast::{
+use contract_syntax::ast::{
     Action, Attr, Binding, Component, Expr, File, Node, Param, ResourceDecl, Stmt, TypeExpr,
 };
-use crate::notfound::{implicit_notfound, implicit_notfound_view};
-use crate::parser::SyntaxError;
+use contract_syntax::{implicit_notfound, implicit_notfound_view, Span, SyntaxError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -32,11 +31,7 @@ mod use_node;
 pub use derives::resolved_derives;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
 
-fn err<T>(
-    id: &'static str,
-    message: impl Into<String>,
-    span: crate::Span,
-) -> Result<T, SyntaxError> {
+fn err<T>(id: &'static str, message: impl Into<String>, span: Span) -> Result<T, SyntaxError> {
     Err(SyntaxError {
         id,
         message: message.into(),
@@ -113,7 +108,7 @@ pub struct Thunk {
     /// The declaring component use in the source map.
     pub instance: u32,
     /// The declaration or argument's source span.
-    pub span: crate::Span,
+    pub span: Span,
 }
 
 /// What owns a slot of the expanded root, and so when its initializer runs.
@@ -152,7 +147,7 @@ pub struct Instance {
     /// The instance whose view holds the use; `None` for the root.
     pub parent: Option<u32>,
     /// The use site in the parent's view; the root's own span for the root.
-    pub span: crate::Span,
+    pub span: Span,
 }
 
 /// Expand the file's root: inline every use and lift every child's own
@@ -316,7 +311,7 @@ pub(crate) fn is_action(ty: &TypeExpr) -> bool {
 }
 
 /// The stand-in for a value a refused use could not supply.
-fn absent(span: crate::Span) -> Expr {
+fn absent(span: Span) -> Expr {
     Expr::Ident("?".into(), span)
 }
 
@@ -346,7 +341,7 @@ fn expand_prepared(
             vec![SyntaxError {
                 id: "analyze-no-component",
                 message: "a file needs a component".into(),
-                span: crate::Span::point(1, 1),
+                span: Span::point(1, 1),
             }],
         );
     };
@@ -568,7 +563,7 @@ impl Ctx<'_> {
         out
     }
 
-    fn refuse(&mut self, id: &'static str, message: impl Into<String>, span: crate::Span) {
+    fn refuse(&mut self, id: &'static str, message: impl Into<String>, span: Span) {
         // A fill inlined at two `children` nodes meets its errors twice.
         if self.errors.iter().any(|e| e.id == id && e.span == span) {
             return;
@@ -939,9 +934,9 @@ fn map_attr_value(a: &Attr, mut f: impl FnMut(&Expr) -> Expr) -> Expr {
 }
 
 fn map_positional(tag: &str, e: &Expr, f: impl FnOnce(&Expr) -> Expr) -> Expr {
-    if crate::ast::is_input_switch(tag, e)
-        || crate::ast::is_input_multiple(tag, e)
-        || crate::ast::is_scroll_document(tag, e)
+    if contract_syntax::ast::is_input_switch(tag, e)
+        || contract_syntax::ast::is_input_multiple(tag, e)
+        || contract_syntax::ast::is_scroll_document(tag, e)
     {
         e.clone()
     } else {
@@ -966,7 +961,7 @@ fn commands(body: &[Stmt], name: &str) -> bool {
 /// first, as every lifted action of it takes them (LLP 1089 D9: a call's
 /// arguments are the callee's whole parameter list). Each is bound again
 /// in the call, to the same value.
-fn with_captures(body: Vec<Stmt>, captures: &[(String, crate::Span)]) -> Vec<Stmt> {
+fn with_captures(body: Vec<Stmt>, captures: &[(String, Span)]) -> Vec<Stmt> {
     if captures.is_empty() {
         return body;
     }
@@ -1003,7 +998,7 @@ fn with_captures(body: Vec<Stmt>, captures: &[(String, crate::Span)]) -> Vec<Stm
                 binding,
                 span,
             } => {
-                let ident = |(name, at): &(String, crate::Span)| Expr::Ident(name.clone(), *at);
+                let ident = |(name, at): &(String, Span)| Expr::Ident(name.clone(), *at);
                 let mut all: Vec<Expr> = captures.iter().map(ident).collect();
                 all.extend(args);
                 let mut inner: Vec<Stmt> = captures
@@ -1033,10 +1028,7 @@ fn with_captures(body: Vec<Stmt>, captures: &[(String, crate::Span)]) -> Vec<Stm
 /// A lifted body whose calls of an action prop or injected action, at
 /// every position, are marked with the action it named, its curried
 /// arguments first, for [`calls::resolve`].
-fn call_marked(
-    body: Vec<Stmt>,
-    called: &BTreeMap<String, (String, Vec<Expr>, crate::Span)>,
-) -> Vec<Stmt> {
+fn call_marked(body: Vec<Stmt>, called: &BTreeMap<String, (String, Vec<Expr>, Span)>) -> Vec<Stmt> {
     if called.is_empty() {
         return body;
     }

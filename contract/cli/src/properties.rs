@@ -40,13 +40,13 @@ pub fn check_suggestions_path(
 /// Load a multi-file Contract program (resolving `use` imports) and expand its root component.
 pub fn load_program(
     path: &Path,
-) -> Result<(contract_syntax::File, contract_syntax::Expanded), Vec<CompileError>> {
+) -> Result<(contract_syntax::File, contract_types::Expanded), Vec<CompileError>> {
     property_program(path)
 }
 
 fn property_program(
     path: &Path,
-) -> Result<(contract_syntax::File, contract_syntax::Expanded), Vec<CompileError>> {
+) -> Result<(contract_syntax::File, contract_types::Expanded), Vec<CompileError>> {
     // A relative path makes the `use` containment check compare a canonical
     // sibling against a relative root and refuse it as leaving the app directory
     // (`docs/agent-pitfalls.md`); the device runner passes the test file as typed.
@@ -56,7 +56,7 @@ fn property_program(
     let root = path.parent().unwrap_or_else(|| Path::new("."));
     let (file, sources) = crate::sources::load(path, &src, root)?;
     contract_lower::check_collection_port(&file).map_err(|e| sources.resolve(e.into()))?;
-    let expanded = contract_syntax::expand(&file).map_err(|e| sources.resolve(e.into()))?;
+    let expanded = contract_types::expand(&file).map_err(|e| sources.resolve(e.into()))?;
     Ok((file, expanded))
 }
 

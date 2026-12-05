@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 contract-syntax = { path = "../syntax" }
+contract-types = { path = "../types" }
 exact-plan = { path = "../../plan" }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"

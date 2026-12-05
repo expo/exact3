@@ -7,8 +7,9 @@ mod vc;
 use contract_analyze::{check_only_writes, compute_footprints, FrameVerdict};
 use contract_certify_validator::{CertNode, Certificate};
 use contract_syntax::{
-    Action, Component, Expanded, Expr, File, Node, PropertyDecl, PropertyForm, PropertyKind,
+    Action, Component, Expr, File, Node, PropertyDecl, PropertyForm, PropertyKind,
 };
+use contract_types::Expanded;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use vc::{check_supported, pre_state_for_action, BranchState, Budget, Meta, Res, SymVal};

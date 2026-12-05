@@ -7,8 +7,8 @@
 //! miswirings without failing the build.
 
 use crate::LowerError;
-use contract_syntax::inline::calls::shown;
 use contract_syntax::{Attr, Expr, Node, Span, TemplatePart};
+use contract_types::expand::calls::shown;
 
 /// One piece of a name: written text, or a `${…}` hole.
 #[derive(Clone, PartialEq)]

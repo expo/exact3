@@ -6,7 +6,8 @@
 //! (the hostless measurer is monospace). Visual occlusion on web/painted hosts is
 //! verified by the independent rendered-pixel or painted ID-pass oracle.
 
-use contract_syntax::{Expanded, File, Node};
+use contract_syntax::{File, Node};
+use contract_types::Expanded;
 use exact_scene::{flag, Role, Snapshot};
 use std::collections::BTreeSet;
 

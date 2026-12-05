@@ -23,9 +23,9 @@ use exact_session_verify_api::{Evidence, Validation};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-fn parse_and_expand(src: &str) -> (contract_syntax::File, contract_syntax::Expanded) {
+fn parse_and_expand(src: &str) -> (contract_syntax::File, contract_types::Expanded) {
     let file = contract_syntax::parse(src).expect("parse contract");
-    let expanded = contract_syntax::expand(&file).expect("expand contract");
+    let expanded = contract_types::expand(&file).expect("expand contract");
     (file, expanded)
 }
 
@@ -97,7 +97,7 @@ component Probe
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/caltrain/app.contract");
     let caltrain_src = std::fs::read_to_string(&caltrain_path).expect("read caltrain");
     let caltrain_file = contract_syntax::parse(&caltrain_src).expect("parse caltrain");
-    let caltrain_expanded = contract_syntax::expand(&caltrain_file).expect("expand caltrain");
+    let caltrain_expanded = contract_types::expand(&caltrain_file).expect("expand caltrain");
     let caltrain_fp = compute_footprints(&caltrain_file, &caltrain_expanded);
     assert!(matches!(
         check_only_writes(
@@ -262,7 +262,7 @@ fn q7_measurement_over_23_properties_on_in_tree_apps_triggers_certifier() {
     for (name, path) in &apps {
         let src = std::fs::read_to_string(path).expect("read app");
         let file = contract_syntax::parse(&src).expect("parse app");
-        let expanded = contract_syntax::expand(&file).expect("expand app");
+        let expanded = contract_types::expand(&file).expect("expand app");
         let fp = compute_footprints(&file, &expanded);
         parsed_apps.insert(*name, (file, expanded, fp));
     }

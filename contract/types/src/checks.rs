@@ -1,11 +1,10 @@
 //! Type diagnostics and component checks that require recursive traversal.
 
 use super::{
-    arms, disagree, err, infer, ComponentTypes, Ref, Scope, Shapes, Sink, Ty, TypeError, Types,
+    arms, disagree, err, infer, ComponentTypes, Owner, Ref, Scope, Shapes, Sink, Ty, TypeError,
+    Types,
 };
-use contract_syntax::{
-    Attr, Component, Expr, File, Node, Owner, Span, TypeExpr, UnOp, HOST_COMMANDS,
-};
+use contract_syntax::{Attr, Component, Expr, File, Node, Span, TypeExpr, UnOp, HOST_COMMANDS};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod midi;

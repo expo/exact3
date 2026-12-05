@@ -27,7 +27,7 @@ fn value_names(c: &Component) -> BTreeSet<String> {
 
 /// Refuse a use of `name`, which `ctx.path` holds at `at`.
 #[cold]
-fn refuse_recursion(ctx: &mut Ctx<'_>, name: &str, at: usize, span: crate::Span) {
+fn refuse_recursion(ctx: &mut Ctx<'_>, name: &str, at: usize, span: Span) {
     let via = match &ctx.path[at + 1..] {
         [] => String::new(),
         names => format!(
@@ -284,12 +284,12 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     // curried with, captured as the props above are (they are
     // the parent's), and where it was bound.
     let mut captures = captures;
-    let mut called: BTreeMap<String, (String, Vec<Expr>, crate::Span)> = BTreeMap::new();
+    let mut called: BTreeMap<String, (String, Vec<Expr>, Span)> = BTreeMap::new();
     for (pi, prop) in c.props.iter().chain(&c.injects).enumerate() {
         let is_action =
             matches!(prop.ty.as_ref(), Some(TypeExpr::Named(name, _)) if name == "action");
         let used = is_action
-            && !crate::HOST_COMMANDS.contains(&prop.name.as_str())
+            && !contract_syntax::HOST_COMMANDS.contains(&prop.name.as_str())
             && c.actions.iter().any(|a| commands(&a.body, &prop.name));
         let Some(value) = child_subst.get(&prop.name).filter(|_| used) else {
             continue;
@@ -423,7 +423,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
                 .into_calls(&component_names),
             &names,
         );
-        let held: Vec<(String, crate::Span)> = captures
+        let held: Vec<(String, Span)> = captures
             .iter()
             .map(|(param, _, _)| (param.name.clone(), param.span))
             .collect();
@@ -621,7 +621,7 @@ fn share_view_props(
 // recursive component only renders a fill if another path reaches `children`.
 // Each component is scanned once per newly proven renderer, so empty fills
 // cannot cause an unbounded recursive search during the depth preflight.
-pub(super) fn discarded_slots(file: &crate::File) -> BTreeSet<String> {
+pub(super) fn discarded_slots(file: &File) -> BTreeSet<String> {
     let mut rendered = BTreeSet::new();
     loop {
         let mut changed = false;
@@ -670,7 +670,7 @@ fn renders_fill(nodes: &[Node], rendered: &BTreeSet<String>) -> bool {
 
 fn exceeds_site_budget(
     nodes: &[Node],
-    file: &crate::File,
+    file: &File,
     discarded_slots: &BTreeSet<String>,
     parent_depth: usize,
 ) -> bool {

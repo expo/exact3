@@ -6,8 +6,8 @@
 //! instance. Everything else is refused here, each refusal naming its
 //! repair.
 
-use crate::{Sink, Ty, TypeError, Types};
-use contract_syntax::{Expanded, File, Owner};
+use crate::{Expanded, Owner, Sink, Ty, TypeError, Types};
+use contract_syntax::File;
 
 fn scalar(t: &Ty) -> bool {
     matches!(

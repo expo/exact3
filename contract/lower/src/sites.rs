@@ -4,7 +4,8 @@
 //! a `class=` style, or from the tag itself. [`lower_all`](crate::lower_all)
 //! returns it beside the plan; the plan's bytes never carry any of it.
 
-use contract_syntax::{Expanded, Instance, Span};
+use contract_syntax::Span;
+use contract_types::{Expanded, Instance};
 use exact_kernel::StyleId;
 use exact_plan::{BindingKind, BindingsRow};
 

@@ -478,7 +478,7 @@ impl<'a> Resolver<'a> {
         // its effects are read with its component's calls expanded. A prop
         // or inject call writes another component's slots, which no slot
         // of this one is.
-        let (called, _) = contract_syntax::inline::calls::expand_file(self.file);
+        let (called, _) = contract_types::expand::calls::expand_file(self.file);
         for font in &self.file.fonts {
             self.graph
                 .define("font", &font.name, names.name(font.span), None, None);
@@ -1124,8 +1124,8 @@ impl<'a> Resolver<'a> {
 // Walk it on refusal only; successful compilation does no diagnostic work.
 pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> CompileError {
     // An ambiguous call (LLP 1089 D1): the declaration it collides with.
-    if error.id == contract_syntax::inline::calls::Ambiguous::ID {
-        let found = contract_syntax::inline::calls::ambiguous(file);
+    if error.id == contract_types::expand::calls::Ambiguous::ID {
+        let found = contract_types::expand::calls::ambiguous(file);
         if let Some(a) = found.into_iter().find(|a| a.span == error.span) {
             error.related = Box::new([RelatedLocation {
                 span: a.declared,
@@ -1335,7 +1335,7 @@ pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> Comp
     }
     fn origin(
         file: &File,
-        instances: &[contract_syntax::Instance],
+        instances: &[contract_types::Instance],
         mut instance: u32,
         mut span: Span,
         refused: &str,
@@ -1401,7 +1401,7 @@ pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> Comp
         }
     }
     if error.id != "analyze-unknown-action" {
-        if let Ok(expanded) = contract_syntax::expand_mapped(file) {
+        if let Ok(expanded) = contract_types::expand_mapped(file) {
             let mut sites = Vec::new();
             Node::walk(&expanded.root.view).for_each(|node| {
                 if let Node::Element {

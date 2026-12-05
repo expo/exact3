@@ -9,8 +9,8 @@
 
 use super::{has, miswiring::names_may_match, width};
 use crate::LowerError;
-use contract_syntax::{Attr, BinOp, Expr, Node, Owner, Span, StyleDecl, TemplatePart, UnOp};
-use contract_types::Checked;
+use contract_syntax::{Attr, BinOp, Expr, Node, Span, StyleDecl, TemplatePart, UnOp};
+use contract_types::{Checked, Owner};
 use std::collections::BTreeSet;
 
 struct Ancestor {

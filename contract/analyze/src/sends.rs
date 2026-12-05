@@ -142,7 +142,7 @@ pub(super) fn made_in(action: &str, frame: Frame<'_>, at: Span) -> String {
         None => format!("in `{action}` at line {}", at.line),
         Some((callee, call)) => format!(
             "in `{}` (called at line {})",
-            contract_syntax::inline::calls::shown(callee),
+            contract_types::expand::calls::shown(callee),
             call.line
         ),
     }
@@ -209,7 +209,7 @@ impl<'a> Walk<'a> {
                             },
                             None => format!("`{target}`"),
                         };
-                        let action = contract_syntax::inline::calls::shown(self.action);
+                        let action = contract_types::expand::calls::shown(self.action);
                         // The fix names `queue` (LLP 1092 D6) unless the
                         // action also assigns the slot: a reply it means to
                         // drop, which a queue would land anyway (D4).
@@ -467,7 +467,7 @@ impl<'a> Both<'a> {
         if !self.said.insert(target) {
             return;
         }
-        let action = contract_syntax::inline::calls::shown(self.action);
+        let action = contract_types::expand::calls::shown(self.action);
         let (first_where, this_where) = (
             made_in(action, *frame, *first),
             made_in(action, self.frame, at),

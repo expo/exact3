@@ -193,8 +193,8 @@ pub use theme::rows;
 pub use theme::{retention, synthetic_candidates};
 pub use warnings::{warnings, MAX_WARNINGS};
 
-use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
-use contract_types::{Checked, Ref, Scope, Ty, Types};
+use contract_syntax::{Attr, Expr, File, FnDecl, Node, Span};
+use contract_types::{Checked, Owner, Ref, Scope, Ty, Types};
 use exact_kernel::{NodeType, StyleId};
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
@@ -521,7 +521,7 @@ fn lower_with_sites(
 fn lower_body<'a>(
     l: &mut Lowerer<'a>,
     checked: &'a Checked<'a>,
-    ex: &'a contract_syntax::Expanded,
+    ex: &'a contract_types::Expanded,
     types: &'a Types,
     compiled: Option<(&'a [contract_syntax::Component], &BTreeMap<String, bool>)>,
     asset_root: Option<&Path>,

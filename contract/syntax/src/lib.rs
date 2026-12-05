@@ -24,7 +24,6 @@ mod clock;
 mod colours;
 pub mod fmt;
 pub mod idioms;
-pub mod inline;
 pub mod lexer;
 pub mod members;
 mod midi;
@@ -46,14 +45,10 @@ mod walk;
 
 pub use ast::*;
 pub use clock::{resolve_clock_timelines, resolve_clock_timelines_in};
-pub use inline::{
-    expand, expand_all, expand_checked, expand_checked_selective, expand_mapped, expand_typed,
-    hygiene, inline, Expanded, Instance, Owner,
-};
 pub use lexer::{Lexer, Token, TokenKind};
 pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
-pub use notfound::implicit_notfound;
+pub use notfound::{implicit_notfound, implicit_notfound_view};
 pub use parser::{
     is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,
     same_launch, Partial, SyntaxError,

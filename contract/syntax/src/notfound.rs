@@ -82,7 +82,7 @@ fn holds_route_each(node: &Node, slot: &str) -> bool {
 
 /// The root component's view with every route `for` of the navigation root
 /// wrapped (see [`implicit_notfound`]).
-pub(crate) fn implicit_notfound_view(routes: &RoutesDecl, view: &[Node]) -> Option<Vec<Node>> {
+pub fn implicit_notfound_view(routes: &RoutesDecl, view: &[Node]) -> Option<Vec<Node>> {
     let mut view = view.to_vec();
     let Some(Node::Element { children, .. }) = view.first_mut() else {
         return None;

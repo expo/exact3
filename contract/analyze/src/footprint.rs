@@ -6,7 +6,8 @@
 //! properties qualify for sound component-local verification without building
 //! a second component IR.
 
-use contract_syntax::{Action, Component, Expanded, Expr, File, Node, PropertyKind, Stmt};
+use contract_syntax::{Action, Component, Expr, File, Node, PropertyKind, Stmt};
+use contract_types::Expanded;
 use std::collections::{BTreeMap, BTreeSet};
 
 const NAV_VERBS: &[&str] = &["go", "push", "pop", "back", "open", "replace", "select"];

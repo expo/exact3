@@ -925,7 +925,7 @@ pub enum Stmt {
     /// commit, reading the state the action started with. The parser never
     /// makes one; expansion turns a `name(args)` statement naming an action
     /// of the same component, an `action` prop or an injected action into
-    /// one ([`crate::inline::calls`]).
+    /// one (`contract_types::expand::calls`).
     Call {
         /// The callee: an action of the expanded root.
         action: String,
@@ -1018,8 +1018,8 @@ pub enum Node {
         children: Vec<Node>,
         /// Where.
         span: Span,
-        /// The inliner's (LLP 1035.005 D3): the index into
-        /// [`Expanded::instances`](crate::Expanded::instances) of the
+        /// The expander's (LLP 1035.005 D3): the index into
+        /// `Expanded::instances` of the
         /// component instantiation this element was expanded in — the
         /// root's own elements are 0, a used component's are its use's;
         /// 0 as parsed. The development map and refusal diagnostics read it.

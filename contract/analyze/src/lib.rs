@@ -310,7 +310,7 @@ fn check_mutation_then(c: &Component) -> Vec<AnalyzeError> {
                 let through = match send.call {
                     Some((callee, call)) => format!(
                         " (it calls `{}` at line {}, which sends it)",
-                        contract_syntax::inline::calls::shown(callee),
+                        contract_types::expand::calls::shown(callee),
                         call.line
                     ),
                     None => String::new(),

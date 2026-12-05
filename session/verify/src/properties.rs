@@ -15,8 +15,9 @@ use crate::walk::{Input, Seen, Walk};
 use contract_analyze::{check_locality, compute_footprints, expr_read_slots, Locality};
 use contract_certify::{certify_property, CertVerdict};
 use contract_syntax::{
-    BinOp, Component, Expanded, Expr, File, PropertyDecl, PropertyForm, PropertyKind, UnOp,
+    BinOp, Component, Expr, File, PropertyDecl, PropertyForm, PropertyKind, UnOp,
 };
+use contract_types::Expanded;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 

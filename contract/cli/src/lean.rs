@@ -3,7 +3,7 @@
 //!
 //! The backend runs after the whole compiler accepts the program — a source
 //! the plan backend refuses is refused here too — and emits the expanded
-//! root (`contract_syntax::expand`), the file's shapes and `fn`s, with the
+//! root (`contract_types::expand`), the file's shapes and `fn`s, with the
 //! checker's types: a deep embedding whose meaning is
 //! `semantics/Contract/Runtime.lean`. Names stay names; the semantics
 //! scopes them itself.
@@ -133,7 +133,7 @@ pub fn emit_checked(checked: &Checked, name: &str) -> Result<String, CompileErro
     contract_lower::check_collection_port(checked.file)?;
     // The same expansion, every prop's and inject's argument ascribed its
     // declared type: the checker's judgment of each use rides along.
-    let (mut typed, _) = contract_syntax::expand_typed(checked.file);
+    let (mut typed, _) = contract_types::expand_typed(checked.file);
     typed.root.view = contract_lower::expand_row_deletes(&typed.root.view, &checked.file.styles);
     let mut e = Emitter {
         out: String::new(),
@@ -150,7 +150,7 @@ struct Emitter<'a> {
     out: String,
     checked: &'a Checked<'a>,
     /// The expanded root with its uses' arguments ascribed
-    /// (`contract_syntax::expand_typed`).
+    /// (`contract_types::expand_typed`).
     root: Component,
     /// Whether a localized formatter's call read the format slot.
     format_used: std::cell::Cell<bool>,
@@ -314,15 +314,15 @@ impl Emitter<'_> {
                 states.extend(self.locale_state());
             }
             let (owner, late) = match owners.get(i).copied() {
-                Some(contract_syntax::Owner::Arm { tag, arm }) => {
+                Some(contract_types::Owner::Arm { tag, arm }) => {
                     (format!(".some ({tag}, {arm})"), false)
                 }
-                Some(contract_syntax::Owner::Instance) => (".none".into(), true),
-                Some(contract_syntax::Owner::Root) | None => (".none".into(), false),
+                Some(contract_types::Owner::Instance) => (".none".into(), true),
+                Some(contract_types::Owner::Root) | None => (".none".into(), false),
             };
             // A persisted root state (LLP 1116 D5) says so; the rest keep
             // the default, so an embedding without one reads as before.
-            let persist = matches!(owners.get(i), Some(contract_syntax::Owner::Root) | None)
+            let persist = matches!(owners.get(i), Some(contract_types::Owner::Root) | None)
                 && root.persists(&s.name);
             states.push(format!(
                 "{{ name := {}, ty := {}, init := {}, owner := {owner}, late := {late}{} }}",

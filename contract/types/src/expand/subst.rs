@@ -7,7 +7,7 @@
 //! apart — to `x@1`, a spelling no author can write — so an expression a
 //! parent passes in can never be captured by a child's `match` or `let`.
 
-use crate::ast::{EnumMatchArm, Expr, Stmt, TemplatePart};
+use contract_syntax::ast::{EnumMatchArm, Expr, Stmt, TemplatePart};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 

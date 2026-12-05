@@ -339,6 +339,7 @@ dependencies = [
  "contract-analyze",
  "contract-certify-validator",
  "contract-syntax",
+ "contract-types",
  "serde",
  "sha2 0.10.9",
 ]
@@ -409,6 +410,7 @@ name = "contract-validate"
 version = "0.1.0"
 dependencies = [
  "contract-syntax",
+ "contract-types",
  "exact-plan",
  "serde",
  "sha2 0.10.9",
@@ -2752,6 +2754,7 @@ dependencies = [
  "contract-certify",
  "contract-certify-validator",
  "contract-syntax",
+ "contract-types",
  "contract-validate",
  "exact-apple-inputs",
  "exact-apple-session",

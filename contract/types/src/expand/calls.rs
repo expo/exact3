@@ -26,9 +26,9 @@
 //! statements, as soon as it does.
 
 use super::subst::{subst_stmts, Subst};
-use crate::ast::{Action, Component, Expr, File, ShapeDecl, Stmt};
-use crate::parser::SyntaxError;
-use crate::{Span, HOST_COMMANDS};
+use contract_syntax::ast::{Action, Component, Expr, File, ShapeDecl, Stmt};
+use contract_syntax::parser::SyntaxError;
+use contract_syntax::{Span, HOST_COMMANDS};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -105,7 +105,7 @@ pub fn ambiguous(file: &File) -> Vec<Ambiguous> {
             match s {
                 Stmt::Command { name, span, .. } if HOST_COMMANDS.contains(&name.as_str()) => {
                     // The primitive `action`, not a shape the file names so.
-                    let action = |p: &&crate::ast::Param| {
+                    let action = |p: &&contract_syntax::ast::Param| {
                         p.name == *name
                             && p.ty.as_ref().is_some_and(super::is_action)
                             && !shapes.iter().any(|s| s.name == "action")

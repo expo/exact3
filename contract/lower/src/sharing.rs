@@ -1,10 +1,7 @@
 //! Share instance expressions after type and shape checks have seen substitution.
 use crate::{expr, theme, LowerError, Lowerer};
-use contract_syntax::{
-    inline::{Owner, Thunk},
-    Expr, Node, Span,
-};
-use contract_types::{Scope, Ty};
+use contract_syntax::{Expr, Node, Span};
+use contract_types::{Owner, Scope, Thunk, Ty};
 use exact_plan::{asm::Asm, ArmsId, DerivesId, NodesId};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,7 +25,7 @@ pub(super) struct Sharing<'a> {
 }
 
 impl<'a> Sharing<'a> {
-    pub fn new(ex: &'a contract_syntax::Expanded) -> Self {
+    pub fn new(ex: &'a contract_types::Expanded) -> Self {
         let thunks = &ex.thunks;
         let mut by_span = BTreeMap::<_, Vec<usize>>::new();
         for (i, thunk) in thunks.iter().enumerate() {

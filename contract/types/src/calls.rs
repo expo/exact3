@@ -6,7 +6,7 @@ use super::{
     checks, component, err, failure, geometry, ids, infer, lists, literals, records, routes,
     shadows, strings, ComponentTypes, Ref, Scope, Shapes, Stdlib, Ty, TypeError, Types,
 };
-use contract_syntax::inline::calls::{shown, MARK};
+use crate::expand::calls::{shown, MARK};
 use contract_syntax::{one_spelling_edit, Component, Expr, Span, Stmt, UnOp};
 
 // Keep call-specific temporaries out of the recursive frame for other expressions.

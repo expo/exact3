@@ -13,9 +13,8 @@
 //! it is one evaluation, and passes the bound at 1,000 × 1,000.
 
 use crate::LowerError;
-use contract_syntax::inline::calls::shown;
 use contract_syntax::{Expr, Node, Span};
-use contract_types::{infer, Checked, Ref, Scope, Shapes, Ty};
+use contract_types::{expand::calls::shown, infer, Checked, Ref, Scope, Shapes, Ty};
 use std::collections::BTreeSet;
 
 #[path = "own_list.rs"]
@@ -334,7 +333,7 @@ impl<'c> Held<'c> {
     fn new(checked: &'c Checked<'_>) -> Self {
         let owning = (checked.expanded.owners.iter())
             .filter_map(|o| match o {
-                contract_syntax::Owner::Arm { tag, .. } => Some(*tag),
+                contract_types::Owner::Arm { tag, .. } => Some(*tag),
                 _ => None,
             })
             .collect();

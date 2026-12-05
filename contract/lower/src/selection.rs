@@ -522,8 +522,8 @@ mod tests {
             file.names.extend(child.names).unwrap();
             file.components.extend(child.components);
 
-            let expanded = contract_syntax::expand_mapped(&file).unwrap();
-            let inlined = contract_syntax::inline(&file).unwrap();
+            let expanded = contract_types::expand_mapped(&file).unwrap();
+            let inlined = contract_types::inline(&file).unwrap();
             for views in [&expanded.root.view, &inlined] {
                 assert_eq!(contract_syntax::Node::walk(views).count(), 3);
             }

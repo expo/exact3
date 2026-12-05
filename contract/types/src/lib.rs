@@ -29,6 +29,12 @@ mod component;
 mod decorations;
 mod each;
 mod enums;
+/// Component expansion, action call resolution, and derive resolution.
+pub mod expand;
+pub use expand::{
+    expand, expand_all, expand_checked, expand_checked_selective, expand_mapped, expand_typed,
+    hygiene, inline, Expanded, Instance, Owner, Thunk,
+};
 mod failure;
 pub use failure::StatusRef;
 mod frame;
@@ -571,7 +577,7 @@ pub struct Checked<'a> {
     /// Inferred types, including the expanded root's lifted declarations.
     pub types: Types,
     /// The root and row ownership used during inference.
-    pub expanded: contract_syntax::Expanded,
+    pub expanded: Expanded,
 }
 
 /// Everything the checker learned.
@@ -1245,7 +1251,7 @@ fn check_with_sites(
     shapes.style_attr = Some(style_attr);
     // A call naming both a host command and an action in its component's
     // scope, refused before anything expands (LLP 1089 D1).
-    let ambiguous = contract_syntax::inline::calls::ambiguous(file);
+    let ambiguous = expand::calls::ambiguous(file);
     shapes.ambiguous = ambiguous.iter().map(|a| a.span).collect();
     let mut types = Types {
         shapes,
@@ -1273,7 +1279,7 @@ fn check_with_sites(
     }
     for a in &ambiguous {
         sink.push(TypeError {
-            id: contract_syntax::inline::calls::Ambiguous::ID,
+            id: expand::calls::Ambiguous::ID,
             message: a.message(),
             span: a.span,
         });
@@ -1281,7 +1287,7 @@ fn check_with_sites(
     posts::check_targets(file, &types.shapes.ambiguous, &mut sink);
     // Each component's calls of its own actions, expanded in its own scope
     // before any body is checked (LLP 1089 D7): a child's body holds them.
-    let (called, refused) = contract_syntax::inline::calls::expand_file(file);
+    let (called, refused) = expand::calls::expand_file(file);
     for e in refused {
         sink.push(TypeError {
             id: e.id,
@@ -1302,20 +1308,14 @@ fn check_with_sites(
         .skip(1)
         .filter(|c| {
             is_route_screen_component(&called, &c.name)
-                && c.resources
-                    .iter()
-                    .any(|r| !contract_syntax::inline::reads_device(r))
+                && c.resources.iter().any(|r| !expand::reads_device(r))
         })
         .map(|c| c.name.clone())
         .collect();
     let (mut expanded, refused) = if route_resource_components.is_empty() {
-        contract_syntax::expand_checked(&called, capture_sites)
+        expand_checked(&called, capture_sites)
     } else {
-        contract_syntax::expand_checked_selective(
-            &called,
-            capture_sites,
-            &route_resource_components,
-        )
+        expand_checked_selective(&called, capture_sites, &route_resource_components)
     };
     for e in refused {
         sink.push(TypeError {
@@ -1336,7 +1336,7 @@ fn check_with_sites(
     persist::check(file, &types, &expanded, &mut sink);
     // What lowering lowers: each caller's names renamed apart from what its
     // callees read, after the checks spoke in the author's (LLP 1089 D7).
-    contract_syntax::hygiene(&mut expanded, file);
+    hygiene(&mut expanded, file);
     if sink.errors.is_empty() {
         Ok(Checked {
             file,
@@ -1364,15 +1364,12 @@ fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
     // though any child may read `DEVICE_FACTS`.
     for c in file.components.iter().skip(1) {
         let route_screen = is_route_screen_component(file, &c.name);
-        let data = !route_screen
-            && c.resources
-                .iter()
-                .any(|r| !contract_syntax::inline::reads_device(r));
+        let data = !route_screen && c.resources.iter().any(|r| !expand::reads_device(r));
         if data || !c.mutations.is_empty() || !c.tasks.is_empty() {
             let span = c
                 .resources
                 .iter()
-                .find(|r| !contract_syntax::inline::reads_device(r))
+                .find(|r| !expand::reads_device(r))
                 .map(|r| r.span)
                 .or(c.mutations.first().map(|m| m.span))
                 .or(c.tasks.first().map(|t| t.span))
@@ -1394,12 +1391,7 @@ fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
 
 /// Check child uses before the expanded root; return the boundary between
 /// independent errors and errors substitution may have caused.
-fn check_root(
-    file: &File,
-    types: &mut Types,
-    expanded: &contract_syntax::Expanded,
-    sink: &mut Sink,
-) -> usize {
+fn check_root(file: &File, types: &mut Types, expanded: &Expanded, sink: &mut Sink) -> usize {
     for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
         uses::check_uses(&c.view, &types.component_scope(c, ct), types, file, sink);
     }

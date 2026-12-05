@@ -40,7 +40,7 @@ pub(crate) fn check(view: &[Node], root: &Path) -> (Vec<LowerError>, Vec<LowerEr
 /// present. Watchers use the same path and expression rules as lowering.
 pub fn image_svg_paths(file: &File) -> Vec<String> {
     let mut paths = Vec::new();
-    let view = contract_syntax::inline(file).unwrap_or_default();
+    let view = contract_types::inline(file).unwrap_or_default();
     sources(&view, |what, source, _| {
         if what == "image source" {
             if let Some(path) = svg_path(&source) {

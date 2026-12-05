@@ -1,5 +1,6 @@
 //! Constant SVG conditions retain the regions that own expanded child state.
-use contract_syntax::{inline::Owner, Node};
+use contract_syntax::Node;
+use contract_types::Owner;
 
 fn source(body: &str) -> String {
     format!(

@@ -13,8 +13,10 @@
 //! resolves in linear size, not exponential.
 
 use super::{err, renamed_locals};
-use crate::ast::{BinOp, Binding, Component, EnumMatchArm, Expr, Node, Stmt, TemplatePart};
-use crate::parser::SyntaxError;
+use contract_syntax::ast::{
+    BinOp, Binding, Component, EnumMatchArm, Expr, Node, Stmt, TemplatePart,
+};
+use contract_syntax::parser::SyntaxError;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The derives reachable from `c`'s view, states, or actions, each with

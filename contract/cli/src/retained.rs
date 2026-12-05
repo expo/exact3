@@ -3,8 +3,8 @@
 //! on a build whose Contract the design cannot have moved, the types and expansion of the
 //! last one kept ([`Kept`]) in place of checking them again.
 
-use contract_syntax::{Expanded, File};
-use contract_types::{strings::Strings, Types};
+use contract_syntax::File;
+use contract_types::{strings::Strings, Expanded, Types};
 use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Arc;

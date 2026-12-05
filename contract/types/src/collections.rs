@@ -1,9 +1,7 @@
 //! Collections' row shapes and authored write status sites (LLP 1172.026.006).
 
-use super::{err, infer, records, Scope, Shapes, StatusRef, Ty, TypeError};
-use contract_syntax::{
-    CollectionDecl, CollectionOp, CollectionWrite, Expanded, Expr, File, Instance, Node, Span,
-};
+use super::{err, infer, records, Expanded, Instance, Scope, Shapes, StatusRef, Ty, TypeError};
+use contract_syntax::{CollectionDecl, CollectionOp, CollectionWrite, Expr, File, Node, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod bindings;

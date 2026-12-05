@@ -12,6 +12,7 @@ contract-analyze = { path = "../../contract/analyze" }
 contract-certify = { path = "../../contract/certify" }
 contract-certify-validator = { path = "../../contract/certify-validator" }
 contract-syntax = { path = "../../contract/syntax" }
+contract-types = { path = "../../contract/types" }
 contract-validate = { path = "../../contract/validate" }
 exact-data-actor-api = { path = "../../data/actor-api" }
 exact-module-door = { path = "../../modules/door" }

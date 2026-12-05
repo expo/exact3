@@ -3,9 +3,9 @@
 mod values;
 
 use contract_syntax::{
-    Component, Expanded, File, ModuleKind, Owner, PropertyDecl, PropertyForm, PropertyKind,
-    PropertyTest, Stmt,
+    Component, File, ModuleKind, PropertyDecl, PropertyForm, PropertyKind, PropertyTest, Stmt,
 };
+use contract_types::{Expanded, Owner};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The code's disposition of one observed property block.

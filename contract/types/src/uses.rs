@@ -348,7 +348,7 @@ pub(super) fn computed_action(mut value: &Expr, scope: &Scope, types: &Types, fi
             else {
                 return true;
             };
-            let Ok(derives) = contract_syntax::inline::resolved_derives(c) else {
+            let Ok(derives) = crate::expand::resolved_derives(c) else {
                 return true;
             };
             let Some((_, resolved)) = derives.iter().find(|(d, _)| &d.name == target) else {
@@ -383,7 +383,7 @@ pub(crate) fn prefer_call_sites(
     independent: usize,
     file: &File,
     types: &Types,
-    expanded: &contract_syntax::Expanded,
+    expanded: &crate::Expanded,
 ) -> Vec<TypeError> {
     let mut sites = Sink::default();
     // Uses whose missing prop is the one a misspelling there was meant as.
@@ -544,7 +544,7 @@ pub fn is_route_screen_component(file: &File, name: &str) -> bool {
 pub fn check_expanded_root(
     file: &File,
     types: &Types,
-    expanded: &contract_syntax::Expanded,
+    expanded: &crate::Expanded,
 ) -> ComponentTypes {
     let mut sink = Sink::default();
     let mut ct =

@@ -339,7 +339,7 @@ fn probe_view_pass_on_a_small_stack() {
             let file = contract_syntax::parse(&source).unwrap();
             if pass == "inline" {
                 small(&mut || {
-                    contract_syntax::inline(&file).unwrap();
+                    contract_types::inline(&file).unwrap();
                 });
                 return;
             }

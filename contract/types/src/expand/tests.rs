@@ -3,15 +3,15 @@
 //! with evaluating each replacement first and binding its value.
 
 use super::subst::substituted;
-use crate::ast::{BinOp, Expr};
-use crate::Span;
+use contract_syntax::ast::{BinOp, Expr};
+use contract_syntax::Span;
 use std::collections::BTreeMap;
 
 const NAMES: [&str; 4] = ["a", "b", "o", "p"];
 
 #[test]
 fn a_repeated_computed_prop_is_evaluated_once_per_binding() {
-    let file = crate::parse(
+    let file = contract_syntax::parse(
         r#"component App
   state n = 3
   view
@@ -26,17 +26,17 @@ component Counted
     .unwrap();
 
     let view = super::inline(&file).unwrap();
-    let evaluations: usize = crate::Node::walk(&view)
-        .flat_map(crate::Node::exprs)
+    let evaluations: usize = contract_syntax::Node::walk(&view)
+        .flat_map(contract_syntax::Node::exprs)
         .map(|e| call_count(e, "range"))
         .sum();
     assert_eq!(evaluations, 1, "the two reads share their computed value");
 }
 
 fn range_calls(src: &str) -> usize {
-    let view = super::inline(&crate::parse(src).unwrap()).unwrap();
-    crate::Node::walk(&view)
-        .flat_map(crate::Node::exprs)
+    let view = super::inline(&contract_syntax::parse(src).unwrap()).unwrap();
+    contract_syntax::Node::walk(&view)
+        .flat_map(contract_syntax::Node::exprs)
         .map(|e| call_count(e, "range"))
         .sum()
 }
@@ -89,7 +89,7 @@ fn call_count(e: &Expr, wanted: &str) -> usize {
 
 #[test]
 fn prop_sharing_keeps_handlers_and_clock_readers_inline() {
-    let file = crate::parse(
+    let file = contract_syntax::parse(
         r#"fn stamp(): number = performanceNow()
 component App
   state n = 3
@@ -116,8 +116,8 @@ component Cell
     )
     .unwrap();
     let view = super::inline(&file).unwrap();
-    let expressions: Vec<_> = crate::Node::walk(&view)
-        .flat_map(crate::Node::exprs)
+    let expressions: Vec<_> = contract_syntax::Node::walk(&view)
+        .flat_map(contract_syntax::Node::exprs)
         .collect();
     assert_eq!(
         expressions
@@ -133,9 +133,9 @@ component Cell
             .sum::<usize>(),
         2
     );
-    let handler = crate::Node::walk(&view)
+    let handler = contract_syntax::Node::walk(&view)
         .find_map(|node| match node {
-            crate::Node::Element { tag, attrs, .. } if tag == "button" => {
+            contract_syntax::Node::Element { tag, attrs, .. } if tag == "button" => {
                 attrs.iter().find(|a| a.name == "press").map(|a| &a.value)
             }
             _ => None,
@@ -161,8 +161,8 @@ fn expansion_refuses_a_file_without_a_component() {
         "shape Data\n  n: number\nfn one(): number = 1\n",
         "always \"a is one\"\n  expect state a == 1\n",
     ] {
-        let file = crate::parse(src).unwrap();
-        let expected = crate::SyntaxError {
+        let file = contract_syntax::parse(src).unwrap();
+        let expected = contract_syntax::SyntaxError {
             id: "analyze-no-component",
             message: "a file needs a component".into(),
             span: Span::point(1, 1),
@@ -473,7 +473,7 @@ fn a_shared_derive_is_evaluated_exactly_where_its_readers_evaluated_it() {
     for _ in 0..3_000 {
         let derives = 1 + rng.below(5) as usize;
         let src = derive_source(&mut rng, derives);
-        let file = crate::parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        let file = contract_syntax::parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
         let c = &file.components[0];
         let resolved = super::resolved_derives(c).unwrap();
         let authored: BTreeMap<String, Expr> = c
@@ -515,7 +515,7 @@ fn a_shared_derive_is_evaluated_exactly_where_its_readers_evaluated_it() {
 #[test]
 fn a_statement_let_is_renamed_apart_from_a_replacement_for_the_rest_of_its_block() {
     use super::subst::{subst_stmts, Subst};
-    use crate::ast::Stmt;
+    use contract_syntax::ast::Stmt;
     let s = Span::default();
     let id = |n: &str| Expr::Ident(n.into(), s);
     let assign = |target: &str, expr: Expr| Stmt::Assign {
@@ -595,12 +595,12 @@ component Editor
   view
     text draft
 ";
-    let file = crate::parse(src).unwrap();
+    let file = contract_syntax::parse(src).unwrap();
     let plain = super::expand(&file).unwrap();
     let (typed, errors) = super::expand_typed(&file);
     assert!(errors.is_empty(), "{errors:?}");
-    fn whens(nodes: &[crate::ast::Node]) -> usize {
-        use crate::ast::Node;
+    fn whens(nodes: &[contract_syntax::ast::Node]) -> usize {
+        use contract_syntax::ast::Node;
         nodes
             .iter()
             .map(|n| match n {
