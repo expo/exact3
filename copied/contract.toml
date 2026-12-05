@@ -218,7 +218,7 @@ budget_ms = 1300
 measured_ms = 606
 # Processor readings_ms = [606, 540, 493, 516, 504]
 package = "contract-lower"
-paths = ["contract/lower", "contract/cli/tests/fixtures/termination", "contract/corpus/origin-collection.contract", "contract/corpus/origin-collection-set.contract", "diag/fixtures/lower-termination-bound", "kernel/tables/schema.json", "plan/tables/format.json", "plan/tables/collection.json", "plan/build/digest.rs"]
+paths = ["contract/lower", "contract/cli/tests/fixtures/termination", "contract/corpus/origin-collection.contract", "contract/corpus/origin-collection-set.contract", "contract/corpus/motion-feel.contract", "host/web-js/conformance/press.contract", "host/web-js/conformance/press-paint.contract", "host/web-js/conformance/rowsmore.contract", "diag/fixtures/lower-termination-bound", "kernel/tables/schema.json", "plan/tables/format.json", "plan/tables/collection.json", "plan/build/digest.rs"]
 warm_wall_seconds = 0.457
 passed = 58
 
