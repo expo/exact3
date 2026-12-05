@@ -414,6 +414,26 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
     if DATA && SELECT & delivered::DELIVERED != 0 {
         delivered::named(&mut state, p, links.property_mask);
     }
+    if !p.component_defs.is_empty() {
+        let mut runtime = crate::components::ComponentRuntime::new(p, lower)?;
+        let empty = BTreeMap::new();
+        {
+            let mut outer = Image::<DATA>::new(&state, &empty);
+            runtime
+                .mount_root_uses(p, &mut outer)
+                .map_err(|e| format!("component mount: {e:?}"))?;
+        }
+        if let (Some(router_slot), Some(routes)) = (p.router, state.routes.as_ref()) {
+            let val = &state.graph.slots[router_slot.0 as usize].value;
+            if let Some(router_val) = routes.router(val) {
+                let mut outer = Image::<DATA>::new(&state, &empty);
+                runtime
+                    .sync_route_uses(p, &router_val, &mut outer)
+                    .map_err(|e| format!("route component mount: {e:?}"))?;
+            }
+        }
+        state.components = Some(runtime);
+    }
     session.state = MountedState(Some(Box::new(state)));
     session.mounted = mounted;
     session.journal = once(journal);

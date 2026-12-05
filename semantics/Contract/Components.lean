@@ -69,6 +69,12 @@ def CComponent.deviceResources (c : CComponent) : List ResourceDecl :=
   c.resources.filter fun r =>
     (r.source == "exactViewport" || r.source == "exactPage") && r.args.isEmpty && r.each.isNone
 
+/-- Frame-owned resources declared inside a component or route screen (`resources[].owner`,
+LLP 1210.002 D2): every declared resource that is not a hoisted shared device fact. -/
+def CComponent.ownedResources (c : CComponent) : List ResourceDecl :=
+  c.resources.filter fun r =>
+    !((r.source == "exactViewport" || r.source == "exactPage") && r.args.isEmpty && r.each.isNone)
+
 /-- One root resource for a child declaration, shared by all its instances. -/
 def hoisted (component name : String) : String := s!"{name}@{component}"
 

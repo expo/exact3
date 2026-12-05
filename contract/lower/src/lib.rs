@@ -34,10 +34,12 @@ pub use collection::check_collection_port;
 mod color_profile;
 mod contain;
 mod containment;
+pub mod context;
 mod control_roles;
 pub mod controls;
 pub mod dataset;
 mod decorations;
+pub mod device_facts;
 mod disabled_look;
 mod edits;
 mod entry;
@@ -73,6 +75,7 @@ pub mod motion;
 mod native;
 mod native_typed;
 mod nodes;
+pub mod notfound;
 mod origin;
 mod overflow;
 pub mod params;
@@ -387,7 +390,8 @@ fn lower_with_sites(
         types,
         expanded: full_ex,
     } = checked;
-    let ex = selective.map_or(full_ex, |(ex, _, _)| ex);
+    let ex = selective.map_or(full_ex, |p| &p.expanded);
+    let types = selective.map_or(types, |p| &p.types);
     let root = &ex.root;
     let is_fn = |name: &str| file.fns.iter().any(|f| f.name == name);
     let shared: Vec<Expr> = file
@@ -474,7 +478,8 @@ fn lower_with_sites(
         &mut l,
         checked,
         ex,
-        selective.map(|(_, c, e)| (c.as_slice(), e)),
+        types,
+        selective.map(|p| (p.components.as_slice(), &p.eligible)),
         asset_root,
     );
     #[cfg(test)] if let Some(meter) = svg_meter { *meter = std::mem::take(&mut l.sharing.svg_fold); }
@@ -517,13 +522,14 @@ fn lower_body<'a>(
     l: &mut Lowerer<'a>,
     checked: &'a Checked<'a>,
     ex: &'a contract_syntax::Expanded,
+    types: &'a Types,
     compiled: Option<(&'a [contract_syntax::Component], &BTreeMap<String, bool>)>,
     asset_root: Option<&Path>,
 ) -> Result<(), Vec<LowerError>> {
     let Checked {
         file,
-        types,
         expanded: full_ex,
+        ..
     } = checked;
     let root = &ex.root;
     let root_types = &types.components[0];
@@ -1020,13 +1026,24 @@ impl<'a> Lowerer<'a> {
                 lowered
             }
             Node::Use {
-                name, args, span, ..
-            } => self.lower_component_use(name, args, *span, parent, arm, order, scope, locals),
-            Node::Children { span } => err(
-                "lower-uninlined-use",
-                "`children` is inlined away before lowering",
-                *span,
+                name,
+                args,
+                children,
+                span,
+            } => self.lower_component_use(
+                name, args, children, *span, parent, arm, order, scope, locals,
             ),
+            Node::Children { span } => {
+                if self.components.active_def.is_some() {
+                    self.lower_component_slot_site(*span, parent, arm, order)
+                } else {
+                    err(
+                        "lower-uninlined-use",
+                        "`children` is inlined away before lowering",
+                        *span,
+                    )
+                }
+            }
             Node::When {
                 tag,
                 cond,

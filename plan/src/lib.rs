@@ -769,11 +769,55 @@ impl Plan {
         self.validate_acyclic_types()
     }
 
+    /// Pack 1-based `(line, col)` into a compact 32-bit span token for `component_defs`/`component_uses` provenance (P19).
+    pub const fn pack_span(line: u32, col: u32) -> u32 {
+        (line << 12) | (col & 0xfff)
+    }
+
+    /// Unpack a 32-bit packed span token into `(line, col)`.
+    pub const fn unpack_span(packed: u32) -> (u32, u32) {
+        (packed >> 12, packed & 0xfff)
+    }
+
     /// Whether `region` is a synthetic arm carrier for a component def.
     pub fn is_component_region(&self, region: RegionsId) -> bool {
         self.component_defs
             .iter()
             .any(|d| self.arm(d.arm).region == region)
+    }
+
+    /// Whether `region` is a synthetic carrier for a `component_defs` body or a
+    /// `component_slot_fills` arm (not an authored view region).
+    pub fn is_component_carrier_region(&self, region: RegionsId) -> bool {
+        self.is_component_region(region)
+            || self
+                .component_slot_fills
+                .iter()
+                .any(|f| f.arm.is_some_and(|a| self.arm(a).region == region))
+    }
+
+    /// Whether `arm` lies inside a `component_defs` body or a `component_slot_fills` carrier.
+    pub fn is_inside_component_def(&self, mut arm: Option<ArmsId>) -> bool {
+        let mut depth = 0usize;
+        while let Some(a) = arm {
+            let reg = self.arm(a).region;
+            if self.is_component_carrier_region(reg) {
+                return true;
+            }
+            arm = self.region(reg).arm;
+            depth += 1;
+            if depth > self.regions.len() {
+                break;
+            }
+        }
+        false
+    }
+
+    /// If `region` is a synthetic arm carrier for a component def, return its `ComponentDefsId`.
+    pub fn component_def_for_region(&self, region: RegionsId) -> Option<ComponentDefsId> {
+        self.component_defs.iter().enumerate().find_map(|(i, d)| {
+            (self.arm(d.arm).region == region).then_some(ComponentDefsId(i as u32))
+        })
     }
 
     /// If `derive` is a value-prop placeholder of a compiled component def, return `(def, index)`.
@@ -782,6 +826,11 @@ impl Plan {
             let k = derive.checked_sub(d.props.start)?;
             (k < d.props.len).then_some((ComponentDefsId(i as u32), k))
         })
+    }
+
+    /// The owning region of a component-owned or route-screen-owned resource, if any.
+    pub fn resource_owner_region(&self, resource: &ResourcesRow) -> Option<RegionsId> {
+        resource.owner.map(|arm| self.arm(arm).region)
     }
 
     fn validate_components(&self) -> Result<(), PlanError> {
@@ -797,33 +846,90 @@ impl Plan {
             {
                 return Err(bad("component_defs", i, "props"));
             }
-        }
-        // A body holds no use, and a definition's region sits at the root: following a
-        // use to its definition never leads to another use, so no cycle and depth one.
-        // The site depth check before this bounds each walk up.
-        let body = |region: RegionsId| self.is_component_region(region);
-        for (i, d) in self.component_defs.iter().enumerate() {
+            if d.prop_slots < d.props.len {
+                return Err(bad("component_defs", i, "prop_slots"));
+            }
+            if d.local_state_slots
+                .iter()
+                .any(|s| self.slot(s).owner != Some(d.arm))
+            {
+                return Err(bad("component_defs", i, "local_state_slots"));
+            }
+            if d.derive_indices
+                .iter()
+                .any(|dv| !self.derive(dv).unsettled || self.derive(dv).owner != Some(d.arm))
+            {
+                return Err(bad("component_defs", i, "derive_indices"));
+            }
+            if d.resource_indices
+                .iter()
+                .any(|r| self.resource(r).owner != Some(d.arm))
+            {
+                return Err(bad("component_defs", i, "resource_indices"));
+            }
+            if let Some(root) = d.view_root {
+                if self.node(root).arm != Some(d.arm) {
+                    return Err(bad("component_defs", i, "view_root"));
+                }
+            }
             let region = self.region(self.arm(d.arm).region);
             if region.parent.is_some() || region.arm.is_some() {
                 return Err(bad("component_defs", i, "arm"));
             }
         }
+        // Check each use's arity and build def -> def call edges to reject recursive component cycles.
+        let mut edges: Vec<Vec<usize>> = vec![Vec::new(); self.component_defs.len()];
         for (i, u) in self.component_uses.iter().enumerate() {
-            if u.args.len != self.component_def(u.def).props.len {
+            let def = self.component_def(u.def);
+            if u.args.len != def.props.len {
                 return Err(bad("component_uses", i, "args"));
             }
+            let mut enclosing_def = None;
             let (mut node, mut arm) = (u.parent, u.arm);
             loop {
                 if let Some(n) = node {
                     (node, arm) = (self.node(n).parent, self.node(n).arm);
                 } else if let Some(a) = arm {
                     let region = self.arm(a).region;
-                    if body(region) {
-                        return Err(bad("component_uses", i, "arm"));
+                    if let Some(caller) = self.component_def_for_region(region) {
+                        enclosing_def = Some(caller.0 as usize);
+                        break;
                     }
                     (node, arm) = (self.region(region).parent, self.region(region).arm);
                 } else {
                     break;
+                }
+            }
+            if let Some(caller) = enclosing_def {
+                if caller == u.def.0 as usize {
+                    return Err(bad("component_uses", i, "arm"));
+                }
+                edges[caller].push(u.def.0 as usize);
+            }
+        }
+        // Reject cycles across component_defs (0 = unvisited, 1 = visiting, 2 = done).
+        let mut state = vec![0u8; self.component_defs.len()];
+        for start in 0..self.component_defs.len() {
+            if state[start] != 0 {
+                continue;
+            }
+            let mut stack = vec![(start, 0usize)];
+            state[start] = 1;
+            while let Some((cur, idx)) = stack.last_mut() {
+                if *idx == edges[*cur].len() {
+                    state[*cur] = 2;
+                    stack.pop();
+                    continue;
+                }
+                let next = edges[*cur][*idx];
+                *idx += 1;
+                match state[next] {
+                    0 => {
+                        state[next] = 1;
+                        stack.push((next, 0));
+                    }
+                    1 => return Err(bad("component_defs", next, "arm")),
+                    _ => {}
                 }
             }
         }

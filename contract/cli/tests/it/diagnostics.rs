@@ -761,7 +761,8 @@ fn a_child_action_cannot_write_its_parents_state() {
 fn the_plans_allowlist_is_every_slot_the_body_writes_or_sends_in_slot_order() {
     // Router state, a send, a branch, a repeat; a lifted child's slots stay its own.
     let source = "shape Reply\n  ok: bool\nroutes nav\n  home \"/\"\ncomponent App\n  state count = 0\n  state waiting = false\n  derive total = count + 1\n  resource data = load() as shape Reply\n  mutation result as shape Reply\n  action submit(value: number)\n    count = value\n    if value > 1\n      nav = push(nav, \"/\")\n      send result = save()\n    else\n      count = 0\n      send result = save()\n  action idle\n    focus(\"save\")\n  view\n    column\n      Child()\n      Child()\n      button \"Save\" press=submit(1) testId=\"save\"\ncomponent Child\n  state hidden = false\n  action hide\n    hidden = true\n  view\n    button \"child\" press=hide\n";
-    let writes = plan_writes(&contract::compile(source).unwrap());
+    let plan = contract::compile(source).unwrap();
+    let writes = plan_writes(&plan);
     let of = |name: &str| writes.iter().find(|(n, _)| n == name).unwrap().1.clone();
     assert_eq!(of("submit"), ["nav", "count", "result"]);
     assert_eq!(of("idle"), Vec::<String>::new());
@@ -769,11 +770,12 @@ fn the_plans_allowlist_is_every_slot_the_body_writes_or_sends_in_slot_order() {
         .iter()
         .filter(|(n, _)| n != "submit" && n != "idle")
         .collect();
-    assert_eq!(hides.len(), 2, "{writes:?}");
-    for (_, slots) in hides {
-        assert_eq!(slots.len(), 1, "{writes:?}");
-        assert!(slots[0].contains("hidden"), "{writes:?}");
-    }
+    assert_eq!(
+        (plan.component_defs.len(), plan.component_uses.len()),
+        (1, 2)
+    );
+    assert_eq!(hides.len(), 1, "{writes:?}");
+    assert_eq!(hides[0].1, ["hidden"], "{writes:?}");
 }
 
 #[test]

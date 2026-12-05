@@ -18,9 +18,10 @@ namespace Contract.ExpandFrame
 open Contract Components CompSem CompSemFacts Expand ExpandSubst
 
 /-- The names an instance's frame reads besides locals: its component's
-derives, states and device resources, and its props and injects. -/
+derives, states, device resources, and owned resources, plus its props and injects. -/
 def frameNames (C : CComponent) (binds : List (String × Expr × Frame × Locals)) : List String :=
-  C.derives.map (·.name) ++ C.states.map (·.name) ++ (binds.map (·.1) ++ C.deviceResources.map (·.name))
+  C.derives.map (·.name) ++ C.states.map (·.name) ++
+    (binds.map (·.1) ++ (C.deviceResources.map (·.name) ++ C.ownedResources.map (·.name)))
 
 open Classical in
 /-- What name `x` reads in the frame, if it reads anything. -/
@@ -121,9 +122,13 @@ theorem cvar_mem {n ce c id binds x v} {C : CComponent} (hC : ce.comp c = .ok C)
             · obtain ⟨b', hb', hb'x⟩ := ih hb; exact ⟨b', by simp [hb'], hb'x⟩
         · split at h
           · rename_i hr
-            right; right
+            right; right; left
             simpa only [List.any_eq_true, beq_iff_eq] using hr
-          · simp at h
+          · split at h
+            · rename_i ho
+              right; right; right
+              simpa only [List.any_eq_true, beq_iff_eq] using ho
+            · simp at h
 
 /-! ## The frame's evaluator is the flat one over the frame environment -/
 

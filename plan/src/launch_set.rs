@@ -145,9 +145,20 @@ impl<'p> Lookup<'p> for Index<'p> {
 #[derive(Clone)]
 enum Abs<V = Value> {
     Router,
+    RouteStack,
     Entry,
     Params,
     Term(Launch<V>),
+}
+
+/// Optional frame context when deriving a launch row for an owned resource
+/// (`resources[].owner == Some(arm)`, LLP 1210.002 D2).
+#[derive(Clone, Copy, Default)]
+struct FrameCtx {
+    /// Active component use site when evaluating a `component_defs`-owned resource.
+    component_use: Option<crate::ComponentUsesId>,
+    /// Whether `LoadItem(0)` binds the launch route's top `Entry` (e.g., `for e in stack(nav)`).
+    item_is_entry: bool,
 }
 
 impl<S: for<'a> From<&'a str>> LaunchSet<S> {
@@ -182,12 +193,25 @@ impl<S: for<'a> From<&'a str>> LaunchSet<S> {
             // The gate is read first, so that a refusal keeps it, and charged to the
             // resource's allowance as its arguments and headers are. A resource with no `when`
             // is gated on `true`, a node of its row.
-            reads.spent = [0, u32::from(r.gate.len == 0), 0];
+            reads.spent = [0, u32::from(r.gate.len == 0 && r.owner.is_none()), 0];
             reads.visits[2] = reads.visits[2].saturating_add(reads.spent[1]);
-            let mut gate = (r.gate.iter().next())
-                .map_or(Ok(Launch::Literal(Value::Bool(true))), |g| {
-                    decided(plan.arg(g).expr, (&mut reads, &mut lookup))
-                });
+            let (owner_gate, ctx) = match r.owner {
+                None => (Ok(None), FrameCtx::default()),
+                Some(arm) => match owner_context(plan, arm, (&mut reads, &mut lookup)) {
+                    Ok((og, ctx)) => (Ok(og), ctx),
+                    Err(why) => (Err(why), FrameCtx::default()),
+                },
+            };
+            let mut gate = match owner_gate {
+                Err(why) => Err(why),
+                Ok(owner_gate) => {
+                    let res_gate = (r.gate.iter().next())
+                        .map_or(Ok(Launch::Literal(Value::Bool(true))), |g| {
+                            decided_in(plan.arg(g).expr, ctx, (&mut reads, &mut lookup))
+                        });
+                    combine_gates(owner_gate, res_gate, &mut reads)
+                }
+            };
             let why = match fetch {
                 _ if !r.each.is_empty() || placeholder => "not a root resource",
                 _ if r.initial.len > 0 => "answered at build",
@@ -202,36 +226,38 @@ impl<S: for<'a> From<&'a str>> LaunchSet<S> {
                     (parts, _) if parts.iter().any(|(_, v)| v.contains('{')) => {
                         "a templated header"
                     }
-                    (parts, lookup) => match read(r, &mut gate, &parts, (&mut reads, lookup)) {
-                        Err(why) => why,
-                        // The ninth row discards the set; none is built past it.
-                        Ok((gate, _)) if rows.len() == LAUNCH_ROWS || !over.is_empty() => {
-                            over.extend(rows.drain(..).map(|w| (w.resource, w.gate)));
-                            over.push((name.into(), gate));
-                            continue;
+                    (parts, lookup) => {
+                        match read(r, &mut gate, &parts, ctx, (&mut reads, lookup)) {
+                            Err(why) => why,
+                            // The ninth row discards the set; none is built past it.
+                            Ok((gate, _)) if rows.len() == LAUNCH_ROWS || !over.is_empty() => {
+                                over.extend(rows.drain(..).map(|w| (w.resource, w.gate)));
+                                over.push((name.into(), gate));
+                                continue;
+                            }
+                            Ok((gate, args)) => {
+                                let text = |id| S::from(plan.str(id));
+                                let names = plan.fetch_parts(f.params).map(|(n, _)| S::from(n));
+                                let accept =
+                                    parts.iter().any(|(n, _)| n.eq_ignore_ascii_case("accept"));
+                                let default = (!accept).then_some(("Accept", "application/json"));
+                                reads.visits[6] += 1;
+                                rows.push(LaunchRow {
+                                    resource: name.into(),
+                                    source: text(r.source),
+                                    method: text(f.method),
+                                    url: text(f.url),
+                                    origin: text(f.origin),
+                                    headers: (parts.into_iter().chain(default))
+                                        .map(|(n, v)| (n.into(), v.into()))
+                                        .collect(),
+                                    gate,
+                                    args: names.zip(args).collect(),
+                                });
+                                continue;
+                            }
                         }
-                        Ok((gate, args)) => {
-                            let text = |id| S::from(plan.str(id));
-                            let names = plan.fetch_parts(f.params).map(|(n, _)| S::from(n));
-                            let accept =
-                                parts.iter().any(|(n, _)| n.eq_ignore_ascii_case("accept"));
-                            let default = (!accept).then_some(("Accept", "application/json"));
-                            reads.visits[6] += 1;
-                            rows.push(LaunchRow {
-                                resource: name.into(),
-                                source: text(r.source),
-                                method: text(f.method),
-                                url: text(f.url),
-                                origin: text(f.origin),
-                                headers: (parts.into_iter().chain(default))
-                                    .map(|(n, v)| (n.into(), v.into()))
-                                    .collect(),
-                                gate,
-                                args: names.zip(args).collect(),
-                            });
-                            continue;
-                        }
-                    },
+                    }
                 },
             };
             refused.push((name.into(), why, gate.ok()));
@@ -258,13 +284,14 @@ fn read<'p, L: Lookup<'p>>(
     r: &crate::ResourcesRow,
     gate: &mut Result<Launch, &'static str>,
     headers: &[(&str, &str)],
+    ctx: FrameCtx,
     (reads, lookup): (&mut Reads<'p>, &mut L),
 ) -> Result<(Launch, Vec<Launch>), &'static str> {
     let never = *gate.as_ref().map_err(|why| *why)? == Launch::Literal(Value::Bool(false));
     let text = (headers.iter()).fold(0, |n: usize, (k, v)| n.saturating_add(k.len() + v.len()));
     reads.spend([0, 0, u32::try_from(text).unwrap_or(u32::MAX)])?;
     let args = (r.args.iter())
-        .map(|a| decided(reads.plan.arg(a).expr, (reads, &mut *lookup)))
+        .map(|a| decided_in(reads.plan.arg(a).expr, ctx, (reads, &mut *lookup)))
         .collect::<Result<Vec<_>, _>>()?;
     // An argument names a value, or chooses between two of one kind.
     fn named(a: &Launch) -> Result<(), &'static str> {
@@ -282,12 +309,129 @@ fn read<'p, L: Lookup<'p>>(
     }
 }
 
-/// What the launch URL decides of `code`.
-fn decided<'p, L: Lookup<'p>>(
+/// Combine an owning arm's launch gate with the resource's own `when` gate.
+fn combine_gates(
+    owner: Option<Launch>,
+    resource: Result<Launch, &'static str>,
+    reads: &mut Reads<'_>,
+) -> Result<Launch, &'static str> {
+    let res = resource?;
+    match (owner, res) {
+        (None, r) => Ok(r),
+        (Some(o), Launch::Literal(Value::Bool(true))) => Ok(o),
+        (Some(Launch::Literal(Value::Bool(true))), r) => Ok(r),
+        (Some(Launch::Literal(Value::Bool(false))), _)
+        | (_, Launch::Literal(Value::Bool(false))) => Ok(Launch::Literal(Value::Bool(false))),
+        (Some(o), r) => {
+            reads.spend([0, 2, 0])?;
+            Ok(Launch::If(
+                Box::new(o),
+                Box::new(r),
+                Box::new(Launch::Literal(Value::Bool(false))),
+            ))
+        }
+    }
+}
+
+/// Derive the launch gate and frame context of an arm-owned resource (a route screen
+/// component def or a route-gated `When` arm).
+fn owner_context<'p, L: Lookup<'p>>(
+    plan: &'p Plan,
+    arm: crate::ArmsId,
+    (reads, lookup): (&mut Reads<'p>, &mut L),
+) -> Result<(Option<Launch>, FrameCtx), &'static str> {
+    let region = plan.arm(arm).region;
+    let (mut cur_node, mut cur_arm, component_use) =
+        if let Some(def_id) = plan.component_def_for_region(region) {
+            let mut matches = plan
+                .component_uses
+                .iter()
+                .enumerate()
+                .filter(|(_, u)| u.def == def_id);
+            let Some((idx, u)) = matches.next() else {
+                return Err("not a root resource");
+            };
+            if matches.next().is_some() {
+                return Err("not a root resource");
+            }
+            (u.parent, u.arm, Some(crate::ComponentUsesId(idx as u32)))
+        } else {
+            (None, Some(arm), None)
+        };
+    // Collect enclosing arms from innermost to outermost.
+    let mut arms = Vec::new();
+    let mut steps = 0usize;
+    loop {
+        steps += 1;
+        if steps > crate::MAX_SITE_DEPTH {
+            return Err("not a root resource");
+        }
+        if let Some(n) = cur_node {
+            let row = plan.node(n);
+            (cur_node, cur_arm) = (row.parent, row.arm);
+        } else if let Some(a) = cur_arm {
+            arms.push(a);
+            let r = plan.region(plan.arm(a).region);
+            (cur_node, cur_arm) = (r.parent, r.arm);
+        } else {
+            break;
+        }
+    }
+    let mut item_is_entry = false;
+    let mut gate: Option<Launch> = None;
+    for a in arms.into_iter().rev() {
+        let r_id = plan.arm(a).region;
+        let r = plan.region(r_id);
+        let arm_index = a.0.saturating_sub(r.arms.start);
+        match r.kind {
+            crate::RegionKind::Each => {
+                let outer_ctx = FrameCtx {
+                    component_use: None,
+                    item_is_entry,
+                };
+                match body(r.subject, 0, vec![], vec![], outer_ctx, (reads, lookup))? {
+                    Abs::RouteStack => item_is_entry = true,
+                    _ => return Err("not a root resource"),
+                }
+            }
+            crate::RegionKind::When => {
+                let outer_ctx = FrameCtx {
+                    component_use: None,
+                    item_is_entry,
+                };
+                let cond = decided_in(r.subject, outer_ctx, (reads, lookup))?;
+                let branch = if arm_index == 0 {
+                    cond
+                } else {
+                    match cond {
+                        Launch::Literal(Value::Bool(b)) => Launch::Literal(Value::Bool(!b)),
+                        other => {
+                            reads.spend([0, 1, 0])?;
+                            Launch::Not(Box::new(other))
+                        }
+                    }
+                };
+                gate = Some(combine_gates(gate, Ok(branch), reads)?);
+            }
+            crate::RegionKind::Match => return Err("not a root resource"),
+        }
+    }
+    Ok((
+        gate,
+        FrameCtx {
+            component_use,
+            item_is_entry,
+        },
+    ))
+}
+
+/// What the launch URL decides of `code` in `ctx`.
+fn decided_in<'p, L: Lookup<'p>>(
     code: crate::Code,
+    ctx: FrameCtx,
     at: (&mut Reads<'p>, &mut L),
 ) -> Result<Launch, &'static str> {
-    match body(code, 0, vec![], vec![], at)? {
+    match body(code, 0, vec![], vec![], ctx, at)? {
         Abs::Term(t) => Ok(t),
         _ => Err("computed"),
     }
@@ -301,6 +445,7 @@ fn body<'p, L: Lookup<'p>>(
     mut pc: usize,
     mut stack: Vec<Abs>,
     mut locals: Vec<(Abs, bool)>,
+    ctx: FrameCtx,
     (reads, lookup): (&mut Reads<'p>, &mut L),
 ) -> Result<Abs, &'static str> {
     let (plan, bytes) = (reads.plan, reads.plan.code(code));
@@ -338,13 +483,44 @@ fn body<'p, L: Lookup<'p>>(
                 0,
                 vec![],
                 vec![],
+                FrameCtx::default(),
                 (reads, lookup),
             )?,
+            (O::LoadDerive, _) if ctx.component_use.is_some() => {
+                let use_id = ctx.component_use.unwrap();
+                let u = plan.component_use(use_id);
+                let def = plan.component_def(u.def);
+                if let Some((def_id, prop_idx)) = plan.component_prop(n as u32) {
+                    if def_id == u.def {
+                        let arg_code = plan.arg(crate::ArgsId(u.args.start + prop_idx)).expr;
+                        let caller_ctx = FrameCtx {
+                            component_use: None,
+                            item_is_entry: ctx.item_is_entry,
+                        };
+                        body(arg_code, 0, vec![], vec![], caller_ctx, (reads, lookup))?
+                    } else {
+                        return Err("reads below the root");
+                    }
+                } else if plan.derives[n as usize].owner == Some(def.arm) {
+                    body(
+                        plan.derives[n as usize].body,
+                        0,
+                        vec![],
+                        vec![],
+                        ctx,
+                        (reads, lookup),
+                    )?
+                } else {
+                    return Err("reads below the root");
+                }
+            }
+            (O::LoadItem, _) if n == 0 && ctx.item_is_entry => Abs::Entry,
             (O::LoadParam | O::LoadItem | O::LoadBound | O::LoadIndex | O::LoadDerive, _) => {
                 return Err("reads below the root")
             }
             (O::Call, _) => match (Stdlib::from_wire(n as u8), stack.pop()) {
                 (Some(Stdlib::Top), Some(Abs::Router)) => Abs::Entry,
+                (Some(Stdlib::Stack), Some(Abs::Router)) => Abs::RouteStack,
                 (Some(Stdlib::SearchParam), Some(Abs::Term(Launch::Literal(q)))) => {
                     match (stack.pop(), q.as_str()) {
                         (Some(Abs::Entry), Some(q)) => Abs::Term(Launch::Query(q.into())),
@@ -416,8 +592,15 @@ fn body<'p, L: Lookup<'p>>(
                 c => {
                     let [made, text] = nodes(stack.iter().chain(locals.iter().map(|l| &l.0)));
                     reads.spend([0, made, text])?;
-                    let yes = body(code, pc, stack.clone(), locals.clone(), (reads, lookup))?;
-                    let no = body(code, n as usize, stack, locals, (reads, lookup))?;
+                    let yes = body(
+                        code,
+                        pc,
+                        stack.clone(),
+                        locals.clone(),
+                        ctx,
+                        (reads, lookup),
+                    )?;
+                    let no = body(code, n as usize, stack, locals, ctx, (reads, lookup))?;
                     return match (yes, no) {
                         (Abs::Term(a), Abs::Term(b)) => {
                             reads.spend([0, 1, 0])?;
@@ -434,7 +617,9 @@ fn body<'p, L: Lookup<'p>>(
         // a derive's were counted as its body made them. A string literal is charged its
         // text, which a query parameter it names takes.
         let [made, text] = match (op, &pushed) {
-            (O::LoadDerive, _) | (_, Abs::Router | Abs::Entry | Abs::Params) => [0, 0],
+            (O::LoadDerive, _) | (_, Abs::Router | Abs::RouteStack | Abs::Entry | Abs::Params) => {
+                [0, 0]
+            }
             (O::Str, a) => nodes([a]),
             (O::Ne, _) => [2, 0],
             _ => [1, 0],

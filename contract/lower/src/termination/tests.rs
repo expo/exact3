@@ -318,7 +318,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
     }
     let classified = [
         // Admission and delivery.
-        ("resources", "name source args context ty initial initial_args reader placeholder placeholder_value each transient keep gate"),
+        ("resources", "name source args context ty initial initial_args reader placeholder placeholder_value each transient keep gate owner"),
         ("mutations", "name slot ty refreshes then mode"),
         ("sources", "name params ty"),
         ("modules", "source extension package declared send live request sync substitute"),
@@ -349,8 +349,9 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("nodes", "node_type parent arm order bindings handlers surface"),
         ("bindings", "kind id expr written"),
         ("looks", "node state bindings"),
-        ("component_defs", "name arm props"),
-        ("component_uses", "def parent arm order args"),
+        ("component_defs", "name arm props prop_slots local_state_slots derive_indices action_indices resource_indices view_root def_span"),
+        ("component_slot_fills", "slot_site_id node arm order"),
+        ("component_uses", "def parent arm order args slot_fill_refs call_site_span"),
         // Declarations and literal data.
         ("types", "kind elem fields name"),
         ("list_maxima", "maximum"),

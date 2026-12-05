@@ -233,6 +233,13 @@ fn walk_use(
                         return Err(checks::unknown_props(target_c, args, a.span));
                     }
                 }
+                if actions && !children.is_empty() && !target_c.slot {
+                    return err(
+                        "syntax-no-slot",
+                        format!("`{name}` has no `slot` and cannot take child nodes"),
+                        *span,
+                    );
+                }
             }
             Node::Element { children, .. } => {
                 walk_uses(children, scope, types, file, actions, sink)
@@ -419,4 +426,142 @@ fn in_child(file: &File, span: Span) -> bool {
         .filter(|(_, c)| c.span.source_id == span.source_id && c.span.line <= span.line)
         .max_by_key(|(_, c)| c.span.line)
         .is_some_and(|(i, _)| i > 0)
+}
+
+/// Whether `name` is a route screen component: the file declares `routes`, `name` is used
+/// in the root view at least once, and every use sits inside a route-matching branch
+/// (never inside a non-stack data `for` loop). Route screen components may own local
+/// `resource`s alongside local `state` (LLP 1210.002 D2).
+pub fn is_route_screen_component(file: &File, name: &str) -> bool {
+    let Some(routes) = &file.routes else {
+        return false;
+    };
+    let Some(root) = file.components.first() else {
+        return false;
+    };
+    fn is_route_cond(expr: &Expr, slot: &str) -> bool {
+        match expr {
+            Expr::Binary(
+                contract_syntax::BinOp::Eq
+                | contract_syntax::BinOp::Ne
+                | contract_syntax::BinOp::And
+                | contract_syntax::BinOp::Or,
+                l,
+                r,
+                _,
+            ) => is_route_cond(l, slot) || is_route_cond(r, slot),
+            Expr::Member(base, field, _) if field == "name" => {
+                matches!(&**base, Expr::Ident(..))
+                    || matches!(
+                        &**base,
+                        Expr::Call(f, args, _)
+                            if f == "top"
+                                && matches!(args.as_slice(), [Expr::Ident(n, _)] if n == slot)
+                    )
+            }
+            _ => false,
+        }
+    }
+    fn is_stack_list(expr: &Expr, slot: &str) -> bool {
+        match expr {
+            Expr::Call(f, args, _) => {
+                f == "stack" && matches!(args.as_slice(), [Expr::Ident(n, _)] if n == slot)
+            }
+            Expr::Member(_, field, _) => field == "stack",
+            _ => false,
+        }
+    }
+    fn walk(
+        nodes: &[contract_syntax::Node],
+        name: &str,
+        slot: &str,
+        in_route_branch: bool,
+        in_data_each: bool,
+        found: &mut bool,
+    ) -> bool {
+        for n in nodes {
+            match n {
+                contract_syntax::Node::Use {
+                    name: u, children, ..
+                } => {
+                    if u == name {
+                        if !in_route_branch || in_data_each {
+                            return false;
+                        }
+                        *found = true;
+                    }
+                    if !walk(children, name, slot, in_route_branch, in_data_each, found) {
+                        return false;
+                    }
+                }
+                contract_syntax::Node::When {
+                    cond,
+                    then,
+                    otherwise,
+                    ..
+                } => {
+                    let route_here = in_route_branch || is_route_cond(cond, slot);
+                    if !walk(then, name, slot, route_here, in_data_each, found)
+                        || !walk(otherwise, name, slot, route_here, in_data_each, found)
+                    {
+                        return false;
+                    }
+                }
+                contract_syntax::Node::Each { list, body, .. } => {
+                    let data_each = in_data_each || !is_stack_list(list, slot);
+                    if !walk(body, name, slot, in_route_branch, data_each, found) {
+                        return false;
+                    }
+                }
+                contract_syntax::Node::Match { some, none, .. } => {
+                    if !walk(&some.1, name, slot, in_route_branch, in_data_each, found)
+                        || !walk(none, name, slot, in_route_branch, in_data_each, found)
+                    {
+                        return false;
+                    }
+                }
+                contract_syntax::Node::Element { children, .. } => {
+                    if !walk(children, name, slot, in_route_branch, in_data_each, found) {
+                        return false;
+                    }
+                }
+                contract_syntax::Node::Children { .. } => {}
+            }
+        }
+        true
+    }
+    let mut found = false;
+    let ok = walk(&root.view, name, &routes.slot, false, false, &mut found);
+    // Also reject if any non-root component uses it directly.
+    let used_in_child = file.components.iter().skip(1).any(|c| {
+        contract_syntax::Node::walk(&c.view)
+            .any(|n| matches!(n, contract_syntax::Node::Use { name: u, .. } if u == name))
+    });
+    ok && found && !used_in_child
+}
+
+/// Type-check an already selectively-expanded root against `types` (LLP 1210.002 D1).
+pub fn check_expanded_root(
+    file: &File,
+    types: &Types,
+    expanded: &contract_syntax::Expanded,
+) -> ComponentTypes {
+    let mut sink = Sink::default();
+    let mut ct =
+        crate::component::check_component(&expanded.root, types, Some(&expanded.owners), &mut sink);
+    for row in file.routes.iter().flat_map(|r| &r.rows) {
+        for field in row.fields.iter().filter(|f| f.name == "pages") {
+            let _ = crate::routes::pages_source(row, field, &mut ct);
+        }
+    }
+    for (ci, c) in file.components.iter().enumerate().skip(1) {
+        if is_route_screen_component(file, &c.name) {
+            for (name, sig) in &types.components[ci].sources {
+                ct.sources
+                    .entry(name.clone())
+                    .or_insert_with(|| sig.clone());
+            }
+        }
+    }
+    ct
 }

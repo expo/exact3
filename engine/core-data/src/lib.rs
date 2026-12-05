@@ -889,7 +889,7 @@ pub fn stand_in_fits(plan: &Plan, ty: TypesId) -> bool {
         .is_some_and(|&(depth, size)| depth <= TYPE_DEPTH && size <= STAND_IN_VALUES)
 }
 
-fn zero(plan: &Plan, ty: TypesId) -> Option<Value> {
+pub fn zero(plan: &Plan, ty: TypesId) -> Option<Value> {
     let row = plan.type_(ty);
     Some(match row.kind {
         TypeKind::Number => Value::Number(0.),

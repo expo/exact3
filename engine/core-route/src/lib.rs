@@ -2,7 +2,8 @@
 //! The format's positional Router, Tab, Entry and Params values at the
 //! boundary to the pure route operations.
 use exact_plan::{Plan, Value};
-use exact_route::{Entry, Router, Tab, Table};
+pub use exact_route::{top, Entry, Router};
+use exact_route::{Tab, Table};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 

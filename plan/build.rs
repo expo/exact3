@@ -433,7 +433,31 @@ fn main() {
         .find(|t| t.format_extension && !t.component_extension)
         .unwrap()
         .name;
-    let self_components = "!self.component_defs.is_empty() || !self.component_uses.is_empty()";
+    let comp_tables: Vec<&Table> = schema
+        .tables
+        .iter()
+        .filter(|t| t.component_extension)
+        .collect();
+    let self_components = comp_tables
+        .iter()
+        .map(|t| format!("!self.{}.is_empty()", t.name))
+        .collect::<Vec<_>>()
+        .join(" || ");
+    let plan_components_empty = comp_tables
+        .iter()
+        .map(|t| format!("plan.{}.is_empty()", t.name))
+        .collect::<Vec<_>>()
+        .join(" && ");
+    let comp_names = comp_tables
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let comp_ret_types = comp_tables
+        .iter()
+        .map(|t| format!("Vec<{}Row>", pascal(&t.name)))
+        .collect::<Vec<_>>()
+        .join(", ");
     let digest = format_digest::base_digest(value.clone());
     let extended_digest = format_digest::extended_digest(value.clone());
     let components_digest = format_digest::digest(value);
@@ -1281,7 +1305,7 @@ fn main() {
             let _ = writeln!(w, "        if let Some(bytes) = lent {{ if !s.failed() {{ {} = Rows::lent(&bytes[at..s.position()]); }} }}", t.name);
         }
     }
-    let _ = writeln!(w, "        let (component_defs, component_uses) = if EXT && components {{ Self::read_components(&mut s) }} else {{ Default::default() }};");
+    let _ = writeln!(w, "        let ({comp_names}) = if EXT && components {{ Self::read_components(&mut s) }} else {{ Default::default() }};");
     let _ = writeln!(w, "        let r = s.finish()?; if !r.is_empty() {{ return Err(PlanError::TrailingBytes(r.remaining())); }}");
     let _ = write!(
         w,
@@ -1295,13 +1319,16 @@ fn main() {
     }
     let _ = writeln!(w, " }};");
     let _ = writeln!(w, "        if extended && plan.{extension}.is_empty() {{ return Err(PlanError::BadReference {{ table: \"{extension}\", row: 0, field: \"count\" }}); }}");
-    let _ = writeln!(w, "        if EXT && components {{ if plan.component_defs.is_empty() && plan.component_uses.is_empty() {{ return Err(PlanError::BadReference {{ table: \"component_defs\", row: 0, field: \"count\" }}); }} plan.validate_component_rows()?; }}");
+    let _ = writeln!(w, "        if EXT && components {{ if {plan_components_empty} {{ return Err(PlanError::BadReference {{ table: \"component_defs\", row: 0, field: \"count\" }}); }} plan.validate_component_rows()?; }}");
     let _ = writeln!(w, "        plan.validate_base()?; Ok(plan) }}");
-    let _ = writeln!(w, "    fn read_components(s: &mut crate::bytes::Sticky<'_>) -> (Vec<ComponentDefsRow>, Vec<ComponentUsesRow>) {{");
+    let _ = writeln!(
+        w,
+        "    fn read_components(s: &mut crate::bytes::Sticky<'_>) -> ({comp_ret_types}) {{"
+    );
     w.push_str(&component_read);
-    let _ = writeln!(w, "        (component_defs, component_uses) }}");
+    let _ = writeln!(w, "        ({comp_names}) }}");
     let mut component_validate =
-        String::from("    fn validate_component_rows(&self) -> Result<(), PlanError> { let strings = self.strings.len() as u64;\n");
+        String::from("    fn validate_component_rows(&self) -> Result<(), PlanError> { let strings = self.strings.len() as u64; let _ = strings;\n");
     // validate
     let _ = writeln!(w, "    /// Check every cross-reference. A compiler-built plan must pass this before it is encoded; a decoded plan has passed it.");
     let _ = writeln!(w, "    pub fn validate(&self) -> Result<(), PlanError> {{ self.validate_base()?; self.validate_component_rows() }}");

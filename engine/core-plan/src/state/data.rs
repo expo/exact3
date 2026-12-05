@@ -129,6 +129,19 @@ pub(super) fn boot_question(
     questions: &mut BTreeMap<usize, Question>,
     resource: usize,
 ) -> Result<(), String> {
+    if plan.resources[resource].owner.is_some() {
+        state
+            .data
+            .as_mut()
+            .expect("selected resources")
+            .bind(resource, state.graph.bindings.len());
+        state.graph.subscribe(Binding {
+            target: Destination::Resource(resource),
+            body: Vec::new(),
+            reads: BTreeSet::new(),
+        });
+        return Ok(());
+    }
     let mut scope = Image::<true>::new(state, changes);
     scope.questions = Some(questions);
     let question = ask(plan, state, resource, &mut scope, false, None)

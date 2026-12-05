@@ -85,6 +85,8 @@ struct State {
     derives: Vec<Option<Derived>>,
     executable: BTreeMap<u32, std::rc::Rc<[Step]>>,
     actions: Vec<Vec<Step>>,
+    components: Option<crate::components::ComponentRuntime>,
+    last_cancelled_tickets: Vec<u64>,
 }
 impl State {
     fn columns<const SELECT: u16>(&self) -> Option<&'static crate::ColumnLink> {
@@ -131,6 +133,7 @@ pub type ActionError = exact_core::vm::action::ActionFault<ActionsId, EventError
 
 mod actions;
 mod columns;
+mod components;
 mod data;
 pub(crate) mod rows;
 pub(crate) mod scheduled;

@@ -166,6 +166,9 @@ pub(crate) fn state<D: DataSource>(r: &mut Runner<D>, plan: &Plan, out: &mut Vec
         }
     }
     for res in &plan.resources {
+        if res.owner.is_some() {
+            continue;
+        }
         let name = plan.str(res.name);
         if let Some(v) = r.resource(name) {
             out.push(format!("resource {name} {}", value(v)));

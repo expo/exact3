@@ -1296,7 +1296,27 @@ fn check_with_sites(
     // child's own declarations, lifted in — what lowering will lower.
     // A use that cannot be expanded is refused and left out; the rest of the
     // root is still checked, what it lacked reading as `?`.
-    let (mut expanded, refused) = contract_syntax::expand_checked(&called, capture_sites);
+    let route_resource_components: std::collections::BTreeSet<String> = called
+        .components
+        .iter()
+        .skip(1)
+        .filter(|c| {
+            is_route_screen_component(&called, &c.name)
+                && c.resources
+                    .iter()
+                    .any(|r| !contract_syntax::inline::reads_device(r))
+        })
+        .map(|c| c.name.clone())
+        .collect();
+    let (mut expanded, refused) = if route_resource_components.is_empty() {
+        contract_syntax::expand_checked(&called, capture_sites)
+    } else {
+        contract_syntax::expand_checked_selective(
+            &called,
+            capture_sites,
+            &route_resource_components,
+        )
+    };
     for e in refused {
         sink.push(TypeError {
             id: e.id,
@@ -1332,18 +1352,22 @@ fn check_with_sites(
     }
 }
 
+pub use uses::{check_expanded_root, is_route_screen_component};
+
 /// Children are views over their props, checked standalone before the
 /// root inlines them, so an error in a child is reported in its own terms.
 fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
     // A child may own `state`, `derive`, and `action` (LLP 1017 P4c: its
-    // instances' own), never a `resource`, `mutation`, or `task` — a row
-    // must not open N requests, and only the root has a clock — but it may
-    // read the device's facts, which open none (`DEVICE_FACTS`).
+    // instances' own); route screen components may also own local `resource`s
+    // (LLP 1210.002 D2). Other child components never own a `resource`, `mutation`,
+    // or `task` — a row must not open N requests, and only the root has a clock —
+    // though any child may read `DEVICE_FACTS`.
     for c in file.components.iter().skip(1) {
-        let data = c
-            .resources
-            .iter()
-            .any(|r| !contract_syntax::inline::reads_device(r));
+        let route_screen = is_route_screen_component(file, &c.name);
+        let data = !route_screen
+            && c.resources
+                .iter()
+                .any(|r| !contract_syntax::inline::reads_device(r));
         if data || !c.mutations.is_empty() || !c.tasks.is_empty() {
             let span = c
                 .resources
@@ -1382,6 +1406,31 @@ fn check_root(
     let independent = sink.errors.len();
     types.components[0] =
         component::check_component(&expanded.root, types, Some(&expanded.owners), sink);
+    // Merge route-screen owned resource source signatures into the root's source table
+    // so `declare_sources` emits signatures for them and cross-screen disagreements fail.
+    let screen_sources: Vec<(String, Vec<Ty>, Ty, Span)> = file
+        .components
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter(|(_, c)| is_route_screen_component(file, &c.name))
+        .flat_map(|(ci, c)| {
+            types.components[ci]
+                .sources
+                .iter()
+                .map(move |(n, (ps, r))| (n.clone(), ps.clone(), r.clone(), c.span))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    for (name, params, ret, span) in screen_sources {
+        sink.keep_unit(record_source(
+            &mut types.components[0],
+            &name,
+            params,
+            ret,
+            span,
+        ));
+    }
     // @ref LLP 1048.000 D2 — each route's `pages=` source, in the root's seam.
     for row in file.routes.iter().flat_map(|r| &r.rows) {
         for field in row.fields.iter().filter(|f| f.name == "pages") {

@@ -99,6 +99,30 @@ where
         )
     }
 
+    /// Replace the top route entry at the same stack depth, minting a fresh `VisitId`
+    /// when the entity changes (route name, path parameter, or declared identity query),
+    /// atomically retiring screen-local state and cancelling in-flight owned resources
+    /// (LLP 1209 D1, LLP 1210.002 D2).
+    pub fn replace(&mut self, location: &str) -> Verdict {
+        let mut writes = Vec::new();
+        let verdict = self.navigate(
+            |table, router| exact_route::replace_entity(table, router, location, &[]).0,
+            &mut writes,
+        );
+        self.record(Cause::Open(self.url.clone()), verdict, writes);
+        verdict
+    }
+
+    /// Inspect the live underlying `Session`, including frame-scoped `components()`.
+    pub fn session(&self) -> Option<&Session<DATA, SELECT>> {
+        self.session.as_ref()
+    }
+
+    /// Mutably access the live underlying `Session`, including frame-scoped `components_mut()`.
+    pub fn session_mut(&mut self) -> Option<&mut Session<DATA, SELECT>> {
+        self.session.as_mut()
+    }
+
     /// Pop the selected stack; a root is unchanged.
     pub(super) fn back(&mut self, writes: &mut Vec<Write>) -> Verdict {
         #[cfg(test)]

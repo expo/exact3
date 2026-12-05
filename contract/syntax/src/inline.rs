@@ -192,6 +192,16 @@ pub fn expand_checked(file: &File, mapped: bool) -> (Expanded, Vec<SyntaxError>)
     expand_with_sites(file, mapped, false, None)
 }
 
+/// [`expand_checked`] while keeping uses of components in `compiled` unexpanded
+/// (e.g. route-screen components that own local `resource`s; LLP 1210.002 D2).
+pub fn expand_checked_selective(
+    file: &File,
+    mapped: bool,
+    compiled: &BTreeSet<String>,
+) -> (Expanded, Vec<SyntaxError>) {
+    expand_with_sites(file, mapped, false, Some(compiled))
+}
+
 /// [`expand_all`] with every typed prop's and inject's argument ascribed
 /// its declared type ([`Expr::Typed`]), so the expansion alone says what
 /// each use was checked against: what `contract lean` embeds, for the
@@ -594,7 +604,7 @@ fn inline_nodes(
                 args,
                 children,
                 span,
-            } if children.is_empty() && ctx.compiled.is_some_and(|set| set.contains(name)) => {
+            } if ctx.compiled.is_some_and(|set| set.contains(name)) => {
                 ctx.instances.push(Instance {
                     component: name.clone(),
                     parent: Some(ctx.instance),
@@ -609,10 +619,15 @@ fn inline_nodes(
                         written: a.written,
                     })
                     .collect();
+                let children = if children.is_empty() {
+                    Vec::new()
+                } else {
+                    inline_nodes(children, subst, ctx)?
+                };
                 out.push(Node::Use {
                     name: name.clone(),
                     args,
-                    children: Vec::new(),
+                    children,
                     span: *span,
                 });
             }

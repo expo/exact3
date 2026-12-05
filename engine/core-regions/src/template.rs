@@ -175,8 +175,13 @@ pub fn interval(p: &Plan) -> Option<exact_core::keyed::schedule::Interval<NodesI
     exact_core::keyed::schedule::Interval::common(
         p.regions
             .iter()
-            .filter(|r| r.arm.is_none())
-            .map(|r| (r.parent, r.order)),
+            .enumerate()
+            .filter(|(i, r)| {
+                r.arm.is_none()
+                    && !p.is_component_carrier_region(exact_plan::RegionsId(*i as u32))
+                    && !p.is_inside_component_def(r.arm)
+            })
+            .map(|(_, r)| (r.parent, r.order)),
         |id| {
             let n = p.node(id);
             (n.parent, n.order)
@@ -225,10 +230,23 @@ impl Template {
         let regions = p
             .regions
             .iter()
-            .map(|r| Place {
-                arm: r.arm.map(|id| id.0),
-                parent: r.parent.map(|id| id.0),
-                order: r.order,
+            .enumerate()
+            .map(|(i, r)| {
+                if p.is_component_carrier_region(exact_plan::RegionsId(i as u32))
+                    || p.is_inside_component_def(r.arm)
+                {
+                    Place {
+                        arm: Some(u32::MAX),
+                        parent: None,
+                        order: 0,
+                    }
+                } else {
+                    Place {
+                        arm: r.arm.map(|id| id.0),
+                        parent: r.parent.map(|id| id.0),
+                        order: r.order,
+                    }
+                }
             })
             .collect::<Vec<_>>();
         let tree = Topology::new(span, &places, &regions)?;
@@ -287,7 +305,9 @@ impl Template {
         let mut initializers = vec![Vec::new(); p.arms.len()];
         for (i, s) in p.slots.iter().enumerate() {
             if let Some(arm) = s.owner {
-                initializers[arm.0 as usize].push((SlotsId(i as u32), lower(p.code(s.init))?));
+                if !p.is_inside_component_def(Some(arm)) {
+                    initializers[arm.0 as usize].push((SlotsId(i as u32), lower(p.code(s.init))?));
+                }
             }
         }
         let scoped = initializers.iter().any(|v| !v.is_empty())

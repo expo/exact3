@@ -125,6 +125,33 @@ fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
         assert_eq!(fixture.used.get(key), Some(&1), "{key}");
         keys.insert(key.into());
     }
+    let owned_src = "\
+shape Note
+  id: string
+  title: string
+
+routes nav
+  home \"/\"
+  note \"/notes/:id\"
+
+component App
+  view
+    column
+      if top(nav).name == \"note\"
+        NoteScreen(id=top(nav).params.id)
+
+component NoteScreen
+  props
+    id: string
+  resource detail = getNote(id) as shape Note
+  view
+    text detail.title
+";
+    let owned_plan = Plan::decode(&contract::compile(owned_src).unwrap().encode()).unwrap();
+    let owned_admit = DYNAMIC.admit(&owned_plan).unwrap();
+    assert!(owned_admit.missing.is_empty(), "{:?}", owned_admit.missing);
+    assert_eq!(owned_admit.used.get("resources.owner"), Some(&1));
+    keys.insert("resources.owner".into());
     // Observed: the dynamic loader's own lookup, its rows with no unit selected and
     // its lists not. The table's inventory below is only what is expected of it.
     let lookup = DYNAMIC.lookup::<UNREAD_ROWS>();

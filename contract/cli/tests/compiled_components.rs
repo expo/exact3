@@ -498,8 +498,9 @@ fn table_bytes(p: &Plan) -> Vec<(&'static str, usize)> {
         ("handlers", p.handlers.len() * 13),
         ("writes", p.writes.len() * 4),
         ("args", p.args.len() * 8),
-        ("component_defs", p.component_defs.len() * 16),
-        ("component_uses", p.component_uses.len() * 24),
+        ("component_defs", p.component_defs.len() * 60),
+        ("component_slot_fills", p.component_slot_fills.len() * 16),
+        ("component_uses", p.component_uses.len() * 36),
     ];
     rows.retain(|(_, b)| *b > 0);
     rows
@@ -753,8 +754,8 @@ fn w10_linear_growth_and_top_in_tree_apps() {
         if let Some((pn, pc)) = prev {
             let rate = (c_len - pc) as f64 / (n - pn) as f64;
             assert!(
-                (rate - 48.0).abs() < 0.01,
-                "W10 linearity {pn}->{n}: expected 48 B/use, got {rate:.2}"
+                (rate - 60.0).abs() < 0.01,
+                "W10 linearity {pn}->{n}: expected 60 B/use, got {rate:.2}"
             );
         }
         eprintln!(

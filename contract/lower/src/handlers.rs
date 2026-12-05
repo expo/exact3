@@ -72,22 +72,22 @@ impl Lowerer<'_> {
         let Some(ai) = self.action_names.get(name).copied() else {
             return err(
                 "lower-unknown-action",
-                format!("`{name}` is not an action of the root"),
+                format!("`{name}` is not an action of `{}`", self.root.name),
                 a.span,
             );
         };
-        // The view is inlined, so a handler behind a child's `action`
-        // prop names the real action here: its arity is checked now,
-        // not at dispatch (LLP 1006 §8's circle-back; LLP 1017 P1b).
+        let active = self.components.active_component;
+        // The view is inlined, or lowered inside a compiled component def, so
+        // its arity is checked now, not at dispatch (LLP 1006 §8; LLP 1210.002 D1).
         let valid = contract_analyze::handler_accepts(
             contract_syntax::typed_event(event, control),
             args.len(),
-            &self.types.components[0].actions[ai],
+            &self.types.components[active].actions[ai],
         );
         if !valid {
             let params: Vec<(String, Ty)> = (self.root.actions[ai].params.iter())
                 .map(|p| p.name.clone())
-                .zip(self.types.components[0].actions[ai].iter().cloned())
+                .zip(self.types.components[active].actions[ai].iter().cloned())
                 .collect();
             let arg_types: Vec<Option<Ty>> = args
                 .iter()
@@ -104,7 +104,7 @@ impl Lowerer<'_> {
         // Then optionally its `ReorderEvent` (LLP 1094 D2), which the
         // arity rule holds to its type.
         if event == "reorderdrop"
-            && self.types.components[0].actions[ai][args.len()..]
+            && self.types.components[active].actions[ai][args.len()..]
                 .get(..2)
                 .is_none_or(|p| p != [Ty::String, Ty::Option(Box::new(Ty::String))])
         {
@@ -117,7 +117,7 @@ impl Lowerer<'_> {
         if matches!(
             event,
             "pan" | "panrelease" | "heightrelease" | "transformgeometry" | "transformrelease"
-        ) && self.types.components[0].actions[ai][args.len()..]
+        ) && self.types.components[active].actions[ai][args.len()..]
             .iter()
             .any(|ty| *ty != Ty::Number)
         {

@@ -261,6 +261,11 @@
           "name": "gate",
           "codec": "range:args",
           "_comment": "@ref LLP 1161.002 D1: empty for a resource asked whenever its arguments are ready; for `resource r = source(args) when cond as shape S`, one entry, `cond`, read as a derive is. While it is false the resource is idle: nothing is asked, a request in flight is let go (an upload's goes on), `pending` and `failed` are false, the value it showed stays and is not current. When it turns true the resource is asked, forced."
+        },
+        {
+          "name": "owner",
+          "codec": "opt:arms",
+          "_comment": "@ref LLP 1210.002 D2: the arm (component def or route screen arm) whose instance owns this resource. None: a root resource."
         }
       ]
     },
@@ -1126,13 +1131,42 @@
     },
     {
       "name": "component_defs", "format_extension": true, "component_extension": true,
-      "_comment": "Compiled-once component declarations (LLP 1191 S4a).",
-      "fields": [{"name": "name", "codec": "str"}, {"name": "arm", "codec": "idx:arms"}, {"name": "props", "codec": "range:derives"}]
+      "_comment": "Compiled-once component declarations with frame layouts (LLP 1191 S4a, LLP 1210.002 D1).",
+      "fields": [
+        {"name": "name", "codec": "str"},
+        {"name": "arm", "codec": "idx:arms"},
+        {"name": "props", "codec": "range:derives"},
+        {"name": "prop_slots", "codec": "u32"},
+        {"name": "local_state_slots", "codec": "range:slots"},
+        {"name": "derive_indices", "codec": "range:derives"},
+        {"name": "action_indices", "codec": "range:actions"},
+        {"name": "resource_indices", "codec": "range:resources"},
+        {"name": "view_root", "codec": "opt:nodes"},
+        {"name": "def_span", "codec": "u32"}
+      ]
+    },
+    {
+      "name": "component_slot_fills", "format_extension": true, "component_extension": true,
+      "_comment": "Static slot fill references for Node::Children inside component_defs (LLP 1210.002 D1; zero runtime closures).",
+      "fields": [
+        {"name": "slot_site_id", "codec": "u32"},
+        {"name": "node", "codec": "idx:nodes"},
+        {"name": "arm", "codec": "opt:arms"},
+        {"name": "order", "codec": "u32"}
+      ]
     },
     {
       "name": "component_uses", "format_extension": true, "component_extension": true,
-      "_comment": "Use sites referencing a compiled component declaration.",
-      "fields": [{"name": "def", "codec": "idx:component_defs"}, {"name": "parent", "codec": "opt:nodes"}, {"name": "arm", "codec": "opt:arms"}, {"name": "order", "codec": "u32"}, {"name": "args", "codec": "range:args"}]
+      "_comment": "Use sites referencing a compiled component declaration (LLP 1191 S4a, LLP 1210.002 D1).",
+      "fields": [
+        {"name": "def", "codec": "idx:component_defs"},
+        {"name": "parent", "codec": "opt:nodes"},
+        {"name": "arm", "codec": "opt:arms"},
+        {"name": "order", "codec": "u32"},
+        {"name": "args", "codec": "range:args"},
+        {"name": "slot_fill_refs", "codec": "range:component_slot_fills"},
+        {"name": "call_site_span", "codec": "u32"}
+      ]
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",

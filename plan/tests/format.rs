@@ -1059,12 +1059,15 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 /// digit count, and a table's format data gains their
 /// fields: every host rebuilds for them.
 /// The app query table requires matching compiler, runner and host readers.
+/// LLP 1210.002 D2 adds `resources.owner` (`opt:arms`) so local resources inside
+/// `component_defs` and route screens bind to their owning arm's `InstanceKey`;
+/// every plan-reading host rebuilds for the new column.
 /// Compatibility excludes `_` prose keys recursively. All plan-reading hosts
 /// use this digest and accept plans compiled by the matching compiler.
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x3daffca56b8b48ed,
+        FORMAT_DIGEST, 0xda054002e5bba6f3,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }
@@ -1161,4 +1164,118 @@ fn each_decoder_takes_only_its_own_surface() {
             }
         );
     }
+}
+
+#[test]
+fn component_defs_frame_layouts_slot_fills_and_owned_resources_round_trip() {
+    use exact_plan::{
+        ActionsRange, ArgsRange, ComponentSlotFillsRow, ComponentUsesRow, DerivesRange,
+        ResourcesRange, SlotsRange,
+    };
+
+    let mut b = PlanBuilder::new(1, 2);
+    let num = b.primitive(TypeKind::Number);
+    let unit = b.constant(&Value::Unit);
+    let zero = b.constant(&Value::Number(0.0));
+    let root_node = b.node(0, None, None, 0, &[], &[], None);
+    let (_, arms) = b.region(RegionKind::When, None, None, 0, unit, unit, 2);
+    let arm = arms[0];
+
+    let prop_start = b.plan().derives.len() as u32;
+    let prop_id = b.derive("Card::id", num, unit);
+    b.set_derive_unsettled(prop_id, Some(arm));
+    let props = DerivesRange {
+        start: prop_start,
+        len: 1,
+    };
+
+    let slot_start = b.plan().slots.len() as u32;
+    let local_slot = b.slot("draft", num, zero);
+    b.set_slot_owner(local_slot, arm);
+
+    let derive_start = b.plan().derives.len() as u32;
+    let local_derive = b.derive("doubled", num, zero);
+    b.set_derive_unsettled(local_derive, Some(arm));
+
+    let action_start = b.plan().actions.len() as u32;
+    let _local_action = b.action("inc", &[], &[local_slot], unit);
+
+    let res_start = b.plan().resources.len() as u32;
+    let local_res = b.resource("note", "getNote", &[zero], num, None);
+    b.set_resource_owner(local_res, arm);
+
+    let view_root = b.node(0, None, Some(arm), 0, &[], &[], None);
+    let def_id = b.component_def("Card", arm, props);
+    let def_span = Plan::pack_span(42, 3);
+    b.set_component_def_layout(
+        def_id,
+        1,
+        SlotsRange {
+            start: slot_start,
+            len: 1,
+        },
+        DerivesRange {
+            start: derive_start,
+            len: 1,
+        },
+        ActionsRange {
+            start: action_start,
+            len: 1,
+        },
+        ResourcesRange {
+            start: res_start,
+            len: 1,
+        },
+        Some(view_root),
+        def_span,
+    );
+
+    let fill_node = b.node(0, Some(root_node), None, 0, &[], &[], None);
+    let fills = b.component_slot_fills(&[ComponentSlotFillsRow {
+        slot_site_id: 7,
+        node: fill_node,
+        arm: None,
+        order: 0,
+    }]);
+    let call_span = Plan::pack_span(12, 9);
+    b.component_use(
+        ComponentUsesRow {
+            def: def_id,
+            parent: Some(root_node),
+            arm: None,
+            order: 0,
+            args: ArgsRange::default(),
+            slot_fill_refs: fills,
+            call_site_span: call_span,
+        },
+        &[zero],
+    );
+
+    let plan = b.finish().expect("valid component_defs plan");
+    let decoded = plan.redecode().expect("component_defs round-trip");
+    assert_eq!(decoded, plan);
+    assert_eq!(decoded.resources[0].owner, Some(arm));
+    assert_eq!(decoded.component_defs[0].view_root, Some(view_root));
+    assert_eq!(
+        Plan::unpack_span(decoded.component_defs[0].def_span),
+        (42, 3)
+    );
+    assert_eq!(
+        Plan::unpack_span(decoded.component_uses[0].call_site_span),
+        (12, 9)
+    );
+    assert_eq!(decoded.component_slot_fills[0].slot_site_id, 7);
+    assert_eq!(decoded.component_slot_fills[0].node, fill_node);
+
+    // Seeded bad resource owner must fail validation.
+    let mut bad = plan.clone();
+    bad.resources[0].owner = None;
+    assert!(matches!(
+        bad.validate(),
+        Err(PlanError::BadReference {
+            table: "component_defs",
+            field: "resource_indices",
+            ..
+        })
+    ));
 }

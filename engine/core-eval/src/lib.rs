@@ -313,6 +313,15 @@ pub trait Scope {
     fn derive(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
     }
+    /// Resolve a compiled component's prop placeholder derive (`plan.component_prop`).
+    fn component_prop(
+        &mut self,
+        _def: exact_plan::ComponentDefsId,
+        _prop_index: u32,
+        _pc: usize,
+    ) -> Result<Option<Value>, Trap> {
+        Ok(None)
+    }
     fn resource(&mut self, _index: u32, _part: ResourcePart, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
     }
@@ -491,6 +500,12 @@ pub mod op {
     }
     pub fn load_derive(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let derive = f.index(s, f.plan.derives.len())?;
+        if let Some((def, prop_idx)) = f.plan.component_prop(derive) {
+            if let Some(value) = f.scope.component_prop(def, prop_idx, s.pc)? {
+                f.stack.push(value);
+                return Ok(());
+            }
+        }
         let value = if let Some(row) = f.plan.unsettled_body(derive) {
             let region = row.owner.map(|id| f.plan.arm(id).region.0);
             let cut = f

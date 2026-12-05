@@ -105,6 +105,9 @@ pub(super) fn derive_order<const DATA: bool>(
     let mut dependent_joins = Vec::new();
     if DATA {
         for (i, row) in p.resources.iter().enumerate() {
+            if row.owner.is_some() {
+                continue;
+            }
             for id in row.gate.iter().chain(row.args.iter()) {
                 dependencies(n + i, p.arg(id).expr);
             }

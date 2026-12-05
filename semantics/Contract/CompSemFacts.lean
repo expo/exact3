@@ -172,7 +172,9 @@ theorem cmono_aux : ∀ n,
             · split
               · exact ihP hm
               · exact fun h => h
-              · exact eval_mono hm
+              · split
+                · exact fun h => h
+                · exact eval_mono hm
     · intro m ce f ls es vs hm h
       obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
       have hm : n ≤ m := by omega

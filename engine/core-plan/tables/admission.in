@@ -78,6 +78,7 @@ admission! {
         ("table.resources", Metadata),
         ("resources.args", Metadata),
         ("resources.gate", Metadata),
+        ("resources.owner", Metadata),
         ("resources.placeholder_value", Metadata),
         // A declared source's `keep` is a host's kept image (LLP 1162.000 D2); an engine that
         // boots with none asks the resource as it would without it.
@@ -115,6 +116,9 @@ admission! {
         ("table.actions", Metadata),
         ("table.handlers", Metadata),
         ("table.args", Metadata),
+        ("table.component_defs", Metadata),
+        ("table.component_slot_fills", Metadata),
+        ("table.component_uses", Metadata),
         ("node.Control", Node(LayoutKind::Container)),
         ("node.Pressable", Node(LayoutKind::Container)),
         ("table.params", Metadata),

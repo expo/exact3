@@ -9,6 +9,7 @@ pub use catalog::CATALOGUE;
 pub use catalog::IMAGE_NODES;
 pub mod baked;
 mod code;
+pub mod components;
 pub use code::closed_words;
 mod computed;
 pub mod paint;
@@ -886,12 +887,8 @@ fn inspect_selected<const DATA: bool, const SELECT: u16>(
     if code::derive_order::<DATA>(p, false).is_err() {
         mapped("derives.cycle".into(), 1);
     }
-    if !p.regions.is_empty() {
-        if links.regions.is_some_and(|r| r.kept.is_none())
-            && p.regions
-                .iter()
-                .any(|r| r.kind == exact_plan::RegionKind::Each)
-        {
+    if components::has_runtime_regions(p) {
+        if links.regions.is_some_and(|r| r.kept.is_none()) && components::has_runtime_each(p) {
             mapped("regions.kept-unlinked".into(), 1);
         }
         if let Err(reason) = shape

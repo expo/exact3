@@ -186,6 +186,9 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
                 scope.questions = Some(&questions);
                 if let (true, Destination::Resource(resource)) = (DATA, &binding.target) {
                     let resource = *resource;
+                    if self.plan.resources[resource].owner.is_some() {
+                        continue;
+                    }
                     let question = data::ask(
                         &self.plan,
                         state,
@@ -413,7 +416,7 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
                 .map_err(|_| CoreFault::AllocationRefused)?;
             // The host journal records a changed encoded value. A sign change
             // across zero still reaches demand readers.
-            let written = candidate
+            let written: Vec<SlotsId> = candidate
                 .written(self.plan.slots.len())
                 .filter(|&slot| {
                     state.graph.slots[slot as usize].value != candidate.changes[&(slot as usize)]
@@ -484,6 +487,9 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
         }
         let (prepared, written) = result.map_err(|v| refusal.unwrap_or(ActionError::Core(v)))?;
         install::<DATA>(state, &mut self.mounted, &mut self.journal, prepared);
+        if self.plan.router.is_some_and(|r| written.contains(&r)) {
+            self.sync_route_components_after_commit();
+        }
         Ok(self.rested(written))
     }
 }

@@ -119,13 +119,20 @@ pub fn compile(case: &Case) -> Result<exact_plan::Plan, String> {
 /// `def` named `p<index>`.
 pub fn prepare(case: &Case, index: usize) -> Result<Prepared, Verdict> {
     let plan = compile(case).map_err(Verdict::Refused)?;
+    let has_component_defs = !plan.component_defs.is_empty();
     let name = format!("p{index}");
-    let program = match &case.path {
-        Some(p) => contract::lean::lean_path(p, &name),
-        None => contract::lean::lean(&case.source, &name),
+    let program = if has_component_defs {
+        match &case.path {
+            Some(p) => contract::lean::lean_components_path(p, &name),
+            None => contract::lean::lean_components(&case.source, &name),
+        }
+    } else {
+        match &case.path {
+            Some(p) => contract::lean::lean_path(p, &name),
+            None => contract::lean::lean(&case.source, &name),
+        }
     }
     .map_err(|e| Verdict::Emit(e.to_string()))?;
-    let has_component_defs = !plan.component_defs.is_empty();
     let oracle = oracle::Oracle::for_case(&plan, case);
     let (rust, data) = observe::run(plan, oracle, &case.events);
     let oracle = data.map_or_else(String::new, |o| o.text());
@@ -232,12 +239,7 @@ pub fn check(cases: Vec<Case>, batch: usize, tag: &str) -> Result<Vec<Outcome>, 
                     observations = Some((p.rust.clone(), lean.clone()));
                     let property_result = property_corpus::check(case, &p.rust, false)
                         .and_then(|()| property_corpus::check(case, &lean, false));
-                    let lean_cmp = if p.has_component_defs {
-                        strip_lifted_component_lines(lean.clone())
-                    } else {
-                        lean.clone()
-                    };
-                    let verdict = compare(p.rust, lean_cmp);
+                    let verdict = compare(p.rust, lean);
                     match (verdict, property_result) {
                         (Verdict::Agree, Err(e)) => Verdict::Expectation(e),
                         (verdict, _) => verdict,
@@ -338,32 +340,6 @@ fn refusal_parts(reason: &str) -> (&str, &str) {
         "Trap" | "Instance" => refusal_parts(reason.split_once('(').map_or("", |(_, inner)| inner)),
         _ => (tag, reason),
     }
-}
-
-/// Project a flat Lean observation to match a plan carrying `component_defs`:
-/// drop lifted child state slots (`slot name#n …`) and strip `#n` suffixes
-/// from lifted child action names in `ran handler name#n …`.
-fn strip_lifted_component_lines(lines: Vec<String>) -> Vec<String> {
-    lines
-        .into_iter()
-        .filter(|l| {
-            !l.strip_prefix("slot ")
-                .and_then(|r| r.split(' ').next())
-                .is_some_and(|name| name.contains('#'))
-        })
-        .map(|l| {
-            if let Some(rest) = l.strip_prefix("ran handler ") {
-                if let Some((name, tail)) = rest.split_once(' ') {
-                    if let Some((base, suffix)) = name.split_once('#') {
-                        if suffix.bytes().all(|b| b.is_ascii_digit()) {
-                            return format!("ran handler {base} {tail}");
-                        }
-                    }
-                }
-            }
-            l
-        })
-        .collect()
 }
 
 fn compare(rust: Vec<String>, lean: Vec<String>) -> Verdict {

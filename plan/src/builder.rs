@@ -680,6 +680,7 @@ impl PlanBuilder {
             transient: false,
             keep: false,
             gate: ArgsRange { start: 0, len: 0 },
+            owner: None,
         });
         ResourcesId(self.plan.resources.len() as u32 - 1)
     }
@@ -1218,12 +1219,17 @@ impl PlanBuilder {
         self.plan.resources[id.0 as usize].gate = range;
     }
 
+    /// Bind a resource to an owning arm (a `component_defs` arm or route screen arm; LLP 1210.002 D2).
+    pub fn set_resource_owner(&mut self, id: ResourcesId, arm: ArmsId) {
+        self.plan.resources[id.0 as usize].owner = Some(arm);
+    }
+
     /// Replace an action's body.
     pub fn set_action_body(&mut self, id: ActionsId, body: Code) {
         self.plan.actions[id.0 as usize].body = body;
     }
 
-    /// A compiled-once component declaration (LLP 1191 S4a).
+    /// A compiled-once component declaration (LLP 1191 S4a, LLP 1210.002 D1).
     pub fn component_def(
         &mut self,
         name: &str,
@@ -1231,10 +1237,55 @@ impl PlanBuilder {
         props: DerivesRange,
     ) -> ComponentDefsId {
         let name = self.str(name);
-        self.plan
-            .component_defs
-            .push(ComponentDefsRow { name, arm, props });
+        self.plan.component_defs.push(ComponentDefsRow {
+            name,
+            arm,
+            props,
+            prop_slots: props.len,
+            local_state_slots: SlotsRange::default(),
+            derive_indices: DerivesRange::default(),
+            action_indices: ActionsRange::default(),
+            resource_indices: ResourcesRange::default(),
+            view_root: None,
+            def_span: 0,
+        });
         ComponentDefsId(self.plan.component_defs.len() as u32 - 1)
+    }
+
+    /// Update a compiled component declaration's frame layout and definition span (LLP 1210.002 D1).
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_component_def_layout(
+        &mut self,
+        id: ComponentDefsId,
+        prop_slots: u32,
+        local_state_slots: SlotsRange,
+        derive_indices: DerivesRange,
+        action_indices: ActionsRange,
+        resource_indices: ResourcesRange,
+        view_root: Option<NodesId>,
+        def_span: u32,
+    ) {
+        let row = &mut self.plan.component_defs[id.0 as usize];
+        row.prop_slots = prop_slots;
+        row.local_state_slots = local_state_slots;
+        row.derive_indices = derive_indices;
+        row.action_indices = action_indices;
+        row.resource_indices = resource_indices;
+        row.view_root = view_root;
+        row.def_span = def_span;
+    }
+
+    /// Record a static slot fill reference for a `Node::Children` site (LLP 1210.002 D1).
+    pub fn component_slot_fills(
+        &mut self,
+        fills: &[ComponentSlotFillsRow],
+    ) -> ComponentSlotFillsRange {
+        let start = self.plan.component_slot_fills.len() as u32;
+        self.plan.component_slot_fills.extend_from_slice(fills);
+        ComponentSlotFillsRange {
+            start,
+            len: fills.len() as u32,
+        }
     }
 
     /// One use site of a compiled component declaration.

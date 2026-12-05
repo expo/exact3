@@ -45,6 +45,7 @@ pub fn build() -> Result<(), String> {
     build_targets(&[
         "Contract.Observe",
         "Contract.OracleText",
+        "Contract.CompSem",
         "Contract.LowerCheck",
     ])
 }
@@ -69,7 +70,14 @@ pub fn build_targets(targets: &[&str]) -> Result<(), String> {
 
 /// The generated module for `cases`.
 pub fn module(cases: &[LeanCase]) -> String {
-    let mut s = String::from("import Contract.Observe\nimport Contract.OracleText\nopen Contract\n\nset_option maxRecDepth 100000\nset_option maxHeartbeats 0\n\n");
+    let uses_comp = cases
+        .iter()
+        .any(|c| c.program.contains(": Contract.Components.CProgram"));
+    let mut s = String::from("import Contract.Observe\nimport Contract.OracleText\n");
+    if uses_comp {
+        s.push_str("import Contract.CompSem\n");
+    }
+    s.push_str("open Contract\n\nset_option maxRecDepth 100000\nset_option maxHeartbeats 0\n\n");
     for c in cases {
         s.push_str(&c.program);
         s.push_str(&format!(
@@ -82,8 +90,13 @@ pub fn module(cases: &[LeanCase]) -> String {
     }
     s.push_str("def main : IO Unit := do\n");
     for (i, c) in cases.iter().enumerate() {
+        let runner = if c.program.contains(": Contract.Components.CProgram") {
+            "CompSem.crunScript"
+        } else {
+            "Observe.runScript"
+        };
         s.push_str(&format!(
-            "  IO.println \"#case {i}\"\n  for l in Observe.runScript {n} {n}_oracle {n}_events do IO.println l\n",
+            "  IO.println \"#case {i}\"\n  for l in {runner} {n} {n}_oracle {n}_events do IO.println l\n",
             n = c.name
         ));
     }

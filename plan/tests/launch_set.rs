@@ -1306,3 +1306,135 @@ fn each_resource_has_its_own_allowance_of_text() {
         "the seed"
     );
 }
+
+#[test]
+fn owned_route_screen_resource_derives_launch_row_alongside_root_shell() {
+    use exact_plan::{
+        ActionsRange, ArgsRange, ComponentSlotFillsRange, ComponentUsesRow, DerivesRange,
+        RegionKind, ResourcesRange, SlotsRange,
+    };
+
+    let mut b = PlanBuilder::new(0, 1);
+    let string = b.primitive(TypeKind::String);
+    let router_ty = b.record("Router", &[]);
+    let unit = b.constant(&Value::Unit);
+    let router = b.slot("nav", router_ty, unit);
+    b.set_router(router);
+    b.route("home", "/", None, false, false);
+    b.route("note", "/notes/:id", None, false, false);
+
+    let origin = "https://notes.example";
+    let list_src = b.source("listNotes", &[], string);
+    b.fetch(
+        list_src,
+        "GET",
+        "https://notes.example/notes",
+        origin,
+        &[],
+        &[],
+        "",
+        "",
+        "",
+    );
+    let detail_src = b.source("getNote", &[string], string);
+    b.fetch(
+        detail_src,
+        "GET",
+        "https://notes.example/notes/{id}",
+        origin,
+        &["id"],
+        &[],
+        "",
+        "",
+        "",
+    );
+
+    // Root/shell resource (owner = None).
+    b.resource("notes", "listNotes", &[], string, None);
+
+    // Route-gated region: `if top(nav).name == "note" { NoteDetail(id=top(nav).params.id) }`.
+    let root_node = b.node(0, None, None, 0, &[], &[], None);
+    let mut cond_asm = Asm::new();
+    cond_asm.load_slot(router);
+    cond_asm.call(exact_plan::Stdlib::Top);
+    cond_asm.field(1);
+    let note_name = b.str("note");
+    cond_asm.str(note_name);
+    cond_asm.simple(exact_plan::Opcode::Eq);
+    let cond_code = b.code(cond_asm);
+    let (_, route_arms) = b.region(
+        RegionKind::When,
+        Some(root_node),
+        None,
+        0,
+        cond_code,
+        unit,
+        2,
+    );
+    let note_arm = route_arms[0];
+
+    // Component def `NoteDetail` with prop `id` and owned resource `detail = getNote(id)`.
+    let (_, comp_arms) = b.region(RegionKind::When, None, None, 0, unit, unit, 2);
+    let comp_arm = comp_arms[0];
+    let prop_start = b.plan().derives.len() as u32;
+    let id_prop = b.derive("NoteDetail::id", string, unit);
+    b.set_derive_unsettled(id_prop, Some(comp_arm));
+    let props = DerivesRange {
+        start: prop_start,
+        len: 1,
+    };
+
+    let mut arg_asm = Asm::new();
+    arg_asm.load_derive(id_prop);
+    let arg_code = b.code(arg_asm);
+    let res_start = b.plan().resources.len() as u32;
+    let detail = b.resource("detail", "getNote", &[arg_code], string, None);
+    b.set_resource_owner(detail, comp_arm);
+
+    let def_id = b.component_def("NoteDetail", comp_arm, props);
+    b.set_component_def_layout(
+        def_id,
+        1,
+        SlotsRange::default(),
+        DerivesRange::default(),
+        ActionsRange::default(),
+        ResourcesRange {
+            start: res_start,
+            len: 1,
+        },
+        None,
+        Plan::pack_span(10, 1),
+    );
+
+    let mut pass_id = Asm::new();
+    pass_id.load_slot(router);
+    pass_id.call(exact_plan::Stdlib::Top);
+    pass_id.field(4);
+    pass_id.field(0);
+    let pass_id_code = b.code(pass_id);
+    b.component_use(
+        ComponentUsesRow {
+            def: def_id,
+            parent: None,
+            arm: Some(note_arm),
+            order: 0,
+            args: ArgsRange::default(),
+            slot_fill_refs: ComponentSlotFillsRange::default(),
+            call_site_span: Plan::pack_span(4, 7),
+        },
+        &[pass_id_code],
+    );
+
+    let plan = b.finish().expect("valid plan");
+    let set = Set::derive(&plan);
+    holds(&set, &["notes", "detail"], &[]).unwrap();
+    let detail_row = set.rows.iter().find(|r| r.resource == "detail").unwrap();
+    assert_eq!(
+        detail_row.gate,
+        Launch::Eq(
+            Box::new(Launch::RouteName),
+            Box::new(Launch::Literal(Value::str("note"))),
+        )
+    );
+    assert_eq!(detail_row.args, vec![("id".to_string(), Launch::Param(0))]);
+}
