@@ -184,7 +184,6 @@ buttons that can use it. An authored button color supplies its own ink.
 | `web.static-required`: active lowering | Use a supported operation or add a lowering for the expression named in the diagnostic (LLP 1172.011 step 3). |
 | `web.static-required`: effects | For a build-time resource snapshot, declare its answers in app.json and keep its inputs independent of handler-written state. Use a supported live resource or deadline when the inputs can change. For an unsupported effect, use the alternative named in the diagnostic. |
 | `web.static-required`: URL inputs | Declare finite `web.url_states` for build-time query snapshots. Live URL bindings can read queries and fragments at activation. |
-| `web.static-required`: inline runs | Remove nested text runs or add inline run projection. |
 | `web.static-required`: element projection | Use an admitted element or property, or add a disposition to its projection table (LLP 1172.011 step 3). |
 | `web.static-required`: style projection | Use an admitted style and value form, or add a disposition to the style table (LLP 1172.011 step 3). |
 | `web.static-required`: settlement and provenance | Repair a runner settlement failure or restore a node's plan site and compiler source range before projection. |

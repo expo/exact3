@@ -275,6 +275,18 @@ fn nested(
         );
         let heading = census.take(format!("node:{id}"), heading_tag(plan, &node, scope), None);
         let tag = heading.as_deref().unwrap_or(&element);
+        let text = |n: &exact_plan::NodesRow| n.node_type == NodeType::Text as u8;
+        let run = text(&node) && mode::parent(plan, &node).is_some_and(|p| text(&plan.node(p)));
+        let tag = match run {
+            true => crate::projection::nodes::inline_run(
+                tag,
+                node.bindings.iter().any(|b| {
+                    let b = plan.binding(b);
+                    b.kind == BindingKind::Prop && b.id == PropId::Href as u16
+                }),
+            ),
+            false => tag,
+        };
         census.input |= (tag == "input" && node.node_type != NodeType::Control as u8
             || matches!(tag, "select" | "input")
                 && node

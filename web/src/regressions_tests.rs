@@ -80,11 +80,14 @@ fn fragment_binding_publishes_with_a_url_script() {
 }
 
 #[test]
-fn inline_runs_are_refused_at_the_run() {
+fn inline_runs_are_spans_of_their_paragraph() {
     let source = "component App\n  view\n    text\n      text \"One\"\n      text \"Two\"\n";
     let (_temp, request) = fixture(source);
-    let d = refused(&request, "inline run");
-    assert_eq!(d.range.unwrap().line, 4);
+    let result = build(&request);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains(">One</span><span data-k=\"n2\">Two</span>"), "{html}");
+    assert!(html.contains("{tag:'span',key:'n2'+k"), "{html}");
 }
 
 #[test]

@@ -766,16 +766,6 @@ fn emit_checked(
         return Ok(());
     }
     let range = provenance::range(map, site.0 as usize, app).map_err(unsupported)?;
-    let requirement = if node.is_inline_run() {
-        Some("inline run projection")
-    } else {
-        None
-    };
-    if let Some(requirement) = requirement {
-        return Err(unsupported(format!("Node {} needs {requirement}", site.0))
-            .range(range)
-            .into());
-    }
     if node.node_type == NodeType::Head {
         for (id, _) in node.props.iter() {
             if crate::head::field(id).is_none() {
@@ -801,6 +791,10 @@ fn emit_checked(
     };
     let (tag, namespace) = nodes::element(kind, node.props)
         .map_err(|e| unsupported(format!("Node {} needs {e}", site.0)).range(range.clone()))?;
+    let tag = match node.is_inline_run() {
+        true => nodes::inline_run(tag, node.props.str(PropId::Href).is_some()),
+        false => tag,
+    };
     let row = row_markup
         .map(|bake| {
             bake.content(

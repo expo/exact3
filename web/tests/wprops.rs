@@ -347,6 +347,46 @@ fn wprops_raster_accent_keeps_the_image_in_both_publications() {
     }
 }
 
+/// A paragraph's runs, plain and emphasised, project inline and in order, in
+/// the page and in the view a development page renders again.
+#[test]
+fn wprops_paragraph_runs_project_inline_in_both_publications() {
+    let source = "component Prose\n  view\n    column\n      p testId=\"para\"\n        text \"Please \"\n        strong \"Read\"\n        text \" it \"\n        em \"now\"\n        text \".\"\n";
+    let runs = [
+        ">Please </span>",
+        ">Read</strong>",
+        "> it </span>",
+        ">now</em>",
+        ">.</span>",
+    ];
+    for development in [false, true] {
+        let (temp, result) = build_mode(source, development);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+        let at = html.find("data-testid=\"para\"").expect("the paragraph");
+        let para = &html[at..at + html[at..].find("</div>").expect("its close")];
+        assert!(!para.contains("<div"), "{para}");
+        let mut from = 0;
+        for run in runs {
+            let found = para[from..]
+                .find(run)
+                .unwrap_or_else(|| panic!("{run} after {from}: {para}"));
+            from += found + run.len();
+        }
+        if development {
+            let tags: Vec<&str> = html
+                .split("tag:'")
+                .skip(1)
+                .filter_map(|t| t.split('\'').next())
+                .collect();
+            assert!(
+                tags.ends_with(&["span", "strong", "span", "em", "span"]),
+                "{tags:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn wprops_prose_projects_in_both_publications() {
     let source = r#"component Prose

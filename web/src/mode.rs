@@ -41,7 +41,7 @@ pub(crate) fn retained(plan: &Plan) -> bool {
     changing(plan) || crate::window_mode::enabled(plan)
 }
 
-fn parent(plan: &Plan, node: &exact_plan::NodesRow) -> Option<NodesId> {
+pub(crate) fn parent(plan: &Plan, node: &exact_plan::NodesRow) -> Option<NodesId> {
     let (mut at, mut arm) = (node.parent, node.arm);
     while let (None, Some(id)) = (at, arm) {
         let region = plan.region(plan.arm(id).region);

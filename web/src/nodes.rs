@@ -93,6 +93,16 @@ pub(crate) const fn control_row(kind: exact_kernel::ControlKind) -> Disposition 
     }
 }
 
+/// A run of its paragraph is inline, as the live host makes it: a link where
+/// it has an `href`, its own semantic element (`strong`, `em`), else a `span`.
+pub(crate) fn inline_run(tag: &str, href: bool) -> &str {
+    match tag {
+        _ if href => "a",
+        "div" => "span",
+        _ => tag,
+    }
+}
+
 pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &str), String> {
     super::props::editor_scope(kind == NodeType::Control, props.contains(PropId::Editable))?;
     let Disposition::Element(tag, ns) = disposition(kind) else {
