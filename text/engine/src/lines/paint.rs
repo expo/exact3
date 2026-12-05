@@ -79,7 +79,7 @@ enum Phase {
     EmitPieces,
     Cleanup,
     EmitGlyphs {
-        glyphs: std::vec::IntoIter<Glyph>,
+        glyphs: alloc::vec::IntoIter<Glyph>,
         source: Range<usize>,
         baseline: LayoutUnit,
         inline: f64,
@@ -1158,7 +1158,7 @@ impl PaintJob {
                 }
             }
             Phase::EmitGlyphs {
-                glyphs: std::mem::take(&mut slot.glyphs).into_iter(),
+                glyphs: core::mem::take(&mut slot.glyphs).into_iter(),
                 source: p.flow.cells[i].source.start..slot.source_end,
                 baseline,
                 inline,
@@ -1232,10 +1232,10 @@ impl PaintJob {
                     .hanging
                     .map(|[a, b]| [unit(a, Rounding::Trunc), unit(b, Rounding::Trunc)]),
                 shifted_baselines: self.alignment.as_ref().is_some_and(|a| a.shifted),
-                glyphs: std::mem::take(&mut self.glyphs),
-                text_ranges: std::mem::take(&mut self.text_ranges),
-                atomics: std::mem::take(&mut self.atomics),
-                pieces: std::mem::take(&mut self.placed_pieces),
+                glyphs: core::mem::take(&mut self.glyphs),
+                text_ranges: core::mem::take(&mut self.text_ranges),
+                atomics: core::mem::take(&mut self.atomics),
+                pieces: core::mem::take(&mut self.placed_pieces),
                 shape_failure: self.shape_failure,
             },
             self.used - self.fit_excess,

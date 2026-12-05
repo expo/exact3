@@ -211,7 +211,7 @@ impl<V> Pages<V> {
 /// clearing a turn gives back its directory after a bulk edit.
 #[derive(Default)]
 pub struct NodeMarks {
-    words: std::collections::HashMap<u64, u64>,
+    words: crate::no_std_collections::HashMap<u64, u64>,
     count: usize,
 }
 

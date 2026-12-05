@@ -247,18 +247,21 @@ pub fn calibrate_list_decoder(
     reply_body: &[u8],
     extra_body: Option<&[u8]>,
 ) -> f64 {
-    let link = exact_core_fetch::listing(exact_core_fetch::FETCHES);
-    let list_res = plan
+    let link = exact_core_fetch::listing(exact_core_fetch::FETCHES, |p, row, ty, body, held| {
+        exact_core_fetch::listed(p, row, ty, body, held, |_, _| true)
+    });
+    let (res_idx, list_res) = plan
         .resources
         .iter()
-        .find(|r| plan.type_(r.ty).kind == TypeKind::List)
+        .enumerate()
+        .find(|(_, r)| plan.type_(r.ty).kind == TypeKind::List)
         .expect("list resource");
     let fetch_row = plan
         .fetch_named(plan.str(list_res.source))
         .expect("list fetch");
     let held_list =
         (link.reply)(plan, fetch_row, list_res.ty, base_body, None).expect("base list decodes");
-    let ask = Value::some(held_list);
+    let ask = Value::record(vec![held_list, Value::Number(res_idx as f64)]);
 
     let extra_target = extra_body.map(|body| {
         let mut_row = plan.mutations.first().expect("mutation");

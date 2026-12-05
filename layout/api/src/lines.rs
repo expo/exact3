@@ -103,7 +103,7 @@ pub struct LineAtomic {
 /// record whole, and publishing a block hashes only what its last calls left.
 #[derive(Clone, Default)]
 pub struct LinesHash {
-    hasher: std::collections::hash_map::DefaultHasher,
+    hasher: crate::no_std_collections::DefaultHasher,
     lines: usize,
     /// The glyphs of the next record already added.
     glyphs: usize,

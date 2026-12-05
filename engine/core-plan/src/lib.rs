@@ -601,22 +601,6 @@ pub fn unread_style(id: crate::vocab::StyleId) -> bool {
     support::unread_row(id as u16).is_some()
 }
 
-/// [`GUARD_CALLS`] where a style binding of the plan chooses between two closed values by
-/// a guard that makes a call of the table's `guards` block, and nothing otherwise: what
-/// the product generator selects the block by.
-pub fn guard_calls(p: &Plan) -> u16 {
-    let guarded = |b: &exact_plan::BindingsRow| {
-        b.kind == BindingKind::Style
-            && code::closed_values(p, b, |_| Some(())).is_none()
-            && code::guarded_values::<GUARD_CALLS>(p, b, |_| Some(())).is_some()
-    };
-    if p.bindings.iter().any(|b| guarded(&b)) {
-        GUARD_CALLS
-    } else {
-        0
-    }
-}
-
 /// The rows with no unit a plan declares, as the bits of [`UNREAD_ROWS`]: what the
 /// plan's product selects of them. A product's links are made from its own plan, so a
 /// plan that declares a row its product did not select is another plan than the

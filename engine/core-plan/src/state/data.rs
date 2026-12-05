@@ -528,7 +528,7 @@ impl<const SELECT: u16> Session<true, SELECT> {
             before_settlement,
             Some((cap, value)),
         );
-        match self.shown(result) {
+        match result {
             Ok(writes) => Ok(Delivered {
                 writes,
                 refused: None,

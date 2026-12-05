@@ -102,8 +102,7 @@ pub fn listed(
                         new += 1;
                     }
                 }
-                let in_place =
-                    items.len() == kept.len() && runs.iter().all(|&(o, n, _)| o == n);
+                let in_place = items.len() == kept.len() && runs.iter().all(|&(o, n, _)| o == n);
                 if !in_place {
                     let mut flat = Vec::with_capacity(runs.len() * 3);
                     for (o, n, l) in runs {

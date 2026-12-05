@@ -384,7 +384,7 @@ pub struct CollectionPlan {
 /// Product entries checked against a collection plan before its writer opens.
 pub trait SelectCollection {
     /// What the engine opens with, carrying the plan used to build the catalog.
-    type Checked: std::borrow::Borrow<CollectionPlan>;
+    type Checked: core::borrow::Borrow<CollectionPlan>;
 
     /// Check the product's entries against the plan, retaining the checked selection.
     fn select(self, plan: CollectionPlan) -> Result<Self::Checked, String>;

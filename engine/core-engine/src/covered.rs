@@ -161,7 +161,7 @@ where
             _ => moved,
         };
         if !self.publication.routed() && moved.is_empty() {
-            return self.published_covers(node);
+            return self.published_covers(id, node);
         }
         #[cfg(test)]
         if self.seed == Seed::RepeatedCoverage {
@@ -208,14 +208,33 @@ where
     }
 
     /// The same, by the published scene: its own rule, but that the stack of a declared tab
-    /// is the one selected.
-    fn published_covers(&self, node: u32) -> bool {
+    /// is the one selected. A node newly mounted while a revision is held is not yet in the
+    /// published scene, so its nearest published ancestor stands for it.
+    fn published_covers(&self, id: SlotId, node: u32) -> bool {
         let scene = self.scene.snapshot();
+        let target = if scene.parent(node).is_some() {
+            node
+        } else if let Some(session) = self.session.as_ref() {
+            let reader = session.reader();
+            let mut found = node;
+            reader.ancestor(id, |at| {
+                if let Some(n) = self.numbers.held(at) {
+                    if scene.parent(n).is_some() {
+                        found = n;
+                        return true;
+                    }
+                }
+                false
+            });
+            found
+        } else {
+            node
+        };
         #[cfg(not(exact_native))]
         if let Some(last) = &self.last {
-            return self.covered_in(&scene, last, node);
+            return self.covered_in(&scene, last, target);
         }
-        scene.inert(node)
+        scene.inert(target)
     }
 
     /// Whether a covered entry holds a node of `scene`, whose projection is `last`. Where a

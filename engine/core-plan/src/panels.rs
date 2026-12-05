@@ -40,7 +40,7 @@ pub(super) fn deferred(p: &Plan) -> usize {
 
 /// [`crate::NATIVE_BAR`] where the plan sets a property a native host draws a bar from.
 pub fn native_bar(p: &Plan) -> u16 {
-    use exact_kernel::PropId::{NavigationBar, NavigationKey, NavigationScroll};
+    use crate::vocab::PropId::{NavigationBar, NavigationKey, NavigationScroll};
     let bar = [NavigationKey, NavigationBar, NavigationScroll].map(|id| id as u16);
     let sets = |b: exact_plan::BindingsRow| b.kind == BindingKind::Prop && bar.contains(&b.id);
     if p.bindings.iter().any(sets) {

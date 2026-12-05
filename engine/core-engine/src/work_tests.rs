@@ -28,6 +28,7 @@ fn accept(reads: u64, expected: u64) -> Result<(), String> {
             "adapter read {reads} reader rows, expected {expected}"
         ))
     }
+}
 
 #[test]
 fn host_work_bounds_cover_cold_blocked_idle_and_recovery() {
@@ -99,6 +100,7 @@ fn host_work_bounds_cover_cold_blocked_idle_and_recovery() {
             assert!(e.take_revision().unwrap().is_none());
         });
     }
+}
 
 #[test]
 fn a_changed_label_reaches_the_host_at_one_node() {
@@ -171,6 +173,7 @@ fn a_changed_label_reaches_the_host_at_one_node() {
         }
         assert_eq!(outputs[0], outputs[1]);
     }
+}
 
 #[test]
 fn scroll_reports_do_not_read_the_retained_children() {
@@ -255,6 +258,7 @@ fn scroll_reports_do_not_read_the_retained_children() {
             assert_eq!(reads <= 1, !seed, "at most the target row");
         }
     }
+}
 
 /// What several scrolls cost against one held revision, on a routed plan with a list in
 /// each of two entries' panels and `rows` nodes beside them: the live scene's nodes
@@ -379,6 +383,7 @@ fn a_shown_input_after_an_unpublished_route_change_reads_every_node() {
         println!("{nodes} nodes, shown input after a route change: {reads} rows read");
         assert!(reads >= nodes as u64, "{reads}");
     }
+}
 
 /// Each property-only revision built in place equals a cold projection of the same state.
 #[test]
@@ -450,6 +455,7 @@ fn delta_built_revisions_equal_a_cold_projection() {
             .unwrap();
         assert_eq!(scene.tables(), fresh.tables(), "{value}");
     }
+}
 
 #[test]
 fn a_moved_row_republishes_only_the_rows_whose_published_frame_changes() {
@@ -537,6 +543,7 @@ fn a_moved_row_republishes_only_the_rows_whose_published_frame_changes() {
             }
         }
     }
+}
 
 /// One visit per active composition per produced revision. Blocked and idle takes
 /// cost zero visits. Doubling the identical overlay leaves the bytes unchanged.
@@ -617,6 +624,7 @@ fn publication_visits_only_the_compositions_held() {
             }
         }
     }
+}
 
 /// The receiver's refused revisions are bounded by their construction: one entry per
 /// refused publication of a submit plan, and a remount, which is a new construction,
@@ -821,6 +829,18 @@ fn a_member_reply_counts_the_aggregate_at_the_engine_boundary() {
             }
         );
     }
+}
+
+/// The page of the scrolls below: a list in the first entry's panel of each of two declared
+/// tabs, or of none, with `rows` nodes beside the panels.
+#[cfg(not(exact_native))]
+fn panels(tab: &str, rows: usize) -> Plan {
+    let source = format!(
+        "routes nav\n  {tab}home \"/\"\n    item \"/item/:id\"\n  {tab}away \"/away\"\n  notfound\ncomponent App\n  state n = 0\n  action more\n    n = n + 1\n  action open\n    nav = push(nav, \"/item/1\")\n  action pick(name: string)\n    nav = select(nav, name)\n  view\n    main navigationKey=`${{top(nav).id}}`\n      button press=more testId=\"more\"\n        text `${{n}}`\n      button press=open testId=\"open\"\n        text \"open\"\n      button press=pick(\"home\") testId=\"home\"\n        text \"home\"\n      button press=pick(\"away\") testId=\"away\"\n        text \"away\"\n{}      for t in nav.tabs key=t.name\n        for e in t.stack key=e.id\n          column navigationKey=`${{e.id}}`\n            if e.name == \"home\"\n              list height=40 overflow-y=\"auto\" testId=\"first\"\n                text \"row\"\n",
+        "      text \"retained\"\n".repeat(rows)
+    );
+    contract::compile(&source).unwrap()
+}
 
 /// The entries a clean scroll reads, at 1, 8 and 64 visits. The list of the selected tab's
 /// one visit reads its own, whatever another tab holds; the list under pushed pages reads
@@ -864,6 +884,7 @@ fn a_clean_scroll_reads_the_same_entries_whatever_was_visited() {
             "{visits} visits"
         );
     }
+}
 
 /// The route declarations a clean scroll reads. A routed plan with no declared tab reads
 /// none, at 1, 8 and 64 visits: its links hold no choice between tabs. One with tabs reads to
@@ -891,3 +912,4 @@ fn a_clean_scroll_with_no_tab_reads_no_declaration() {
         assert_eq!(run("tab ", visits, Seed::None), 1, "{visits} visits");
         assert_eq!(run("", visits, Seed::ScannedRoutes), 4, "{visits} visits");
     }
+}

@@ -227,7 +227,14 @@ pub(super) fn catalogue() -> Vec<Fixture> {
                 return None;
             }
             let plan = super::ledger::compile_entry(&apps, app, entry);
-            if plan.routes.is_empty() && plan.sources.is_empty() {
+            if plan.routes.is_empty()
+                && (plan.sources.is_empty()
+                    || (plan.fetches.is_empty()
+                        && plan
+                            .sources
+                            .iter()
+                            .all(|s| plan.str(s.name) == "exactViewport")))
+            {
                 return None;
             }
             let notes = plan

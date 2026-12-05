@@ -101,6 +101,7 @@ where
                 Some((Kind::Field, site)) => Some(TextQuery::Field {
                     mask: secure(self.sites.control(site)).then_some(MASKED),
                 }),
+                Some((Kind::Progress, _)) => Some(TextQuery::Field { mask: None }),
                 _ => None,
             })
             .map_err(|_| Verdict::AppRefused)

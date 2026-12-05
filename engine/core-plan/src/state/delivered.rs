@@ -82,7 +82,7 @@ fn kept(p: &Plan) -> Vec<u32> {
     let nested = |r: &u32| {
         sole(*r)
             && !reached(*r)
-            && !core::iter::successors(around(*r), |&r| around(r)).any(|r| r != root && sole(r))
+            && core::iter::successors(around(*r), |&r| around(r)).all(|r| r == root || sole(r))
     };
     let inner = (0..p.regions.len() as u32).filter(|r| *r != root);
     core::iter::once(root).chain(inner.filter(nested)).collect()

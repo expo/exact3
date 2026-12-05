@@ -196,40 +196,38 @@ fn shapes(n: usize) -> Vec<Shape> {
         .collect();
     out.push(("every row", every, Some(all.clone()), rows));
     let fresh = (n + 1, format!("Note {}", n + 1));
-    let from = |at: usize, len: usize| Some((at as u32..len as u32).collect());
-    for (name, at, visits) in [
-        ("insert at the head", 0, rows + 2),
-        ("insert in the middle", n / 2, rows + 2 + 3 * (rows / 2)),
-        ("insert at the tail", n, 4 * rows),
+    for (name, at) in [
+        ("insert at the head", 0),
+        ("insert in the middle", n / 2),
+        ("insert at the tail", n),
     ] {
         let mut longer = base(n);
         longer.insert(at, fresh.clone());
-        out.push((name, longer, from(at, n + 1), visits));
+        out.push((name, longer, Some(vec![at as u32]), 0));
     }
-    for (name, at, visits) in [
-        ("removal at the head", 0, rows + 1),
-        ("removal in the middle", n / 2, rows + 1 + 3 * (rows / 2)),
-        ("removal at the tail", n - 1, 3 * (rows - 1)),
+    for (name, at) in [
+        ("removal at the head", 0),
+        ("removal in the middle", n / 2),
+        ("removal at the tail", n - 1),
     ] {
         let mut shorter = base(n);
         shorter.remove(at);
-        out.push((name, shorter, from(at, n - 1), visits));
+        out.push((name, shorter, Some(vec![]), 1));
     }
     let mut moved = base(n);
     let first = moved.remove(0);
     moved.push(first);
-    out.push(("keyed move", moved, Some(all), rows + 2));
+    out.push(("keyed move", moved, Some(vec![]), 1));
     // The last row goes and the one before it changes under the key it had: that position
-    // is named, its key stands, and it is the one its key loop reads.
+    // is named and the surviving prefix runs are matched without visiting unchanged rows.
     let mut shortened = base(n);
     shortened.pop();
     shortened[n - 2].1.push('x');
-    let visits = 1 + (rows - 2) + (rows - 1);
     out.push((
         "shortened, its last row changed",
         shortened,
         Some(vec![n as u32 - 2]),
-        visits,
+        2,
     ));
     out
 }
@@ -867,8 +865,8 @@ fn the_regions_named_are_those_whose_rows_are_kept() {
                 at(4, inner.trim_end()),
                 at(5, text)
             ),
-            vec![],
-            0,
+            vec![(2, 0)],
+            2,
         ),
     ];
     let n = 100;

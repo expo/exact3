@@ -85,7 +85,8 @@ pub(crate) fn select_listed<P: Numbers + Default>(
     selection: &Selection<'_>,
 ) -> (Option<Value>, bool) {
     let mut shifted = false;
-    let (value, _) = select_with_failure(body, selection, P::default(), &mut None, Some(&mut shifted));
+    let (value, _) =
+        select_with_failure(body, selection, P::default(), &mut None, Some(&mut shifted));
     (value, shifted)
 }
 

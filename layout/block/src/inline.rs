@@ -205,7 +205,7 @@ impl Paragraph {
             0
         } else {
             let style = self.styles.len();
-            std::rc::Rc::make_mut(&mut self.styles).push(baseline(ctx.tree.text_style(node)));
+            alloc::rc::Rc::make_mut(&mut self.styles).push(baseline(ctx.tree.text_style(node)));
             style
         };
         self.text_cursor = Some((node, 0, style));
@@ -380,7 +380,7 @@ impl Paragraph {
                 self.vertical_calc.push(*ctx.tree.calc_table().get(id));
                 text_style.vertical_align = VerticalAlign::Length(LengthValue::Calc(at));
             }
-            std::rc::Rc::make_mut(&mut self.styles).push(text_style);
+            alloc::rc::Rc::make_mut(&mut self.styles).push(text_style);
             if positioned(s) {
                 if !f.intrinsic() {
                     if let Err(refusal) = f.place_alignment(ctx, n) {
@@ -451,7 +451,7 @@ impl Paragraph {
             if self.styles[style].vertical_align != VerticalAlign::Baseline {
                 text = self.styles.len();
                 let inherited = baseline(&self.styles[style]);
-                std::rc::Rc::make_mut(&mut self.styles).push(inherited);
+                alloc::rc::Rc::make_mut(&mut self.styles).push(inherited);
             }
             // An inline box's border box extends its content area by its
             // block-axis padding and border (CSS Inline 3 §5, CSS Overflow 3

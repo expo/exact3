@@ -9,7 +9,7 @@ mod dynamic_style;
 pub(crate) const DYNAMIC: Links = Links {
     product: None,
     opcodes: exact_core_eval::supports,
-    property_mask: PROPERTY_WORDS | LISTS | UNREAD_ROWS | GUARD_CALLS,
+    property_mask: PROPERTY_WORDS | LISTS | UNREAD_ROWS | GUARD_CALLS | NATIVE_BAR | TABS,
     style_column: Some(StyleColumn::Web),
     layout: Some(exact_core_layout::driver_all_without_inline),
     body: exact_core_eval::lower,

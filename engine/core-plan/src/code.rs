@@ -158,6 +158,7 @@ mod domain {
             };
             let mut rest = &steps[..steps.len() - 1];
             let mut lits = Vec::new();
+            let mut used_guard_call = false;
             loop {
                 let Some(j) = rest
                     .iter()
@@ -176,7 +177,7 @@ mod domain {
                 let (_, _, other) = rest[j];
                 if guard.is_empty()
                     || !guard.iter().all(|&(_, op, x)| {
-                        matches!(
+                        if matches!(
                             op,
                             Opcode::LoadSlot
                                 | Opcode::LoadDerive
@@ -198,8 +199,16 @@ mod domain {
                                 | Opcode::Gt
                                 | Opcode::Ge
                                 | Opcode::Not
-                        ) || (const { SELECT & crate::GUARD_CALLS != 0 }
-                            && super::guard_call(row, op, x))
+                        ) {
+                            true
+                        } else if const { SELECT & crate::GUARD_CALLS != 0 }
+                            && super::guard_call(row, op, x)
+                        {
+                            used_guard_call = true;
+                            true
+                        } else {
+                            false
+                        }
                     })
                 {
                     return None;
@@ -218,6 +227,9 @@ mod domain {
                 }
                 lits.push(literal(p, *a, *x)?);
                 rest = tail;
+            }
+            if used_guard_call && lits.len() != 2 {
+                return None;
             }
             // A word is present once. A style with identical arms can repeat a diagnostic.
             let mut unique: Vec<Value> = Vec::with_capacity(lits.len());

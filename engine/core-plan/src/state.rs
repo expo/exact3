@@ -106,14 +106,14 @@ struct MountedState<const SELECT: u16>(Option<Box<dyn core::any::Any>>);
 
 impl<const SELECT: u16> MountedState<SELECT> {
     fn as_ref(&self) -> Option<&State> {
-        if SELECT & (crate::STATEFUL | DELIVERED) != crate::STATEFUL {
-            return self.beside();
+        if SELECT & crate::STATEFUL == 0 {
+            return None;
         }
         self.0.as_deref()?.downcast_ref()
     }
     fn as_mut(&mut self) -> Option<&mut State> {
-        if SELECT & (crate::STATEFUL | DELIVERED) != crate::STATEFUL {
-            return self.beside_mut();
+        if SELECT & crate::STATEFUL == 0 {
+            return None;
         }
         self.0.as_deref_mut()?.downcast_mut()
     }

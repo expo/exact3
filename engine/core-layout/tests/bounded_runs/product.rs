@@ -5,7 +5,7 @@ use exact_core::{
     style_ir::{Selector, StyleIr, StyleOperand, StylePropId as P, StyleRule, StyleSite},
     CoreFault, CoreSession,
 };
-use exact_layout::NodeKey;
+use exact_layout::{NodeKey, Pages};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -265,7 +265,7 @@ fn run(tree: Tree, samples: Option<Samples>) -> Pass {
     let driver = host.driver(factory, &phase);
     session.set_layout_driver(Some(driver));
     let mut sites = vec![];
-    let mut ids = HashMap::new();
+    let mut ids: Pages<SlotId> = Pages::default();
     let mounted = host.poll_future(
         "layout",
         session.turn_async(async |turn| {
@@ -277,7 +277,7 @@ fn run(tree: Tree, samples: Option<Samples>) -> Pass {
                 } else {
                     LayoutKind::Text
                 };
-                let parent = data.parent(n).map(|p| ids[&p]);
+                let parent = data.parent(n).and_then(|p| ids.get(&p).copied());
                 let site = style_site(data.style(n), data.text_style(n).font.weight, &mut sites);
                 let id = turn.layout_node(text, parent, kind, viewport(390), site)?;
                 ids.insert(n, id);
@@ -289,13 +289,14 @@ fn run(tree: Tree, samples: Option<Samples>) -> Pass {
     );
     mounted.unwrap();
     phase.set("resize");
-    let root_id = ids[&root];
+    let root_id = *ids.get(&root).unwrap();
     let resized = host.poll_future(
         "resize",
         session.turn_async(async |turn| {
             turn.constrain_root(root_id, viewport(430))?;
             if tree == Tree::Removal {
-                turn.remove_async(ids[&data.children(root)[0]]).await?;
+                turn.remove_async(*ids.get(&data.children(root)[0]).unwrap())
+                    .await?;
             }
             Ok(())
         }),
