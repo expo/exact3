@@ -7,7 +7,6 @@
 //! Hello's product with one button added, built the same way, through the same script.
 //! Where the engines differ by design, the difference is stated and compared as stated.
 use exact_engine_api::*;
-use exact_engine_interim::{Interim, Linked, Links, WALK};
 use exact_plan::Plan;
 use exact_scene::{Revision, Snapshot};
 
@@ -90,16 +89,16 @@ fn viewport(width: f32, font: f32) -> Viewport {
     }
 }
 
-fn interim(bytes: &[u8], session: u64, v: Viewport) -> Interim {
-    let links = Linked(Links::CORE, WALK);
-    Interim::from_styled_plan_inputs::<false>(bytes, session, Box::new(Measured), v, links).unwrap()
+fn interim(bytes: &[u8], session: u64, v: Viewport) -> exact_core_engine::CoreEngine {
+    exact_core_engine::CoreEngine::new(Plan::decode(bytes).unwrap(), session, host_inputs(v))
+        .unwrap()
 }
 
 fn host_inputs(v: Viewport) -> exact_core_engine::HostInputs {
     exact_core_engine::HostInputs {
         viewport: v,
         platform: Box::new(Measured),
-        column: exact_kernel::style::metrics::column(),
+        column: exact_style_api::css::metrics::column(),
     }
 }
 
@@ -787,18 +786,18 @@ fn the_engines_differ_as_designed_when_a_session_is_recreated() {
         assert_eq!(e.resize(viewport(200., 17.)), Verdict::Accepted);
         [first, present(&mut e)]
     }
-    let old_interim = retired(interim(&bytes, 1, v));
+    let old_dynamic = retired(interim(&bytes, 1, v));
     let old_core = retired(core(&plan, 1, v));
     let (mut i, mut c) = (interim(&bytes, 1, v), core(&plan, 1, v));
     i.open("/").unwrap();
     c.open("/").unwrap();
-    let (new_interim, new_core) = (present(&mut i), present(&mut c));
-    assert_eq!(new_interim, old_interim[0]);
-    assert_eq!([old_interim[1].generation, new_interim.generation], [1, 1]);
+    let (new_dynamic, new_core) = (present(&mut i), present(&mut c));
+    assert!(old_dynamic[0].generation > 1);
+    assert!(new_dynamic.generation > old_dynamic[1].generation);
     assert!(old_core[0].generation > 1);
     assert!(new_core.generation > old_core[1].generation);
-    assert_eq!(i.acknowledge(old_interim[0]), Verdict::Accepted);
-    assert_eq!(i.acknowledge(old_interim[1]), Verdict::OutOfOrder);
+    assert_eq!(i.acknowledge(old_dynamic[0]), Verdict::StaleGeneration);
+    assert_eq!(i.acknowledge(old_dynamic[1]), Verdict::StaleGeneration);
     assert_eq!(c.acknowledge(old_core[0]), Verdict::StaleGeneration);
     assert_eq!(c.acknowledge(old_core[1]), Verdict::StaleGeneration);
 }

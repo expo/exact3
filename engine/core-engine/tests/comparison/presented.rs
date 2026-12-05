@@ -30,7 +30,7 @@ fn an_accessibility_state_written_after_the_acknowledgement_reaches_the_host() {
     let Ok(Answered::Node(Some(row))) = core.engine.sync(find) else {
         panic!("the row is shown");
     };
-    let busy = exact_kernel::PropId::AccessibilityBusy as u16;
+    let busy = exact_scene_schema::PropId::AccessibilityBusy as u16;
     assert_eq!(core.engine.carried(row), [(busy, "false".to_owned())]);
     assert_eq!(state_of(&core, row) & state::BUSY, 0);
     let mut head = core.scene.header.revision;

@@ -3,8 +3,10 @@
 //! from the subject's mirror; slots and derives from the session's accessors.
 use super::mirror::Mirror;
 use contract_difftest::{observe::quote, observe::value, script::Case, script::Event};
+use exact_engine_api::host_seams::DataSource;
 use exact_plan::{DerivesId, Plan, SlotsId};
-use exact_runner::DataSource;
+
+const TIMER_FIRE_LIMIT: usize = 4096;
 
 /// A corruption of what the core hands the subject, for the seeds.
 #[derive(Clone, Copy, Default)]
@@ -284,7 +286,7 @@ fn land(
     oracle: &mut Option<contract_difftest::oracle::Oracle>,
     ran: &mut Vec<String>,
 ) -> Result<(), String> {
-    for _ in 0..exact_runner::TIMER_FIRE_LIMIT {
+    for _ in 0..TIMER_FIRE_LIMIT {
         let Some((_, due)) = session.due() else {
             return Ok(());
         };

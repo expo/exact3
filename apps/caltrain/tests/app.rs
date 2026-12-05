@@ -3,7 +3,17 @@
 
 use exact_kernel::{Kernel, PropId};
 use exact_plan::{Plan, Value};
-use exact_runner::{DataSource, Event, Runner};
+use exact_runner::{DataSource, Event, Runner, RunnerError};
+
+fn boot(plan: Plan, kernel: Kernel) -> Result<Runner<caltrain_data::Caltrain>, RunnerError> {
+    Runner::boot(
+        plan,
+        caltrain_data::Caltrain,
+        kernel,
+        Default::default(),
+        "/",
+    )
+}
 
 fn text_of<D: DataSource>(r: &Runner<D>, test_id: &str) -> Option<String> {
     let k = r.kernel();
@@ -135,7 +145,7 @@ fn screen_urls_boot_the_picker_and_the_deck() {
 
 #[test]
 fn the_home_screen_shows_both_boards_with_live_countdowns() {
-    let mut r = caltrain::boot(caltrain::build().unwrap(), Kernel::with_monospace()).unwrap();
+    let mut r = boot(caltrain::build().unwrap(), Kernel::with_monospace()).unwrap();
     assert_eq!(
         text_of(&r, "station-name").as_deref(),
         Some("Mountain View")
@@ -173,7 +183,7 @@ fn the_home_screen_shows_both_boards_with_live_countdowns() {
 
 #[test]
 fn an_hour_away_on_the_live_clock_shows_the_time_after_one_tick() {
-    let mut r = caltrain::boot(caltrain::build().unwrap(), Kernel::with_monospace()).unwrap();
+    let mut r = boot(caltrain::build().unwrap(), Kernel::with_monospace()).unwrap();
     let epoch = r.slot("seededEpoch").and_then(Value::as_number).unwrap();
     // A device's clock: the app was suspended for an hour.
     r.set_live_clock(Some(Box::new(|| 3_600_000.0)));
@@ -197,7 +207,7 @@ fn the_home_screen_explains_when_service_has_ended() {
         ),
     )
     .unwrap();
-    let r = caltrain::boot(plan, Kernel::with_monospace()).unwrap();
+    let r = boot(plan, Kernel::with_monospace()).unwrap();
     let messages = r.kernel().find_by_test_id("board-north");
     assert_eq!(messages.len(), 1, "the north board stays present");
     assert!(r.kernel().roots().iter().any(|_| {
@@ -216,7 +226,7 @@ fn the_home_screen_explains_when_service_has_ended() {
 
 #[test]
 fn changing_station_re_requests_the_boards_and_search_filters_by_key() {
-    let mut r = caltrain::boot(caltrain::build().unwrap(), Kernel::with_monospace()).unwrap();
+    let mut r = boot(caltrain::build().unwrap(), Kernel::with_monospace()).unwrap();
     r.dispatch(view_of(&r, "change-station"), Event::Press)
         .unwrap();
     assert_eq!(r.take_router_change().unwrap().url, "/stations");
@@ -402,7 +412,7 @@ const LAUNCHED: f64 = 1_800_000_000_000.0;
 
 #[test]
 fn an_explicit_activity_update_sends_the_changed_state() {
-    let mut app = caltrain::boot(caltrain::build().unwrap(), Kernel::with_monospace()).unwrap();
+    let mut app = boot(caltrain::build().unwrap(), Kernel::with_monospace()).unwrap();
     app.link_activities().unwrap();
     // The system draws the activity on the real clock: its train leaves ten
     // minutes after launch there, not on the seeded day.
@@ -452,7 +462,7 @@ fn an_explicit_activity_update_sends_the_changed_state() {
 /// delay sent with no id is refused while the screen's delay still grows.
 #[test]
 fn an_activity_being_started_takes_no_second_start_delay_or_end() {
-    let mut app = caltrain::boot(caltrain::build().unwrap(), Kernel::with_monospace()).unwrap();
+    let mut app = boot(caltrain::build().unwrap(), Kernel::with_monospace()).unwrap();
     app.link_activities().unwrap();
     app.set_time(LAUNCHED, 0.0).unwrap();
     app.act("startTracking", vec![]).unwrap();
@@ -492,7 +502,7 @@ fn an_activity_being_started_takes_no_second_start_delay_or_end() {
 
 #[test]
 fn service_alert_controls_end_their_own_activity_after_recovery() {
-    let mut app = caltrain::boot(caltrain::build().unwrap(), Kernel::with_monospace()).unwrap();
+    let mut app = boot(caltrain::build().unwrap(), Kernel::with_monospace()).unwrap();
     app.link_activities().unwrap();
     app.set_time(LAUNCHED, 0.0).unwrap();
     app.act("startAlert", vec![]).unwrap();

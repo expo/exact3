@@ -1,14 +1,14 @@
-//! What a refusal is expected to be. The current engine tells a host that it refused and
-//! not why, so the expectation comes from what it runs: each body of a case's plan (a
-//! slot's initializer, an action, the shown derive) is evaluated by `exact_runner::vm` on
-//! the values the engines committed, each write is held to its slot's declared type, and
-//! the router a turn would commit is read by the current engine's router and asked of the
-//! location table. A refusal on the core must be of the kind this gives: the trap of the
-//! same body at the same byte, the slot, or the location table's refusal. The model holds
-//! slots and nothing else; it commits an action's writes only when the engines did.
+//! What a refusal is expected to be. Each body of a case's plan (a slot's initializer, an
+//! action, the shown derive) is evaluated by `exact_core_eval` on the committed values,
+//! each write is held to its slot's declared type, and the router a turn would commit is
+//! validated against the plan's location table. A refusal on the core must be of the kind
+//! this gives: the trap of the same body at the same byte, the slot, or the location
+//! table's refusal. The model holds slots and nothing else; it commits an action's writes
+//! only when the engines did.
 use super::*;
-use exact_plan::{ActionsId, Value};
-use exact_runner::{runner::Routing, vm};
+use exact_core_eval::routes::Routes;
+use exact_core_eval::{Step, Trap};
+use exact_plan::{ActionsId, SlotsId, Value};
 
 /// Why a turn is refused: the kind the model expects, and the kind the core reported.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,8 +41,7 @@ impl Refusal {
 
 pub struct Model<'p> {
     plan: &'p Plan,
-    strings: vm::Strings,
-    router: Option<Box<dyn Routing>>,
+    routes: Option<Routes>,
     slots: Vec<Value>,
 }
 
@@ -55,56 +54,98 @@ fn printed(code: &[u8], trap: &impl std::fmt::Debug) -> String {
 
 /// The function a trap names by its byte: the roster function of a call, else the opcode.
 pub fn function_at(code: &[u8], pc: usize) -> String {
-    match vm::instructions(code).flatten().find(|i| i.pc == pc) {
-        Some(i) if i.op == Opcode::Call => Stdlib::ALL[i.args[0] as usize].name().into(),
-        Some(i) => format!("{:?}", i.op),
-        None => "no instruction".into(),
+    let mut reader = exact_plan::bytes::Reader::new(code);
+    while reader.remaining() > 0 {
+        let pos = reader.position();
+        let Ok((op, args)) = exact_core_eval::instruction(&mut reader) else {
+            break;
+        };
+        if pos == pc {
+            return if op == Opcode::Call {
+                Stdlib::ALL[args[0] as usize].name().into()
+            } else {
+                format!("{op:?}")
+            };
+        }
+    }
+    "no instruction".into()
+}
+
+struct ModelScope<'a> {
+    routes: Option<&'a Routes>,
+    slots: &'a [Value],
+    params: &'a [Value],
+    writes: Vec<(u32, Value)>,
+}
+
+impl exact_core_eval::Scope for ModelScope<'_> {
+    fn routes(&self) -> Option<&Routes> {
+        self.routes
+    }
+    fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap> {
+        self.slots
+            .get(slot.0 as usize)
+            .cloned()
+            .ok_or(Trap::Malformed { pc })
+    }
+    fn executable(&self, _id: u32) -> Option<std::rc::Rc<[Step]>> {
+        None
+    }
+    fn cut(&self, _region: Option<u32>) -> Option<u16> {
+        None
+    }
+    fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
+        self.params
+            .get(index as usize)
+            .cloned()
+            .ok_or(Trap::BadParam { pc, index })
+    }
+    fn store(&mut self, slot: SlotsId, value: Value, _pc: usize) -> Result<(), Trap> {
+        self.writes.push((slot.0, value));
+        Ok(())
     }
 }
 
+struct EvalOutcome {
+    value: Value,
+    writes: Vec<(u32, Value)>,
+}
+
 impl<'p> Model<'p> {
-    fn eval(&self, code: &[u8], slots: &[Value], params: &[Value]) -> Result<vm::Outcome, String> {
-        let writes: Vec<u32> = (0..slots.len() as u32).collect();
-        let env = vm::Env {
-            demand: None,
-            plan: self.plan,
-            strings: &self.strings,
-            router: self.router.as_deref(),
-            lists: Some(&exact_runner::LISTS),
-            format: Some(exact_runner::formatting),
-            geometry: None,
+    fn eval(&self, code: &[u8], slots: &[Value], params: &[Value]) -> Result<EvalOutcome, String> {
+        let steps = exact_core_eval::lower(code)?;
+        let mut scope = ModelScope {
+            routes: self.routes.as_ref(),
             slots,
-            derives: &[],
-            resources: (&[]).into(),
             params,
-            frames: &[],
-            now_ms: 0.,
-            pending_resources: (&[]).into(),
-            current_resources: (&[]).into(),
-            failed_resources: (&[]).into(),
-            failed_why: (&[]).into(),
-            pending_mutations: &[],
-            failed_mutations: &[],
-            store_dependent_derives: &[],
-            store_dependent_resources: (&[]).into(),
+            writes: Vec::new(),
         };
-        vm::eval(code, &env, &writes).map_err(|trap| printed(code, &trap))
+        let value = exact_core_eval::run(&steps, self.plan, &mut scope)
+            .map_err(|trap| printed(code, &trap))?;
+        Ok(EvalOutcome {
+            value,
+            writes: scope.writes,
+        })
     }
 
     /// The slots from their initializers in order, or the first refusal as the core words
     /// it: the slot and its trap.
     pub fn boot(plan: &'p Plan) -> Result<Self, String> {
+        let routes = if plan.router.is_some() {
+            Some(Routes::new(plan)?)
+        } else {
+            None
+        };
         let mut model = Model {
             plan,
-            strings: vm::intern(plan),
-            router: exact_runner::runner::routing(plan).map_err(|e| format!("{e:?}"))?,
+            routes,
             slots: vec![Value::Unit; plan.slots.len()],
         };
         for (i, row) in plan.slots.iter().enumerate() {
-            let value = match (&model.router, plan.router) {
-                (Some(router), Some(slot)) if slot.0 as usize == i => router
-                    .initial(None, "/")
-                    .map_err(|e| format!("slot {i}: {e:?}"))?,
+            let value = match (&model.routes, plan.router) {
+                (Some(routes), Some(slot)) if slot.0 as usize == i => {
+                    routes.launch("/").map_err(|e| format!("slot {i}: {e}"))?
+                }
                 _ => {
                     model
                         .eval(plan.code(row.init), &model.slots, &[])
@@ -150,10 +191,9 @@ impl<'p> Model<'p> {
         Ok(next)
     }
 
-    /// Whether the location table admits a router's top visit, as the current engine's
-    /// router asks it at each commit of a changed router.
+    /// Whether the location table admits a router's top visit.
     fn located(&self, value: &Value) -> bool {
-        let router = self.router.as_deref().and_then(|r| r.read(value));
+        let router = self.routes.as_ref().and_then(|r| r.router(value));
         router
             .as_ref()
             .and_then(exact_route::top)

@@ -402,21 +402,8 @@ fn agreement(
             .unwrap()
             .missing
             .is_empty();
-        let opens = |plan: &Plan| {
-            if fixture.kind.calls() {
-                let mut engine = Calling::<AppSources>::new(
-                    &plan.encode(),
-                    7,
-                    Box::new(Measurer),
-                    VIEWPORT,
-                    Links::ALL,
-                )
-                .unwrap();
-                engine.open("/").is_ok()
-            } else {
-                reference_host(plan).is_ok_and(|mut host| host.engine.open("/").is_ok())
-            }
-        };
+        let opens =
+            |plan: &Plan| reference_host(plan).is_ok_and(|mut host| host.engine.open("/").is_ok());
         if admitted && !opens(&fixture.plan) {
             let line = format!(
                 "{}\t*\tdiffers\tthe current engine refuses to open it; the core admits it",

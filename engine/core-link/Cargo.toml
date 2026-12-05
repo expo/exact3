@@ -9,10 +9,11 @@ publish = false
 exact-core-fetch = { path = "../core-fetch" }
 exact-core-layout = { path = "../core-layout" }
 exact-core = { path = "../core" }
+# Temporary seam for `measure_text` until `scene/src/text.rs` owns Measurement/Paragraph/TextRun.
 exact-kernel = { path = "../../kernel" }
-exact-runner = { path = "../../runner" }
 exact-core-plan = { path = "../core-plan" }
-exact-style-api = { path = "../style/api" }
+exact-scene-schema = { path = "../../scene/schema" }
+exact-style-api = { path = "../style/api", features = ["css"] }
 exact-core-eval = { path = "../core-eval" }
 exact-plan = { path = "../../plan" }
 

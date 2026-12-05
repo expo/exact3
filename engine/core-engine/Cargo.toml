@@ -34,7 +34,6 @@ exact-scene = { path = "../../scene" }
 exact-num = { path = "../../num", default-features = false }
 
 [dev-dependencies]
-exact-kernel = { path = "../../kernel" }
 exact-engine-cost = { path = "../cost" }
 flate2 = "1"
 exact-core-fetch = { path = "../core-fetch" }
@@ -42,12 +41,12 @@ serde_json = "1"
 exact-core-layout = { path = "../core-layout" }
 exact-core-regions = { path = "../core-regions" }
 exact-core-eval = { path = "../core-eval" }
+exact-style-api = { path = "../style/api", features = ["css"] }
+exact-engine-api = { path = "../api", features = ["host-seams"] }
 contract = { path = "../../contract/cli" }
 contract-difftest = { path = "../../semantics/difftest" }
-exact-engine-interim = { path = "../interim" }
 exact-apple-session = { path = "../../apple" }
 exact-engine-calls = { path = "../calls" }
-exact-runner = { path = "../../runner" }
 serde = "1"
 tempfile = "3"
 

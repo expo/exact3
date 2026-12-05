@@ -8,7 +8,7 @@
 //! computed edit and of a repeated equal store. A case is equal, unit, or refused by key. An
 //! admitted case that differs, or that neither engine opens, fails.
 use super::*;
-use exact_kernel::NodeType;
+use exact_scene_schema::NodeType;
 use serde_json::Value;
 
 /// A value as written in source: a bare number or a quoted string.
@@ -291,7 +291,7 @@ fn raster_tint_has_a_source_form_in_the_matrix() {
                 node.node_type == NodeType::Image as u8
                     && node.bindings.iter().map(|id| plan.binding(id)).any(|row| {
                         row.kind == exact_plan::BindingKind::Style
-                            && row.id == exact_kernel::StyleId::TintColor as u16
+                            && row.id == exact_style_api::StyleId::TintColor as u16
                     })
             }),
             "{}",
@@ -329,7 +329,7 @@ fn compiled_kind(p: &Plan) -> String {
     for n in p.nodes.iter() {
         for b in n.bindings.iter().map(|id| p.binding(id)) {
             let target = b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_kernel::PropId::TestId as u16
+                && b.id == exact_scene_schema::PropId::TestId as u16
                 && exact_core_plan::direct(p.code(b.expr), exact_plan::Opcode::Str)
                     .is_some_and(|s| p.str(exact_plan::StrId(s)) == "target");
             if target {

@@ -24,7 +24,7 @@ fn refused_launch_and_push_are_journaled_as_the_runner_journals_them() {
         "routes nav\n  tab home \"/\"\n\ncomponent App\n  state target = \"/nowhere\"\n  state empty = \"\"\n  state answer = push(nav, target)\n  action again\n    answer = push(nav, target)\n  action bad\n    answer = push(nav, target)\n    target = encodeRouteSegment(empty)\n  view\n    text \"home\"\n",
     )
     .unwrap();
-    let core = exact_core_link::boot_at(
+    let mut core = exact_core_link::boot_at(
         &p,
         1,
         Default::default(),
@@ -33,21 +33,17 @@ fn refused_launch_and_push_are_journaled_as_the_runner_journals_them() {
         exact_core_plan::StyleColumn::Web,
     )
     .unwrap();
-    let runner = exact_runner::Runner::boot(
-        p.clone(),
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/missing",
-    )
-    .unwrap();
-    // The runner stamps each line with its clock; the core's journal is unstamped.
-    let journal: Vec<_> = (runner.journal())
-        .filter_map(|l| l.strip_prefix("t=0 ").filter(|l| l.starts_with("router ")))
-        .collect();
-    assert_eq!(journal.len(), 2, "{journal:?}");
-    assert_eq!(core.journal(), journal);
-    let mut core = core;
+    assert_eq!(core.journal().len(), 2, "{:?}", core.journal());
+    assert!(
+        core.journal().iter().all(|l| l.starts_with("router ")),
+        "{:?}",
+        core.journal()
+    );
+    assert!(
+        core.journal()[0].contains("/missing") && core.journal()[1].contains("/nowhere"),
+        "{:?}",
+        core.journal()
+    );
     core.action(exact_plan::ActionsId(0), &[]).unwrap();
     assert_eq!(
         core.journal().len(),

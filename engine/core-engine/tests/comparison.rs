@@ -1,6 +1,5 @@
 use exact_core_engine::CoreEngine;
 use exact_engine_api::*;
-use exact_engine_interim::{Interim, Links};
 use exact_plan::Plan;
 use exact_scene::{Observed, Phase, Snapshot};
 use std::{
@@ -28,7 +27,7 @@ fn sides(scene: &mut scene::Scene, identities: &mut scene::Identities, sides: ex
 mod scrolled;
 include!("comparison/host.rs");
 
-fn hosts(plan: &Plan, selected: bool) -> Result<(Host<CoreEngine>, Host<Interim>), String> {
+fn hosts(plan: &Plan, selected: bool) -> Result<(Host<CoreEngine>, Host<CoreEngine>), String> {
     let core = if selected {
         CoreEngine::selected(
             plan,

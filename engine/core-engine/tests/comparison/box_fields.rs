@@ -1,20 +1,31 @@
 //! Read the style passed to the layout driver and the runner's computed row, including
 //! values that happen to give the same frame in this particular parent.
 use exact_core::style_ir::{ComputedStyle, StyleValue};
-use exact_kernel::{Dimension, RowValue, StyleId as K};
+use exact_style_api::{FontStyle, StyleId as K};
 
-fn dimension(v: StyleValue) -> RowValue<'static> {
-    RowValue::Dimension(match v {
-        StyleValue::Length(x) => Dimension::Points(x as f32 / 64.),
-        StyleValue::Points(bits) => Dimension::Points(f32::from_bits(bits)),
-        StyleValue::Percent(p) => Dimension::Percent(p as f32 / 100.),
-        StyleValue::Calc(c) => Dimension::Calc(c.basis_points as f32 / 100., c.length as f32 / 64.),
-        StyleValue::Auto => Dimension::Auto,
-        _ => panic!("not a dimension: {v:?}"),
-    })
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum RowValue {
+    Dimension(f32, f32, u8),
+    Color(u32, u32, u8),
+    LineHeight(u8, f32),
+    Enum(&'static str),
+    Number(f64),
 }
 
-pub(super) fn row(k: K, s: &ComputedStyle) -> Option<RowValue<'static>> {
+fn dimension(v: StyleValue) -> RowValue {
+    match v {
+        StyleValue::Length(x) => RowValue::Dimension(x as f32 / 64., 0., 1),
+        StyleValue::Points(bits) => RowValue::Dimension(f32::from_bits(bits), 0., 1),
+        StyleValue::Percent(p) => RowValue::Dimension(p as f32 / 100., 0., 2),
+        StyleValue::Calc(c) => {
+            RowValue::Dimension(c.basis_points as f32 / 100., c.length as f32 / 64., 3)
+        }
+        StyleValue::Auto => RowValue::Dimension(0., 0., 0),
+        _ => panic!("not a dimension: {v:?}"),
+    }
+}
+
+pub(super) fn row(k: K, s: &ComputedStyle) -> Option<RowValue> {
     use exact_core::style_ir::{Direction, Display};
     Some(match k {
         K::Display => RowValue::Enum(match s.display {
@@ -53,33 +64,22 @@ pub(super) fn row(k: K, s: &ComputedStyle) -> Option<RowValue<'static>> {
             ["visible", "hidden", "scroll", "auto", "clip"]
                 [s.overflow[usize::from(k == K::OverflowY)] as usize],
         ),
-        K::TextColor if s.text.paired_ink() => {
-            RowValue::ColorValue(exact_kernel::ColorValue::LightDark(
-                exact_kernel::Color(s.color),
-                exact_kernel::Color(s.dark),
-            ))
-        }
-        K::TextColor if s.text.role_ink() => {
-            RowValue::ColorValue(exact_kernel::ColorValue::Role((s.color - 1) as u8))
-        }
-        K::TextColor if s.text.colour() => RowValue::ColorValue(exact_kernel::ColorValue::Fixed(
-            exact_kernel::Color(s.color),
-        )),
-        K::FontStyle => {
-            RowValue::Enum(exact_kernel::FontStyle::from_wire(s.text.face.slant)?.name())
-        }
+        K::TextColor if s.text.paired_ink() => RowValue::Color(s.color, s.dark, 2),
+        K::TextColor if s.text.role_ink() => RowValue::Color(s.color - 1, 0, 3),
+        K::TextColor if s.text.colour() => RowValue::Color(s.color, 0, 1),
+        K::FontStyle => RowValue::Enum(FontStyle::from_wire(s.text.face.slant)?.name()),
         K::FontFamily => RowValue::Number(s.text.face.family.into()),
         K::FontVariantNumeric => RowValue::Number(s.text.face.numeric.into()),
         K::LineHeight => {
             use exact_core::style_ir::named::LeadingKind::*;
             let start = s.text.start;
             let n = f32::from_bits(start.leading);
-            RowValue::LineHeight(match start.leading_kind {
-                Number => exact_kernel::LineHeight::Number(n),
-                Points => exact_kernel::LineHeight::Length(n),
-                Fallback | Shorthand if start.leading != 0 => exact_kernel::LineHeight::Number(n),
-                _ => exact_kernel::LineHeight::Normal,
-            })
+            match start.leading_kind {
+                Number => RowValue::LineHeight(1, n),
+                Points => RowValue::LineHeight(2, n),
+                Fallback | Shorthand if start.leading != 0 => RowValue::LineHeight(1, n),
+                _ => RowValue::LineHeight(0, 0.),
+            }
         }
         K::FontSize => RowValue::Number(f64::from(s.text.size(s.font_size))),
         K::FontWeight if s.text.weight != 0 => RowValue::Number(f64::from(s.text.weight)),
@@ -187,32 +187,26 @@ pub(super) fn compare(attr: &str, src: &str, miss_edit: bool) -> Result<(), Stri
         exact_core_link::boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web)?;
     let id = core.target("box").unwrap();
     let boot = row(field, &core.core().computed_style(id).unwrap());
-    let mut runner = exact_runner::Runner::boot(
-        p.clone(),
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let view = *runner.handlers().keys().next().unwrap();
+    let mut reference =
+        exact_core_link::boot(&p, 2, Default::default(), exact_core_plan::StyleColumn::Web)?;
     for step in [None, Some("0"), Some("1"), Some("0"), Some("0")] {
         if let Some(input) = step {
             core.action(exact_plan::ActionsId(0), &[exact_plan::Value::str(input)])
                 .unwrap();
-            runner
-                .dispatch(view, exact_runner::Event::Input(input.into()))
+            reference
+                .action(exact_plan::ActionsId(0), &[exact_plan::Value::str(input)])
                 .unwrap();
         }
         let style = core
             .core()
             .computed_style(core.target("box").unwrap())
             .unwrap();
-        let k = runner.kernel();
-        let n = k
-            .node_by_key(k.find_first_by_test_id("box").unwrap())
+        let ref_style = reference
+            .core()
+            .computed_style(reference.target("box").unwrap())
             .unwrap();
-        let expected = n.style.get(field);
+        let expected =
+            row(field, &ref_style).ok_or_else(|| format!("{attr}: missing ref input"))?;
         let actual = if miss_edit {
             boot.clone()
         } else {

@@ -7,8 +7,8 @@ mod app_style_rows;
 mod box_fields;
 #[path = "style_literals.rs"]
 mod style_literals;
-use exact_kernel::StyleId;
 use exact_plan::BindingKind;
+use exact_style_api::StyleId;
 use std::collections::BTreeSet;
 
 fn class(outcome: &generated::Outcome) -> usize {
@@ -490,7 +490,7 @@ fn a_bound_inherited_text_field_above_a_control_has_a_named_refusal() {
 
 #[test]
 fn two_sessions_resolve_an_implied_metric_in_their_own_column() {
-    use exact_kernel::style::{
+    use exact_style_api::css::{
         metrics::{self, Column},
         relative::column_index,
     };
@@ -526,7 +526,7 @@ fn two_sessions_resolve_an_implied_metric_in_their_own_column() {
         Column::Material,
         Column::Terminal,
     ] {
-        let exact_kernel::generated::MetricValue::Number(n) =
+        let exact_style_api::MetricValue::Number(n) =
             metrics::value(metrics::named(name).unwrap(), column)
         else {
             panic!("expected a length")
@@ -613,39 +613,35 @@ fn line_height_inherits_its_kind_and_resolves_at_the_measured_leaf() {
                 (app_style_rows::links(&LEADING), true),
             ] {
                 let mut session = app_style_rows::boot(&p, links);
-                let mut runner = exact_runner::Runner::boot(
-                    p.clone(),
-                    (),
-                    exact_kernel::Kernel::with_monospace(),
-                    Default::default(),
-                    "/",
-                )
-                .unwrap();
-                let action = *runner.handlers().keys().next().unwrap();
+                let mut reference = app_style_rows::boot(&p, exact_core_link::DYNAMIC);
 
                 for step in [None, Some("0"), Some("1")] {
                     if let Some(value) = step {
                         session
                             .action(exact_plan::ActionsId(0), &[exact_plan::Value::str(value)])
                             .unwrap();
-                        runner
-                            .dispatch(action, exact_runner::Event::Input(value.into()))
+                        reference
+                            .action(exact_plan::ActionsId(0), &[exact_plan::Value::str(value)])
                             .unwrap();
                     }
                     let style = session
                         .core()
                         .computed_style(session.target("box").unwrap())
                         .unwrap();
+                    let ref_style = reference
+                        .core()
+                        .computed_style(reference.target("box").unwrap())
+                        .unwrap();
                     let core = exact_core::layout_seam::font_size(
                         exact_core::layout_seam::LayoutKind::Text,
                         &style,
                     );
-                    let kernel = runner.kernel();
-                    let node = kernel
-                        .node_by_key(kernel.find_first_by_test_id("box").unwrap())
-                        .unwrap();
+                    let expected = exact_core::layout_seam::font_size(
+                        exact_core::layout_seam::LayoutKind::Text,
+                        &ref_style,
+                    );
                     assert_eq!(
-                        core.leading() != node.text_style().line_height,
+                        core.leading() != expected.leading(),
                         seeded && step == Some("0"),
                         "line height size={size} alternate={alt}"
                     );

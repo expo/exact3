@@ -12,8 +12,8 @@
 use super::properties::{bound, carried, subject};
 use super::*;
 use contract_difftest::script::Event as Input;
-use exact_kernel::{PropId, PropKind};
 use exact_plan::{asm::Asm, builder::PlanBuilder, Opcode, SlotsId};
+use exact_scene_schema::{PropId, PropKind};
 
 /// What one branch of a binding leaves as its value.
 #[derive(Clone, Copy, Debug)]

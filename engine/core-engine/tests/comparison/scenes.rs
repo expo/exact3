@@ -341,7 +341,7 @@ fn a_live_clock_is_sampled_for_a_mounted_action() {
 
 #[test]
 fn raw_semantic_tag_and_back_action_have_no_applied_row_on_back_hint() {
-    use exact_kernel::PropId;
+    use exact_scene_schema::PropId;
     let plan = contract::compile_path(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../apps/web-fixture/back-hint/app.contract"),
@@ -452,18 +452,18 @@ component App
         .iter_mut()
         .filter(|b| {
             b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_kernel::PropId::AccessibilityLabel as u16
+                && b.id == exact_scene_schema::PropId::AccessibilityLabel as u16
         })
         .collect();
     assert_eq!(labels.len(), 1);
-    labels.into_iter().next().unwrap().id = exact_kernel::PropId::SemanticTag as u16;
+    labels.into_iter().next().unwrap().id = exact_scene_schema::PropId::SemanticTag as u16;
     let plan = Plan::decode(&plan.encode()).unwrap();
     let admission = exact_core_link::admit(&plan).unwrap();
     assert_eq!(admission.missing.get("layout.covered-header"), Some(&1));
     let mut host = reference_host(&plan).unwrap();
     host.engine.open("/").unwrap();
     assert_eq!(host.receive(), Ok(Some(Verdict::Accepted)));
-    let height = |host: &Host<Interim>| {
+    let height = |host: &Host<CoreEngine>| {
         let t = host.scene.tables();
         host.scene.item(t.roots[0]).unwrap().node.height
     };

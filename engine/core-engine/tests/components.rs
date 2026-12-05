@@ -10,9 +10,9 @@
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_core_plan::components::{DeliveryVerdict, OwnerLife};
 use exact_engine_api::{Engine, Metrics, StyledPlatform, Verdict, Viewport};
-use exact_kernel::style::metrics::Column;
 use exact_plan::launch_set::{Launch, LaunchSet};
 use exact_plan::{ComponentUsesId, EventKind, Plan, Value};
+use exact_style_api::metrics::Column;
 
 struct Measured;
 

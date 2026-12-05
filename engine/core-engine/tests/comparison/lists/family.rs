@@ -1,7 +1,8 @@
 //! Admission and hosting of the same declaration on the port, row and row content.
 use super::*;
-use exact_kernel::{PropId, PropKind, StyleCodec, StyleId};
 use exact_plan::{builder::PlanBuilder, BindingKind, Value};
+use exact_scene_schema::{PropId, PropKind};
+use exact_style_api::{StyleCodec, StyleId};
 
 const WINDOW: &str = r#"component App
   view

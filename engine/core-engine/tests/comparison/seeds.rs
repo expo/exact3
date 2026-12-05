@@ -38,7 +38,7 @@ fn seeded_classifier_refuses_each_difference() {
         *seen = host_receipt == Ok(Some(Verdict::Accepted));
     }
     assert_eq!(published, [true, true]);
-    let fresh = |core: &mut Host<CoreEngine>, interim: &mut Host<Interim>| {
+    let fresh = |core: &mut Host<CoreEngine>, interim: &mut Host<CoreEngine>| {
         let (mut a, mut b) = (observe(core, true), observe(interim, true));
         a.handlers = probe(|| hosts(&plan, false).ok().map(|h| h.0));
         b.handlers = probe(|| hosts(&plan, false).ok().map(|h| h.1));

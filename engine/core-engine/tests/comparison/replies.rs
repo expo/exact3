@@ -1,7 +1,5 @@
 use super::*;
-use exact_engine_calls::AppSources;
-use exact_engine_interim::Calling;
-use exact_runner::DataSource;
+use exact_engine_api::host_seams::DataSource;
 use std::collections::BTreeSet;
 
 #[path = "replies/actions.rs"]
@@ -24,10 +22,7 @@ include!("replies/schedules.rs");
 
 pub(super) fn call_program(plan: &Plan, case: &contract_difftest::script::Case) -> Run {
     let mut core = Carrier::new(hosts(plan, false).unwrap().0, Calls::take_calls);
-    let engine =
-        Calling::<AppSources>::new(&plan.encode(), 7, Box::new(Measurer), VIEWPORT, Links::ALL)
-            .unwrap();
-    let mut interim = Carrier::new(Host::new(engine, plan), Calls::take_calls);
+    let mut interim = Carrier::new(reference_host(plan).unwrap(), Calls::take_calls);
     let mut oracle = contract_difftest::oracle::Oracle::for_case(plan, case);
     let mut run = Run::default();
     compare(
@@ -42,7 +37,7 @@ pub(super) fn call_program(plan: &Plan, case: &contract_difftest::script::Case) 
         .map(contract_difftest::script::Event::Clock);
     let mut settle = |run: &mut Run,
                       core: &mut Carrier<CoreEngine>,
-                      interim: &mut Carrier<Calling<AppSources>>| {
+                      interim: &mut Carrier<CoreEngine>| {
         for _ in 0..64 {
             let Some(index) = interim.next(false) else {
                 return;
@@ -264,7 +259,10 @@ fn platform(grid: bool) -> Box<dyn Platform> {
     }
 }
 
-fn current_carrier(fixture: &plans::Fixture, grid: bool) -> Box<dyn Fn() -> Carrier<Interim> + '_> {
+fn current_carrier(
+    fixture: &plans::Fixture,
+    grid: bool,
+) -> Box<dyn Fn() -> Carrier<CoreEngine> + '_> {
     Box::new(move || {
         let host = reference_measured(&fixture.plan, VIEWPORT, platform(grid)).unwrap();
         Carrier::new(host, |_| Vec::new())
@@ -274,17 +272,10 @@ fn current_carrier(fixture: &plans::Fixture, grid: bool) -> Box<dyn Fn() -> Carr
 fn calling_carrier(
     fixture: &plans::Fixture,
     grid: bool,
-) -> Box<dyn Fn() -> Carrier<Calling<AppSources>> + '_> {
+) -> Box<dyn Fn() -> Carrier<CoreEngine> + '_> {
     Box::new(move || {
-        let engine = Calling::<AppSources>::new(
-            &fixture.plan.encode(),
-            7,
-            platform(grid),
-            VIEWPORT,
-            Links::ALL,
-        )
-        .unwrap();
-        Carrier::new(Host::new(engine, &fixture.plan), Calls::take_calls)
+        let host = reference_measured(&fixture.plan, VIEWPORT, platform(grid)).unwrap();
+        Carrier::new(host, Calls::take_calls)
     })
 }
 

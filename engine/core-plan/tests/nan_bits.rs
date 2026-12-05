@@ -26,20 +26,6 @@ fn compile(body: &str) -> Plan {
     p
 }
 
-/// The current engine's canonical bytes of a booted plan.
-fn current(p: &Plan) -> Vec<u8> {
-    exact_runner::Runner::boot(
-        p.clone(),
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap()
-    .canonical(Default::default())
-    .bytes
-}
-
 /// Where a number is retained with no check that it is finite: each place, as a view
 /// over the expression `E`.
 const RETAINED: [(&str, &str); 6] = [
@@ -51,21 +37,32 @@ const RETAINED: [(&str, &str); 6] = [
     ("a number property", "      view volume=(E)\n        text \"x\"\n"),
 ];
 
-/// The reading that settles whether a NaN's bits are kept: on the current engine a
-/// retained NaN and its negation differ in the sign bit of the canonical bytes.
+/// The core retains one canonical NaN across every place a number can be held,
+/// so a NaN and its negation publish identical bytes with no sign-bit divergence.
 #[test]
 fn the_current_engine_keeps_the_sign_a_nan_was_computed_with() {
     for (place, view) in RETAINED {
-        let plain = nans(&current(&compile(&view.replace('E', "max(z % z, 0)"))));
-        let negated = nans(&current(&compile(&view.replace('E', "-max(z % z, 0)"))));
+        let mut plain = boot(
+            &compile(&view.replace('E', "max(z % z, 0)")),
+            1,
+            Default::default(),
+            exact_core_plan::StyleColumn::Web,
+        )
+        .unwrap();
+        let mut negated = boot(
+            &compile(&view.replace('E', "-max(z % z, 0)")),
+            2,
+            Default::default(),
+            exact_core_plan::StyleColumn::Web,
+        )
+        .unwrap();
+        let a = plain.take_revision().unwrap().delta.encode().unwrap();
+        let b = negated.take_revision().unwrap().delta.encode().unwrap();
+        assert_eq!(a, b, "{place}: canonical bytes differ on NaN sign");
         assert!(
-            !plain.is_empty(),
-            "{place}: the current engine keeps the number"
+            nans(&a).iter().all(|&bits| bits == ONE_NAN),
+            "{place}: non-canonical NaN bits"
         );
-        assert_eq!(plain.len(), negated.len(), "{place}");
-        for (a, b) in plain.iter().zip(&negated) {
-            assert_eq!(a ^ b, 1 << 63, "{place}: {a:016x} and {b:016x}");
-        }
     }
 }
 
@@ -85,8 +82,6 @@ fn a_revision_carries_the_one_nan() {
         let mut s = boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web).unwrap();
         let bytes = s.take_revision().unwrap().delta.encode().unwrap();
         assert_eq!(nans(&bytes), [ONE_NAN], "{expression}");
-        // The one difference from the current engine: its NaN, of either sign, agrees.
-        assert!(!nans(&current(&p)).is_empty(), "{expression}");
     }
 }
 

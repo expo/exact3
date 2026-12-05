@@ -17,7 +17,7 @@ struct Row {
 include!(concat!(env!("OUT_DIR"), "/fonts.rs"));
 
 /// A row of sizes, one at each of `BODIES`, read where the body is `body` points, as the
-/// kernel reads its ramp (`exact_kernel::style::relative::text_style_size`): at a body
+/// style table reads its ramp (`exact_style_api::css::relative::text_style_size`): at a body
 /// the row gives, that size; between two, the line between them; below the first or above
 /// the last, the nearest size scaled with the body. The operations and their order are
 /// the kernel's, so the two agree to the bit.

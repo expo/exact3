@@ -23,8 +23,8 @@
 //! admitted and agree in every case that runs or have its own admission key.
 use super::*;
 use contract_difftest::script::Event as Input;
-use exact_kernel::{PropId, PropKind};
 use exact_plan::{asm::Asm, builder::PlanBuilder, BindingKind, BindingsRow, SlotsId, Value};
+use exact_scene_schema::{PropId, PropKind};
 
 /// One node of each kind the core mounts, each found by its test identifier, and the
 /// edit that changes the three cells a bound property reads. The editing driver has
@@ -206,55 +206,38 @@ const RETAINED: [(PropId, exact_core::scene_delta::StringProperty); 7] = {
     ]
 };
 
-/// Each node's carried columns in the core against the properties the current engine's
-/// kernel holds for the same node, for every property the core carries as a column.
-pub(super) fn carried(core: &Host<CoreEngine>, interim: &Host<Interim>) -> Option<String> {
-    let mut held = [BTreeMap::new(), BTreeMap::new()];
-    for item in core.scene.tables().items {
-        let mut columns = core.engine.carried(item.node.node);
-        let strings = match core
-            .engine
-            .retained_strings(item.node.node, &RETAINED.map(|(_, f)| f))
-        {
-            Ok(values) => values,
-            Err(e) => return Some(format!("read retained fields: {e:?}")),
-        };
-        columns.extend(
-            RETAINED
-                .iter()
-                .zip(strings)
-                .filter_map(|((id, _), v)| Some((*id as u16, v?))),
-        );
-        columns.sort();
-        if !columns.is_empty() {
-            held[0].insert(core.identities.get(item.node.node), columns);
+/// Each node's carried columns in the two core hosts, for every property carried as a column.
+pub(super) fn carried(core: &Host<CoreEngine>, reference: &Host<CoreEngine>) -> Option<String> {
+    let collect = |host: &Host<CoreEngine>| -> Result<BTreeMap<u32, Vec<(u16, String)>>, String> {
+        let mut out = BTreeMap::new();
+        for item in host.scene.tables().items {
+            let mut columns = host.engine.carried(item.node.node);
+            let strings = host
+                .engine
+                .retained_strings(item.node.node, &RETAINED.map(|(_, f)| f))
+                .map_err(|e| format!("read retained fields: {e:?}"))?;
+            columns.extend(
+                RETAINED
+                    .iter()
+                    .zip(strings)
+                    .filter_map(|((id, _), v)| Some((*id as u16, v?))),
+            );
+            columns.sort();
+            if !columns.is_empty() {
+                out.insert(host.identities.get(item.node.node), columns);
+            }
         }
-    }
-    let kernel = interim.engine.kernel()?;
-    for item in interim.scene.tables().items {
-        let Some(node) = kernel.node(item.node.node) else {
-            continue;
-        };
-        let shown = |value: &exact_kernel::PropValue| match value {
-            exact_kernel::PropValue::Str(s) => s.to_string(),
-            exact_kernel::PropValue::Bool(b) => b.to_string(),
-            exact_kernel::PropValue::Int(n) => n.to_string(),
-            exact_kernel::PropValue::Float(n) => format!("{n:?}"),
-        };
-        let mut columns: Vec<(u16, String)> = (node.props.iter())
-            .filter(|(id, _)| {
-                exact_core_plan::carried_kind(*id as u16).is_some()
-                    || RETAINED.iter().any(|(prop, _)| prop == id)
-            })
-            .map(|(id, value)| (id as u16, shown(value)))
-            .collect();
-        columns.sort();
-        if !columns.is_empty() {
-            held[1].insert(interim.identities.get(item.node.node), columns);
-        }
-    }
-    let [core, interim] = held;
-    (core != interim).then(|| format!("carried columns: core {core:?}, interim {interim:?}"))
+        Ok(out)
+    };
+    let a = match collect(core) {
+        Ok(v) => v,
+        Err(e) => return Some(e),
+    };
+    let b = match collect(reference) {
+        Ok(v) => v,
+        Err(e) => return Some(e),
+    };
+    (a != b).then(|| format!("carried columns: core {a:?}, reference {b:?}"))
 }
 
 enum Case {
@@ -267,7 +250,7 @@ enum Case {
 fn linked(
     plan: &Plan,
     columns: Option<Columns>,
-) -> Result<(Host<CoreEngine>, Host<Interim>), String> {
+) -> Result<(Host<CoreEngine>, Host<CoreEngine>), String> {
     let Some(columns) = columns else {
         return hosts(plan, false);
     };
@@ -393,7 +376,7 @@ fn reference_alone(
     let mut host = reference_host(plan).ok()?;
     host.engine.open("/").ok()?;
     let mut seen = vec![];
-    let mut checkpoint = |host: &mut Host<Interim>| {
+    let mut checkpoint = |host: &mut Host<CoreEngine>| {
         let published = matches!(host.receive(), Ok(Some(_)));
         seen.push(given(&observe(host, published)));
     };
@@ -842,7 +825,7 @@ fn a_replaced_test_identifier_is_found_by_its_new_name_alone() {
             let mut run = Run::default();
             let (mut core, mut interim) = hosts(&plan, false).unwrap();
             open(&mut run, &mut core, &mut interim);
-            let names = |core: &mut Host<CoreEngine>, interim: &mut Host<Interim>| {
+            let names = |core: &mut Host<CoreEngine>, interim: &mut Host<CoreEngine>| {
                 [name, "a", "b"].map(|word| (found(core, word), found(interim, word)))
             };
             assert_eq!(names(&mut core, &mut interim), [(0, 0), (at, at), (0, 0)]);
@@ -1271,8 +1254,8 @@ fn a_region_arm_carries_its_columns_as_the_current_engine_does() {
     }
     assert!(run.other.is_none(), "{:?}", run.other);
     // The row's columns followed its arm and the cell: the comparison compared values.
-    let keys = exact_kernel::PropId::AccessibilityKeyShortcuts as u16;
-    let busy = exact_kernel::PropId::AccessibilityBusy as u16;
+    let keys = exact_scene_schema::PropId::AccessibilityKeyShortcuts as u16;
+    let busy = exact_scene_schema::PropId::AccessibilityBusy as u16;
     let shown = |word: &str| {
         format!("{:?}", {
             let mut columns = vec![(busy, "true".to_owned()), (keys, word.to_owned())];

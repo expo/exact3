@@ -62,7 +62,7 @@ fn known_limit_a_leading_past_binary32_is_held_as_infinity_where_the_measurer_ig
     assert_eq!(opened.as_deref(), Ok("/"));
     let item = &host.scene.tables().items[0];
     assert_eq!(item.node.height, 38.40625);
-    let links = exact_core_link::DYNAMIC.in_column(exact_kernel::style::metrics::column());
+    let links = exact_core_link::DYNAMIC.in_column(exact_style_api::css::metrics::column());
     let session =
         exact_core_plan::boot_selected(&plan, 7, Default::default(), "/", 0., links).unwrap();
     let style = session

@@ -63,7 +63,7 @@ fn compare_plan(
     plan: Plan,
     edits: usize,
     ports: &[&str],
-    read: impl FnOnce(&Host<Interim>),
+    read: impl FnOnce(&Host<CoreEngine>),
 ) -> Outcome {
     match exact_core_link::admit(&plan) {
         Ok(a) if a.missing.is_empty() => {}

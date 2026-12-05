@@ -6,8 +6,8 @@
 
 use crate::observe::value as canonical;
 use crate::rng::Rng;
+use exact_engine_api::host_seams::{DataError, DataSource};
 use exact_plan::{Plan, TypeKind, TypesId, Value};
-use exact_runner::{DataError, DataSource};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -120,7 +120,7 @@ impl Oracle {
                 let mut text = String::new();
                 exact_runner::runner::persist::encode(v, &mut text);
                 (
-                    format!("{}{name}", exact_runner::Store::STATE),
+                    format!("{}{name}", exact_engine_api::host_seams::Store::STATE),
                     text.into_bytes(),
                 )
             })

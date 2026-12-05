@@ -223,7 +223,7 @@ fn visible<E: Engine + Deadlines>(host: &mut Carrier<E>, id: &str) -> Option<Str
     Some(texts.concat())
 }
 
-fn current(plan: &Plan) -> Carrier<Interim> {
+fn current(plan: &Plan) -> Carrier<CoreEngine> {
     Carrier::new(reference_host(plan).unwrap(), |_| Vec::new())
 }
 
@@ -414,7 +414,7 @@ fn a_list_resource_asks_per_key_and_keeps_moved_and_pending_answers() {
     assert!(
         matches!(&opened.releases[..], [Release::Http(a), Release::Http(b)] if a.url.ends_with("/a") && b.url.ends_with("/b"))
     );
-    let waiting = |host: &mut Carrier<Interim>| visible(host, "pending").unwrap();
+    let waiting = |host: &mut Carrier<CoreEngine>| visible(host, "pending").unwrap();
     assert_eq!(waiting(&mut host), "true");
     let answer = Answer::Bytes(br#""B""#);
     step(&mut host, Reply(1, answer));

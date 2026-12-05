@@ -12,10 +12,9 @@ exact-style-api = { path = "../style/api" }
 
 [dev-dependencies]
 exact-core-layout = { path = "../core-layout" }
-exact-kernel = { path = "../../kernel" }
 exact-model = { path = "../../model" }
 tempfile = "3"
-# The turn-equivalence test drives the engine adapter beside the current engine.
+# The turn-equivalence test drives the core engine through the host interface.
 contract = { path = "../../contract/cli" }
 contract-difftest = { path = "../../semantics/difftest" }
 exact-apple-session = { path = "../../apple" }
@@ -23,9 +22,10 @@ exact-core-engine = { path = "../core-engine" }
 exact-core-link = { path = "../core-link" }
 exact-core-plan = { path = "../core-plan" }
 exact-engine-api = { path = "../api" }
-exact-engine-interim = { path = "../interim" }
 exact-location = { path = "../../location" }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }
+exact-scene-schema = { path = "../../scene/schema" }
+exact-style-api = { path = "../style/api", features = ["css"] }
 serde = "1"
 serde_json = "1"

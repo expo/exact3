@@ -67,7 +67,9 @@ pub(crate) fn authored() -> BTreeMap<u16, Vec<String>> {
     for command in scene["native_commands"].as_object().unwrap().keys() {
         add("command", command);
     }
-    for tag in exact_kernel::style::table_style_tags() {
+    for tag in [
+        "table", "caption", "thead", "tbody", "tfoot", "tr", "th", "td", "dl", "dd",
+    ] {
         add("semanticTag", tag);
     }
     for role in kernel["roles"].as_array().unwrap() {
@@ -428,7 +430,7 @@ fn reader_words(
             add(prop, word.as_str().unwrap());
         }
     }
-    for word in exact_kernel::time::FORMATS {
+    for word in exact_style_api::css::time::FORMATS {
         add("timeFormat", word);
     }
     for table in ["symbols", "symbolAliases"] {

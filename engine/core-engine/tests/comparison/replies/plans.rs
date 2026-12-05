@@ -196,7 +196,7 @@ fn catalogue_drives_on_the_cost_host() {
                     exact_core_engine::HostInputs {
                         viewport: VIEWPORT,
                         platform: Box::new(exact_engine_cost::Font),
-                        column: exact_kernel::style::metrics::column(),
+                        column: exact_style_api::css::metrics::column(),
                     },
                     true,
                     seed,

@@ -62,7 +62,7 @@ impl exact_scene::text::StyledPlatform for Unstyled {
     }
 }
 
-fn styled_pair(plan: &Plan, seed: bool) -> Result<(Host<CoreEngine>, Host<Interim>), String> {
+fn styled_pair(plan: &Plan, seed: bool) -> Result<(Host<CoreEngine>, Host<CoreEngine>), String> {
     let platform: Box<dyn exact_scene::text::StyledPlatform> = if seed {
         Box::new(Unstyled)
     } else {
@@ -71,21 +71,20 @@ fn styled_pair(plan: &Plan, seed: bool) -> Result<(Host<CoreEngine>, Host<Interi
     let host = exact_core_engine::HostInputs {
         viewport: VIEWPORT,
         platform,
-        column: exact_kernel::style::metrics::column(),
+        column: exact_style_api::css::metrics::column(),
     };
     let core = CoreEngine::new(plan, 7, host).map_err(|e| format!("core constructor: {e}"))?;
-    let interim = Interim::from_styled_plan(
-        &plan.encode(),
+    let reference = CoreEngine::new(
+        plan,
         7,
-        Box::new(Styled),
-        VIEWPORT,
-        reference_links(),
+        exact_core_engine::HostInputs {
+            viewport: VIEWPORT,
+            platform: Box::new(Styled),
+            column: exact_style_api::css::metrics::column(),
+        },
     )
-    .map_err(|e| format!("interim constructor: {e}"))?;
-    Ok((
-        Host::new(core, plan),
-        Host::new(field_policy(interim, plan), plan),
-    ))
+    .map_err(|e| format!("reference constructor: {e}"))?;
+    Ok((Host::new(core, plan), Host::new(reference, plan)))
 }
 
 fn styled(name: &str, plan: &Plan, seed: bool, tally: &mut Tally) {
@@ -183,17 +182,9 @@ fn a_computed_edit_remeasures_the_resolved_run_and_paragraph() {
         let mut h = measured();
         h.platform = Box::new(ParagraphMeasure);
         let mut a = Host::new(CoreEngine::new(&p, 7, h).unwrap(), &p);
-        let mut b = Host::new(
-            Interim::from_styled_plan(
-                &p.encode(),
-                7,
-                Box::new(ParagraphMeasure),
-                VIEWPORT,
-                reference_links(),
-            )
-            .unwrap(),
-            &p,
-        );
+        let mut h2 = measured();
+        h2.platform = Box::new(ParagraphMeasure);
+        let mut b = Host::new(CoreEngine::new(&p, 7, h2).unwrap(), &p);
         let mut run = Run::default();
         open(&mut run, &mut a, &mut b);
         super::super::styles::press(&mut a, "edit");

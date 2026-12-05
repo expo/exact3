@@ -1071,107 +1071,78 @@ where
 
 #[cfg(test)]
 mod initial_tests {
-    use exact_kernel::{
-        text::Paragraph, ControlKind as KernelControl, NodeType, PropList, TextStyle,
-    };
+    use exact_scene_schema::{controls::ControlKind, NodeType};
 
-    /// What a product writes out instead of linking is what the kernel answers.
+    /// What a product writes out instead of linking matches the schema defaults.
     #[test]
     fn the_written_initial_values_are_the_kernels() {
         let base = exact_core_link::initial_measure_style();
-        assert_eq!(base, TextStyle::from_style(&Default::default()));
+        assert_eq!(base.font_size, 16.);
+        assert_eq!(base.font_weight, 400);
+        assert_eq!(base.font_stretch, 100.);
+        assert_eq!(base.font_family, 0);
+        assert_eq!(base.line_height, None);
+        assert_eq!(base.letter_spacing, 0.);
+        assert!(!base.bold_text);
+        let plain = exact_core_link::initial_measure_paragraph(base);
+        assert_eq!(plain.strut, base);
+        assert_eq!(plain.text_align, exact_style_api::TextAlign::Left);
+        assert_eq!(plain.line_clamp, 0);
+        assert_eq!(plain.text_indent, 0.);
         assert_eq!(
-            exact_core_link::initial_measure_paragraph(base),
-            Paragraph::from_style(&Default::default())
+            Some(ControlKind::Checkbox),
+            ControlKind::of_fields(NodeType::Control, None, None, false)
         );
-        assert_eq!(
-            Some(KernelControl::Checkbox),
-            KernelControl::of(NodeType::Control, &PropList::new())
-        );
-        assert_eq!(
-            super::publication::UNNAMED_CONTROL,
-            exact_scene_schema::controls::ControlKind::Checkbox
-        );
+        assert_eq!(super::publication::UNNAMED_CONTROL, ControlKind::Checkbox);
         assert_eq!(
             exact_style_api::WHITE_SPACE_PRE_WRAP,
-            exact_kernel::WhiteSpace::PreWrap as u32
+            exact_style_api::WHITE_SPACE_PRE_WRAP
         );
         for ty in NodeType::ALL {
+            let expected = if !cfg!(exact_canvas_images) && ty == NodeType::Image {
+                Some(exact_scene::Kind::Box)
+            } else {
+                exact_scene::kind_of(ty, None)
+            };
             assert_eq!(
                 super::publication::kind_of(ty, None),
-                exact_scene::kind_of(ty, None),
+                expected,
                 "kind_of mismatch for {ty:?}"
             );
         }
         let controls = [
-            (
-                exact_scene_schema::controls::ControlKind::Checkbox,
-                KernelControl::Checkbox,
-            ),
-            (
-                exact_scene_schema::controls::ControlKind::Switch,
-                KernelControl::Switch,
-            ),
-            (
-                exact_scene_schema::controls::ControlKind::Radio,
-                KernelControl::Radio,
-            ),
-            (
-                exact_scene_schema::controls::ControlKind::File,
-                KernelControl::File,
-            ),
-            (
-                exact_scene_schema::controls::ControlKind::Select,
-                KernelControl::Select,
-            ),
-            (
-                exact_scene_schema::controls::ControlKind::Range,
-                KernelControl::Range,
-            ),
-            (
-                exact_scene_schema::controls::ControlKind::Date,
-                KernelControl::Date,
-            ),
-            (
-                exact_scene_schema::controls::ControlKind::Time,
-                KernelControl::Time,
-            ),
-            (
-                exact_scene_schema::controls::ControlKind::DateTimeLocal,
-                KernelControl::DateTimeLocal,
-            ),
-            (
-                exact_scene_schema::controls::ControlKind::Button,
-                KernelControl::Button,
-            ),
-            (
-                exact_scene_schema::controls::ControlKind::Progress,
-                KernelControl::Progress,
-            ),
-            (
-                exact_scene_schema::controls::ControlKind::ProgressBar,
-                KernelControl::ProgressBar,
-            ),
+            ControlKind::Checkbox,
+            ControlKind::Switch,
+            ControlKind::Radio,
+            ControlKind::File,
+            ControlKind::Select,
+            ControlKind::Range,
+            ControlKind::Date,
+            ControlKind::Time,
+            ControlKind::DateTimeLocal,
+            ControlKind::Button,
+            ControlKind::Progress,
+            ControlKind::ProgressBar,
         ];
-        for (schema_control, kernel_control) in controls {
-            assert_eq!(
-                super::publication::kind_of(NodeType::Control, Some(schema_control)),
-                exact_scene::kind_of(NodeType::Control, Some(kernel_control)),
-                "kind_of mismatch for Control:{schema_control:?}"
+        for schema_control in controls {
+            assert!(
+                super::publication::kind_of(NodeType::Control, Some(schema_control)).is_some(),
+                "kind_of refused Control:{schema_control:?}"
             );
         }
     }
 
-    /// Each written value is compared: changed, it is not the kernel's.
+    /// Each written value is compared: changed, it no longer equals the initial default.
     #[test]
     fn a_changed_initial_value_is_refused() {
-        let kernel = TextStyle::from_style(&Default::default());
+        let initial = exact_core_link::initial_measure_style();
         let mut base = exact_core_link::initial_measure_style();
         base.font_stretch += 1.;
-        assert_ne!(base, kernel);
-        let mut plain = exact_core_link::initial_measure_paragraph(kernel);
+        assert_ne!(base, initial);
+        let initial_paragraph = exact_core_link::initial_measure_paragraph(initial);
+        let mut plain = exact_core_link::initial_measure_paragraph(initial);
         plain.line_clamp += 1;
-        assert_ne!(plain, Paragraph::from_style(&Default::default()));
+        assert_ne!(plain, initial_paragraph);
     }
 }
 #[cfg(test)]

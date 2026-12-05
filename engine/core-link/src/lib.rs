@@ -31,8 +31,39 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
     }
     links
 }
-/// The current engine's rule for a binding written as a literal: a field's value policy.
-pub use exact_runner::vm::is_literal;
+/// Whether a binding's bytecode evaluates purely to a literal (walking unsettled derives).
+pub fn is_literal(plan: &Plan, code: &[u8]) -> bool {
+    let mut stack = vec![code];
+    let mut seen_derives = BTreeSet::new();
+    while let Some(bytes) = stack.pop() {
+        let mut r = exact_plan::bytes::Reader::new(bytes);
+        while !r.is_empty() {
+            let Ok((op, args)) = exact_core_eval::instruction(&mut r) else {
+                return false;
+            };
+            match op {
+                exact_plan::Opcode::Number
+                | exact_plan::Opcode::Bool
+                | exact_plan::Opcode::Str
+                | exact_plan::Opcode::None
+                | exact_plan::Opcode::Unit
+                | exact_plan::Opcode::Some
+                | exact_plan::Opcode::Return => {}
+                exact_plan::Opcode::LoadDerive => {
+                    let id = args[0] as u32;
+                    let Some(row) = plan.unsettled_body(id) else {
+                        return false;
+                    };
+                    if seen_derives.insert(id) {
+                        stack.push(plan.code(row.body));
+                    }
+                }
+                _ => return false,
+            }
+        }
+    }
+    true
+}
 /// The current engine's style parser for one declaration.
 pub use style::parse as parse_style;
 
@@ -264,7 +295,7 @@ pub const fn dynamic(column: StyleColumn) -> Links {
 /// The column a call that builds no session is in: the one the process shows, read once
 /// as the call's input.
 fn hostless() -> Links {
-    dynamic(exact_kernel::style::metrics::column())
+    dynamic(exact_style_api::css::metrics::column())
 }
 
 /// Inspect table rows and referenced bodies, without issuing work or booting.
@@ -299,7 +330,7 @@ pub fn boot_at(
     now: f64,
     column: StyleColumn,
 ) -> Result<Session, String> {
-    let index = exact_kernel::style::relative::column_index(column);
+    let index = exact_style_api::css::relative::column_index(column);
     let inputs = exact_core::layout_seam::SessionInputs::with_column(session_id, index)
         .ok_or("the column names no text style column")?;
     exact_core_plan::boot_selected(plan, inputs, space, location, now, dynamic(column))
@@ -346,7 +377,7 @@ pub fn emit(p: &Plan) -> Result<String, String> {
     // Admitted as a product carries it: a literal a column decides by its answer for each
     // column, and no other value a column decides. The column is the building process's.
     let admission = DYNAMIC
-        .in_column(exact_kernel::style::metrics::column())
+        .in_column(exact_style_api::css::metrics::column())
         .admit(p)?;
     admission.require_supported()?;
     let session = exact_core_plan::needs_session(p, &admission.used, DYNAMIC.opcodes);
@@ -536,7 +567,7 @@ fn style_entries(p: &Plan, painted_edges: &mut BTreeSet<u16>, unread: u16) -> Op
         named |= exact_core_plan::names_text_style(p, &b, DYNAMIC);
         if b.kind != exact_plan::BindingKind::Style {
             styled |= b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_kernel::PropId::FontShorthand as u16;
+                && b.id == exact_scene_schema::PropId::FontShorthand as u16;
             continue;
         }
         let mut arm = |guard: String, d: Declaration| {

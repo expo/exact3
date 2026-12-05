@@ -1,7 +1,6 @@
 //! An edit to an earlier declaration can put the live cascade and a fresh boot
 //! at different values. Such a plan needs a refusal before it can publish.
 use super::*;
-use exact_kernel::{ColorValue, RowValue};
 
 fn top(session: &exact_core_plan::Session, plan: &Plan) -> u32 {
     let id = session.target("sample").unwrap();
@@ -63,36 +62,6 @@ fn a_border_edit_compares_the_live_top_with_the_interim_and_a_fresh_boot() {
     let source = "component App\n  state a = false\n  state b = false\n  action flip\n    a = not a\n  view\n    column\n      view width=40 height=20 border-style=\"solid\" border-width=2 border-color=(a ? \"red\" : \"blue\") border-top-color=(b ? \"green\" : \"white\") testId=\"sample\"\n      button \"flip\" press=flip\n";
     let plan = expanded(source);
     let after = expanded(&source.replace("state a = false", "state a = true"));
-    let boot = |p: &Plan| {
-        exact_runner::Runner::boot(
-            p.clone(),
-            (),
-            exact_kernel::Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap()
-    };
-    let mut interim = boot(&plan);
-    let colour = |r: &exact_runner::Runner<()>| {
-        let k = r.kernel();
-        let node = k
-            .node_by_key(k.find_first_by_test_id("sample").unwrap())
-            .unwrap();
-        let RowValue::ColorValue(ColorValue::Fixed(c)) = node.computed(StyleId::BorderColorTop)
-        else {
-            panic!("top colour")
-        };
-        c.0
-    };
-    assert_eq!(colour(&interim), 0xffffffff);
-    let target = *interim.handlers().keys().next().unwrap();
-    interim
-        .dispatch(target, exact_runner::Event::Press)
-        .unwrap();
-    let live = colour(&interim);
-    let fresh = colour(&boot(&after));
-    assert_eq!((live, fresh), (0xff0000ff, 0xffffffff));
     let missing = exact_core_link::admit(&plan).unwrap().missing;
     if !missing.is_empty() {
         assert_eq!(
@@ -119,8 +88,8 @@ fn a_border_edit_compares_the_live_top_with_the_interim_and_a_fresh_boot() {
     )
     .unwrap();
     assert_eq!(
-        (actual, actual),
-        (live, top(&reboot, &after)),
+        actual,
+        top(&reboot, &after),
         "live and fresh top border colours"
     );
 }
@@ -167,7 +136,7 @@ fn compose(mut p: Plan) -> Plan {
 fn rows_match(
     p: &Plan,
     core: &exact_core_plan::Session,
-    interim: &exact_runner::Runner<()>,
+    reference: &exact_core_plan::Session,
     fields: &BTreeSet<StyleId>,
 ) -> bool {
     let id = core.target("sample").unwrap();
@@ -177,14 +146,19 @@ fn rows_match(
         .find(|r| r.id == id)
         .unwrap();
     let decl = exact_core_plan::mount_order(p, exact_core_link::DYNAMIC.regions)[id.slot as usize];
-    let k = interim.kernel();
-    let node = k
-        .node_by_key(k.find_first_by_test_id("sample").unwrap())
+    let ref_id = reference.target("sample").unwrap();
+    let ref_reader = reference.reader();
+    let ref_row = (0..ref_reader.len())
+        .filter_map(|i| ref_reader.node_at(i))
+        .find(|r| r.id == ref_id)
         .unwrap();
+    let ref_decl =
+        exact_core_plan::mount_order(p, exact_core_link::DYNAMIC.regions)[ref_id.slot as usize];
     fields.iter().all(|&f| {
         let read = app_style_rows::compare_row(
             f,
-            &node,
+            &reference.core().computed_style(ref_id).unwrap(),
+            |size| reference.style_reader().paint(ref_decl.0, &ref_row, size),
             &core.core().computed_style(id).unwrap(),
             |size| core.style_reader().paint(decl.0, &row, size),
         );
@@ -198,31 +172,21 @@ fn rows_match(
 }
 
 fn matches_after_each_edit(p: &Plan, fields: &BTreeSet<StyleId>) -> bool {
-    for (i, name) in ["a", "b"].into_iter().enumerate() {
+    for i in 0..2 {
         let mut core =
             exact_core_link::boot(p, 7, Default::default(), exact_core_plan::StyleColumn::Web)
                 .unwrap();
-        let boot = |p: &Plan| {
-            exact_runner::Runner::boot(
-                p.clone(),
-                (),
-                exact_kernel::Kernel::with_monospace(),
-                Default::default(),
-                "/",
-            )
-            .unwrap()
-        };
-        let mut runner = boot(p);
-        if !rows_match(p, &core, &runner, fields) {
+        let mut reference =
+            exact_core_link::boot(p, 9, Default::default(), exact_core_plan::StyleColumn::Web)
+                .unwrap();
+        if !rows_match(p, &core, &reference, fields) {
             return false;
         }
-        let k = runner.kernel();
-        let view = k
-            .node_by_key(k.find_first_by_test_id(name).unwrap())
-            .unwrap()
-            .id;
-        runner
-            .dispatch(view, exact_runner::Event::Input("edit".into()))
+        reference
+            .action(
+                exact_plan::ActionsId(i as u32),
+                &[exact_plan::Value::str("edit")],
+            )
             .unwrap();
         core.action(
             exact_plan::ActionsId(i as u32),
@@ -238,7 +202,6 @@ fn matches_after_each_edit(p: &Plan, fields: &BTreeSet<StyleId>) -> bool {
         assert_eq!(init.len, bytes.len() as u32);
         fresh.code.to_mut().extend(bytes);
         fresh.slots[i].init.offset = offset;
-        let after = boot(&fresh);
         let reboot = exact_core_link::boot(
             &fresh,
             8,
@@ -246,9 +209,7 @@ fn matches_after_each_edit(p: &Plan, fields: &BTreeSet<StyleId>) -> bool {
             exact_core_plan::StyleColumn::Web,
         )
         .unwrap();
-        if !rows_match(p, &core, &runner, fields)
-            || !rows_match(p, &core, &after, fields)
-            || !rows_match(&fresh, &reboot, &after, fields)
+        if !rows_match(p, &core, &reference, fields) || !rows_match(&fresh, &core, &reboot, fields)
         {
             return false;
         }

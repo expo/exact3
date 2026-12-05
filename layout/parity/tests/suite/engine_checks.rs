@@ -74,32 +74,7 @@ fn line_origin_reads_the_published_block_coordinate() {
 
 #[test]
 fn reference_and_candidate_metrics_use_font_size_for_x_height() {
-    use exact_kernel::text::Paragraph;
-    use exact_kernel::{
-        AxisOffer, LineHeight, MonospaceMeasurer, StyleProps, TextBoxEdge, TextBoxTrim,
-        TextMeasureRequest, TextMeasurer, TextRun,
-    };
-
     for (font_size, expected) in [(16., 8.), (20., 10.)] {
-        let mut style = StyleProps::default();
-        style.font_size = font_size;
-        style.line_height = LineHeight::Length(18.);
-        let paragraph = Paragraph::from_style(&style);
-        let runs = [TextRun::new("x", paragraph.strut)];
-        let mut request = TextMeasureRequest {
-            runs: &runs,
-            paragraph,
-            width: AxisOffer::MaxContent,
-            height: AxisOffer::MaxContent,
-            exclusions: &[],
-            atoms: Default::default(),
-        };
-        let mut reference = MonospaceMeasurer::default();
-        let untrimmed = reference.measure(&request);
-        request.paragraph.text_box_trim = TextBoxTrim::TrimBoth;
-        request.paragraph.text_box_edge = TextBoxEdge::ExAlphabetic;
-        let trimmed = reference.measure(&request);
-        assert_eq!(trimmed.first_baseline, Some(expected));
         let faces = vec![Face {
             size: font_size,
             height: 18.,
@@ -111,9 +86,8 @@ fn reference_and_candidate_metrics_use_font_size_for_x_height() {
             fractional_font_metrics: false,
         }
         .metrics(FontId(0));
-        assert_eq!(Some(metrics.x_height), trimmed.first_baseline);
-        assert_eq!(Some(metrics.ascent), untrimmed.first_baseline);
-        assert!((metrics.ascent + metrics.descent - untrimmed.height).abs() < 0.001);
+        assert_eq!(metrics.x_height, expected);
+        assert!((metrics.ascent + metrics.descent - 18.).abs() < 0.001);
     }
 }
 #[test]

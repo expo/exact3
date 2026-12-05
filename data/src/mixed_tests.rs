@@ -1,6 +1,8 @@
 use crate::Mixed;
+use exact_engine_api::host_seams::{
+    Answer, DataError, DataSource, FailureKind, InFlight, Outcome, Request, Store,
+};
 use exact_plan::{Plan, Value};
-use exact_runner::{Answer, DataError, DataSource, FailureKind, InFlight, Outcome, Request, Store};
 use serde_json::{json, Value as Json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{cell::RefCell, rc::Rc};
@@ -436,7 +438,7 @@ fn secret_scope_restores_after_error_unwind_and_cannot_broaden_parent() {
 // --- LLP 1027.002 D3: the ordered set ------------------------------------------
 
 use crate::{envelope, Placed};
-use exact_runner::{Dispatch, Placement, Reply, Work};
+use exact_engine_api::host_seams::{Dispatch, Placement, Reply, Work};
 use std::sync::{Arc, Mutex};
 
 mod keep_sent;
@@ -924,39 +926,14 @@ fn discarded_resumes_release_yielded_argument_keys() {
     assert!(matches!(mixed.dispatch(resume, &store), Dispatch::Missing));
 }
 
-// Two targets that ask one source with equal arguments, through the runner:
-// each call's stages stay its own, whatever order the replies come in.
+// Two targets that ask one source with equal arguments, through a minimal
+// host-seam driver: each call's stages stay its own, whatever order the replies come in.
 
-use exact_runner::{RequestOut, Runner};
+mod driver;
+use driver::{RequestOut, TestDriver};
 
-fn twins<D: DataSource>(data: D) -> Runner<D> {
-    use exact_plan::{asm::Asm, builder::PlanBuilder, TypeKind};
-    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
-    let text = b.primitive(TypeKind::String);
-    let baked = Value::str("baked");
-    let first = b.resource("first", "yield", &[], text, Some(&baked));
-    let second = b.resource("second", "yield", &[], text, Some(&baked));
-    let mut body = Asm::new();
-    body.refresh(first).refresh(second);
-    let body = b.code(body);
-    b.action("both", &[], &[], body);
-    b.node(
-        exact_kernel::NodeType::View as u8,
-        None,
-        None,
-        0,
-        &[],
-        &[],
-        None,
-    );
-    Runner::boot(
-        b.finish().unwrap(),
-        data,
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap()
+fn twins<D: DataSource>(data: D) -> TestDriver<D> {
+    TestDriver::new(data, &["first", "second"])
 }
 
 fn names(requests: &[RequestOut]) -> Vec<&str> {
@@ -967,7 +944,7 @@ fn turn_token(request: &RequestOut) -> u64 {
     request.request.continuation.expect("a turn")
 }
 
-fn resource<D: DataSource>(r: &Runner<D>, name: &str) -> String {
+fn resource<D: DataSource>(r: &TestDriver<D>, name: &str) -> String {
     r.resource(name)
         .and_then(Value::as_str)
         .unwrap_or("")
@@ -1074,38 +1051,8 @@ fn two_targets_asking_an_ordered_member_with_equal_arguments_keep_their_own_stag
 // A request replaced by newer arguments is forgotten (LLP 1016 D5): the
 // composer keeps stages only for what is still in flight.
 
-fn retyped<D: DataSource>(data: D) -> Runner<D> {
-    use exact_plan::{asm::Asm, builder::PlanBuilder, TypeKind};
-    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
-    let text = b.primitive(TypeKind::String);
-    let empty = b.constant(&Value::str(""));
-    let query = b.slot("query", text, empty);
-    let mut arg = Asm::new();
-    arg.load_slot(query);
-    let arg = b.code(arg);
-    let found = b.resource("found", "yield", &[arg], text, Some(&Value::str("baked")));
-    b.set_resource_initial_args(found, &[Value::str("")]);
-    let mut body = Asm::new();
-    body.load_param(0).store_slot(query);
-    let body = b.code(body);
-    b.action("typed", &[("value", text)], &[query], body);
-    b.node(
-        exact_kernel::NodeType::View as u8,
-        None,
-        None,
-        0,
-        &[],
-        &[],
-        None,
-    );
-    Runner::boot(
-        b.finish().unwrap(),
-        data,
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap()
+fn retyped<D: DataSource>(data: D) -> TestDriver<D> {
+    TestDriver::new(data, &["found"])
 }
 
 #[test]
@@ -1216,37 +1163,13 @@ fn a_forgotten_running_turn_frees_its_mixed_set() {
 // A refresh asks again with equal arguments while the call it replaces is
 // still out: only the continuation token tells the old call from the new.
 
-fn refreshed<D: DataSource>(data: D) -> Runner<D> {
-    use exact_plan::{asm::Asm, builder::PlanBuilder, TypeKind};
-    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
-    let text = b.primitive(TypeKind::String);
-    let found = b.resource("found", "yield", &[], text, Some(&Value::str("baked")));
-    let mut body = Asm::new();
-    body.refresh(found);
-    let body = b.code(body);
-    b.action("again", &[], &[], body);
-    b.node(
-        exact_kernel::NodeType::View as u8,
-        None,
-        None,
-        0,
-        &[],
-        &[],
-        None,
-    );
-    Runner::boot(
-        b.finish().unwrap(),
-        data,
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap()
+fn refreshed<D: DataSource>(data: D) -> TestDriver<D> {
+    TestDriver::new(data, &["found"])
 }
 
 /// The rest of a `yield` call after its first turn: that turn's envelope,
 /// the storage request it yields, the storage reply, and the resumed turn.
-fn finish<D: DataSource>(r: &mut Runner<D>, asked: &RequestOut, turn: Outcome, stored: &[u8]) {
+fn finish<D: DataSource>(r: &mut TestDriver<D>, asked: &RequestOut, turn: Outcome, stored: &[u8]) {
     r.fulfill(asked.ticket, turn)
         .expect("the turn's own envelope");
     let storage = r.take_requests();

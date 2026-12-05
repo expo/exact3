@@ -50,7 +50,14 @@ fn measured_at(viewport: Viewport) -> exact_core_engine::HostInputs {
     exact_core_engine::HostInputs {
         viewport,
         platform: Box::new(SizeOnly(Measurer)),
-        column: exact_kernel::style::metrics::column(),
+        column: exact_style_api::css::metrics::column(),
+    }
+}
+
+struct BoxedPlatform(Box<dyn Platform>);
+impl Platform for BoxedPlatform {
+    fn measure(&self, text: &str, size: f32, width: f32) -> Metrics {
+        self.0.measure(text, size, width)
     }
 }
 
@@ -94,32 +101,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
             Some((node, scene::Place { site, keys }))
         };
         nodes.iter().filter_map(place).collect()
-    }
-}
-
-impl<S: exact_engine_interim::Answering> Placed for Interim<S> {
-    fn places(&self, nodes: &[u32]) -> Vec<(u32, scene::Place)> {
-        let asked: std::collections::BTreeSet<u32> = nodes.iter().copied().collect();
-        let stated = self.selected_places().into_iter();
-        let place = |(node, site, rows): (u32, u32, Vec<(exact_plan::Value, u32)>)| {
-            let keys = (rows.iter())
-                .map(|(key, repeat)| scene::row(key, *repeat))
-                .collect();
-            (node, scene::Place { site, keys })
-        };
-        stated.filter(|s| asked.contains(&s.0)).map(place).collect()
-    }
-    fn visits(&self) -> Option<scrolled::Visits> {
-        scrolled::Visits::of(self.scroll_router_value()?)
-    }
-}
-
-impl<S: exact_engine_interim::Answering> Placed for exact_engine_interim::Calling<S> {
-    fn places(&self, nodes: &[u32]) -> Vec<(u32, scene::Place)> {
-        Placed::places(&**self, nodes)
-    }
-    fn visits(&self) -> Option<scrolled::Visits> {
-        Placed::visits(&**self)
     }
 }
 
@@ -198,10 +179,10 @@ fn windowed(plan: &Plan) -> std::collections::BTreeSet<u32> {
     let enabled = |id| {
         let binding = plan.binding(id);
         binding.kind == exact_plan::BindingKind::Prop
-            && binding.id == exact_kernel::PropId::Virtualized as u16
+            && binding.id == exact_scene_schema::PropId::Virtualized as u16
             && exact_core_plan::literal_value(plan, &binding) == Some(exact_plan::Value::Bool(true))
     };
-    let list = exact_kernel::NodeType::List as u8;
+    let list = exact_scene_schema::NodeType::List as u8;
     let sites = 0..plan.nodes.len() as u32;
     sites
         .filter(|site| {
@@ -684,61 +665,35 @@ fn probe<E: Engine + Deadlines>(
     found
 }
 
-fn pair(plan: &Plan, selected: bool) -> Result<(Host<CoreEngine>, Host<Interim>), String> {
-    let (mut core, mut interim) = hosts(plan, selected)?;
+fn pair(plan: &Plan, selected: bool) -> Result<(Host<CoreEngine>, Host<CoreEngine>), String> {
+    let (mut core, mut reference) = hosts(plan, selected)?;
     core.handlers = Some(probe(|| hosts(plan, selected).ok().map(|h| h.0)));
-    interim.handlers = Some(probe(|| hosts(plan, selected).ok().map(|h| h.1)));
-    Ok((core, interim))
+    reference.handlers = Some(probe(|| hosts(plan, selected).ok().map(|h| h.1)));
+    Ok((core, reference))
 }
 
-/// The reference: the current engine with the publisher a product whose registry selects
-/// accessibility is linked with, which reads each node's accessibility state and progress
-/// value into its authored row. Its host holds the revisions that publisher gives it and
-/// nothing else.
-fn reference_host(plan: &Plan) -> Result<Host<Interim>, String> {
+/// The reference: an independent CoreEngine construction over the same plan and viewport.
+fn reference_host(plan: &Plan) -> Result<Host<CoreEngine>, String> {
     reference_host_at(plan, VIEWPORT)
 }
 
-fn reference_host_at(plan: &Plan, viewport: Viewport) -> Result<Host<Interim>, String> {
+fn reference_host_at(plan: &Plan, viewport: Viewport) -> Result<Host<CoreEngine>, String> {
     reference_measured(plan, viewport, Box::new(Measurer))
 }
-fn reference_links() -> exact_engine_interim::Linked {
-    exact_engine_interim::Linked(
-        Links::ALL,
-        exact_apple_session::accessibility::ACCESSIBLE_RECEIPTS,
-    )
-}
+
 fn reference_measured(
     plan: &Plan,
     viewport: Viewport,
     platform: Box<dyn Platform>,
-) -> Result<Host<Interim>, String> {
-    let links = reference_links();
-    let interim = Interim::from_plan(&plan.encode(), 7, platform, viewport, links)
-        .map_err(|e| format!("interim constructor: {e}"))?;
-    Ok(Host::new(field_policy(interim, plan), plan))
-}
-
-/// The current engine with the field policy a native product installs for a plan whose
-/// fields take focus, blur or submit.
-#[cfg_attr(not(exact_native), allow(unused_mut))]
-fn field_policy(mut interim: Interim, plan: &Plan) -> Interim {
-    #[cfg(exact_native)]
-    {
-        use exact_plan::EventKind::{Blur, Focus, Submit};
-        let takes = |events: &[exact_plan::EventKind]| {
-            plan.handlers.iter().any(|h| events.contains(&h.event))
-        };
-        if takes(&[Focus, Blur, Submit]) {
-            interim.install_field_policy();
-        }
-        if takes(&[Submit]) {
-            interim.install_field_submit();
-        }
-    }
-    #[cfg(not(exact_native))]
-    let _ = plan;
-    interim
+) -> Result<Host<CoreEngine>, String> {
+    let inputs = exact_core_engine::HostInputs {
+        viewport,
+        platform: Box::new(SizeOnly(BoxedPlatform(platform))),
+        column: exact_style_api::css::metrics::column(),
+    };
+    let engine =
+        CoreEngine::new(plan, 7, inputs).map_err(|e| format!("reference constructor: {e}"))?;
+    Ok(Host::new(engine, plan))
 }
 
 fn open(

@@ -16,6 +16,9 @@ crate-type = ["rlib"]
 [dependencies]
 caltrain-data = { path = "data" }
 contract = { path = "../../contract/cli" }
-exact-kernel = { path = "../../kernel" }
 exact-plan = { path = "../../plan" }
+
+[dev-dependencies]
+# Retained for tests/app.rs until apps/caltrain/app.contract admission closes on CoreEngine.
+exact-kernel = { path = "../../kernel" }
 exact-runner = { path = "../../runner" }

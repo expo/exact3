@@ -70,8 +70,7 @@ fn named_scroll_node_accepts_and_records_its_host_position() {
     )
     .unwrap();
     let plan = retain_bindings(plan, |b| {
-        b.kind == exact_plan::BindingKind::Prop
-            || b.id == exact_kernel::generated::StyleId::Height as u16
+        b.kind == exact_plan::BindingKind::Prop || b.id == exact_style_api::StyleId::Height as u16
     });
     let (mut core, mut interim) = pair(&plan, false).unwrap();
     let mut run = Run::default();

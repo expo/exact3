@@ -173,7 +173,7 @@ fn paging_on_every_end_with_underestimated_rows_stops_in_one_host_scroll() {
     #[cfg(debug_assertions)]
     {
         let node = generated::find(&mut current, "list").unwrap();
-        let position = current.engine.probe_scroll_position(node).unwrap();
+        let position = current.engine.probe_window_position(node).unwrap();
         println!("current retained position {position:?}");
         assert_eq!(
             position,

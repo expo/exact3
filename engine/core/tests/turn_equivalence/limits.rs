@@ -77,7 +77,7 @@ fn list_named(plan: &Plan, name: &str) -> u32 {
         let value = exact_core_plan::literal_value(plan, &plan.binding(id));
         value.is_some_and(|value| value.is_str() && value.text() == name)
     };
-    let list = exact_kernel::NodeType::List as u8;
+    let list = exact_scene_schema::NodeType::List as u8;
     let is = |site: &u32| {
         let node = plan.node(exact_plan::NodesId(*site));
         node.node_type == list && node.bindings.iter().any(named)
@@ -341,7 +341,11 @@ fn one_row() -> (Subject, Defect) {
     assert_eq!(super::windowed(&subject.plan), [list].into(), "the list");
     let view = subject.plan.nodes.len() as u32 - 2;
     let row = subject.plan.node(exact_plan::NodesId(view));
-    assert_eq!(row.node_type, exact_kernel::NodeType::View as u8, "the row");
+    assert_eq!(
+        row.node_type,
+        exact_scene_schema::NodeType::View as u8,
+        "the row"
+    );
     (subject, Defect::Shifted([list, view]))
 }
 

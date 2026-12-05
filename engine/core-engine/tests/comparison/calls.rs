@@ -187,7 +187,7 @@ fn exchanged(bytes: &[u8]) -> Result<Vec<exact_core_eval::Step>, String> {
 }
 
 /// Both engines on one plan, the core on the dynamic links with the seeded lowering.
-fn engines(plan: &Plan) -> Result<(Host<CoreEngine>, Host<Interim>), String> {
+fn engines(plan: &Plan) -> Result<(Host<CoreEngine>, Host<CoreEngine>), String> {
     let links = exact_core_plan::Links {
         body: exchanged,
         ..exact_core_link::DYNAMIC

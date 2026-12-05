@@ -1,6 +1,6 @@
 //! The navigation tabs' panel link (LLP 1190 C4). The current engine makes a panel's contents
 //! in the turn whose tree first selects it and keeps them once made, shown or not
-//! (`exact_runner::instance::tabs`). The panel link does the same in the region's render: an
+//! Tabs panel rendering: an active tab panel is mounted once visited and kept across tab switches.
 //! unmade panel's children do not render, and while a panel waits, the selection makes the
 //! panels each navigation root now selects. A made panel is a frame of the region's
 //! instances at its node's site; a panel the selection makes is asked for as a write at that

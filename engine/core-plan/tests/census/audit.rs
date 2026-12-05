@@ -56,11 +56,12 @@ pub fn check(p: &Plan, bytes: &[u8], usage: &Counts, schema: &Value) {
     assert!(r.is_empty());
     let mut vm = Counts::new();
     p.each_code(&mut |c| {
-        for instruction in exact_runner::vm::instructions(p.code(c)) {
-            let i = instruction.unwrap();
-            *vm.entry(format!("opcode.{:?}", i.op)).or_default() += 1;
-            if i.op == exact_plan::Opcode::Call {
-                let f = Stdlib::from_wire(i.args[0] as u8).unwrap();
+        let mut r = Reader::new(p.code(c));
+        while !r.is_empty() {
+            let (op, args) = exact_core_eval::instruction(&mut r).unwrap();
+            *vm.entry(format!("opcode.{op:?}")).or_default() += 1;
+            if op == exact_plan::Opcode::Call {
+                let f = Stdlib::from_wire(args[0] as u8).unwrap();
                 *vm.entry(format!("stdlib.{}", f.name())).or_default() += 1;
             }
         }

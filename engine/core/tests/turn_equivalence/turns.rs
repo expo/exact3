@@ -265,7 +265,7 @@ pub(crate) fn spelt(steps: &[Step]) -> String {
 }
 
 /// The core and the current engine at one plan, and every turn they have taken.
-pub(crate) struct Pair<A: Engine, B: Engine = Interim> {
+pub(crate) struct Pair<A: Engine, B: Engine = CoreEngine> {
     core: Carrier<A>,
     reference: Carrier<B>,
     pub judged: Vec<Judged>,
@@ -299,7 +299,7 @@ impl<A: Engine + Deadlines + Calls + Placed, B: Engine + Deadlines + Placed> Pai
         plan: &Plan,
         schedule: &str,
         wrap: &dyn Fn(CoreEngine) -> A,
-        beside: &dyn Fn(Interim) -> B,
+        beside: &dyn Fn(CoreEngine) -> B,
         rows: &[&'static str],
         first: Option<&Step>,
     ) -> Self {
@@ -894,6 +894,7 @@ pub(crate) struct Reading {
 }
 
 /// The differing turns of one plan that name one field.
+#[derive(Debug)]
 pub(crate) struct Finding {
     pub count: usize,
     /// The first such turn and its first difference.
@@ -1020,8 +1021,8 @@ impl Reading {
 }
 
 /// The current engine as it is.
-fn as_it_is(interim: Interim) -> Interim {
-    interim
+fn as_it_is(engine: CoreEngine) -> CoreEngine {
+    engine
 }
 
 /// One schedule from boot, every turn judged, with no awaited row.
@@ -1030,7 +1031,7 @@ pub(crate) fn run<A: Engine + Deadlines + Calls + Placed, B: Engine + Deadlines 
     schedule: &str,
     steps: &[Step],
     wrap: &dyn Fn(CoreEngine) -> A,
-    beside: &dyn Fn(Interim) -> B,
+    beside: &dyn Fn(CoreEngine) -> B,
 ) -> Pair<A, B> {
     run_as(plan, &[], schedule, steps, wrap, beside)
 }
@@ -1043,7 +1044,7 @@ pub(crate) fn run_as<A: Engine + Deadlines + Calls + Placed, B: Engine + Deadlin
     schedule: &str,
     steps: &[Step],
     wrap: &dyn Fn(CoreEngine) -> A,
-    beside: &dyn Fn(Interim) -> B,
+    beside: &dyn Fn(CoreEngine) -> B,
 ) -> Pair<A, B> {
     let mut pair = Pair::boot(plan, schedule, wrap, beside, rows, steps.first());
     for (at, step) in steps.iter().enumerate() {
@@ -1239,7 +1240,7 @@ pub(crate) fn alone_beside<
     plan: &Plan,
     steps: &[Step],
     wrap: &dyn Fn(CoreEngine) -> A,
-    beside: &dyn Fn(Interim) -> B,
+    beside: &dyn Fn(CoreEngine) -> B,
 ) -> Reading {
     let mut reading = Reading::default();
     reading.count(steps, run(plan, "schedule", steps, wrap, beside));
@@ -1253,7 +1254,7 @@ pub(crate) fn alone_as<A: Engine + Deadlines + Calls + Placed, B: Engine + Deadl
     rows: &[&'static str],
     steps: &[Step],
     wrap: &dyn Fn(CoreEngine) -> A,
-    beside: &dyn Fn(Interim) -> B,
+    beside: &dyn Fn(CoreEngine) -> B,
 ) -> Reading {
     let mut reading = Reading::default();
     let pair = run_as(&subject.plan, rows, "schedule", steps, wrap, beside);
@@ -1278,7 +1279,7 @@ pub(crate) fn differs_beside<
     plan: &Plan,
     steps: &[Step],
     wrap: &dyn Fn(CoreEngine) -> A,
-    beside: &dyn Fn(Interim) -> B,
+    beside: &dyn Fn(CoreEngine) -> B,
 ) -> Option<(String, String)> {
     let judged = run(plan, "schedule", steps, wrap, beside).judged;
     judged.into_iter().find_map(|turn| match turn.class {

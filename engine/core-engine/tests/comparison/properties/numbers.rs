@@ -79,7 +79,7 @@ pub(super) fn draw(prop: PropId, row: &mut Row) {
     let node = if prop == PropId::HeadStatus {
         base.nodes
             .iter()
-            .position(|n| n.node_type == exact_kernel::NodeType::Head as u8)
+            .position(|n| n.node_type == exact_scene_schema::NodeType::Head as u8)
             .unwrap()
     } else {
         subject(&base, "number")

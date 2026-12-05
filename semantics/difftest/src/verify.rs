@@ -845,7 +845,7 @@ fn readable(line: &str) -> String {
             Some(h) => {
                 let v = f64::from_bits(u64::from_str_radix(h, 16).unwrap_or(0));
                 out.push_str(&rest[..i]);
-                out.push_str(&exact_runner::stdlib::format_number(v));
+                out.push_str(&crate::format_number(v));
                 rest = &rest[i + 17..];
             }
             None => {

@@ -35,11 +35,11 @@ fn child(cell: &str) {
             drop((drive::body(n, Op::Boot), drive::body(n, Op::One(0))));
             1
         }
-        ("rows", "interim") => repeat(interim(bytes), n, Op::One(0), 1, u64::MAX),
+        ("rows", "dynamic") => repeat(core(&plan).unwrap(), n, Op::One(0), 1, u64::MAX),
         ("rows", "core") => repeat(product::rows::core(&plan), n, Op::One(0), 1, u64::MAX),
-        (_, "interim") => type_repeatedly(interim(bytes), n, 1, u64::MAX),
+        (_, "dynamic") => type_repeatedly(core(&plan).unwrap(), n, 1, u64::MAX),
         (_, "core") => type_repeatedly(product::notes::core(&plan), n, 1, u64::MAX),
-        _ => panic!("name baseline, interim or core"),
+        _ => panic!("name baseline, dynamic or core"),
     };
     assert_eq!(done, 1);
 }
@@ -79,7 +79,7 @@ fn peak_memory() {
             .map(|_| peak(&format!("{family}:baseline:{n}")))
             .collect();
         let floor = *base.iter().min().unwrap();
-        for subject in ["interim", "core"] {
+        for subject in ["dynamic", "core"] {
             let peaks: Vec<u64> = (0..READINGS)
                 .map(|_| peak(&format!("{family}:{subject}:{n}")))
                 .collect();

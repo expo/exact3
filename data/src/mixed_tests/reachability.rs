@@ -23,7 +23,7 @@ fn a_rust_entry_does_not_load_an_unreachable_javascript_executor() {
 }
 
 fn entry(name: &str) -> Plan {
-    let mut builder = exact_plan::builder::PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let mut builder = exact_plan::builder::PlanBuilder::new(exact_scene_schema::SCHEMA_DIGEST, 1);
     let number = builder.primitive(exact_plan::TypeKind::Number);
     builder.source(name, &[], number);
     builder.finish().unwrap()
@@ -52,7 +52,7 @@ fn a_typescript_canvas_keeps_the_mixed_executor_reachable() {
     let javascript = Source::new("js");
     let calls = javascript.calls.clone();
     let mut mixed = Mixed::new(Canvas(javascript), Source::new("rust"), &[], &[]).unwrap();
-    let mut builder = exact_plan::builder::PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let mut builder = exact_plan::builder::PlanBuilder::new(exact_scene_schema::SCHEMA_DIGEST, 1);
     builder.surface("drawing", &[]);
     mixed.bind(&builder.finish().unwrap());
     assert!(!mixed.ready());

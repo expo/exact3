@@ -35,38 +35,32 @@ pub fn missing(plan: &Plan) -> Vec<(String, usize)> {
     }
 }
 
-/// `engine/cost`'s viewport at a body font; the comparison reads both engines at 16 points,
-/// `engine/cost` reads the current engine at 17.
+/// `engine/cost`'s viewport at a body font.
 pub const fn viewport(font: f32) -> Viewport {
     Viewport {
+        width: 390.,
+        height: 844.,
         font,
-        ..exact_engine_interim::DEFAULT_VIEWPORT
     }
 }
-/// The viewport both subjects share in the comparison.
+/// The shared viewport.
 pub const VIEWPORT: Viewport = viewport(16.);
 
-/// The current engine as `engine/cost` constructs it (every link), at a body font.
-pub fn interim_at(plan: &[u8], font: f32) -> exact_engine_interim::Interim {
-    let links = exact_engine_interim::Links::ALL;
-    let v = viewport(font);
-    exact_engine_interim::Interim::from_plan(plan, 7, Box::new(Font), v, links).unwrap()
-}
-/// The current engine on the shared viewport.
-pub fn interim(plan: &[u8]) -> exact_engine_interim::Interim {
-    interim_at(plan, 16.)
-}
-
-fn host() -> HostInputs {
+fn host_at(font: f32) -> HostInputs {
     HostInputs {
-        viewport: VIEWPORT,
+        viewport: viewport(font),
         platform: Box::new(Font),
-        column: exact_kernel::style::metrics::column(),
+        column: exact_style_api::css::metrics::column(),
     }
 }
-/// The core with every link answering at run time, as a delivered plan runs: the
-/// selection the earlier readings measured, which walks the theme on every region render
-/// of a plan that has none.
+fn host() -> HostInputs {
+    host_at(16.)
+}
+/// The core with every link answering at run time, at a given body font.
+pub fn core_at(plan: &Rc<Plan>, font: f32) -> Result<CoreEngine, String> {
+    CoreEngine::new(plan, 7, host_at(font))
+}
+/// The core with every link answering at run time, as a delivered plan runs.
 pub fn core(plan: &Rc<Plan>) -> Result<CoreEngine, String> {
     CoreEngine::new(plan, 7, host())
 }

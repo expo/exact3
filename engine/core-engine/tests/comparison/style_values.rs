@@ -175,7 +175,7 @@ fn selected_style_alternatives_set_clear_and_refuse_a_foreign_value() {
             &p.bindings
                 .iter()
                 .find(|b| b.kind == exact_plan::BindingKind::Style
-                    && b.id == exact_kernel::StyleId::BoxShadow as u16)
+                    && b.id == exact_style_api::StyleId::BoxShadow as u16)
                 .unwrap(),
             &exact_plan::Value::str("none")
         ),

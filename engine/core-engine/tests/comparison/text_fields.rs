@@ -31,14 +31,11 @@ fn compare_face(good: &Plan, frozen: Option<&'static str>) -> Result<Vec<bool>, 
         ..measured()
     };
     let mut core = Host::new(CoreEngine::new(good, 7, host)?, good);
-    let interim = Interim::from_styled_plan(
-        &good.encode(),
-        7,
-        Box::new(Face(None)),
-        VIEWPORT,
-        Links::ALL,
-    )
-    .map_err(|e| format!("{e:?}"))?;
+    let reference_host_inputs = exact_core_engine::HostInputs {
+        platform: Box::new(Face(None)),
+        ..measured()
+    };
+    let interim = CoreEngine::new(good, 7, reference_host_inputs).map_err(|e| format!("{e:?}"))?;
     let mut interim = Host::new(interim, good);
     let mut run = Run::default();
     open(&mut run, &mut core, &mut interim);

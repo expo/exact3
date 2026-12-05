@@ -15,7 +15,7 @@ fn notes_runs_on_the_core_with_every_frame_equal() {
     let mut classes = [0usize; 3];
     for n in [3, 24, 60] {
         for name in SCHEDULES {
-            let reference = schedule(interim(&bytes), name, n);
+            let reference = schedule(product::notes::core(&plan), name, n);
             let core = match core(&plan) {
                 Ok(e) => schedule(e, name, n),
                 Err(why) => {
@@ -45,7 +45,7 @@ fn notes_runs_on_the_core_with_every_frame_equal() {
 fn a_run_compared_with_another_schedules_is_refused() {
     let bytes = notes_plan();
     let plan = decode(&bytes);
-    let equal = schedule(interim(&bytes), "list-reply-equal", 3);
+    let equal = schedule(product::notes::core(&plan), "list-reply-equal", 3);
     let changed = schedule(core(&plan).unwrap(), "list-reply-changed", 3);
     let why = compare(&equal, &changed).expect_err("another schedule's run");
     assert!(why.contains("frame") || why.contains("line"), "{why}");
@@ -73,16 +73,19 @@ fn notes_in_viewports_its_columns_overflow_runs_as_the_current_engine() {
     let mut runs = 0;
     for height in [40., 50., 57., 58., 59., 66., 80., 100., 120., 480.] {
         let viewport = Viewport { height, ..VIEWPORT };
-        let interim = || {
-            let links = exact_engine_interim::Links::ALL;
-            exact_engine_interim::Interim::from_plan(&bytes, 7, Box::new(Font), viewport, links)
-                .unwrap()
+        let product_engine = || {
+            let host = exact_core_engine::HostInputs {
+                viewport,
+                platform: Box::new(Font),
+                column: exact_style_api::css::metrics::column(),
+            };
+            product::notes::Core::product(&plan, 7, host, product::notes::LINKS).unwrap()
         };
         let core = || {
             let host = exact_core_engine::HostInputs {
                 viewport,
                 platform: Box::new(Font),
-                column: exact_kernel::style::metrics::column(),
+                column: exact_style_api::css::metrics::column(),
             };
             exact_core_engine::CoreEngine::new(&plan, 7, host).unwrap()
         };
@@ -95,13 +98,13 @@ fn notes_in_viewports_its_columns_overflow_runs_as_the_current_engine() {
         ] {
             pairs.push((
                 name,
-                schedule(interim(), name, 3),
+                schedule(product_engine(), name, 3),
                 schedule(core(), name, 3),
             ));
         }
         pairs.push((
             "long path",
-            missing(Driver::new(interim()), &long),
+            missing(Driver::new(product_engine()), &long),
             missing(Driver::new(core()), &long),
         ));
         for (name, reference, core) in pairs {

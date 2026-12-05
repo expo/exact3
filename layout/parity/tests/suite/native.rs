@@ -1,8 +1,70 @@
 //! The native inputs retained by the kernel browser-test ports.
 use super::super::{style::unit, Node};
-use exact_kernel::{ControlKind, NodeType, PropId, PropList, PropValue};
 use exact_layout::*;
-use std::collections::HashMap;
+use exact_scene_schema::{controls::ControlKind, NodeType, PropId};
+use std::collections::{BTreeMap, HashMap};
+
+#[derive(Clone, Debug)]
+pub(crate) enum PropValue {
+    Str(String),
+    Int(i64),
+}
+
+impl From<String> for PropValue {
+    fn from(s: String) -> Self {
+        Self::Str(s)
+    }
+}
+
+impl PropValue {
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Str(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+    fn as_int(&self) -> Option<i64> {
+        match self {
+            Self::Int(n) => Some(*n),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct PropList(BTreeMap<PropId, PropValue>);
+
+impl PropList {
+    pub(crate) fn set(&mut self, id: PropId, value: PropValue) {
+        self.0.insert(id, value);
+    }
+    pub(crate) fn get(&self, id: PropId) -> Option<&PropValue> {
+        self.0.get(&id)
+    }
+    pub(crate) fn str(&self, id: PropId) -> Option<&str> {
+        self.0.get(&id).and_then(PropValue::as_str)
+    }
+}
+
+fn control_default_size(kind: ControlKind, em: f32) -> (f32, f32) {
+    use exact_style_api::metric;
+    let look = |index| exact_style_api::css::metrics::length(index, em, em).unwrap_or(0.0);
+    match kind {
+        ControlKind::Checkbox | ControlKind::Radio => {
+            (look(metric::MARK_SIZE), look(metric::MARK_SIZE))
+        }
+        ControlKind::Switch => (look(metric::SWITCH_WIDTH), look(metric::SWITCH_HEIGHT)),
+        ControlKind::File => (347.0, 25.0),
+        ControlKind::Select => (46.0, 36.0),
+        ControlKind::Range => (129.0, look(metric::RANGE_HEIGHT)),
+        ControlKind::Date => (164.0, 36.0),
+        ControlKind::Time => (131.796_88, 36.0),
+        ControlKind::DateTimeLocal => (247.0, 36.0),
+        ControlKind::Button => (64.0, 34.0),
+        ControlKind::Progress => (20.0, 20.0),
+        ControlKind::ProgressBar => (160.0, 16.0),
+    }
+}
 
 #[derive(Default, serde::Deserialize)]
 pub struct Native {
@@ -98,7 +160,15 @@ impl Host {
         let fixed = |size: [f32; 2]| LeafMetrics::fixed(size.map(unit));
         let leaf = match ty {
             NodeType::Control => {
-                let kind = ControlKind::of(ty, &props).unwrap();
+                let has_value_or_start =
+                    props.get(PropId::Value).is_some() || props.get(PropId::Start).is_some();
+                let kind = ControlKind::of_fields(
+                    ty,
+                    props.str(PropId::Type),
+                    props.str(PropId::AccessibilityRole),
+                    has_value_or_start,
+                )
+                .unwrap();
                 let native = declared("appearance") != Some("none");
                 let mark = native
                     && matches!(
@@ -113,7 +183,7 @@ impl Host {
                     .intrinsic
                     .or_else(|| mark.then(|| self.marks.get(&mark_key).copied()).flatten())
                     .unwrap_or_else(|| {
-                        let (w, h) = kind.default_size(em);
+                        let (w, h) = control_default_size(kind, em);
                         [w, h]
                     });
                 match kind {

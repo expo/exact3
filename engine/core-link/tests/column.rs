@@ -6,8 +6,8 @@
 use exact_core::layout_seam::{Constraints, SessionInputs};
 use exact_core::style_ir::{named::FontStart, StyleValue};
 use exact_core_plan::{Session, StyleColumn as Column};
-use exact_kernel::style::metrics::set_column;
-use exact_kernel::style::relative::column_index;
+use exact_style_api::css::metrics::set_column;
+use exact_style_api::css::relative::column_index;
 
 /// A heading, whose weight and leading a column decides (the web's starts it at 700 and a
 /// Mac's at 400 with a leading of its own), and a box whose left margin is a base length

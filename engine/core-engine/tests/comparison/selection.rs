@@ -113,23 +113,11 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
 fn included(p: &Plan, core: impl Engine + Deadlines + Placed, name: &str) -> Run {
     let mut run = Run::default();
     let mut host = Host::new(core, p);
-    let links = exact_engine_interim::Linked(
-        super::Links::ALL,
-        exact_apple_session::accessibility::ACCESSIBLE_RECEIPTS,
-    );
-    let engine = exact_engine_interim::Calling::<exact_engine_calls::AppSources>::new(
-        &p.encode(),
-        7,
-        Box::new(Measurer),
-        VIEWPORT,
-        links,
-    )
-    .unwrap();
-    let mut reference = Host::new(engine, &p);
+    let mut reference = reference_host(p).unwrap();
     open(&mut run, &mut host, &mut reference);
     if p.bindings.iter().any(|b| {
         b.kind == exact_plan::BindingKind::Prop
-            && b.id == exact_kernel::PropId::TestId as u16
+            && b.id == exact_scene_schema::PropId::TestId as u16
             && exact_core_plan::literal_value(p, &b).is_some_and(|v| v.as_str() == Some("apply"))
     }) {
         let edit = contract_difftest::script::Event::Tap("apply".into());

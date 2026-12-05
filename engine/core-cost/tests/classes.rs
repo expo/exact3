@@ -15,7 +15,8 @@ use exact_scene::{Side, Snapshot, Tables};
 use std::collections::BTreeSet;
 
 fn reading(op: Op) -> exact_engine_cost::Sample {
-    rows_op(interim(&exact_engine_cost::rows_plan()), 10, op, |_| ())
+    let plan = decode(&exact_engine_cost::rows_plan());
+    rows_op(core(&plan).unwrap(), 10, op, |_| ())
 }
 
 fn applied(t: &Tables) -> Snapshot {
@@ -136,13 +137,15 @@ fn the_comparison_refuses_each_seeded_difference() {
 /// move is refused.
 #[test]
 fn a_scroll_that_does_not_reach_its_offset_is_refused() {
-    let plan = contract::compile(&scroll_source(include_str!("../../cost/src/rows.contract")))
-        .unwrap()
-        .encode();
+    let plan = decode(
+        &contract::compile(&scroll_source(include_str!("../../cost/src/rows.contract")))
+            .unwrap()
+            .encode(),
+    );
     // The offset is the platform's: the scroll publishes no revision, only its record.
-    let s = rows_op(interim(&plan), 10, Op::Scroll, |_| ());
+    let s = rows_op(core(&plan).unwrap(), 10, Op::Scroll, |_| ());
     assert_eq!(s.revisions, 0);
-    let stuck = std::panic::catch_unwind(|| rows_op(interim(&plan), 2, Op::Scroll, |_| ()));
+    let stuck = std::panic::catch_unwind(|| rows_op(core(&plan).unwrap(), 2, Op::Scroll, |_| ()));
     let why = stuck
         .err()
         .expect("two rows cannot scroll 32 px in a 96 px port");

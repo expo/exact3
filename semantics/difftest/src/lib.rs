@@ -12,6 +12,12 @@
 //! Corpus cases are `test` blocks in `semantics/corpus/*.contract`; random
 //! cases come from [`gen`].
 
+pub fn format_number(n: f64) -> String {
+    let mut out = String::new();
+    exact_num::push_js(n, &mut out);
+    out
+}
+
 #[cfg(test)]
 mod a2_tests;
 pub mod arith;

@@ -20,7 +20,7 @@ fn at(font: f32) -> Viewport {
     Viewport { font, ..VIEWPORT }
 }
 
-fn bodies(plan: &Plan, font: f32) -> Result<(Host<CoreEngine>, Host<Interim>), String> {
+fn bodies(plan: &Plan, font: f32) -> Result<(Host<CoreEngine>, Host<CoreEngine>), String> {
     let core = CoreEngine::new(plan, 7, measured_at(at(font)))
         .map_err(|e| format!("core constructor: {e}"))?;
     Ok((Host::new(core, plan), reference_host_at(plan, at(font))?))
@@ -44,8 +44,8 @@ const REFUSED: f32 = -1.;
 /// the largest under the range's end, one at which a style's size is the end, and the
 /// body at which a style's size is the smallest past it, each body inside the range.
 fn named_ends() -> [(&'static str, f32); 3] {
-    use exact_kernel::style::relative::text_style_size;
-    let styles = 0..exact_kernel::TEXT_STYLES.len() as u8;
+    use exact_style_api::css::relative::text_style_size;
+    let styles = 0..exact_style_api::TEXT_STYLES.len() as u8;
     let bodies = || (1..=(END / STEP) as u32).rev().map(|n| n as f32 * STEP);
     let near = |id: u8| bodies().take_while(move |&b| text_style_size(id, b) > END - 64.);
     let read = |id: u8| near(id).map(move |b| (id, b, text_style_size(id, b)));
@@ -59,7 +59,7 @@ fn named_ends() -> [(&'static str, f32); 3] {
         .min_by(|a, b| a.2.total_cmp(&b.2));
     [under, at, over].map(|found| {
         let (id, body, _) = found.expect("a named style at each end");
-        (exact_kernel::TEXT_STYLES[usize::from(id)].name, body)
+        (exact_style_api::TEXT_STYLES[usize::from(id)].name, body)
     })
 }
 
@@ -181,7 +181,7 @@ fn every_producer_of_a_font_size_meets_the_range_as_the_current_engine_or_by_its
         let mut fail = |what: String| failures.push(format!("{name}: {what}"));
         // The current engine's publication of a size the core refuses: taken, applied
         // and acknowledged, with the subject at the row's height.
-        let laid = |current: &mut Host<Interim>, height: f32| {
+        let laid = |current: &mut Host<CoreEngine>, height: f32| {
             let received = current.receive();
             let found = subject(&current.scene);
             let witness = (received == Ok(Some(Verdict::Accepted))) && found == Some(height);
@@ -380,7 +380,7 @@ fn the_recorded_body_difference_pins_the_cores_refusal_of_a_web_root_of_17_6_pix
 
 /// The size the kernel gives a text at a body: the body's, or its named style's row.
 fn sized(text: &str, body: f32) -> f32 {
-    use exact_kernel::style::relative::{text_style, text_style_size};
+    use exact_style_api::css::relative::{text_style, text_style_size};
     let named = text
         .find("-exact-")
         .map(|at| text[at..].trim_end_matches('"'));

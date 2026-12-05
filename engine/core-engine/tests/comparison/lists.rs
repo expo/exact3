@@ -93,7 +93,7 @@ impl Platform for GridLines {
     }
 }
 
-fn list_hosts(p: &Plan) -> Result<(Host<CoreEngine>, Host<Interim>), String> {
+fn list_hosts(p: &Plan) -> Result<(Host<CoreEngine>, Host<CoreEngine>), String> {
     let core = CoreEngine::new(p, 7, grid_baseline_inputs())?;
     Ok((
         Host::new(core, p),
@@ -511,13 +511,13 @@ impl Settled {
 #[cfg(debug_assertions)]
 fn retained(
     core: &mut Host<CoreEngine>,
-    reference: &mut Host<Interim>,
+    reference: &mut Host<CoreEngine>,
     _: [Option<(f64, f64)>; 2],
 ) -> [Option<(f64, f64)>; 2] {
     let node = generated::find(core, "list").expect("mounted list");
     let ours = core.engine.probe_window_position(node);
     let node = generated::find(reference, "list").expect("mounted list");
-    let theirs = reference.engine.probe_scroll_position(node).ok();
+    let theirs = reference.engine.probe_window_position(node);
     [ours, theirs].map(|p| p.map(|p| (p.offset, p.maximum)))
 }
 
@@ -525,7 +525,7 @@ fn retained(
 #[cfg(not(debug_assertions))]
 fn retained(
     _: &mut Host<CoreEngine>,
-    _: &mut Host<Interim>,
+    _: &mut Host<CoreEngine>,
     last: [Option<(f64, f64)>; 2],
 ) -> [Option<(f64, f64)>; 2] {
     last
@@ -661,7 +661,7 @@ component App
 /// rounded to the grid.
 #[test]
 fn a_queued_scroll_and_two_body_changes_before_the_commit_settle_as_the_current_engine() {
-    use exact_kernel::style::relative::{text_style, text_style_size};
+    use exact_style_api::css::relative::{text_style, text_style_size};
     use Input::{Queued, Scroll};
     use ScrollMotion::{End, Offset};
     let title = text_style("-exact-title1").unwrap();

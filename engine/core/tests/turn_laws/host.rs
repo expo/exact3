@@ -13,7 +13,7 @@ use super::super::engine::{
     CoreSession,
 };
 use alloc::{collections::BTreeMap, format, string::String, vec, vec::Vec};
-use exact_kernel::{BorderStyle as B, Color, ColorValue, StyleProps};
+use exact_style_api::{css::ColorValue, inset_color, BorderStyle as B, Color};
 
 /// Each side's painted width in points as bits and its light and dark colour, as a host
 /// paints them, `None` where nothing is painted, or the refusal of a side whose colour is a
@@ -100,27 +100,28 @@ fn resolved(style: &super::super::engine::style_ir::ComputedStyle) -> Option<Bor
     if widths == [0.; 4] {
         return None;
     }
-    let mut source = StyleProps::default();
     let styles = style
         .border_style
         .map(|k| [B::None, B::Hidden, B::Solid, B::Inset, B::Dotted, B::Dashed][usize::from(k)]);
-    [
-        source.border_style_top,
-        source.border_style_right,
-        source.border_style_bottom,
-        source.border_style_left,
-    ] = styles;
+    let canvas_text = exact_style_api::css::roles::role("CanvasText")
+        .map(ColorValue::Role)
+        .unwrap_or(ColorValue::Fixed(Color(0x0000_00ff)));
     let current = if style.text.colour() && !style.text.role_ink() {
         let [light, dark] = style.text.ink(style.color, style.dark);
         ColorValue::LightDark(Color(light), Color(dark))
     } else {
-        source.text_color
+        canvas_text
     };
+    let shadowed = [true, false, false, true];
     let mut paint = BorderPaint::default();
-    for (i, c) in source.border_colors(current).into_iter().enumerate() {
+    for i in 0..4 {
         if widths[i] == 0. {
             continue;
         }
+        let c = match styles[i] {
+            B::Inset => ColorValue::Fixed(inset_color(None, shadowed[i])),
+            _ => current,
+        };
         paint.widths[i] = widths[i].to_bits();
         match c {
             ColorValue::Fixed(c) => paint.colours[i] = (c.0, c.0),

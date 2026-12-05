@@ -118,7 +118,7 @@ fn invalid_host_height_refuses_open_and_the_next_open_starts_clean() {
     let host = exact_core_engine::HostInputs {
         viewport: VIEWPORT,
         platform: Box::new(SizeOnly(FirstHeight(true.into()))),
-        column: exact_kernel::style::metrics::Column::Web,
+        column: exact_style_api::metrics::Column::Web,
     };
     let mut e = CoreEngine::new(&p, 7, host).unwrap();
     assert!(e.open("/").is_err());
@@ -248,7 +248,6 @@ fn field_placeholder_tracks_its_committed_binding() {
 #[cfg(exact_native)]
 #[test]
 fn captured_field_return_requires_the_published_mount_and_commits_its_handler_once() {
-    use exact_engine_interim::CapturedInputs;
     let src = r#"component App
   state count = 0
   action send
@@ -260,17 +259,7 @@ fn captured_field_return_requires_the_published_mount_and_commits_its_handler_on
 "#;
     let p = contract::compile(src).unwrap();
     let mut core = Host::new(CoreEngine::new(&p, 7, measured()).unwrap(), &p);
-    let mut reference = Interim::<CapturedInputs<false, true>>::from_captured_plan::<false>(
-        &p.encode(),
-        7,
-        Box::new(Measurer),
-        VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
-    reference.install_field_policy();
-    reference.install_field_submit();
-    let mut reference = Host::new(reference, &p);
+    let mut reference = reference_host(&p).unwrap();
     let mut run = Run::default();
     open(&mut run, &mut core, &mut reference);
     assert!(run.class() < 2, "{:?} {:?}", run.other, run.summed);
@@ -380,7 +369,6 @@ fn captured_field_return_requires_the_published_mount_and_commits_its_handler_on
 #[cfg(exact_native)]
 #[test]
 fn a_refused_revision_is_dropped_after_later_acknowledgements_and_a_remount() {
-    use exact_engine_interim::CapturedInputs;
     let src = r#"component App
   state count = 0
   state shown = true
@@ -397,17 +385,7 @@ fn a_refused_revision_is_dropped_after_later_acknowledgements_and_a_remount() {
 "#;
     let p = contract::compile(src).unwrap();
     let mut core = Host::new(CoreEngine::new(&p, 7, measured()).unwrap(), &p);
-    let mut reference = Interim::<CapturedInputs<false, true>>::from_captured_plan::<false>(
-        &p.encode(),
-        7,
-        Box::new(Measurer),
-        VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
-    reference.install_field_policy();
-    reference.install_field_submit();
-    let mut reference = Host::new(reference, &p);
+    let mut reference = reference_host(&p).unwrap();
     let mut run = Run::default();
     open(&mut run, &mut core, &mut reference);
     assert!(!run.refused && run.class() < 2, "{:?}", run.other);
@@ -490,18 +468,7 @@ fn composition_holds_the_published_value_until_the_matching_completion() {
 "#;
     let plan = contract::compile(source).unwrap();
     let mut a = Host::new(CoreEngine::new(&plan, 7, measured()).unwrap(), &plan);
-    let mut reference =
-        Interim::<exact_engine_interim::CapturedInputs<false, true>>::from_captured_plan::<false>(
-            &plan.encode(),
-            7,
-            Box::new(Measurer),
-            VIEWPORT,
-            Links::ALL,
-        )
-        .unwrap();
-    reference.install_field_policy();
-    reference.install_field_submit();
-    let mut b = Host::new(reference, &plan);
+    let mut b = reference_host(&plan).unwrap();
     let mut run = Run::default();
     open(&mut run, &mut a, &mut b);
     fn edit<E: Engine + Deadlines + ShownInputs>(h: &mut Host<E>) -> Vec<Option<Verdict>> {
@@ -606,7 +573,7 @@ fn shadow_admission_requires_a_carrier_for_each_painted_layer() {
             "component App\n  view\n    button \"Change\" width=120 box-shadow=\"{shadow}\"\n"
         );
         let p = contract::compile(&src).unwrap();
-        let set = exact_kernel::style::BoxShadows::parse(shadow).unwrap();
+        let set = exact_style_api::css::BoxShadows::parse(shadow).unwrap();
         assert_eq!(set.shadows().is_empty(), empty);
         let gaps = exact_core_link::admit(&p).unwrap().missing;
         assert!(gaps.is_empty(), "{gaps:?}");
@@ -629,7 +596,6 @@ fn shadow_admission_requires_a_carrier_for_each_painted_layer() {
 #[cfg(all(exact_native, exact_canvas_field_events))]
 #[test]
 fn captured_focus_and_blur_reach_the_field_and_publish_their_writes() {
-    use exact_engine_interim::CapturedInputs;
     let src = r#"component App
   state focused = false
   action focus
@@ -643,16 +609,7 @@ fn captured_focus_and_blur_reach_the_field_and_publish_their_writes() {
 "#;
     let p = contract::compile(src).unwrap();
     let mut a = Host::new(CoreEngine::new(&p, 7, measured()).unwrap(), &p);
-    let mut b = Interim::<CapturedInputs<false, true>>::from_captured_plan::<false>(
-        &p.encode(),
-        7,
-        Box::new(Measurer),
-        VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
-    b.install_field_policy();
-    let mut b = Host::new(b, &p);
+    let mut b = reference_host(&p).unwrap();
     let mut run = Run::default();
     open(&mut run, &mut a, &mut b);
     fn send<E: Engine + Deadlines + ShownInputs>(h: &mut Host<E>, kind: exact_scene::NativeEvent) {

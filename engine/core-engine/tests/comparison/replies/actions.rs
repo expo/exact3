@@ -160,14 +160,17 @@ fn a_late_body_trap_and_a_nonfinite_send_keep_their_distinct_causes() {
         }
         if name == "trap" {
             let body = plan.code(plan.action(cause.action.unwrap()).body);
-            let pc = exact_runner::vm::instructions(body)
-                .map(Result::unwrap)
-                .find(|ins| {
-                    ins.op == exact_plan::Opcode::Call
-                        && ins.args[0] == exact_plan::Stdlib::Range as u64
-                })
-                .unwrap()
-                .pc;
+            let mut reader = exact_plan::bytes::Reader::new(body);
+            let mut found_pc = None;
+            while reader.remaining() > 0 {
+                let pc = reader.position();
+                let (op, args) = exact_core_eval::instruction(&mut reader).unwrap();
+                if op == exact_plan::Opcode::Call && args[0] == exact_plan::Stdlib::Range as u64 {
+                    found_pc = Some(pc);
+                    break;
+                }
+            }
+            let pc = found_pc.unwrap();
             assert!(message.contains(&format!("at byte {pc}")));
             assert_eq!(
                 cause.error,
@@ -444,15 +447,7 @@ fn a_live_input_runs_the_head_left_due_by_its_refused_continuation() {
             .expect("waiting call before the input");
         (first.args, next.args, h.engine.deadline())
     }
-    let interim = Calling::<exact_engine_calls::CapturedAppSources<true, false>>::new(
-        &f.plan.encode(),
-        7,
-        Box::new(Measurer),
-        VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
-    let expected = run(Host::new(interim, &f.plan));
+    let expected = run(reference_host(&f.plan).unwrap());
     assert_eq!(run(hosts(&f.plan, false).unwrap().0), expected);
     println!("ACTION 1 of 1 schedules agreed");
 }

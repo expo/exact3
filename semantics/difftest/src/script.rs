@@ -125,7 +125,7 @@ impl Event {
                 crate::observe::quote(s)
             ),
             Event::Clock(ms) | Event::TestClock(ms) => {
-                format!("clock +{}", exact_runner::stdlib::format_number(*ms))
+                format!("clock +{}", crate::format_number(*ms))
             }
             Event::Land | Event::InputLand => "land".into(),
         }

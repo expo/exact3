@@ -439,7 +439,7 @@ fn run_numbers(args: &[String]) -> Result<bool, String> {
     let lean = leanrun::numbers(&bits, &work_dir())?;
     let mut bad = 0;
     for (v, l) in values.iter().zip(&lean) {
-        let r = exact_runner::stdlib::format_number(*v);
+        let r = contract_difftest::format_number(*v);
         if &r != l {
             bad += 1;
             if bad <= 20 {

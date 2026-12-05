@@ -221,7 +221,7 @@ fn core_engine(plan: &Plan) -> CoreEngine {
     hosts(plan, false).unwrap().0.engine
 }
 
-fn current_engine(plan: &Plan) -> Interim {
+fn current_engine(plan: &Plan) -> CoreEngine {
     reference_host(plan).unwrap().engine
 }
 

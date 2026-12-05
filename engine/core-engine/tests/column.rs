@@ -9,10 +9,10 @@
 //! see it move.
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::*;
-use exact_kernel::style::metrics::{self, set_column, Column};
-use exact_kernel::StyleId;
 use exact_plan::{asm::Asm, BindingKind, Plan};
 use exact_scene::Snapshot;
+use exact_style_api::css::metrics::{self, set_column, Column};
+use exact_style_api::StyleId;
 use std::rc::Rc;
 
 /// A length the compiler supplies by name, which each column gives its own value.
@@ -130,7 +130,7 @@ fn plan(case: &Case) -> Plan {
 /// The metric's value in a column, in points.
 fn inset(column: Column) -> f32 {
     match metrics::value(metrics::named(METRIC).unwrap(), column) {
-        exact_kernel::generated::MetricValue::Number(n) => n as f32,
+        exact_style_api::MetricValue::Number(n) => n as f32,
         other => panic!("{METRIC} is {other:?}, not a length"),
     }
 }
