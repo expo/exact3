@@ -430,28 +430,12 @@ impl<'a> Analysis<'a> {
                         let id = functions.len() as u16;
                         function_ids.insert(scope, id);
                         functions.push(Unit::Function(f));
-                        match nodes.parent_kind(node.id()) {
-                            AstKind::MethodDefinition(m) => {
-                                if m.kind == MethodDefinitionKind::Constructor {
-                                    // Will be named after class in analyze_classes if available.
-                                    fn_names.insert(id, "constructor".to_string());
-                                } else if let Some(k) = crate::aggregate::static_key(&m.key) {
-                                    let prefix = match m.kind {
-                                        MethodDefinitionKind::Get => "get ",
-                                        MethodDefinitionKind::Set => "set ",
-                                        _ => "",
-                                    };
-                                    fn_names.insert(id, format!("{prefix}{k}"));
-                                } else if let PropertyKey::PrivateIdentifier(p) = &m.key {
-                                    fn_names.insert(id, format!("#{}", p.name));
-                                }
+                        if f.id.is_none() {
+                            if let Some(name) =
+                                crate::class_scope::inferred_fn_name(&nodes, node.id())
+                            {
+                                fn_names.insert(id, name);
                             }
-                            AstKind::ObjectProperty(m) => {
-                                if let Some(k) = crate::aggregate::static_key(&m.key) {
-                                    fn_names.insert(id, k);
-                                }
-                            }
-                            _ => {}
                         }
                     }
                 }
@@ -460,8 +444,13 @@ impl<'a> Analysis<'a> {
                         return Err(CompileError::new("more than 65536 functions"));
                     }
                     if let Some(scope) = f.scope_id.get() {
-                        function_ids.insert(scope, functions.len() as u16);
+                        let id = functions.len() as u16;
+                        function_ids.insert(scope, id);
                         functions.push(Unit::Arrow(f));
+                        if let Some(name) = crate::class_scope::inferred_fn_name(&nodes, node.id())
+                        {
+                            fn_names.insert(id, name);
+                        }
                     }
                 }
                 _ => continue,

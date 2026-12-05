@@ -18,23 +18,24 @@ pub fn fn_implicit_prop(vm: &mut Vm, ptr: HeapPtr32, kind: CellKind, atom: u32) 
                 let cl = &*(raw as *const ClosureCell);
                 (cl.header.extra as usize, cl.module_id as usize)
             };
-            let m = vm.modules.get(mod_id)?;
-            let meta = m.func_metas.get(fn_id)?;
-            if atom == vm.wk.length {
-                return Some(Value::from_f64(meta.num_params as f64));
-            }
-            let name_idx = meta.name_str as usize;
-            let s_ptr = match vm
-                .roots
-                .mod_strings
-                .get(mod_id)
-                .and_then(|ms| ms.get(name_idx))
-                .copied()
-                .filter(|p| !p.is_null())
-            {
-                Some(p) => p,
-                None => vm.get_empty_str().ok()?,
+            let (num_params, flags, name_str) = {
+                let m = vm.modules.get(mod_id)?;
+                let meta = m.func_metas.get(fn_id)?;
+                (meta.num_params, meta.flags, meta.name_str)
             };
+            if atom == vm.wk.length {
+                let len = if (flags & ibex_bc::FUNC_FLAG_HAS_EXPECTED_ARGC) != 0 {
+                    (flags >> 8) as f64
+                } else {
+                    num_params as f64
+                };
+                return Some(Value::from_f64(len));
+            }
+            let s_ptr = vm
+                .get_mod_string_in(mod_id, name_str)
+                .ok()
+                .filter(|p| !p.is_null())
+                .or_else(|| vm.get_empty_str().ok())?;
             Some(Value::from_string(s_ptr))
         }
         CellKind::NativeFn => {
@@ -139,11 +140,7 @@ pub fn parse_array_index_str(s: &str) -> Option<u32> {
         return None;
     }
     let u = s.parse::<u32>().ok()?;
-    if u < u32::MAX {
-        Some(u)
-    } else {
-        None
-    }
+    if u < u32::MAX { Some(u) } else { None }
 }
 
 /// Sort own property keys in ECMAScript `OrdinaryOwnPropertyKeys` order:
@@ -429,6 +426,9 @@ pub fn collect_own_property_names(vm: &Vm, target: Value) -> Vec<String> {
             }
         }
         Some(CellKind::Closure | CellKind::NativeFn) => {
+            let mut has_length = false;
+            let mut has_name = false;
+            let mut extra = Vec::new();
             let props = if hdr.kind() == Some(CellKind::Closure) {
                 unsafe { (*(vm.heap.ptr_to_raw(ptr) as *const ClosureCell)).props }
             } else {
@@ -444,10 +444,23 @@ pub fn collect_own_property_names(vm: &Vm, target: Value) -> Vec<String> {
                 for (atom, _) in keys {
                     let name = vm.roots.atoms.get_str(atom);
                     if !is_hidden_prop_key(name) {
-                        out.push(name.to_owned());
+                        if name == "length" {
+                            has_length = true;
+                        } else if name == "name" {
+                            has_name = true;
+                        }
+                        extra.push(name.to_owned());
                     }
                 }
             }
+            // ES2024 CreateBuiltinFunction / OrdinaryFunctionCreate property order: length, name.
+            if !has_length && fn_implicit_is_present(vm, ptr, vm.wk.length) {
+                out.push("length".to_owned());
+            }
+            if !has_name && fn_implicit_is_present(vm, ptr, vm.wk.name) {
+                out.push("name".to_owned());
+            }
+            out.extend(extra);
         }
         _ => {}
     }

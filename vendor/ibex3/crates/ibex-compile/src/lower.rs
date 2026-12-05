@@ -442,6 +442,16 @@ impl<'m, 's, 'a> Lower<'m, 's, 'a> {
         if self.needs_argc {
             fn_flags |= ibex_bc::FUNC_FLAG_NEEDS_ARGC;
         }
+        if let Some(params) = unit.params() {
+            let expected = params
+                .items
+                .iter()
+                .take_while(|item| item.initializer.is_none())
+                .count();
+            if expected < self.num_params as usize && expected <= 255 {
+                fn_flags |= ibex_bc::FUNC_FLAG_HAS_EXPECTED_ARGC | ((expected as u16) << 8);
+            }
+        }
         Ok((
             FuncBuild {
                 name_str: self.module.intern_string(self.analysis.unit_name(self.id)),

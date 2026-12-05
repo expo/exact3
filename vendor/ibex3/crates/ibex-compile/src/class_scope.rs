@@ -687,3 +687,78 @@ impl<'a> Analysis<'a> {
         Ok(())
     }
 }
+
+/// Infer ECMAScript anonymous function `.name` (`SetFunctionName`) from the enclosing AST node.
+pub(crate) fn inferred_fn_name<'a>(
+    nodes: &oxc_semantic::AstNodes<'a>,
+    mut id: oxc_semantic::NodeId,
+) -> Option<String> {
+    loop {
+        let parent_id = nodes.parent_id(id);
+        if parent_id == id {
+            return None;
+        }
+        match nodes.kind(parent_id) {
+            AstKind::ParenthesizedExpression(_) => {
+                id = parent_id;
+                continue;
+            }
+            AstKind::MethodDefinition(m) => {
+                if m.kind == MethodDefinitionKind::Constructor {
+                    return Some("constructor".to_string());
+                }
+                if let Some(k) = crate::aggregate::static_key(&m.key) {
+                    let prefix = match m.kind {
+                        MethodDefinitionKind::Get => "get ",
+                        MethodDefinitionKind::Set => "set ",
+                        _ => "",
+                    };
+                    return Some(format!("{prefix}{k}"));
+                }
+                if let PropertyKey::PrivateIdentifier(p) = &m.key {
+                    let prefix = match m.kind {
+                        MethodDefinitionKind::Get => "get ",
+                        MethodDefinitionKind::Set => "set ",
+                        _ => "",
+                    };
+                    return Some(format!("{prefix}#{}", p.name));
+                }
+                return None;
+            }
+            AstKind::ObjectProperty(m) => {
+                return crate::aggregate::static_key(&m.key);
+            }
+            AstKind::PropertyDefinition(p) => {
+                if let Some(k) = crate::aggregate::static_key(&p.key) {
+                    return Some(k);
+                }
+                if let PropertyKey::PrivateIdentifier(priv_id) = &p.key {
+                    return Some(format!("#{}", priv_id.name));
+                }
+                return None;
+            }
+            AstKind::AssignmentPattern(p) => {
+                if let BindingPattern::BindingIdentifier(ident) = &p.left {
+                    return Some(ident.name.to_string());
+                }
+                return None;
+            }
+            AstKind::VariableDeclarator(d) => {
+                if let BindingPattern::BindingIdentifier(ident) = &d.id {
+                    return Some(ident.name.to_string());
+                }
+                return None;
+            }
+            AstKind::AssignmentExpression(a) if a.operator == AssignmentOperator::Assign => {
+                if let AssignmentTarget::AssignmentTargetIdentifier(ident) = &a.left {
+                    return Some(ident.name.to_string());
+                }
+                return None;
+            }
+            AstKind::ExportDefaultDeclaration(_) => {
+                return Some("default".to_string());
+            }
+            _ => return None,
+        }
+    }
+}

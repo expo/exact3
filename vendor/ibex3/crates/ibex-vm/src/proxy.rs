@@ -366,6 +366,23 @@ pub fn builtin_reflect(vm: &mut Vm, op: u8, args: &[Value]) -> Result<Value, Val
                     recv,
                 )?));
             }
+            if target.is_object() {
+                let ptr = target.as_ptr().unwrap();
+                let kind = unsafe { (*(vm.heap.ptr_to_raw(ptr) as *const CellHeader)).kind() };
+                if matches!(kind, Some(CellKind::TypedArray)) {
+                    if let Some(idx) = crate::object::value_to_array_index(vm, key) {
+                        return Ok(Value::from_bool(
+                            crate::typed_array::typed_array_set_val(vm, ptr, idx, val).is_ok(),
+                        ));
+                    }
+                } else if matches!(kind, Some(CellKind::Array)) {
+                    if let Some(idx) = crate::object::value_to_array_index(vm, key) {
+                        return Ok(Value::from_bool(
+                            crate::object::array_set(vm, ptr, idx, val).is_ok(),
+                        ));
+                    }
+                }
+            }
             Ok(Value::from_bool(
                 put_prop_with_ic(vm, target, atom, val, None).is_ok(),
             ))

@@ -29,7 +29,7 @@ built-ins/ShadowRealm 0 0 0 0 0 0 1 e3b0c44298fc1c14 e3b0c44298fc1c14
 built-ins/String 0 7 2 0 0 0 1 e3b0c44298fc1c14 270bc981fa4528a4
 built-ins/Symbol 0 0 1 0 0 0 0 e3b0c44298fc1c14 e3b0c44298fc1c14
 built-ins/Temporal 0 0 0 0 0 0 36 e3b0c44298fc1c14 e3b0c44298fc1c14
-built-ins/TypedArray 0 4 7 0 0 0 0 e3b0c44298fc1c14 95be1112fe0b290d
+built-ins/TypedArray 0 5 6 0 0 0 0 e3b0c44298fc1c14 fc75163f4b0cae98
 built-ins/TypedArrayConstructors 0 2 2 0 0 0 2 e3b0c44298fc1c14 7b001389deed9ff6
 built-ins/Uint8Array 0 0 1 0 0 0 0 e3b0c44298fc1c14 e3b0c44298fc1c14
 built-ins/WeakMap 0 0 1 0 0 0 0 e3b0c44298fc1c14 e3b0c44298fc1c14
@@ -52,7 +52,7 @@ language/asi 0 1 0 0 0 0 0 e3b0c44298fc1c14 f1af01839fc01d44
 language/block-scope 0 1 0 0 0 0 0 e3b0c44298fc1c14 dcecbdbd7a9a85bc
 language/computed-property-names 0 1 0 0 0 0 0 e3b0c44298fc1c14 77be2ddfe5277d32
 language/eval-code 0 0 0 0 0 0 6 e3b0c44298fc1c14 e3b0c44298fc1c14
-language/expressions 1 71 11 2 0 0 2 52fe176b87215dd0 21a0049526b791f8
+language/expressions 1 72 10 2 0 0 2 52fe176b87215dd0 c3893b8fd6cf19b2
 language/function-code 0 1 0 0 0 0 1 e3b0c44298fc1c14 edb21e1cc260b153
 language/global-code 0 0 2 0 0 0 0 e3b0c44298fc1c14 e3b0c44298fc1c14
 language/identifier-resolution 0 0 1 0 0 0 0 e3b0c44298fc1c14 e3b0c44298fc1c14
@@ -62,5 +62,5 @@ language/line-terminators 0 7 0 0 0 0 0 e3b0c44298fc1c14 7a1125c617b095d9
 language/literals 0 4 0 0 0 0 1 e3b0c44298fc1c14 1c99c2ca3abb2ac1
 language/module-code 42 0 0 0 0 0 0 1a0246e6e4b53b88 e3b0c44298fc1c14
 language/reserved-words 0 1 0 0 0 0 0 e3b0c44298fc1c14 8f68dced34e1c818
-language/statements 2 68 14 1 0 0 1 795f2ca86aee0b69 b243d12cec0aad62
+language/statements 2 74 8 1 0 0 1 795f2ca86aee0b69 6a89cb1035e88044
 language/types 0 1 0 0 0 0 0 e3b0c44298fc1c14 f7b3bd96a8c89335

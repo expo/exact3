@@ -175,6 +175,16 @@ impl<'a> Lower<'_, '_, 'a> {
                 }
             }
             BindingPattern::ObjectPattern(p) => {
+                // ES2024 RequireObjectCoercible before destructuring (catches `let {} = null`).
+                let check_mark = self.mark();
+                let throw_lbl = self.ir.label();
+                let ok_lbl = self.ir.label();
+                self.branch_nullish(value, throw_lbl)?;
+                self.ir.jump(ok_lbl);
+                self.ir.bind(throw_lbl);
+                self.throw_internal_type_error("Cannot destructure property of undefined or null")?;
+                self.ir.bind(ok_lbl);
+                self.release(check_mark);
                 let spill_obj = self.is_resumable() && pattern_suspends(pattern);
                 let sm = self.spill_mark();
                 let val_slot = if spill_obj {
