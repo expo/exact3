@@ -184,6 +184,21 @@ impl CoreHost {
             worker: Some(handle),
         })
     }
+    fn replay_start(&self, dir: &Path) -> Result<Self, String> {
+        let copy = dir.join("app");
+        copy_app_files(&self.copy, &copy)?;
+        std::fs::write(copy.join("app.contract"), &self.source)
+            .map_err(|e| format!("write app.contract: {e}"))?;
+        for (rel, bytes) in &self.launch_designs {
+            let target = copy.join(rel);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("{}: {e}", parent.display()))?;
+            }
+            std::fs::write(&target, bytes).map_err(|e| format!("{}: {e}", target.display()))?;
+        }
+        Self::start(copy)
+    }
 }
 
 impl Drop for CoreHost {
@@ -207,19 +222,8 @@ impl Host for CoreHost {
     }
 
     fn replay_copy(&self, dir: &Path) -> Result<Option<Box<dyn Host>>, String> {
-        let copy = dir.join("app");
-        copy_app_files(&self.copy, &copy)?;
-        std::fs::write(copy.join("app.contract"), &self.source)
-            .map_err(|e| format!("write app.contract: {e}"))?;
-        for (rel, bytes) in &self.launch_designs {
-            let target = copy.join(rel);
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| format!("{}: {e}", parent.display()))?;
-            }
-            std::fs::write(&target, bytes).map_err(|e| format!("{}: {e}", target.display()))?;
-        }
-        Self::start(copy).map(|host| Some(Box::new(host) as Box<dyn Host>))
+        self.replay_start(dir)
+            .map(|host| Some(Box::new(host) as Box<dyn Host>))
     }
 
     fn send_journaled(&mut self, record: Record) -> JournalReceipt {
@@ -775,6 +779,37 @@ fn collect_designs(
         }
     }
     Ok(())
+}
+
+impl crate::StagedStyle for CoreHost {
+    fn staged_style(
+        &mut self,
+        record: Record,
+        _source_digest: &str,
+        _commit: Box<dyn FnOnce() -> Result<(), String> + '_>,
+    ) -> Result<crate::StyleAccepted, (Revisions, Box<Diagnostic>)> {
+        let receipt = self.send_journaled(record);
+        match receipt.answer.result {
+            Ok(Answered::StyleSet(applied)) => Ok(crate::StyleAccepted {
+                at: receipt.answer.at,
+                applied,
+                url: String::new(),
+                work: Vec::new(),
+            }),
+            Ok(_) => Err((
+                receipt.answer.at,
+                explained(ids::CLI_INTERNAL, "the session answered another kind"),
+            )),
+            Err(error) => Err((receipt.answer.at, error)),
+        }
+    }
+}
+
+impl crate::CandidateStyle for CoreHost {
+    fn replay_candidate(&self, dir: &Path) -> Result<Box<dyn crate::CandidateStyle>, String> {
+        self.replay_start(dir)
+            .map(|host| Box::new(host) as Box<dyn crate::CandidateStyle>)
+    }
 }
 
 fn engine_through() -> Through {

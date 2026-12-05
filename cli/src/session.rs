@@ -16,9 +16,7 @@ pub fn main() {
         .carrier_with_candidate_style(
             "engine",
             std::sync::Arc::new(|app, dir| {
-                Ok(Box::new(exact_session_host_interim::Interim::launch(
-                    app, dir,
-                )?))
+                Ok(Box::new(exact_session_host::CoreHost::launch(app, dir)?))
             }),
         )
         .carrier_with_in_place_style(

@@ -18,7 +18,7 @@ exact-diag = { path = "../diag" }
 exact-governs = { path = "governs" }
 exact-op = { path = "op" }
 exact-session = { path = "../session" }
-exact-session-host-interim = { path = "../session/host/interim" }
+exact-session-host = { path = "../session/host" }
 exact-session-verify = { path = "../session/verify" }
 exact-session-ios = { path = "../session/ios" }
 exact-session-web = { path = "../session/web" }
@@ -31,7 +31,6 @@ serde_json = "1"
 [dev-dependencies]
 tempfile = "3"
 exact-studio-api = { path = "../studio/api" }
-exact-session-host = { path = "../session/host" }
 
 [build-dependencies]
 serde = { version = "1", features = ["derive"] }

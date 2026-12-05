@@ -17,5 +17,4 @@ exact-studio-api = { path = "api" }
 
 [dev-dependencies]
 exact-session = { path = "../session" }
-exact-session-host-interim = { path = "../session/host/interim" }
 exact-session-web = { path = "../session/web" }

@@ -1048,7 +1048,6 @@ dependencies = [
  "exact-op",
  "exact-session",
  "exact-session-host",
- "exact-session-host-interim",
  "exact-session-ios",
  "exact-session-verify",
  "exact-session-web",
@@ -2959,7 +2958,6 @@ dependencies = [
  "exact-engine-api",
  "exact-session",
  "exact-session-host",
- "exact-session-host-interim",
  "exact-session-web",
  "exact-studio-api",
 ]
@@ -2976,7 +2974,7 @@ dependencies = [
 name = "exact-studio-server"
 version = "0.1.0"
 dependencies = [
- "exact-session-host-interim",
+ "exact-session-host",
  "exact-session-web",
  "exact-static-web",
  "exact-studio",
