@@ -1,17 +1,16 @@
 use contract_syntax::{File, Node, parse};
+use exact_core_engine::DEFAULT_VIEWPORT;
 use exact_engine_api::{Metrics, Platform, SessionLifecycle};
-use exact_engine_calls::CapturedAppSources;
-use exact_engine_interim::{Calling, DEFAULT_VIEWPORT, Lifecycle, Links};
-use exact_explore_runner::{HostPolicy, Prepared};
+use exact_engine_calls::{Calling, CapturedAppSources};
 use exact_model::{PressMode, fixtures::Fixture};
 
-use crate::{Boundary, Subject};
+use crate::{Boundary, HostPolicy, Prepared, Subject};
 
 type ClockOnly = Calling<CapturedAppSources<true, true>>;
-pub type Shipping = Lifecycle<ClockOnly>;
+pub type Shipping = ClockOnly;
 
 pub fn open(plan: &[u8], session: u64) -> Shipping {
-    Lifecycle::select(open_clock(plan, session))
+    open_clock(plan, session)
 }
 
 fn open_clock(plan: &[u8], session: u64) -> ClockOnly {
@@ -25,14 +24,18 @@ fn open_clock(plan: &[u8], session: u64) -> ClockOnly {
             }
         }
     }
-    Calling::from_plan_inputs::<true>(
-        plan,
+    let mut decoded = exact_plan::Plan::decode(plan).expect("decode fixture plan");
+    for slot in &mut decoded.slots {
+        slot.persist = false;
+    }
+    let engine = exact_core_engine::CoreEngine::from_plan_plain(
+        &decoded.encode(),
         session,
         Box::new(TextMetrics),
         DEFAULT_VIEWPORT,
-        Links::ALL,
     )
-    .expect("construct fixture")
+    .expect("construct fixture");
+    Calling::from_engine(engine)
 }
 
 /// One compiled counterpart and its host input controls.

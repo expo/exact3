@@ -1,8 +1,5 @@
-use crate::{Boundary, Harness, Subject};
-use exact_explore_runner::{CannotTake, Prepared, differential::Observed};
-use exact_model::{PressMode, Schedule, Verdict, fixtures::Fixture};
-use exact_plan::Value;
-use std::collections::BTreeMap;
+use crate::{Boundary, CannotTake, Harness, Prepared, Subject};
+use exact_model::{PressMode, Schedule};
 
 #[derive(Debug, Default)]
 pub struct Comparison {
@@ -21,68 +18,6 @@ pub struct Difference {
     pub detail: String,
 }
 
-#[derive(Default)]
-struct Reference {
-    pending: BTreeMap<u64, String>,
-    slots: BTreeMap<String, String>,
-    text: String,
-    deadline: Option<u64>,
-}
-
-impl Reference {
-    fn read(runner: Option<&impl Observed>, prepared: &Prepared) -> Self {
-        let Some(runner) = runner else {
-            return Self::default();
-        };
-        let mut snapshot = runner.snapshot(prepared.plan());
-        // The fixture's first text is the numeric content row; the remaining rows are controls.
-        let text = snapshot.remove("texts").expect("runner scene text");
-        let first = text
-            .strip_prefix("[\"")
-            .and_then(|text| text.split_once('"'));
-        let (text, _) = first.expect("fixture renders p0/p1/p2/valid");
-        Self {
-            pending: runner
-                .pending()
-                .into_iter()
-                .map(|(target, ticket)| (ticket, target))
-                .collect(),
-            slots: snapshot
-                .into_iter()
-                .filter_map(|(key, value)| Some((key.strip_prefix("slot/")?.into(), value)))
-                .collect(),
-            text: text.into(),
-            deadline: runner.timer().map(|(due, _)| due.to_bits()),
-        }
-    }
-
-    fn calls_since(&self, before: &Self, app: Fixture) -> Vec<(String, String, Vec<u8>)> {
-        let args = Value::list(vec![]).to_bytes();
-        self.pending
-            .iter()
-            .filter(|(id, _)| !before.pending.contains_key(id))
-            .map(|(_, target)| {
-                // These counterparts send zero-argument calls. The request's native ticket supplies
-                // its order and target, and the authored source is fixed per target.
-                let source = match (app, target.as_str()) {
-                    (Fixture::MutationRefetch | Fixture::DurableOrdered, "primary")
-                    | (Fixture::Subscription, "secondary") => "mutate",
-                    _ => "reply",
-                };
-                (target.clone(), source.into(), args.clone())
-            })
-            .collect()
-    }
-
-    fn writes_since(&self, before: &Self) -> BTreeMap<String, Vec<String>> {
-        self.slots
-            .iter()
-            .filter(|(name, value)| before.slots.get(*name) != Some(*value))
-            .map(|(name, value)| (name.clone(), vec![value.clone()]))
-            .collect()
-    }
-}
-
 impl Harness {
     pub fn compare(&self, runner: &Prepared, schedule: &Schedule) -> Comparison {
         self.compare_on(runner, schedule, self.subject(PressMode::Posted))
@@ -95,8 +30,8 @@ impl Harness {
         mut engine: Subject<'_, E>,
     ) -> Comparison {
         let mut report = Comparison::default();
-        let mut subject = runner.subject(PressMode::Posted);
-        let mut before = Reference::read(subject.actual_subject(), runner);
+        let reference = Harness::new(runner).expect("build reference harness");
+        let mut subject = reference.subject(PressMode::Posted);
         for (step, command) in schedule.commands.iter().enumerate() {
             let expected = advance(&mut report.runner_cannot_take, || {
                 subject.try_step(command.clone())
@@ -108,7 +43,6 @@ impl Harness {
                 report.blocked_steps += 1;
                 continue;
             };
-            let after = Reference::read(subject.actual_subject(), runner);
             if let Some(reason) = engine.not_driven() {
                 report.not_driven.push((step, reason));
             } else {
@@ -121,28 +55,23 @@ impl Harness {
                         detail,
                     });
                 };
-                // Drop runs the fixture's cancellation action. The runner's synthetic transport
-                // label distinguishes Drop from a delivered reply, while the action returns Accepted.
-                let expected_verdict = if engine.dropped && expected.verdict == Verdict::Dropped {
-                    Verdict::Accepted
-                } else {
-                    expected.verdict
-                };
-                if observed.verdict != expected_verdict {
+                if observed.verdict != expected.verdict {
                     add(
-                        &format!("verdict/{expected_verdict:?}/{:?}", observed.verdict),
-                        format!("runner {expected_verdict:?}, engine {:?}", observed.verdict),
+                        &format!("verdict/{:?}/{:?}", expected.verdict, observed.verdict),
+                        format!(
+                            "reference {:?}, engine {:?}",
+                            expected.verdict, observed.verdict
+                        ),
                     );
                 }
-                if let Some(host) = &engine.host {
+                if let (Some(ref_host), Some(host)) = (&subject.host, &engine.host) {
+                    let expect = &ref_host.effects;
                     let actual = &host.effects;
-                    let calls = after.calls_since(&before, self.app);
-                    let writes = after.writes_since(&before);
                     for (kind, detail) in [
-                        unequal("calls", &calls, &actual.calls),
-                        unequal("writes", &writes, &actual.writes),
-                        unequal("deadlines", &after.deadline, &actual.deadline),
-                        unequal("content", &after.text, &host.content),
+                        unequal("calls", &expect.calls, &actual.calls),
+                        unequal("writes", &expect.writes, &actual.writes),
+                        unequal("deadlines", &expect.deadline, &actual.deadline),
+                        unequal("content", &ref_host.content, &host.content),
                     ]
                     .into_iter()
                     .flatten()
@@ -151,7 +80,6 @@ impl Harness {
                     }
                 }
             }
-            before = after;
         }
         report
     }
@@ -172,5 +100,5 @@ fn unequal<T: std::fmt::Debug + PartialEq>(
     expected: &T,
     actual: &T,
 ) -> Option<(&'static str, String)> {
-    (expected != actual).then(|| (kind, format!("runner {expected:?}, engine {actual:?}")))
+    (expected != actual).then(|| (kind, format!("reference {expected:?}, engine {actual:?}")))
 }

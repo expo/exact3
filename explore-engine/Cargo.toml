@@ -6,10 +6,10 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-core-engine = { path = "../engine/core-engine" }
 exact-engine-api = { path = "../engine/api" }
-exact-engine-interim = { path = "../engine/interim" }
 exact-engine-calls = { path = "../engine/calls" }
-exact-explore-runner = { path = "../explore-runner" }
+exact-explore = { path = "../explore" }
 exact-model = { path = "../model" }
 exact-plan = { path = "../plan" }
 exact-scene = { path = "../scene" }
@@ -17,9 +17,8 @@ contract-syntax = { path = "../contract/syntax" }
 contract-lower = { path = "../contract/lower" }
 contract-types = { path = "../contract/types" }
 contract-analyze = { path = "../contract/analyze" }
+toml = "0.8"
 
 [dev-dependencies]
-exact-explore = { path = "../explore" }
 serde_json = "1"
-toml = "0.8"
 syn = { version = "2", features = ["full", "visit"] }

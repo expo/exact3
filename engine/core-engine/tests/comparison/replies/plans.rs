@@ -2,6 +2,36 @@ use super::*;
 
 include!("fixtures.rs");
 
+struct Font;
+
+impl exact_engine_api::Platform for Font {
+    fn measure(&self, text: &str, size: f32, width: f32) -> exact_engine_api::Metrics {
+        let natural = text.chars().count() as f32 * size * 0.5;
+        let lines = if width > 0. {
+            (natural / width).ceil().max(1.)
+        } else {
+            text.len().max(1) as f32
+        };
+        exact_engine_api::Metrics {
+            width: natural.min(width),
+            height: size * lines,
+            baseline: size * 0.8,
+        }
+    }
+}
+
+impl exact_scene::text::StyledPlatform for Font {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> exact_engine_api::Metrics {
+        let width = match r.width {
+            exact_scene::text::AxisOffer::Definite(w) => w,
+            exact_scene::text::AxisOffer::MinContent => 0.,
+            exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
+        };
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        exact_engine_api::Platform::measure(self, &text, r.runs[0].style.font_size, width)
+    }
+}
+
 /// Replay the unmodified catalogue at a second body size. Every comparison still
 /// includes hits, measured frames, requests, turn verdicts and the canonical URL.
 #[cfg(not(exact_native))]
@@ -184,18 +214,13 @@ fn catalogue_drives_on_the_cost_host() {
                     &steps,
                     || {
                         Carrier::new(
-                            reference_measured(
-                                &fixture.plan,
-                                VIEWPORT,
-                                Box::new(exact_engine_cost::Font),
-                            )
-                            .unwrap(),
+                            reference_measured(&fixture.plan, VIEWPORT, Box::new(Font)).unwrap(),
                             |_| Vec::new(),
                         )
                     },
                     exact_core_engine::HostInputs {
                         viewport: VIEWPORT,
-                        platform: Box::new(exact_engine_cost::Font),
+                        platform: Box::new(Font),
                         column: exact_style_api::css::metrics::column(),
                     },
                     true,

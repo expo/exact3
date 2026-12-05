@@ -1,5 +1,5 @@
+use exact_core_engine::{CoreEngine, DEFAULT_VIEWPORT};
 use exact_engine_api::*;
-use exact_engine_interim::{Interim, Lifecycle, Linked, DEFAULT_VIEWPORT, WALK};
 use exact_loader::{
     faults::{Action, Faults, Row},
     Loaded, Loader,
@@ -18,13 +18,10 @@ impl Platform for Measure {
     }
 }
 
-fn selected(source: &str) -> Lifecycle<Interim> {
+fn selected(source: &str) -> CoreEngine {
     let plan = contract::compile(source).unwrap().encode();
-    let links = Linked(Interim::required_links(&plan).unwrap(), WALK);
-    let engine =
-        Interim::from_plan_inputs::<false>(&plan, 7, Box::new(Measure), DEFAULT_VIEWPORT, links)
-            .unwrap();
-    let mut engine = Lifecycle::select(engine);
+    let mut engine =
+        CoreEngine::from_plan_plain(&plan, 7, Box::new(Measure), DEFAULT_VIEWPORT).unwrap();
     engine.open("/").unwrap();
     let header = engine.take_revision().unwrap().unwrap().header;
     assert_eq!(
@@ -231,7 +228,7 @@ fn held_replies_keep_their_ready_order_ahead_of_new_answers() {
             .post_session_activity(SessionActivity::Suspended),
         Verdict::Accepted
     );
-    let pump = |loaded: &mut Loaded<Lifecycle<Interim>>| {
+    let pump = |loaded: &mut Loaded<CoreEngine>| {
         loaded
             .loader
             .pump(&mut loaded.engine, &mut loaded.faults, 0)

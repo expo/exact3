@@ -151,10 +151,38 @@ fn warmed() -> (Loader<CapabilityInfo>, Stub, Wire) {
     l.pump(&mut e, &mut w, 0);
     (l, e, w)
 }
+fn open_notes_engine(app: &Path) -> exact_core_engine::CoreEngine {
+    let (plan, map) = contract::compile_path_mapped(&app.join("app.contract")).unwrap();
+    let plan_bytes = plan.encode();
+    let table = map.development_table(&plan_bytes, app).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(
+        plan,
+        1,
+        exact_core_engine::monospace_host(exact_core_engine::DEFAULT_VIEWPORT),
+    )
+    .unwrap();
+    engine.development_sites(&table).unwrap();
+    let dir = app.to_path_buf();
+    engine.install_token_editor(Box::new(move |name, value, validate| {
+        let edit = contract::forma_params::edit_design_token(
+            &dir.join("app.contract"),
+            name,
+            value,
+            |plan, map| {
+                let bytes = plan.encode();
+                let table = map.development_table(&bytes, &dir)?;
+                validate(&bytes, &table)
+            },
+        )?;
+        Ok(edit.changed_lines())
+    }));
+    engine
+}
+
 #[test]
 fn notes_slice() {
     let app = notes_app();
-    let make = || exact_engine_interim::Interim::new(&app.join("app.contract"), 1).unwrap();
+    let make = || open_notes_engine(&app);
     let baseline = exact_engine_slice::run(&mut make(), &app).unwrap();
     let mut loaded = Loaded::new(make(), Faults::default(), 1024 * 1024);
     let got = exact_engine_slice::run(&mut loaded, &app).unwrap();
@@ -1043,7 +1071,7 @@ fn seeded_interrupted_notes_edit_preserves_the_repository() {
     const SEED: &str = "EXACT_LOADER_INTERRUPTED_EDIT";
     if let Some(marker) = std::env::var_os(SEED) {
         let app = notes_app();
-        let mut engine = exact_engine_interim::Interim::new(&app.join("app.contract"), 1).unwrap();
+        let mut engine = open_notes_engine(&app);
         engine.open("/").unwrap();
         engine
             .sync(Question::SetToken {

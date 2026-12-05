@@ -1,8 +1,8 @@
 use super::{Probe, Timed, compile, timed};
 use crate::findings;
 use exact_engine_api::{Cause, Deadlines, Engine, Event, Verdict};
+use exact_explore_engine::Prepared;
 use exact_explore_engine::{Harness, Subject};
-use exact_explore_runner::Prepared;
 use exact_model::{
     Answer, Command, Completion, DoorSubject, Life, PressMode, Schedule, Verdict as ModelVerdict,
     fixtures::Fixture,

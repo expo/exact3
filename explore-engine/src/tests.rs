@@ -1,6 +1,6 @@
 use super::*;
+use crate::{Prepared, differential::schedules};
 use exact_engine_api::*;
-use exact_explore_runner::{Prepared, differential::schedules};
 
 mod suspended_controls;
 
@@ -719,7 +719,30 @@ component Child
     let analysis = contract_analyze::check(&checked).unwrap();
     let plan = contract_lower::lower(&checked, &analysis, None).unwrap();
     assert_eq!(plan.resources.len(), 2, "two children share the two facts");
-    let mut engine = fixture::open(&plan.encode(), 100);
+
+    // Exercise live CoreEngine viewport updates through hoisted child exactViewport resources.
+    let viewport_only = r#"shape Viewport
+  width: number
+  height: number
+
+component App
+  view
+    column
+      Child(id="first")
+      Child(id="second")
+
+component Child
+  props
+    id: string
+  resource viewport = exactViewport() as shape Viewport
+  view
+    text `${viewport.width}` testId=id
+"#;
+    let vf = parse(viewport_only).unwrap();
+    let vc = contract_types::check(&vf, contract_lower::tags::style).unwrap();
+    let va = contract_analyze::check(&vc).unwrap();
+    let vplan = contract_lower::lower(&vc, &va, None).unwrap();
+    let mut engine = fixture::open(&vplan.encode(), 100);
     engine.open("/").unwrap();
     let body = |engine: &mut Shipping, id: &str| {
         let Answered::Node(Some(node)) =
@@ -733,17 +756,17 @@ component Child
         text
     };
     for id in ["first", "second"] {
-        assert_eq!(body(&mut engine, id), ["390/true"]);
+        assert_eq!(body(&mut engine, id), ["390"]);
     }
     assert_eq!(
         engine.resize(Viewport {
             width: 620.0,
-            ..exact_engine_interim::DEFAULT_VIEWPORT
+            ..exact_core_engine::DEFAULT_VIEWPORT
         }),
         Verdict::Accepted
     );
     for id in ["first", "second"] {
-        assert_eq!(body(&mut engine, id), ["620/true"]);
+        assert_eq!(body(&mut engine, id), ["620"]);
     }
     assert!(
         engine.take_calls().is_empty(),

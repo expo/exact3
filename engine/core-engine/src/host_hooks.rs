@@ -112,8 +112,17 @@ pub struct DevState {
     pub selection_table: Option<Vec<u8>>,
 }
 
+/// Callback installed by hosts that edit design tokens on disk (for example via `contract::forma_params`).
+pub type TokenEditor = Box<
+    dyn Fn(
+        &str,
+        &str,
+        &mut dyn FnMut(&[u8], &[u8]) -> Result<(), String>,
+    ) -> Result<Vec<String>, String>,
+>;
+
 /// Optional host-facing state allocated only when a host calls native/companion hooks.
-#[derive(Clone, Debug, Default)]
+#[derive(Default)]
 pub(crate) struct HostExtras {
     pub viewport_layout_pass: u64,
     pub insets: SafeAreaInsets,
@@ -128,11 +137,22 @@ pub(crate) struct HostExtras {
     pub shown_privacy_override: Option<bool>,
     pub suspended: bool,
     pub companion_published: bool,
+    pub session_records: Vec<SessionRecord>,
+    pub token_editor: Option<TokenEditor>,
+    pub next_deadline_owner: u64,
+    pub last_armed: Option<ArmedDeadline>,
+    pub spent_deadlines: alloc::collections::BTreeSet<u64>,
 }
 
 /// Bound checker for native key event payloads.
 #[cfg(exact_native)]
 pub type KeyBound = fn(exact_scene::NativeEvent, usize) -> Result<(), String>;
+
+/// Summary of the current router visit stack for test/host inspection.
+#[derive(Clone, Debug, Default)]
+pub struct SceneFacts {
+    pub visits: Vec<(u64, String)>,
+}
 
 /// Refusal diagnostic for a recorded turn.
 #[derive(Clone, Debug, Default)]
@@ -625,14 +645,55 @@ where
             }
             Question::Site { node } => {
                 let decl = self.site_of(node).ok_or(Verdict::AppRefused)?;
-                let site = self
+                let mut site = self
                     .dev
                     .as_ref()
                     .and_then(|d| d.sites.get(&decl).cloned())
                     .ok_or(Verdict::AppRefused)?;
+                if site.tokens.is_empty() && (decl as usize) < self.plan.nodes.len() {
+                    let row = self.plan.node(exact_plan::NodesId(decl));
+                    for bid in row.bindings.iter() {
+                        let binding = self.plan.binding(bid);
+                        if binding.kind != exact_plan::BindingKind::Style {
+                            continue;
+                        }
+                        let Some(id) = exact_style_api::StyleId::from_bit(u32::from(binding.id))
+                        else {
+                            continue;
+                        };
+                        let Some(val) = exact_core_plan::literal_value(&self.plan, &binding) else {
+                            continue;
+                        };
+                        let Some(token) = val.as_str() else {
+                            continue;
+                        };
+                        if self
+                            .plan
+                            .theme
+                            .iter()
+                            .any(|t| self.plan.str(t.name) == token)
+                        {
+                            site.tokens.push((id.name().to_string(), token.to_string()));
+                        }
+                    }
+                }
                 Ok(Answered::Site(site))
             }
             Question::SetToken { name, value } => {
+                if let Some(editor) = self
+                    .host_extras
+                    .as_mut()
+                    .and_then(|extras| extras.token_editor.take())
+                {
+                    let result = editor(&name, &value, &mut |plan_bytes, table_bytes| {
+                        self.replace_design_plan(plan_bytes)?;
+                        self.development_sites(table_bytes)?;
+                        Ok(())
+                    });
+                    self.extras_mut().token_editor = Some(editor);
+                    let lines = result.map_err(|_| Verdict::AppRefused)?;
+                    return Ok(Answered::Texts(lines));
+                }
                 let Some(dev) = self.dev.as_deref_mut() else {
                     return Err(Verdict::AppRefused);
                 };
@@ -963,6 +1024,151 @@ where
         Ok(())
     }
 
+    /// Issue a host-level [`ArmedDeadline`] wrapping [`Deadlines::deadline`].
+    pub(crate) fn host_armed_deadline(&mut self) -> Option<ArmedDeadline> {
+        if self.host_extras.as_ref().is_some_and(|e| e.suspended) {
+            return None;
+        }
+        let time = self.deadline()?;
+        let session = self.scene.session();
+        let construction = self
+            .reply_epoch
+            .get_or_insert_with(Default::default)
+            .construction(session);
+        let extras = self.extras_mut();
+        if let Some(prev) = extras.last_armed {
+            if !extras.spent_deadlines.contains(&prev.owner)
+                && prev.construction == construction
+                && prev.time.at_ms.to_bits() == time.at_ms.to_bits()
+            {
+                return Some(prev);
+            }
+        }
+        extras.next_deadline_owner += 1;
+        let arm = ArmedDeadline {
+            time,
+            construction,
+            owner: extras.next_deadline_owner,
+        };
+        extras.last_armed = Some(arm);
+        Some(arm)
+    }
+
+    /// Admit a captured deadline wake on `std` hosts (with suspension and staleness checks).
+    pub(crate) fn host_post_deadline(&mut self, arm: ArmedDeadline, now_ms: f64) -> Verdict {
+        if self.session.is_none() {
+            return Verdict::Ended;
+        }
+        let session = self.scene.session();
+        if arm.construction.session != session {
+            return Verdict::WrongSession;
+        }
+        let construction = self
+            .reply_epoch
+            .get_or_insert_with(Default::default)
+            .construction(session);
+        if arm.construction != construction {
+            return Verdict::StaleGeneration;
+        }
+        if !now_ms.is_finite() || now_ms < 0. {
+            return Verdict::AppRefused;
+        }
+        if self.host_extras.as_ref().is_some_and(|e| e.suspended) {
+            return Verdict::Suspended;
+        }
+        if self
+            .host_extras
+            .as_ref()
+            .is_some_and(|e| e.spent_deadlines.contains(&arm.owner))
+        {
+            return Verdict::Consumed;
+        }
+        let Some(current) = self.deadline() else {
+            return Verdict::OwnerGone;
+        };
+        let is_current = self
+            .host_extras
+            .as_ref()
+            .and_then(|e| e.last_armed)
+            .is_some_and(|last| last.owner == arm.owner);
+        if !is_current {
+            return Verdict::OwnerGone;
+        }
+        self.extras_mut().spent_deadlines.insert(arm.owner);
+        let delta = (now_ms - current.now_ms).max(0.);
+        self.queue.push_back(QueuedInput {
+            arrival_ms: Some(now_ms),
+            event: Event::Clock { by_ms: Some(delta) },
+            secure: false,
+            #[cfg(exact_native)]
+            captured: false,
+        });
+        Verdict::Queued
+    }
+
+    /// Post a shown-identity input stamped with a host arrival timestamp (in milliseconds).
+    pub fn post_shown_at(
+        &mut self,
+        identity: ShownIdentity,
+        revision: u64,
+        generation: u32,
+        input: impl Into<ShownInput>,
+        arrival_ms: f64,
+    ) -> Verdict {
+        let verdict = self.post_shown(identity, revision, generation, input);
+        if verdict == Verdict::Queued {
+            if let Some(last) = self.queue.back_mut() {
+                last.arrival_ms = Some(arrival_ms);
+            }
+        }
+        verdict
+    }
+
+    /// Snapshot of the router's projected visit entries in presentation order.
+    pub fn scene_facts(&self) -> SceneFacts {
+        let mut rows: Vec<(u32, u64, String)> = self
+            .entries
+            .rows
+            .iter()
+            .map(|(&id, (row, url))| (row.order, id, url.clone()))
+            .collect();
+        rows.sort_by_key(|(order, id, _)| (*order, *id));
+        SceneFacts {
+            visits: rows.into_iter().map(|(_, id, url)| (id, url)).collect(),
+        }
+    }
+
+    /// Post an input stamped with a host arrival timestamp (in milliseconds).
+    pub fn post_at(&mut self, event: Event, arrival_ms: f64) -> Verdict {
+        if let Some(refused) = input::refused_at_posting(&event) {
+            return refused;
+        }
+        if !arrival_ms.is_finite() || arrival_ms < 0. {
+            return Verdict::AppRefused;
+        }
+        let secure = self.secure(&event);
+        self.queue.push_back(QueuedInput {
+            arrival_ms: Some(arrival_ms),
+            event,
+            secure,
+            #[cfg(exact_native)]
+            captured: false,
+        });
+        Verdict::Queued
+    }
+
+    /// Append a raw event to the back of the posted queue without an arrival stamp.
+    pub fn push_posted_raw(&mut self, event: Event) {
+        let secure = self.secure(&event);
+        self.queue.push_back(QueuedInput {
+            arrival_ms: None,
+            event,
+            secure,
+            #[cfg(exact_native)]
+            captured: false,
+        });
+    }
+
     /// Number of events currently queued in the engine.
     pub fn posted_len(&self) -> usize {
         self.queue.len()
@@ -1055,6 +1261,18 @@ where
         self.extras_mut().companion_published = true;
     }
 
+    /// Install a host callback that edits design tokens on disk and validates the replacement plan.
+    pub fn install_token_editor(&mut self, editor: TokenEditor) {
+        self.extras_mut().token_editor = Some(editor);
+    }
+
+    /// Activity records recorded by [`SessionLifecycle::post_session_activity`], in arrival order.
+    pub fn session_records(&self) -> &[SessionRecord] {
+        self.host_extras
+            .as_deref()
+            .map_or(&[], |extras| extras.session_records.as_slice())
+    }
+
     /// Toggle platform dark mode for canvas/theme hosts.
     pub fn set_platform_dark(&mut self, dark: bool) -> Result<bool, String> {
         let extras = self.extras_mut();
@@ -1076,7 +1294,7 @@ where
         if self.session.is_none() {
             return Verdict::Ended;
         }
-        match activity {
+        let verdict = match activity {
             SessionActivity::Suspended => {
                 let published = self.scene.snapshot().header.revision != 0
                     || self
@@ -1084,16 +1302,24 @@ where
                         .as_ref()
                         .is_some_and(|e| e.companion_published);
                 if !published {
-                    return Verdict::OutOfOrder;
+                    Verdict::OutOfOrder
+                } else {
+                    self.extras_mut().suspended = true;
+                    Verdict::Accepted
                 }
-                self.extras_mut().suspended = true;
-                Verdict::Accepted
             }
             SessionActivity::Running => {
                 self.extras_mut().suspended = false;
                 Verdict::Accepted
             }
-        }
+        };
+        let after_turns = self.turns.len() as u64;
+        self.extras_mut().session_records.push(SessionRecord {
+            after_turns,
+            input: SessionInput::Activity(activity),
+            verdict,
+        });
+        verdict
     }
 
     fn post_viewport(&mut self, viewport: Viewport) -> Verdict {

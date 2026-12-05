@@ -3,8 +3,7 @@ mod records;
 #[path = "search/support.rs"]
 mod support;
 
-use exact_explore_engine::Harness;
-use exact_explore_runner::{Prepared, search_checked_detailed};
+use exact_explore_engine::{Harness, Prepared, search_checked_detailed};
 use exact_model::{
     Answer, Call, Command, Completion, DoorSubject, Life, Model, OwnerKind, PressMode, SyncCall,
     Verdict, fixtures::Fixture,

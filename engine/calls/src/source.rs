@@ -2,8 +2,8 @@
 use exact_core_engine::{plain_host, Capability, CoreEngine};
 use exact_engine_api::{
     Acknowledgement, Answered, ArmedDeadline, Call, Calls, CapabilityInfo, Deadline, Deadlines,
-    Engine, Event, Platform, Question, Refusal, Reply, Revision, ShownIdentity, ShownInput,
-    ShownInputs, Ticket, Turn, Verdict, Viewport, Work,
+    Engine, Event, Platform, Question, Refusal, Reply, Revision, SessionActivity, SessionLifecycle,
+    ShownIdentity, ShownInput, ShownInputs, Ticket, Turn, Verdict, Viewport, Work,
 };
 use exact_style_api::metrics::Column;
 use std::collections::BTreeMap;
@@ -150,6 +150,9 @@ impl<S: CallTracker> Engine for Calling<S> {
     fn sync(&mut self, question: Question) -> Result<Answered, Verdict> {
         self.engine.sync(question)
     }
+    fn completions_held(&self) -> bool {
+        self.engine.completions_held()
+    }
     fn deliver(&mut self, capability: &Capability, reply: Reply) -> Verdict {
         let ticket = <CoreEngine>::info(capability).ticket;
         let snapshot = match &reply {
@@ -241,5 +244,14 @@ impl<S: CallTracker> ShownInputs for Calling<S> {
     ) -> Verdict {
         self.engine
             .post_shown(identity, revision, generation, input)
+    }
+}
+
+impl<S: CallTracker> SessionLifecycle for Calling<S> {
+    fn post_session_activity(&mut self, activity: SessionActivity) -> Verdict {
+        self.engine.post_session_activity(activity)
+    }
+    fn post_viewport(&mut self, viewport: Viewport) -> Verdict {
+        self.engine.post_viewport(viewport)
     }
 }

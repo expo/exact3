@@ -1,6 +1,5 @@
 use super::*;
 use exact_engine_api::{Answered, ClockFiring, Question};
-use exact_engine_interim::Answering;
 
 #[test]
 fn reader_future_arrival_cannot_drive_timers_past_live_time() {
@@ -109,10 +108,7 @@ fn sync_keeps_stamps_and_the_legacy_append_gets_its_own() {
         Verdict::Queued
     );
     time.set(7.);
-    probe
-        .engine
-        .posted()
-        .push_back(Event::Press { node: third });
+    probe.engine.push_posted_raw(Event::Press { node: third });
     time.set(10.);
     assert!(matches!(
         probe.engine.sync(Question::Find {
@@ -281,17 +277,13 @@ fn rekeying_plan(rows: usize) -> Plan {
     plan.finish().unwrap()
 }
 
-fn check_rekeying_change<const SHOWN: bool>(plan: &Plan, rows: usize)
-where
-    CapturedInputs<true, SHOWN>: Answering,
-{
+fn check_rekeying_change<const SHOWN: bool>(plan: &Plan, rows: usize) {
     let engine = || {
-        Interim::<CapturedInputs<true, SHOWN>>::from_captured_plan::<true>(
+        CoreEngine::from_plan_plain(
             &plan.encode(),
             SESSION,
             Box::new(TextMetrics),
             DEFAULT_VIEWPORT,
-            Links::ALL,
         )
         .unwrap()
     };

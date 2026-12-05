@@ -1,7 +1,5 @@
+use exact_core_engine::{CoreEngine, DEFAULT_VIEWPORT};
 use exact_engine_api::*;
-use exact_engine_interim::{
-    Declared, Interim, Lifecycle, LifecycleCore, Linked, DEFAULT_VIEWPORT, WALK,
-};
 use exact_loader::{faults::Faults, Loader};
 use std::{cell::Cell, rc::Rc};
 
@@ -28,24 +26,26 @@ impl Platform for Measure {
 type Buffer = (usize, usize);
 
 struct Receiver {
-    engine: Interim,
+    engine: CoreEngine,
     received: Rc<Cell<Option<Buffer>>>,
     copy_reply: bool,
 }
 
-impl LifecycleCore for Receiver {
-    type Source = Declared;
+impl SessionLifecycle for Receiver {
+    fn post_session_activity(&mut self, activity: SessionActivity) -> Verdict {
+        self.engine.post_session_activity(activity)
+    }
 
-    fn core(&mut self) -> &mut Interim {
-        &mut self.engine
+    fn post_viewport(&mut self, viewport: Viewport) -> Verdict {
+        self.engine.post_viewport(viewport)
     }
 }
 
 impl Engine for Receiver {
-    type Capability = <Interim as Engine>::Capability;
+    type Capability = <CoreEngine as Engine>::Capability;
 
     fn info(capability: &Self::Capability) -> CapabilityInfo {
-        Interim::info(capability)
+        <CoreEngine as Engine>::info(capability)
     }
     fn post(&mut self, event: Event) -> Verdict {
         self.engine.post(event)
@@ -55,6 +55,9 @@ impl Engine for Receiver {
     }
     fn sync(&mut self, question: Question) -> Result<Answered, Verdict> {
         self.engine.sync(question)
+    }
+    fn completions_held(&self) -> bool {
+        self.engine.completions_held()
     }
     fn deliver(&mut self, capability: &Self::Capability, reply: Reply) -> Verdict {
         let reply = if self.copy_reply {
@@ -103,10 +106,8 @@ fn buffer(body: &[u8]) -> Buffer {
 
 fn receiver(copy_reply: bool) -> (Receiver, Rc<Cell<Option<Buffer>>>) {
     let plan = contract::compile(REQUEST).unwrap().encode();
-    let links = Linked(Interim::required_links(&plan).unwrap(), WALK);
     let engine =
-        Interim::from_plan_inputs::<false>(&plan, 7, Box::new(Measure), DEFAULT_VIEWPORT, links)
-            .unwrap();
+        CoreEngine::from_plan_plain(&plan, 7, Box::new(Measure), DEFAULT_VIEWPORT).unwrap();
     let received = Rc::new(Cell::new(None));
     (
         Receiver {
@@ -170,7 +171,7 @@ fn check_delivery_allocation(copy_reply: bool) {
         let (without, default) = receiver(copy_reply);
         let start = std::time::Instant::now();
         let copied = [
-            deliver(Lifecycle::select(with), &selected, bytes),
+            deliver(with, &selected, bytes),
             deliver(without, &default, bytes),
         ];
         println!(

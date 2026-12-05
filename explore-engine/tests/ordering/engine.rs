@@ -1,9 +1,9 @@
 use super::{Fixture, Schedule, Step, Trace, mark, result};
+use exact_core_engine::{CoreEngine, DEFAULT_VIEWPORT};
 use exact_engine_api::{
     Acknowledgement, Cause, Deadlines, Engine, Event, Metrics, Node, Platform, Reply,
     ShownIdentity, ShownInputs, Turn, Verdict, Viewport,
 };
-use exact_engine_interim::{CapturedInputs, DEFAULT_VIEWPORT, Interim, Links, never_wakes};
 use exact_plan::{Plan, builder::PlanBuilder, generated::SourcesId};
 use exact_scene::{Snapshot, Text};
 use std::{cell::Cell, collections::VecDeque, rc::Rc};
@@ -11,8 +11,8 @@ use std::{cell::Cell, collections::VecDeque, rc::Rc};
 #[path = "owner_pause.rs"]
 mod owner_pause;
 
-type Timed = Interim<CapturedInputs<true, true>>;
-type Quiet = Interim<CapturedInputs<false, false>>;
+type Timed = CoreEngine;
+type Quiet = CoreEngine;
 const SESSION: u64 = 7;
 
 fn fixture_reply() -> Reply {
@@ -289,7 +289,11 @@ impl Probe<Timed> {
                         .engine
                         .replay_delivery(&work.capability, fixture_reply(), turn.arrival)
                 }
-                Cause::Event(event) => fresh.engine.replay_event(event.clone(), turn.arrival),
+                Cause::Event(event) => {
+                    fresh
+                        .engine
+                        .replay_journal_event(event.clone(), turn.arrival, false)
+                }
                 Cause::Open(_) | Cause::Edit(_) => panic!("unexpected ordering turn {turn:?}"),
             };
             assert_eq!(verdict, turn.verdict, "replaying {turn:?}");
@@ -301,12 +305,11 @@ impl Probe<Timed> {
 }
 
 fn timed(plan: &Plan) -> Timed {
-    Timed::from_captured_plan::<true>(
+    CoreEngine::from_plan_plain(
         &plan.encode(),
         SESSION,
         Box::new(TextMetrics),
         DEFAULT_VIEWPORT,
-        Links::ALL,
     )
     .expect("select timed engine")
 }
@@ -560,7 +563,7 @@ pub(super) fn observe(schedule: &Schedule) -> Trace {
                 }
             }
             Step::ReadQueue => {
-                let len = probe.engine.posted().len();
+                let len = probe.engine.posted_len();
                 probe.trace.push(mark("queued", len));
                 probe.collect();
             }
@@ -683,9 +686,7 @@ fn reply_and_retirement(plan: &Plan, run_press_first: bool) -> Trace {
     );
     probe.collect();
     probe.trace.push(result("reply", verdict));
-    probe
-        .trace
-        .push(mark("queued", probe.engine.posted().len()));
+    probe.trace.push(mark("queued", probe.engine.posted_len()));
     probe.show();
     probe
         .trace
@@ -709,18 +710,17 @@ fn clockless(plan: &Plan, schedule: &Schedule, classify_each_post: bool) -> Trac
     let classifications = Cell::new(0);
     let classify = |plan: &Plan| {
         classifications.set(classifications.get() + 1);
-        never_wakes(plan)
+        CoreEngine::never_wakes(&plan.encode())
     };
     assert!(
         classify(plan),
         "select the clockless carrier from the decoded plan"
     );
-    let engine = Quiet::from_captured_plan::<true>(
+    let engine = CoreEngine::from_plan_plain(
         &plan.encode(),
         SESSION,
         Box::new(TextMetrics),
         DEFAULT_VIEWPORT,
-        Links::ALL,
     )
     .expect("select clockless engine");
     let mut probe = Probe::new(engine);

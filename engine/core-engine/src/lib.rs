@@ -570,6 +570,10 @@ where
     }
 
     fn run(&mut self) -> Verdict {
+        #[cfg(feature = "std")]
+        if self.host_extras.as_ref().is_some_and(|e| e.suspended) {
+            return Verdict::Suspended;
+        }
         let Some(queued) = self.queue.pop_front() else {
             return Verdict::Idle;
         };
@@ -660,6 +664,10 @@ where
     }
 
     fn take_work(&mut self) -> Vec<Work<Capability>> {
+        #[cfg(feature = "std")]
+        if self.host_extras.as_ref().is_some_and(|e| e.suspended) {
+            return Vec::new();
+        }
         self.released_http()
     }
 
@@ -882,16 +890,43 @@ where
     }
 
     fn deadline(&self) -> Option<Deadline> {
-        self.issued_deadline()
+        let data = self.issued_deadline();
+        let timer = self.session.as_ref().and_then(|s| {
+            let at_ms = s.next_timer_ms()?;
+            Some(Deadline {
+                at_ms,
+                now_ms: s.now(),
+                tolerance_ms: 0.,
+            })
+        });
+        match (data, timer) {
+            (Some(a), Some(b)) => Some(if a.at_ms <= b.at_ms { a } else { b }),
+            (a, b) => a.or(b),
+        }
     }
 
     fn armed_deadline(&mut self) -> Option<ArmedDeadline> {
-        None
+        #[cfg(feature = "std")]
+        {
+            self.host_armed_deadline()
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            None
+        }
     }
 
     /// Mutation deadlines resume through a posted clock interval.
-    fn post_deadline(&mut self, _: ArmedDeadline, _: f64) -> Verdict {
-        Verdict::AppRefused
+    fn post_deadline(&mut self, arm: ArmedDeadline, now_ms: f64) -> Verdict {
+        #[cfg(feature = "std")]
+        {
+            self.host_post_deadline(arm, now_ms)
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            let _ = (arm, now_ms);
+            Verdict::AppRefused
+        }
     }
 }
 

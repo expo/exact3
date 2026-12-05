@@ -564,6 +564,24 @@ where
             {
                 self.field_observation(record, phase, text, writes)
             }
+            (Some(Observed::Composition), Some(Phase::Completed))
+            | (Some(Observed::Value), Some(Phase::Began | Phase::Changed | Phase::Completed)) => {
+                let Some(id) = self
+                    .session
+                    .as_ref()
+                    .and_then(|s| self.numbers.resolve(&s.reader(), record.node))
+                else {
+                    return Verdict::Dropped;
+                };
+                self.deliver_action(
+                    id,
+                    exact_plan::EventKind::Input,
+                    Some(Value::str(text)),
+                    writes,
+                )
+            }
+            (Some(Observed::Composition), Some(_))
+            | (Some(Observed::Value), Some(Phase::Cancelled)) => Verdict::Accepted,
             (Some(Observed::Focus), Some(_))
             | (Some(Observed::Navigation | Observed::Scroll), Some(Phase::Cancelled)) => {
                 Verdict::Accepted

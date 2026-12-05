@@ -51,6 +51,42 @@ fn expected(req: &toml::Value, got: &[(Exchange, Reply)], name: &str) {
         }
     }
 }
+#[derive(Default)]
+struct ReferenceFaults(Vec<(String, Option<u32>, Option<u32>, u32, bool)>);
+
+impl ReferenceFaults {
+    fn arm(&mut self, prefix: &str, times: Option<u32>) -> Result<(), String> {
+        self.0.retain(|f| f.0 != prefix);
+        self.0.push((prefix.to_string(), times, times, 0, true));
+        Ok(())
+    }
+
+    fn pass(&mut self, prefix: &str) -> bool {
+        let entry = self.0.iter_mut().find(|f| f.0 == prefix);
+        entry.map(|f| f.4 = false).is_some()
+    }
+
+    fn take(&mut self, url: &str) -> bool {
+        let hit = self
+            .0
+            .iter_mut()
+            .filter(|f| f.4 && f.2 != Some(0) && url.starts_with(&f.0))
+            .max_by_key(|f| f.0.len());
+        match hit {
+            Some(f) => {
+                f.3 += 1;
+                f.2 = f.2.map(|n| n - 1);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn hits(&self) -> Vec<u32> {
+        self.0.iter().map(|f| f.3).collect()
+    }
+}
+
 #[test]
 fn cases_agree_with_the_copied_fault_table() {
     let data: toml::Value = toml::from_str(include_str!("../cases.toml")).unwrap();
@@ -58,7 +94,7 @@ fn cases_agree_with_the_copied_fault_table() {
     for case in data["case"].as_array().unwrap() {
         let name = s(case, "name");
         let shared = case["shared"].as_bool().unwrap();
-        let old = exact_runner::runner::faults::Faults::default();
+        let mut old = ReferenceFaults::default();
         let mut rows = vec![];
         for r in case["table"].as_array().unwrap() {
             let prefix = s(r, "prefix").to_string();
@@ -161,12 +197,7 @@ fn cases_agree_with_the_copied_fault_table() {
             );
         }
         if shared {
-            let got = old
-                .spec()
-                .lines()
-                .map(|l| l.split('\t').nth(3).unwrap().parse::<u32>().unwrap())
-                .collect::<Vec<_>>();
-            assert_eq!(got, hits);
+            assert_eq!(old.hits(), hits);
             both += 1;
         } else {
             alone += 1;

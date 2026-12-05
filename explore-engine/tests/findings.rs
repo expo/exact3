@@ -2,7 +2,7 @@
 mod support;
 
 use exact_explore_engine::Harness;
-use exact_explore_runner::Prepared;
+use exact_explore_engine::Prepared;
 use exact_model::{
     Answer, Command, Completion, DoorSubject, PressMode, Schedule, Verdict, fixtures::Fixture,
 };

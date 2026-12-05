@@ -3,14 +3,18 @@
 mod check;
 mod fixture;
 mod host;
+mod prepared;
 #[cfg(test)]
 mod tests;
 
 pub use check::{Comparison, Difference};
 pub use fixture::{Harness, Shipping, open};
 pub use host::Boundary;
+pub use prepared::{
+    CannotTake, CheckedSearch, HostPolicy, OwnedSubject, Prepared, catalogue_replays, differential,
+    search_checked_detailed,
+};
 
-use exact_explore_runner::{CannotTake, HostPolicy};
 use exact_model::{fixtures::Fixture, *};
 use host::{Effects, Host, TurnOutcome, Work};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

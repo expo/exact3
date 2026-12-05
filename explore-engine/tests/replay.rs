@@ -1,6 +1,5 @@
 use exact_explore::replay;
-use exact_explore_engine::Harness;
-use exact_explore_runner::Prepared;
+use exact_explore_engine::{Harness, Prepared};
 use exact_model::{Call, Command, DoorSubject, PressMode, Schedule, fixtures::Fixture};
 
 #[test]

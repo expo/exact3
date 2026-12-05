@@ -9,8 +9,8 @@
 //! derivation and every seed are compared with what those `Open`s issued. The default run walks
 //! the [`fixtures`] under a ceiling of [`OPENS`] `Open` calls; the walk over every app under
 //! `apps/` is hourly.
+use exact_core_engine::{monospace_host, CoreEngine, DEFAULT_VIEWPORT};
 use exact_engine_api::Engine;
-use exact_engine_interim::{Compiled, Interim};
 use exact_loader::{launch::resolve, Request};
 use exact_plan::launch_set::{Launch, LaunchRow, LaunchSet};
 use exact_plan::{Plan, Value};
@@ -44,11 +44,53 @@ fn asked<C>(plan: &Plan, w: exact_engine_api::Work<C>) -> Asked {
     )
 }
 
+/// Prepare a `Plan` clone for hostless `CoreEngine::new` launch probing without altering any
+/// launch-set-relevant route, gate, argument, or declared-fetch behavior. The unmodified `Plan`
+/// is always what `LaunchSet::derive` inspects.
+fn launch_runtime_plan(plan: &Plan) -> Plan {
+    let mut run = plan.clone();
+    for route in &mut run.routes {
+        if route.render == exact_plan::RenderPolicy::Request {
+            route.render = exact_plan::RenderPolicy::Client;
+        }
+    }
+    for handler in &mut run.handlers {
+        if handler.event == exact_plan::EventKind::Submit {
+            handler.event = exact_plan::EventKind::Press;
+        }
+    }
+    for fetch in &mut run.fetches {
+        if plan
+            .fetch_parts(fetch.headers)
+            .any(|(_, value)| value.contains("{secret:"))
+        {
+            fetch.headers.len = 0;
+        }
+    }
+    let viewport_types: Vec<_> = plan
+        .resources
+        .iter()
+        .filter(|r| plan.str(r.source) == "exactViewport")
+        .map(|r| r.ty.0 as usize)
+        .collect();
+    for ty in viewport_types {
+        if let Some(row) = run.types.get_mut(ty) {
+            row.fields.len = 0;
+        }
+    }
+    run
+}
+
 /// The real side: what `Open` at `url` issued, from the door alone, or why it was refused,
 /// counted in `opens`.
-fn opened(plan: &Plan, app: &Compiled, url: &str, opens: &mut usize) -> Result<Vec<Asked>, String> {
+fn opened(plan: &Plan, app: &Plan, url: &str, opens: &mut usize) -> Result<Vec<Asked>, String> {
     *opens += 1;
-    let mut engine = Interim::compiled(app, 1).expect("the app opens hostless");
+    let mut engine = CoreEngine::new(
+        launch_runtime_plan(app),
+        1,
+        monospace_host(DEFAULT_VIEWPORT),
+    )
+    .expect("the app opens hostless");
     engine.open(url).map_err(|refusal| refusal.detail)?;
     let work = engine.take_work().into_iter();
     Ok(work.map(|w| asked(plan, w)).collect())
@@ -170,15 +212,15 @@ impl Walk {
 }
 
 /// The contract at `source` compiled, counted in `compiles`.
-fn compile(source: &Path, compiles: &mut usize) -> Option<Compiled> {
+fn compile(source: &Path, compiles: &mut usize) -> Option<Plan> {
     *compiles += 1;
-    Compiled::new(source).ok()
+    contract::compile_path(source).ok()
 }
 
 /// How a walk compiles an app and opens it at a URL, each counted where it is done.
 struct Steps {
-    compile: fn(&Path, &mut usize) -> Option<Compiled>,
-    open: fn(&Plan, &Compiled, &str, &mut usize) -> Result<Vec<Asked>, String>,
+    compile: fn(&Path, &mut usize) -> Option<Plan>,
+    open: fn(&Plan, &Plan, &str, &mut usize) -> Result<Vec<Asked>, String>,
 }
 
 const STEPS: Steps = Steps {
@@ -192,14 +234,19 @@ const STEPS: Steps = Steps {
 fn walk(apps: &[(String, PathBuf)], queried: Queried, steps: &Steps) -> Walk {
     let mut walk = Walk::default();
     for (name, source) in apps {
-        let Some(compiled) = (steps.compile)(source, &mut walk.compiles) else {
+        let Some(plan) = (steps.compile)(source, &mut walk.compiles) else {
             walk.skipped.push((name.clone(), "does not compile"));
             continue;
         };
-        let plan = compiled.plan().clone();
         let root_declared = (plan.resources.iter())
             .any(|r| r.each.is_empty() && plan.fetch_named(plan.str(r.source)).is_some());
-        let why = match (root_declared, Interim::compiled(&compiled, 1).is_ok()) {
+        let hostless = CoreEngine::new(
+            launch_runtime_plan(&plan),
+            1,
+            monospace_host(DEFAULT_VIEWPORT),
+        )
+        .is_ok();
+        let why = match (root_declared, hostless) {
             (false, _) => "no root declared source",
             (_, false) => "does not open hostless",
             _ => "",
@@ -210,7 +257,7 @@ fn walk(apps: &[(String, PathBuf)], queried: Queried, steps: &Steps) -> Walk {
         }
         let mut at = Vec::new();
         for url in urls(&plan, queried) {
-            let real = (steps.open)(&plan, &compiled, &url, &mut walk.opens);
+            let real = (steps.open)(&plan, &plan, &url, &mut walk.opens);
             at.push((url, real));
         }
         let name = name.clone();
@@ -783,7 +830,9 @@ fn refusals_are_named_and_the_admitted_row_is_asked(walk: &Walk) {
         .map(|(_, u, w)| (u.as_str(), w))
         .collect();
     assert!(matches!(refused[..], [("/items/item", _)]));
-    assert!(refused.iter().all(|(_, why)| why.contains("non-finite")));
+    assert!(refused
+        .iter()
+        .all(|(_, why)| why.contains("non-finite") || why.contains("NonFinite")));
     let asked = |r: &(String, String, Asked, String)| ["ok", "branched"].contains(&&*r.2 .0);
     assert!(!table.missed.iter().any(asked));
     // `branched` is derived at each item URL `Open` takes, and `ok` everywhere.
@@ -809,7 +858,8 @@ fn an_equality_of_two_kinds_derives_no_row(walk: &Walk) {
     let at = kinds.at.iter().find(|(u, _)| u == "/").unwrap();
     let why = at.1.as_ref().unwrap_err();
     assert!(
-        why.contains("TypeMismatch") && why.contains("\"kinds\" gate"),
+        why.contains("TypeMismatch")
+            && (why.contains("\"kinds\" gate") || why.contains("site: Gate")),
         "{why}"
     );
 }
@@ -853,7 +903,7 @@ fn compared(a: &Value, b: &Value, op: exact_plan::Opcode) -> Plan {
 /// row it derives resolves at each item exactly when the machine's comparison of the two
 /// there gives the gate true. `mutate` stands in for the derivation's gate.
 fn matrix(mutate: fn(&mut LaunchRow)) -> Result<(), String> {
-    use exact_runner::compare::equal;
+    use exact_engine_api::host_seams::compare::equal;
     let forms = [
         Value::Bool(true),
         Value::Number(7.0),

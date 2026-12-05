@@ -2,8 +2,7 @@ pub use crate::records::press;
 
 use crate::records::{findings, inspect_subject, replayed};
 use exact_explore::{Exploration, Failure, Law, alphabet};
-use exact_explore_engine::{Harness, Subject};
-use exact_explore_runner::CannotTake;
+use exact_explore_engine::{CannotTake, Harness, Subject};
 use exact_model::{
     Call, Command, DoorSubject, Model, PressMode, Schedule, Verdict, fixtures::Fixture,
 };

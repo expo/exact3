@@ -1,8 +1,9 @@
 #[path = "support/findings.rs"]
 mod support;
 
-use exact_explore_engine::Harness;
-use exact_explore_runner::{HostPolicy, Prepared, catalogue_replays, differential::schedules};
+use exact_explore_engine::{
+    Harness, HostPolicy, Prepared, catalogue_replays, differential::schedules,
+};
 use exact_model::{Command, DoorSubject, PressMode, Schedule, fixtures::Fixture};
 use std::{
     collections::{BTreeMap, BTreeSet},
