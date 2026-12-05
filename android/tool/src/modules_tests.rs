@@ -90,6 +90,35 @@ fn wave_a_activity_emits_opt_in_dispatch_hooks_for_reached_packages() {
 }
 
 #[test]
+fn wave_b_activity_emits_opt_in_dispatch_hooks_for_reached_packages() {
+    let hooks = hooks_for_packages(&[
+        "@exact/device",
+        "@exact/location",
+        "@exact/purchases",
+        "@exact/sign-in",
+    ])
+    .unwrap();
+    let java = render_main_activity("com.exact.shop", r#"System.loadLibrary("shop");"#, &hooks);
+    assert!(java.contains("dev.exact.modules.device.DeviceModule"));
+    assert!(java.contains("dev.exact.modules.location.LocationModule"));
+    assert!(java.contains("dev.exact.modules.location.LocationModule.GeofencingAdapter"));
+    assert!(java.contains("dev.exact.modules.purchases.PurchasesModule"));
+    assert!(java.contains("dev.exact.modules.signin.SignInModule"));
+    assert!(java.contains("dev.exact.modules.signin.SignInModule.GoogleAdapter"));
+    assert!(java.contains("onActivityResult"));
+    assert!(java.contains("onRequestPermissionsResult"));
+    assert!(java.contains("onNewIntent"));
+    assert!(!java.contains("AudioModule"));
+    assert!(!java.contains("KeyboardModule"));
+
+    let manifest = render_manifest("com.exact.shop", &hooks);
+    assert!(manifest.contains("android.permission.ACCESS_NETWORK_STATE"));
+    assert!(manifest.contains("android.permission.ACCESS_FINE_LOCATION"));
+    assert!(manifest.contains("com.android.vending.BILLING"));
+    assert!(!manifest.contains("POST_NOTIFICATIONS"));
+}
+
+#[test]
 fn unknown_module_package_is_refused() {
     let err = hooks_for_packages(&["@exact/not-a-package"]).unwrap_err();
     assert!(err.contains("unknown Android native module package"));

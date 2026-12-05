@@ -263,3 +263,30 @@ fn seeded_wave_ledger_rejects_digest_drift_and_dishonest_device_status() {
     dishonest.entries[0].physical_device_status = PhysicalDeviceStatus::HostWebRuntime;
     assert!(validate_wave_ledger(&table, &dishonest).is_err());
 }
+
+#[test]
+fn wave_b_verification_ledger_json_parses_and_covers_all_42_cells() {
+    let raw = include_str!("../wave-b-verification.json");
+    let ledger: WaveVerificationLedger =
+        serde_json::from_str(raw).expect("wave-b-verification.json must deserialize");
+    assert_eq!(ledger.schema_version, 1);
+    assert_eq!(ledger.wave, "wave-b");
+    assert_eq!(
+        ledger.entries.len(),
+        42,
+        "Wave B has 14 slices across Web, iOS, and Android (42 cells)"
+    );
+    let mut unique = BTreeSet::new();
+    for entry in &ledger.entries {
+        assert!(is_hex64(&entry.target_schema_digest));
+        assert!(is_hex64(&entry.host_file_sha256));
+        assert!(entry.host_verified);
+        assert!(unique.insert((entry.package_id.clone(), entry.slice.clone(), entry.target)));
+        if matches!(entry.target, Target::Ios | Target::Android) {
+            assert_eq!(
+                entry.physical_device_status,
+                PhysicalDeviceStatus::PendingUsbHardware
+            );
+        }
+    }
+}
