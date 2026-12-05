@@ -147,8 +147,7 @@ fn the_list_walk_agrees_on_the_engine_and_ios_and_a_live_development_clock_is_re
         &exact_apple_tool::root().join("apps/apple-list"),
         root.join("app"),
     );
-    let mut engine =
-        exact_session_host_interim::Interim::launch(&app, &root.join("engine")).unwrap();
+    let mut engine = exact_session::CoreSessionHost::launch(&app, &root.join("engine")).unwrap();
     let on_engine = walk(&mut engine, &app, false);
     let _ = engine.send(Record::Close);
     let mut host = ios(&format!("list-{}", std::process::id()), &app, &root, "");

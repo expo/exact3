@@ -50,7 +50,8 @@ pub enum Schema {
 
 impl Schema {
     pub fn of(plan: &Plan) -> Self {
-        if plan.nodes.iter().any(|node| node.node_type == exact_kernel::NodeType::Image as u8) {
+        if plan.nodes.iter().any(|node| node.node_type == exact_scene_schema::NodeType::Image as u8)
+        {
             Self::Images
         } else {
             Self::Core

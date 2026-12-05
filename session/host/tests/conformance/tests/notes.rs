@@ -2,10 +2,10 @@
 //! and each seeded host, the interim host with one behaviour mutated, is refused at the step
 //! that shows it. Each runs on its own copy of the notes app, since a seed may write it.
 //! `hourly_` names the additional seeds and controls outside the blocking rule classes.
+use exact_session::CoreSessionHost as Interim;
 use exact_session_host::Through;
 use exact_session_host::{About, Answer, Answered, Applied, CapabilityInfo, Host, Record, Verdict};
 use exact_session_host_conformance::{conform, conform_with, Refusal, Report, Unreached};
-use exact_session_host_interim::Interim;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

@@ -1,5 +1,5 @@
 use super::*;
-use exact_session::api::{self, Range, Request};
+use crate::api::{self, Range, Request};
 use std::{io::BufReader, os::unix::net::UnixStream, path::PathBuf};
 
 const FIELD: &str = r#"routes nav
@@ -27,7 +27,7 @@ fn with_host(name: &str, source: &str, check: impl FnOnce(&mut Interim, &Path)) 
     std::fs::create_dir_all(&app).unwrap();
     std::fs::write(app.join("app.contract"), source).unwrap();
     let mut host = Interim::launch(&app, &root.join("host")).unwrap();
-    let session = exact_session::default_dir(&host.copy).unwrap();
+    let session = crate::default_dir(host.copy_dir()).unwrap();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         assert!(matches!(
             host.send(Record::Open("/".into())).result,

@@ -24,5 +24,4 @@ exact-forma = { path = "../../forma" }
 exact-plan = { path = "../../plan" }
 
 [dev-dependencies]
-exact-session-host-interim = { path = "../host/interim" }
 exact-session-host-conformance = { path = "../host/tests/conformance" }

@@ -41,12 +41,14 @@ mod origin;
 #[cfg(test)]
 mod origin_tests;
 mod paint_requests;
+mod session_host;
 mod state;
 pub mod test_driver;
 mod test_faults;
 
 pub use carried::{built as built_carrier, CarrierChannel, CarrierStarts, Carrying, Starts};
 pub use hosts::Hosts;
+pub use session_host::CoreSessionHost;
 /// What serves `verify` (LLP 1172.025 A8): given the app's directory and the walk's depth and
 /// states, the receipt as a handle's verdict. It
 /// is given nothing of the session's own state, so a walk cannot move its checkpoint.

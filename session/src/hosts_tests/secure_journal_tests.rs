@@ -1130,9 +1130,7 @@ fn launch_web(app: &Path, dir: &Path) -> Result<Box<dyn Host>, String> {
 }
 
 fn launch_engine(app: &Path, dir: &Path) -> Result<Box<dyn Host>, String> {
-    Ok(Box::new(exact_session_host_interim::Interim::launch(
-        app, dir,
-    )?))
+    Ok(Box::new(crate::CoreSessionHost::launch(app, dir)?))
 }
 
 #[test]

@@ -136,11 +136,7 @@ fn compare(seed: bool) -> Vec<(&'static str, Value, Value)> {
     let hosts = exact_session_host::Hosts::default()
         .carrier(
             "engine",
-            Arc::new(|app, dir| {
-                Ok(Box::new(exact_session_host_interim::Interim::launch(
-                    app, dir,
-                )?))
-            }),
+            Arc::new(|app, dir| Ok(Box::new(exact_session::CoreSessionHost::launch(app, dir)?))),
         )
         .carrier(
             "web",

@@ -2660,7 +2660,6 @@ dependencies = [
  "exact-scene",
  "exact-session-api",
  "exact-session-host",
- "exact-session-host-interim",
  "exact-session-web",
  "exact-store-api",
  "exact-store-file-host",
@@ -2713,7 +2712,6 @@ dependencies = [
  "exact-scene",
  "exact-session",
  "exact-session-host",
- "exact-session-host-interim",
  "serde",
  "toml 0.8.23",
 ]
@@ -2743,7 +2741,6 @@ dependencies = [
  "exact-session",
  "exact-session-host",
  "exact-session-host-conformance",
- "exact-session-host-interim",
  "serde",
  "serde_json",
 ]
@@ -2802,7 +2799,6 @@ dependencies = [
  "exact-session",
  "exact-session-host",
  "exact-session-host-conformance",
- "exact-session-host-interim",
  "exact-static-web",
  "serde_json",
  "tempfile",

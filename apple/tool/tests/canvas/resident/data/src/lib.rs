@@ -1,5 +1,5 @@
-use exact_runner::exact_canvas::{Context2d, DrawError, Frame};
-use exact_runner::{DataError, DataSource, Value};
+use exact_engine_api::host_seams::exact_canvas::{Context2d, DrawError, Frame};
+use exact_engine_api::host_seams::{DataError, DataSource, Value};
 
 pub struct App;
 

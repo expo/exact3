@@ -1,8 +1,8 @@
 //! Observe a failure load through the runner's committed frames.
 use exact_engine_interim::{Answering, Interim};
-use exact_kernel::PropId;
 use exact_plan::{BindingKind, Code, Opcode, Plan, RegionKind};
 use exact_runner::vm::{self, Demand, Env, Outcome, Read, Trap};
+use exact_scene_schema::PropId;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

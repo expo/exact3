@@ -43,7 +43,6 @@ tempfile = "3"
 [dev-dependencies]
 caltrain-data = { path = "../apps/caltrain/data" }
 exact-engine-slice = { path = "../engine/slice" }
-exact-session-host-interim = { path = "host/interim" }
 exact-session-web = { path = "web" }
 exact-store-sqlite = { path = "../store/sqlite" }
 

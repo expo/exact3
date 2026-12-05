@@ -714,11 +714,7 @@ fn engine_style_refuses_the_missing_private_design_without_moving_the_checkpoint
     .unwrap();
     let hosts = Hosts::default().carrier(
         "engine",
-        Arc::new(|app, dir| {
-            Ok(Box::new(exact_session_host_interim::Interim::launch(
-                app, dir,
-            )?))
-        }),
+        Arc::new(|app, dir| Ok(Box::new(crate::CoreSessionHost::launch(app, dir)?))),
     );
     let mut running = Running::new(hosts, &host_dir, Some(&app), None);
     let send = |running: &mut Running, item| {
@@ -833,20 +829,12 @@ fn failed_style_commit_and_reopen_leave_plain_and_candidate_hosts_unchanged() {
         let hosts = if candidate {
             Hosts::default().carrier_with_candidate_style(
                 "engine",
-                Arc::new(|app, dir| {
-                    Ok(Box::new(exact_session_host_interim::Interim::launch(
-                        app, dir,
-                    )?))
-                }),
+                Arc::new(|app, dir| Ok(Box::new(crate::CoreSessionHost::launch(app, dir)?))),
             )
         } else {
             Hosts::default().carrier(
                 "engine",
-                Arc::new(|app, dir| {
-                    Ok(Box::new(exact_session_host_interim::Interim::launch(
-                        app, dir,
-                    )?))
-                }),
+                Arc::new(|app, dir| Ok(Box::new(crate::CoreSessionHost::launch(app, dir)?))),
             )
         };
         let mut running = Running::new(hosts, &host_dir, Some(&app), None);

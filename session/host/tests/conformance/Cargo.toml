@@ -14,6 +14,3 @@ exact-session = { path = "../../.." }
 exact-session-host = { path = "../.." }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
-
-[dev-dependencies]
-exact-session-host-interim = { path = "../../interim" }
