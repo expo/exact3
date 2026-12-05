@@ -12,18 +12,32 @@ pub(crate) fn init_globals_and_ctors(vm: &mut Vm) -> Result<(), OutOfMemory> {
     // Wire globalThis (capability-free: no fs, net, process, require, eval!)
     let gv = Value::from_object(vm.roots.intrinsics.global_obj);
     def_val(vm, vm.roots.intrinsics.global_obj, "globalThis", gv)?;
-    def_val(
+    def_prop_attrs(
         vm,
         vm.roots.intrinsics.global_obj,
         "undefined",
         Value::UNDEFINED,
+        false,
+        false,
+        false,
     )?;
-    def_val(vm, vm.roots.intrinsics.global_obj, "NaN", Value::NAN)?;
-    def_val(
+    def_prop_attrs(
+        vm,
+        vm.roots.intrinsics.global_obj,
+        "NaN",
+        Value::NAN,
+        false,
+        false,
+        false,
+    )?;
+    def_prop_attrs(
         vm,
         vm.roots.intrinsics.global_obj,
         "Infinity",
         Value::from_f64(f64::INFINITY),
+        false,
+        false,
+        false,
     )?;
     let v = Value::from_object(vm.roots.intrinsics.object_ctor);
     def_val(vm, vm.roots.intrinsics.global_obj, "Object", v)?;
@@ -208,6 +222,7 @@ pub(crate) fn init_globals_and_ctors(vm: &mut Vm) -> Result<(), OutOfMemory> {
     )?;
 
     crate::dataview::init_dataview_intrinsics(vm)?;
+    crate::es2024_extra::init_extra_intrinsics(vm)?;
 
     // Wire non-enumerable `*.prototype.constructor` links per ES2024.
     for i in 0..25usize {
@@ -338,9 +353,7 @@ pub(crate) fn dispatch_proto_misc(
 ) -> Result<Value, Value> {
     match id {
         BuiltinId::BooleanToString => {
-            let b = this_val.as_bool().ok_or_else(|| {
-                vm.make_type_error("Boolean.prototype.toString requires a boolean")
-            })?;
+            let b = crate::es2024_extra::this_boolean_value(vm, this_val)?;
             let s = vm
                 .alloc_ascii(if b { b"true" } else { b"false" })
                 .map_err(|_| vm.make_range_error("Out of memory"))?;

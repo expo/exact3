@@ -9,8 +9,8 @@ use crate::proxy::is_callable;
 use crate::string::value_to_bool;
 use crate::typed_array::{
     alloc_typed_array, is_typed_array_detached, relative_index, require_typed_array,
-    typed_array_elem_size, typed_array_get_f64, typed_array_get_val, typed_array_set_f64,
-    typed_array_set_val,
+    typed_array_effective_len, typed_array_elem_size, typed_array_get_f64, typed_array_get_val,
+    typed_array_set_f64, typed_array_set_val,
 };
 use crate::vm::Vm;
 use ibex_heap::TypedArrayCell;
@@ -207,14 +207,14 @@ fn ta_join(vm: &mut Vm, this_val: Value, args: &[Value]) -> Result<Value, Value>
     };
     let ptr = vm.root_at(saved).as_ptr().unwrap();
     vm.pop_roots(saved);
-    let ta = unsafe { &*(vm.heap.ptr_to_raw(ptr) as *const TypedArrayCell) };
-    let detached = is_typed_array_detached(vm, ta);
     let mut out = String::with_capacity(len.saturating_mul(4));
     for i in 0..len {
         if i > 0 {
             out.push_str(&sep);
         }
-        if !detached {
+        let ta = unsafe { &*(vm.heap.ptr_to_raw(ptr) as *const TypedArrayCell) };
+        let cur_len = typed_array_effective_len(vm, ta);
+        if i < cur_len {
             let saved_p = vm.push_root(Value::from_object(ptr));
             let v = typed_array_get_val(vm, ptr, i).inspect_err(|_| vm.pop_roots(saved_p))?;
             vm.pop_roots(saved_p);

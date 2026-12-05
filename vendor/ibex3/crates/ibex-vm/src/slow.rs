@@ -631,6 +631,11 @@ pub unsafe extern "C" fn ibex_slow_get_by_val(
     let vm = unsafe { vm_from_state(state) };
     let obj = Value(obj_raw);
     let key = Value(key_raw);
+    if obj.is_null() || obj.is_undefined() {
+        let err = vm.make_type_error("Cannot read properties of null or undefined");
+        set_throw(vm, err);
+        return Value::UNDEFINED.raw();
+    }
     if obj.is_string()
         && let Some(idx) = value_to_array_index(vm, key)
     {
@@ -708,6 +713,11 @@ pub unsafe extern "C" fn ibex_slow_put_by_val(
     let obj = Value(obj_raw);
     let key = Value(key_raw);
     let val = Value(val_raw);
+    if obj.is_null() || obj.is_undefined() {
+        let err = vm.make_type_error("Cannot set properties of null or undefined");
+        set_throw(vm, err);
+        return 1;
+    }
     if obj.is_object() {
         let ptr = obj.as_ptr().unwrap();
         let hdr = unsafe { *(vm.heap.ptr_to_raw(ptr) as *const CellHeader) };
@@ -755,11 +765,27 @@ pub unsafe extern "C" fn ibex_slow_put_by_val(
                     return 1;
                 }
                 if let Some(idx) = value_to_array_index(vm, key) {
-                    if array_set(vm, ptr, idx, val).is_err() {
-                        vm.state.status = DISPATCH_OOM;
-                        return 1;
+                    let aux_p = unsafe {
+                        (*(vm.heap.ptr_to_raw(ptr) as *const ibex_heap::ArrayCell)).props
+                    };
+                    let in_aux = if !aux_p.is_null() {
+                        let atom = crate::collections::prop_key_to_atom(vm, key);
+                        let ps = unsafe {
+                            (*(vm.heap.ptr_to_raw(aux_p) as *const ibex_heap::ObjectCell))
+                                .header
+                                .extra
+                        };
+                        vm.shapes.lookup(ps, atom).is_some()
+                    } else {
+                        false
+                    };
+                    if !in_aux {
+                        if array_set(vm, ptr, idx, val).is_err() {
+                            vm.state.status = DISPATCH_OOM;
+                            return 1;
+                        }
+                        return 0;
                     }
-                    return 0;
                 }
             }
             Some(CellKind::TypedArray) => {
@@ -1105,7 +1131,7 @@ pub unsafe extern "C" fn ibex_slow_construct(
             (nf.header.extra, nf.header.aux(), nf.bound_cap, nf.name_str)
         };
         let bid = BuiltinId::from_u32(extra);
-        if !bid.is_constructor(bound_cap) {
+        if !crate::es2024_extra::is_constructor(scope.vm_ref(), live_callee) {
             let err = scope.vm().make_type_error("value is not a constructor");
             set_throw(scope.vm(), err);
             return Value::UNDEFINED.raw();
@@ -1121,10 +1147,15 @@ pub unsafe extern "C" fn ibex_slow_construct(
             heap_args = scope.slice_to_vec(h_args);
             &heap_args
         };
+        let callee_live = scope.get(h_callee);
+        let nt_root = scope.vm().push_root(callee_live);
+        let prev_nt = scope.vm().native_new_target_root.replace(nt_root);
         let res =
             scope
                 .vm()
                 .dispatch_native(bid, aux, name_str, Value::UNDEFINED, live_args, bound_cap);
+        scope.vm().native_new_target_root = prev_nt;
+        scope.vm().pop_roots(nt_root);
         return match res {
             Ok(v) => v.raw(),
             Err(exc) => {

@@ -205,6 +205,8 @@ pub fn put_prop_with_ic(
                     if (desc.attrs & PROP_WRITABLE) == 0 {
                         return Err(vm.make_type_error("cannot assign to read-only property"));
                     }
+                    return write_own_slot(vm, props, desc.slot, val)
+                        .map_err(|_| vm.make_range_error("out of memory"));
                 }
             }
             if atom == vm.wk.proto_key {
@@ -215,6 +217,12 @@ pub fn put_prop_with_ic(
                 } else {
                     return Ok(());
                 }
+            }
+            if let Some(idx) =
+                crate::descriptor::parse_array_index_str(vm.roots.atoms.get_str(atom))
+            {
+                return array_set(vm, ptr, idx as usize, val)
+                    .map_err(|_| vm.make_range_error("out of memory"));
             }
             put_own_prop_unchecked(vm, ptr, atom, val)
                 .map_err(|_| vm.make_range_error("out of memory"))
@@ -261,6 +269,35 @@ pub fn put_prop_with_ic(
                     return Ok(());
                 }
             }
+            let own_exists = !props.is_null() && {
+                let sh = unsafe {
+                    (*(vm.heap.ptr_to_raw(props) as *const ObjectCell))
+                        .header
+                        .extra
+                };
+                vm.shapes.lookup(sh, atom).is_some()
+            };
+            if !own_exists {
+                let mut cur = unsafe { (*(vm.heap.ptr_to_raw(ptr) as *const NativeFnCell)).proto };
+                while !cur.is_null() {
+                    let craw = vm.heap.ptr_to_raw(cur);
+                    let chdr = unsafe { *(craw as *const CellHeader) };
+                    if chdr.kind() == Some(CellKind::Object) {
+                        if let Some(desc) = vm.shapes.lookup(chdr.extra, atom) {
+                            if (desc.attrs & PROP_ACCESSOR) != 0 {
+                                let slot_val = read_own_slot(vm, cur, desc.slot);
+                                return crate::descriptor::invoke_setter(
+                                    vm, receiver, slot_val, val,
+                                );
+                            }
+                            break;
+                        }
+                        cur = unsafe { (*(craw as *const ObjectCell)).proto };
+                    } else {
+                        break;
+                    }
+                }
+            }
             put_own_prop_unchecked(vm, ptr, atom, val)
                 .map_err(|_| vm.make_range_error("out of memory"))
         }
@@ -298,6 +335,35 @@ pub fn put_prop_with_ic(
                     return Ok(());
                 }
             }
+            let own_exists = !props.is_null() && {
+                let sh = unsafe {
+                    (*(vm.heap.ptr_to_raw(props) as *const ObjectCell))
+                        .header
+                        .extra
+                };
+                vm.shapes.lookup(sh, atom).is_some()
+            };
+            if !own_exists {
+                let mut cur = unsafe { (*(vm.heap.ptr_to_raw(ptr) as *const ClosureCell)).proto };
+                while !cur.is_null() {
+                    let craw = vm.heap.ptr_to_raw(cur);
+                    let chdr = unsafe { *(craw as *const CellHeader) };
+                    if chdr.kind() == Some(CellKind::Object) {
+                        if let Some(desc) = vm.shapes.lookup(chdr.extra, atom) {
+                            if (desc.attrs & PROP_ACCESSOR) != 0 {
+                                let slot_val = read_own_slot(vm, cur, desc.slot);
+                                return crate::descriptor::invoke_setter(
+                                    vm, receiver, slot_val, val,
+                                );
+                            }
+                            break;
+                        }
+                        cur = unsafe { (*(craw as *const ObjectCell)).proto };
+                    } else {
+                        break;
+                    }
+                }
+            }
             put_own_prop_unchecked(vm, ptr, atom, val)
                 .map_err(|_| vm.make_range_error("out of memory"))
         }
@@ -311,6 +377,12 @@ pub fn put_prop_with_ic(
         Some(CellKind::Proxy) => {
             let _ = crate::collections::proxy_set(vm, ptr, atom, val, receiver)?;
             Ok(())
+        }
+        Some(CellKind::TypedArray) => {
+            if hdr.is_frozen_cell() {
+                return Err(vm.make_type_error("cannot mutate frozen object"));
+            }
+            crate::es2024_extra::ta_aux_put(vm, ptr, atom, val)
         }
         _ => {
             if hdr.is_frozen_cell() {
@@ -341,6 +413,12 @@ pub fn has_prop_by_atom(vm: &Vm, receiver: Value, atom: u32) -> bool {
             }
             Some(CellKind::Array) => {
                 if atom == vm.wk.length {
+                    return true;
+                }
+                if let Some(idx) =
+                    crate::descriptor::parse_array_index_str(vm.roots.atoms.get_str(atom))
+                    && array_has(vm, cur, idx as usize)
+                {
                     return true;
                 }
                 let arr = unsafe { &*(raw as *const ArrayCell) };

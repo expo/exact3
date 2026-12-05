@@ -3,9 +3,9 @@
 
 use crate::collections::{is_hidden_prop_key, parse_symbol_prop_key, prop_key_to_atom, same_value};
 use crate::object::{
-    alloc_array, alloc_object_with_proto, array_get, array_has, array_len, array_push, array_set,
-    array_set_length, ensure_aux_props, get_prop_result, has_prop_by_atom, put_own_prop_unchecked,
-    read_own_slot, value_to_array_index, value_to_number, write_own_slot,
+    alloc_array, alloc_object_with_proto, array_delete, array_get, array_has, array_len,
+    array_push, array_set, array_set_length, ensure_aux_props, get_prop_result, has_prop_by_atom,
+    put_own_prop_unchecked, read_own_slot, value_to_array_index, value_to_number, write_own_slot,
 };
 use crate::shape::{
     PROP_ACCESSOR, PROP_CONFIGURABLE, PROP_ENUMERABLE, PROP_WRITABLE, PropDesc, SHAPE_FLAG_FROZEN,
@@ -515,6 +515,7 @@ pub fn builtin_define_property(
         return Err(vm.make_range_error("Out of memory"));
     }
 
+    let mut defined_arr_idx: Option<usize> = None;
     if hdr.kind() == Some(CellKind::Array) {
         if hdr.is_frozen_cell() {
             vm.pop_roots(saved);
@@ -535,15 +536,61 @@ pub fn builtin_define_property(
             vm.pop_roots(saved);
             return Ok(out);
         }
-        if let Some(idx) = value_to_array_index(vm, vm.root_at(saved + 1))
-            && !pd.is_accessor()
-        {
+        if let Some(idx) = value_to_array_index(vm, vm.root_at(saved + 1)) {
+            defined_arr_idx = Some(idx);
             let arr_live = vm.root_at(saved).as_ptr().unwrap();
-            let v = vm.root_at(val_r);
-            array_set(vm, arr_live, idx, v).map_err(|_| vm.make_range_error("Out of memory"))?;
-            let out = vm.root_at(saved);
-            vm.pop_roots(saved);
-            return Ok(out);
+            let aux_p = unsafe { (*(vm.heap.ptr_to_raw(arr_live) as *const ArrayCell)).props };
+            let in_aux = if !aux_p.is_null() {
+                let ps = unsafe {
+                    (*(vm.heap.ptr_to_raw(aux_p) as *const ObjectCell))
+                        .header
+                        .extra
+                };
+                vm.shapes.lookup(ps, atom).is_some()
+            } else {
+                false
+            };
+            if !in_aux {
+                let in_dense = array_has(vm, arr_live, idx);
+                let stays_default_dense = !pd.is_accessor()
+                    && if in_dense {
+                        (!pd.has_writable || pd.writable)
+                            && (!pd.has_enumerable || pd.enumerable)
+                            && (!pd.has_configurable || pd.configurable)
+                    } else {
+                        pd.writable && pd.enumerable && pd.configurable
+                    };
+                if stays_default_dense {
+                    if pd.has_value || !in_dense {
+                        let v = vm.root_at(val_r);
+                        array_set(vm, arr_live, idx, v)
+                            .map_err(|_| vm.make_range_error("Out of memory"))?;
+                    }
+                    let out = vm.root_at(saved);
+                    vm.pop_roots(saved);
+                    return Ok(out);
+                }
+                // Migrate existing dense element into aux props before applying descriptor rules.
+                if in_dense {
+                    let old_v = array_get(vm, arr_live, idx);
+                    let r_old = vm.push_root(old_v);
+                    let arr_p = vm.root_at(saved).as_ptr().unwrap();
+                    let _ = array_delete(vm, arr_p, idx);
+                    let arr_p = vm.root_at(saved).as_ptr().unwrap();
+                    let p = ensure_aux_props(vm, arr_p)
+                        .map_err(|_| vm.make_range_error("Out of memory"))?;
+                    let r_p = vm.push_root(Value::from_object(p));
+                    let old_live = vm.root_at(r_old);
+                    add_own_prop_with_attrs(
+                        vm,
+                        r_p,
+                        atom,
+                        PROP_WRITABLE | PROP_ENUMERABLE | PROP_CONFIGURABLE,
+                        old_live,
+                    )?;
+                    vm.pop_roots(r_old);
+                }
+            }
         }
     }
 
@@ -778,6 +825,13 @@ pub fn builtin_define_property(
         }
     }
 
+    if let Some(idx) = defined_arr_idx {
+        let arr_live = vm.root_at(saved).as_ptr().unwrap();
+        if idx >= array_len(vm, arr_live) && idx < u32::MAX as usize {
+            array_set_length(vm, arr_live, (idx + 1) as u32);
+        }
+    }
+
     let out = vm.root_at(saved);
     vm.pop_roots(saved);
     Ok(out)
@@ -885,8 +939,19 @@ pub fn builtin_get_own_property_descriptor(
     let ptr = obj.as_ptr().unwrap();
     let hdr = unsafe { *(vm.heap.ptr_to_raw(ptr) as *const CellHeader) };
     let props_ptr = match hdr.kind() {
+        Some(CellKind::Proxy) => {
+            return crate::proxy::proxy_get_own_property_descriptor(vm, ptr, key);
+        }
         Some(CellKind::Object) => ptr,
         Some(CellKind::Array) => {
+            let atom = prop_key_to_atom(vm, key);
+            let p = unsafe { (*(vm.heap.ptr_to_raw(ptr) as *const ArrayCell)).props };
+            if !p.is_null() {
+                let ps = unsafe { (*(vm.heap.ptr_to_raw(p) as *const ObjectCell)).header.extra };
+                if vm.shapes.lookup(ps, atom).is_some() {
+                    return descriptor_from_obj(vm, p, atom);
+                }
+            }
             if let Some(idx) = value_to_array_index(vm, key) {
                 if array_has(vm, ptr, idx) {
                     let v = array_get(vm, ptr, idx);
@@ -894,7 +959,6 @@ pub fn builtin_get_own_property_descriptor(
                 }
                 return Ok(Value::UNDEFINED);
             }
-            let atom = prop_key_to_atom(vm, key);
             if atom == vm.wk.length {
                 return make_data_desc_obj(
                     vm,
@@ -904,7 +968,6 @@ pub fn builtin_get_own_property_descriptor(
                     false,
                 );
             }
-            let p = unsafe { (*(vm.heap.ptr_to_raw(ptr) as *const ArrayCell)).props };
             if p.is_null() {
                 return Ok(Value::UNDEFINED);
             }

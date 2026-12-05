@@ -125,6 +125,19 @@ impl<'a> Lower<'_, '_, 'a> {
         enumerable: bool,
         writable: Option<bool>,
     ) -> Result<()> {
+        self.define_class_prop_cfg(target, key, field_name, value, enumerable, writable, true)
+    }
+
+    fn define_class_prop_cfg(
+        &mut self,
+        target: u8,
+        key: u8,
+        field_name: &str,
+        value: u8,
+        enumerable: bool,
+        writable: Option<bool>,
+        configurable: bool,
+    ) -> Result<()> {
         let mark = self.mark();
         let desc = self.alloc()?;
         self.emit(Opcode::NewObject, &[desc, 4]);
@@ -139,7 +152,14 @@ impl<'a> Lower<'_, '_, 'a> {
             &[flag],
         );
         self.put_id(desc, "enumerable", flag)?;
-        self.emit(Opcode::LoadTrue, &[flag]);
+        self.emit(
+            if configurable {
+                Opcode::LoadTrue
+            } else {
+                Opcode::LoadFalse
+            },
+            &[flag],
+        );
         self.put_id(desc, "configurable", flag)?;
         if let Some(w) = writable {
             self.emit(
@@ -174,8 +194,20 @@ impl<'a> Lower<'_, '_, 'a> {
             }
             let prototype = self.alloc()?;
             self.emit(Opcode::NewObject, &[prototype, 4]);
-            self.put_id(dst, "prototype", prototype)?;
-            self.put_id(prototype, "constructor", dst)?;
+            let k_proto = self.alloc()?;
+            self.string(k_proto, "prototype");
+            self.define_class_prop_cfg(
+                dst,
+                k_proto,
+                "value",
+                prototype,
+                false,
+                Some(false),
+                false,
+            )?;
+            let k_ctor = self.alloc()?;
+            self.string(k_ctor, "constructor");
+            self.define_class_prop(prototype, k_ctor, "value", dst, false, Some(true))?;
             let mark = self.mark();
             for element in &class.body.body {
                 match element {
@@ -184,12 +216,21 @@ impl<'a> Lower<'_, '_, 'a> {
                             || method.value.body.is_none() => {}
                     ClassElement::MethodDefinition(method) => {
                         let key = self.property_key(&method.key)?;
+                        let key_reg = self.key_to_reg(&key)?;
                         let closure = self.alloc()?;
                         self.closure(
                             closure,
                             self.analysis.function_ids[&method.value.scope_id.get().unwrap()],
                         )?;
-                        self.put_key(if method.r#static { dst } else { prototype }, &key, closure)?;
+                        let target = if method.r#static { dst } else { prototype };
+                        let (field_name, writable) = match method.kind {
+                            MethodDefinitionKind::Get => ("get", None),
+                            MethodDefinitionKind::Set => ("set", None),
+                            _ => ("value", Some(true)),
+                        };
+                        self.define_class_prop(
+                            target, key_reg, field_name, closure, false, writable,
+                        )?;
                     }
                     ClassElement::TSIndexSignature(_) => {}
                     _ => {}
@@ -331,8 +372,24 @@ impl<'a> Lower<'_, '_, 'a> {
 
         let prototype = self.alloc()?;
         self.emit(Opcode::NewObject, &[prototype, 4]);
-        self.put_id(dst, "prototype", prototype)?;
-        self.put_id(prototype, "constructor", dst)?;
+        {
+            let pm = self.mark();
+            let k_proto = self.alloc()?;
+            self.string(k_proto, "prototype");
+            self.define_class_prop_cfg(
+                dst,
+                k_proto,
+                "value",
+                prototype,
+                false,
+                Some(false),
+                false,
+            )?;
+            let k_ctor = self.alloc()?;
+            self.string(k_ctor, "constructor");
+            self.define_class_prop(prototype, k_ctor, "value", dst, false, Some(true))?;
+            self.release(pm);
+        }
 
         if let Some(base) = base_reg {
             let hm = self.mark();
@@ -789,16 +846,26 @@ impl<'a> Lower<'_, '_, 'a> {
         Ok((target, recv))
     }
 
+    fn super_target_and_receiver_current(&mut self) -> Result<(u8, u8)> {
+        if let Some(&ctx) = self.analysis.fn_class_ctx.get(&self.id) {
+            return self.super_target_and_receiver(ctx);
+        }
+        if let Some(&obj_span) = self.analysis.fn_obj_super.get(&self.id) {
+            let home = self.alloc()?;
+            self.load_synth(home, SynthId::ObjHome(obj_span))?;
+            let target = self.alloc()?;
+            self.call_builtin(target, 255, &[home])?;
+            let recv = self.alloc()?;
+            self.load_this(recv)?;
+            return Ok((target, recv));
+        }
+        Err(CompileError::new("super property outside class method"))
+    }
+
     /// Lower `super.prop` or `super[key]` read via `Reflect.get(target, key, receiver)`.
     pub(crate) fn emit_super_get(&mut self, dst: u8, key: &Key) -> Result<()> {
-        let ctx = self
-            .analysis
-            .fn_class_ctx
-            .get(&self.id)
-            .copied()
-            .ok_or_else(|| CompileError::new("super property outside class method"))?;
         let mark = self.mark();
-        let (target, recv) = self.super_target_and_receiver(ctx)?;
+        let (target, recv) = self.super_target_and_receiver_current()?;
         let key_reg = self.key_to_reg(key)?;
         let reflect = self.alloc()?;
         self.get_global(reflect, "Reflect")?;
@@ -811,14 +878,8 @@ impl<'a> Lower<'_, '_, 'a> {
 
     /// Lower `super.prop = val` or `super[key] = val` via `Reflect.set(target, key, val, receiver)`.
     pub(crate) fn emit_super_set(&mut self, key: &Key, value: u8) -> Result<()> {
-        let ctx = self
-            .analysis
-            .fn_class_ctx
-            .get(&self.id)
-            .copied()
-            .ok_or_else(|| CompileError::new("super property outside class method"))?;
         let mark = self.mark();
-        let (target, recv) = self.super_target_and_receiver(ctx)?;
+        let (target, recv) = self.super_target_and_receiver_current()?;
         let key_reg = self.key_to_reg(key)?;
         let reflect = self.alloc()?;
         self.get_global(reflect, "Reflect")?;
@@ -837,14 +898,8 @@ impl<'a> Lower<'_, '_, 'a> {
         arguments: &[Argument<'a>],
         dst: u8,
     ) -> Result<()> {
-        let ctx = self
-            .analysis
-            .fn_class_ctx
-            .get(&self.id)
-            .copied()
-            .ok_or_else(|| CompileError::new("super method call outside class method"))?;
         let mark = self.mark();
-        let (target, recv) = self.super_target_and_receiver(ctx)?;
+        let (target, recv) = self.super_target_and_receiver_current()?;
         let key_reg = self.key_to_reg(key)?;
         let reflect = self.alloc()?;
         self.get_global(reflect, "Reflect")?;

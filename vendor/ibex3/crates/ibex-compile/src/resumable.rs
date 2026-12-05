@@ -424,6 +424,11 @@ impl<'a> Lower<'_, '_, 'a> {
                 self.emit(Opcode::NewClosure, &[iter_self, a, b, 0]);
                 self.emit(Opcode::PutByVal, &[iter, sym_iter, iter_self]);
 
+                let is_async_flag = self.alloc()?;
+                self.emit(Opcode::LoadFalse, &[is_async_flag]);
+                let ign = self.alloc()?;
+                self.call_builtin(ign, 507, &[iter, is_async_flag])?;
+
                 self.emit(Opcode::Ret, &[iter]);
             }
             ResumableKind::Async => {

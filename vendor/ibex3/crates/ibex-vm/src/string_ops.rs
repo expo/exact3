@@ -692,7 +692,10 @@ pub fn string_to_lower(vm: &mut Vm, this_val: Value) -> Result<Value, Value> {
             }
         }
     }
-    let s = vm.format_value(this_val).to_lowercase();
+    if this_val.is_null() || this_val.is_undefined() {
+        return Err(vm.make_type_error("String.prototype.toLowerCase called on null or undefined"));
+    }
+    let s = crate::coerce::to_string_val(vm, this_val)?.to_lowercase();
     let sp = vm.alloc_str(&s).map_err(|_| vm.make_range_error("oom"))?;
     Ok(Value::from_string(sp))
 }
@@ -748,7 +751,10 @@ pub fn string_to_upper(vm: &mut Vm, this_val: Value) -> Result<Value, Value> {
             }
         }
     }
-    let s = vm.format_value(this_val).to_uppercase();
+    if this_val.is_null() || this_val.is_undefined() {
+        return Err(vm.make_type_error("String.prototype.toUpperCase called on null or undefined"));
+    }
+    let s = crate::coerce::to_string_val(vm, this_val)?.to_uppercase();
     let sp = vm.alloc_str(&s).map_err(|_| vm.make_range_error("oom"))?;
     Ok(Value::from_string(sp))
 }

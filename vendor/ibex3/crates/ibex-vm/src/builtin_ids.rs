@@ -409,6 +409,71 @@ pub enum BuiltinId {
     ObjectPropertyIsEnumerable = 496,
     ObjectIsPrototypeOf = 497,
     TypedArrayCtor = 498,
+    NumberValueOf = 499,
+    BooleanValueOf = 500,
+    StringValueOf = 501,
+    MakeArguments = 502,
+    MakeTemplateObject = 503,
+    HasGlobalBinding = 504,
+    ThrowReferenceError = 505,
+    CheckRestrictedGlobal = 506,
+    InitGeneratorInstance = 507,
+    GenProtoNext = 508,
+    GenProtoReturn = 509,
+    GenProtoThrow = 510,
+    ThrowTypeErrorAccessor = 511,
+    ReflectConstruct = 512,
+    ArrayBufferGetMaxByteLength = 513,
+    ArrayBufferGetResizable = 514,
+    ArrayBufferResize = 515,
+    SetUnion = 516,
+    SetIntersection = 517,
+    SetDifference = 518,
+    SetSymmetricDifference = 519,
+    SetIsSubsetOf = 520,
+    SetIsSupersetOf = 521,
+    SetIsDisjointFrom = 522,
+    ArrayFromAsync = 523,
+    RegExpEscape = 524,
+    MathSumPrecise = 525,
+    MapGetOrInsert = 526,
+    MapGetOrInsertComputed = 527,
+    WeakMapGetOrInsert = 528,
+    WeakMapGetOrInsertComputed = 529,
+    Uint8ArraySetFromBase64 = 530,
+    ArrayBufferSliceToImmutable = 531,
+    ErrorProtoGetStack = 532,
+    ErrorProtoSetStack = 533,
+    IteratorCtor = 534,
+    IteratorFrom = 535,
+    IteratorHelperNext = 536,
+    IteratorHelperReturn = 537,
+    IteratorMap = 538,
+    IteratorFilter = 539,
+    IteratorTake = 540,
+    IteratorDrop = 541,
+    IteratorFlatMap = 542,
+    IteratorReduce = 543,
+    IteratorToArray = 544,
+    IteratorForEach = 545,
+    IteratorSome = 546,
+    IteratorEvery = 547,
+    IteratorFind = 548,
+    IteratorIncludes = 549,
+    IteratorChunks = 550,
+    IteratorWindows = 551,
+    DisposableStackCtor = 552,
+    DisposableStackUse = 553,
+    DisposableStackAdopt = 554,
+    DisposableStackDefer = 555,
+    DisposableStackDispose = 556,
+    AsyncDisposableStackCtor = 557,
+    AsyncDisposableStackUse = 558,
+    AsyncDisposableStackAdopt = 559,
+    AsyncDisposableStackDefer = 560,
+    AsyncDisposableStackDisposeAsync = 561,
+    AddDisposableResource = 562,
+    PopDisposableResource = 563,
 }
 
 impl BuiltinId {
@@ -797,6 +862,71 @@ impl BuiltinId {
             496 => Self::ObjectPropertyIsEnumerable,
             497 => Self::ObjectIsPrototypeOf,
             498 => Self::TypedArrayCtor,
+            499 => Self::NumberValueOf,
+            500 => Self::BooleanValueOf,
+            501 => Self::StringValueOf,
+            502 => Self::MakeArguments,
+            503 => Self::MakeTemplateObject,
+            504 => Self::HasGlobalBinding,
+            505 => Self::ThrowReferenceError,
+            506 => Self::CheckRestrictedGlobal,
+            507 => Self::InitGeneratorInstance,
+            508 => Self::GenProtoNext,
+            509 => Self::GenProtoReturn,
+            510 => Self::GenProtoThrow,
+            511 => Self::ThrowTypeErrorAccessor,
+            512 => Self::ReflectConstruct,
+            513 => Self::ArrayBufferGetMaxByteLength,
+            514 => Self::ArrayBufferGetResizable,
+            515 => Self::ArrayBufferResize,
+            516 => Self::SetUnion,
+            517 => Self::SetIntersection,
+            518 => Self::SetDifference,
+            519 => Self::SetSymmetricDifference,
+            520 => Self::SetIsSubsetOf,
+            521 => Self::SetIsSupersetOf,
+            522 => Self::SetIsDisjointFrom,
+            523 => Self::ArrayFromAsync,
+            524 => Self::RegExpEscape,
+            525 => Self::MathSumPrecise,
+            526 => Self::MapGetOrInsert,
+            527 => Self::MapGetOrInsertComputed,
+            528 => Self::WeakMapGetOrInsert,
+            529 => Self::WeakMapGetOrInsertComputed,
+            530 => Self::Uint8ArraySetFromBase64,
+            531 => Self::ArrayBufferSliceToImmutable,
+            532 => Self::ErrorProtoGetStack,
+            533 => Self::ErrorProtoSetStack,
+            534 => Self::IteratorCtor,
+            535 => Self::IteratorFrom,
+            536 => Self::IteratorHelperNext,
+            537 => Self::IteratorHelperReturn,
+            538 => Self::IteratorMap,
+            539 => Self::IteratorFilter,
+            540 => Self::IteratorTake,
+            541 => Self::IteratorDrop,
+            542 => Self::IteratorFlatMap,
+            543 => Self::IteratorReduce,
+            544 => Self::IteratorToArray,
+            545 => Self::IteratorForEach,
+            546 => Self::IteratorSome,
+            547 => Self::IteratorEvery,
+            548 => Self::IteratorFind,
+            549 => Self::IteratorIncludes,
+            550 => Self::IteratorChunks,
+            551 => Self::IteratorWindows,
+            552 => Self::DisposableStackCtor,
+            553 => Self::DisposableStackUse,
+            554 => Self::DisposableStackAdopt,
+            555 => Self::DisposableStackDefer,
+            556 => Self::DisposableStackDispose,
+            557 => Self::AsyncDisposableStackCtor,
+            558 => Self::AsyncDisposableStackUse,
+            559 => Self::AsyncDisposableStackAdopt,
+            560 => Self::AsyncDisposableStackDefer,
+            561 => Self::AsyncDisposableStackDisposeAsync,
+            562 => Self::AddDisposableResource,
+            563 => Self::PopDisposableResource,
             _ => Self::Noop,
         }
     }
@@ -829,6 +959,37 @@ impl BuiltinId {
             | Self::SetDelete
             | Self::SetAdd
             | Self::SetHas
+            | Self::SetUnion
+            | Self::SetIntersection
+            | Self::SetDifference
+            | Self::SetSymmetricDifference
+            | Self::SetIsSubsetOf
+            | Self::SetIsSupersetOf
+            | Self::SetIsDisjointFrom
+            | Self::ArrayBufferResize
+            | Self::ArrayFromAsync
+            | Self::RegExpEscape
+            | Self::MathSumPrecise
+            | Self::Uint8ArraySetFromBase64
+            | Self::ErrorProtoSetStack
+            | Self::IteratorFrom
+            | Self::IteratorMap
+            | Self::IteratorFilter
+            | Self::IteratorTake
+            | Self::IteratorDrop
+            | Self::IteratorFlatMap
+            | Self::IteratorReduce
+            | Self::IteratorForEach
+            | Self::IteratorSome
+            | Self::IteratorEvery
+            | Self::IteratorFind
+            | Self::IteratorIncludes
+            | Self::IteratorChunks
+            | Self::IteratorWindows
+            | Self::DisposableStackUse
+            | Self::DisposableStackDefer
+            | Self::AsyncDisposableStackUse
+            | Self::AsyncDisposableStackDefer
             | Self::MapGet
             | Self::MapHas
             | Self::MapDelete
@@ -840,6 +1001,13 @@ impl BuiltinId {
             | Self::ReflectGet
             | Self::ReflectHas
             | Self::ReflectDelete
+            | Self::ReflectConstruct
+            | Self::MapGetOrInsert
+            | Self::MapGetOrInsertComputed
+            | Self::WeakMapGetOrInsert
+            | Self::WeakMapGetOrInsertComputed
+            | Self::DisposableStackAdopt
+            | Self::AsyncDisposableStackAdopt
             | Self::MapSet => 2,
             Self::Uint8ArrayCtor
             | Self::Int32ArrayCtor
@@ -897,6 +1065,9 @@ impl BuiltinId {
             | Self::WeakRefCtor
             | Self::ProxyCtor
             | Self::DateCtor
+            | Self::IteratorCtor
+            | Self::DisposableStackCtor
+            | Self::AsyncDisposableStackCtor
             | Self::BoundCallback
             | Self::InvokeHostCap
             | Self::InvokeExternalNative => true,

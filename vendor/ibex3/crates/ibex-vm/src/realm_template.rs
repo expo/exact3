@@ -590,6 +590,7 @@ impl Vm {
         self.match_props_shape = 0;
         self.fast_array_iter_epoch = 0;
         self.construct_targets.clear();
+        self.native_new_target_root = None;
         self.prelude_cap_invoked = false;
         self.fast_array_iter_ok = false;
         self.regexp_test_epoch = 0;

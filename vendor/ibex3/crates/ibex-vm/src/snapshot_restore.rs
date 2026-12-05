@@ -23,7 +23,7 @@ pub fn restore_snapshot(bytes: &[u8], config: VmConfig) -> Result<Vm, VmError> {
 
     // 1. Intrinsics
     let intr_len = r.u32()? as usize;
-    if intr_len != 64 {
+    if intr_len != 66 {
         return Err(VmError::Verify("invalid IBS0 intrinsics table".into()));
     }
     let mut intr_vec = Vec::with_capacity(intr_len);

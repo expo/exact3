@@ -511,6 +511,7 @@ pub struct Vm {
     pub(crate) match_props_shape: u32,
     pub(crate) fast_array_iter_epoch: u32,
     pub(crate) construct_targets: Vec<(usize, usize)>,
+    pub(crate) native_new_target_root: Option<usize>,
     pub(crate) prelude_cap_invoked: bool,
     pub(crate) fast_array_iter_ok: bool,
     pub(crate) regexp_test_epoch: u32,
@@ -522,6 +523,11 @@ pub struct Vm {
 }
 
 impl Vm {
+    #[inline]
+    pub fn current_native_new_target(&self) -> Option<Value> {
+        self.native_new_target_root.map(|r| self.root_at(r))
+    }
+
     /// Allocate an uninitialized VM shell (used by `snapshot::restore_snapshot`).
     pub fn new_empty(cfg: VmConfig) -> Result<Self, VmError> {
         let heap = Heap::new(cfg.max_heap_bytes).map_err(|e| VmError::Internal(e.to_owned()))?;
@@ -678,6 +684,7 @@ impl Vm {
             match_props_shape: 0,
             fast_array_iter_epoch: 0,
             construct_targets: Vec::new(),
+            native_new_target_root: None,
             prelude_cap_invoked: false,
             fast_array_iter_ok: false,
             regexp_test_epoch: 0,

@@ -192,7 +192,8 @@ pub fn make_error_with_proto(vm: &mut Vm, proto: HeapPtr32, name: &str, msg: &st
     }
     if let Ok(ss) = vm.alloc_str(&stack_str) {
         let cur_obj = vm.root_at(saved).as_ptr().unwrap();
-        let _ = object::put_own_prop_unchecked(vm, cur_obj, vm.wk.stack, Value::from_string(ss));
+        let a_hidden = vm.roots.atoms.intern("\0__error_stack__");
+        let _ = object::put_own_prop_unchecked(vm, cur_obj, a_hidden, Value::from_string(ss));
     }
     let res = vm.root_at(saved);
     vm.pop_roots(saved);

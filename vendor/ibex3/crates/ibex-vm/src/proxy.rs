@@ -136,6 +136,107 @@ pub fn proxy_get(
     Ok(res)
 }
 
+/// ECMA-262 `[[OwnPropertyKeys]]` on a `Proxy` exotic object.
+pub fn proxy_own_keys(vm: &mut Vm, proxy_ptr: HeapPtr32) -> Result<Vec<Value>, Value> {
+    let (target, handler) = proxy_parts(vm, proxy_ptr)?;
+    let saved = vm.push_root(Value::from_object(target));
+    vm.push_root(Value::from_object(handler));
+    let a_ok = vm.roots.atoms.intern("ownKeys");
+    let trap = crate::object::get_prop_result(vm, vm.root_at(saved + 1), a_ok, None)
+        .inspect_err(|_| vm.pop_roots(saved))?;
+    if trap.is_undefined() || trap.is_null() {
+        let t = vm.root_at(saved);
+        vm.pop_roots(saved);
+        let names = crate::descriptor::collect_own_property_names(vm, t);
+        let mut out = Vec::with_capacity(names.len());
+        for name in names {
+            let sp = vm
+                .alloc_str(&name)
+                .map_err(|_| vm.make_range_error("Out of memory"))?;
+            out.push(Value::from_string(sp));
+        }
+        return Ok(out);
+    }
+    if !is_callable(vm, trap) {
+        vm.pop_roots(saved);
+        return Err(vm.make_type_error("Proxy ownKeys trap is not a function"));
+    }
+    let tr = vm.push_root(trap);
+    let trap_res = vm
+        .call_value(vm.root_at(tr), vm.root_at(saved + 1), &[vm.root_at(saved)])
+        .inspect_err(|_| vm.pop_roots(saved))?;
+    if !trap_res.is_object() {
+        vm.pop_roots(saved);
+        return Err(vm.make_type_error("Proxy ownKeys trap returned non-object"));
+    }
+    let res_r = vm.push_root(trap_res);
+    // CreateListFromArrayLike(trapResultArray, « String, Symbol »)
+    let len_v = crate::object::get_prop_result(vm, vm.root_at(res_r), vm.wk.length, None)
+        .inspect_err(|_| vm.pop_roots(saved))?;
+    let len_n = crate::coerce::to_number(vm, len_v).inspect_err(|_| vm.pop_roots(saved))?;
+    let len = if len_n.is_nan() || len_n <= 0.0 {
+        0usize
+    } else {
+        (len_n.trunc() as usize).min(1_000_000)
+    };
+    let mut key_roots = Vec::with_capacity(len);
+    for i in 0..len {
+        let idx_atom = vm.roots.atoms.intern(&i.to_string());
+        let elem = crate::object::get_prop_result(vm, vm.root_at(res_r), idx_atom, None)
+            .inspect_err(|_| vm.pop_roots(saved))?;
+        if !elem.is_string() && !elem.is_symbol() {
+            vm.pop_roots(saved);
+            return Err(
+                vm.make_type_error("Proxy ownKeys trap result elements must be String or Symbol")
+            );
+        }
+        key_roots.push(vm.push_root(elem));
+    }
+    let out: Vec<Value> = key_roots.into_iter().map(|r| vm.root_at(r)).collect();
+    vm.pop_roots(saved);
+    Ok(out)
+}
+
+/// ECMA-262 `[[GetOwnProperty]]` on a `Proxy` exotic object.
+pub fn proxy_get_own_property_descriptor(
+    vm: &mut Vm,
+    proxy_ptr: HeapPtr32,
+    key: Value,
+) -> Result<Value, Value> {
+    let (target, handler) = proxy_parts(vm, proxy_ptr)?;
+    let saved = vm.push_root(Value::from_object(target));
+    vm.push_root(Value::from_object(handler));
+    let key_r = vm.push_root(key);
+    let a_gopd = vm.roots.atoms.intern("getOwnPropertyDescriptor");
+    let trap = crate::object::get_prop_result(vm, vm.root_at(saved + 1), a_gopd, None)
+        .inspect_err(|_| vm.pop_roots(saved))?;
+    if trap.is_undefined() || trap.is_null() {
+        let t = vm.root_at(saved);
+        let k = vm.root_at(key_r);
+        vm.pop_roots(saved);
+        return crate::descriptor::builtin_get_own_property_descriptor(vm, t, k);
+    }
+    if !is_callable(vm, trap) {
+        vm.pop_roots(saved);
+        return Err(vm.make_type_error("Proxy getOwnPropertyDescriptor trap is not a function"));
+    }
+    let tr = vm.push_root(trap);
+    let res = vm
+        .call_value(
+            vm.root_at(tr),
+            vm.root_at(saved + 1),
+            &[vm.root_at(saved), vm.root_at(key_r)],
+        )
+        .inspect_err(|_| vm.pop_roots(saved))?;
+    vm.pop_roots(saved);
+    if !res.is_undefined() && !res.is_object() {
+        return Err(vm.make_type_error(
+            "Proxy getOwnPropertyDescriptor trap must return an object or undefined",
+        ));
+    }
+    Ok(res)
+}
+
 pub fn proxy_set(
     vm: &mut Vm,
     proxy_ptr: HeapPtr32,
@@ -355,9 +456,9 @@ pub fn builtin_reflect(vm: &mut Vm, op: u8, args: &[Value]) -> Result<Value, Val
         1 => {
             // Reflect.set(target, prop, value, receiver?)
             let val = args.get(2).copied().unwrap_or(Value::UNDEFINED);
+            let recv = args.get(3).copied().unwrap_or(target);
             let atom = prop_key_to_atom(vm, key);
             if is_proxy(vm, target) {
-                let recv = args.get(3).copied().unwrap_or(target);
                 return Ok(Value::from_bool(proxy_set(
                     vm,
                     target.as_ptr().unwrap(),
@@ -365,6 +466,11 @@ pub fn builtin_reflect(vm: &mut Vm, op: u8, args: &[Value]) -> Result<Value, Val
                     val,
                     recv,
                 )?));
+            }
+            if recv != target {
+                return crate::es2024_extra::ordinary_set_with_receiver(
+                    vm, target, atom, val, recv,
+                );
             }
             if target.is_object() {
                 let ptr = target.as_ptr().unwrap();

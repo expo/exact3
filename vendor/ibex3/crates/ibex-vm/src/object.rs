@@ -572,7 +572,14 @@ pub fn prototype_of(vm: &Vm, val: Value) -> HeapPtr32 {
     match hdr.kind() {
         Some(CellKind::Object) => unsafe { (*(raw as *const ObjectCell)).proto },
         Some(CellKind::Array) => unsafe { (*(raw as *const ArrayCell)).proto },
-        Some(CellKind::Closure) => unsafe { (*(raw as *const ClosureCell)).proto },
+        Some(CellKind::Closure) => {
+            let p = unsafe { (*(raw as *const ClosureCell)).proto };
+            if p == vm.roots.intrinsics.function_proto {
+                crate::es2024_extra::closure_default_proto(vm, ptr)
+            } else {
+                p
+            }
+        }
         Some(CellKind::NativeFn) => unsafe { (*(raw as *const NativeFnCell)).proto },
         Some(CellKind::ArrayBuffer) => vm.roots.intrinsics.array_buffer_proto,
         Some(CellKind::TypedArray) => unsafe { (*(raw as *const ibex_heap::TypedArrayCell)).proto },
@@ -780,6 +787,12 @@ pub fn get_prop_result(
             if atom == vm.wk.length {
                 return Ok(Value::from_f64(hdr.extra as f64));
             }
+            if let Some(idx) =
+                crate::descriptor::parse_array_index_str(vm.roots.atoms.get_str(atom))
+                && array_has(vm, ptr, idx as usize)
+            {
+                return Ok(array_get(vm, ptr, idx as usize));
+            }
             let (arr_props, arr_proto) = unsafe {
                 let a = &*(raw as *const ArrayCell);
                 (a.props, a.proto)
@@ -835,7 +848,11 @@ pub fn get_prop_result(
             if atom == vm.wk.buffer {
                 return Ok(Value::from_object(ta.buffer));
             }
-            let proto = ta.proto;
+            if let Some(res) = crate::es2024_extra::ta_aux_get(vm, ptr, atom) {
+                return res;
+            }
+            let proto =
+                unsafe { (*(vm.heap.ptr_to_raw(ptr) as *const ibex_heap::TypedArrayCell)).proto };
             lookup_proto_chain(vm, receiver, proto, atom, None, 0)
         }
         Some(CellKind::ArrayBuffer) => {

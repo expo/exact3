@@ -53,7 +53,53 @@ impl<'a> Lower<'_, '_, 'a> {
         Ok(())
     }
 
+    fn emit_drain_using_stack(&mut self, stack: u8) -> Result<()> {
+        let loop_lbl = self.ir.label();
+        let done_lbl = self.ir.label();
+        let m = self.mark();
+        let len_r = self.alloc()?;
+        let zero = self.alloc()?;
+        let cond = self.alloc()?;
+        let res = self.alloc()?;
+        self.ir.bind(loop_lbl);
+        self.get_id(len_r, stack, "length")?;
+        self.number(zero, 0.0)?;
+        self.emit(Opcode::Lt, &[cond, zero, len_r]);
+        self.ir.branch(Opcode::JFalse, &[cond], done_lbl);
+        self.call_builtin(res, 563, &[stack])?;
+        self.ir.jump(loop_lbl);
+        self.ir.bind(done_lbl);
+        self.release(m);
+        Ok(())
+    }
+
     pub fn statements(&mut self, statements: &[Statement<'a>]) -> Result<()> {
+        let has_using = statements.iter().any(|s| {
+            matches!(
+                s,
+                Statement::VariableDeclaration(d)
+                    if matches!(
+                        d.kind,
+                        VariableDeclarationKind::Using | VariableDeclarationKind::AwaitUsing
+                    )
+            )
+        });
+        let outer_mark = self.mark();
+        let using_stack = if has_using {
+            let s = self.alloc()?;
+            self.emit_u16(Opcode::NewArray, s, 0);
+            self.using_stacks.push(s);
+            Some(s)
+        } else {
+            None
+        };
+        let try_start = self.ir.label();
+        let try_end = self.ir.label();
+        let catch_lbl = self.ir.label();
+        let after_lbl = self.ir.label();
+        if using_stack.is_some() {
+            self.ir.bind(try_start);
+        }
         let mark = self.mark();
         for statement in statements {
             if let Some(function) = hoisted_function(statement)
@@ -69,6 +115,19 @@ impl<'a> Lower<'_, '_, 'a> {
             }
             self.release(mark);
         }
+        if let Some(stack) = using_stack {
+            self.ir.bind(try_end);
+            self.emit_drain_using_stack(stack)?;
+            self.ir.jump(after_lbl);
+            self.ir.bind(catch_lbl);
+            let exc = self.alloc()?;
+            self.ir.handler(try_start, try_end, catch_lbl, exc);
+            self.emit_drain_using_stack(stack)?;
+            self.emit(Opcode::Throw, &[exc]);
+            self.ir.bind(after_lbl);
+            self.using_stacks.pop();
+        }
+        self.release(outer_mark);
         Ok(())
     }
 
@@ -98,7 +157,28 @@ impl<'a> Lower<'_, '_, 'a> {
             Statement::ExpressionStatement(e) => {
                 self.discard_expression(&e.expression)?;
             }
-            Statement::VariableDeclaration(d) => self.variable(d)?,
+            Statement::VariableDeclaration(d) => {
+                if self.id == 0
+                    && !self.analysis.is_module
+                    && d.kind != VariableDeclarationKind::Var
+                {
+                    let root_scope = self.analysis.scoping.root_scope_id();
+                    for decl in &d.declarations {
+                        if let BindingPattern::BindingIdentifier(id) = &decl.id
+                            && let Some(sym) = id.symbol_id.get()
+                            && self.analysis.scoping.symbol_scope_id(sym) == root_scope
+                        {
+                            let cm = self.mark();
+                            let k = self.alloc()?;
+                            let ign = self.alloc()?;
+                            self.string(k, id.name.as_str());
+                            self.call_builtin(ign, 506, &[k])?;
+                            self.release(cm);
+                        }
+                    }
+                }
+                self.variable(d)?;
+            }
             Statement::FunctionDeclaration(f) if f.body.is_some() => {
                 self.function_declaration(f)?
             }
@@ -150,6 +230,20 @@ impl<'a> Lower<'_, '_, 'a> {
             Statement::TryStatement(e) => self.try_statement(e)?,
             Statement::ClassDeclaration(c) => {
                 if !c.declare {
+                    if self.id == 0
+                        && !self.analysis.is_module
+                        && let Some(id) = &c.id
+                        && let Some(sym) = id.symbol_id.get()
+                        && self.analysis.scoping.symbol_scope_id(sym)
+                            == self.analysis.scoping.root_scope_id()
+                    {
+                        let cm = self.mark();
+                        let k = self.alloc()?;
+                        let ign = self.alloc()?;
+                        self.string(k, id.name.as_str());
+                        self.call_builtin(ign, 506, &[k])?;
+                        self.release(cm);
+                    }
                     let value = self.alloc()?;
                     self.class(c, value)?;
                 }
@@ -254,10 +348,16 @@ impl<'a> Lower<'_, '_, 'a> {
         if declaration.declare {
             return Ok(());
         }
+        let is_using = matches!(
+            declaration.kind,
+            VariableDeclarationKind::Using | VariableDeclarationKind::AwaitUsing
+        );
+        let is_async_using = declaration.kind == VariableDeclarationKind::AwaitUsing;
         let mark = self.mark();
         for variable in &declaration.declarations {
             if let Some(initializer) = &variable.init {
-                let direct_reg = if declaration.kind != VariableDeclarationKind::Var
+                let direct_reg = if !is_using
+                    && declaration.kind != VariableDeclarationKind::Var
                     && let BindingPattern::BindingIdentifier(id) = &variable.id
                     && let Some(symbol) = id.symbol_id.get()
                     && let Some(&reg) = self.locals.get(&symbol)
@@ -276,6 +376,19 @@ impl<'a> Lower<'_, '_, 'a> {
                     self.mark_initialized(symbol)?;
                 } else {
                     let value = self.expr(initializer)?;
+                    if is_using && let Some(&stack) = self.using_stacks.last() {
+                        let async_flag = self.alloc()?;
+                        let ign = self.alloc()?;
+                        self.emit(
+                            if is_async_using {
+                                Opcode::LoadTrue
+                            } else {
+                                Opcode::LoadFalse
+                            },
+                            &[async_flag],
+                        );
+                        self.call_builtin(ign, 562, &[stack, value, async_flag])?;
+                    }
                     self.bind_pattern(&variable.id, value)?;
                 }
             } else if declaration.kind != VariableDeclarationKind::Var {

@@ -65,6 +65,61 @@ impl Heap {
         }
     }
 
+    /// Update every live `TypedArrayCell` viewing resizable `ab_ptr` after `ArrayBuffer.prototype.resize`.
+    /// Auto-length views (`FLAG_COW` set on `TypedArrayCell`) track `(new_byte_len - byte_offset) / elem_size`;
+    /// fixed-length views become out-of-bounds (`header.extra = 0`) when `byte_offset + byte_len > new_byte_len`
+    /// and come back into bounds (`header.extra = byte_len / elem_size`) if grown again.
+    pub fn resize_typed_arrays_for_buffer(&mut self, ab_ptr: HeapPtr32, new_byte_len: u32) {
+        let base = self.cage.base_ptr();
+        let old_start = if self.old_in_b {
+            self.old_b_start
+        } else {
+            self.old_a_start
+        };
+        for (start, end) in [
+            (8u32, self.template_ptr),
+            (self.nursery_start, self.nursery_ptr),
+            (old_start, self.old_ptr),
+        ] {
+            let mut off = start;
+            while off < end {
+                let p = unsafe { base.add(off as usize) };
+                let hdr = unsafe { *(p as *const CellHeader) };
+                let sz = unsafe { cell_byte_size(p) };
+                if hdr.kind() == Some(CellKind::TypedArray) {
+                    let ta = unsafe { &mut *(p as *mut TypedArrayCell) };
+                    if ta.buffer == ab_ptr && !ta.data_ptr.is_null() {
+                        let elem_size: u32 = match hdr.aux() {
+                            0 | 1 | 2 => 1,
+                            3 | 4 => 2,
+                            5 | 6 | 7 => 4,
+                            _ => 8,
+                        };
+                        let is_auto = (hdr.flags() & crate::FLAG_COW) != 0;
+                        let new_elem_len = if is_auto {
+                            if ta.byte_offset > new_byte_len {
+                                ta.byte_len = 0;
+                                0
+                            } else {
+                                let el = (new_byte_len - ta.byte_offset) / elem_size;
+                                ta.byte_len = el * elem_size;
+                                el
+                            }
+                        } else if (ta.byte_offset as u64) + (ta.byte_len as u64)
+                            > (new_byte_len as u64)
+                        {
+                            0
+                        } else {
+                            ta.byte_len / elem_size
+                        };
+                        ta.header.extra = new_elem_len;
+                    }
+                }
+                off += align8(sz) as u32;
+            }
+        }
+    }
+
     /// Walk all live cells in template `[8..template_ptr)` and active old semi-space `[old_start..old_ptr)`.
     pub fn for_each_live_cell<F: FnMut(HeapPtr32, CellHeader, *const u8)>(&self, mut f: F) {
         let base = self.cage.base_ptr();

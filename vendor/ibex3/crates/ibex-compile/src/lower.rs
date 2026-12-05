@@ -81,6 +81,7 @@ pub(crate) struct Lower<'m, 's, 'a> {
     pub resumable: Option<ResumableCtx>,
     pub active_enum: Option<(u8, HashSet<String>)>,
     pub needs_argc: bool,
+    pub using_stacks: Vec<u8>,
 }
 
 #[derive(Clone, Copy)]
@@ -172,6 +173,7 @@ impl<'m, 's, 'a> Lower<'m, 's, 'a> {
             resumable: None,
             active_enum: None,
             needs_argc: false,
+            using_stacks: Vec::new(),
         };
         result.ir.effectful_properties = analysis.effectful_properties;
         if unit.fixed_signature().is_some() {
@@ -430,28 +432,13 @@ impl<'m, 's, 'a> Lower<'m, 's, 'a> {
             &mut self.max_regs,
             line_index,
         )?;
-        let mut fn_flags: u16 = 0;
-        if self.analysis.ctor_class.contains_key(&self.id)
-            || matches!(
-                unit,
-                Unit::EmptyConstructor(_) | Unit::DerivedEmptyConstructor(_)
-            )
-        {
-            fn_flags |= ibex_bc::FUNC_FLAG_CLASS_CTOR;
-        }
-        if self.needs_argc {
-            fn_flags |= ibex_bc::FUNC_FLAG_NEEDS_ARGC;
-        }
-        if let Some(params) = unit.params() {
-            let expected = params
-                .items
-                .iter()
-                .take_while(|item| item.initializer.is_none())
-                .count();
-            if expected < self.num_params as usize && expected <= 255 {
-                fn_flags |= ibex_bc::FUNC_FLAG_HAS_EXPECTED_ARGC | ((expected as u16) << 8);
-            }
-        }
+        let fn_flags = crate::class_scope::compute_func_flags(
+            self.analysis,
+            self.id,
+            unit,
+            self.needs_argc,
+            self.num_params,
+        );
         Ok((
             FuncBuild {
                 name_str: self.module.intern_string(self.analysis.unit_name(self.id)),

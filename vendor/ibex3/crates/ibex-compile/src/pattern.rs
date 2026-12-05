@@ -412,7 +412,27 @@ impl<'a> Lower<'_, '_, 'a> {
                     let try_start = self.ir.label();
                     let try_end = self.ir.label();
                     let catch_label = self.ir.label();
+                    let final_entry = self.ir.label();
                     let end = self.ir.label();
+                    let (kind_slot, val_slot) = if spill_iter {
+                        let k_reg = self.alloc()?;
+                        let v_reg = self.alloc()?;
+                        self.emit(Opcode::LoadZero, &[k_reg]);
+                        self.emit(Opcode::LoadUndef, &[v_reg]);
+                        let ks = self.spill(k_reg)?;
+                        let vs = self.spill(v_reg)?;
+                        self.finalizers.push(crate::lower::Finally {
+                            entry: final_entry,
+                            kind: k_reg,
+                            value: v_reg,
+                            kind_slot: Some(ks),
+                            value_slot: Some(vs),
+                            actions: Vec::new(),
+                        });
+                        (Some(ks), Some(vs))
+                    } else {
+                        (None, None)
+                    };
                     let body_mark = self.mark();
                     self.ir.bind(try_start);
                     for binding in &p.elements {
@@ -458,35 +478,67 @@ impl<'a> Lower<'_, '_, 'a> {
                         self.release(body_mark);
                     }
                     self.ir.bind(try_end);
-                    let (it, dn) = if let Some((is, _, ds)) = slots {
+                    if let (Some(ks), Some(vs)) = (kind_slot, val_slot) {
+                        let z = self.alloc()?;
+                        self.emit(Opcode::LoadZero, &[z]);
+                        self.store_spill(ks, z)?;
+                        self.ir.jump(final_entry);
+
+                        self.ir.bind(catch_label);
+                        self.ir.handler(try_start, try_end, catch_label, exc);
+                        let neg1 = self.alloc()?;
+                        self.number(neg1, -1.0)?;
+                        self.store_spill(ks, neg1)?;
+                        self.store_spill(vs, exc)?;
+
+                        self.ir.bind(final_entry);
+                        let context = self.finalizers.pop().unwrap();
+                        let (is, _, ds) = slots.unwrap();
                         let (it, dn) = (self.alloc()?, self.alloc()?);
                         self.load_spill(it, is)?;
                         self.load_spill(dn, ds)?;
-                        (it, dn)
-                    } else {
-                        (iterator, done)
-                    };
-                    self.iterator_close(it, dn, false)?;
-                    if let Some((_, _, ds)) = slots {
+                        let kv = self.alloc()?;
+                        self.load_spill(kv, ks)?;
+                        let tag = self.alloc()?;
+                        let on_throw = self.ir.label();
+                        self.number(tag, -1.0)?;
+                        self.ir.branch(Opcode::JStrictEq, &[kv, tag], on_throw);
+
+                        // Non-throw (normal or abrupt return): do NOT suppress close errors.
+                        self.iterator_close(it, dn, false)?;
                         self.store_spill(ds, dn)?;
-                    }
-                    self.ir.jump(end);
-                    self.ir.bind(catch_label);
-                    self.ir.handler(try_start, try_end, catch_label, exc);
-                    let (it, dn) = if let Some((is, _, ds)) = slots {
-                        let (it, dn) = (self.alloc()?, self.alloc()?);
-                        self.load_spill(it, is)?;
-                        self.load_spill(dn, ds)?;
-                        (it, dn)
-                    } else {
-                        (iterator, done)
-                    };
-                    self.iterator_close(it, dn, true)?;
-                    if let Some((_, _, ds)) = slots {
+                        let action_labels: Vec<_> =
+                            context.actions.iter().map(|_| self.ir.label()).collect();
+                        for (index, &label) in action_labels.iter().enumerate() {
+                            self.number(tag, (index + 1) as f64)?;
+                            self.ir.branch(Opcode::JStrictEq, &[kv, tag], label);
+                        }
+                        self.ir.jump(end);
+
+                        self.ir.bind(on_throw);
+                        self.iterator_close(it, dn, true)?;
                         self.store_spill(ds, dn)?;
+                        let saved_exc = self.alloc()?;
+                        self.load_spill(saved_exc, vs)?;
+                        self.emit(Opcode::Throw, &[saved_exc]);
+
+                        for (label, action) in action_labels.into_iter().zip(context.actions) {
+                            self.ir.bind(label);
+                            let saved_val = self.alloc()?;
+                            self.load_spill(saved_val, vs)?;
+                            let is_ret = matches!(action, crate::lower::Abrupt::Return);
+                            self.abrupt(action, is_ret.then_some(saved_val))?;
+                        }
+                        self.ir.bind(end);
+                    } else {
+                        self.iterator_close(iterator, done, false)?;
+                        self.ir.jump(end);
+                        self.ir.bind(catch_label);
+                        self.ir.handler(try_start, try_end, catch_label, exc);
+                        self.iterator_close(iterator, done, true)?;
+                        self.emit(Opcode::Throw, &[exc]);
+                        self.ir.bind(end);
                     }
-                    self.emit(Opcode::Throw, &[exc]);
-                    self.ir.bind(end);
                 }
                 if spill_iter {
                     self.release_spill(sm);

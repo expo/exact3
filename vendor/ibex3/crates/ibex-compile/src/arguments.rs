@@ -79,7 +79,9 @@ impl<'a> Lower<'_, '_, 'a> {
         }
 
         self.ir.bind(done);
-        self.store_synth(SynthId::FnArguments(self.id), args_reg)?;
+        let obj_reg = self.alloc()?;
+        self.call_builtin(obj_reg, 502, &[args_reg])?;
+        self.store_synth(SynthId::FnArguments(self.id), obj_reg)?;
         self.release(mark);
         Ok(())
     }

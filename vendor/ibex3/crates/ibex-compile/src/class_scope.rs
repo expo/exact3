@@ -196,9 +196,6 @@ impl<'a> Analysis<'a> {
                 _ => None,
             });
             let (ctor_fn, has_explicit_ctor) = if let Some(id) = explicit_ctor {
-                if let Some(name) = &c.id {
-                    self.fn_names.insert(id, name.name.to_string());
-                }
                 (id, true)
             } else if has_heritage {
                 (
@@ -208,6 +205,12 @@ impl<'a> Analysis<'a> {
             } else {
                 (self.push_helper_unit(Unit::EmptyConstructor(c)), false)
             };
+            if let Some(name) = &c.id {
+                self.fn_names.insert(ctor_fn, name.name.to_string());
+            } else {
+                let inferred = inferred_fn_name(nodes, node.id()).unwrap_or_default();
+                self.fn_names.insert(ctor_fn, inferred);
+            }
             self.ctor_class.insert(ctor_fn, class_id);
 
             // 5. Computed key slots for non-simple classes.
@@ -392,7 +395,45 @@ impl<'a> Analysis<'a> {
             }
         }
 
-        // 9. Propagate `fn_class_ctx` and `derived_this_target` into nested arrows
+        // 8b. Register `ObjHome(obj_span)` for object literals whose methods/accessors use `super`.
+        for node in nodes.iter() {
+            let AstKind::ObjectExpression(obj) = node.kind() else {
+                continue;
+            };
+            let owner_fn = self.owner(node.scope_id());
+            let mut method_fns = Vec::new();
+            for prop in &obj.properties {
+                if let ObjectPropertyKind::ObjectProperty(p) = prop
+                    && (p.method || p.kind != PropertyKind::Init)
+                    && let Expression::FunctionExpression(f) = &p.value
+                    && let Some(scope_id) = f.scope_id.get()
+                    && let Some(&fn_id) = self.function_ids.get(&scope_id)
+                {
+                    method_fns.push(fn_id);
+                }
+            }
+            if method_fns.is_empty() {
+                continue;
+            }
+            let obj_span = obj.span.start;
+            let uses_super = nodes.iter().any(|n| {
+                matches!(n.kind(), AstKind::Super(_))
+                    && obj.span.start <= n.span().start
+                    && n.span().end <= obj.span.end
+            });
+            if !uses_super {
+                continue;
+            }
+            self.obj_super_spans.insert(obj_span);
+            let synth = SynthId::ObjHome(obj_span);
+            self.add_synth(synth, owner_fn, true);
+            for fn_id in method_fns {
+                self.fn_obj_super.insert(fn_id, obj_span);
+                self.capture_synth(fn_id, synth);
+            }
+        }
+
+        // 9. Propagate `fn_class_ctx`, `fn_obj_super`, and `derived_this_target` into nested arrows
         // (including arrows inside instance/static field initializers).
         for id in 0..self.functions.len() as u16 {
             if !self.functions[id as usize].is_arrow() {
@@ -409,6 +450,10 @@ impl<'a> Analysis<'a> {
                     if self.classes[ctx.class_id as usize].has_heritage {
                         self.capture_synth(id, SynthId::ClassBase(ctx.class_id));
                     }
+                }
+                if let Some(&obj_span) = self.fn_obj_super.get(&parent) {
+                    self.fn_obj_super.insert(id, obj_span);
+                    self.capture_synth(id, SynthId::ObjHome(obj_span));
                 }
                 if !self.functions[parent as usize].is_arrow() {
                     break;
@@ -761,4 +806,53 @@ pub(crate) fn inferred_fn_name<'a>(
             _ => return None,
         }
     }
+}
+
+pub(crate) fn compute_func_flags<'a>(
+    analysis: &crate::scope::Analysis<'a>,
+    id: u16,
+    unit: crate::scope::Unit<'a>,
+    needs_argc: bool,
+    num_params: u16,
+) -> u16 {
+    let mut fn_flags: u16 = 0;
+    if analysis.ctor_class.contains_key(&id)
+        || matches!(
+            unit,
+            crate::scope::Unit::EmptyConstructor(_)
+                | crate::scope::Unit::DerivedEmptyConstructor(_)
+        )
+    {
+        fn_flags |= ibex_bc::FUNC_FLAG_CLASS_CTOR;
+    }
+    if needs_argc {
+        fn_flags |= ibex_bc::FUNC_FLAG_NEEDS_ARGC;
+    }
+    match unit {
+        crate::scope::Unit::Function(f) => {
+            if f.r#async {
+                fn_flags |= ibex_bc::FUNC_FLAG_ASYNC;
+            }
+            if f.generator {
+                fn_flags |= ibex_bc::FUNC_FLAG_GENERATOR;
+            }
+        }
+        crate::scope::Unit::Arrow(a) => {
+            if a.r#async {
+                fn_flags |= ibex_bc::FUNC_FLAG_ASYNC;
+            }
+        }
+        _ => {}
+    }
+    if let Some(params) = unit.params() {
+        let expected = params
+            .items
+            .iter()
+            .take_while(|item| item.initializer.is_none())
+            .count();
+        if expected < num_params as usize && expected <= 255 {
+            fn_flags |= ibex_bc::FUNC_FLAG_HAS_EXPECTED_ARGC | ((expected as u16) << 8);
+        }
+    }
+    fn_flags
 }

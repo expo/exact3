@@ -35,8 +35,10 @@ impl<'a> Lower<'_, '_, 'a> {
         if self.is_resumable() && object_suspends(object) {
             return self.resumable_object(object, dst);
         }
+        let needs_home = self.analysis.obj_super_spans.contains(&object.span.start);
         let mut keys = HashSet::new();
-        let pack = object.properties.len() <= 64
+        let pack = !needs_home
+            && object.properties.len() <= 64
             && object.properties.iter().all(|property| {
                 let ObjectPropertyKind::ObjectProperty(p) = property else {
                     return false;
@@ -72,6 +74,9 @@ impl<'a> Lower<'_, '_, 'a> {
                 Opcode::NewObject,
                 &[dst, object.properties.len().min(255) as u8],
             );
+            if needs_home {
+                self.store_synth(crate::scope::SynthId::ObjHome(object.span.start), dst)?;
+            }
             for property in &object.properties {
                 let mark = self.mark();
                 match property {

@@ -732,15 +732,49 @@ pub(crate) fn dispatch_date_and_locale(
                 BuiltinId::DateSetUtcFullYear | BuiltinId::DateSetFullYear
             );
             let cur = read_date_ms(vm, this)?;
+            let max_args = match id {
+                BuiltinId::DateSetUtcMilliseconds
+                | BuiltinId::DateSetMilliseconds
+                | BuiltinId::DateSetUtcDate
+                | BuiltinId::DateSetDate => 1,
+                BuiltinId::DateSetUtcSeconds
+                | BuiltinId::DateSetSeconds
+                | BuiltinId::DateSetUtcMonth
+                | BuiltinId::DateSetMonth => 2,
+                BuiltinId::DateSetUtcMinutes
+                | BuiltinId::DateSetMinutes
+                | BuiltinId::DateSetUtcFullYear
+                | BuiltinId::DateSetFullYear => 3,
+                BuiltinId::DateSetUtcHours | BuiltinId::DateSetHours => 4,
+                _ => unreachable!(),
+            };
+            let n_coerce = args.len().min(max_args);
+            let mut vals = [f64::NAN; 4];
+            let saved = vm.push_root(this);
+            for &a in &args[..n_coerce] {
+                vm.push_root(a);
+            }
+            for i in 0..n_coerce {
+                let av = vm.root_at(saved + 1 + i);
+                vals[i] = match crate::coerce::to_number(vm, av) {
+                    Ok(n) => n,
+                    Err(e) => {
+                        vm.pop_roots(saved);
+                        return Err(e);
+                    }
+                };
+            }
+            let this_live = vm.root_at(saved);
+            vm.pop_roots(saved);
             if args.is_empty() {
-                return write_date_ms(vm, this, f64::NAN);
+                return write_date_ms(vm, this_live, f64::NAN);
             }
             let base = if cur.is_finite() {
                 if is_utc { cur } else { cur + tz_offset_ms(vm) }
             } else if is_set_year {
                 0.0
             } else {
-                return write_date_ms(vm, this, f64::NAN);
+                return write_date_ms(vm, this_live, f64::NAN);
             };
             let p = split_ms(base as i64);
             let (mut yr, mut mo, mut dt) = (p.year as f64, p.month0 as f64, p.day as f64);
@@ -749,51 +783,51 @@ pub(crate) fn dispatch_date_and_locale(
 
             match id {
                 BuiltinId::DateSetUtcMilliseconds | BuiltinId::DateSetMilliseconds => {
-                    ms = value_to_number(vm, args[0]);
+                    ms = vals[0];
                 }
                 BuiltinId::DateSetUtcSeconds | BuiltinId::DateSetSeconds => {
-                    se = value_to_number(vm, args[0]);
+                    se = vals[0];
                     if args.len() >= 2 {
-                        ms = value_to_number(vm, args[1]);
+                        ms = vals[1];
                     }
                 }
                 BuiltinId::DateSetUtcMinutes | BuiltinId::DateSetMinutes => {
-                    mi = value_to_number(vm, args[0]);
+                    mi = vals[0];
                     if args.len() >= 2 {
-                        se = value_to_number(vm, args[1]);
+                        se = vals[1];
                     }
                     if args.len() >= 3 {
-                        ms = value_to_number(vm, args[2]);
+                        ms = vals[2];
                     }
                 }
                 BuiltinId::DateSetUtcHours | BuiltinId::DateSetHours => {
-                    hr = value_to_number(vm, args[0]);
+                    hr = vals[0];
                     if args.len() >= 2 {
-                        mi = value_to_number(vm, args[1]);
+                        mi = vals[1];
                     }
                     if args.len() >= 3 {
-                        se = value_to_number(vm, args[2]);
+                        se = vals[2];
                     }
                     if args.len() >= 4 {
-                        ms = value_to_number(vm, args[3]);
+                        ms = vals[3];
                     }
                 }
                 BuiltinId::DateSetUtcDate | BuiltinId::DateSetDate => {
-                    dt = value_to_number(vm, args[0]);
+                    dt = vals[0];
                 }
                 BuiltinId::DateSetUtcMonth | BuiltinId::DateSetMonth => {
-                    mo = value_to_number(vm, args[0]);
+                    mo = vals[0];
                     if args.len() >= 2 {
-                        dt = value_to_number(vm, args[1]);
+                        dt = vals[1];
                     }
                 }
                 BuiltinId::DateSetUtcFullYear | BuiltinId::DateSetFullYear => {
-                    yr = value_to_number(vm, args[0]);
+                    yr = vals[0];
                     if args.len() >= 2 {
-                        mo = value_to_number(vm, args[1]);
+                        mo = vals[1];
                     }
                     if args.len() >= 3 {
-                        dt = value_to_number(vm, args[2]);
+                        dt = vals[2];
                     }
                 }
                 _ => unreachable!(),
@@ -804,7 +838,7 @@ pub(crate) fn dispatch_date_and_locale(
             } else {
                 updated - tz_offset_ms(vm)
             };
-            write_date_ms(vm, this, utc_ms)
+            write_date_ms(vm, this_live, utc_ms)
         }
         BuiltinId::DateToISOString => {
             let ms = read_date_ms(vm, this)?;

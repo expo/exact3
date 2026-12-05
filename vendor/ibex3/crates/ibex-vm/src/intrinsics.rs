@@ -374,8 +374,8 @@ pub fn init_intrinsics(vm: &mut Vm) -> Result<(), OutOfMemory> {
         ("match", BuiltinId::StringMatch),
         ("matchAll", BuiltinId::StringMatchAll),
         ("search", BuiltinId::StringSearch),
-        ("toString", BuiltinId::ReturnThis),
-        ("valueOf", BuiltinId::ReturnThis),
+        ("toString", BuiltinId::StringValueOf),
+        ("valueOf", BuiltinId::StringValueOf),
         ("localeCompare", BuiltinId::StringLocaleCompare),
     ] {
         def_method(vm, vm.roots.intrinsics.string_proto, n, id)?;
@@ -420,6 +420,12 @@ pub fn init_intrinsics(vm: &mut Vm) -> Result<(), OutOfMemory> {
         vm.roots.intrinsics.number_proto,
         "toString",
         BuiltinId::NumberToString,
+    )?;
+    def_method(
+        vm,
+        vm.roots.intrinsics.number_proto,
+        "valueOf",
+        BuiltinId::NumberValueOf,
     )?;
     def_method(
         vm,
@@ -496,7 +502,7 @@ pub fn init_intrinsics(vm: &mut Vm) -> Result<(), OutOfMemory> {
         vm,
         vm.roots.intrinsics.boolean_proto,
         "valueOf",
-        BuiltinId::ReturnThis,
+        BuiltinId::BooleanValueOf,
     )?;
     vm.roots.intrinsics.boolean_ctor =
         alloc_native_fn(vm, BuiltinId::BooleanCtor as u32, "Boolean", 0)?;
@@ -797,6 +803,13 @@ pub fn init_intrinsics(vm: &mut Vm) -> Result<(), OutOfMemory> {
         ("values", BuiltinId::SetValues),
         ("keys", BuiltinId::SetValues),
         ("entries", BuiltinId::SetEntries),
+        ("union", BuiltinId::SetUnion),
+        ("intersection", BuiltinId::SetIntersection),
+        ("difference", BuiltinId::SetDifference),
+        ("symmetricDifference", BuiltinId::SetSymmetricDifference),
+        ("isSubsetOf", BuiltinId::SetIsSubsetOf),
+        ("isSupersetOf", BuiltinId::SetIsSupersetOf),
+        ("isDisjointFrom", BuiltinId::SetIsDisjointFrom),
     ] {
         def_method(vm, vm.roots.intrinsics.set_proto, n, id)?;
     }
@@ -942,6 +955,8 @@ pub fn init_intrinsics(vm: &mut Vm) -> Result<(), OutOfMemory> {
         ("replace", crate::collections::SYM_REPLACE),
         ("search", crate::collections::SYM_SEARCH),
         ("split", crate::collections::SYM_SPLIT),
+        ("dispose", crate::collections::SYM_DISPOSE),
+        ("asyncDispose", crate::collections::SYM_ASYNC_DISPOSE),
     ] {
         def_val(
             vm,
@@ -985,6 +1000,7 @@ pub fn init_intrinsics(vm: &mut Vm) -> Result<(), OutOfMemory> {
         ("has", BuiltinId::ReflectHas),
         ("deleteProperty", BuiltinId::ReflectDelete),
         ("apply", BuiltinId::ReflectApply),
+        ("construct", BuiltinId::ReflectConstruct),
         ("getPrototypeOf", BuiltinId::ReflectGetProto),
         ("ownKeys", BuiltinId::ReflectOwnKeys),
     ] {
@@ -998,9 +1014,6 @@ pub fn init_intrinsics(vm: &mut Vm) -> Result<(), OutOfMemory> {
     let empty_str = vm.alloc_ascii(b"")?;
     let ep = vm.roots.intrinsics.error_proto;
     def_val(vm, ep, "message", Value::from_string(empty_str))?;
-    let empty_str = vm.alloc_ascii(b"")?;
-    let ep = vm.roots.intrinsics.error_proto;
-    def_val(vm, ep, "stack", Value::from_string(empty_str))?;
     let ep = vm.roots.intrinsics.error_proto;
     def_method(vm, ep, "toString", BuiltinId::ErrorToString)?;
     for (name, id, proto_field) in [
@@ -1175,7 +1188,18 @@ pub fn init_intrinsics(vm: &mut Vm) -> Result<(), OutOfMemory> {
     let abp = vm.roots.intrinsics.array_buffer_proto;
     def_method(vm, abp, "slice", BuiltinId::ArrayBufferSlice)?;
     let abp = vm.roots.intrinsics.array_buffer_proto;
+    def_method(vm, abp, "resize", BuiltinId::ArrayBufferResize)?;
+    let abp = vm.roots.intrinsics.array_buffer_proto;
     define_getter(vm, abp, "byteLength", BuiltinId::ArrayBufferGetByteLength)?;
+    let abp = vm.roots.intrinsics.array_buffer_proto;
+    define_getter(
+        vm,
+        abp,
+        "maxByteLength",
+        BuiltinId::ArrayBufferGetMaxByteLength,
+    )?;
+    let abp = vm.roots.intrinsics.array_buffer_proto;
+    define_getter(vm, abp, "resizable", BuiltinId::ArrayBufferGetResizable)?;
 
     vm.roots.intrinsics.typed_array_ctor =
         alloc_native_fn(vm, BuiltinId::TypedArrayCtor as u32, "TypedArray", 0)?;

@@ -321,6 +321,51 @@ impl<'a> Lower<'_, '_, 'a> {
                     }
                 }
             }
+            Expression::TaggedTemplateExpression(t) => {
+                let tag_expr = crate::ts::unwrap_parens_and_ts(&t.tag);
+                let (callee, receiver) = match tag_expr {
+                    Expression::StaticMemberExpression(m) if !m.optional => {
+                        let recv = self.expr(&m.object)?;
+                        let f = self.alloc()?;
+                        self.get_id(f, recv, m.property.name.as_str())?;
+                        (f, Some(recv))
+                    }
+                    Expression::ComputedMemberExpression(m) if !m.optional => {
+                        let recv = self.expr(&m.object)?;
+                        let key = self.expr(&m.expression)?;
+                        let f = self.alloc()?;
+                        self.emit(Opcode::GetByVal, &[f, recv, key]);
+                        (f, Some(recv))
+                    }
+                    _ => (self.expr(&t.tag)?, None),
+                };
+                let cooked_arr = self.alloc()?;
+                let raw_arr = self.alloc()?;
+                self.emit_u16(Opcode::NewArray, cooked_arr, t.quasi.quasis.len() as u16);
+                self.emit_u16(Opcode::NewArray, raw_arr, t.quasi.quasis.len() as u16);
+                for q in &t.quasi.quasis {
+                    let qm = self.mark();
+                    let cv = self.alloc()?;
+                    if let Some(cooked) = &q.value.cooked {
+                        self.string(cv, &cooked.display().to_string());
+                    } else {
+                        self.emit(Opcode::LoadUndef, &[cv]);
+                    }
+                    self.emit(Opcode::ArrayPush, &[cooked_arr, cv]);
+                    let rv = self.alloc()?;
+                    self.string(rv, q.value.raw.as_str());
+                    self.emit(Opcode::ArrayPush, &[raw_arr, rv]);
+                    self.release(qm);
+                }
+                let tmpl_obj = self.alloc()?;
+                self.call_builtin(tmpl_obj, 503, &[cooked_arr, raw_arr])?;
+                let mut call_args = Vec::with_capacity(1 + t.quasi.expressions.len());
+                call_args.push(tmpl_obj);
+                for e in &t.quasi.expressions {
+                    call_args.push(self.expr(e)?);
+                }
+                self.call_registers(dst, callee, receiver, &call_args)?;
+            }
             Expression::YieldExpression(y) => {
                 if y.delegate {
                     let arg = y
@@ -649,7 +694,25 @@ impl<'a> Lower<'_, '_, 'a> {
         if expression.operator.as_str() == "=" {
             if expression.left.as_simple_assignment_target().is_some() {
                 let place = self.place(&expression.left)?;
+                let strict_global_check = if let Place::Binding(None, ref name) = place {
+                    let exists = self.alloc()?;
+                    let nm = self.alloc()?;
+                    self.string(nm, name);
+                    self.call_builtin(exists, 504, &[nm])?;
+                    Some((exists, name.clone()))
+                } else {
+                    None
+                };
                 self.expr_into(&expression.right, dst)?;
+                if let Some((exists, name)) = strict_global_check {
+                    let ok = self.ir.label();
+                    self.ir.branch(Opcode::JTrue, &[exists], ok);
+                    let nm = self.alloc()?;
+                    self.string(nm, &name);
+                    let ign = self.alloc()?;
+                    self.call_builtin(ign, 505, &[nm])?;
+                    self.ir.bind(ok);
+                }
                 self.store_place(&place, dst)?;
             } else {
                 self.expr_into(&expression.right, dst)?;

@@ -213,6 +213,8 @@ pub(crate) enum SynthId {
     ClassBrand(u16),
     /// Private method / accessor / static private field cell `(class_id, slot)`.
     ClassPrivate(u16, u16),
+    /// Home object cell for an object literal whose methods reference `super`.
+    ObjHome(u32),
     /// Pre-evaluated `ToPropertyKey` computed key cell `(class_id, key_slot)`.
     ClassComputedKey(u16, u16),
     /// Checked `this` cell for derived constructor `ctor_fn_id`.
@@ -281,10 +283,10 @@ impl<'a> Unit<'a> {
             Self::AsyncExecutor => Some((2, 1)),
             Self::AsyncStep => Some((2, 5)),
             Self::AsyncFulfilled | Self::AsyncRejected => Some((1, 1)),
-            Self::AsyncGenNext | Self::AsyncGenReturn | Self::AsyncGenThrow => Some((1, 1)),
-            Self::AsyncGenRun => Some((3, 0)),
-            Self::AsyncGenExecutor => Some((2, 3)),
-            Self::AsyncGenStep => Some((2, 5)),
+            Self::AsyncGenNext | Self::AsyncGenReturn | Self::AsyncGenThrow => Some((1, 2)),
+            Self::AsyncGenRun => Some((4, 0)),
+            Self::AsyncGenExecutor => Some((2, 4)),
+            Self::AsyncGenStep => Some((2, 4)),
             _ => None,
         }
     }
@@ -300,6 +302,8 @@ pub(crate) struct Analysis<'a> {
     pub class_ids: HashMap<u32, u16>,
     pub ctor_class: HashMap<u16, u16>,
     pub fn_class_ctx: HashMap<u16, MethodClassCtx>,
+    pub obj_super_spans: HashSet<u32>,
+    pub fn_obj_super: HashMap<u16, u32>,
     pub derived_this_target: HashMap<u16, u16>,
     pub private_refs: HashMap<u32, (u16, u16)>,
     pub jsx_react_symbols: HashMap<u32, SymbolId>,
@@ -480,6 +484,8 @@ impl<'a> Analysis<'a> {
             class_ids: HashMap::new(),
             ctor_class: HashMap::new(),
             fn_class_ctx: HashMap::new(),
+            obj_super_spans: HashSet::new(),
+            fn_obj_super: HashMap::new(),
             derived_this_target: HashMap::new(),
             private_refs: HashMap::new(),
             jsx_react_symbols: HashMap::new(),
@@ -549,7 +555,10 @@ impl<'a> Analysis<'a> {
                 continue;
             }
             let scope = result.scoping.symbol_scope_id(symbol);
-            if is_module || result.is_async_module || scope != root {
+            let sym_flags = result.scoping.symbol_flags(symbol);
+            let is_lex_root =
+                scope == root && (sym_flags.is_block_scoped() || sym_flags.is_class());
+            if is_module || result.is_async_module || scope != root || is_lex_root {
                 result.owners.insert(symbol, result.owner(scope));
             }
         }

@@ -156,7 +156,14 @@ pub fn is_typed_array_detached(vm: &Vm, ta: &TypedArrayCell) -> bool {
     }
     if !ta.buffer.is_null() {
         let ab = unsafe { &*(vm.heap.ptr_to_raw(ta.buffer) as *const ArrayBufferCell) };
-        return ab.data_ptr.is_null();
+        if ab.data_ptr.is_null() {
+            return true;
+        }
+        let ab_len = ab.header.extra as u64;
+        if (ta.header.flags() & ibex_heap::FLAG_COW) != 0 {
+            return (ta.byte_offset as u64) > ab_len;
+        }
+        return (ta.byte_offset as u64) + (ta.byte_len as u64) > ab_len;
     }
     false
 }
@@ -357,6 +364,45 @@ pub fn alloc_ta_from_arg(
     kind: TypedArrayKind,
     args: &[Value],
 ) -> Result<Value, Value> {
+    let default_proto = proto_for_kind(vm, kind);
+    let saved_top = vm.roots.handles.len();
+    for &a in args {
+        vm.push_root(a);
+    }
+    let argc = args.len();
+    let r_custom_proto = if let Some(nt) = vm.current_native_new_target() {
+        let proto = crate::es2024_extra::get_prototype_from_constructor(vm, nt, default_proto)
+            .inspect_err(|_| vm.pop_roots(saved_top))?;
+        Some(vm.push_root(Value::from_object(proto)))
+    } else {
+        None
+    };
+    let live_args: Vec<Value> = (0..argc).map(|i| vm.root_at(saved_top + i)).collect();
+    let res = alloc_ta_from_arg_inner(vm, kind, &live_args);
+    let out = match res {
+        Ok(v) => {
+            if let Some(r_cp) = r_custom_proto
+                && let Some(ta) = v.as_ptr().filter(|_| v.is_object())
+            {
+                let p = vm.root_at(r_cp).as_ptr().unwrap();
+                unsafe {
+                    (*(vm.heap.ptr_to_raw(ta) as *mut TypedArrayCell)).proto = p;
+                }
+                vm.heap.write_barrier_ptr(ta, p);
+            }
+            Ok(v)
+        }
+        Err(e) => Err(e),
+    };
+    vm.pop_roots(saved_top);
+    out
+}
+
+fn alloc_ta_from_arg_inner(
+    vm: &mut Vm,
+    kind: TypedArrayKind,
+    args: &[Value],
+) -> Result<Value, Value> {
     let first = args.first().copied().unwrap_or(Value::UNDEFINED);
     if first.is_object() {
         let ptr = first.as_ptr().unwrap();
@@ -364,6 +410,7 @@ pub fn alloc_ta_from_arg(
         match hdr.kind() {
             Some(CellKind::ArrayBuffer) => {
                 let elem_size = typed_array_elem_size(kind);
+                let is_resizable_ab = (hdr.flags() & ibex_heap::FLAG_COW) != 0;
                 let buf_byte_len = hdr.extra as usize;
                 let byte_offset = match args.get(1).copied() {
                     None => 0,
@@ -380,38 +427,35 @@ pub fn alloc_ta_from_arg(
                         vm.make_range_error("Start offset is outside the bounds of the buffer")
                     );
                 }
-                let elem_len = match args.get(2).copied() {
-                    None => {
-                        let rem = buf_byte_len - byte_offset;
-                        if !rem.is_multiple_of(elem_size) {
-                            return Err(vm.make_range_error(
-                                "byte length of TypedArray should be a multiple of element size",
-                            ));
-                        }
-                        rem / elem_size
+                let is_auto_len = args.get(2).copied().is_none_or(Value::is_undefined);
+                let elem_len = if is_auto_len {
+                    let rem = buf_byte_len - byte_offset;
+                    if !is_resizable_ab && !rem.is_multiple_of(elem_size) {
+                        return Err(vm.make_range_error(
+                            "byte length of TypedArray should be a multiple of element size",
+                        ));
                     }
-                    Some(v) if v.is_undefined() => {
-                        let rem = buf_byte_len - byte_offset;
-                        if !rem.is_multiple_of(elem_size) {
-                            return Err(vm.make_range_error(
-                                "byte length of TypedArray should be a multiple of element size",
-                            ));
-                        }
-                        rem / elem_size
+                    rem / elem_size
+                } else {
+                    let v = args[2];
+                    let n = parse_ta_index(vm, v, "Invalid typed array length")?;
+                    let end = n
+                        .checked_mul(elem_size)
+                        .and_then(|b| byte_offset.checked_add(b));
+                    if end.is_none_or(|e| e > buf_byte_len) {
+                        return Err(vm.make_range_error("Invalid typed array length"));
                     }
-                    Some(v) => {
-                        let n = parse_ta_index(vm, v, "Invalid typed array length")?;
-                        let end = n
-                            .checked_mul(elem_size)
-                            .and_then(|b| byte_offset.checked_add(b));
-                        if end.is_none_or(|e| e > buf_byte_len) {
-                            return Err(vm.make_range_error("Invalid typed array length"));
-                        }
-                        n
-                    }
+                    n
                 };
                 let ta = alloc_typed_array_view(vm, kind, ptr, byte_offset, elem_len)
                     .map_err(|_| vm.make_range_error("Out of memory"))?;
+                if is_resizable_ab && is_auto_len {
+                    unsafe {
+                        (*(vm.heap.ptr_to_raw(ta) as *mut TypedArrayCell))
+                            .header
+                            .meta |= ibex_heap::FLAG_COW;
+                    }
+                }
                 return Ok(Value::from_object(ta));
             }
             Some(CellKind::TypedArray) => {
@@ -516,7 +560,10 @@ pub fn builtin_typed_array_subarray(
     let Some(kind) = typed_array_kind_from_u16(hdr.aux()) else {
         return Err(vm.make_type_error("Invalid TypedArray kind"));
     };
-    let (src_len, src_byte_offset, src_buf) = unsafe {
+    let saved = vm.push_root(this_val);
+    let r_b = vm.push_root(args.first().copied().unwrap_or(Value::UNDEFINED));
+    let r_e = vm.push_root(args.get(1).copied().unwrap_or(Value::UNDEFINED));
+    let (src_len, src_byte_offset, _src_buf) = unsafe {
         let ta = &*(vm.heap.ptr_to_raw(ptr) as *const TypedArrayCell);
         if is_typed_array_detached(vm, ta) {
             (0i64, 0usize, ta.buffer)
@@ -524,12 +571,57 @@ pub fn builtin_typed_array_subarray(
             (ta.header.extra as i64, ta.byte_offset as usize, ta.buffer)
         }
     };
-    let begin = relative_index(vm, args.first().copied(), 0, src_len);
-    let end = relative_index(vm, args.get(1).copied(), src_len, src_len);
+    let begin = relative_index(vm, Some(vm.root_at(r_b)), 0, src_len);
+    let end = relative_index(vm, Some(vm.root_at(r_e)), src_len, src_len);
     let new_len = (end - begin).max(0) as usize;
     let elem_size = typed_array_elem_size(kind);
     let new_byte_offset = src_byte_offset + (begin as usize) * elem_size;
-    let view = alloc_typed_array_view(vm, kind, src_buf, new_byte_offset, new_len)
+    // ES2024 TypedArraySpeciesCreate -> SpeciesConstructor(O, defaultConstructor)
+    let ctor_v = get_prop_result(vm, vm.root_at(saved), vm.wk.constructor, None)
+        .inspect_err(|_| vm.pop_roots(saved))?;
+    if !ctor_v.is_undefined() {
+        if !ctor_v.is_object() {
+            vm.pop_roots(saved);
+            return Err(vm.make_type_error("TypedArray constructor is not an object"));
+        }
+        let species_atom = vm
+            .roots
+            .atoms
+            .intern(&crate::collections::symbol_to_prop_key(
+                crate::collections::SYM_SPECIES,
+            ));
+        let species =
+            get_prop_result(vm, ctor_v, species_atom, None).inspect_err(|_| vm.pop_roots(saved))?;
+        if !species.is_undefined() && !species.is_null() {
+            if !crate::proxy::is_callable(vm, species) {
+                vm.pop_roots(saved);
+                return Err(vm.make_type_error("Species is not a constructor"));
+            }
+            let r_sp = vm.push_root(species);
+            let buf_live = unsafe {
+                (*(vm.heap.ptr_to_raw(vm.root_at(saved).as_ptr().unwrap())
+                    as *const TypedArrayCell))
+                    .buffer
+            };
+            let res = crate::es2024_extra::construct_with_new_target(
+                vm,
+                vm.root_at(r_sp),
+                &[
+                    Value::from_object(buf_live),
+                    Value::from_f64(new_byte_offset as f64),
+                    Value::from_f64(new_len as f64),
+                ],
+                vm.root_at(r_sp),
+            );
+            vm.pop_roots(saved);
+            return res;
+        }
+    }
+    let buf_live = unsafe {
+        (*(vm.heap.ptr_to_raw(vm.root_at(saved).as_ptr().unwrap()) as *const TypedArrayCell)).buffer
+    };
+    vm.pop_roots(saved);
+    let view = alloc_typed_array_view(vm, kind, buf_live, new_byte_offset, new_len)
         .map_err(|_| vm.make_range_error("Out of memory"))?;
     Ok(Value::from_object(view))
 }
@@ -617,18 +709,27 @@ pub fn builtin_typed_array_set(
     };
     let source = args.first().copied().unwrap_or(Value::UNDEFINED);
     let offset_arg = args.get(1).copied().unwrap_or(Value::UNDEFINED);
+    let saved_set = vm.push_root(this_val);
+    let r_src = vm.push_root(source);
     let offset = if offset_arg.is_undefined() {
         0usize
     } else {
-        let n = value_to_number(vm, offset_arg);
+        let n =
+            crate::coerce::to_number(vm, offset_arg).inspect_err(|_| vm.pop_roots(saved_set))?;
         if n.is_nan() || n == 0.0 {
             0usize
-        } else if !n.is_finite() || n < 0.0 || n.trunc() > (usize::MAX as f64) {
-            return Err(vm.make_range_error("offset is out of bounds"));
         } else {
-            n.trunc() as usize
+            let t = n.trunc();
+            if !t.is_finite() || t < 0.0 || t > (usize::MAX as f64) {
+                vm.pop_roots(saved_set);
+                return Err(vm.make_range_error("offset is out of bounds"));
+            }
+            t as usize
         }
     };
+    let dst = vm.root_at(saved_set).as_ptr().unwrap();
+    let source = vm.root_at(r_src);
+    vm.pop_roots(saved_set);
     if source.is_null() || source.is_undefined() {
         return Err(vm.make_type_error("Cannot convert undefined or null to object"));
     }
