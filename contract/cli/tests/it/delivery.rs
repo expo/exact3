@@ -228,3 +228,37 @@ fn manifest_identity_survives_an_unnamed_data_standin_and_conflicts_fail() {
     );
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn delivery_report_unhealthy_is_admitted_and_rejects_bad_arguments() {
+    let ok_src = r#"component App
+  action fail_with_reason
+    deliveryReportUnhealthy("checksum mismatch")
+  action fail_bare
+    deliveryReportUnhealthy()
+  view
+    button press=fail_with_reason
+      text "Fail"
+"#;
+    let compiled = contract::compile(ok_src).unwrap_or_else(|e| panic!("expected ok, got: {e}"));
+    assert!(
+        compiled
+            .strings
+            .iter()
+            .any(|s| s == "deliveryReportUnhealthy"),
+        "expected compiled plan to contain deliveryReportUnhealthy command name"
+    );
+
+    let bad_src = r#"component App
+  action bad
+    deliveryReportUnhealthy(42)
+  view
+    button press=bad
+      text "Bad"
+"#;
+    let err = contract::compile(bad_src).unwrap_err().to_string();
+    assert!(
+        err.contains("type-delivery-report-unhealthy"),
+        "expected type-delivery-report-unhealthy, got: {err}"
+    );
+}

@@ -17,6 +17,7 @@ pub(super) fn is(name: &str) -> bool {
             | "stopLoading"
             | "captureScreenshot"
             | "openDevTools"
+            | "deliveryReportUnhealthy"
     )
 }
 
@@ -27,6 +28,20 @@ pub(super) fn command_args(
     shapes: &Shapes,
     span: Span,
 ) -> Result<(), TypeError> {
+    if name == "deliveryReportUnhealthy" {
+        if args.len() > 1
+            || args
+                .first()
+                .is_some_and(|a| !matches!(infer(a, scope, shapes), Ok(Ty::String)))
+        {
+            return err(
+                "type-delivery-report-unhealthy",
+                "`deliveryReportUnhealthy([reason])` takes zero arguments or one string reason",
+                span,
+            );
+        }
+        return Ok(());
+    }
     if name == "reload" && args.is_empty() {
         return Ok(());
     }

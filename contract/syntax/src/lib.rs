@@ -163,6 +163,7 @@ pub const HOST_COMMANDS: &[&str] = &[
     "copyText",
     "deliveryActivate",
     "deliveryCheck",
+    "deliveryReportUnhealthy",
     // A media element's, by HTML's method names:
     // `fastSeek(id, seconds)` seeks each time, `load(id)` loads its source again.
     "fastSeek",
