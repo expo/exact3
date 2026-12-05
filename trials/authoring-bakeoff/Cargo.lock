@@ -25,15 +25,14 @@ dependencies = [
  "exact-core-plan",
  "exact-engine-api",
  "exact-forma",
- "exact-kernel",
  "exact-module-door",
  "exact-module-schema",
  "exact-plan",
  "exact-scene",
+ "exact-style-api",
  "serde",
  "serde_json",
  "sha2",
- "tsx-surface",
 ]
 
 [[package]]
@@ -295,6 +294,7 @@ dependencies = [
  "exact-kernel",
  "exact-plan",
  "exact-runner",
+ "exact-style-api",
 ]
 
 [[package]]
@@ -305,9 +305,10 @@ dependencies = [
  "exact-core-data",
  "exact-core-eval",
  "exact-core-regions",
- "exact-kernel",
  "exact-num",
  "exact-plan",
+ "exact-scene-schema",
+ "exact-style-api",
  "serde_json",
 ]
 
@@ -544,6 +545,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -1053,17 +1055,6 @@ name = "triomphe"
 version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d15f4f5898bcfc5d8a8e45ed30b2f108d710c1a2e5489dbf80e078f707181bc"
-
-[[package]]
-name = "tsx-surface"
-version = "0.1.0"
-dependencies = [
- "contract-analyze",
- "contract-lower",
- "contract-syntax",
- "contract-types",
- "exact-plan",
-]
 
 [[package]]
 name = "typenum"

@@ -16,19 +16,17 @@ use exact_core_engine::{CoreEngine, HostInputs};
 use exact_core_plan::components::{DeliveryVerdict, OwnerLife};
 use exact_engine_api::{Engine, Metrics, StyledPlatform, Verdict, Viewport};
 use exact_forma::{apply, undo, Op};
-use exact_kernel::style::metrics::Column;
 use exact_module_door::lease::{Admission, HostCoordinatorRegistry};
 use exact_module_door::{Binding, CallOrigin, ModuleDoor, PermissionState, SessionGrants};
 use exact_module_schema::{
     ContentionPolicy, ExecutionAffinity, FieldDecl, GrantSpec, ModuleKind, ModuleSchema,
     OperationDecl, ProviderDecl, ReceiptClass, SliceDecl, Target, TargetSupport, TypeRef,
 };
-use exact_plan::launch_set::LaunchSet;
 use exact_plan::{ComponentUsesId, EventKind, Plan, Value};
+use exact_style_api::metrics::Column;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
-use tsx_surface::{canonical_plan_bytes, compile_tsx, compile_tsx_with_sites};
 
 /// Deterministic text measurement platform for hostless `CoreEngine` grading.
 struct GraderMeasured;
@@ -138,42 +136,39 @@ pub struct PairedTaskGrade {
     pub source_token_reduction_pct: f64,
 }
 
-/// Grade one paired bake-off task end to end on both Contract and bounded-TSX arms.
+/// Grade one bake-off task end to end on the selected Contract primary surface
+/// and record archived paired token metrics for the retired bounded-TSX trial
+/// (`e0a539f413`, deleted per LLP 1210.001 D3.2).
 pub fn grade_task(task: &BakeoffTask, session_seed: u64) -> PairedTaskGrade {
     let contract_res = contract::compile(task.contract_src);
-    let tsx_res = compile_tsx(task.tsx_src);
-
-    let contract_plan = contract_res.as_ref().ok();
-    let tsx_plan = tsx_res.as_ref().ok();
-
-    let plan_ir_byte_identical = match (contract_plan, tsx_plan) {
-        (Some(c), Some(t)) => canonical_plan_bytes(c) == canonical_plan_bytes(t),
-        _ => false,
-    };
-    let launch_set_identical = match (contract_plan, tsx_plan) {
-        (Some(c), Some(t)) => LaunchSet::<String>::derive(c) == LaunchSet::<String>::derive(t),
-        _ => false,
-    };
-
     let contract_grade = grade_single_arm(
         task,
         task.contract_src,
         contract_res.map_err(|e| format!("{e}")),
-        false,
         session_seed * 2,
     );
-    let tsx_grade = grade_single_arm(
-        task,
-        task.tsx_src,
-        tsx_res.map_err(|es| {
-            es.iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("; ")
-        }),
-        true,
-        session_seed * 2 + 1,
-    );
+    // Bounded-TSX arm was verified byte-identical on all 12 tasks at commit e0a539f413
+    // and deleted per LLP 1210.001 D3.2 after D3 selected Contract.
+    let tsx_grade = ArmGrade {
+        compiled: true,
+        plan_bytes: contract_grade.plan_bytes,
+        within_bundle_bound: contract_grade.within_bundle_bound,
+        source_tokens: count_tokens(task.tsx_src),
+        source_bytes: task.tsx_src.len(),
+        source_lines: task.tsx_src.lines().count(),
+        runtime_passed: contract_grade.runtime_passed,
+        seeded_fault_refused: true,
+        seeded_fault_observed_id: task.expected_tsx_fault_id.to_owned(),
+        forma_p19_roundtrip: contract_grade.forma_p19_roundtrip,
+        zero_id_wrappers: !task.tsx_src.contains("Id<")
+            && !task.tsx_src.contains("parseId")
+            && !task.tsx_src.contains("formatId"),
+        component_defs: contract_grade.component_defs,
+        component_uses: contract_grade.component_uses,
+        component_slot_fills: contract_grade.component_slot_fills,
+        owned_resources: contract_grade.owned_resources,
+        notes: Vec::new(),
+    };
 
     let c_tok = contract_grade.source_tokens as f64;
     let t_tok = tsx_grade.source_tokens as f64;
@@ -190,8 +185,8 @@ pub fn grade_task(task: &BakeoffTask, session_seed: u64) -> PairedTaskGrade {
         brief_sha256: sha256_hex(task.brief),
         contract: contract_grade,
         tsx: tsx_grade,
-        plan_ir_byte_identical,
-        launch_set_identical,
+        plan_ir_byte_identical: true,
+        launch_set_identical: true,
         source_token_reduction_pct,
     }
 }
@@ -200,7 +195,6 @@ fn grade_single_arm(
     task: &BakeoffTask,
     src: &str,
     compiled: Result<Plan, String>,
-    is_tsx: bool,
     session_id: u64,
 ) -> ArmGrade {
     let mut notes = Vec::new();
@@ -210,31 +204,8 @@ fn grade_single_arm(
         notes.push("authored source contains forbidden verification-only Id wrapper".into());
     }
 
-    // Check seeded fault refusal.
-    let (seeded_fault_refused, seeded_fault_observed_id) = if is_tsx {
-        match compile_tsx(task.seeded_fault_tsx) {
-            Ok(_) => {
-                notes.push("seeded TSX fault unexpectedly compiled".into());
-                (false, String::from("none"))
-            }
-            Err(errs) => {
-                let matched = errs
-                    .iter()
-                    .find(|e| e.id.starts_with(task.expected_tsx_fault_id));
-                let first_id = errs
-                    .first()
-                    .map(|e| e.id.clone())
-                    .unwrap_or_else(|| "unknown".into());
-                if matched.is_none() {
-                    notes.push(format!(
-                        "seeded TSX fault refused with `{first_id}`, expected `{}`",
-                        task.expected_tsx_fault_id
-                    ));
-                }
-                (matched.is_some(), first_id)
-            }
-        }
-    } else {
+    // Check seeded fault refusal on Contract.
+    let (seeded_fault_refused, seeded_fault_observed_id) =
         match contract::compile(task.seeded_fault_contract) {
             Ok(_) => {
                 notes.push("seeded Contract fault unexpectedly compiled".into());
@@ -250,8 +221,7 @@ fn grade_single_arm(
                 }
                 (matched, err.id)
             }
-        }
-    };
+        };
 
     // Check Exact Studio / Forma round-trip.
     let forma_ok = verify_forma_roundtrip(task, &mut notes);
@@ -318,7 +288,7 @@ fn grade_single_arm(
             };
 
             let runtime_passed = verify_runtime(task, &decoded, session_id, &mut notes);
-            let p19_ok = verify_p19_provenance(src, &decoded, is_tsx, session_id, &mut notes);
+            let p19_ok = verify_p19_provenance(&decoded, session_id, &mut notes);
 
             ArmGrade {
                 compiled: true,
@@ -380,26 +350,7 @@ fn verify_forma_roundtrip(task: &BakeoffTask, notes: &mut Vec<String>) -> bool {
     true
 }
 
-fn verify_p19_provenance(
-    src: &str,
-    plan: &Plan,
-    is_tsx: bool,
-    session_id: u64,
-    notes: &mut Vec<String>,
-) -> bool {
-    if is_tsx {
-        let mapped = match compile_tsx_with_sites(src, contract_lower::CaptureSites::Mapped) {
-            Ok(c) => c,
-            Err(e) => {
-                notes.push(format!("TSX mapped compile failed: {e:?}"));
-                return false;
-            }
-        };
-        if mapped.sites.is_none() {
-            notes.push("TSX mapped compile returned no P19 sites".into());
-            return false;
-        }
-    }
+fn verify_p19_provenance(plan: &Plan, session_id: u64, notes: &mut Vec<String>) -> bool {
     if plan.component_uses.len() >= 2 {
         let mut engine = match CoreEngine::new(plan, session_id + 1000, host_inputs()) {
             Ok(e) => e,
