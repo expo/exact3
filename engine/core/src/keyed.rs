@@ -349,6 +349,14 @@ pub(crate) struct Collections {
     row_site: Option<StyleSite>,
 }
 impl Collections {
+    pub(crate) async fn drop_async(self) {
+        self.parents
+            .drop_with_async(async |tree| tree.drop_async().await)
+            .await;
+        self.items.drop_async().await;
+        self.windows.drop_async().await;
+        self.window_owners.drop_async().await;
+    }
     pub fn new(session: u64) -> Self {
         Self {
             session,

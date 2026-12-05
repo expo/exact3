@@ -444,33 +444,9 @@ impl Forest {
         scope: &mut dyn Scope,
         kept: &dyn Kept,
     ) -> Result<Occurrences, Trap> {
-        let mut keyed = Vec::new();
-        let region_row = &self.regions[region as usize];
-        let len = region_row
-            .keys(
-                p,
-                scope,
-                Some(region),
-                kept,
-                |index, identity, key, value, bytes, own| {
-                    let item = value.clone();
-                    let k = Keyed {
-                        identity,
-                        key,
-                        item,
-                        bytes,
-                        own,
-                    };
-                    keyed.push((index, k));
-                    Ok(())
-                },
-            )
-            .map_err(|e| e.at(ReadSite::Region(region)))?;
-        Ok(Occurrences {
-            len,
-            keyed,
-            runs: None,
-        })
+        self.regions[region as usize]
+            .occurrences_with_runs(p, scope, region, kept)
+            .map_err(|e| e.at(ReadSite::Region(region)))
     }
 
     /// One occurrence of the keyed region `region` at `index`, the region's site at `path`

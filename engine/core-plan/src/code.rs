@@ -153,48 +153,86 @@ mod domain {
                 steps.push((pc, op, args[0]));
             }
             let row = b;
-            let [guard @ .., (_, Opcode::JumpIfFalse, other), (_, a, x), (_, Opcode::Jump, end), (at, b, y), (ret, Opcode::Return, _)] =
-                steps.as_slice()
-            else {
+            let Some(&(ret, Opcode::Return, _)) = steps.last() else {
                 return None;
             };
-            // A straight-line predicate can select either arm. It cannot supply a third
-            // result or transfer control past either of the two proven literals.
-            if other != at
-                || end != ret
-                || guard.is_empty()
-                || !guard.iter().all(|&(_, op, x)| {
-                    matches!(
-                        op,
-                        Opcode::LoadSlot
-                            | Opcode::LoadItem
-                            | Opcode::LoadIndex
-                            | Opcode::Field
-                            | Opcode::Str
-                            | Opcode::Number
-                            | Opcode::Bool
-                            | Opcode::Eq
-                            | Opcode::Not
-                    ) || (const { SELECT & crate::GUARD_CALLS != 0 }
-                        && super::guard_call(row, op, x))
-                })
-            {
-                return None;
-            }
-            if let [(_, Opcode::LoadSlot, slot)] = guard {
-                if p.type_(p.slot(SlotsId(*slot as u32)).ty).kind != exact_plan::TypeKind::Bool {
+            let mut rest = &steps[..steps.len() - 1];
+            let mut lits = Vec::new();
+            loop {
+                let Some(j) = rest
+                    .iter()
+                    .position(|&(_, op, _)| op == Opcode::JumpIfFalse)
+                else {
+                    if lits.is_empty() {
+                        return None;
+                    }
+                    let &[(_, b, y)] = rest else {
+                        return None;
+                    };
+                    lits.push(literal(p, b, y)?);
+                    break;
+                };
+                let guard = &rest[..j];
+                let (_, _, other) = rest[j];
+                if guard.is_empty()
+                    || !guard.iter().all(|&(_, op, x)| {
+                        matches!(
+                            op,
+                            Opcode::LoadSlot
+                                | Opcode::LoadDerive
+                                | Opcode::LoadResource
+                                | Opcode::PendingResource
+                                | Opcode::FailedResource
+                                | Opcode::PendingMutation
+                                | Opcode::FailedMutation
+                                | Opcode::LoadItem
+                                | Opcode::LoadIndex
+                                | Opcode::Field
+                                | Opcode::Str
+                                | Opcode::Number
+                                | Opcode::Bool
+                                | Opcode::Eq
+                                | Opcode::Ne
+                                | Opcode::Lt
+                                | Opcode::Le
+                                | Opcode::Gt
+                                | Opcode::Ge
+                                | Opcode::Not
+                        ) || (const { SELECT & crate::GUARD_CALLS != 0 }
+                            && super::guard_call(row, op, x))
+                    })
+                {
                     return None;
                 }
+                if let [(_, Opcode::LoadSlot, slot)] = guard {
+                    if p.type_(p.slot(SlotsId(*slot as u32)).ty).kind != exact_plan::TypeKind::Bool
+                    {
+                        return None;
+                    }
+                }
+                let [(_, a, x), (_, Opcode::Jump, end), tail @ ..] = &rest[j + 1..] else {
+                    return None;
+                };
+                if *end != ret || tail.first().map(|&(pc, _, _)| pc) != Some(other) {
+                    return None;
+                }
+                lits.push(literal(p, *a, *x)?);
+                rest = tail;
             }
-            let (a, x, b, y) = (*a, *x, *b, *y);
-            let a = literal(p, a, x)?;
-            let b = literal(p, b, y)?;
             // A word is present once. A style with identical arms can repeat a diagnostic.
-            if a == b {
-                return if allow_identical_arms { add(a) } else { None };
+            let mut unique: Vec<Value> = Vec::with_capacity(lits.len());
+            for v in lits {
+                if unique.contains(&v) {
+                    if !allow_identical_arms {
+                        return None;
+                    }
+                } else {
+                    unique.push(v);
+                }
             }
-            add(a)?;
-            add(b)?;
+            for v in unique {
+                add(v)?;
+            }
             return Some(());
         };
         if Some(slot) == p.router || p.slot(slot).owner.is_some() {

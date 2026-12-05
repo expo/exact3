@@ -33,7 +33,7 @@ pub fn own(body: &[u8]) -> bool {
 /// Whether a key's body reads nothing but its item (not even its index), so shifting an
 /// identical item to another position keeps its key and identity unchanged.
 #[inline]
-fn own_item_only(body: &[u8]) -> bool {
+pub(crate) fn own_item_only(body: &[u8]) -> bool {
     own_with(body, false)
 }
 

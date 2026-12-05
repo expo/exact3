@@ -1,11 +1,9 @@
 //! `1190/bounded-turns` (LLP 1190 C4): the calls a core layout turn makes that nothing
 //! interrupts, publication included, and what a host waits for.
 //!
-//! Every poll of the core's layout driver, alone and inside a product's turns, is one run
-//! and is judged against the bound: it is what a core that returned at its driver's
-//! checkpoints would give its host. The core polls those checkpoints to completion, so
-//! the host's run is the whole turn, and a release owner dropped with work queued frees
-//! it in one call: those readings are past the bound and held by name (`held.rs`).
+//! Every poll of the core's layout driver, alone and inside a product's resumable turns,
+//! and every host poll of `CoreSession::turn_async`, `Turn::remove_async` and layout
+//! retirement is one run and is judged against the 1,000,000-instruction bound.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "../../../layout/block/tests/bounded_runs/calibration.rs"]
 mod calibration;
@@ -284,17 +282,15 @@ fn cold(tree: usize, concrete: bool, sites: &[(&'static str, usize)]) -> Pass {
 }
 
 /// Every poll of every tree, each judged by its lower bound, and with the product's
-/// driver every call a host makes, bracketed whole: the core polls its checkpoints to
-/// completion within a turn, so the turn is the run a host waits for. A whole turn past
-/// the bound is held by its entry (`held::TURNS`).
+/// driver every host poll of `CoreSession::turn_async` and retirement, bracketed with no
+/// inner bracket.
 fn check(concrete: bool) {
     assert!(!cfg!(debug_assertions));
     let mut failures = vec![];
-    let mut whole_turns: Vec<(String, u64)> = vec![];
     // The readings past the bound raw of calls judged under it, the calls they are
     // readings of, and the calls among them with no reading under the bound raw.
     let (mut crossings, mut crossed, mut unresolved) = (0, 0, 0);
-    let mut longest_turn = (0, String::new());
+    let mut longest_host = (0, String::new());
     // The core's driver is read on the thirteen trees it was qualified on; the
     // paragraphs of 400,000 and 1,000,000 characters are the standalone solver's.
     for (index, tree) in Tree::ALL.into_iter().enumerate().take(Tree::SEAM) {
@@ -381,36 +377,80 @@ fn check(concrete: bool) {
         if concrete {
             continue;
         }
-        let turns: Vec<_> = (0..3).map(|_| product::turns(tree)).collect();
-        for (call, &(name, _)) in turns[0].iter().enumerate() {
-            let readings: Vec<(u64, u64)> = turns.iter().map(|turn| turn[call].1).collect();
-            let own = readings.iter().map(|r| r.1).min().unwrap();
-            let judged = readings
-                .iter()
-                .map(|&(n, s)| calibration::own_instructions(n, s, own));
-            let judged = judged.max().unwrap();
-            println!("TURN {} {name} {judged}", tree.name());
-            if judged > longest_turn.0 {
-                longest_turn = (judged, format!("{} {name}", tree.name()));
+        let mut host_passes: Vec<_> = (0..4).map(|_| product::turns(tree)).collect();
+        loop {
+            let first = &host_passes[0];
+            for p in &host_passes[1..] {
+                assert_eq!(p.sites, first.sites, "{tree:?} host checkpoint boundaries");
+                assert_eq!(
+                    p.samples.len(),
+                    first.samples.len(),
+                    "{tree:?} host checkpoints"
+                );
             }
-            // A call a run makes twice is named by its place among them.
-            let earlier = turns[0][..call].iter().filter(|c| c.0 == name).count();
-            let place = match earlier {
-                0 => String::new(),
-                n => format!(" {}", n + 1),
-            };
-            let turn = format!("{} {name}{place}", tree.name());
-            // A whole turn judged under the bound with a reading past it raw is named
-            // as a poll is; one judged past it is held by name below.
-            if judged <= BOUND {
-                let found = calibration::report(&format!("turn {turn}"), &readings, BOUND, None);
-                (crossings, crossed) = (crossings + found, crossed + usize::from(found != 0));
+            let mut quiet = true;
+            let mut reports = vec![];
+            let mut over = vec![];
+            for (site, &(name, start)) in first.sites.iter().enumerate() {
+                let end = first
+                    .sites
+                    .get(site + 1)
+                    .map_or(first.samples.len(), |s| s.1);
+                let mut peak = (0, 0, 0);
+                let mut raw = 0;
+                for i in start..end {
+                    let own = host_passes.iter().map(|p| p.samples[i].1).min().unwrap();
+                    let mut whole = vec![];
+                    for p in &host_passes {
+                        let (instructions, system) = p.samples[i];
+                        raw = raw.max(instructions);
+                        let cost = calibration::own_instructions(instructions, system, own);
+                        if cost > peak.0 {
+                            peak = (cost, i - start, system);
+                        }
+                        if !calibration::disturbed(instructions, system, own) {
+                            whole.push(instructions);
+                        }
+                        if instructions > BOUND {
+                            over.push((name, i - start, i));
+                        }
+                    }
+                    quiet &= whole.len() >= 2;
+                }
+                reports.push((name, peak, raw));
+            }
+            if !quiet && host_passes.len() < 9 {
+                host_passes.push(product::turns(tree));
+                continue;
+            }
+            if !quiet {
+                failures.push(format!("{tree:?} host unquiet"));
+            }
+            over.dedup();
+            for (name, step, i) in over {
+                let readings: Vec<(u64, u64)> = host_passes.iter().map(|p| p.samples[i]).collect();
+                let call = format!("host {} {name} step {step}", tree.name());
+                crossings += calibration::report(&call, &readings, BOUND, None);
+                crossed += 1;
                 if !calibration::crossings(&readings, BOUND).1 {
                     unresolved += 1;
-                    failures.push(format!("turn {turn} is unresolved"));
+                    failures.push(format!("{call} is unresolved"));
                 }
             }
-            whole_turns.push((turn, judged));
+            for (name, (cost, ordinal, _), raw) in reports {
+                println!(
+                    "HOST {} {name} {cost} raw {raw} step {ordinal} passes {}",
+                    tree.name(),
+                    host_passes.len()
+                );
+                if cost > longest_host.0 {
+                    longest_host = (cost, format!("{} {name} step {ordinal}", tree.name()));
+                }
+                if cost > BOUND {
+                    failures.push(format!("host {tree:?} {name} step {ordinal} {cost}"));
+                }
+            }
+            break;
         }
     }
     println!(
@@ -419,13 +459,8 @@ fn check(concrete: bool) {
         Tree::SEAM
     );
     if !concrete {
-        println!("TURN longest {} {}", longest_turn.1, longest_turn.0);
-        let past = whole_turns.iter().filter(|t| t.1 > BOUND).count();
-        println!(
-            "TURN {past} whole turns past the bound, held by {}",
-            held::ROW
-        );
-        failures.extend(held::verdict(&whole_turns, held::TURNS, held::stands()));
+        println!("HOST longest {} {}", longest_host.1, longest_host.0);
+        assert!(!held::stands(), "cost.turn-checkpoints is closed");
     }
     assert!(failures.is_empty(), "{failures:?}");
 }
@@ -466,21 +501,6 @@ fn judged(call: &str, passes: &[Vec<(u64, u64)>]) -> (u64, u64, usize) {
         }
     }
     (peak, raw, crossings)
-}
-
-/// The calls of a turn summed, on the pass that shows the most. A pass is judged as a
-/// whole turn's one bracket is: its instructions less what the kernel can have retired
-/// in its system time above the least any pass shows.
-fn largest_sum(passes: &[Vec<(u64, u64)>]) -> u64 {
-    let sum = |pass: &Vec<(u64, u64)>| {
-        let total = |part: fn(&(u64, u64)) -> u64| pass.iter().map(part).sum::<u64>();
-        (total(|call| call.0), total(|call| call.1))
-    };
-    let sums: Vec<(u64, u64)> = passes.iter().map(sum).collect();
-    let own = sums.iter().map(|s| s.1).min().unwrap();
-    let judged = sums.iter();
-    let judged = judged.map(|&(n, s)| calibration::own_instructions(n, s, own));
-    judged.max().unwrap()
 }
 
 /// One removal, of a box whose children stay as roots: the list's root, whose accepted
@@ -550,29 +570,27 @@ fn removal(list: bool) -> Vec<(u64, u64)> {
 fn a_box_with_many_children_is_unmounted_a_step_at_a_time() {
     assert!(!cfg!(debug_assertions));
     let mut failures = vec![];
-    // The calls of the turn summed are what a host waits for when the core loops on
-    // them: the most any pass shows is held by name, as a whole turn is, so a pass that
-    // grows is seen whatever the others read.
-    let mut turns = vec![];
     for (name, list) in [("list-root", true), ("mid-tree", false)] {
         let passes: Vec<_> = (0..4).map(|_| removal(list)).collect();
         let (peak, raw, crossings) = judged(&format!("unmount {name}"), &passes);
-        let turn = largest_sum(&passes);
-        let least = passes
-            .iter()
-            .map(|pass| pass.iter().map(|s| s.0).sum::<u64>());
         println!(
-            "END unmount {name} {peak} raw {raw}, {crossings} readings past the bound raw; \
-             the turn {turn} on its dearest pass ({} raw on its cheapest) in {} calls",
-            least.min().unwrap(),
+            "END driver unmount {name} {peak} raw {raw}, {crossings} readings past the bound raw in {} calls",
             passes[0].len()
         );
         if peak > BOUND {
-            failures.push(format!("{name} {peak}"));
+            failures.push(format!("driver {name} {peak}"));
         }
-        turns.push((format!("unmount {name}"), turn));
+        let core_passes: Vec<_> = (0..4).map(|_| product::core_removal(list)).collect();
+        let (core_peak, core_raw, core_crossings) =
+            judged(&format!("core unmount {name}"), &core_passes);
+        println!(
+            "END core unmount {name} {core_peak} raw {core_raw}, {core_crossings} readings past the bound raw in {} polls",
+            core_passes[0].len()
+        );
+        if core_peak > BOUND {
+            failures.push(format!("core {name} {core_peak}"));
+        }
     }
-    failures.extend(held::verdict(&turns, held::UNMOUNTS, held::stands()));
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 

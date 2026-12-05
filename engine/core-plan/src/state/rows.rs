@@ -247,7 +247,7 @@ impl Sole for Nest<'_> {
         let result = self.program.whole(
             p,
             at,
-            false,
+            true,
             scope,
             self.previous,
             self.writes,
@@ -858,15 +858,26 @@ impl Rows {
             let writes = &inner[id.as_str()];
             let mut whole = false;
             for (k, n) in kept.nested.iter().enumerate() {
+                let n_writes: LocalWrites<Value> = writes
+                    .iter()
+                    .filter(|(addr, _)| {
+                        addr.strip_prefix(n.rows.path.as_str())
+                            .is_some_and(|t| t.starts_with(':'))
+                    })
+                    .map(|(addr, write)| (addr.clone(), write.clone()))
+                    .collect();
+                if n_writes.is_empty() && !n.rows.reads_any(changed.iter()) {
+                    continue;
+                }
                 let Some(parent) = n.parent else {
                     whole = true;
                     break;
                 };
                 let mut out = None;
                 exact_core_regions::template::within(&n.frames, scope, &mut |scope| {
-                    let r = n
-                        .rows
-                        .turn(program, p, turn, parent, scope, changed, previous, writes);
+                    let r = n.rows.turn(
+                        program, p, turn, parent, scope, changed, previous, &n_writes,
+                    );
                     out = Some(r);
                     Ok(())
                 })?;
@@ -885,7 +896,15 @@ impl Rows {
                 }
             }
             if whole {
-                patch.nested.retain(|(n, ..)| *n != id);
+                let mut kept_nested = Vec::new();
+                for entry in patch.nested.drain(..) {
+                    if entry.0 == id {
+                        collect_dropped(&entry.2, &mut patch.dropped);
+                    } else {
+                        kept_nested.push(entry);
+                    }
+                }
+                patch.nested = kept_nested;
                 render.push((keyed, index));
             }
         }
@@ -1188,9 +1207,14 @@ pub(crate) fn kept(kept: &mut dyn Any) -> &mut Rows {
 }
 #[cfg(test)]
 impl Rows {
-    /// The nested regions the occurrences keep, with a placed parent.
+    /// The nested regions the occurrences keep, with a placed parent, at every depth.
     pub fn nested_placed(&self) -> usize {
-        let placed = |k: &Kept| k.nested.iter().filter(|n| n.parent.is_some()).count();
+        let placed = |k: &Kept| {
+            k.nested
+                .iter()
+                .map(|n| usize::from(n.parent.is_some()) + n.rows.nested_placed())
+                .sum::<usize>()
+        };
         self.kept.iter().map(placed).sum()
     }
     /// The region's charge, and the limit it is checked against.
@@ -1240,6 +1264,14 @@ fn find(turn: &Turn<'_>, parent: SlotId, slots: &[SlotId], path: &str) -> Option
         }
     }
     None
+}
+
+/// Every slot dropped by `patch` and its nested patches, added to `out`.
+fn collect_dropped(patch: &Patch, out: &mut Vec<SlotId>) {
+    out.extend_from_slice(&patch.dropped);
+    for (_, _, nested) in &patch.nested {
+        collect_dropped(nested, out);
+    }
 }
 
 /// Every slot at or under `id`, through the keyed collections mounted below it, added to

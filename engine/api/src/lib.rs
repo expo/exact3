@@ -519,6 +519,12 @@ pub trait Engine {
     /// even if `before` is past it. A reader requesting a forgotten index starts
     /// at the oldest record still kept.
     fn forget_turns(&mut self, _before: u64) {}
+    /// Poll one bounded step of closing and releasing retained layout storage.
+    /// Returns `true` when nothing remains to release, leaving the engine ready
+    /// to drop in bounded work.
+    fn retire_step(&mut self) -> bool {
+        true
+    }
 }
 /// The time and tolerance of the session clock's earliest deadline (LLP 1172.005 E1, E13).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

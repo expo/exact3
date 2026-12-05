@@ -762,3 +762,147 @@ fn a_grow_and_a_shrink_at_the_regions_limit_fit() {
         }
     }
 }
+
+/// Keyed regions nested more than one level deep are kept at every depth: a change read
+/// only by one leaf renders only that leaf occurrence, a local write inside a depth-2 leaf
+/// renders only that leaf, and edits at every depth (and refused edits) equal a cold boot.
+#[test]
+fn deeply_nested_kept_rows_render_only_changed_leaves_and_equal_a_cold_boot() {
+    let groups: [&[&str]; 2] = [&["g1", "g2"], &["g2", "g3", "g1"]];
+    let sections: [&[&str]; 3] = [&["s1", "s2"], &["s2", "s3", "s1"], &[]];
+    let leaves: [&[&str]; 3] = [&["a", "b", "c"], &["c", "a", "d"], &["b"]];
+    let quoted = |l: &[&str]| {
+        let items: Vec<String> = l.iter().map(|s| format!("\"{s}\"")).collect();
+        format!("[{}]", items.join(", "))
+    };
+    let source = |g: &[&str], sec: &[&str], lv: &[&str], tag: &str| {
+        let mut s = format!(
+            "component App\n  state groups = {}\n  state sections = {}\n  state leaves = {}\n  state tag = \"{}\"\n",
+            quoted(g),
+            quoted(sec),
+            quoted(lv),
+            tag
+        );
+        for (i, l) in groups.iter().enumerate() {
+            s += &format!("  action setG{i}\n    groups = {}\n", quoted(l));
+        }
+        for (i, l) in sections.iter().enumerate() {
+            s += &format!("  action setS{i}\n    sections = {}\n", quoted(l));
+        }
+        for (i, l) in leaves.iter().enumerate() {
+            s += &format!("  action setL{i}\n    leaves = {}\n", quoted(l));
+        }
+        s += "  action bumpTag\n    tag = \"t2\"\n";
+        s + "  view\n    view\n      for g in groups key=g\n        view\n          for s in sections key=s\n            view\n              for item in leaves key=item\n                text (g == \"g1\" and s == \"s1\" and item == \"a\" ? `${g}:${s}:${item}:${tag}` : `${g}:${s}:${item}`)\n"
+    };
+    let shown = |s: &Session| {
+        let scene = s.reader();
+        let outer = scene.child_order(scene.node_at(0).unwrap().id);
+        let mut out = vec![];
+        for i in 0..outer.len() {
+            let mid = scene.child_order(outer.get(i).unwrap());
+            for j in 0..mid.len() {
+                let inner = scene.child_order(mid.get(j).unwrap());
+                for k in 0..inner.len() {
+                    let node = scene.get(inner.get(k).unwrap()).unwrap();
+                    out.push(node.text.try_string().unwrap());
+                }
+                out.push("/".into());
+            }
+            out.push("|".into());
+        }
+        out
+    };
+    let kept = |s: &Session| {
+        let region = s.state.as_ref().unwrap().region.as_ref().unwrap();
+        let kept = region.rows.as_ref().unwrap().1.as_ref();
+        kept.downcast_ref::<rows::Rows>().unwrap().nested_placed()
+    };
+    let plan = compile(&source(groups[0], sections[0], leaves[0], "t1"));
+    let mut live = crate::boot(&plan, 1, Default::default()).unwrap();
+    // 2 outer groups -> 2 level-1 nested regions + 2 * 2 level-2 nested regions = 6.
+    assert_eq!(kept(&live), 6, "every depth-1 and depth-2 region is placed");
+
+    // Changing `tag` is read only by (g1, s1, a): exactly 1 leaf node renders.
+    let before_evals = live.state.as_ref().unwrap().evaluations;
+    live.action(ActionsId(8), &[]).unwrap();
+    assert_eq!(
+        live.state.as_ref().unwrap().evaluations - before_evals,
+        1,
+        "only the single depth-2 leaf reading tag must render"
+    );
+    let cold_tag = compile(&source(groups[0], sections[0], leaves[0], "t2"));
+    let cold = crate::boot(&cold_tag, 2, Default::default()).unwrap();
+    assert_eq!(shown(&live), shown(&cold));
+    #[cfg(debug_assertions)]
+    assert_eq!(live.retained(), cold.retained());
+
+    // Walk edits across all 3 levels + refused edits.
+    let (mut gi, mut si, mut li) = (0, 0, 0);
+    // Actions: 0..2 groups, 2..5 sections, 5..8 leaves
+    let walk = [6, 3, 1, 7, 4, 2, 5, 0, 6];
+    for (step, &action) in walk.iter().enumerate() {
+        if step % 3 == 1 {
+            let before = shown(&live);
+            let refused = live.action_with(ActionsId(action as u32), &[], |_, _| {
+                Err(CoreFault::BudgetExceeded)
+            });
+            assert!(refused.is_err());
+            assert_eq!(shown(&live), before, "refused edit at step {step}");
+        }
+        live.action(ActionsId(action as u32), &[]).unwrap();
+        if action < 2 {
+            gi = action;
+        } else if action < 5 {
+            si = action - 2;
+        } else {
+            li = action - 5;
+        }
+        let cold_plan = compile(&source(groups[gi], sections[si], leaves[li], "t2"));
+        let cold = crate::boot(&cold_plan, 2, Default::default()).unwrap();
+        assert_eq!(shown(&live), shown(&cold), "step {step}");
+        #[cfg(debug_assertions)]
+        assert_eq!(live.retained(), cold.retained(), "step {step}");
+        let expected_placed = groups[gi].len() + groups[gi].len() * sections[si].len();
+        assert_eq!(kept(&live), expected_placed, "step {step}");
+    }
+
+    // Local state inside a depth-2 leaf occurrence updates only that leaf.
+    let local_source = r#"component App
+  state groups = ["g1", "g2"]
+  state sections = ["s1", "s2"]
+  state leaves = ["a", "b", "c"]
+  view
+    view
+      for g in groups key=g
+        view
+          for s in sections key=s
+            view
+              for item in leaves key=item
+                Leaf(label=`${g}:${s}:${item}`, id=`btn-${g}-${s}-${item}`)
+
+component Leaf
+  props
+    label: string
+    id: string
+  state clicks = 0
+  action bump
+    clicks = clicks + 1
+  view
+    button testId=id press=bump
+      text `${label}:${clicks}`
+"#;
+    let lp = compile(local_source);
+    let mut ls = crate::boot(&lp, 3, Default::default()).unwrap();
+    assert_eq!(kept(&ls), 6);
+    let target = ls.target("btn-g2-s2-b").unwrap();
+    let before_evals = ls.state.as_ref().unwrap().evaluations;
+    ls.dispatch(target, EventKind::Press, None).unwrap();
+    // Button + its Text child = 2 nodes rendered (only the one clicked leaf occurrence).
+    assert_eq!(ls.state.as_ref().unwrap().evaluations - before_evals, 2);
+    let child = ls.reader().child_order(target).get(0).unwrap();
+    assert_eq!(
+        ls.reader().get(child).unwrap().text.try_string().unwrap(),
+        "g2:s2:b:1"
+    );
+}

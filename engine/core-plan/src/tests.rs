@@ -404,3 +404,55 @@ fn boot_takes_admission_only_from_the_plan_it_admitted() {
     assert!(std::ptr::eq(admitted.plan(), &*p));
     admitted.boot(1, space, "/", 0.).unwrap();
 }
+
+#[test]
+fn chained_and_resource_guarded_computed_styles_admit_and_refuse_open_arms() {
+    let source = r##"shape Status
+  ready: bool
+
+source status() as shape Status
+  url "https://status.example/read"
+
+component App
+  state stage = 0
+  derive active = stage != 0
+  resource state_res = status() as shape Status
+  view
+    view background-color=(stage == 0 ? "#111111" : stage < 2 ? "#222222" : "#333333")
+      text "ok" color=(active ? "#444444" : "#555555")
+      text "res" color=(pending(state_res) ? "#666666" : failed(state_res) ? "#777777" : "#888888")
+"##;
+    let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let report = Links {
+        fetches: Some(exact_core_fetch::FETCHES),
+        ..DYNAMIC
+    }
+    .admit(&plan)
+    .unwrap();
+    assert!(report.missing.is_empty(), "{:?}", report.missing);
+
+    // An arm whose result is not a closed literal is still refused as style-binding.computed.
+    let open = r##"component App
+  state stage = 0
+  state custom = "#999999"
+  view
+    view background-color=(stage == 0 ? "#111111" : custom)
+"##;
+    let open_plan = Plan::decode(&contract::compile(open).unwrap().encode()).unwrap();
+    let open_report = admit(&open_plan).unwrap();
+    assert_eq!(
+        open_report.missing.get("style-binding.computed"),
+        Some(&1),
+        "{:?}",
+        open_report.missing
+    );
+
+    // web-fixture/viewport-pointer is now admitted whole and boots cleanly.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/web-fixture/viewport-pointer/app.contract");
+    let vp = Plan::decode(&contract::compile_path(&path).unwrap().encode()).unwrap();
+    let vp_report = admit(&vp).unwrap();
+    assert!(vp_report.missing.is_empty(), "{:?}", vp_report.missing);
+    let space = Constraints::new(640, 640);
+    boot_linked::<true, { u16::MAX }>(&vp, 1, space, "/", 0., DYNAMIC).unwrap();
+}

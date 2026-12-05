@@ -237,6 +237,31 @@ impl Arena {
         }
     }
 
+    fn release_step(&mut self, stack: &mut Vec<usize>, limit: usize) {
+        let mut done = 0usize;
+        while done < limit {
+            let Some(index) = stack.pop() else {
+                break;
+            };
+            let slot = &mut self[index];
+            let remaining = slot.owners.get() - 1;
+            slot.owners.set(remaining);
+            if remaining != 0 {
+                continue;
+            }
+            let node = core::mem::replace(&mut slot.node, Node::Free);
+            if index != 0 {
+                self.pages.vacate(index - 1, self.levels);
+                self.pages.trim(&mut self.levels);
+            }
+            if let Node::Fork { children, .. } = node {
+                stack.push(children[1]);
+                stack.push(children[0]);
+            }
+            done += 1;
+        }
+    }
+
     fn allocate(&mut self, node: Node) -> Result<usize, CoreFault> {
         let slot = Slot {
             owners: Cell::new(1),
@@ -440,10 +465,25 @@ impl Clone for Storage {
 }
 impl Drop for Storage {
     fn drop(&mut self) {
-        self.arena.borrow_mut().release(self.root);
+        if self.root != usize::MAX {
+            self.arena.borrow_mut().release(self.root);
+        }
     }
 }
 impl Storage {
+    pub(super) async fn drop_async(mut self) {
+        let root = core::mem::replace(&mut self.root, usize::MAX);
+        if root == usize::MAX {
+            return;
+        }
+        let mut stack = alloc::vec![root];
+        while !stack.is_empty() {
+            self.arena.borrow_mut().release_step(&mut stack, 64);
+            if !stack.is_empty() {
+                crate::stepped::yield_checkpoint().await;
+            }
+        }
+    }
     #[cfg(debug_assertions)]
     pub(super) fn copied(&self) -> (u64, u64) {
         self.arena.borrow().copied

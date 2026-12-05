@@ -270,6 +270,8 @@ pub struct LayoutCounters {
     pub restyle_visits: u64,
     /// The words of the set of named boxes that a body change read to find them.
     pub named_reads: u64,
+    /// Root-mask checks performed when skipping roots already restyled on a body change.
+    pub named_root_checks: u64,
     pub custom_property_steps: u64,
     /// Host text questions: receipts, unwrapped and minimum-content measurements.
     pub host_measurements: u64,
@@ -523,6 +525,14 @@ impl LayoutSeam {
             while !d.commit() {}
         }
     }
+    pub(crate) async fn commit_async(&mut self, driver: &mut Option<Box<dyn LayoutDriver>>) {
+        self.needs_flush = false;
+        if let Some(d) = driver.as_mut() {
+            while !d.commit() {
+                crate::stepped::yield_checkpoint().await;
+            }
+        }
+    }
     pub(crate) fn rollback(&mut self, driver: &mut Option<Box<dyn LayoutDriver>>) {
         self.needs_flush = false;
         if let Some(d) = driver.as_mut() {
@@ -530,6 +540,23 @@ impl LayoutSeam {
                 if let Some(n) = d.rollback() {
                     break n;
                 }
+            };
+            #[cfg(debug_assertions)]
+            {
+                self.counters.rollback_records_replayed += replayed;
+            }
+            #[cfg(not(debug_assertions))]
+            let _ = replayed;
+        }
+    }
+    pub(crate) async fn rollback_async(&mut self, driver: &mut Option<Box<dyn LayoutDriver>>) {
+        self.needs_flush = false;
+        if let Some(d) = driver.as_mut() {
+            let replayed = loop {
+                if let Some(n) = d.rollback() {
+                    break n;
+                }
+                crate::stepped::yield_checkpoint().await;
             };
             #[cfg(debug_assertions)]
             {
@@ -862,6 +889,67 @@ impl LayoutSeam {
         self.needs_flush = true;
         Ok(())
     }
+    pub(crate) async fn unmount_async(
+        &mut self,
+        id: SlotId,
+        j: &mut TxnJournal,
+        driver: &mut Option<Box<dyn LayoutDriver>>,
+    ) -> Result<(), CoreFault> {
+        let Some(row) = self.rows.get(id) else {
+            return Ok(());
+        };
+        let (parent, prev, next, mut child) = (row.parent, row.prev, row.next, row.first);
+        let (named, inherits) = {
+            let style = row.style.get();
+            (style.named, style.inherits)
+        };
+        self.subscribe(id, inherits, 0, j)?;
+        self.depends(id, named, false, j)?;
+        if let Some(p) = parent {
+            if let Some(prev) = prev {
+                self.edit(prev, j)?.next = next;
+            } else {
+                self.edit(p, j)?.first = next;
+            }
+            if let Some(next) = next {
+                self.edit(next, j)?.prev = prev;
+            } else {
+                self.edit(p, j)?.last = prev;
+                if let Some(prev) = prev {
+                    self.last(prev, true, j, driver)?;
+                }
+            }
+        }
+        if let Some(d) = driver.as_mut() {
+            while !d.unmount(id)? {
+                crate::stepped::yield_checkpoint().await;
+            }
+        }
+        let mut promoted = 0usize;
+        while let Some(c) = child {
+            if promoted != 0 && promoted % 4 == 0 {
+                crate::stepped::yield_checkpoint().await;
+            }
+            promoted += 1;
+            let row = self.edit(c, j)?;
+            row.inherit_next = None;
+            row.inherit_prev = None;
+            child = row.next;
+            row.parent = None;
+            row.prev = None;
+            row.next = None;
+            let space = row.space;
+            row.site.last(&mut row.state, false)?;
+            if let Some(d) = driver.as_mut() {
+                d.constrain_root(c, space)?;
+            }
+            self.restyle(c, j, driver)?;
+        }
+        self.log(id, j)?;
+        self.rows.remove(id);
+        self.needs_flush = true;
+        Ok(())
+    }
     pub(crate) fn set_text(
         &mut self,
         id: SlotId,
@@ -946,6 +1034,14 @@ impl LayoutSeam {
             self.counters.named_reads += 1;
         }
     }
+    /// Count a root-mask check while skipping roots already restyled on a body change.
+    #[inline]
+    pub(crate) fn count_named_root_check(&mut self) {
+        #[cfg(debug_assertions)]
+        {
+            self.counters.named_root_checks += 1;
+        }
+    }
     /// Mark a box whose style starts from a named style, or no longer does, as a dependent
     /// of the body. The set is made and grows through the named styles' link, which a
     /// session that can mount such a box holds.
@@ -1019,62 +1115,47 @@ impl LayoutSeam {
         }
         Ok(())
     }
-    pub(crate) fn flush(
-        &mut self,
+    fn apply_delta(
+        rows: &mut PagedColumn<LayoutRow>,
         j: &mut TxnJournal,
-        links: &mut LayoutLinks,
+        delta: LayoutDelta,
     ) -> Result<(), CoreFault> {
-        if !self.needs_flush {
+        let Some(cur) = rows.get(delta.id) else {
+            return Ok(());
+        };
+        // A text's first line is published beside its box: a baseline that moves
+        // inside a box whose own baseline is held at its height is a change.
+        #[cfg(exact_typography)]
+        let first_line = cur.content_baseline == points(delta.first_line).to_bits();
+        #[cfg(not(exact_typography))]
+        let first_line = true;
+        if cur.rect == delta.rect
+            && cur.baseline == delta.baseline
+            && cur.participates == delta.participates
+            && cur.scroll == delta.scroll
+            && first_line
+        {
             return Ok(());
         }
-        let Some(driver) = links.driver.as_mut() else {
-            return Err(CoreFault::InvalidPlan);
-        };
-        let rows = &mut self.rows;
-        let mut emit = |delta: LayoutDelta| {
-            let Some(cur) = rows.get(delta.id) else {
-                return Ok(());
-            };
-            // A text's first line is published beside its box: a baseline that moves
-            // inside a box whose own baseline is held at its height is a change.
-            #[cfg(exact_typography)]
-            let first_line = cur.content_baseline == points(delta.first_line).to_bits();
-            #[cfg(not(exact_typography))]
-            let first_line = true;
-            if cur.rect == delta.rect
-                && cur.baseline == delta.baseline
-                && cur.participates == delta.participates
-                && cur.scroll == delta.scroll
-                && first_line
-            {
-                return Ok(());
-            }
-            j.before_layout(delta.id, rows)?;
-            let r = rows
-                .rows
-                .get_mut(delta.id.slot)
-                .and_then(Option::as_mut)
-                .filter(|(g, _)| *g == delta.id.generation)
-                .map(|(_, r)| r)
-                .ok_or(CoreFault::StaleSlot)?;
-            r.rect = delta.rect;
-            r.baseline = delta.baseline;
-            r.participates = delta.participates;
-            r.scroll = delta.scroll;
-            #[cfg(exact_typography)]
-            {
-                r.content_baseline = points(delta.first_line).to_bits();
-            }
-            Ok(())
-        };
-        let mut work = driver.flush(&links.text, &mut emit);
-        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-        let stats = loop {
-            if let core::task::Poll::Ready(result) = work.as_mut().poll(&mut cx) {
-                break result?;
-            }
-        };
-
+        j.before_layout(delta.id, rows)?;
+        let r = rows
+            .rows
+            .get_mut(delta.id.slot)
+            .and_then(Option::as_mut)
+            .filter(|(g, _)| *g == delta.id.generation)
+            .map(|(_, r)| r)
+            .ok_or(CoreFault::StaleSlot)?;
+        r.rect = delta.rect;
+        r.baseline = delta.baseline;
+        r.participates = delta.participates;
+        r.scroll = delta.scroll;
+        #[cfg(exact_typography)]
+        {
+            r.content_baseline = points(delta.first_line).to_bits();
+        }
+        Ok(())
+    }
+    fn record_flush_stats(&mut self, stats: DriverStats) {
         #[cfg(debug_assertions)]
         {
             self.counters.solver_work += stats.solver_work;
@@ -1089,6 +1170,49 @@ impl LayoutSeam {
         #[cfg(not(debug_assertions))]
         let _ = stats;
         self.needs_flush = false;
+    }
+    pub(crate) fn flush(
+        &mut self,
+        j: &mut TxnJournal,
+        links: &mut LayoutLinks,
+    ) -> Result<(), CoreFault> {
+        if !self.needs_flush {
+            return Ok(());
+        }
+        let Some(driver) = links.driver.as_mut() else {
+            return Err(CoreFault::InvalidPlan);
+        };
+        let stats = {
+            let rows = &mut self.rows;
+            let mut emit = |delta: LayoutDelta| Self::apply_delta(rows, j, delta);
+            let mut work = driver.flush(&links.text, &mut emit);
+            let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+            loop {
+                if let core::task::Poll::Ready(result) = work.as_mut().poll(&mut cx) {
+                    break result?;
+                }
+            }
+        };
+        self.record_flush_stats(stats);
+        Ok(())
+    }
+    pub(crate) async fn flush_async(
+        &mut self,
+        j: &mut TxnJournal,
+        links: &mut LayoutLinks,
+    ) -> Result<(), CoreFault> {
+        if !self.needs_flush {
+            return Ok(());
+        }
+        let Some(driver) = links.driver.as_mut() else {
+            return Err(CoreFault::InvalidPlan);
+        };
+        let stats = {
+            let rows = &mut self.rows;
+            let mut emit = |delta: LayoutDelta| Self::apply_delta(rows, j, delta);
+            driver.flush(&links.text, &mut emit).await?
+        };
+        self.record_flush_stats(stats);
         Ok(())
     }
 }

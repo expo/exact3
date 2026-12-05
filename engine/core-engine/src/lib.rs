@@ -1024,6 +1024,21 @@ where
             session.forget_outcomes();
         }
     }
+
+    fn retire_step(&mut self) -> bool {
+        if self.session.is_some() {
+            let retired = self.take_layout_retirement();
+            self.session = None;
+            self.closed = retired;
+        }
+        if let Some(queue) = self.closed.as_mut() {
+            if !queue() {
+                return false;
+            }
+            self.closed = None;
+        }
+        true
+    }
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16> Deadlines
@@ -1371,6 +1386,49 @@ mod initial_tests {
         let mut plain = super::measure_paragraph(kernel);
         plain.line_clamp += 1;
         assert_ne!(plain, Paragraph::from_style(&Default::default()));
+    }
+
+    #[test]
+    fn engine_retire_step_releases_open_session_incrementally() {
+        use exact_engine_api::{Engine, Metrics, StyledPlatform, Viewport};
+        struct Fixed;
+        impl StyledPlatform for Fixed {
+            fn measure(&self, _r: &exact_scene::text::Measurement<'_>) -> Metrics {
+                Metrics {
+                    width: 40.,
+                    height: 16.,
+                    baseline: 12.,
+                }
+            }
+        }
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
+        let plan =
+            exact_plan::Plan::decode(&contract::compile_path(&path).unwrap().encode()).unwrap();
+        let mut engine = super::CoreEngine::new(
+            &plan,
+            1,
+            super::HostInputs {
+                viewport: Viewport {
+                    width: 390.,
+                    height: 844.,
+                    font: 16.,
+                },
+                platform: Box::new(Fixed),
+                column: exact_core_plan::StyleColumn::Web,
+            },
+        )
+        .unwrap();
+        engine.open("/").unwrap();
+        assert!(engine.session.is_some());
+        let mut steps = 0usize;
+        while !engine.retire_step() {
+            steps += 1;
+            assert!(steps < 10_000);
+        }
+        assert!(engine.session.is_none());
+        assert!(engine.closed.is_none());
+        assert!(engine.retire_step());
     }
 }
 #[cfg(test)]

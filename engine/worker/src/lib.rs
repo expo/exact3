@@ -269,6 +269,9 @@ where
                             &wake,
                         );
                     }
+                    while !e.retire_step() {
+                        std::thread::yield_now();
+                    }
                 }));
                 let mut s = thread.state.lock().unwrap();
                 s.stopping = true;

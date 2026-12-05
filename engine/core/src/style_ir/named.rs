@@ -197,14 +197,37 @@ fn toggle(held: &mut Held, slot: u32) {
 }
 /// Restyle each marked box at the body the seam now holds, but for the roots, which the
 /// caller has restyled: a named root is visited once. The pages read are the pages that
-/// hold a mark, each counted. A restyle at another body leaves a box's start as it was,
-/// so the pages listed and the word read stand while their boxes are restyled.
+/// hold a mark, each counted, and roots already restyled are masked out per page via a
+/// page bitmask (O(1) per page, counted in `named_root_checks`). A restyle at another body
+/// leaves a box's start as it was, so the pages listed and the word read stand while their
+/// boxes are restyled.
 fn restyle(
     seam: &mut LayoutSeam,
     roots: &[SlotId],
     j: &mut TxnJournal,
     driver: &mut Option<Box<dyn LayoutDriver>>,
 ) -> Result<(), CoreFault> {
+    let root_masks = if roots.len() > 1 {
+        let mut masks = crate::directory::Directory::<u64>::default();
+        for &root in roots {
+            let page = u64::from(root.slot / u64::BITS);
+            let bit = 1u64 << (root.slot % u64::BITS);
+            if let Some(word) = masks.get_mut(page) {
+                *word |= bit;
+            } else {
+                masks.put(page, bit);
+            }
+        }
+        Some(masks)
+    } else {
+        None
+    };
+    let single_root = (roots.len() == 1).then(|| {
+        (
+            roots[0].slot / u64::BITS,
+            1u64 << (roots[0].slot % u64::BITS),
+        )
+    });
     let mut at = 0;
     let page = |seam: &LayoutSeam, at: usize| {
         let held = seam.named.as_deref()?;
@@ -213,12 +236,20 @@ fn restyle(
     };
     while let Some((page, mut marked)) = page(seam, at) {
         seam.count_named_read();
+        if let Some((root_page, bit)) = single_root {
+            seam.count_named_root_check();
+            if root_page == page {
+                marked &= !bit;
+            }
+        } else if let Some(masks) = &root_masks {
+            seam.count_named_root_check();
+            if let Some(&mask) = masks.get(u64::from(page)) {
+                marked &= !mask;
+            }
+        }
         while marked != 0 {
             let slot = page * u64::BITS + marked.trailing_zeros();
             marked &= marked - 1;
-            if roots.iter().any(|root| root.slot == slot) {
-                continue;
-            }
             let held = seam.rows.rows.get(slot).and_then(Option::as_ref);
             let generation = held.ok_or(CoreFault::StaleSlot)?.0;
             seam.restyle(SlotId { slot, generation }, j, driver)?;

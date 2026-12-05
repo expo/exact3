@@ -151,6 +151,42 @@ impl<T: Clone> Tree<T> {
     fn len(&self) -> u32 {
         self.root.as_ref().map_or(0, |r| r.len)
     }
+    async fn drop_async(self) {
+        self.drop_with_async(async |_| {}).await;
+    }
+    async fn drop_with_async<F>(mut self, mut drop_val: F)
+    where
+        F: AsyncFnMut(T),
+    {
+        let Some(root) = self.root.take() else {
+            return;
+        };
+        let mut stack = alloc::vec![root];
+        let mut dropped = 0usize;
+        while let Some(link) = stack.pop() {
+            let Some(page) = link.page.take_sole() else {
+                continue;
+            };
+            match page {
+                Page::Branch(children) => {
+                    for child in children.into_iter().flatten() {
+                        stack.push(child);
+                    }
+                }
+                Page::Leaf { rows, .. } => {
+                    for row in rows.into_iter().flatten() {
+                        if let Some(val) = row.take_sole() {
+                            drop_val(val).await;
+                        }
+                    }
+                }
+            }
+            dropped += 1;
+            if dropped % 16 == 0 {
+                crate::stepped::yield_checkpoint().await;
+            }
+        }
+    }
     fn get(&self, slot: u32) -> Option<T> {
         self.at(slot, |r| self.read_row(r))
     }
@@ -385,6 +421,17 @@ pub enum TextQuery<'a> {
 }
 
 impl ReaderProjection {
+    pub(crate) async fn drop_async(self) {
+        self.nodes.drop_async().await;
+        if let Some(directed) = self.directed {
+            directed.drop_async().await;
+        }
+        self.orders
+            .drop_with_async(async |order| order.drop_async().await)
+            .await;
+        self.extended.drop_async().await;
+        self.numbers.drop_async().await;
+    }
     #[cfg(debug_assertions)]
     pub(crate) fn reclaims(&self) -> u64 {
         self.nodes.pool.reclaims()
@@ -667,6 +714,14 @@ pub(crate) struct Pending {
     bytes: usize,
 }
 impl Pending {
+    pub(crate) async fn drop_async(self) {
+        self.edits.drop_async().await;
+        if let Some(children) = self.children {
+            children
+                .drop_with_async(async |p| p.drop_async().await)
+                .await;
+        }
+    }
     pub fn any(&self) -> bool {
         self.edits.len() != 0 || self.children.as_ref().is_some_and(|t| t.len() != 0)
     }
@@ -692,22 +747,41 @@ impl Pending {
         epoch: u64,
         #[cfg(debug_assertions)] counts: &mut CoreCounters,
     ) -> Result<(), CoreFault> {
+        self.splice_edits(
+            batch.base,
+            batch.parent,
+            &batch.edits,
+            reader,
+            epoch,
+            #[cfg(debug_assertions)]
+            counts,
+        )
+    }
+    pub(crate) fn splice_edits(
+        &mut self,
+        base: SceneBase,
+        parent: SlotId,
+        edits: &[SpliceEdit],
+        reader: &mut ReaderProjection,
+        epoch: u64,
+        #[cfg(debug_assertions)] counts: &mut CoreCounters,
+    ) -> Result<(), CoreFault> {
         let children = self.children.get_or_insert_with(Default::default);
-        let old = children.get(batch.parent.slot);
-        let mut p = old.clone().unwrap_or_else(|| {
-            PendingSplices::new(batch.base, batch.parent, reader.child_order(batch.parent))
-        });
+        let old = children.get(parent.slot);
+        let mut p = old
+            .clone()
+            .unwrap_or_else(|| PendingSplices::new(base, parent, reader.child_order(parent)));
         // Acknowledging a flight changes the named base, but the suffix already
         // references precisely that order. Other parents may have advanced the epoch.
-        p.base = batch.base;
+        p.base = base;
         let next = coalesce_splices(
             &p,
             TurnSplices {
-                base: batch.base,
-                parent: batch.parent,
+                base,
+                parent,
                 head: epoch,
                 anchors: &[],
-                edits: &batch.edits,
+                edits,
             },
         )?;
         let bytes = next.encoded_len();
@@ -715,12 +789,12 @@ impl Pending {
             .checked_add(bytes)
             .ok_or(CoreFault::IntegerOverflow)?;
         if next.order().is_empty() {
-            reader.orders.remove(batch.parent.bits())
+            reader.orders.remove(parent.bits())
         } else {
-            reader.orders.put(batch.parent.bits(), next.order().clone())
+            reader.orders.put(parent.bits(), next.order().clone())
         }
         children.set(
-            batch.parent.slot,
+            parent.slot,
             (bytes != 0).then_some(next),
             #[cfg(debug_assertions)]
             counts,

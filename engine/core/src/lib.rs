@@ -19,6 +19,7 @@ pub mod scene_names;
 mod shared;
 pub mod slot;
 pub mod splices;
+pub mod stepped;
 pub mod style_ir;
 pub mod table_work;
 pub mod vm;

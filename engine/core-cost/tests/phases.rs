@@ -81,7 +81,14 @@ const MOUNTED_BYTES_A_NOTE: usize = 1_950;
 /// The reading restated at 9,478: a row's style is an entry of the layout seam's pool, a
 /// 16-byte handle where it was an 8-byte pointer, so that a turn which has to allocate a
 /// style can be refused it. A note has two boxes.
-const STYLE_HANDLE_BYTES_A_NOTE: usize = 16;
+/// The reading restated at 8,710: a flex column lays out an independently sized static
+/// block/button row in one pass when no descendant reads definite block size, keeping one
+/// fragment per box instead of separate Measure and Layout fragments (768 bytes saved per
+/// note; 750 held to).
+const SINGLE_PASS_BYTES_A_NOTE: usize = 750;
+/// Peak heap growth per added note during the list-reply phase (11,753 bytes read at
+/// 10,000 notes; bounded at 12,000).
+const PEAK_BYTES_A_NOTE: usize = 12_000;
 
 #[test]
 #[ignore = "release heap readings by phase at 10, 1,000 and 10,000 notes"]
@@ -99,16 +106,23 @@ fn notes_memory_by_phase() {
                 "current_peak": ip, "core_live": cl, "core_peak": cp});
             println!("PHASE {line}");
         }
-        held.push((n, core[3].1));
+        held.push((n, core[3].1, core[1].2));
     }
     let (small, large) = (held[0].1, held.last().unwrap().1);
     let a_note = (large - small) / (10_000 - 10);
-    println!("CORE a note after typing: {a_note} bytes");
+    let peak_a_note = (held.last().unwrap().2 - held[0].2) / (10_000 - 10);
+    println!("CORE a note after typing: {a_note} bytes, list-reply peak: {peak_a_note} bytes/note");
     assert!(a_note <= CORE_BYTES_A_NOTE, "{a_note} bytes a note");
-    let grown =
-        RESERVED_BYTES_A_NOTE + KEYWORD_BYTES_A_NOTE + DIRECTORY_BYTES_A_NOTE - ROW_BYTES_A_NOTE;
-    let grown = grown - MOUNTED_BYTES_A_NOTE + STYLE_HANDLE_BYTES_A_NOTE;
+    let grown = RESERVED_BYTES_A_NOTE + KEYWORD_BYTES_A_NOTE + DIRECTORY_BYTES_A_NOTE
+        - ROW_BYTES_A_NOTE
+        - MOUNTED_BYTES_A_NOTE
+        + 16
+        - SINGLE_PASS_BYTES_A_NOTE;
     assert!(a_note <= grown, "{a_note} bytes a note, over {grown}");
+    assert!(
+        peak_a_note <= PEAK_BYTES_A_NOTE,
+        "{peak_a_note} peak bytes a note, over {PEAK_BYTES_A_NOTE}"
+    );
 }
 
 /// The bytes the core holds through its first presented revision of `n` rows, with the

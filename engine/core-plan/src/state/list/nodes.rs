@@ -33,7 +33,7 @@ pub(super) fn view(list: &List, child: Child, children: Vec<Node<Value>>) -> Nod
             column(PropId::AccessibilityPosInSet, Value::Number((i + 1) as f64));
             column(
                 PropId::AccessibilitySetSize,
-                Value::Number(list.items.len() as f64),
+                Value::Number(list.len() as f64),
             );
             fields.push((Field::Role, Some(Value::str("listitem"))));
         }

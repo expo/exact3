@@ -27,6 +27,39 @@ impl<T> Default for Directory<T> {
     }
 }
 
+impl<T> Directory<T> {
+    pub(crate) async fn drop_async(self) {
+        self.drop_with_async(async |_| {}).await;
+    }
+
+    pub(crate) async fn drop_with_async<F>(mut self, mut drop_val: F)
+    where
+        F: AsyncFnMut(T),
+    {
+        let Some(root) = self.0.take() else {
+            return;
+        };
+        let mut stack = vec![root];
+        let mut dropped = 0usize;
+        while let Some(node) = stack.pop() {
+            if let Ok(node) = Rc::try_unwrap(node) {
+                match node {
+                    Node::Entry(_, val) => drop_val(val).await,
+                    Node::Branch { children, .. } => {
+                        for child in children {
+                            stack.push(child);
+                        }
+                    }
+                }
+                dropped += 1;
+                if dropped % 16 == 0 {
+                    crate::stepped::yield_checkpoint().await;
+                }
+            }
+        }
+    }
+}
+
 #[inline]
 fn nibble(key: u64, shift: u8) -> u32 {
     ((key >> shift) & 0xf) as u32

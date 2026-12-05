@@ -323,6 +323,49 @@ pub fn rows_op_with<E: Engine>(
     finish(e, snapshot, s)
 }
 
+/// One reading of a virtualized Rows one-row window exchange at `n` rows (`n >= 100`):
+/// settles the 96 px port at the middle of the list (`(n / 2) * 24` px), then brackets a
+/// single 24 px scroll step that mounts one row and retires one row.
+pub fn window_exchange_op<E: Engine>(mut e: E, n: usize, o: &Options<E>) -> Sample {
+    let mut snapshot = Snapshot::default();
+    let mut s = Sample::default();
+    let base = body(n, Op::Boot);
+    e.open("/").unwrap();
+    let c = work(&mut e, "GET", "/notes");
+    accepted(e.deliver(&c, response(&base)));
+    settle(&mut e, &mut snapshot);
+    let node = find(&mut e, "window");
+    let middle = (n / 2) as f64 * 24.;
+    event(
+        &mut e,
+        Event::Scroll {
+            node,
+            motion: ScrollMotion::By(middle),
+            position: None,
+        },
+    );
+    settle(&mut e, &mut snapshot);
+    let from = e.turns(0).len() as u64;
+    keep_setup(&e, &snapshot, &mut s, o);
+    phase(&mut s, "window-exchange", || {
+        event(
+            &mut e,
+            Event::Scroll {
+                node,
+                motion: ScrollMotion::By(24.),
+                position: None,
+            },
+        )
+    });
+    assert_eq!(
+        scrolled(&e, from),
+        Some(middle + 24.),
+        "the offset the virtualized exchange reached"
+    );
+    present(&mut e, &mut snapshot, &mut s, o);
+    finish(e, snapshot, s)
+}
+
 fn keep_setup<E: Engine>(e: &E, snapshot: &Snapshot, s: &mut Sample, o: &Options<E>) {
     if o.frames {
         s.frames.push((snapshot.tables(), e.url()));

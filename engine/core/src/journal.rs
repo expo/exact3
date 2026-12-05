@@ -269,6 +269,18 @@ impl TxnJournal {
             .iter()
             .map(|(id, _)| id)
     }
+    pub(crate) fn layout_rows_len(&self) -> usize {
+        self.layout_rows.len()
+    }
+    pub(crate) fn layout_row_id(&self, index: usize) -> SlotId {
+        self.layout_rows[index].0
+    }
+    pub(crate) fn records_len(&self) -> usize {
+        self.records.len()
+    }
+    pub(crate) fn pop_record(&mut self) -> Option<Undo> {
+        self.records.pop()
+    }
     pub(crate) fn before_node(
         &mut self,
         slot: u32,
@@ -296,16 +308,29 @@ impl TxnJournal {
         start: usize,
         session: &mut crate::CoreSession,
     ) -> Result<u64, CoreFault> {
+        let mut total = 0;
+        loop {
+            let (done, count) = self.replay_step(start, session, usize::MAX)?;
+            total += count;
+            if done {
+                return Ok(total);
+            }
+        }
+    }
+    pub(crate) fn replay_step(
+        &mut self,
+        start: usize,
+        session: &mut crate::CoreSession,
+        limit: usize,
+    ) -> Result<(bool, u64), CoreFault> {
         let len = self.records.len();
         if start > len {
             return Err(CoreFault::OutOfBounds);
         }
-        #[cfg(debug_assertions)]
-        let count = (len - start) as u64;
-        #[cfg(not(debug_assertions))]
-        let count = 0;
-        while self.records.len() > start {
+        let mut replayed = 0usize;
+        while self.records.len() > start && replayed < limit {
             let undo = self.records.pop().ok_or(CoreFault::InvalidPlan)?;
+            replayed += 1;
             match undo {
                 Undo::Ticket(old) => session.door.restore(old)?,
                 Undo::Layout(slot, previous) => {
@@ -364,7 +389,11 @@ impl TxnJournal {
                 }
             }
         }
-        Ok(count)
+        #[cfg(debug_assertions)]
+        let count = replayed as u64;
+        #[cfg(not(debug_assertions))]
+        let count = 0;
+        Ok((self.records.len() <= start, count))
     }
 }
 pub(crate) enum Write {
@@ -397,7 +426,7 @@ pub(crate) struct Watermark {
     pub touched: usize,
     pub records: usize,
     cells: usize,
-    layout_rows: usize,
+    pub layout_rows: usize,
     layout_preimages: usize,
 }
 impl TurnScratch {
@@ -419,6 +448,43 @@ impl TurnScratch {
             layout_rows: self.journal.layout_rows.len(),
             layout_preimages: self.journal.layout_preimages.len(),
         }
+    }
+    pub fn reset_step(&mut self, w: Watermark, mut budget: usize) -> bool {
+        fn pop_vec<T>(v: &mut Vec<T>, target: usize, budget: &mut usize) {
+            while v.len() > target && *budget > 0 {
+                v.pop();
+                *budget -= 1;
+            }
+        }
+        pop_vec(&mut self.journal.records, w.records, &mut budget);
+        pop_vec(&mut self.journal.cells, w.cells, &mut budget);
+        pop_vec(&mut self.journal.layout_rows, w.layout_rows, &mut budget);
+        while self.journal.layout_preimages.len() > w.layout_preimages && budget > 0 {
+            self.journal.layout_preimages.pop();
+            budget -= 1;
+        }
+        pop_vec(&mut self.writes, w.writes, &mut budget);
+        pop_vec(&mut self.touched, w.touched, &mut budget);
+        pop_vec(&mut self.text_memos, w.text_memos, &mut budget);
+        pop_vec(&mut self.effects, w.effects, &mut budget);
+        pop_vec(&mut self.timers, w.timers, &mut budget);
+        while self.splices.len() > w.splices && budget > 0 {
+            if let Some(last) = self.splices.last_mut() {
+                if !last.edits.is_empty() {
+                    pop_vec(&mut last.edits, 0, &mut budget);
+                    if !last.edits.is_empty() {
+                        break;
+                    }
+                }
+            }
+            self.splices.pop();
+            budget = budget.saturating_sub(1);
+        }
+        if budget == 0 {
+            return false;
+        }
+        self.reset(w);
+        true
     }
     pub fn reset(&mut self, w: Watermark) {
         self.journal.stamp.watermark = w.previous_scope;

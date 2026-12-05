@@ -318,5 +318,36 @@ fn the_core_meets_the_cost_laws() {
         "layout-only flat law must refuse same_height_title_dirties_list"
     );
 
+    // Virtualized Rows window exchange (LLP 1190 C9, E18): one 24 px scroll step in the
+    // middle of a 96 px port over 24 px rows exchanges one row at each edge with flat cost
+    // across 100, 1,000 and 10,000 rows.
+    let exchange_sizes = [100usize, 1_000, 10_000];
+    let exchange_reads: Vec<Reading> = exchange_sizes
+        .iter()
+        .map(|&n| {
+            cheapest(|| {
+                let e = product::window::core(&window);
+                exact_core_cost::drive::window_exchange_op(e, n, &blocked())
+            })
+        })
+        .collect();
+    for (&n, r) in exchange_sizes.iter().zip(&exchange_reads) {
+        println!(
+            "WINDOW_EXCHANGE n={n} work={} input={} ack={} rev={}",
+            r.work as u64, r.input as u64, r.acknowledge as u64, r.revisions as u64
+        );
+    }
+    let exchange_whole: Vec<f64> = exchange_reads.iter().map(|r| r.work).collect();
+    for i in 0..exchange_whole.len() - 1 {
+        let g = exchange_whole[i + 1] / exchange_whole[i];
+        if let Err(why) = law(g, 1.25, None) {
+            failures.push(format!(
+                "window-exchange whole {} -> {}: {why}",
+                exchange_sizes[i],
+                exchange_sizes[i + 1]
+            ));
+        }
+    }
+
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
