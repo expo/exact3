@@ -9,13 +9,13 @@
 use crate::{err, operand, root_names, LowerError, Lowerer};
 use contract_syntax::{Attr, Component, Expr, Node, Span};
 use contract_types::{Checked, Ref, Types};
-use exact_kernel::NodeType;
 use exact_plan::asm::Asm;
 use exact_plan::{
     ActionsId, ActionsRange, ArgsRange, ArmsId, ComponentDefsId, ComponentSlotFillsRange,
     ComponentSlotFillsRow, ComponentUsesRow, DerivesId, DerivesRange, NodesId, Plan, RegionKind,
     ResourcesId, ResourcesRange, SlotsId, SlotsRange, TypesId, Value,
 };
+use exact_scene_schema::NodeType;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Ancestors under which a use stays inline: each sets a flag a body's lowering reads

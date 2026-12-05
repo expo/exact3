@@ -2,7 +2,7 @@
 //! (LLP 1045.000 D3): the forms and paint as compiled tables, the faces as
 //! a typed record list.
 use super::*;
-use exact_kernel::PropId;
+use exact_scene_schema::PropId;
 use serde_json::{json, Map, Value};
 
 mod style;

@@ -14,9 +14,10 @@ use crate::tags::{self, Tag};
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, File, Node, Span};
 use contract_types::{Scope, Ty};
-use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::asm::Asm;
 use exact_plan::BindingsRow;
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::StyleId;
 
 /// HTML's reserved hyphenated names (SVG and MathML elements).
 const RESERVED: [&str; 8] = [

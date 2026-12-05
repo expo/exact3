@@ -5,6 +5,7 @@
 //! subset explicit. The same parser serves literals, runtime writes and wire
 //! decode; the web only excludes the few valid forms Taffy cannot run.
 
+use crate::style::StyleValueExt;
 use cssparser::{serialize_identifier, Parser, ParserInput, Token};
 #[cfg(not(target_arch = "wasm32"))]
 use taffy::prelude::{

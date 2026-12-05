@@ -206,7 +206,12 @@ impl<D: DataSource> Runner<D> {
         self.hear_forgotten();
         self.keep_sent(false);
         self.log(lines::forgot(ticket, &name));
-        self.said_reask(i, &Failure::of(error).message, after, reasks);
+        self.said_reask(
+            i,
+            &crate::failure::of_runner_error(error).message,
+            after,
+            reasks,
+        );
         true
     }
 
@@ -254,7 +259,7 @@ impl<D: DataSource> Runner<D> {
         });
         self.launch.clear();
         let refused = match &result {
-            Err(e) => Some(Failure::of(e).message),
+            Err(e) => Some(crate::failure::of_runner_error(e).message),
             // Stood without asking it (a source not ready): its forced ask
             // replaces the wait at the first settlement that can.
             Ok(_) if self.refresh_next.contains(&i) => {

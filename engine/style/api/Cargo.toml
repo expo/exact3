@@ -9,6 +9,8 @@ build = "build.rs"
 [features]
 default = ["std"]
 std = ["exact-color/std", "exact-num/std", "serde/std"]
+# Opt-in CSS style authoring/parsing/theme/scale/role/shadow modules extracted from kernel/src/style/ (LLP 1210.000 D1).
+css = ["std"]
 
 [dependencies]
 exact-color = { path = "../../../color", default-features = false }

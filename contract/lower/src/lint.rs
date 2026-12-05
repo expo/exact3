@@ -4,8 +4,8 @@
 use crate::{dataset, native, shorthands, svg, tags, values, LowerError, MAX_REFUSALS};
 use contract_syntax::{Attr, Expr, File, Node, Span};
 use contract_types::Ty;
-use exact_kernel::StyleId;
 use exact_motion::animation::LONGHANDS;
+use exact_style_api::StyleId;
 
 pub(crate) fn unknown_tag(tag: &str, span: Span) -> LowerError {
     let hint = tags::html_tag(tag)
@@ -758,7 +758,8 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                             // arms are checked here.
                             let folded = |t: &str| {
                                 t.contains('(')
-                                    && crate::theme::words(t).any(exact_kernel::style::theme::names)
+                                    && crate::theme::words(t)
+                                        .any(exact_style_api::css::theme::names)
                             };
                             let mut leaves = Vec::new();
                             crate::theme::literal_leaves(&a.value, &mut leaves);

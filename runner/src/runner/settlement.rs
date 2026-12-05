@@ -1020,7 +1020,7 @@ impl<D: DataSource> Runner<D> {
                                         )
                                         && states[i].is_some() =>
                                 {
-                                    let failure = crate::failure::Failure::of(&e);
+                                    let failure = crate::failure::of_runner_error(&e);
                                     self.count_failure(i);
                                     self.alert(super::lines::failed_now(
                                         self.plan.str(row.name),
@@ -1144,7 +1144,7 @@ impl<D: DataSource> Runner<D> {
                                         && (states[i].is_some()
                                             || self.placeholder(i, &row, &resources).is_some()) =>
                                 {
-                                    let why = crate::failure::Failure::of(&e);
+                                    let why = crate::failure::of_runner_error(&e);
                                     let kept = if let Some(state) = &states[i] {
                                         placeholder = state.placeholder;
                                         value_args = state.args.clone();

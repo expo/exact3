@@ -7,7 +7,8 @@
 use crate::tags::Tag;
 use crate::{err, LowerError};
 use contract_syntax::{Attr, Expr, Node, Span};
-use exact_kernel::{NodeType, PropId, StyleId};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::StyleId;
 
 /// The tag for one of the elements: a `View` with its `semanticTag`. A
 /// `th` is bold and centred and a `caption` centred, as HTML's UA sheet

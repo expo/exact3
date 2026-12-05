@@ -38,8 +38,8 @@ use exact_engine_interim::{
 use exact_plan::collection::{Admission, CollectionPlan, Declaration, SERVED};
 use exact_plan::{Code, Opcode, Plan, SlotsId, SlotsRow, TypeKind, TypesId, TypesRow, Value};
 use exact_runner::runner::{
-    DrawRefusal, Draws, Field, Head, Op, OriginAnswer, OriginCounts, OriginHooks, OriginState,
-    OriginWork, Point, PortRefusal, ProjectedOrderLinks, RecordedDraw, WindowLinks, RECOVERY,
+    DrawRefusal, Draws, Field, Head, Op, OriginAnswer, OriginCounts, OriginState, OriginWork,
+    Point, PortRefusal, ProjectedOrderLinks, RecordedDraw, WindowLinks, RECOVERY,
 };
 use exact_runner::{DataError, DataSource, InFlight, Outcome, RequestOut, Runner, Store};
 use std::collections::BTreeMap;
@@ -144,11 +144,16 @@ impl DataSource for OriginSource {
         vec![None; let_go.len()]
     }
 
-    fn origin_hooks() -> Option<OriginHooks<Self>> {
-        Some(OriginHooks::new(
-            |source| source.state.as_deref(),
-            |source| source.state.as_deref_mut(),
-        ))
+    fn has_origin_hooks() -> bool {
+        true
+    }
+    fn origin_state_any(&self) -> Option<&dyn core::any::Any> {
+        self.state.as_deref().map(|s| s as &dyn core::any::Any)
+    }
+    fn origin_state_any_mut(&mut self) -> Option<&mut dyn core::any::Any> {
+        self.state
+            .as_deref_mut()
+            .map(|s| s as &mut dyn core::any::Any)
     }
 }
 

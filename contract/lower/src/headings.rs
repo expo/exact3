@@ -1,7 +1,7 @@
 //! A heading's text style (LLP 1115 D3, LLP 1115.000 D12.2).
 
-use exact_kernel::StyleId;
 use exact_plan::BindingsRow;
+use exact_style_api::StyleId;
 
 impl crate::Lowerer<'_> {
     /// @ref LLP 1115 D3 — a heading takes its level's platform text style.
@@ -59,7 +59,7 @@ impl crate::Lowerer<'_> {
             // ARIA's default level, said: a host that reads the level (iOS's
             // header-shaped route takes only a heading with one) sees 2.
             let expr = self.expr_code(&Expr::Number(2.0, Default::default()), scope, locals)?;
-            let level = exact_kernel::PropId::AccessibilityHeadingLevel;
+            let level = exact_scene_schema::PropId::AccessibilityHeadingLevel;
             bindings.push(crate::prop_row(level, expr, crate::IMPLIED));
         }
         let span = level.map_or_else(Default::default, |l| l.span());
@@ -110,7 +110,7 @@ impl crate::Lowerer<'_> {
         // weight and leading beat an inherited one (LLP 1115.000 D12.2).
         let marked = self.b.constant(&exact_plan::Value::Bool(true));
         bindings.push(crate::prop_row(
-            exact_kernel::PropId::FontShorthand,
+            exact_scene_schema::PropId::FontShorthand,
             marked,
             crate::IMPLIED,
         ));

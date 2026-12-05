@@ -10,9 +10,9 @@
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, File, Node, Span};
 use contract_types::{Scope, Ty};
-use exact_kernel::PropId;
 use exact_plan::asm::Asm;
 use exact_plan::BindingsRow;
+use exact_scene_schema::PropId;
 
 /// Words the web targets write as `data-<word>` on their elements:
 /// explicit DOM markers and props without a DOM name, whose fallback is

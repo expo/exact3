@@ -618,7 +618,7 @@ pub const ENV_NAMES: [(&str, &str); 8] = [
 
 /// The custom property a local inset is read through, before its edge:
 /// `var(--exact-safe-area-inset-<edge>)` (LLP 1123 D9).
-pub const LOCAL_PREFIX: &str = "--exact-safe-area-inset-";
+pub use exact_style_api::css::LOCAL_PREFIX;
 
 pub(super) fn term(inner: &str) -> Result<Dimension, EnvRefusal> {
     let inner = inner.trim();
@@ -814,5 +814,12 @@ fn misread(edge: Edge) {
     }
     if cfg!(debug_assertions) && !WARNED.swap(true, Relaxed) {
         eprintln!("exact: {}; the session root's inset stands in", message());
+    }
+}
+
+impl exact_style_api::css::ViewportDimensions for Env {
+    fn viewport_dimensions(&self) -> (f32, f32) {
+        self.screen
+            .unwrap_or((self.viewport_width, self.viewport_height))
     }
 }

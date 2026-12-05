@@ -19,5 +19,5 @@ serde = { version = "1.0", default-features = false, features = ["derive", "allo
 [dev-dependencies]
 serde_json = "1.0"
 exact-plan = { path = "../plan" }
-exact-kernel = { path = "../kernel" }
-exact-runner = { path = "../runner" }
+exact-core-eval = { path = "../engine/core-eval" }
+exact-scene-schema = { path = "../scene/schema" }

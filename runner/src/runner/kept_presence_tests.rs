@@ -809,10 +809,10 @@ impl DataSource for KeptSource {
         GRANTS
     }
 
-    fn kept_entry() -> Option<crate::KeptEntry<Self>> {
-        Some(crate::KeptEntry::linked(
-            |s| std::mem::take(&mut s.0),
-            |_, _| false,
-        ))
+    fn has_kept_entry() -> bool {
+        true
+    }
+    fn take_kept_image(&mut self) -> Vec<(String, Vec<u8>)> {
+        std::mem::take(&mut self.0)
     }
 }

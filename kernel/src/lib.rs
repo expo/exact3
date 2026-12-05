@@ -128,6 +128,7 @@ pub use flow::FlowRefusal;
 
 // A terminal host's stderr can share stdout's nonblocking open file description.
 // Drop diagnostics on write failure so stopped output cannot panic the host.
+#[allow(dead_code)]
 fn diagnostic(args: std::fmt::Arguments<'_>) {
     use std::io::Write;
     let _ = writeln!(std::io::stderr().lock(), "{args}");

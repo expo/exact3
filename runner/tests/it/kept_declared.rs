@@ -66,15 +66,18 @@ impl<const KEPT: u8> DataSource for Module<KEPT> {
     fn answer(&mut self, _: &mut Store, source: &str, _: &[Value]) -> Result<Answer, DataError> {
         Err(DataError::UnknownSource(source.into()))
     }
-    fn kept_entry() -> Option<KeptEntry<Self>> {
-        let image = |m: &mut Self| std::mem::take(&mut m.image);
-        let no_store = |m: &mut Self, _| m.no_store.take();
-        match KEPT {
-            0 => None,
-            #[cfg(debug_assertions)]
-            2 => Some(KeptEntry::reencoding_all(image, no_store)),
-            _ => Some(KeptEntry::linked(image, no_store)),
-        }
+    fn has_kept_entry() -> bool {
+        KEPT != 0
+    }
+    fn take_kept_image(&mut self) -> Vec<(String, Vec<u8>)> {
+        std::mem::take(&mut self.image)
+    }
+    fn take_kept_no_store(&mut self, _: u64) -> bool {
+        self.no_store.take()
+    }
+    #[cfg(debug_assertions)]
+    fn kept_reencodes_all() -> bool {
+        KEPT == 2
     }
 }
 

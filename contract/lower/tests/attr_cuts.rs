@@ -2,8 +2,8 @@
 mod legacy;
 
 use contract_lower::{LowerError, Profile, Sites};
-use exact_kernel::StyleId;
 use exact_plan::Plan;
+use exact_style_api::StyleId;
 use sha2::{Digest, Sha256};
 
 fn lower(view: &str, mapped: bool) -> Result<Plan, Vec<LowerError>> {

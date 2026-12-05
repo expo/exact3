@@ -874,9 +874,10 @@ impl<D: DataSource> Runner<D> {
     where
         E: FnOnce(&[u8], &Env<'_>, &[u32]) -> Result<Outcome, Trap>,
     {
-        match D::origin_hooks() {
-            Some(hooks) => (hooks.action)(self, action, self.plan.code(body), env, allowed),
-            None => eval(self.plan.code(body), env, allowed),
+        if D::has_origin_hooks() {
+            Self::capture(self, action, self.plan.code(body), env, allowed)
+        } else {
+            eval(self.plan.code(body), env, allowed)
         }
     }
 
@@ -891,9 +892,13 @@ impl<D: DataSource> Runner<D> {
         action: ActionsId,
         body: exact_plan::Code,
     ) -> impl Iterator<Item = &'a [u8]> + 'a {
-        let marked = D::origin_hooks()
-            .and_then(|hooks| (hooks.state)(data))
-            .and_then(|state| Some((state, &state.markers.get(&action.0)?.1)));
+        let marked = if D::has_origin_hooks() {
+            data.origin_state_any()
+                .and_then(|s| s.downcast_ref::<OriginState>())
+                .and_then(|state| Some((state, &state.markers.get(&action.0)?.1)))
+        } else {
+            None
+        };
         let arguments = marked.into_iter().flat_map(move |(state, sites)| {
             (sites.iter()).map(move |&at| plan.code(state.declaration.sites[at].argument))
         });
@@ -911,28 +916,37 @@ impl<D: DataSource> Runner<D> {
         action: ActionsId,
         body: exact_plan::Code,
     ) -> crate::geometry::Measured {
-        match D::origin_hooks() {
-            Some(_) => links.ahead_units(
+        if D::has_origin_hooks() {
+            links.ahead_units(
                 &self.plan,
                 Self::action_units(&self.plan, &self.data, action, body),
                 &mut self.kernel,
                 &self.scrolled,
-            ),
-            None => links.ahead(
+            )
+        } else {
+            links.ahead(
                 &self.plan,
                 self.plan.code(body),
                 &mut self.kernel,
                 &self.scrolled,
-            ),
+            )
         }
     }
 
     fn origin(&self) -> Option<&OriginState> {
-        D::origin_hooks().and_then(|hooks| (hooks.state)(&self.data))
+        D::has_origin_hooks()
+            .then(|| self.data.origin_state_any()?.downcast_ref::<OriginState>())
+            .flatten()
     }
 
     fn origin_mut(&mut self) -> Option<&mut OriginState> {
-        D::origin_hooks().and_then(|hooks| (hooks.state_mut)(&mut self.data))
+        D::has_origin_hooks()
+            .then(|| {
+                self.data
+                    .origin_state_any_mut()?
+                    .downcast_mut::<OriginState>()
+            })
+            .flatten()
     }
 
     /// The end of a public turn, called by the selected engine once the turn's record is

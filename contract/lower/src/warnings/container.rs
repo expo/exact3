@@ -46,7 +46,10 @@ fn auto_width(value: &str) -> bool {
     value
         .trim_matches(['\t', '\n', '\u{c}', '\r', ' '])
         .eq_ignore_ascii_case("auto")
-        || exact_kernel::StyleValue::text_unsets(value, exact_kernel::StyleId::ColumnWidth)
+        || exact_style_api::css::StyleValue::text_unsets(
+            value,
+            exact_style_api::StyleId::ColumnWidth,
+        )
 }
 
 fn multicol(rows: &[&Attr]) -> bool {

@@ -3,8 +3,10 @@
 //! and every value the corpus folds parses in the kernel.
 
 use exact_forma::{check, Kind, Vocab};
-use exact_kernel::style::StyleValue;
-use exact_kernel::{Color, ColorValue, StyleId, StyleProps};
+use exact_style_api::css::{
+    parse_pixel_length, relative, scale, theme, BoxShadows, ColorValue, StyleValue, TextShadow,
+};
+use exact_style_api::{Color, FontStyle, StyleId};
 
 use crate::common;
 
@@ -68,38 +70,62 @@ fn every_corpus_value_parses_in_the_kernel() {
                 let text = value.css();
                 let read = match token.kind {
                     Kind::Color => kernel(&text).is_some(),
-                    // A length in some length row the kernel has (a text
+                    // A length in some length row the style schema admits (a text
                     // style only as a font size, a hairline not as one).
-                    Kind::Length => [StyleId::PaddingTop, StyleId::FontSize].iter().any(|row| {
-                        StyleProps::default()
-                            .set_dynamic(*row, &StyleValue::Text(text.as_str().into()))
-                            .is_ok()
-                    }),
+                    Kind::Length => {
+                        parse_pixel_length(&text).is_some()
+                            || relative::parse(&text).is_some()
+                            || scale::fold(&text).is_some()
+                            || text
+                                .trim()
+                                .strip_suffix('%')
+                                .and_then(|p| p.parse::<f64>().ok())
+                                .is_some_and(f64::is_finite)
+                    }
                     Kind::Number => text.parse::<f64>().is_ok(),
                     // Each part in its row, the family as a stack's id
                     // stands in a bound table (`typeface::entry`).
-                    Kind::Type => exact_kernel::style::theme::typeface::entry(
-                        exact_kernel::style::theme::Kind::Type,
-                        &text,
-                        |_| Some(0),
-                    )
-                    .is_some_and(|entry| {
-                        [
-                            StyleId::FontStyle,
-                            StyleId::FontWeight,
-                            StyleId::FontSize,
-                            StyleId::LineHeight,
-                            StyleId::FontFamily,
-                        ]
-                        .iter()
-                        .all(|row| {
-                            exact_kernel::style::theme::typeface::part(*row, &entry)
-                                .is_none_or(|v| StyleProps::default().set_dynamic(*row, &v).is_ok())
-                        })
-                    }),
+                    Kind::Type => theme::typeface::entry(theme::Kind::Type, &text, |_| Some(0))
+                        .is_some_and(|entry| {
+                            [
+                                StyleId::FontStyle,
+                                StyleId::FontWeight,
+                                StyleId::FontSize,
+                                StyleId::LineHeight,
+                                StyleId::FontFamily,
+                            ]
+                            .iter()
+                            .all(|row| {
+                                theme::typeface::part(*row, &entry).is_none_or(|v| match (row, v) {
+                                    (StyleId::FontStyle, StyleValue::Text(t)) => {
+                                        FontStyle::from_name(&t).is_some()
+                                    }
+                                    (StyleId::FontWeight, StyleValue::Number(n)) => {
+                                        n.is_finite() && (1.0..=1000.0).contains(&n)
+                                    }
+                                    (StyleId::FontSize, StyleValue::Text(t)) => {
+                                        parse_pixel_length(&t).is_some_and(|p| p >= 0.0)
+                                            || relative::parse(&t).is_some()
+                                    }
+                                    (StyleId::LineHeight, StyleValue::Number(n)) => {
+                                        n.is_finite() && n >= 0.0
+                                    }
+                                    (StyleId::LineHeight, StyleValue::Text(t)) => {
+                                        t.eq_ignore_ascii_case("normal")
+                                            || parse_pixel_length(&t).is_some_and(|p| p >= 0.0)
+                                            || relative::parse(&t).is_some()
+                                    }
+                                    (StyleId::FontFamily, StyleValue::Text(t)) => {
+                                        !t.trim().is_empty()
+                                    }
+                                    (StyleId::FontFamily, StyleValue::Number(_)) => true,
+                                    _ => false,
+                                })
+                            })
+                        }),
                     Kind::Family => !text.trim().is_empty(),
-                    Kind::BoxShadow => exact_kernel::style::BoxShadows::check(&text).is_ok(),
-                    Kind::TextShadow => exact_kernel::style::TextShadow::check(&text).is_ok(),
+                    Kind::BoxShadow => BoxShadows::check(&text).is_ok(),
+                    Kind::TextShadow => TextShadow::check(&text).is_ok(),
                     // A component of a transition, as the build writes it in.
                     // (A spring is its own timing: no duration beside it.)
                     Kind::Duration | Kind::Easing => {
@@ -107,14 +133,9 @@ fn every_corpus_value_parses_in_the_kernel() {
                             Kind::Duration => vec![format!("opacity {text}")],
                             _ => vec![format!("opacity 1s {text}"), format!("opacity {text}")],
                         };
-                        forms.into_iter().any(|transition| {
-                            StyleProps::default()
-                                .set_dynamic(
-                                    StyleId::Transition,
-                                    &StyleValue::Text(transition.into()),
-                                )
-                                .is_ok()
-                        })
+                        forms
+                            .into_iter()
+                            .any(|transition| exact_motion::Transitions::parse(&transition).is_ok())
                     }
                 };
                 assert!(read, "{}: {}: {text}", path.display(), token.name);

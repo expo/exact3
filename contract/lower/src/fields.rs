@@ -4,8 +4,8 @@
 
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Span};
-use exact_kernel::StyleId;
 use exact_plan::{BindingKind, BindingsRow};
+use exact_style_api::StyleId;
 
 /// The surface a plan is lowered for. Field appearance is the same on
 /// every surface; terminal admission is checked by the compiler driver.

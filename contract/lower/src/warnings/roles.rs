@@ -98,7 +98,7 @@ fn unplaced(value: &Expr) -> Expr {
 /// host's `role_is` reads one), in ARIA's own spelling.
 pub(super) fn applied(written: &str) -> Option<&'static str> {
     written.split_ascii_whitespace().find_map(|token| {
-        exact_kernel::ARIA_ROLES
+        exact_scene_schema::ARIA_ROLES
             .iter()
             .find(|role| role.eq_ignore_ascii_case(token))
             .copied()
@@ -163,7 +163,7 @@ pub(super) fn keys(
             .iter()
             .any(|(site, written)| *site != span && *written == id)
     };
-    let supplied = exact_kernel::ROLE_KEYS
+    let supplied = exact_scene_schema::ROLE_KEYS
         .iter()
         .any(|row| row.role == written);
     if !COMPOSITES.contains(&role)
@@ -181,7 +181,10 @@ pub(super) fn keys(
     {
         return None;
     }
-    let exactly = if exact_kernel::ROLE_KEYS.iter().any(|row| row.role == role) {
+    let exactly = if exact_scene_schema::ROLE_KEYS
+        .iter()
+        .any(|row| row.role == role)
+    {
         format!(
             "; or write `role=\"{role}\"`, in lower case and alone, for the keys Exact supplies"
         )

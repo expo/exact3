@@ -6,8 +6,8 @@
 
 use contract_syntax::Span;
 use contract_types::{Expanded, Instance};
-use exact_kernel::StyleId;
 use exact_plan::{BindingKind, BindingsRow};
+use exact_style_api::StyleId;
 
 /// Source information requested by the publication.
 #[derive(Clone, Copy, PartialEq, Eq)]

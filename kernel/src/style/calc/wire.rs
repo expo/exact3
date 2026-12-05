@@ -4,7 +4,7 @@
 //! the text and the parser hold one form of every value.
 
 use super::super::env::{Edge, Region, SegmentVar, TitleBarVar};
-use super::super::ViewportUnit;
+use super::super::{StyleValueExt, ViewportUnit};
 use super::{Comparison, Entry, EnvTerm, Node, Unit};
 use crate::error::DecodeError;
 use crate::wire::codec::{Reader, Writer};

@@ -1,10 +1,10 @@
 //! The drawer runs on a worker selected by the plan's registered surfaces.
+use exact_canvas::{Causes, Frame, Rgba};
+use exact_engine_api::host_seams::DataSource;
 use exact_engine_api::{DrawCause, DrawFailure, DrawList, DrawRequest, Reply};
 use exact_logic_abi::draw::{draw_request, read_draw_reply, Recorders};
 use exact_logic_abi::Session;
-use exact_canvas::{Causes, Frame, Rgba};
 use exact_plan::Value;
-use exact_runner::DataSource;
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -210,7 +210,7 @@ fn record<D: DataSource, C>(
         pixel_width: (width * scale).round() as u32,
         pixel_height: (height * scale).round() as u32,
     };
-    let bytes = draw_request(&exact_runner::DrawRequest {
+    let bytes = draw_request(&exact_engine_api::host_seams::DrawRequest {
         canvas: request.recorder,
         generation: request.identity.generation,
         seq: request.identity.version,

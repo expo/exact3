@@ -24,9 +24,9 @@ impl DataSource for Delivering {
     fn host_continuation(&self, token: u64) -> bool {
         token == 1
     }
-    fn dispatch(&mut self, token: u64, _: &Store) -> exact_runner::Dispatch {
+    fn dispatch(&mut self, token: u64, _: &Store) -> exact_engine_api::host_seams::Dispatch {
         self.0.borrow_mut().push(token);
-        exact_runner::Dispatch::Host(token)
+        exact_engine_api::host_seams::Dispatch::Host(token)
     }
 }
 
@@ -40,14 +40,18 @@ fn a_kept_replys_delivery_dispatches_the_childs_continuation() {
     let mut host = Storage::new(Delivering(dispatched.clone()));
     host.activate().unwrap();
     let mut store = Store::default();
-    let target = exact_runner::Target::Resource(0);
+    let target = exact_engine_api::host_seams::Target::Resource(0);
     // An answer in flight takes `Storage`'s first token for the child's 40.
     let Ok(Answer::Later(waiting)) = host.answer_for(target, &mut store, "wait", &[]) else {
         panic!("a continuation");
     };
     let waiting = waiting.continuation.expect("a continuation");
     let delivery = host
-        .module_delivery(&mut store, 7, exact_runner::Dispatch::again_outcome())
+        .module_delivery(
+            &mut store,
+            7,
+            exact_engine_api::host_seams::Dispatch::again_outcome(),
+        )
         .unwrap()
         .expect("a request")
         .continuation
@@ -63,7 +67,7 @@ fn a_kept_replys_delivery_dispatches_the_childs_continuation() {
     assert!(!host.host_continuation(waiting), "the child's 40 is not");
     host.forgotten(
         &store,
-        &[exact_runner::InFlight {
+        &[exact_engine_api::host_seams::InFlight {
             target,
             source: "wait",
             args: &[],
@@ -73,11 +77,11 @@ fn a_kept_replys_delivery_dispatches_the_childs_continuation() {
     );
     assert!(matches!(
         host.dispatch(delivery, &store),
-        exact_runner::Dispatch::Host(1)
+        exact_engine_api::host_seams::Dispatch::Host(1)
     ));
     assert!(matches!(
         host.dispatch(waiting, &store),
-        exact_runner::Dispatch::Host(40)
+        exact_engine_api::host_seams::Dispatch::Host(40)
     ));
     assert_eq!(dispatched.borrow().as_slice(), [1, 40]);
 }

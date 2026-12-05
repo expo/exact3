@@ -7,7 +7,7 @@
 //! the runner admits the body as it admits a Contract call. Rust has no
 //! synchronous form (D14).
 
-use exact_runner::{DataError, Outcome, Request};
+use exact_engine_api::host_seams::{DataError, Outcome, Request};
 pub use serde_json;
 use serde_json::{Map, Value as Json};
 

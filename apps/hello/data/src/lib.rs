@@ -2,8 +2,8 @@
 
 #![deny(missing_docs)]
 
+use exact_engine_api::host_seams::{DataError, DataSource};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource};
 
 /// The app's data source.
 #[derive(Default, Clone, Copy)]

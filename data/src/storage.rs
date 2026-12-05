@@ -1,5 +1,5 @@
 //! Portable storage requests; handles stay inside their host (LLP 1027.001 D2).
-use exact_runner::{Outcome, Request};
+use exact_engine_api::host_seams::{Outcome, Request};
 use serde_json::{json, Value};
 
 /// Bounded serialized request/result, including byte representation overhead.

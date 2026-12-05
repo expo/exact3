@@ -2,11 +2,11 @@
 //! against its own copy of the store, carried back as an `Outcome` for the
 //! runner to commit inside its transaction. Values cross; nothing else does.
 
-use exact_plan::Value;
-use exact_runner::failure::FailureCode;
-use exact_runner::{
+use exact_engine_api::host_seams::failure::FailureCode;
+use exact_engine_api::host_seams::{
     Answer, CacheMode, DataError, HttpScheduling, Outcome, Redirect, Request, Response, Store,
 };
+use exact_plan::Value;
 use serde_json::{json, Value as Json};
 
 /// The header that marks a response as a turn's reply, not a host's.
@@ -322,7 +322,7 @@ fn request_from(json: &Json) -> Result<Request, DataError> {
                         .map(str::to_string)
                         .ok_or_else(|| unavailable("turn reply: invalid long poll terms"))
                 };
-                Some(Box::new(exact_runner::LongPoll {
+                Some(Box::new(exact_engine_api::host_seams::LongPoll {
                     cursor: name("cursor")?,
                     from: name("from")?,
                     same_cursor_event: match &poll["same_cursor_event"] {
@@ -707,7 +707,7 @@ mod tests {
         assert_eq!(
             apply(
                 Outcome::Failed {
-                    kind: exact_runner::FailureKind::Aborted,
+                    kind: exact_engine_api::host_seams::FailureKind::Aborted,
                     message: "the owner ended without a reply".into()
                 },
                 &mut live,

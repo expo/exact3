@@ -1,7 +1,7 @@
 //! @ref LLP 1027.001#proposed-windows-native-filesystem-grant-integration — real worker admission.
 use super::*;
 use exact_data::storage;
-use exact_runner::Request;
+use exact_engine_api::host_seams::Request;
 use serde_json::{json, Value as Json};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -251,7 +251,7 @@ fn source_scope_is_original_lines_and_lifecycle_precedes_native_io() {
     assert!(matches!(
         std::thread::spawn(job).join().unwrap(),
         Outcome::Failed {
-            kind: exact_runner::FailureKind::Aborted,
+            kind: exact_engine_api::host_seams::FailureKind::Aborted,
             ..
         }
     ));

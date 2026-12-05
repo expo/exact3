@@ -10,6 +10,8 @@ use alloc::{
 };
 
 include!(concat!(env!("OUT_DIR"), "/style_schema.rs"));
+#[cfg(feature = "css")]
+include!(concat!(env!("OUT_DIR"), "/scale_schema.rs"));
 
 impl Overflow {
     /// CSS Overflow 3 §3.1: visible/clip compute to auto/hidden beside

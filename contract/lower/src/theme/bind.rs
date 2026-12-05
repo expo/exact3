@@ -188,7 +188,7 @@ pub(crate) fn bind(
     exprs: &[String],
     profiled: &[Profiled],
     origin: &Origin,
-) -> (Vec<ThemeEntry>, exact_kernel::style::theme::ThemeScope) {
+) -> (Vec<ThemeEntry>, exact_style_api::css::theme::ThemeScope) {
     let mut entries = Vec::new();
     for (i, t) in folding.tokens.iter().enumerate() {
         let Some(value) = t.values.first() else {
@@ -320,7 +320,7 @@ pub(crate) fn bind(
     // a literal `font-family`'s is, and a bound table holds its id
     // (stage 6 C).
     let kernel_values = sink.stacks(&entries);
-    let scope = exact_kernel::style::theme::bind(&exact_kernel::style::theme::kinded(
+    let scope = exact_style_api::css::theme::bind(&exact_style_api::css::theme::kinded(
         entries
             .iter()
             .zip(&kernel_values)

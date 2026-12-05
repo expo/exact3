@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 pub mod delivery;
 pub mod door;
+#[cfg(feature = "host-seams")]
+pub mod host_seams;
 #[doc(hidden)]
 pub mod reply_authority;
 pub mod secrets;

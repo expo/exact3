@@ -12,7 +12,7 @@ pub use ecdsa::{
     base64url, generate_p256, keep_key, kept_key, sign_es256, unbase64url, EcKey, EcKeyPair, Jwk,
 };
 
-use exact_runner::{DataError, Store};
+use exact_engine_api::host_seams::{DataError, Store};
 
 /// The agent's repeatable random stream (LLP 1069.005 D2b): the ChaCha20
 /// keystream (RFC 8439 §2.3, 20 rounds) under a key that is the launch seed

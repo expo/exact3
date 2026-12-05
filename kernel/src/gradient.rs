@@ -661,57 +661,12 @@ fn corner(dx: &(f32, f32), dy: &(f32, f32), pick: fn(f32, f32) -> f32) -> f32 {
     d.into_iter().reduce(pick).unwrap_or(0.0)
 }
 
+#[allow(dead_code)]
 fn hex(out: &mut String, c: Color) {
     let _ = write!(out, "#{:08x}", c.0);
 }
 
-/// Where a value's text goes: the browser, or the wire, which keeps a
-/// `-exact-platform-color()` as written so the reader interns the same reference
-/// (LLP 1095 D1); the browser gets its web colour, else its fallback.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ColorText {
-    /// CSS a browser reads.
-    Css,
-    /// What `parse` reads back as the same value.
-    Wire,
-}
-
-/// A colour row's canonical CSS: `#rrggbbaa`, or `light-dark()` of two.
-pub fn color_css(out: &mut String, color: ColorValue) {
-    color_text(out, color, ColorText::Css);
-}
-
-/// A colour as [`color_css`] writes it, or for the wire.
-pub fn color_text(out: &mut String, color: ColorValue, mode: ColorText) {
-    match color {
-        ColorValue::Fixed(c) => hex(out, c),
-        ColorValue::LightDark(light, dark) => {
-            out.push_str("light-dark(");
-            hex(out, light);
-            out.push_str(", ");
-            hex(out, dark);
-            out.push(')');
-        }
-        ColorValue::Wide(id) => match crate::style::wide::wide(id) {
-            Some(w) => out.push_str(&w.text),
-            None => out.push_str("transparent"),
-        },
-        ColorValue::Profiled(id) => match crate::style::profiled::profiled(id) {
-            Some(p) => out.push_str(&p.text),
-            None => out.push_str("transparent"),
-        },
-        ColorValue::Moving(..) => {
-            let ([r, g, b], a) = color.moving_linear().unwrap_or_default();
-            let n = exact_num::js;
-            let _ = write!(out, "color(srgb-linear {} {} {}", n(r), n(g), n(b));
-            if a < 1.0 {
-                let _ = write!(out, " / {}", n(a));
-            }
-            out.push(')');
-        }
-        reference => crate::style::roles::reference_css(out, reference, mode),
-    }
-}
+pub use exact_style_api::css::{color_css, color_text, ColorText};
 
 /// The byte index of the `)` closing the `(` at `open`.
 fn matching(text: &str, open: usize) -> Option<usize> {

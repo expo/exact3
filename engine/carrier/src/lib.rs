@@ -9,9 +9,9 @@
 #![forbid(unsafe_code)]
 mod build;
 mod process;
+use exact_engine_api::host_seams::{DataError, DataSource};
 use exact_engine_api::{CallFailure, CallFailureKind, Reply};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -130,7 +130,7 @@ pub fn serve_on<D: DataSource>(data: D, input: impl BufRead, mut output: impl Wr
 pub fn args_json(args: &[u8]) -> String {
     let mut out = String::new();
     match Value::from_bytes(args) {
-        Ok(value) => exact_runner::agent::untyped_json(&value, &mut out),
+        Ok(value) => exact_engine_api::host_seams::untyped_json(&value, &mut out),
         Err(e) => out = format!("(not a value: {e})"),
     }
     out
@@ -142,4 +142,4 @@ mod drawing;
 pub use drawing::{DrawCarrier, DrawWork};
 
 #[cfg(exact_canvas_draw)]
-pub use exact_runner::DataSource as DrawingSource;
+pub use exact_engine_api::host_seams::DataSource as DrawingSource;

@@ -304,13 +304,13 @@ mod tests {
 
     #[derive(Default)]
     struct Source {
-        identity: exact_runner::ModuleIdentity,
+        identity: exact_engine_api::host_seams::ModuleIdentity,
         next: u64,
         discarded: Vec<u64>,
     }
 
     impl DataSource for Source {
-        fn module_identity(&self, _: &str) -> Option<exact_runner::ModuleIdentity> {
+        fn module_identity(&self, _: &str) -> Option<exact_engine_api::host_seams::ModuleIdentity> {
             Some(self.identity.clone())
         }
         fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {

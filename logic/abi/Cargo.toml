@@ -7,6 +7,5 @@ publish = false
 
 [dependencies]
 exact-canvas = { path = "../../canvas" }
-exact-engine-api = { path = "../../engine/api" }
+exact-engine-api = { path = "../../engine/api", features = ["host-seams"] }
 exact-plan = { path = "../../plan" }
-exact-runner = { path = "../../runner" }

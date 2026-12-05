@@ -1,6 +1,6 @@
 use super::Graph;
-use exact_kernel::PropId;
 use exact_plan::{BindingKind, NodesId, Opcode, Plan, RegionKind, StrId};
+use exact_scene_schema::PropId;
 
 #[derive(Default)]
 struct Node {

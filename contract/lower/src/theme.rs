@@ -2,7 +2,7 @@
 //! the app's own colours, named once at its root. Either is checked and
 //! folded by `exact-forma`, the build's one evaluator, and the default app
 //! tuple's values are bound while the app's styles are parsed
-//! (`exact_kernel::style::theme`), so a row writes `color="brand"` and the
+//! (`exact_style_api::css::theme`), so a row writes `color="brand"` and the
 //! kernel reads the token's colour. A row's expression naming a token
 //! (`color-mix(in srgb, brand 60%, white)`) is a synthetic token (D3),
 //! folded here too and named by its whole text. The plan keeps D7's
@@ -26,8 +26,9 @@ pub(crate) use scheme::one_scheme_tokens;
 use crate::{LowerError, Lowerer};
 use contract_syntax::{Attr, Component, Expr, File, Span};
 use exact_forma as forma;
-use exact_kernel::style::{roles, theme};
-use exact_kernel::{Color, ColorValue};
+use exact_style_api::css::ColorValue;
+use exact_style_api::css::{roles, theme};
+use exact_style_api::Color;
 pub(crate) use scan::{literal_leaves, words};
 
 /// One resolved entry: the names it answers to and the colour text it
@@ -67,8 +68,8 @@ fn kind_code(kind: forma::Kind) -> Option<u8> {
 }
 
 /// The kernel's kind for a kind, as [`kind_code`].
-fn kernel_kind(kind: forma::Kind) -> Option<exact_kernel::style::theme::Kind> {
-    use exact_kernel::style::theme::Kind;
+fn kernel_kind(kind: forma::Kind) -> Option<exact_style_api::css::theme::Kind> {
+    use exact_style_api::css::theme::Kind;
     Some(match kind {
         forma::Kind::Color => Kind::Color,
         forma::Kind::Length => Kind::Length,
@@ -107,7 +108,7 @@ fn parses(text: &str) -> bool {
 pub fn vocab() -> forma::Vocab {
     let hex = |c: u32| format!("#{c:08x}");
     forma::Vocab {
-        roles: exact_kernel::COLOR_ROLES
+        roles: exact_style_api::COLOR_ROLES
             .iter()
             .map(|r| forma::Role {
                 name: r.name.into(),
@@ -117,27 +118,31 @@ pub fn vocab() -> forma::Vocab {
             })
             .collect(),
         named_lengths: forma::Vocab::named_lengths(
-            exact_kernel::TEXT_STYLES.iter().map(|s| (s.name, s.alias)),
-            exact_kernel::NAMED_LENGTHS
+            exact_style_api::TEXT_STYLES
+                .iter()
+                .map(|s| (s.name, s.alias)),
+            exact_style_api::NAMED_LENGTHS
                 .iter()
                 .copied()
-                .chain(exact_kernel::LENGTH_RAMPS.iter().map(|(n, _)| *n)),
+                .chain(exact_style_api::LENGTH_RAMPS.iter().map(|(n, _)| *n)),
         ),
-        bases: exact_kernel::style::scale::names()
+        bases: exact_style_api::css::scale::names()
             .map(String::from)
             .collect(),
         sizes: forma::Vocab::named_lengths(
-            exact_kernel::TEXT_STYLES.iter().map(|s| (s.name, s.alias)),
-            exact_kernel::NAMED_LENGTHS
+            exact_style_api::TEXT_STYLES
+                .iter()
+                .map(|s| (s.name, s.alias)),
+            exact_style_api::NAMED_LENGTHS
                 .iter()
                 .copied()
-                .chain(exact_kernel::LENGTH_RAMPS.iter().map(|(n, _)| *n)),
+                .chain(exact_style_api::LENGTH_RAMPS.iter().map(|(n, _)| *n)),
         )
         .into_iter()
         .filter_map(|name| {
-            use exact_kernel::style::relative::{parse, MEDIUM};
+            use exact_style_api::css::relative::{parse, MEDIUM};
             let (unit, n) = parse(&name)?;
-            let px = f64::from(unit.basis(MEDIUM, MEDIUM, 1.0, &exact_kernel::Env::default()) * n);
+            let px = f64::from(unit.basis(MEDIUM, MEDIUM, 1.0, &(0.0_f32, 0.0_f32)) * n);
             Some((name, exact_num::Shortest(px).to_string()))
         })
         .chain(crate::scale::sizes())
@@ -231,7 +236,7 @@ impl Lowerer<'_> {
         root: &Component,
         bindable: bool,
         asset_root: Option<&std::path::Path>,
-    ) -> exact_kernel::style::theme::ThemeScope {
+    ) -> exact_style_api::css::theme::ThemeScope {
         crate::var_tokens::note(file);
         crate::icons::clear(asset_root);
         ROLES.with(|r| r.borrow_mut().clear());
@@ -252,7 +257,7 @@ impl Lowerer<'_> {
             (!params.is_empty()).then(|| (forma::Design::default(), Origin::Inline(Vec::new())))
         });
         let Some((mut design, origin)) = found else {
-            return exact_kernel::style::theme::declarations([]);
+            return exact_style_api::css::theme::declarations([]);
         };
         // The axes it declares, before its fold: a refused token leaves them
         // for `setMode` and the pins, so the build says the design's refusal
@@ -354,7 +359,7 @@ impl Lowerer<'_> {
                 .collect();
         });
         if retained::stops_at_retention() {
-            return exact_kernel::style::theme::declarations([]);
+            return exact_style_api::css::theme::declarations([]);
         }
         let roots = retention.retain_native_params(&design);
         let profiled = profiles(self, &mut design, &origin);
@@ -382,10 +387,10 @@ impl Lowerer<'_> {
         let Some(folding) = folding else {
             // Its icons' uses say no more than the design's refusal.
             crate::icons::mark_refused(design.icons.iter().map(|t| t.name.value.clone()));
-            return exact_kernel::style::theme::declarations([]);
+            return exact_style_api::css::theme::declarations([]);
         };
         if self.package_references(&folding, file) {
-            return exact_kernel::style::theme::declarations([]);
+            return exact_style_api::css::theme::declarations([]);
         }
         crate::control_roles::note_accent(forma::white_over(&folding.tokens, "AccentColor"));
         for e in crate::params::folded(&kinded, &folding, &overridden, None) {
@@ -722,7 +727,7 @@ pub(crate) fn check_pins(text: &str, axes: &[(String, Vec<String>)]) -> Result<(
 pub(crate) fn lint_scope(
     file: &File,
 ) -> (
-    exact_kernel::style::theme::ThemeScope,
+    exact_style_api::css::theme::ThemeScope,
     Vec<(String, forma::Kind)>,
 ) {
     let mut params = crate::params::tokens(file);
@@ -756,7 +761,7 @@ pub(crate) fn lint_scope(
             .map(|e| e.name.clone())
             .collect();
         return (
-            exact_kernel::style::theme::declarations(
+            exact_style_api::css::theme::declarations(
                 entries.iter().map(|n| (n.as_str(), "transparent", false)),
             ),
             Vec::new(),
@@ -789,7 +794,7 @@ pub(crate) fn lint_scope(
         })
         .map(|t| (t.name.clone(), t.kind))
         .collect();
-    let entries: Vec<(String, String, exact_kernel::style::theme::Kind, bool)> = folding
+    let entries: Vec<(String, String, exact_style_api::css::theme::Kind, bool)> = folding
         .tokens
         .iter()
         .filter_map(|t| {
@@ -802,8 +807,8 @@ pub(crate) fn lint_scope(
             let kind = kernel_kind(t.kind)?;
             let first = t.values.first().map(|v| v.css()).unwrap_or_default();
             let value = match kind {
-                exact_kernel::style::theme::Kind::Color => "transparent".to_string(),
-                _ => exact_kernel::style::theme::typeface::entry(kind, &first, |_| Some(0))
+                exact_style_api::css::theme::Kind::Color => "transparent".to_string(),
+                _ => exact_style_api::css::theme::typeface::entry(kind, &first, |_| Some(0))
                     .unwrap_or(first),
             };
             let varies = t.values.windows(2).any(|w| w[0] != w[1]);
@@ -811,7 +816,7 @@ pub(crate) fn lint_scope(
         })
         .collect();
     (
-        exact_kernel::style::theme::bind(&exact_kernel::style::theme::kinded(
+        exact_style_api::css::theme::bind(&exact_style_api::css::theme::kinded(
             entries
                 .iter()
                 .map(|(n, v, k, va)| (n.as_str(), v.as_str(), false, *k, *va)),
@@ -1000,7 +1005,7 @@ pub(crate) fn names_measures(v: &Expr) -> bool {
 /// the token's value as the row's (a text style only as a font size, …).
 pub(crate) fn measure_row(
     a: &Attr,
-    rows: &[exact_kernel::StyleId],
+    rows: &[exact_style_api::StyleId],
     string: bool,
     check: &dyn Fn(&Attr) -> Result<(), LowerError>,
 ) -> Result<(), LowerError> {
@@ -1156,7 +1161,11 @@ pub(crate) fn measure_row(
 /// `forma-unknown-token` and `forma-kind` (LLP 1121 D3) for a row's
 /// literal the kernel refused, while a theme is bound: a name no token has,
 /// in a colour row; a token's name in a row that takes no colour.
-pub(crate) fn token_error(a: &Attr, rows: &[exact_kernel::StyleId], e: LowerError) -> LowerError {
+pub(crate) fn token_error(
+    a: &Attr,
+    rows: &[exact_style_api::StyleId],
+    e: LowerError,
+) -> LowerError {
     // The literal refused: the value, or the branch of `?:` or `match` at
     // the refusal's span.
     fn at(v: &Expr, span: Span) -> Option<(&str, Span)> {
@@ -1186,13 +1195,13 @@ pub(crate) fn token_error(a: &Attr, rows: &[exact_kernel::StyleId], e: LowerErro
             return e;
         }
     }
-    if e.id != "lower-attr-value" || !name_like || !exact_kernel::style::theme::bound() {
+    if e.id != "lower-attr-value" || !name_like || !exact_style_api::css::theme::bound() {
         return e;
     }
     // A length token whose form the row does not take (a text style is a
     // font size only, a hairline no font's): the kernel's reason.
     if let Some(kind) = measure_named(text) {
-        let value = exact_kernel::style::theme::declared(text).unwrap_or_default();
+        let value = exact_style_api::css::theme::declared(text).unwrap_or_default();
         let why = e
             .message
             .rsplit_once(": ")
@@ -1209,7 +1218,7 @@ pub(crate) fn token_error(a: &Attr, rows: &[exact_kernel::StyleId], e: LowerErro
         };
     }
     let colour = rows.iter().any(|r| scan::colour_codec(*r));
-    let named = exact_kernel::style::theme::names(text);
+    let named = exact_style_api::css::theme::names(text);
     let (id, message) = match (colour, named) {
         (true, false) => (
             "forma-unknown-token",

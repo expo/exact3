@@ -250,8 +250,8 @@ impl<D: DataSource> Runner<D> {
         page: bool,
     ) {
         self.seed_at_boot(seeded, ready, private);
-        if let Some(kept) = D::kept_entry().filter(|_| !page) {
-            (kept.hook)(self, Hook::Seed(seeded));
+        if D::has_kept_entry() && !page {
+            self.kept_hook(Hook::Seed(seeded));
         }
     }
 
@@ -266,17 +266,19 @@ impl<D: DataSource> Runner<D> {
         ticket: u64,
         message: bool,
     ) {
-        if let Some(kept) = D::kept_entry() {
-            let whole = !(kept.no_store)(&mut self.data, ticket) && !message;
-            if (kept.hook)(
-                self,
-                Hook::Landed {
-                    i,
-                    args,
-                    value,
-                    whole,
-                },
-            ) {
+        if D::has_kept_entry() {
+            let whole = !self.data.take_kept_no_store(ticket) && !message;
+            let taken = self.kept_hook(Hook::Landed {
+                i,
+                args,
+                value,
+                whole,
+            });
+            #[cfg(debug_assertions)]
+            if D::kept_reencodes_all() {
+                self.reencode_every_entry();
+            }
+            if taken {
                 return;
             }
         }
@@ -287,7 +289,7 @@ impl<D: DataSource> Runner<D> {
     /// since boot: never an answer to a checkpoint or a carry, which would restore it current.
     #[inline(always)]
     pub(super) fn unanswered_kept(&self, i: usize) -> bool {
-        D::kept_entry().is_some()
+        D::has_kept_entry()
             && kept_declared(&self.plan, i)
             && (self.resources[i].state.as_ref()).is_some_and(|s| s.slept)
     }
@@ -386,9 +388,20 @@ impl<D: DataSource> Runner<D> {
         if !self.keeping.modules || self.store.opened_locked() {
             return;
         }
-        let image = D::kept_entry().map_or_else(Vec::new, |kept| (kept.image)(&mut self.data));
+        let image = if D::has_kept_entry() {
+            self.data.take_kept_image()
+        } else {
+            Vec::new()
+        };
         #[cfg(debug_assertions)]
-        let counts = D::kept_entry().and_then(|kept| (kept.counts)(&self.data));
+        let counts = if D::has_kept_entry() {
+            self.data
+                .kept_counts_any()
+                .and_then(|b| b.downcast::<std::rc::Rc<KeptCounts>>().ok())
+                .map(|b| *b)
+        } else {
+            None
+        };
         #[cfg(debug_assertions)]
         if let Some(counts) = &counts {
             let taken = counts.images.get() + usize::from(!image.is_empty());

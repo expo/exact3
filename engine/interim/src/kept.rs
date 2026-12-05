@@ -126,17 +126,19 @@ impl<T, const CLOCK: bool, const SHOWN: bool> DataSource for KeptDeclared<T, CLO
     fn query(&mut self, name: &str, args: &[Value]) -> Result<Value, DataError> {
         CapturedInputs::<CLOCK, SHOWN>.query(name, args)
     }
-    fn kept_entry() -> Option<exact_runner::KeptEntry<Self>> {
-        let entry = exact_runner::KeptEntry::<Self>::linked(
-            |source| std::mem::take(&mut source.image),
-            |source, ticket| {
-                let at = source.no_store.iter().position(|&t| t == ticket);
-                at.map(|at| source.no_store.swap_remove(at)).is_some() || source.keeps_nothing
-            },
-        );
-        #[cfg(debug_assertions)]
-        let entry = entry.counted(|source| Some(source.counts.clone()));
-        Some(entry)
+    fn has_kept_entry() -> bool {
+        true
+    }
+    fn take_kept_image(&mut self) -> Vec<(String, Vec<u8>)> {
+        std::mem::take(&mut self.image)
+    }
+    fn take_kept_no_store(&mut self, ticket: u64) -> bool {
+        let at = self.no_store.iter().position(|&t| t == ticket);
+        at.map(|at| self.no_store.swap_remove(at)).is_some() || self.keeps_nothing
+    }
+    #[cfg(debug_assertions)]
+    fn kept_counts_any(&self) -> Option<Box<dyn core::any::Any>> {
+        Some(Box::new(self.counts.clone()))
     }
 }
 

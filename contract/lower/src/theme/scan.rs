@@ -6,7 +6,7 @@
 use super::role_named;
 use contract_syntax::{Attr, Component, Expr, File, Node, Span, Stmt, TemplatePart};
 use exact_forma::Design;
-use exact_kernel::{StyleCodec, StyleId};
+use exact_style_api::{StyleCodec, StyleId};
 use std::collections::BTreeSet;
 
 /// CSS's colour functions: an expression over a token is one of them.
@@ -864,7 +864,7 @@ fn measure_attr(name: &str) -> bool {
     let name = contract_syntax::state::state_of(name).map_or(name, |(_, row)| row);
     match crate::tags::attr(name) {
         Some(crate::tags::AttrTarget::Styles(rows)) => rows.iter().any(|r| {
-            use exact_kernel::style::theme::{admits, Kind};
+            use exact_style_api::css::theme::{admits, Kind};
             [
                 Kind::Length,
                 Kind::Number,
@@ -1042,7 +1042,7 @@ pub(crate) fn literal_word(
     rows: &[StyleId],
     span: Span,
 ) -> Option<crate::LowerError> {
-    use exact_kernel::style::{scale, theme};
+    use exact_style_api::css::{scale, theme};
     if !rows.iter().any(|r| colour_codec(*r)) {
         return None;
     }

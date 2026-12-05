@@ -198,7 +198,7 @@ dependencies = [
 name = "caltrain-data"
 version = "0.1.0"
 dependencies = [
- "exact-runner",
+ "exact-engine-api",
 ]
 
 [[package]]
@@ -382,6 +382,8 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "exact-route",
+ "exact-scene-schema",
+ "exact-style-api",
  "exact-svg-file",
  "icu_locale",
  "serde_json",
@@ -677,8 +679,8 @@ dependencies = [
 name = "duo-lab-data"
 version = "0.1.0"
 dependencies = [
+ "exact-engine-api",
  "exact-logic-abi",
- "exact-runner",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -1019,7 +1021,7 @@ dependencies = [
 name = "exact-canvas-fixture"
 version = "0.1.0"
 dependencies = [
- "exact-runner",
+ "exact-engine-api",
 ]
 
 [[package]]
@@ -1391,7 +1393,6 @@ dependencies = [
  "exact-grants",
  "exact-plan",
  "exact-raw-sqlite",
- "exact-runner",
  "serde_json",
 ]
 
@@ -1431,13 +1432,16 @@ name = "exact-engine-api"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-canvas",
  "exact-engine-calls",
  "exact-engine-images",
  "exact-engine-interim",
+ "exact-grants",
  "exact-image-api",
  "exact-kernel",
  "exact-location",
  "exact-model",
+ "exact-num",
  "exact-plan",
  "exact-runner",
  "exact-scene",
@@ -1472,7 +1476,6 @@ dependencies = [
  "exact-engine-api",
  "exact-logic-abi",
  "exact-plan",
- "exact-runner",
  "serde",
  "serde_json",
 ]
@@ -1714,10 +1717,10 @@ name = "exact-forma"
 version = "0.1.0"
 dependencies = [
  "exact-color",
- "exact-kernel",
  "exact-motion",
  "exact-num",
  "exact-plan",
+ "exact-style-api",
  "libc",
  "serde",
  "serde_json",
@@ -2083,7 +2086,6 @@ dependencies = [
  "exact-canvas",
  "exact-engine-api",
  "exact-plan",
- "exact-runner",
 ]
 
 [[package]]
@@ -2534,10 +2536,10 @@ dependencies = [
 name = "exact-route"
 version = "0.1.0"
 dependencies = [
- "exact-kernel",
+ "exact-core-eval",
  "exact-location",
  "exact-plan",
- "exact-runner",
+ "exact-scene-schema",
  "serde",
  "serde_json",
 ]
@@ -3518,8 +3520,8 @@ dependencies = [
 name = "hello-data"
 version = "0.1.0"
 dependencies = [
+ "exact-engine-api",
  "exact-plan",
- "exact-runner",
 ]
 
 [[package]]

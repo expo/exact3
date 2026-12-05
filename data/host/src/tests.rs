@@ -5,7 +5,7 @@ mod delivery;
 mod storage_changed;
 
 use exact_data::storage;
-use exact_runner::{FailureKind, Request};
+use exact_engine_api::host_seams::{FailureKind, Request};
 use serde_json::{json, Value as Json};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -497,13 +497,13 @@ impl DataSource for Continuing {
     fn answer(&mut self, _: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
         Ok(Answer::Later(Request::continuation(7)))
     }
-    fn dispatch(&mut self, _: u64, _: &Store) -> exact_runner::Dispatch {
-        exact_runner::Dispatch::Host(7)
+    fn dispatch(&mut self, _: u64, _: &Store) -> exact_engine_api::host_seams::Dispatch {
+        exact_engine_api::host_seams::Dispatch::Host(7)
     }
     fn forgotten(
         &mut self,
-        _store: &exact_runner::Store,
-        in_flight: &[exact_runner::InFlight<'_>],
+        _store: &exact_engine_api::host_seams::Store,
+        in_flight: &[exact_engine_api::host_seams::InFlight<'_>],
     ) {
         self.heard
             .borrow_mut()
@@ -517,7 +517,7 @@ fn forgotten_hands_a_child_its_own_tokens_and_lets_go_of_the_rest() {
     let mut host = Storage::new(Continuing {
         heard: heard.clone(),
     });
-    let target = exact_runner::Target::Resource(0);
+    let target = exact_engine_api::host_seams::Target::Resource(0);
     let mut store = Store::default();
     let token = |answer: Result<Answer, DataError>| match answer {
         Ok(Answer::Later(request)) => request.continuation.expect("a continuation"),
@@ -526,7 +526,7 @@ fn forgotten_hands_a_child_its_own_tokens_and_lets_go_of_the_rest() {
     let first = token(host.answer_for(target, &mut store, "wait", &[]));
     let second = token(host.answer_for(target, &mut store, "wait", &[]));
     assert_ne!(first, 7, "the host's token is its own");
-    let in_flight = |continuation| exact_runner::InFlight {
+    let in_flight = |continuation| exact_engine_api::host_seams::InFlight {
         target,
         source: "wait",
         args: &[],
@@ -538,12 +538,12 @@ fn forgotten_hands_a_child_its_own_tokens_and_lets_go_of_the_rest() {
     assert_eq!(heard.borrow().as_slice(), [Some(7)]);
     assert!(matches!(
         host.dispatch(first, &store),
-        exact_runner::Dispatch::Missing
+        exact_engine_api::host_seams::Dispatch::Missing
     ));
     // Once dispatched, a token can't be told any more.
     assert!(matches!(
         host.dispatch(second, &store),
-        exact_runner::Dispatch::Host(7)
+        exact_engine_api::host_seams::Dispatch::Host(7)
     ));
     host.forgotten(&store, &[in_flight(second)]);
     assert_eq!(heard.borrow().as_slice(), [Some(7), None]);

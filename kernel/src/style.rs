@@ -242,52 +242,28 @@ pub use exact_style_api::Color;
 /// kernel owns the bytes (`wire::codec`); the engine owns the semantics.
 pub use exact_motion::{link_animations, Animations, Transitions};
 
-/// An untyped style value from a producer that resolves rows by id — a plan
-/// runner, a compiler lowering a literal, a TypeScript encoder. Exactly one
-/// place turns it into a row: the generated `StyleProps::set_dynamic`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum StyleValue<'a> {
-    /// A number: dimensions in points, raw numeric rows, or colors as `0xRRGGBBAA`.
-    Number(f64),
-    /// CSS text borrowed while parsing; parsed rows own any text they retain.
-    Text(Cow<'a, str>),
-    /// A percentage, authored 0–100.
-    Percent(f64),
-    /// `auto`.
-    Auto,
-    /// Two numbers.
-    Vec2(f32, f32),
+pub use exact_style_api::css::{parse_css_number, parse_pixel_length, ColorValue, StyleValue};
+
+pub(crate) trait StyleValueExt {
+    fn line_height(&self, style: StyleId) -> Result<LineHeight, StyleValueError>;
+    fn f32(&self, style: StyleId) -> Result<f32, StyleValueError>;
+    fn int(&self, style: StyleId, min: f64, max: f64) -> Result<i64, StyleValueError>;
+    fn auto_i32(&self, style: StyleId) -> Result<Option<i32>, StyleValueError>;
+    fn css_text(&self, style: StyleId) -> Result<Cow<'_, str>, StyleValueError>;
+    fn text(&self, style: StyleId) -> Result<&str, StyleValueError>;
+    fn dimension(&self, style: StyleId, admits_auto: bool) -> Result<Dimension, StyleValueError>;
+    fn color_value(&self, style: StyleId) -> Result<ColorValue, StyleValueError>;
+    fn keyword_color(
+        &self,
+        style: StyleId,
+        keyword: &str,
+    ) -> Result<Option<ColorValue>, StyleValueError>;
+    fn color(&self, style: StyleId) -> Result<Color, StyleValueError>;
+    fn vec2(&self, style: StyleId) -> Result<Vec2, StyleValueError>;
 }
 
-impl StyleValue<'_> {
-    /// Whether this value leaves row `style` unset — inherited, else
-    /// initial — which is what clearing the row does: an empty string,
-    /// `unset`, and `inherit`
-    /// on an inherited row (`color: currentcolor` is `inherit`). `inherit` on
-    /// any other row needs its parent's value, which no row holds, so it stays refused.
-    /// An authored clear keeps its written bit; an absent binding removes it.
-    pub fn unsets(&self, style: StyleId) -> bool {
-        let StyleValue::Text(t) = self else {
-            return false;
-        };
-        Self::text_unsets(t, style)
-    }
-
-    /// [`Self::unsets`] for borrowed text; dynamic bindings ask it of every changed row.
-    pub fn text_unsets(t: &str, style: StyleId) -> bool {
-        // A metric with no row on this platform (LLP 1115.002 D6).
-        let t = metrics::text(t).unwrap_or(t).trim();
-        t.is_empty()
-            || t.eq_ignore_ascii_case("unset")
-            || (t.eq_ignore_ascii_case("inherit") && StyleMask::INHERITED.has(style))
-            || (t.eq_ignore_ascii_case("currentcolor") && style == StyleId::TextColor)
-            // @ref LLP 1034 §8: a bound `normal` follows the surrounding
-            // scheme, as leaving the row off does (CSS's own `normal` means
-            // the page's schemes, which no host here has).
-            || (t.eq_ignore_ascii_case("normal") && style == StyleId::ColorScheme)
-    }
-
-    pub(crate) fn line_height(&self, style: StyleId) -> Result<LineHeight, StyleValueError> {
+impl StyleValueExt for StyleValue<'_> {
+    fn line_height(&self, style: StyleId) -> Result<LineHeight, StyleValueError> {
         let value = match self {
             Self::Number(n) if *n >= 0.0 => Some(LineHeight::Number(*n as f32)),
             Self::Text(t) if t.trim().eq_ignore_ascii_case("normal") => Some(LineHeight::Normal),
@@ -308,7 +284,7 @@ impl StyleValue<'_> {
         })
     }
 
-    pub(crate) fn f32(&self, style: StyleId) -> Result<f32, StyleValueError> {
+    fn f32(&self, style: StyleId) -> Result<f32, StyleValueError> {
         // @ref LLP 1077 D7, D8, D11 — the rows that take CSS text or a
         // range of their own.
         if let Some(value) = space::f32_row(self, style) {
@@ -348,7 +324,7 @@ impl StyleValue<'_> {
         }
     }
 
-    pub(crate) fn int(&self, style: StyleId, min: f64, max: f64) -> Result<i64, StyleValueError> {
+    fn int(&self, style: StyleId, min: f64, max: f64) -> Result<i64, StyleValueError> {
         match self {
             StyleValue::Number(n) if n.is_finite() && n.fract() == 0.0 => {
                 if *n < min || *n > max {
@@ -364,7 +340,7 @@ impl StyleValue<'_> {
         }
     }
 
-    pub(crate) fn auto_i32(&self, style: StyleId) -> Result<Option<i32>, StyleValueError> {
+    fn auto_i32(&self, style: StyleId) -> Result<Option<i32>, StyleValueError> {
         match self {
             StyleValue::Auto => Ok(None),
             StyleValue::Text(t) if t.trim().eq_ignore_ascii_case("auto") => Ok(None),
@@ -385,7 +361,7 @@ impl StyleValue<'_> {
 
     /// A CSS-valued row's text: text as given, a number (`aspect-ratio: 2`),
     /// a percentage (`transform-origin: 25%`) or `auto` as CSS spells it.
-    pub(crate) fn css_text(&self, style: StyleId) -> Result<Cow<'_, str>, StyleValueError> {
+    fn css_text(&self, style: StyleId) -> Result<Cow<'_, str>, StyleValueError> {
         match self {
             StyleValue::Number(n) => Ok(exact_num::Shortest(*n).to_string().into()),
             StyleValue::Percent(p) => Ok(format!("{}%", exact_num::Shortest(*p)).into()),
@@ -394,7 +370,7 @@ impl StyleValue<'_> {
         }
     }
 
-    pub(crate) fn text(&self, style: StyleId) -> Result<&str, StyleValueError> {
+    fn text(&self, style: StyleId) -> Result<&str, StyleValueError> {
         match self {
             StyleValue::Text(t) => Ok(t),
             _ => Err(StyleValueError::WrongKind {
@@ -404,11 +380,7 @@ impl StyleValue<'_> {
         }
     }
 
-    pub(crate) fn dimension(
-        &self,
-        style: StyleId,
-        admits_auto: bool,
-    ) -> Result<Dimension, StyleValueError> {
+    fn dimension(&self, style: StyleId, admits_auto: bool) -> Result<Dimension, StyleValueError> {
         let value = match self {
             StyleValue::Number(n) if (*n as f32).is_finite() => Ok(Dimension::Points(*n as f32)),
             StyleValue::Percent(p) if (*p as f32).is_finite() => Ok(Dimension::Percent(*p as f32)),
@@ -484,7 +456,7 @@ impl StyleValue<'_> {
     /// A colour as a row holds it. `light-dark(a, b)` is the one text a
     /// colour row takes beyond a hex, exactly as `env()` is the one text a
     /// dimension row takes (LLP 1034 D1).
-    pub(crate) fn color_value(&self, style: StyleId) -> Result<ColorValue, StyleValueError> {
+    fn color_value(&self, style: StyleId) -> Result<ColorValue, StyleValueError> {
         if let StyleValue::Text(t) = self {
             if let Some(pair) = ColorValue::parse_light_dark(t) {
                 return Ok(pair);
@@ -494,7 +466,7 @@ impl StyleValue<'_> {
     }
 
     /// A colour keyword remains distinct from transparent paint.
-    pub(crate) fn keyword_color(
+    fn keyword_color(
         &self,
         style: StyleId,
         keyword: &str,
@@ -514,7 +486,7 @@ impl StyleValue<'_> {
         }
     }
 
-    pub(crate) fn color(&self, style: StyleId) -> Result<Color, StyleValueError> {
+    fn color(&self, style: StyleId) -> Result<Color, StyleValueError> {
         match self {
             StyleValue::Number(n)
                 if n.is_finite() && n.fract() == 0.0 && *n >= 0.0 && *n <= u32::MAX as f64 =>
@@ -529,7 +501,7 @@ impl StyleValue<'_> {
         }
     }
 
-    pub(crate) fn vec2(&self, style: StyleId) -> Result<Vec2, StyleValueError> {
+    fn vec2(&self, style: StyleId) -> Result<Vec2, StyleValueError> {
         match self {
             StyleValue::Vec2(x, y) if x.is_finite() && y.is_finite() => Ok(Vec2 { x: *x, y: *y }),
             StyleValue::Text(t) if style == StyleId::TranslateVelocity => space::velocity(t),
@@ -613,198 +585,6 @@ fn absolute_length(token: &str) -> Option<Dimension> {
         _ => return None,
     };
     number(n).map(|v| Dimension::Points(v * scale))
-}
-
-pub(crate) fn parse_pixel_length(token: &str) -> Option<f32> {
-    let pixels = token
-        .get(token.len().saturating_sub(2)..)
-        .is_some_and(|unit| unit.eq_ignore_ascii_case("px"));
-    let number = if pixels {
-        &token[..token.len() - 2]
-    } else {
-        token
-    };
-    let value = parse_css_number(number)?;
-    let mantissa = number.split(['e', 'E']).next()?;
-    if value.abs() > f32::MAX as f64
-        || (!pixels && mantissa.bytes().any(|b| b.is_ascii_digit() && b != b'0'))
-    {
-        return None;
-    }
-    Some(value as f32)
-}
-
-/// A finite CSS number token, before a property's unit conversion and range check.
-pub(crate) fn parse_css_number(number: &str) -> Option<f64> {
-    // Rust floats accept spellings outside CSS number tokens. Check the
-    // decimal/exponent grammar before the range-preserving conversion.
-    let unsigned = number.strip_prefix(['+', '-']).unwrap_or(number);
-    let (mantissa, exponent) = unsigned.find(['e', 'E']).map_or((unsigned, None), |i| {
-        (&unsigned[..i], Some(&unsigned[i + 1..]))
-    });
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    let valid_mantissa = match mantissa.split_once('.') {
-        Some((whole, fraction)) => (whole.is_empty() || digits(whole)) && digits(fraction),
-        None => digits(mantissa),
-    };
-    if !valid_mantissa || exponent.is_some_and(|e| !digits(e.strip_prefix(['+', '-']).unwrap_or(e)))
-    {
-        return None;
-    }
-    let value = exact_num::parse_f64(number).ok()?;
-    value.is_finite().then_some(value)
-}
-
-/// A colour as authored, which may not be a single colour yet.
-///
-/// The deferred-value shape `Dimension` already has: the row stores what was
-/// written and something else resolves it later. A length resolves in the
-/// kernel because layout depends on it; a colour resolves in the **host**,
-/// because nothing about layout depends on a colour and because the browser
-/// is the one that should resolve `light-dark()` — handed the function it
-/// does so per element against the inherited `color-scheme`, with no work of
-/// ours. @ref LLP 1034 D1/D2
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ColorValue {
-    /// One colour, whatever the appearance.
-    Fixed(Color),
-    /// CSS `light-dark(a, b)`: the first under a light scheme, the second
-    /// under a dark one.
-    LightDark(Color, Color),
-    /// A colour role (LLP 1095 D2), by id into `COLOR_ROLES`: the platform's
-    /// own colour where a host has it, the role's pair everywhere else.
-    Role(u8),
-    /// A `-exact-platform-color()` (LLP 1095 D3), by id into the interned table.
-    Platform(u16),
-    /// A colour in its own space, or a `light-dark()` with one (LLP 1100
-    /// D2), by id into `style::wide`.
-    Wide(u16),
-    /// A paint-motion frame (LLP 1100 D2): extended linear sRGB in
-    /// 1/2048ths and 8-bit alpha. Never authored; not interned.
-    Moving([i16; 3], u8),
-    /// A colour in a profile's space (LLP 1100 D3), by id into
-    /// `style::profiled`.
-    Profiled(u16),
-}
-
-impl Default for ColorValue {
-    fn default() -> ColorValue {
-        ColorValue::Fixed(Color(0))
-    }
-}
-
-impl ColorValue {
-    /// The colour under an appearance. A host that paints calls this; the web
-    /// host does not, because it hands the pair to the browser.
-    pub fn resolve(self, dark: bool) -> Color {
-        if let Some(c) = roles::painted_accent(self, dark) {
-            return c;
-        }
-        // @ref LLP 1095 D4 — a role the theme replaces is what replaces it.
-        if let Some(o) = roles::painted_override(self) {
-            return o.resolve(dark);
-        }
-        // @ref LLP 1095 D1 — a reference is what the host reported, else
-        // its fallback pair.
-        if let Some(c) = roles::reported(self, dark) {
-            return c;
-        }
-        match self.fallback() {
-            ColorValue::LightDark(light, night) => {
-                if dark {
-                    night
-                } else {
-                    light
-                }
-            }
-            ColorValue::Fixed(c) => c,
-            ColorValue::Role(_)
-            | ColorValue::Platform(_)
-            | ColorValue::Wide(_)
-            | ColorValue::Moving(..)
-            | ColorValue::Profiled(_) => Color::TRANSPARENT,
-        }
-    }
-
-    /// Whether this depends on the appearance: a pair or a reference — what
-    /// a host asks before deciding whether an appearance change is anything to it.
-    pub fn is_scheme_aware(self) -> bool {
-        match self {
-            ColorValue::Fixed(_) | ColorValue::Moving(..) | ColorValue::Profiled(_) => false,
-            ColorValue::Wide(id) => wide::wide(id).is_some_and(|w| w.dark.is_some()),
-            _ => true,
-        }
-    }
-
-    /// A moving frame from extended linear sRGB and alpha, held to ±16.
-    pub fn moving(linear: [f64; 3], alpha: f64) -> ColorValue {
-        let q = |v: f64| (v.clamp(-16.0, 15.999) * 2048.0).round() as i16;
-        ColorValue::Moving(linear.map(q), (alpha.clamp(0.0, 1.0) * 255.0).round() as u8)
-    }
-
-    /// A moving frame's extended linear sRGB and alpha.
-    pub fn moving_linear(self) -> Option<([f64; 3], f64)> {
-        match self {
-            ColorValue::Moving(c, a) => {
-                Some((c.map(|v| f64::from(v) / 2048.0), f64::from(a) / 255.0))
-            }
-            _ => None,
-        }
-    }
-
-    /// A role (LLP 1095 D2), a `-exact-platform-color()` (D3), a colour in a
-    /// profile's or its own space (LLP 1100), or `light-dark(<color>,
-    /// <color>)`. Anything else falls through to the plain colour parse.
-    pub fn parse_light_dark(text: &str) -> Option<ColorValue> {
-        let start = text.trim_start();
-        // A hex colour cannot name a role, a profile or another colour
-        // space. Leave it to the plain parser without scanning those
-        // vocabularies (animated terminal runs use hex on every frame).
-        if start.starts_with('#') {
-            return None;
-        }
-        // @ref LLP 1095 D4 — a theme name, or a role the theme overrides,
-        // reads the colour its entry stands for.
-        if let Some(value) = theme::resolved(text, |value| {
-            ColorValue::parse_light_dark(value)
-                .or_else(|| Color::parse(value).map(ColorValue::Fixed))
-        }) {
-            return value;
-        }
-        if let Some(role) = roles::role(text) {
-            return Some(ColorValue::Role(role));
-        }
-        if start.starts_with("-exact-platform-color(") {
-            return roles::parse_platform(text);
-        }
-        if start
-            .get(..8)
-            .is_some_and(|s| s.eq_ignore_ascii_case("color(--"))
-        {
-            return profiled::parse_profiled(text);
-        }
-        ColorValue::parse_pair(text).or_else(|| wide::parse_wide(text))
-    }
-
-    /// `light-dark()` of two legacy colours; a reference is not valid inside
-    /// one (LLP 1095 D1).
-    pub(crate) fn parse_pair(text: &str) -> Option<ColorValue> {
-        let inner = text.trim().strip_prefix("light-dark(")?.strip_suffix(')')?;
-        let comma = top_level_comma(inner)?;
-        Some(ColorValue::LightDark(
-            Color::parse(&inner[..comma])?,
-            Color::parse(&inner[comma + 1..])?,
-        ))
-    }
-}
-
-/// The comma between two colours, not one inside an `rgb()`.
-pub(crate) use exact_style_api::top_level_comma;
-
-impl From<Color> for ColorValue {
-    fn from(c: Color) -> ColorValue {
-        ColorValue::Fixed(c)
-    }
 }
 
 /// One style row's value, read by id — the read-side twin of [`StyleValue`]

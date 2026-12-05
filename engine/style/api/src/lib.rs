@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 pub mod color;
 pub mod confirmation;
+#[cfg(feature = "css")]
+pub mod css;
 pub mod length;
 pub mod metrics;
 pub mod paint_order;

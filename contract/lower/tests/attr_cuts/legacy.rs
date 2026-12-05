@@ -1,6 +1,6 @@
 use super::{compile, digest, lower, refused, sha, svg};
-use exact_kernel::PropId;
 use exact_plan::BindingKind;
+use exact_scene_schema::PropId;
 
 #[test]
 fn incompatible_replacements_keep_the_legacy_plan() {

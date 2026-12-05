@@ -738,57 +738,7 @@ fn number(text: &str) -> Option<(f64, usize)> {
     Some((n.clamp(f64::MIN, f64::MAX), end))
 }
 
-/// Whether CSS gives the row no negative values: a negative number, length or
-/// literal there is invalid however it is spelled (`-4`, `"-4px"`, `"-1rem"`,
-/// `"-1ch"`), and a negative math function is clamped to zero (CSS Values 4
-/// §9.1). The one list every reader of a sign takes.
-pub fn nonnegative_row(style: crate::StyleId) -> bool {
-    use crate::StyleId::*;
-    matches!(
-        style,
-        Width
-            | Height
-            | MinWidth
-            | MinHeight
-            | MaxWidth
-            | MaxHeight
-            | FlexBasis
-            | ColumnWidth
-            | PaddingTop
-            | PaddingRight
-            | PaddingBottom
-            | PaddingLeft
-            | FlexGrow
-            | FlexShrink
-            | RowGap
-            | ColumnGap
-            | ColumnRuleWidth
-            | BorderWidthTop
-            | BorderWidthRight
-            | BorderWidthBottom
-            | BorderWidthLeft
-            | BorderRadiusTopLeft
-            | BorderRadiusTopRight
-            | BorderRadiusBottomRight
-            | BorderRadiusBottomLeft
-            | BorderSpacing
-            | FontSize
-            | LineHeight
-            | ShapeMargin
-            | StrokeWidth
-            | HitSlopTop
-            | HitSlopRight
-            | HitSlopBottom
-            | HitSlopLeft
-            | ScrollPaddingTop
-            | ScrollPaddingRight
-            | ScrollPaddingBottom
-            | ScrollPaddingLeft
-            | R
-            | Rx
-            | Ry
-    )
-}
+pub use exact_style_api::css::relative::nonnegative_row;
 
 /// A dimension's sign checked for its row: a negative literal on a row with
 /// no negative values is invalid (§5.1); a math function's result is

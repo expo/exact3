@@ -18,7 +18,7 @@ exact-motion = { path = "../motion" }
 exact-num = { path = "../num" }
 exact-scene-schema = { path = "../scene/schema" }
 exact-stdlib = { path = "../engine/stdlib" }
-exact-style-api = { path = "../engine/style/api" }
+exact-style-api = { path = "../engine/style/api", features = ["css"] }
 exact-svg-filter = { path = "../svg-filter" }
 exact-textflow = { path = "../textflow" }
 exact-vector = { path = "../vector" }

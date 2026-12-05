@@ -4,7 +4,7 @@
 //! LLP 1016.000 D7's send path. Each builds the process request the
 //! TypeScript binding builds (js/src/process.js), so the host admits and
 //! runs both alike; each reply is read here.
-use exact_runner::{Answer, Outcome, Request};
+use exact_engine_api::host_seams::{Answer, Outcome, Request};
 use serde_json::{json, Value as Json};
 
 /// The ceiling of a one-shot answer's JSON: twice `maxBuffer` in base64
@@ -178,7 +178,7 @@ mod tests {
             panic!()
         };
         assert!(s.stream && s.socket && s.is_process());
-        let reply = Outcome::Response(exact_runner::Response {
+        let reply = Outcome::Response(exact_engine_api::host_seams::Response {
             status: 200,
             headers: vec![],
             // "1.2.0\n" and an invalid byte, which UTF-8 decoding replaces
@@ -189,7 +189,7 @@ mod tests {
         assert_eq!(result.stderr, "\u{fffd}".as_bytes());
         assert_eq!(exec_reply(&reply, false).unwrap().stderr, [0xff]);
         let failed = Outcome::Failed {
-            kind: exact_runner::FailureKind::NotFound,
+            kind: exact_engine_api::host_seams::FailureKind::NotFound,
             message: "no".into(),
         };
         assert_eq!(path_reply(&failed).unwrap_err(), "NotFound: no");

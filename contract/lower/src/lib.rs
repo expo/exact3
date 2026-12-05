@@ -195,13 +195,14 @@ pub use warnings::{warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Span};
 use contract_types::{Checked, Owner, Ref, Scope, Ty, Types};
-use exact_kernel::{NodeType, StyleId};
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
 use exact_plan::{
     ArmsId, BindingKind, BindingsRow, Code, EventKind, NodesId, Plan, RegionKind, StacksId,
     TypeKind, TypesId, Value,
 };
+use exact_scene_schema::NodeType;
+use exact_style_api::StyleId;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -223,7 +224,7 @@ pub(crate) fn style_row(id: StyleId, expr: Code, written: bool) -> BindingsRow {
 }
 
 /// A prop row, `written` as a style row is.
-pub(crate) fn prop_row(id: exact_kernel::PropId, expr: Code, written: bool) -> BindingsRow {
+pub(crate) fn prop_row(id: exact_scene_schema::PropId, expr: Code, written: bool) -> BindingsRow {
     let (kind, id) = (BindingKind::Prop, id as u16);
     BindingsRow {
         kind,
@@ -401,7 +402,7 @@ fn lower_with_sites(
         .collect();
     let mut l = Lowerer {
         authored_choices: (capture == CaptureSites::Selection).then(|| selection::Authored::new(file)),
-        b: PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, compiler_identity()),
+        b: PlanBuilder::new(exact_scene_schema::SCHEMA_DIGEST, compiler_identity()),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
         sites: capture.is_mapped().then(|| Sites::declared(file, full_ex, capture)),
@@ -1167,7 +1168,7 @@ impl<'a> Lowerer<'a> {
         // HTML's global `title` on any element but `head`: advisory text, the platform's
         // tooltip; `head`'s is the document's.
         if a.name == "title" && tag != "head" {
-            target = tags::AttrTarget::Prop(exact_kernel::PropId::Title);
+            target = tags::AttrTarget::Prop(exact_scene_schema::PropId::Title);
         }
         // @ref LLP 1024 D1 — `load` and `message` are a module's too.
         let module = native::is_module_tag(tag) && a.name != "sandbox";
@@ -1405,10 +1406,10 @@ impl<'a> Lowerer<'a> {
             tags::AttrTarget::Prop(prop) => {
                 let glass;
                 let aria_bool = values::aria_bool_literal(&a.name, prop, &a.value);
-                let value = if prop == exact_kernel::PropId::GlassGroup {
+                let value = if prop == exact_scene_schema::PropId::GlassGroup {
                     glass = values::glass_group(&a.value)?;
                     &glass
-                } else if prop == exact_kernel::PropId::IntersectMargin {
+                } else if prop == exact_scene_schema::PropId::IntersectMargin {
                     glass = crate::intersect::margin(&a.value, a.span)?;
                     &glass
                 } else if let Some(width) = values::split_width(prop, &a.value) {
@@ -1417,7 +1418,7 @@ impl<'a> Lowerer<'a> {
                 // @ref LLP 1116.007 D3.1 — a symbol by another spelling is its role.
                 } else if let Some(role) = matches!(
                     prop,
-                    exact_kernel::PropId::ImageSource | exact_kernel::PropId::TipImage
+                    exact_scene_schema::PropId::ImageSource | exact_scene_schema::PropId::TipImage
                 )
                 .then(|| symbols::roles(&a.value))
                 .flatten()
@@ -1430,7 +1431,7 @@ impl<'a> Lowerer<'a> {
                 let (mut asm, mut depth) = (Asm::new(), locals);
                 let mut ty = expr::compile(self, &mut asm, value, scope, &mut depth)?;
                 // @ref LLP 1125 D8 — `midiinputs=[…]` as the prop carries it, joined by newlines.
-                if prop == exact_kernel::PropId::MidiInputs
+                if prop == exact_scene_schema::PropId::MidiInputs
                     && matches!(&ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))
                 {
                     asm.str(self.b.str("\n"));

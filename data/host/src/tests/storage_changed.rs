@@ -14,7 +14,7 @@ fn storage_and_source_changes_are_consumed_together() {
         let Answer::Later(request) = host.answer(&mut store, "write", &[]).unwrap() else {
             panic!("expected storage request")
         };
-        let Dispatch::Run(exact_runner::Work::Now(job)) =
+        let Dispatch::Run(exact_engine_api::host_seams::Work::Now(job)) =
             host.dispatch(request.continuation.unwrap(), &store)
         else {
             panic!("expected storage worker")

@@ -8,12 +8,26 @@ publish = false
 [features]
 # Linked ONLY by development binaries and test suites; production binaries omit this feature (LLP 1193 D3).
 dev-authority = []
+# Opt-in host/data/carrier seam types extracted from runner (LLP 1210.000 D1).
+# Excluded from default and --no-default-features so hello adds 0 bytes (P9).
+host-seams = [
+    "dep:exact-canvas",
+    "dep:exact-grants",
+    "dep:exact-num",
+    "dep:exact-plan",
+    "dep:serde_json",
+]
 
 [dependencies]
 exact-model = { path = "../../model" }
 exact-scene = { path = "../../scene" }
 exact-location = { path = "../../location" }
 serde = { version = "1", features = ["derive"] }
+exact-canvas = { path = "../../canvas", optional = true }
+exact-grants = { path = "../../grants", optional = true }
+exact-num = { path = "../../num", optional = true }
+exact-plan = { path = "../../plan", optional = true }
+serde_json = { version = "1", optional = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_canvas_draw)', 'cfg(exact_canvas_field_events)', 'cfg(exact_native)'] }

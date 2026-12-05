@@ -1,9 +1,9 @@
 //! Optional app storage executor. The runner and portable Rust module own no I/O.
 //! @ref LLP 1027.001 D2 — requests travel as values; native work stays on workers.
-use exact_plan::{Plan, Value};
-use exact_runner::{
+use exact_engine_api::host_seams::{
     Answer, DataError, DataSource, Dispatch, InFlight, Interrupt, Outcome, Placement, Store, Target,
 };
+use exact_plan::{Plan, Value};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
@@ -46,7 +46,7 @@ pub struct Storage<D> {
     effects: bool,
     next: u64,
     pending: BTreeMap<u64, Pending>,
-    more: HashMap<Target, Vec<exact_runner::Request>>,
+    more: HashMap<Target, Vec<exact_engine_api::host_seams::Request>>,
     alive: std::sync::Arc<std::sync::atomic::AtomicBool>,
     #[cfg(not(target_arch = "wasm32"))]
     storage_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -136,7 +136,7 @@ impl<D: DataSource> Storage<D> {
             if let Some(why) = request.timeout_refusal().or(request.long_poll_refusal()) {
                 return Err(unavailable(why));
             }
-            if request.http != exact_runner::HttpScheduling::Ordered
+            if request.http != exact_engine_api::host_seams::HttpScheduling::Ordered
                 && (request.storage.is_some() || request.continuation.is_some())
             {
                 return Err(unavailable("independent scheduling is HTTP-only"));
@@ -175,7 +175,7 @@ impl<D: DataSource> Storage<D> {
                         .clone()
                         .unwrap_or_else(|| self.grants().into());
                     let token = self.token(Pending::Storage(payload.clone(), scope))?;
-                    *request = exact_runner::Request::continuation(token);
+                    *request = exact_engine_api::host_seams::Request::continuation(token);
                     return Ok(answer);
                 }
             }
@@ -189,10 +189,10 @@ impl<D: DataSource> Storage<D> {
 fn unavailable(s: impl Into<String>) -> DataError {
     DataError::Unavailable(s.into())
 }
-impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
+impl<D: DataSource> exact_engine_api::host_seams::DataSourceWrapper for Storage<D> {
     fn prepare_snapshot(
         &mut self,
-        module: Option<exact_runner::SnapshotModule<'_>>,
+        module: Option<exact_engine_api::host_seams::SnapshotModule<'_>>,
         deadline: std::time::Instant,
     ) -> Result<(), DataError> {
         self.source.prepare_snapshot(module, deadline)
@@ -258,7 +258,7 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
         let answer = self.source.answer_for(target, store, name, args);
         self.step_set(target, store, answer)
     }
-    fn more_for(&mut self, target: Target) -> Vec<exact_runner::Request> {
+    fn more_for(&mut self, target: Target) -> Vec<exact_engine_api::host_seams::Request> {
         self.more.remove(&target).unwrap_or_default()
     }
     fn parse_fetch_for(
@@ -291,10 +291,10 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
     fn app_id(&self) -> &str {
         self.source.app_id()
     }
-    fn launch(&self) -> Option<exact_runner::request::Launch> {
+    fn launch(&self) -> Option<exact_engine_api::host_seams::request::Launch> {
         self.source.launch()
     }
-    fn preloads(&self) -> &[exact_runner::request::Preload] {
+    fn preloads(&self) -> &[exact_engine_api::host_seams::request::Preload] {
         self.source.preloads()
     }
 
@@ -320,24 +320,24 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
         &mut self,
         surface: &str,
         args: &[Value],
-        ctx: &exact_runner::exact_canvas::Context2d,
-        frame: &exact_runner::exact_canvas::Frame,
-    ) -> Result<bool, exact_runner::exact_canvas::DrawError> {
+        ctx: &exact_engine_api::host_seams::exact_canvas::Context2d,
+        frame: &exact_engine_api::host_seams::exact_canvas::Frame,
+    ) -> Result<bool, exact_engine_api::host_seams::exact_canvas::DrawError> {
         self.source.draw_2d(surface, args, ctx, frame)
     }
 
     fn draw(
         &mut self,
-        request: &exact_runner::DrawRequest<'_>,
-        ctx: &exact_runner::exact_canvas::Context2d,
-    ) -> exact_runner::Drawn {
+        request: &exact_engine_api::host_seams::DrawRequest<'_>,
+        ctx: &exact_engine_api::host_seams::exact_canvas::Context2d,
+    ) -> exact_engine_api::host_seams::Drawn {
         self.source.draw(request, ctx)
     }
     fn canvases_retired(&mut self, retired: &[(u64, u32)]) {
         self.source.canvases_retired(retired)
     }
     fn host_continuation(&self, token: u64) -> bool {
-        if token == exact_runner::BACKGROUND {
+        if token == exact_engine_api::host_seams::BACKGROUND {
             return self.source.host_continuation(token);
         }
         match self.pending.get(&token) {
@@ -350,7 +350,7 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
 
     fn configure_secrets(
         &mut self,
-        secrets: std::sync::Arc<dyn exact_runner::SharedSecrets>,
+        secrets: std::sync::Arc<dyn exact_engine_api::host_seams::SharedSecrets>,
     ) -> Result<(), DataError> {
         self.source.configure_secrets(secrets)
     }
@@ -399,7 +399,7 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
     fn interrupt(&self) -> Option<Interrupt> {
         self.source.interrupt()
     }
-    fn native(&self) -> Option<exact_runner::Native> {
+    fn native(&self) -> Option<exact_engine_api::host_seams::Native> {
         self.source.native()
     }
     fn overlay(
@@ -407,15 +407,19 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
         source: &str,
         args: &[Value],
         answer: &Value,
-        writes: &[exact_runner::Write<'_>],
-    ) -> Result<Option<exact_runner::Overlaid>, DataError> {
+        writes: &[exact_engine_api::host_seams::Write<'_>],
+    ) -> Result<Option<exact_engine_api::host_seams::Overlaid>, DataError> {
         self.source.overlay(source, args, answer, writes)
     }
     /// Continuation tokens are this source's own: each goes back to its
     /// child's where the child handed one out (a storage request's never
     /// did, and one already dispatched can't be told any more), and an entry
     /// the runner no longer has in flight is let go, apart from a delivery's.
-    fn forgotten(&mut self, store: &exact_runner::Store, in_flight: &[InFlight<'_>]) {
+    fn forgotten(
+        &mut self,
+        store: &exact_engine_api::host_seams::Store,
+        in_flight: &[InFlight<'_>],
+    ) {
         let view: Vec<InFlight<'_>> = in_flight
             .iter()
             .map(|f| InFlight {
@@ -436,7 +440,7 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
 
     fn dispatch(&mut self, token: u64, store: &Store) -> Dispatch {
         // The module's background round passes through (LLP 1097 D5).
-        if token == exact_runner::BACKGROUND {
+        if token == exact_engine_api::host_seams::BACKGROUND {
             return self.source.dispatch(token, store);
         }
         match self.pending.get(&token) {
@@ -450,7 +454,7 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Some(Pending::Storage(..)) => match DataSource::continuation(self, token) {
-                Some(work) => Dispatch::Run(exact_runner::Work::Now(work)),
+                Some(work) => Dispatch::Run(exact_engine_api::host_seams::Work::Now(work)),
                 None => Dispatch::Missing,
             },
             None => Dispatch::Missing,
@@ -483,7 +487,7 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
         }
     }
 
-    fn background(&mut self, store: &Store) -> Option<exact_runner::Request> {
+    fn background(&mut self, store: &Store) -> Option<exact_engine_api::host_seams::Request> {
         self.source.background(store)
     }
 
@@ -491,11 +495,11 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
         &mut self,
         store: &Store,
         outcome: Outcome,
-    ) -> Result<Option<exact_runner::Request>, DataError> {
+    ) -> Result<Option<exact_engine_api::host_seams::Request>, DataError> {
         self.source.background_landed(store, outcome)
     }
 
-    fn background_state(&self) -> Option<exact_runner::BackgroundState> {
+    fn background_state(&self) -> Option<exact_engine_api::host_seams::BackgroundState> {
         self.source.background_state()
     }
 
@@ -510,7 +514,7 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
     fn keep_sent(
         &mut self,
         store: &Store,
-        let_go: &[exact_runner::InFlight<'_>],
+        let_go: &[exact_engine_api::host_seams::InFlight<'_>],
         refused: bool,
     ) -> Vec<Option<u64>> {
         self.source.keep_sent(store, let_go, refused)
@@ -521,7 +525,7 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
         store: &mut Store,
         token: u64,
         outcome: Outcome,
-    ) -> Result<Option<exact_runner::Request>, DataError> {
+    ) -> Result<Option<exact_engine_api::host_seams::Request>, DataError> {
         let Some(mut request) = self.source.module_delivery(store, token, outcome)? else {
             return Ok(None);
         };
@@ -536,9 +540,9 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
     fn timer_before_reply(
         &mut self,
         store: &Store,
-        in_flight: exact_runner::InFlight<'_>,
+        in_flight: exact_engine_api::host_seams::InFlight<'_>,
         fetch: Option<u64>,
-    ) -> Option<(u64, exact_runner::Request)> {
+    ) -> Option<(u64, exact_engine_api::host_seams::Request)> {
         let (token, mut request) = self.source.timer_before_reply(store, in_flight, fetch)?;
         let child = request.continuation?;
         request.continuation = Some(self.token(Pending::Child(child)).ok()?);
@@ -573,7 +577,10 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
             .parse_tool(fetch, continuation, store, source, args, outcome)
     }
 
-    fn module_identity(&self, source: &str) -> Option<exact_runner::ModuleIdentity> {
+    fn module_identity(
+        &self,
+        source: &str,
+    ) -> Option<exact_engine_api::host_seams::ModuleIdentity> {
         self.source.module_identity(source)
     }
 
@@ -586,7 +593,7 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
     }
 
     fn continuation(&mut self, token: u64) -> Option<Box<dyn FnOnce() -> Outcome + Send>> {
-        if token == exact_runner::BACKGROUND {
+        if token == exact_engine_api::host_seams::BACKGROUND {
             return self.source.continuation(token);
         }
         match self.pending.remove(&token)? {
@@ -610,7 +617,7 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
                 Some(Box::new(move || {
                     if !alive.load(std::sync::atomic::Ordering::Acquire) {
                         return Outcome::Failed {
-                            kind: exact_runner::FailureKind::Aborted,
+                            kind: exact_engine_api::host_seams::FailureKind::Aborted,
                             message: "storage source unloaded".into(),
                         };
                     }

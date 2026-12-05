@@ -1,6 +1,7 @@
 //! Native adapter over `exact-fs`, `exact-grants`, `exact-data::image::work`, and `exact-raw-sqlite`.
 use super::Directories;
 use exact_data::image::work::{self as fs_image, ImageJob, ImageRequest, ImageService, ImageWork};
+use exact_engine_api::host_seams::{FailureKind, Outcome};
 use exact_fs::{
     app_fs::{self, AppDirectories},
     fs::{self, FsOp, FsResult},
@@ -8,7 +9,6 @@ use exact_fs::{
 };
 use exact_grants::{Grant, GrantSet, PathPrefix};
 use exact_raw_sqlite::{self as sqlite, Location};
-use exact_runner::{FailureKind, Outcome};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 fn error(e: impl std::fmt::Display) -> String {
@@ -570,9 +570,11 @@ pub(super) fn run(
         if let Some(kept) = kept_request(grants, op, args, owner) {
             return kept;
         }
-        let grants = GrantSet::parse(&exact_runner::io_grants(grants)).map_err(error)?;
+        let grants =
+            GrantSet::parse(&exact_engine_api::host_seams::io_grants(grants)).map_err(error)?;
         // A sibling source's refresh can read files this writer cannot read.
-        let app_grants = GrantSet::parse(&exact_runner::io_grants(app_grants)).map_err(error)?;
+        let app_grants =
+            GrantSet::parse(&exact_engine_api::host_seams::io_grants(app_grants)).map_err(error)?;
         // Two app files, never a document or a disk path (LLP 1069.002 A1.1).
         if (op == "fs.compressImage" || op == "fs.transformImage")
             && ![&args["path"], &args["destination"]]

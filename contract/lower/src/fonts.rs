@@ -366,7 +366,7 @@ pub(crate) fn font_use(
         family_arms(&folded, &mut |name, _| names.push(name.to_string()))?;
     }
     for stack in tokens.iter().flatten() {
-        let members = exact_kernel::style::theme::typeface::family_members(stack);
+        let members = exact_style_api::css::theme::typeface::family_members(stack);
         names.extend(members.into_iter().filter(|(f, _)| *f).map(|(_, m)| m));
     }
     let italic = match attrs.iter().find(|a| a.name == "font-style") {

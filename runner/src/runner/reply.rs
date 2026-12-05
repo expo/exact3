@@ -241,7 +241,7 @@ impl<D: DataSource> Runner<D> {
                 if self.hold_overrun_reply(ticket, target, &e) {
                     return Ok(None);
                 }
-                let failure = crate::failure::Failure::of(&e);
+                let failure = crate::failure::of_runner_error(&e);
                 // A reply that could not be parsed has only the failure settlement's commit.
                 if let Some(refusal) = refusal.filter(|_| attempted_commit) {
                     *refusal = Some(e);
@@ -308,13 +308,13 @@ impl<D: DataSource> Runner<D> {
         if replied && (result.is_err() || left) {
             let why = (result.as_ref().err())
                 .map_or("its answer reopened the stream".into(), |e| {
-                    crate::failure::Failure::of(e).message
+                    crate::failure::of_runner_error(e).message
                 });
             self.log(sockets::refused(&crate::SocketOrigin::Mapper(name), &why));
         }
         if let (Err(e), true) = (&result, !stood && self.holds(ticket)) {
             let released =
-                self.release_failed_as_asked(ticket, target, crate::failure::Failure::of(e));
+                self.release_failed_as_asked(ticket, target, crate::failure::of_runner_error(e));
             return if D::numbered_subscriptions() {
                 result.map(Some)
             } else {

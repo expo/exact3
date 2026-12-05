@@ -6,7 +6,7 @@ use crate::tags::{self, AttrTarget};
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::state::state_of;
 use contract_syntax::{Attr, Expr, Node, Span};
-use exact_kernel::StyleId;
+use exact_style_api::StyleId;
 
 impl Lowerer<'_> {
     /// A node's class rows as attributes ([`rows`]), from this file's

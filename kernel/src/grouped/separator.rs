@@ -10,7 +10,7 @@
 use crate::generated::{BoxSizing, Direction, Display, Overflow, PropId, StyleId, Visibility};
 use crate::id::{Frame, ViewId};
 use crate::kernel::{Kernel, NodeRef};
-use crate::style::{metrics, ColorValue, StyleValue};
+use crate::style::{metrics, ColorValue, StyleValue, StyleValueExt};
 
 /// Where a grouped row's separator is drawn, and in what colour.
 #[derive(Debug, Clone, Copy, PartialEq)]

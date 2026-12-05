@@ -318,11 +318,14 @@ impl DataSource for Collected {
         }
         vec![None; let_go.len()]
     }
-    fn origin_hooks() -> Option<OriginHooks<Self>> {
-        Some(OriginHooks::new(
-            |source| source.0.as_deref(),
-            |source| source.0.as_deref_mut(),
-        ))
+    fn has_origin_hooks() -> bool {
+        true
+    }
+    fn origin_state_any(&self) -> Option<&dyn core::any::Any> {
+        self.0.as_deref().map(|s| s as &dyn core::any::Any)
+    }
+    fn origin_state_any_mut(&mut self) -> Option<&mut dyn core::any::Any> {
+        self.0.as_deref_mut().map(|s| s as &mut dyn core::any::Any)
     }
 }
 

@@ -40,9 +40,9 @@ pub fn vocab() -> Vocab {
     let sizes = named_lengths
         .iter()
         .filter_map(|name| {
-            use exact_kernel::style::relative::{parse, MEDIUM};
+            use exact_style_api::css::relative::{parse, MEDIUM};
             let (unit, n) = parse(name)?;
-            let px = f64::from(unit.basis(MEDIUM, MEDIUM, 1.0, &exact_kernel::Env::default()) * n);
+            let px = f64::from(unit.basis(MEDIUM, MEDIUM, 1.0, &(0.0_f32, 0.0_f32)) * n);
             Some((name.clone(), px.to_string()))
         })
         .collect();

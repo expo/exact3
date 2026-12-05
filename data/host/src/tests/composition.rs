@@ -57,7 +57,7 @@ fn mixed_writes_use_app_reads_for_notifications_and_source_grants_for_execution(
         let Answer::Later(request) = host.answer(&mut store, source, &[]).unwrap() else {
             panic!("expected storage request")
         };
-        let Dispatch::Run(exact_runner::Work::Now(job)) =
+        let Dispatch::Run(exact_engine_api::host_seams::Work::Now(job)) =
             host.dispatch(request.continuation.unwrap(), &store)
         else {
             panic!("expected storage worker")
