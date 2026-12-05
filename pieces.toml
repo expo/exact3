@@ -66,6 +66,7 @@ check = "cargo test -p exact-scene"
 seeded = "cargo test -p exact-scene --test changes seeded_"
 interface = "scene/src/lib.rs"
 ceiling = 11195
+grow = [[146, "Add no_std + alloc support for core Hello product (LLP 1190 C8)."]]
 
 [[piece]]
 path = "apple"
@@ -73,6 +74,7 @@ check = "cargo test -p exact-apple-session -p exact-apple-tool --lib"
 seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
+grow = [[441, "Enable core-admitted Apple apps and no_std core Hello runtime (LLP 1190 C8)."]]
 
 [[piece]]
 path = "session"
@@ -90,7 +92,10 @@ seeded = "cargo test -p exact-engine-host seeded_"
 interface = "engine/api/src/lib.rs"
 interim = "engine/interim"
 ceiling = 63500
-grow = [[2, "Guard the terminal wake and dispose of caught callback payloads."]]
+grow = [
+  [2, "Guard the terminal wake and dispose of caught callback payloads."],
+  [3367, "Complete Core program: bounded turns, cost laws, calibration, corpus admission, and progress controls (LLP 1190)."],
+]
 
 [[piece]]
 path = "loop"
@@ -340,6 +345,7 @@ check = "cargo test -p exact-loader --no-fail-fast"
 seeded = "cargo test -p exact-loader seeded_"
 interface = "loader/src/lib.rs"
 ceiling = 900
+grow = [[1, "Add no_std + alloc support for core Hello product (LLP 1190 C8)."]]
 
 [[piece]]
 path = "painted"
@@ -522,6 +528,7 @@ check = "cargo test -p exact-layout-unit -p exact-layout -p exact-layout-block -
 seeded = "cargo test -p exact-layout-block -p exact-layout-grid --tests -- --exact receipt_edits_moves_removals_and_cached_return non_finite_aspect_ratio_refuses_before_layout non_finite_fractional_tracks_refuse_before_layout"
 interface = "layout/api/src/lib.rs"
 ceiling = 59000
+grow = [[375, "Add no_std + alloc support and single-pass natural block-row layout (LLP 1190 C8/C9)."]]
 
 [[piece]]
 path = "text"
