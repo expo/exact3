@@ -251,7 +251,9 @@ impl<const SELECT: u16> Sites<SELECT> {
     ) -> Result<Projection, String> {
         let reader = core.reader();
         let mut tables = Tables {
-            roots: numbers.numbers(self.roots.iter().copied()).map_err(fault)?,
+            roots: numbers
+                .numbers(&reader, self.roots.iter().copied())
+                .map_err(fault)?,
             ..Tables::default()
         };
         let mut rows = exact_core::scene_names::PublishedRows::default();
@@ -330,9 +332,10 @@ impl<const SELECT: u16> Sites<SELECT> {
         let mut next = last.clone();
         core.table_work()
             .count(|c| c.bytes_copied += extent(&last.tables).1);
-        let changes = next.rows.changes(&core.reader(), updates, frame);
+        let reader = core.reader();
+        let changes = next.rows.changes(&reader, updates, frame);
         for (at, row) in changes.map_err(fault)? {
-            let node = numbers.number(row.id).map_err(fault)?;
+            let node = numbers.number(&reader, row.id).map_err(fault)?;
             let children = core::mem::take(&mut next.tables.items[at].children);
             remove_rows(&mut next.tables.sides, node);
             let host = HostRow::update(node, row, children).map_err(fault)?;
@@ -358,9 +361,10 @@ impl<const SELECT: u16> Sites<SELECT> {
         frame: impl Fn(&exact_core::scene_delta::TextNode) -> [f32; 4],
         navigation: bool,
     ) -> Result<Option<Staged>, String> {
+        let reader = core.reader();
         let (changes, origins) = last
             .rows
-            .staged(&core.reader(), updates, frame, |_| false)
+            .staged(&reader, updates, frame, |_| false)
             .map_err(fault)?;
         let mut staged = Staged {
             origins,
@@ -370,7 +374,7 @@ impl<const SELECT: u16> Sites<SELECT> {
             removals: Vec::new(),
         };
         for (at, row) in changes {
-            let node = numbers.number(row.id).map_err(fault)?;
+            let node = numbers.number(&reader, row.id).map_err(fault)?;
             // A keyed row, a back action or an entry's node is the structural builder's.
             let entries = &last.tables.sides.entries;
             if navigation && (navigates(&row) || last.keyed.holds(node))

@@ -135,14 +135,14 @@ impl Names {
             .or(static_id)
     }
 }
-/// Host numbers outlive an individual callback. A reused slot gets a fresh
-/// number so even an input carrying only the old number cannot reach it. A publication
-/// numbers a staged copy and installs it only once the host revision is made.
+/// Host numbers outlive an individual callback. Each mount takes its number from the slot
+/// allocator at mount time so lookups and publication order never alter replay identity. A
+/// publication records numbers on a staged copy and installs them only once the host
+/// revision is made.
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct NodeNumbers {
     rebound: BTreeMap<u32, (SlotId, u32)>,
     by_number: BTreeMap<u32, SlotId>,
-    issued: u32,
     scroll_offsets: BTreeMap<SlotId, f64>,
 }
 impl NodeNumbers {
@@ -174,32 +174,32 @@ impl NodeNumbers {
         self.remember_offset(id, offset);
         Some((offset, max))
     }
-    pub fn number(&mut self, id: SlotId) -> Result<u32, crate::CoreFault> {
+    fn record(&mut self, id: SlotId, number: u32) -> Result<u32, crate::CoreFault> {
         if id.generation == 0 {
             return Ok(id.slot + 1);
         }
-        if let Some((held, number)) = self.rebound.get(&id.slot) {
+        if let Some((held, existing)) = self.rebound.get(&id.slot) {
             if *held == id {
-                return Ok(*number);
+                return Ok(*existing);
             }
             if held.generation > id.generation {
                 return Err(crate::CoreFault::StaleSlot);
             }
         }
-        let issued = self
-            .issued
-            .checked_add(1)
-            .ok_or(crate::CoreFault::IntegerOverflow)?;
-        let number = crate::slot::SLOT_LIMIT
-            .checked_add(issued)
-            .ok_or(crate::CoreFault::IntegerOverflow)?;
         if let Some((previous, old)) = self.rebound.insert(id.slot, (id, number)) {
             self.by_number.remove(&old);
             self.scroll_offsets.remove(&previous);
         }
         self.by_number.insert(number, id);
-        self.issued = issued;
         Ok(number)
+    }
+    pub fn number(
+        &mut self,
+        reader: &crate::scene_delta::ReaderProjection,
+        id: SlotId,
+    ) -> Result<u32, crate::CoreFault> {
+        let number = reader.number(id).ok_or(crate::CoreFault::StaleSlot)?;
+        self.record(id, number)
     }
     /// The number already issued to `id`, without issuing one.
     pub fn held(&self, id: SlotId) -> Option<u32> {
@@ -219,10 +219,15 @@ impl NodeNumbers {
         }
         self.by_number.get(&number).copied()
     }
-    /// The number [`Self::number`] gives `id` after the numbers already `staged`, without
-    /// recording it: [`Self::install`] records the staged numbers once their revision is
-    /// published, and a refused publication leaves the numbers as they were.
-    pub fn stage(&self, staged: &mut StagedNumbers, id: SlotId) -> Result<u32, crate::CoreFault> {
+    /// The number [`Self::number`] records for `id` after the numbers already `staged`,
+    /// without mutating `self`: [`Self::install`] records the staged numbers once their
+    /// revision is published, and a refused publication leaves the numbers as they were.
+    pub fn stage(
+        &self,
+        reader: &crate::scene_delta::ReaderProjection,
+        staged: &mut StagedNumbers,
+        id: SlotId,
+    ) -> Result<u32, crate::CoreFault> {
         if id.generation == 0 {
             return Ok(id.slot + 1);
         }
@@ -237,21 +242,16 @@ impl NodeNumbers {
                 return Err(crate::CoreFault::StaleSlot);
             }
         }
-        let issued = (self.issued.checked_add(staged.order.len() as u32))
-            .and_then(|n| n.checked_add(1))
-            .ok_or(crate::CoreFault::IntegerOverflow)?;
-        let number = crate::slot::SLOT_LIMIT
-            .checked_add(issued)
-            .ok_or(crate::CoreFault::IntegerOverflow)?;
+        let number = reader.number(id).ok_or(crate::CoreFault::StaleSlot)?;
         staged.by_id.insert(id, number);
-        staged.order.push(id);
+        staged.order.push((id, number));
         Ok(number)
     }
-    /// Record the numbers [`Self::stage`] issued, in the order it issued them.
+    /// Record the numbers [`Self::stage`] staged, in order.
     pub fn install(&mut self, staged: StagedNumbers) -> Result<(), crate::CoreFault> {
-        for id in staged.order {
-            let number = self.number(id)?;
-            debug_assert_eq!(Some(&number), staged.by_id.get(&id));
+        for (id, number) in staged.order {
+            let recorded = self.record(id, number)?;
+            debug_assert_eq!(Some(&recorded), staged.by_id.get(&id));
         }
         Ok(())
     }
@@ -260,23 +260,28 @@ impl NodeNumbers {
         reader: &crate::scene_delta::ReaderProjection,
         number: u32,
     ) -> Option<SlotId> {
-        let id = if number <= crate::slot::SLOT_LIMIT {
-            SlotId {
-                slot: number.checked_sub(1)?,
-                generation: 0,
-            }
-        } else {
-            *self.by_number.get(&number)?
-        };
-        (reader.current(id.slot) == Some(id)).then_some(id)
+        reader.resolve(number)
     }
 }
 
-/// Host numbers issued for a publication and not yet recorded.
+/// Host numbers staged for a publication and not yet recorded.
 #[derive(Default)]
 pub struct StagedNumbers {
     by_id: BTreeMap<SlotId, u32>,
-    order: Vec<SlotId>,
+    order: Vec<(SlotId, u32)>,
+}
+
+impl StagedNumbers {
+    /// Seed a misnumbered entry in development builds for revision-oracle tests.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn seed_override(&mut self, id: SlotId, number: u32) {
+        if self.by_id.insert(id, number).is_none() {
+            self.order.push((id, number));
+        } else if let Some((_, slot)) = self.order.iter_mut().find(|(k, _)| *k == id) {
+            *slot = number;
+        }
+    }
 }
 
 /// A row in host numbering, including the closest enclosing navigation outlet.
@@ -312,17 +317,18 @@ impl NodeNumbers {
         node: u32,
         generation: u32,
     ) -> Option<SlotId> {
-        self.id(node).filter(|&id| {
-            reader
-                .get(id)
-                .is_some_and(|row| row.mount_generation == generation)
-        })
+        let id = reader.resolve(node)?;
+        reader
+            .get(id)
+            .is_some_and(|row| row.mount_generation == generation)
+            .then_some(id)
     }
     pub fn numbers(
         &mut self,
+        reader: &crate::scene_delta::ReaderProjection,
         ids: impl IntoIterator<Item = SlotId>,
     ) -> Result<Vec<u32>, crate::CoreFault> {
-        ids.into_iter().map(|id| self.number(id)).collect()
+        ids.into_iter().map(|id| self.number(reader, id)).collect()
     }
     pub fn walk<'a>(
         &'a mut self,
@@ -334,7 +340,7 @@ impl NodeNumbers {
         let mut outlets = BTreeMap::new();
         reader.preorder(roots).map(move |mounted| {
             let (row, children) = mounted?;
-            let node = self.number(row.id)?;
+            let node = self.record(row.id, row.number)?;
             let mut outlet = None;
             let mut key = None;
             if navigation {
@@ -359,7 +365,7 @@ impl NodeNumbers {
             Ok(HostRow {
                 node,
                 generation: row.mount_generation,
-                children: self.numbers(children)?,
+                children: self.numbers(reader, children)?,
                 row,
                 outlet,
                 key,

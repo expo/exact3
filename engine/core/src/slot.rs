@@ -137,6 +137,7 @@ impl<T> PagedColumn<T> {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Heads {
     next: u32,
+    issued: u32,
     released_mounts: u32,
     free: Option<u32>,
     first: Option<u32>,
@@ -157,6 +158,7 @@ pub(crate) enum Membership {
 pub(crate) struct Meta {
     generation: u32,
     mount: u32,
+    number: u32,
     // The released generation stack uses one cell per slot, addressed by stack depth.
     released_mount: u32,
     membership: Membership,
@@ -171,6 +173,9 @@ pub struct SlotAllocator {
 impl SlotAllocator {
     pub(crate) fn mount(&self, id: SlotId) -> u32 {
         self.rows.get(id.slot).expect("live mount").mount
+    }
+    pub(crate) fn number(&self, id: SlotId) -> u32 {
+        self.rows.get(id.slot).expect("live mount").number
     }
     pub fn contains(&self, id: SlotId) -> bool {
         self.rows.get(id.slot).is_some_and(|m| {
@@ -226,6 +231,20 @@ impl SlotAllocator {
                 .released_mount
         } else {
             1
+        };
+        meta.number = if meta.generation == 0 {
+            slot + 1
+        } else {
+            let issued = self
+                .heads
+                .issued
+                .checked_add(1)
+                .ok_or(CoreFault::IntegerOverflow)?;
+            let number = SLOT_LIMIT
+                .checked_add(issued)
+                .ok_or(CoreFault::IntegerOverflow)?;
+            self.heads.issued = issued;
+            number
         };
         meta.membership = Membership::Live;
         self.write(slot, meta, journal)?;

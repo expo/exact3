@@ -437,7 +437,7 @@ impl<const SELECT: u16> Sites<SELECT> {
             let order = reader.child_order(x);
             let ids: Vec<SlotId> = (0..order.len()).filter_map(|i| order.get(i)).collect();
             let new = (ids.iter())
-                .map(|&c| numbers.stage(&mut provisional, c))
+                .map(|&c| numbers.stage(&reader, &mut provisional, c))
                 .collect::<Result<Vec<u32>, _>>()
                 .map_err(fault)?;
             let old = &held[ix].children;
@@ -565,11 +565,20 @@ impl<const SELECT: u16> Sites<SELECT> {
         events.sort_unstable();
         #[cfg(test)]
         if self.defects.misnumbered {
-            for (_, r, part) in events.iter().rev() {
-                if let Some((si, j)) = *part {
-                    if let Slot::Created(c) = runs[*r].splices[si].2[j] {
-                        numbers.stage(&mut staged, c).map_err(fault)?;
+            let reused: Vec<SlotId> = events
+                .iter()
+                .filter_map(|(_, r, part)| {
+                    let (si, j) = (*part)?;
+                    match runs[*r].splices[si].2[j] {
+                        Slot::Created(c) if c.generation > 0 => Some(c),
+                        _ => None,
                     }
+                })
+                .collect();
+            for (&c, &other) in reused.iter().zip(reused.iter().rev()) {
+                if c != other {
+                    let wrong = reader.number(other).ok_or("missing created number")?;
+                    staged.seed_override(c, wrong);
                 }
             }
         }
@@ -578,7 +587,7 @@ impl<const SELECT: u16> Sites<SELECT> {
             let run = &mut runs[r];
             let Some((si, j)) = part else {
                 let new = (run.ids.iter())
-                    .map(|&c| numbers.stage(&mut staged, c))
+                    .map(|&c| numbers.stage(&reader, &mut staged, c))
                     .collect::<Result<Vec<u32>, _>>()
                     .map_err(fault)?;
                 parents.insert(run.x, new);
@@ -588,7 +597,7 @@ impl<const SELECT: u16> Sites<SELECT> {
             let Slot::Created(c) = parts[j] else {
                 unreachable!("an event names a created child")
             };
-            let n = numbers.stage(&mut staged, c).map_err(fault)?;
+            let n = numbers.stage(&reader, &mut staged, c).map_err(fault)?;
             match self.created(core, numbers, &mut staged, &created, c, n, &mut built)? {
                 Some(f) => parts[j] = Slot::Fresh(f),
                 None => return Ok(None),
@@ -662,7 +671,7 @@ impl<const SELECT: u16> Sites<SELECT> {
             }
         }
         for (id, (i, row)) in rows {
-            let node = numbers.stage(&mut staged, id).map_err(fault)?;
+            let node = numbers.stage(&reader, &mut staged, id).map_err(fault)?;
             // A back action added to or removed from a node that stays moves the outlet of
             // every keyed node below it: only a walk finds them.
             let back = row
@@ -729,12 +738,17 @@ impl<const SELECT: u16> Sites<SELECT> {
             let ids: Vec<SlotId> = (0..order.len()).filter_map(|i| order.get(i)).collect();
             #[cfg(test)]
             if self.defects.misnumbered {
-                for &c in ids.iter().rev() {
-                    numbers.stage(staged, c).map_err(fault)?;
+                let reused: Vec<SlotId> =
+                    ids.iter().copied().filter(|c| c.generation > 0).collect();
+                for (&c, &other) in reused.iter().zip(reused.iter().rev()) {
+                    if c != other {
+                        let wrong = reader.number(other).ok_or("missing created number")?;
+                        staged.seed_override(c, wrong);
+                    }
                 }
             }
             let children = (ids.iter())
-                .map(|&c| numbers.stage(staged, c))
+                .map(|&c| numbers.stage(&reader, staged, c))
                 .collect::<Result<Vec<u32>, _>>()
                 .map_err(fault)?;
             pending.extend(ids.into_iter().zip(children.iter().copied()).rev());
@@ -909,7 +923,7 @@ fn outlet(
             .string(StringProperty::NavigationBack)
             .is_some()
         {
-            return numbers.stage(staged, id).map(Some).map_err(fault);
+            return numbers.stage(reader, staged, id).map(Some).map_err(fault);
         }
         parent = above.layout.and_then(|l| l.parent);
     }

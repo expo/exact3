@@ -14,8 +14,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
         session.map_or(vec![], |session| session.journal().to_vec())
     }
     fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
-        let id = self.numbers.id(node)?;
-        Some(self.session.as_ref()?.reader().get(id)?.properties)
+        let reader = self.session.as_ref()?.reader();
+        let id = self.numbers.id(node).or_else(|| reader.resolve(node))?;
+        Some(reader.get(id)?.properties)
     }
 
     /// The retained strings of a published node, including absence, in field order.
@@ -83,8 +84,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
     /// generic method no product calls, so no product holds it.
     #[doc(hidden)]
     pub fn place(&self, node: u32) -> Option<(u32, Option<String>)> {
-        let id = self.numbers.id(node)?;
-        let core = self.session.as_ref()?.core();
+        let session = self.session.as_ref()?;
+        let id = self
+            .numbers
+            .id(node)
+            .or_else(|| session.reader().resolve(node))?;
+        let core = session.core();
         let (_, site) = self.sites.site(core, id)?;
         let key = core
             .repeated_row(id)

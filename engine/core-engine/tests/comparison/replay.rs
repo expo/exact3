@@ -248,44 +248,26 @@ fn the_current_engine_replays_what_a_session_records() {
     );
 }
 
-/// THE AWAITED PROPERTY (LLP 1190, `1190/replay-identity`): what a session records of the
-/// core replays into another to the same turns. It fails while the core gives a node
-/// mounted in a slot used again its id at the first lookup or publication that reads it:
-/// a session's record holds neither the lookup nor its place.
+/// What a session records of the core replays into another to the same turns (LLP 1190
+/// C10, `1190/replay-identity`): each mount receives its host number from the slot
+/// allocator at mount time, so neither lookups nor publication order alter replay
+/// identity. A record whose last event names an id the engine gave no node is the seed:
+/// it replays as another turn.
 #[test]
-#[ignore = "awaited: the core numbers a remounted node at its first lookup, which a session's record does not hold"]
 fn the_core_replays_what_a_session_records() {
     assert_eq!(apart(&core_engine), Vec::<String>::new());
-}
-
-/// A KNOWN LIMIT, kept so that the awaited property above stays the failure it records
-/// and its repair has a test to turn over. Each assertion is today's outcome on the
-/// core. A session whose lookups of a node all follow the revision that shows it
-/// replays. One that looks a remounted field up and types into it before that revision
-/// does not: replayed, the id the lookup gave names nothing when the typing arrives. One
-/// that looks two remounted fields up against their order does not: replayed, the
-/// revision numbers them in its own order and the typing reaches the other field.
-#[test]
-fn known_limit_the_core_numbers_a_remounted_node_at_its_first_lookup() {
-    let apart = apart(&core_engine);
-    println!("{}", apart.join("\n"));
-    let [nothing, another] = &apart[..] else {
-        panic!("two sessions do not replay on the core: {apart:?}");
+    let (_, source, calls) = SESSIONS[1];
+    let plan = compiled(source);
+    let (mut turns, between) = recorded(core_engine(&plan), calls);
+    let last = turns.len() - 1;
+    let Cause::Event(Event::Text { node, .. }) = &mut turns[last].cause else {
+        panic!("the session's last turn is its typing");
     };
+    *node = u32::MAX;
+    let again = replayed(core_engine(&plan), &turns, &between);
+    let apart = first_apart(&turns, &again).expect("an id no node holds replays as it was");
     assert!(
-        nothing.starts_with("typed before the revision that shows the field: turn 3 replays as ")
-            && nothing.contains("verdict: CommitRefused")
-            && nothing.contains("verdict: Accepted"),
-        "{nothing}"
-    );
-    let (ones, twos) = (
-        another.find("slot: \"ones\""),
-        another.find("slot: \"twos\""),
-    );
-    assert!(
-        another.starts_with("two fields looked up against their order: turn 3 replays as ")
-            && !another.contains("CommitRefused")
-            && matches!((ones, twos), (Some(ones), Some(twos)) if ones < twos),
-        "{another}"
+        apart.starts_with(&format!("turn {last} replays as ")),
+        "{apart}"
     );
 }
