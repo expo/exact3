@@ -673,3 +673,39 @@ fn hello_on_the_core_meets_the_device_budget() -> Result<()> {
     assert!(failures.is_empty(), "{failures:#?}");
     Ok(())
 }
+
+/// Notes linked for a device on the incremental core links neither the interim engine nor
+/// the copied runner nor any link registry row, while the paired seed links all three.
+#[test]
+#[ignore = "links Notes for a device on the current engine and on the core"]
+fn notes_on_the_core_links_without_the_interim_engine() -> Result<()> {
+    let options = Options {
+        simulator: false,
+        development: false,
+        reference: false,
+    };
+    let (seed, refused) = linked(build::build_app_core_seed(options, "notes")?)?;
+    let (core, held) = linked(build::build_app_core(options, "notes")?)?;
+    let is_copied = |row: &String| {
+        row.contains("exact_engine_interim")
+            || row.contains("exact_runner")
+            || row.contains("_exact_links_")
+    };
+    let seed_copied: Vec<_> = refused.findings().into_iter().filter(is_copied).collect();
+    assert!(
+        !seed_copied.is_empty(),
+        "the current engine's Notes link should reach exact_engine_interim/exact_runner"
+    );
+    let core_copied: Vec<_> = held.findings().into_iter().filter(is_copied).collect();
+    println!(
+        "Notes device stripped: core={} B, interim={} B, delta={} B",
+        core.executable_bytes,
+        seed.executable_bytes,
+        core.executable_bytes as i64 - seed.executable_bytes as i64
+    );
+    assert!(
+        core_copied.is_empty(),
+        "Notes on the core still linked copied engine symbols: {core_copied:#?}"
+    );
+    Ok(())
+}

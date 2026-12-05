@@ -222,6 +222,16 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
     pub fn target(&self, name: &str) -> Option<SlotId> {
         self.mounted.names.target(&self.core, self.position(), name)
     }
+    pub fn for_each_test_identifier(&self, mut f: impl FnMut(SlotId, &str)) {
+        for (id, name, _) in self.mounted.names.iter() {
+            f(id, name);
+        }
+        if let Some(region) = self.position() {
+            for (id, name, _) in exact_core::keyed::text::named(&self.core, region.parent) {
+                f(id, name);
+            }
+        }
+    }
     pub fn handler(&self, target: SlotId, kind: EventKind) -> Option<ActionsId> {
         let site = self
             .occurrence(target)

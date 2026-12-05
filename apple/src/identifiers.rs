@@ -1,4 +1,6 @@
+#[cfg(not(exact_core_product))]
 use exact_engine_interim::{Answering, Interim};
+#[cfg(not(exact_core_product))]
 use exact_kernel::{Kernel, PropId};
 use std::{collections::BTreeMap, ffi::c_void, ptr};
 
@@ -13,6 +15,7 @@ pub type Receive = extern "C" fn(*mut c_void, u32, u32, *const u8, usize);
 
 /// # Safety
 /// The cursor is null or belongs to this exclusive UIKit session turn.
+#[cfg(not(exact_core_product))]
 pub unsafe fn read<S: Answering>(
     engine: &Interim<S>,
     mut cursor: *mut Cursor,
@@ -33,6 +36,42 @@ pub unsafe fn read<S: Answering>(
             },
         );
     });
+    cursor
+}
+
+/// # Safety
+/// The cursor is null or belongs to this exclusive UIKit session turn.
+#[cfg(exact_core_product)]
+pub unsafe fn read(
+    engine: &crate::CoreEngine,
+    mut cursor: *mut Cursor,
+    context: *mut c_void,
+    receive: Receive,
+) -> *mut Cursor {
+    if cursor.is_null() {
+        cursor = Box::into_raw(Box::default());
+    }
+    let state = &mut *cursor;
+    let since = (state.incarnation != 0).then_some((state.incarnation, state.epoch));
+    let mut seen = std::collections::BTreeSet::new();
+    let mut emit = |slot, id, value: Option<&str>| {
+        let (bytes, count) = value.map_or((ptr::null(), 0), |s| (s.as_ptr(), s.len()));
+        receive(context, slot, id, bytes, count);
+    };
+    if let Some((incarnation, epoch)) = engine.test_identifiers(since, |slot, id, name| {
+        seen.insert(slot);
+        publish::<false>(&mut state.names, slot, id, Some(name), &mut emit);
+    }) {
+        state.names.retain(|&slot, _| {
+            if seen.contains(&slot) {
+                return true;
+            }
+            emit(slot, 0, None);
+            false
+        });
+        state.incarnation = incarnation;
+        state.epoch = epoch;
+    }
     cursor
 }
 
@@ -65,6 +104,7 @@ fn publish<const EXCESS: bool>(
     update(slot, id, value);
 }
 
+#[cfg(not(exact_core_product))]
 fn sample<const EXCESS: bool>(
     kernel: &Kernel,
     cursor: &mut Cursor,
@@ -119,8 +159,7 @@ fn sample<const EXCESS: bool>(
 
 /// # Safety
 /// All pointers belong to the current exclusive UIKit session turn.
-#[cfg(not(exact_core_product))]
-#[no_mangle]
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_identifiers(
     raw: *mut c_void,
     cursor: *mut Cursor,
@@ -139,6 +178,7 @@ pub unsafe extern "C" fn exact_session_identifiers(
 ///
 /// # Safety
 /// The cursor is null or belongs to this exclusive UIKit session turn.
+#[cfg(not(exact_core_product))]
 #[inline]
 pub unsafe fn read_kernel(
     kernel: &Kernel,
@@ -161,7 +201,7 @@ pub unsafe fn read_kernel(
     cursor
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(exact_core_product)))]
 mod tests {
     use super::*;
     use exact_kernel::{NodeType, Op};

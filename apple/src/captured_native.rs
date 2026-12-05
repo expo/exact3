@@ -24,7 +24,7 @@ pub unsafe fn native_input(
     request: u64,
     value: *const u8,
     len: usize,
-    key_bound: Option<exact_engine_interim::KeyBound>,
+    key_bound: Option<fn(NativeEvent, usize) -> Result<(), &'static str>>,
 ) -> Result<Event, String> {
     let kind = NativeEvent::of(kind).ok_or("unknown native event; regenerate the scene table")?;
     if let Some(check) = key_bound {

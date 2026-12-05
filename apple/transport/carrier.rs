@@ -166,37 +166,44 @@ pub unsafe extern "C" fn exact_carrier_deliver(
 #[path = "tests/bridge.rs"]
 mod checks;
 
-use crate::ArchiveRegistry;
+#[cfg(not(exact_core_product))]
+pub use registry::*;
 
-include!("../link_table.rs");
-macro_rules! request_exports {
-    (@one core $name:ident => $field:ident) => {};
-    (@one request requests => requests) => {
-        pub mod requests {
-            use super::*;
-            /// # Safety
-            /// Selection is exclusive and belongs to this archive's constructor.
-            #[no_mangle]
-            pub unsafe extern "C" fn exact_links_requests(raw: *mut c_void) {
-                (*raw.cast::<ArchiveRegistry>()).select_requests();
+#[cfg(not(exact_core_product))]
+mod registry {
+    use super::*;
+    use crate::ArchiveRegistry;
+
+    include!("../link_table.rs");
+    macro_rules! request_exports {
+        (@one core $name:ident => $field:ident) => {};
+        (@one request requests => requests) => {
+            pub mod requests {
+                use super::*;
+                /// # Safety
+                /// Selection is exclusive and belongs to this archive's constructor.
+                #[no_mangle]
+                pub unsafe extern "C" fn exact_links_requests(raw: *mut c_void) {
+                    (*raw.cast::<ArchiveRegistry>()).select_requests();
+                }
             }
-        }
-    };
-    (@one request $name:ident => $field:ident) => {
-        pub mod $name {
-            use super::*;
-            /// # Safety
-            /// Selection is exclusive and transferred once to the session constructor.
-            #[export_name = concat!("exact_links_", stringify!($name))]
-            pub unsafe extern "C" fn select(raw: *mut c_void) {
-                use exact_engine_interim::{Linked, Links};
-                let selection = &mut *raw.cast::<Linked>();
-                selection.0.$field = Links::ALL.$field;
+        };
+        (@one request $name:ident => $field:ident) => {
+            pub mod $name {
+                use super::*;
+                /// # Safety
+                /// Selection is exclusive and transferred once to the session constructor.
+                #[export_name = concat!("exact_links_", stringify!($name))]
+                pub unsafe extern "C" fn select(raw: *mut c_void) {
+                    use exact_engine_interim::{Linked, Links};
+                    let selection = &mut *raw.cast::<Linked>();
+                    selection.0.$field = Links::ALL.$field;
+                }
             }
-        }
-    };
-    ($($name:ident => $field:ident [$catalogue:ident $($selection:tt)*]),*) => {
-        $(request_exports!(@one $catalogue $name => $field);)*
-    };
+        };
+        ($($name:ident => $field:ident [$catalogue:ident $($selection:tt)*]),*) => {
+            $(request_exports!(@one $catalogue $name => $field);)*
+        };
+    }
+    apple_links!(request_exports);
 }
-apple_links!(request_exports);

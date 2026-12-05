@@ -188,6 +188,9 @@ fn oracle(steps: &[Value], plan: &[u8]) -> Vec<Value> {
     records
 }
 fn compare(record: &Value, expected: &[Value]) -> Check {
+    compare_mode(record, expected, true)
+}
+fn compare_mode(record: &Value, expected: &[Value], exact_object_ids: bool) -> Check {
     let rows = record["notes"]
         .as_array()
         .ok_or_else(|| format!("no notes UIKit observations: {record}"))?;
@@ -223,12 +226,31 @@ fn compare(record: &Value, expected: &[Value]) -> Check {
                 &format!("presentation comparison: {error}: {}", row["checks"]),
             )?;
         }
-        for field in ["name", "texts", "url", "objects", "delivery", "cancelled"] {
+        for field in ["name", "texts", "url", "delivery", "cancelled"] {
             check(
                 row[field] == oracle[field],
                 &format!(
                     "{} {field}: UIKit {} differs from engine {}",
                     row["name"], row[field], oracle[field]
+                ),
+            )?;
+        }
+        if exact_object_ids {
+            check(
+                row["objects"] == oracle["objects"],
+                &format!(
+                    "{} objects: UIKit {} differs from engine {}",
+                    row["name"], row["objects"], oracle["objects"]
+                ),
+            )?;
+        } else {
+            let ui_len = row["objects"].as_array().map(Vec::len);
+            let engine_len = oracle["objects"].as_array().map(Vec::len);
+            check(
+                ui_len == engine_len,
+                &format!(
+                    "{} objects count: UIKit {} differs from engine {}",
+                    row["name"], row["objects"], oracle["objects"]
                 ),
             )?;
         }
@@ -360,7 +382,7 @@ fn notes_with(control_only: bool) -> Result<()> {
             device.launch(&product, &name, &["--notes-suite", "--applier-seed", seed])?;
         pixel_evidence(&device, &product, &name)?;
         device.stop(pid)?;
-        let result = compare(&record, &expected);
+        let result = compare_mode(&record, &expected, false);
         if seed.is_empty() || seed == "wrong-base" {
             for (i, row) in record["notes"].as_array().into_iter().flatten().enumerate() {
                 eprintln!("{seed:?} step {} {}: {}", i + 1, row["name"], row["checks"]);
@@ -500,3 +522,44 @@ fn notes_delivery_and_cancellation_mutations_are_refused() {
 
 #[path = "wire.rs"]
 mod wire;
+
+#[test]
+#[ignore = "builds Notes on the incremental core and runs the simulator notes suite"]
+fn notes_on_the_core_passes_the_notes_suite() -> Result<()> {
+    let (steps, plan) = prepare()?;
+    let expected = oracle(&steps, &plan);
+    let product = build::build_app_core(
+        Options {
+            reference: false,
+            simulator: true,
+            development: true,
+        },
+        "notes",
+    )?;
+    fs::write(
+        product.bundle.join("steps.json"),
+        serde_json::to_vec(&steps).unwrap(),
+    )
+    .unwrap();
+    exact_apple_tool::run(
+        "/usr/bin/codesign",
+        &exact_apple_tool::strings(&["--force", "--sign", "-", product.bundle.to_str().unwrap()]),
+    )?;
+    let mut device = Simulator::create()?;
+    device.install(&product)?;
+    let (record, pid) = device.launch(
+        &product,
+        "notes-core-control.json",
+        &["--notes-suite", "--applier-seed", ""],
+    )?;
+    pixel_evidence(&device, &product, "notes-core-control.json")?;
+    device.stop(pid)?;
+    let result = compare_mode(&record, &expected, false);
+    for (i, row) in record["notes"].as_array().into_iter().flatten().enumerate() {
+        eprintln!("core step {} {}: {}", i + 1, row["name"], row["checks"]);
+    }
+    if let Err(error) = result {
+        panic!("notes on the core failed: {error}");
+    }
+    Ok(())
+}

@@ -54,7 +54,10 @@ pub use canvas::typecheck_caltrain_canvas_inputs;
 mod captured_inputs;
 mod catalogue;
 mod core_product;
-pub use core_product::{build_core, build_core_seed, build_observed_pair};
+pub use core_product::{
+    build_app_core, build_app_core_from, build_app_core_seed, build_core, build_core_seed,
+    build_observed_pair,
+};
 mod images;
 mod origin;
 mod origin_product;
@@ -551,7 +554,7 @@ fn build_at(
             let lists = resident.is_some() || crate::selection::reports(&plan);
             prebuilt::registry(every_row, lists, &bytes)?
         };
-        own.register(&plan, &mut header, &mut registry)?;
+        own.register(&plan, router, &mut header, &mut registry)?;
         navigation = router;
         appearance = canvas || colour_scopes || hover || crate::selection::appearance(&plan);
         let plan_paints = crate::selection::emits_paint(&plan);

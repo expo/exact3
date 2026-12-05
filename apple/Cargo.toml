@@ -27,9 +27,11 @@ exact-loader = { path = "../loader" }
 exact-scene = { path = "../scene" }
 
 [target.'cfg(not(exact_core_no_std))'.dependencies]
+serde_json = "1"
+
+[target.'cfg(not(exact_core_product))'.dependencies]
 exact-kernel = { path = "../kernel" }
 exact-engine-interim = { path = "../engine/interim" }
-serde_json = "1"
 
 # A product on the incremental core (LLP 1190 C8) links the core in place of the current
 # engine. The tool states the choice for that one product's archive with this cfg.
