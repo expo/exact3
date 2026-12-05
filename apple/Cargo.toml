@@ -11,20 +11,25 @@ crate-type = ["staticlib", "rlib"]
 
 [features]
 captured-archive = []
-canvas-draw = ["dep:exact-engine-carrier", "dep:exact-canvas", "dep:exact-plan", "dep:exact-runner", "dep:exact-textflow"]
+canvas-draw = ["dep:exact-engine-carrier", "dep:exact-canvas", "dep:exact-plan", "dep:exact-text"]
 
 [dependencies]
-exact-runner = { path = "../runner", optional = true }
 exact-plan = { path = "../plan", optional = true }
-exact-kernel = { path = "../kernel" }
-exact-textflow = { path = "../textflow", optional = true }
+exact-scene-schema = { path = "../scene/schema" }
+exact-style-api = { path = "../engine/style/api" }
+exact-text = { path = "../text/engine", optional = true }
 exact-canvas = { path = "../canvas", optional = true }
 exact-engine-carrier = { path = "../engine/carrier", optional = true }
 exact-engine-api = { path = "../engine/api" }
-exact-engine-interim = { path = "../engine/interim" }
 exact-loader = { path = "../loader" }
 exact-scene = { path = "../scene" }
 serde_json = "1"
+
+# Interim engine & kernel remain linked only for non-core archives while companion
+# seams (captured inputs, image companion, development, canvas) finish cutting over.
+[target.'cfg(not(exact_core_product))'.dependencies]
+exact-kernel = { path = "../kernel" }
+exact-engine-interim = { path = "../engine/interim" }
 
 # A product on the incremental core (LLP 1190 C8) links the core in place of the current
 # engine. The tool states the choice for that one product's archive with this cfg.
@@ -35,6 +40,9 @@ exact-core-layout = { path = "../engine/core-layout" }
 exact-core-eval = { path = "../engine/core-eval" }
 exact-core-fetch = { path = "../engine/core-fetch" }
 exact-plan = { path = "../plan" }
+
+[target.'cfg(exact_core_product)'.dev-dependencies]
+exact-engine-interim = { path = "../engine/interim" }
 
 [dev-dependencies]
 contract = { path = "../contract/cli" }

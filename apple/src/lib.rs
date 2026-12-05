@@ -1,9 +1,14 @@
 //! The Apple session drives only the engine interface (LLP 1172.005).
 use exact_engine_api::*;
 use exact_engine_selected::Interim;
+#[cfg(not(exact_core_product))]
 use exact_loader::{faults::Faults, Exchange, Loaded};
+#[cfg(exact_core_product)]
+use exact_loader::{faults::Faults, Loaded};
 use exact_scene::{Array, Header, Metrics, Revision, Target};
-use std::{collections::BTreeMap, ffi::c_void, ptr, slice};
+#[cfg(not(exact_core_product))]
+use std::collections::BTreeMap;
+use std::{ffi::c_void, ptr, slice};
 // The plain and styled constructors use the same archive selection.
 macro_rules! boot_selected {
     ($links:ident, $inputs:path, $selected:path, ($($arg:ident),+)) => {{
@@ -33,8 +38,10 @@ pub use text::*;
 #[cfg(not(exact_core_product))]
 pub mod accessibility;
 mod drive;
+#[cfg(not(exact_core_product))]
 #[doc(hidden)]
 pub mod identifiers;
+#[cfg(not(exact_core_product))]
 #[doc(hidden)]
 pub mod links;
 mod revision;
@@ -94,6 +101,7 @@ impl Session {
         self.output.as_bytes()
     }
 
+    #[cfg(not(exact_core_product))]
     pub fn boot<const OPEN: bool>(
         bytes: &[u8],
         id: u64,
@@ -105,6 +113,7 @@ impl Session {
     ) -> Result<Self, String> {
         Self::boot_inputs::<OPEN, true>(bytes, id, width, height, font, measure, links)
     }
+    #[cfg(not(exact_core_product))]
     pub fn boot_inputs<const OPEN: bool, const INPUTS: bool>(
         bytes: &[u8],
         id: u64,
@@ -119,12 +128,7 @@ impl Session {
             let _ = (bytes, id, width, height, font, measure, links);
             Err("create this product with its selected canvas constructor".into())
         }
-        #[cfg(exact_core_product)]
-        {
-            let _ = (bytes, id, width, height, font, measure, links);
-            Err("create this product with its selected core constructor".into())
-        }
-        #[cfg(not(any(exact_apple_canvas, exact_core_product)))]
+        #[cfg(not(exact_apple_canvas))]
         Self::prepared::<OPEN>(Interim::from_plan_inputs::<INPUTS>(
             bytes,
             id,
@@ -152,6 +156,21 @@ impl Session {
     ) -> Result<Self, String> {
         let column = exact_engine_selected::COLUMN;
         let engine = exact_engine_selected::engine(bytes, id, measure, viewport, column)?;
+        Self::prepare(engine, open)
+    }
+
+    /// The styled session of a product on the incremental core.
+    #[cfg(exact_core_product)]
+    #[doc(hidden)]
+    pub fn boot_core_styled(
+        bytes: &[u8],
+        id: u64,
+        viewport: Viewport,
+        measure: Box<dyn StyledPlatform>,
+        open: bool,
+    ) -> Result<Self, String> {
+        let column = exact_engine_selected::COLUMN;
+        let engine = exact_engine_selected::engine_styled(bytes, id, measure, viewport, column)?;
         Self::prepare(engine, open)
     }
 
@@ -517,6 +536,7 @@ mod canvas_commands;
 #[cfg(exact_apple_canvas)]
 use canvas as exact_engine_selected;
 
+#[cfg(not(exact_core_product))]
 #[doc(hidden)]
 pub mod captured_session;
 

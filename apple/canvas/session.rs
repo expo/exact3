@@ -245,7 +245,7 @@ pub unsafe fn create<D: exact_engine_carrier::DrawingSource>(
         for canvas in plan
             .nodes
             .iter()
-            .filter(|node| node.node_type == exact_kernel::NodeType::Canvas as u8)
+            .filter(|node| node.node_type == exact_scene_schema::NodeType::Canvas as u8)
         {
             let name = canvas
                 .surface
@@ -487,7 +487,7 @@ pub unsafe extern "C" fn exact_canvas_apply_drawing(
     accepted
 }
 
-/// Check a new pair of backing bitmaps against the runner's native canvas policy.
+/// Check a new pair of backing bitmaps against the native iOS canvas policy (LLP 1056 D4).
 #[no_mangle]
 pub extern "C" fn exact_canvas_backing_limit(
     width: u64,
@@ -495,12 +495,14 @@ pub extern "C" fn exact_canvas_backing_limit(
     charged: u64,
     physical: u64,
 ) -> u32 {
-    let limits = exact_runner::Limits::native(physical, true);
-    if width.max(height) > u64::from(limits.max_side) {
+    const MAX_SIDE: u64 = 65_535;
+    const IOS_MAX_AREA: u64 = 67_108_864;
+    let budget = physical / 4;
+    if width.max(height) > MAX_SIDE {
         1
-    } else if width * height > limits.max_area {
+    } else if width * height > IOS_MAX_AREA {
         2
-    } else if charged.saturating_add(8 * width * height) > limits.budget {
+    } else if charged.saturating_add(8 * width * height) > budget {
         3
     } else {
         0

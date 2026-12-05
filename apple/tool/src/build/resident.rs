@@ -5,7 +5,7 @@ pub use publication::Publication;
 pub struct Resident;
 impl Resident {
     pub fn app_sources(bytes: &[u8]) -> Result<Vec<String>> {
-        Ok(exact_engine_interim::Interim::app_sources(bytes)?)
+        Ok(crate::plan_uses::app_sources(bytes)?)
     }
     pub fn check(session: &str, app: &Path) -> Result<()> {
         let valid = session
@@ -245,7 +245,7 @@ fn inspect(
     }
     if !canvas.drawers.is_empty() {
         for (node, row) in plan.nodes.iter().enumerate() {
-            if row.node_type == exact_kernel::NodeType::Svg as u8 {
+            if row.node_type == exact_scene_schema::NodeType::Svg as u8 {
                 let message =
                     "this Canvas 2D catalogue has no Svg companion; separate those compositions";
                 admission.push(

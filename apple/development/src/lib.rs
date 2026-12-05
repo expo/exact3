@@ -5,10 +5,10 @@ use exact_apple_session::Session;
 type Session =
     exact_apple_session::captured_session::Session<exact_apple_images::captured::both::E>;
 use exact_engine_api::{Answered as Asked, Cause, Engine, Event, Question};
-use exact_kernel::StyleId;
 use exact_loader::Exchange;
 use exact_session_host::{Answered, Applied, Record, Through, Ticket, Verdict, Work};
 use exact_style::StyleRead;
+use exact_style_api::StyleId;
 use serde_json::{json, Value};
 use std::{ffi::c_void, slice};
 mod selections;

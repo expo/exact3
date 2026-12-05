@@ -3,8 +3,8 @@
 //! engine. The tool states the choice when it builds the product's archive.
 use exact_core_engine::HostInputs;
 use exact_engine_api::{Metrics, Platform, Viewport};
-use exact_kernel::style::metrics::Column;
 use exact_scene::text::{AxisOffer, Measurement, StyledPlatform};
+use exact_style_api::metrics::Column;
 
 /// The links the tool generated for this product's plan.
 const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
@@ -46,10 +46,21 @@ pub(super) fn engine(
     viewport: Viewport,
     column: Column,
 ) -> Result<Interim, String> {
+    engine_styled(bytes, id, Box::new(Plain(measure)), viewport, column)
+}
+
+/// The core for the plan bytes using the host's styled text measurer directly.
+pub(super) fn engine_styled(
+    bytes: &[u8],
+    id: u64,
+    platform: Box<dyn StyledPlatform>,
+    viewport: Viewport,
+    column: Column,
+) -> Result<Interim, String> {
     let plan = exact_plan::Plan::decode_linked(bytes, None).map_err(|e| e.to_string())?;
     let host = HostInputs {
         viewport,
-        platform: Box::new(Plain(measure)),
+        platform,
         column,
     };
     Interim::product(plan, id, host, LINKS)

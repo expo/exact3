@@ -224,7 +224,7 @@ const CHECKSUM: &str = "executable.sha256";
 pub(super) fn authored_inert(plan: &exact_plan::Plan) -> bool {
     plan.bindings.iter().any(|binding| {
         binding.kind == exact_plan::BindingKind::Prop
-            && binding.id == exact_kernel::PropId::Inert as u16
+            && binding.id == exact_scene_schema::PropId::Inert as u16
     })
 }
 
@@ -262,7 +262,7 @@ pub(super) enum ResidentKind {
 
 impl ResidentKind {
     pub(super) fn for_plan(bytes: &[u8], draws: bool) -> Result<Self> {
-        let calls = !Interim::app_sources(bytes)?.is_empty();
+        let calls = !crate::plan_uses::app_sources(bytes)?.is_empty();
         Ok(match (draws, calls) {
             (false, false) => Self::Core,
             (false, true) => Self::Calls,
@@ -1263,8 +1263,8 @@ pub(super) fn stamp_with<'a>(
         !kind.draws() && crate::selection::field_submit(&plan),
         (!kind.draws()).then(|| {
             (
-                exact_engine_interim::dialog_commands_required(&plan),
-                exact_engine_interim::back_guards_required(&plan),
+                crate::plan_uses::dialog_commands_required(&plan),
+                crate::plan_uses::back_guards_required(&plan),
                 crate::selection::alerts(&plan),
             )
         }),

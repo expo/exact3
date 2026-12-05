@@ -3,9 +3,14 @@ use exact_apple_images::captured::both::Source;
 use exact_apple_images::captured::both::E;
 use exact_engine_api::*;
 use exact_engine_images::ImageScene;
-use exact_engine_interim::DEFAULT_VIEWPORT;
 use fixture::{foreign_reply, held_reply, links, measure, raw_links, request, Measure};
 use std::ffi::c_void;
+
+const DEFAULT_VIEWPORT: Viewport = Viewport {
+    width: 390.,
+    height: 844.,
+    font: 17.,
+};
 
 extern "C" {
     fn exact_clock_shown_carrier_poll(

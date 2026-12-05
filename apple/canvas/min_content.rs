@@ -1,6 +1,6 @@
 use super::{MeasureParagraph, MeasureRun, Measurement, Metrics, StyledMeasure};
-use exact_kernel::OverflowWrap;
-use exact_textflow::{Options, Prepared};
+use exact_kernel::WhiteSpace;
+use exact_style_api::OverflowWrap;
 
 pub(super) fn advance(
     measure: StyledMeasure,
@@ -28,14 +28,26 @@ pub(super) fn advance(
     metrics.width
 }
 
+fn wraps(white_space: WhiteSpace) -> bool {
+    !matches!(white_space, WhiteSpace::Nowrap | WhiteSpace::Pre)
+}
+
+fn preserves(white_space: WhiteSpace) -> bool {
+    matches!(white_space, WhiteSpace::PreWrap | WhiteSpace::Pre)
+}
+
+fn is_break_space(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{200b}')
+}
+
 pub(super) fn width(
     request: &Measurement<'_>,
     runs: &[MeasureRun],
     bytes: &[u8],
     mut shape: impl FnMut(&[MeasureRun], &[u8]) -> f32,
 ) -> f32 {
-    let white_space = request.paragraph.white_space.model();
-    if !white_space.wraps() {
+    let white_space = request.paragraph.white_space;
+    if !wraps(white_space) {
         return f32::INFINITY;
     }
     let mut text = String::new();
@@ -46,6 +58,9 @@ pub(super) fn width(
             text.push_str(&input.text);
             spans.push((start, text.len(), run));
         }
+    }
+    if text.is_empty() {
+        return 0.;
     }
     let hyphen_advance = if text.contains('\u{ad}') {
         let mut hyphen = bytes.to_vec();
@@ -85,21 +100,47 @@ pub(super) fn width(
         invalid |= !advance.is_finite() || advance < 0.;
         advance
     };
-    let wrap = if request.paragraph.overflow_wrap == OverflowWrap::Anywhere {
-        exact_textflow::OverflowWrap::Anywhere
+    let mut width: f32 = 0.;
+    if request.paragraph.overflow_wrap == OverflowWrap::Anywhere {
+        let bounds = exact_text::grapheme::boundaries(&text);
+        for pair in bounds.windows(2) {
+            let (lo, hi) = (pair[0], pair[1]);
+            if lo < hi
+                && !text[lo..hi]
+                    .chars()
+                    .all(|ch| is_break_space(ch) || ch == '\u{ad}')
+            {
+                width = width.max(advance(lo..hi));
+            }
+        }
     } else {
-        exact_textflow::OverflowWrap::Normal
-    };
-    let width = Prepared::new(
-        &text,
-        Options {
-            white_space,
-            overflow_wrap: wrap,
-            hyphen_advance,
-        },
-        &mut advance,
-    )
-    .min_content_width();
+        let preserve = preserves(white_space);
+        let mut start = 0;
+        for end in exact_text::linebreak::boundaries(&text) {
+            if end <= start {
+                continue;
+            }
+            let raw = &text[start..end];
+            let lead = if preserve {
+                0
+            } else {
+                raw.len() - raw.trim_start_matches(is_break_space).len()
+            };
+            let trimmed_end = raw.trim_end_matches(is_break_space).len();
+            if lead < trimmed_end {
+                let slice = &raw[lead..trimmed_end];
+                let (core_len, hyphen) = match slice.strip_suffix('\u{ad}') {
+                    Some(prefix) => (prefix.len(), hyphen_advance),
+                    None => (slice.len(), 0.),
+                };
+                if core_len > 0 {
+                    let lo = start + lead;
+                    width = width.max(advance(lo..lo + core_len) + hyphen);
+                }
+            }
+            start = end;
+        }
+    }
     if invalid || !hyphen_advance.is_finite() || hyphen_advance < 0. {
         f32::NAN
     } else {

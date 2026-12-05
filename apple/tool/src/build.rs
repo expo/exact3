@@ -1,7 +1,6 @@
 use crate::{
     artifact, ledger, root, run, run_swift, sdk_tool, strings, tool_command, Failure, Result,
 };
-use exact_engine_interim::Interim;
 use exact_op::Outcome;
 use prebuilt::ResidentKind;
 use serde::{Deserialize, Serialize};
@@ -216,7 +215,7 @@ fn build_at(
         origin = selected;
         let bytes = compiled.0.encode();
         if !development {
-            let sources = Interim::app_sources(&bytes)?;
+            let sources = crate::plan_uses::app_sources(&bytes)?;
             if !sources.is_empty() {
                 return Err(Failure::finding(
                     format!(
@@ -227,7 +226,7 @@ fn build_at(
                 ));
             }
         } else if resident.is_none() {
-            let sources = Interim::app_sources(&bytes)?;
+            let sources = crate::plan_uses::app_sources(&bytes)?;
             if !sources.is_empty() {
                 return Err(Failure::finding(
                     format!(
@@ -577,7 +576,7 @@ fn build_at(
             sources.push(root().join("apple/swift/Typography.swift"));
         }
         request_catalogue = resident.is_some() || {
-            let links = Interim::required_links(&bytes)?;
+            let links = crate::plan_uses::RequiredLinks::for_plan(&plan);
             links.requests.is_some() || links.transport.is_some()
         };
         reports = resident.is_some() || crate::selection::reports(&plan);

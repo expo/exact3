@@ -48,17 +48,16 @@ fn colour_products(
 #[test]
 #[ignore = "reads the actually mounted UIKit border colours"]
 fn inset_border_presents_the_shaded_role_fallback() -> Result<()> {
-    use exact_kernel::style::roles::{role, role_pair, Column};
-    let exact_kernel::ColorValue::LightDark(light, dark) =
-        role_pair(role("-exact-fill").unwrap(), Column::Apple)
-    else {
-        panic!("the fill role has a fallback pair")
-    };
+    let fill = exact_style_api::COLOR_ROLES
+        .iter()
+        .find(|role| role.name == "fill")
+        .expect("the fill role has a fallback pair");
+    let (light, dark) = (fill.light, fill.dark);
     let source = colour_source("inset-role", &format!(concat!(
         "component App\n  view\n    column\n",
         "      box width=60 height=20 border-top-width=4 border-top-style=\"inset\" border-top-color=\"-exact-fill\" aria-label=\"Role border\"\n",
         "      box width=60 height=20 border-top-width=4 border-top-style=\"inset\" border-top-color=\"light-dark(#{:08x}, #{:08x})\" aria-label=\"Literal border\"\n",
-    ), light.0, dark.0))?;
+    ), light, dark))?;
     colour_products("inset-role", &source, |device, product| {
         let (tree, _) = launch(
             device,

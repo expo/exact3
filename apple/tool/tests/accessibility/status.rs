@@ -148,7 +148,7 @@ fn authored_inert_in_the_scene() -> Result<()> {
             .map_err(|error| error.to_string())?;
         assert!(plan.bindings.iter().any(|binding| {
             binding.kind == exact_plan::BindingKind::Prop
-                && binding.id == exact_kernel::PropId::Inert as u16
+                && binding.id == exact_scene_schema::PropId::Inert as u16
         }));
         let mut engine = Interim::from_plan(
             &plan.encode(),

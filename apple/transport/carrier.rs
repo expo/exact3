@@ -182,16 +182,14 @@ macro_rules! request_exports {
             }
         }
     };
-    (@one request $name:ident => $field:ident) => {
-        pub mod $name {
+    (@one request transport => transport) => {
+        pub mod transport {
             use super::*;
             /// # Safety
             /// Selection is exclusive and transferred once to the session constructor.
-            #[export_name = concat!("exact_links_", stringify!($name))]
+            #[export_name = "exact_links_transport"]
             pub unsafe extern "C" fn select(raw: *mut c_void) {
-                use exact_engine_interim::{Linked, Links};
-                let selection = &mut *raw.cast::<Linked>();
-                selection.0.$field = Links::ALL.$field;
+                exact_apple_session::links::FixedRegistry::select_transport_raw(raw);
             }
         }
     };

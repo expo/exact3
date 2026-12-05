@@ -76,6 +76,15 @@ impl<S: Answering> Registry<S> {
         self.linked.0.lists = SELECTED.lists;
         self.seek = Some(SelectedLinks::<S>::SEEK);
     }
+
+    /// Select the transport link on any archive registry (shared first field `Linked`).
+    ///
+    /// # Safety
+    /// Selection is live and exclusive, before transfer to create.
+    pub unsafe fn select_transport_raw(raw: *mut c_void) {
+        let selection = &mut *raw.cast::<Linked>();
+        selection.0.transport = Links::ALL.transport;
+    }
 }
 
 /// The core links, publishing by walking.

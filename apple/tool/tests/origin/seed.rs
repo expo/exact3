@@ -4,7 +4,7 @@ use exact_collection_door::{
     collection_id, CollectionOp, CollectionReply, CollectionWork, Edit, EditDelivery, EditReply,
     OperationId, OriginHead, OriginWindow, Write,
 };
-use exact_engine_origin::{descriptor, shape_id};
+use exact_core_origin::{descriptor, shape_id};
 use exact_partition_writer::{Answer, Partition, Posted, Step, Writer};
 use exact_store_file_host::{collection_partition, NativeDirectory};
 use std::path::Path;

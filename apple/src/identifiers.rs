@@ -1,5 +1,6 @@
 use exact_engine_interim::{Answering, Interim};
-use exact_kernel::{Kernel, PropId};
+use exact_kernel::Kernel;
+use exact_scene_schema::PropId;
 use std::{collections::BTreeMap, ffi::c_void, ptr};
 
 #[derive(Default)]
@@ -164,7 +165,8 @@ pub unsafe fn read_kernel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exact_kernel::{NodeType, Op};
+    use exact_kernel::Op;
+    use exact_scene_schema::NodeType;
 
     fn set(id: u32, prop: PropId, value: &str) -> Op {
         Op::SetProp {

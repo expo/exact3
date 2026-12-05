@@ -4,9 +4,14 @@ use exact_apple_images::{
 };
 use exact_engine_api::*;
 use exact_engine_images::ImageScene;
-use exact_engine_interim::DEFAULT_VIEWPORT;
 
 use super::suspension_reply_fixture::{links, measure, raw_links, Measure};
+
+const DEFAULT_VIEWPORT: Viewport = Viewport {
+    width: 390.,
+    height: 844.,
+    font: 17.,
+};
 
 #[test]
 fn image_publisher_settles_the_same_committed_revision_while_suspended() {
