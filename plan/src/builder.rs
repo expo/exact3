@@ -7,10 +7,10 @@
 
 use crate::asm::Asm;
 use crate::generated::*;
+use crate::prelude::*;
 use crate::value::Value;
 use crate::{Bytes, Code, Plan, PlanError, StrId};
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
+use alloc::collections::BTreeMap;
 
 /// One face of a declared family, as [`PlanBuilder::font_family`] takes it:
 /// `@font-face`'s descriptors (LLP 1019 D2).
@@ -30,11 +30,11 @@ pub struct Face<'a> {
 #[derive(Debug, Default)]
 pub struct PlanBuilder {
     plan: Plan,
-    interned: HashMap<String, StrId, BuildHasherDefault<BodyHasher>>,
+    interned: BTreeMap<String, StrId>,
     /// Every code body appended so far, by content: an identical body is
     /// shared. Each reference is validated on its own (`check_code`), so a
     /// shared body is indistinguishable from a copy to every reader.
-    bodies: HashMap<Vec<u8>, Code, BuildHasherDefault<BodyHasher>>,
+    bodies: BTreeMap<Vec<u8>, Code>,
     /// The design's values (`theme` rows' and slices'), interned at
     /// [`finish`](Self::finish) after bytecode strings, so a value-only edit
     /// keeps bytecode string ids stable. [`Plan::structure`] sorts the retained
@@ -42,7 +42,7 @@ pub struct PlanBuilder {
     /// adds later (LLP 1121 stage 4).
     values: Vec<(ValueAt, String)>,
     /// Equal type rows in insertion order, including a resumed plan's duplicates.
-    types_by: HashMap<TypeKey, Vec<TypesId>, BuildHasherDefault<BodyHasher>>,
+    types_by: BTreeMap<TypeKey, Vec<TypesId>>,
     types_indexed: usize,
 }
 
@@ -67,34 +67,6 @@ enum ValueAt {
     Slice(usize),
 }
 
-/// A multiply-rotate hash for the pools' dedup tables: code bodies this
-/// builder assembled and the plan's own strings, so no key is adversarial
-/// and SipHash's cost buys nothing.
-#[derive(Default)]
-struct BodyHasher(u64);
-
-impl Hasher for BodyHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        let mut chunks = bytes.chunks_exact(8);
-        for chunk in &mut chunks {
-            self.mix(u64::from_le_bytes(chunk.try_into().unwrap()));
-        }
-        let mut tail = [0u8; 8];
-        tail[..chunks.remainder().len()].copy_from_slice(chunks.remainder());
-        self.mix(u64::from_le_bytes(tail) ^ (bytes.len() as u64) << 56);
-    }
-
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
-impl BodyHasher {
-    fn mix(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-}
-
 impl PlanBuilder {
     /// Empty, with the identities every plan must carry.
     pub fn new(kernel_schema_digest: u64, compiler_identity: u64) -> PlanBuilder {
@@ -104,10 +76,10 @@ impl PlanBuilder {
                 compiler_identity,
                 ..Plan::default()
             },
-            interned: HashMap::default(),
-            bodies: HashMap::with_capacity_and_hasher(256, Default::default()),
+            interned: BTreeMap::new(),
+            bodies: BTreeMap::new(),
             values: Vec::new(),
-            types_by: HashMap::default(),
+            types_by: BTreeMap::new(),
             types_indexed: 0,
         };
         // These eight distinct stack ids are part of the plan vocabulary.
@@ -139,9 +111,9 @@ impl PlanBuilder {
         PlanBuilder {
             plan,
             interned,
-            bodies: HashMap::default(),
+            bodies: BTreeMap::new(),
             values: Vec::new(),
-            types_by: HashMap::default(),
+            types_by: BTreeMap::new(),
             types_indexed: 0,
         }
     }
@@ -278,7 +250,7 @@ impl PlanBuilder {
     pub fn list_with_maximum(
         &mut self,
         elem: TypesId,
-        maximum: Option<std::num::NonZeroU32>,
+        maximum: Option<core::num::NonZeroU32>,
     ) -> TypesId {
         let name = self.str("list");
         self.push_type_with_maximum(
@@ -288,7 +260,7 @@ impl PlanBuilder {
                 fields: FieldsRange::default(),
                 name,
             },
-            maximum.map_or(0, std::num::NonZeroU32::get),
+            maximum.map_or(0, core::num::NonZeroU32::get),
         )
     }
 
@@ -1297,7 +1269,7 @@ impl PlanBuilder {
 
     /// The plan, validated.
     pub fn finish(mut self) -> Result<Plan, PlanError> {
-        for (at, text) in std::mem::take(&mut self.values) {
+        for (at, text) in core::mem::take(&mut self.values) {
             let id = self.str(&text);
             match at {
                 ValueAt::Theme(i) => self.plan.theme[i].value = id,

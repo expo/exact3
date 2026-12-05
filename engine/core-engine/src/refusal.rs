@@ -1,5 +1,6 @@
 //! A refusal belongs to the recorded turn. An action keeps the evaluator's diagnostic,
 //! including the operand and byte offset when the fault came from its body.
+use crate::prelude::*;
 use exact_core_plan::{ActionError, ReadSite, Trap};
 use exact_plan::{ActionsId, Plan};
 

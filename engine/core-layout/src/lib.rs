@@ -5,6 +5,24 @@
 //! inside the driver's transaction; `flush` revalidates only up to the lowest
 //! unchanged relayout boundary and emits `LayoutDelta`s only for changed boxes.
 #![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "std"), no_std)]
+extern crate alloc;
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
+use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
         font_size, Constraints, DriverStats, LayoutDelta, LayoutDriver, LayoutFlush, LayoutKind,
@@ -14,11 +32,8 @@ use exact_core::{
     CoreFault, SlotId,
 };
 use exact_layout::*;
-use std::{
-    cell::{Cell, RefCell},
-    collections::{BTreeSet, HashMap},
-    rc::Rc,
-};
+#[allow(unused_imports)]
+use prelude::*;
 
 mod convert;
 mod leaf;
@@ -33,7 +48,7 @@ fn slot_key(slot: SlotId) -> NodeKey {
     }
 }
 
-type ButtonMap = Rc<RefCell<HashMap<NodeKey, (bool, Solver)>>>;
+type ButtonMap = Rc<RefCell<BTreeMap<NodeKey, (bool, Solver)>>>;
 
 /// Block-only driver without inline text shaping (links `exact-layout` + `exact-layout-block`
 /// block flow only; zero `exact-text`, zero `flex`, zero `grid`, zero `ButtonFrame`).
@@ -61,7 +76,7 @@ pub fn driver_flex_without_inline() -> Box<dyn LayoutDriver> {
 
 /// Block + `ButtonFrame` driver without inline text shaping or flex/grid.
 pub fn driver_block_buttons_without_inline() -> Box<dyn LayoutDriver> {
-    let buttons: ButtonMap = Rc::new(RefCell::new(HashMap::new()));
+    let buttons: ButtonMap = Rc::new(RefCell::new(BTreeMap::new()));
     let reg = with_buttons(
         exact_layout_block::block_factory_without_inline,
         None,
@@ -73,7 +88,7 @@ pub fn driver_block_buttons_without_inline() -> Box<dyn LayoutDriver> {
 
 /// Block + flex + `ButtonFrame` driver without inline text shaping.
 pub fn driver_flex_buttons_without_inline() -> Box<dyn LayoutDriver> {
-    let buttons: ButtonMap = Rc::new(RefCell::new(HashMap::new()));
+    let buttons: ButtonMap = Rc::new(RefCell::new(BTreeMap::new()));
     let reg = with_buttons(
         exact_layout_block::block_factory_without_inline,
         Some(exact_layout_flex::flex_factory),
@@ -102,7 +117,7 @@ pub fn driver_grid_flex_without_inline() -> Box<dyn LayoutDriver> {
 
 /// Block + grid + `ButtonFrame` driver without inline text shaping or flex.
 pub fn driver_grid_buttons_without_inline() -> Box<dyn LayoutDriver> {
-    let buttons: ButtonMap = Rc::new(RefCell::new(HashMap::new()));
+    let buttons: ButtonMap = Rc::new(RefCell::new(BTreeMap::new()));
     let reg = with_buttons(
         exact_layout_block::block_factory_without_inline,
         None,
@@ -119,7 +134,7 @@ pub fn driver_all_without_inline() -> Box<dyn LayoutDriver> {
 
 /// The full solver set's driver as its own type, for a check that reads its tables.
 pub fn inspectable_driver() -> CoreLayoutDriver {
-    let buttons: ButtonMap = Rc::new(RefCell::new(HashMap::new()));
+    let buttons: ButtonMap = Rc::new(RefCell::new(BTreeMap::new()));
     let reg = with_buttons(
         exact_layout_block::block_factory_without_inline,
         Some(exact_layout_flex::flex_factory),
@@ -255,13 +270,13 @@ enum DriverUndo {
 }
 
 struct DriverJob(Option<LayoutSession>);
-impl std::ops::Deref for DriverJob {
+impl core::ops::Deref for DriverJob {
     type Target = LayoutSession;
     fn deref(&self) -> &Self::Target {
         self.0.as_ref().expect("open layout session")
     }
 }
-impl std::ops::DerefMut for DriverJob {
+impl core::ops::DerefMut for DriverJob {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.0.as_mut().expect("open layout session")
     }
@@ -318,10 +333,10 @@ impl CoreLayoutDriver {
     fn detach(&mut self) -> Option<LayoutReleases> {
         let job = self.job.0.take()?;
         let arena = job.arena();
-        std::mem::take(&mut self.nodes).retire(arena);
-        std::mem::take(&mut self.key_to_slot).retire(arena);
-        arena.retire_values(std::mem::take(&mut self.undo));
-        arena.retire_values(std::mem::take(&mut self.abs_nodes));
+        core::mem::take(&mut self.nodes).retire(arena);
+        core::mem::take(&mut self.key_to_slot).retire(arena);
+        arena.retire_values(core::mem::take(&mut self.undo));
+        arena.retire_values(core::mem::take(&mut self.abs_nodes));
         Some(job.retire())
     }
 
@@ -1097,8 +1112,8 @@ impl LayoutDriver for CoreLayoutDriver {
     ) -> LayoutFlush<'a> {
         Box::pin(async move {
             let slices = LayoutCheckpoints::default();
-            let mut work = std::pin::pin!(self.flush_at(text, emit, &slices));
-            std::future::poll_fn(|cx| {
+            let mut work = core::pin::pin!(self.flush_at(text, emit, &slices));
+            core::future::poll_fn(|cx| {
                 let poll = slices.poll(work.as_mut(), &mut Budget::new(1));
                 if poll.is_pending() {
                     cx.waker().wake_by_ref();
@@ -1192,9 +1207,9 @@ impl CoreLayoutDriver {
             .map_err(refused)?;
         // One receipt for each root and each boundary that held: however the flush
         // ends, the arena frees them one a step.
-        let receipts = Receipts(std::mem::take(&mut res.receipts), self.job.arena().clone());
+        let receipts = Receipts(core::mem::take(&mut res.receipts), self.job.arena().clone());
 
-        let mut dirty_emit: Vec<SlotId> = std::mem::take(&mut self.releafed);
+        let mut dirty_emit: Vec<SlotId> = core::mem::take(&mut self.releafed);
         let mut dirty_seen = NodeMarks::default();
         for index in 0..dirty_emit.len() {
             // A replaced leaf was measured again: its first line is read anew.
@@ -1334,7 +1349,7 @@ impl CoreLayoutDriver {
 struct Receipts(Vec<(NodeKey, bool, LayoutReceipt)>, FragmentArena);
 impl Drop for Receipts {
     fn drop(&mut self) {
-        self.1.retire_values(std::mem::take(&mut self.0));
+        self.1.retire_values(core::mem::take(&mut self.0));
     }
 }
 
@@ -1374,7 +1389,7 @@ pub fn driver_grid_rows_buttons_without_inline() -> Box<dyn LayoutDriver> {
 
 #[inline(always)]
 fn rows_with_buttons(grid: bool) -> Box<dyn LayoutDriver> {
-    let buttons: ButtonMap = Rc::new(RefCell::new(HashMap::new()));
+    let buttons: ButtonMap = Rc::new(RefCell::new(BTreeMap::new()));
     let reg = with_buttons(
         exact_layout_block::block_factory_without_inline,
         Some(exact_layout_flex::row_factory),

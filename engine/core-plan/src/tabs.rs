@@ -19,7 +19,11 @@
 //! Every entry here is inline, generic or a constant, and reaches the kept rows through their
 //! entries ([`rows::FNS`]) and the region's forest through its public entries, so a product
 //! without the link holds none of its code and compiles the rest as without it.
+use crate::prelude::*;
 use crate::state::rows::{self, Failure, Patch, Program, Rows};
+use alloc::collections::{BTreeMap, BTreeSet};
+use core::any::Any;
+use core::cell::RefCell;
 use exact_core::keyed::instances::{Context, Instances, LocalWrites};
 use exact_core::keyed::tree::Node;
 use exact_core::scene_delta::{Field, StringProperty};
@@ -29,9 +33,6 @@ use exact_core_regions::template::gated::{self, Gate, Stand};
 use exact_core_regions::template::{Forest, Hook, Keyed, Rendered, Sole, SoleSite};
 use exact_plan::{BindingKind, NodesId, Opcode, Plan, StrId, Value};
 use exact_scene_schema::PropId;
-use std::any::Any;
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
 
 /// The region link with the tab panels: the plan's program wrapped with its panels, its
 /// render and its kept rows. A plan with no panel keeps its program, and renders and keeps
@@ -400,7 +401,7 @@ fn wrap(program: Box<dyn Any>, p: &Plan, lower: crate::BodyLink) -> Result<Box<d
         }
     }
     for i in 0..mounted.len() {
-        let mut kids = std::mem::take(&mut mounted[i].kids);
+        let mut kids = core::mem::take(&mut mounted[i].kids);
         kids.sort_unstable_by_key(|&c| mounted[c].order);
         mounted[i].kids = kids;
     }
@@ -569,7 +570,7 @@ struct TabPatch {
 /// The occurrences one operation rendered, by address, in order.
 #[inline]
 fn taken(tabbed: &Tabbed) -> Vec<(String, Facts)> {
-    let seen = std::mem::take(&mut *tabbed.seen.borrow_mut());
+    let seen = core::mem::take(&mut *tabbed.seen.borrow_mut());
     (seen.into_iter())
         .map(|(path, id, facts)| (address(&path, &id), facts))
         .collect()
@@ -654,7 +655,7 @@ fn whole(
         let now = asking(writes, &asked);
         let (nodes, rows) =
             (rows::FNS.whole)(program, p, region, scope, previous, &now, &mut made)?;
-        let rendered = std::mem::take(&mut *tabbed.seen.borrow_mut());
+        let rendered = core::mem::take(&mut *tabbed.seen.borrow_mut());
         // An occurrence a region kept inside another rendered is at one of the sites the
         // other's facts hold; the rest are the rows' own.
         let holes: BTreeSet<&str> = (rendered.iter())
@@ -888,7 +889,7 @@ impl Tabbed {
         let waiting: BTreeSet<&str> = (blocks.waiting().map(String::as_str))
             .chain(reset.iter().map(String::as_str))
             .collect();
-        let earlier = scope.reads().map(std::mem::take);
+        let earlier = scope.reads().map(core::mem::take);
         let mut tree = Tree(Vec::new());
         let mut result = Ok(());
         for m in (0..self.mounted.len()).filter(|&i| self.mounted[i].parent.is_none()) {
@@ -901,7 +902,7 @@ impl Tabbed {
         }
         let read = match (scope.reads(), earlier) {
             (Some(now), Some(earlier)) => {
-                let read = std::mem::replace(now, earlier);
+                let read = core::mem::replace(now, earlier);
                 now.extend(read.iter().copied());
                 read
             }

@@ -1,5 +1,6 @@
 //! Synchronous viewport resources observe the destination record at the host's sample.
 use super::{Plan, TypeKind, TypesId, Value};
+use crate::prelude::*;
 
 pub type Project = fn(&Plan, TypesId, [f32; 2]) -> Option<Value>;
 

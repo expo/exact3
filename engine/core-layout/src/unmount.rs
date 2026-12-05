@@ -14,7 +14,7 @@ pub(super) struct Unmounting {
     /// The job has taken the box and orphaned every child.
     removed: bool,
     /// Its children that are not yet roots, in order.
-    orphans: std::vec::IntoIter<NodeKey>,
+    orphans: alloc::vec::IntoIter<NodeKey>,
 }
 
 impl CoreLayoutDriver {

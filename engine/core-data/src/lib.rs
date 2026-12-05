@@ -1,12 +1,27 @@
 //! Plan-selected questions and the transactional outbox carried by the core door.
 #![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "std"), no_std)]
+extern crate alloc;
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
+#[allow(unused_imports)]
+use prelude::*;
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use exact_core::demand::bindings::Readers;
 use exact_core::door::CapabilityRecord;
 use exact_core::{CoreFault, Turn};
 use exact_core_eval::{QuestionSite, ResourcePart, Scope, Step, Trap};
 use exact_plan::{FetchesRow, Plan, TypeKind, TypesId, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod book;
 mod members;
@@ -151,7 +166,7 @@ struct Resource {
     args: Vec<Vec<Step>>,
     gate: Option<Vec<Step>>,
     held: Asked,
-    family: Option<Box<dyn std::any::Any>>,
+    family: Option<Box<dyn core::any::Any>>,
     pub binding: usize,
     fetch: Option<(FetchesRow, FetchLink)>,
 }
@@ -327,14 +342,14 @@ struct Data<const SENDS: bool = true, const CALLS: bool = true, const MEMBERS: b
     mutation_by_slot: BTreeMap<exact_plan::SlotsId, usize>,
     next: u64,
     member_rows: usize,
-    derive_cells: std::cell::OnceCell<BTreeMap<usize, (usize, usize)>>,
+    derive_cells: core::cell::OnceCell<BTreeMap<usize, (usize, usize)>>,
     issued: Vec<Issued>,
     http: Vec<IssuedHttp>,
     cancelled: Vec<u64>,
     // Terminal cancellations must still answer late deliveries by their original identity.
     retired: Readers,
     // Each live ticket's target, read at delivery from the issuing record.
-    live: HashMap<u64, (Capability, Target)>,
+    live: BTreeMap<u64, (Capability, Target)>,
     pending_failures: Vec<(Target, u64, Failure)>,
     events: Events,
     mutations: Vec<mutations::Mutation>,
@@ -343,7 +358,7 @@ struct Data<const SENDS: bool = true, const CALLS: bool = true, const MEMBERS: b
     sent: u64,
     refresh_writers: Vec<usize>,
     #[cfg(all(test, debug_assertions))]
-    refresh_reads: std::cell::Cell<usize>,
+    refresh_reads: core::cell::Cell<usize>,
     fetch_by_source: BTreeMap<u32, usize>,
     fetch_link: Option<FetchLink>,
 }
@@ -365,7 +380,7 @@ struct PreparedQuestion {
 }
 
 struct Prepared {
-    members: Vec<(usize, Box<dyn std::any::Any>)>,
+    members: Vec<(usize, Box<dyn core::any::Any>)>,
     changes: Vec<PreparedQuestion>,
     cancelled: Vec<u64>,
     retired: Readers,
@@ -529,7 +544,6 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
         self.issued.try_reserve(calls)?;
         self.http.try_reserve(http)?;
         self.events.released.try_reserve(calls + http)?;
-        self.live.try_reserve(calls + http)?;
         self.cancelled.try_reserve(prepared.cancelled.len())?;
         self.events
             .cancelled
@@ -668,19 +682,19 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
     }
 
     pub fn take_calls(&mut self) -> Vec<Issued> {
-        std::mem::take(&mut self.issued)
+        core::mem::take(&mut self.issued)
     }
 
     pub fn take_http(&mut self) -> Vec<IssuedHttp> {
-        std::mem::take(&mut self.http)
+        core::mem::take(&mut self.http)
     }
 
     pub fn take_cancelled(&mut self) -> Vec<u64> {
-        std::mem::take(&mut self.cancelled)
+        core::mem::take(&mut self.cancelled)
     }
 
     pub fn take_events(&mut self) -> Events {
-        std::mem::take(&mut self.events)
+        core::mem::take(&mut self.events)
     }
 }
 
@@ -763,7 +777,7 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
             held: Asked::default(),
             family: each
                 .map(|(list, key)| {
-                    Ok::<Box<dyn std::any::Any>, String>(Box::new(members::Family {
+                    Ok::<Box<dyn core::any::Any>, String>(Box::new(members::Family {
                         dependent_join: dependent_joins.binary_search(&index).is_ok(),
                         list: lower(plan.code(list))?,
                         key: lower(plan.code(key))?,
@@ -804,7 +818,7 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
         http: Vec::new(),
         cancelled: Vec::new(),
         retired: Readers::default(),
-        live: HashMap::new(),
+        live: BTreeMap::new(),
         pending_failures: Vec::new(),
         events: Events::default(),
         mutations: if SENDS {
@@ -825,7 +839,7 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
         sent: 0,
         refresh_writers: vec![0; plan.resources.len()],
         #[cfg(all(test, debug_assertions))]
-        refresh_reads: std::cell::Cell::new(0),
+        refresh_reads: core::cell::Cell::new(0),
         fetch_by_source: plan
             .fetches
             .iter()

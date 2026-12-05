@@ -1,5 +1,20 @@
 //! Contract text rows at a keyed scene parent.
 #![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "std"), no_std)]
+extern crate alloc;
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
+#[allow(unused_imports)]
+use prelude::*;
 pub mod template;
 use exact_core_eval::{Scope, Step, Trap};
 use exact_plan::{Plan, Value};
@@ -19,9 +34,9 @@ pub fn mount(turn: &mut Turn<'_>, space: Constraints, rows: Vec<Row>) -> Result<
 pub fn reconcile(turn: &mut Turn<'_>, parent: SlotId, rows: Vec<Row>) -> Result<(), CoreFault> {
     exact_core::keyed::text::reconcile(turn, parent, rows, Value::text)
 }
+use alloc::collections::BTreeMap;
 use exact_core_eval::run;
 use exact_plan::{Opcode, SlotsId};
-use std::collections::BTreeMap;
 
 pub(crate) struct Item<'a> {
     region: Option<u32>,
@@ -61,7 +76,7 @@ impl Scope for Item<'_> {
     fn mutation_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
         self.outer.mutation_failure(index, pc)
     }
-    fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>> {
+    fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
         self.outer.executable(id)
     }
     fn cut(&self, region: Option<u32>) -> Option<u16> {
@@ -100,7 +115,7 @@ impl Scope for Item<'_> {
             self.outer.item(depth - 1, pc)
         }
     }
-    fn reads(&mut self) -> Option<&mut std::collections::BTreeSet<usize>> {
+    fn reads(&mut self) -> Option<&mut alloc::collections::BTreeSet<usize>> {
         self.outer.reads()
     }
     fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
@@ -293,7 +308,7 @@ impl Region {
                     context: Default::default(),
                     initializing: BTreeMap::new(),
                 },
-                beyond: std::cell::Cell::new(false),
+                beyond: core::cell::Cell::new(false),
             };
             let (raw, bytes) = self.raw(key, p, &mut frame, &mut budget)?;
             let own = !frame.beyond.get();
@@ -317,7 +332,7 @@ impl Region {
 /// item and index: a key that did not is a function of them alone.
 struct Own<'a> {
     frame: Item<'a>,
-    beyond: std::cell::Cell<bool>,
+    beyond: core::cell::Cell<bool>,
 }
 impl Own<'_> {
     fn outside(&self) {
@@ -350,7 +365,7 @@ impl Scope for Own<'_> {
         self.outside();
         self.frame.resource(index, part, pc)
     }
-    fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>> {
+    fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
         self.frame.executable(id)
     }
     fn cut(&self, region: Option<u32>) -> Option<u16> {
@@ -410,7 +425,7 @@ impl Scope for Own<'_> {
         self.outside();
         self.frame.refuse(intent, message)
     }
-    fn reads(&mut self) -> Option<&mut std::collections::BTreeSet<usize>> {
+    fn reads(&mut self) -> Option<&mut alloc::collections::BTreeSet<usize>> {
         self.outside();
         self.frame.reads()
     }

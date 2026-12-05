@@ -5,7 +5,7 @@ use exact_scene::{Entry, Presentation, Rows};
 pub(super) struct Entries {
     pub rows: Rows<Entry>,
     #[cfg(exact_native)]
-    pub pushed: std::collections::BTreeSet<u64>,
+    pub pushed: alloc::collections::BTreeSet<u64>,
 }
 /// The location table's spelling of a router's top visit, which an action may have written
 /// in another spelling: `None` when the table refuses it. A router write is admitted by

@@ -98,7 +98,7 @@ impl From<Trap> for Failure {
 /// The region's lowered program and the entries that render it one occurrence at a time.
 pub(crate) struct Program<'a> {
     pub links: crate::KeptLinks,
-    pub program: &'a dyn std::any::Any,
+    pub program: &'a dyn core::any::Any,
     /// Staged member deliveries for direct, index-keyed subjects.
     pub member_questions: Option<(
         &'a dyn exact_core_data::Book,
@@ -179,7 +179,7 @@ pub(crate) type TurnFn = fn(
     &Instances<Value>,
     &LocalWrites<Value>,
 ) -> Result<Option<Box<dyn Any>>, Failure>;
-use std::any::Any;
+use core::any::Any;
 fn rows(kept: &dyn Any) -> &Rows {
     kept.downcast_ref().expect("kept rows")
 }
@@ -236,7 +236,7 @@ impl Sole for Nest<'_> {
         live: &mut Instances<Value>,
     ) -> Result<(Vec<Node<Value>>, usize), Trap> {
         // The nested region's reads are its own, not its occurrence's.
-        let earlier = scope.reads().map(std::mem::take);
+        let earlier = scope.reads().map(core::mem::take);
         let at = (site.region, site.path.as_str(), &site.context);
         let result = self.program.whole(
             p,
@@ -278,11 +278,11 @@ fn reading<T>(
     scope: &mut dyn Scope,
     f: impl FnOnce(&mut dyn Scope) -> Result<T, Trap>,
 ) -> Result<(T, BTreeSet<usize>), Trap> {
-    let earlier = scope.reads().map(std::mem::take);
+    let earlier = scope.reads().map(core::mem::take);
     let value = f(scope);
     let mine = match (scope.reads(), earlier) {
         (Some(now), Some(earlier)) => {
-            let mine = std::mem::replace(now, earlier);
+            let mine = core::mem::replace(now, earlier);
             now.extend(mine.iter().copied());
             mine
         }
@@ -407,7 +407,7 @@ impl Program<'_> {
 
 /// The kept occurrences as a turn's keys read them, with the count of those read, which a
 /// development build keeps.
-struct Recurring<'r>(&'r Rows, std::cell::Cell<u64>);
+struct Recurring<'r>(&'r Rows, core::cell::Cell<u64>);
 impl Recurring<'_> {
     fn visit(&self) {
         #[cfg(debug_assertions)]
@@ -440,7 +440,7 @@ pub(super) fn identical(a: &Value, b: &Value) -> bool {
         (Value::Number(a), Value::Number(b)) => a.to_bits() == b.to_bits(),
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Unit, Value::Unit) | (Value::Option(None), Value::Option(None)) => true,
-        (Value::Option(Some(a)), Value::Option(Some(b))) => std::rc::Rc::ptr_eq(a, b),
+        (Value::Option(Some(a)), Value::Option(Some(b))) => alloc::rc::Rc::ptr_eq(a, b),
         _ => Value::same_str(a, b),
     }
 }
@@ -581,7 +581,7 @@ impl Rows {
                 }
             }
             Some(order) => {
-                let mut old: Vec<Option<Kept>> = std::mem::take(&mut self.kept)
+                let mut old: Vec<Option<Kept>> = core::mem::take(&mut self.kept)
                     .into_iter()
                     .map(Some)
                     .collect();
@@ -621,7 +621,7 @@ impl Rows {
             kept.nested[k].rows.install(nested, live);
             kept.bytes = kept.bytes - before + kept.nested[k].rows.bytes;
             self.inner_drop(&identity);
-            let nested = std::mem::take(&mut self.kept[i].nested);
+            let nested = core::mem::take(&mut self.kept[i].nested);
             self.inner_add(&identity, &nested);
             self.kept[i].nested = nested;
         }
@@ -926,7 +926,7 @@ impl Rows {
             return Ok(Some(patch));
         }
         self.charged(&mut patch, &inserted)?;
-        let mut live = std::mem::take(&mut patch.live);
+        let mut live = core::mem::take(&mut patch.live);
         let slots = place(
             turn,
             parent,
@@ -1073,7 +1073,7 @@ impl Rows {
     /// Every retained fact but the slots, which number differently in two sessions of the
     /// same state: the region's bytes, reads and readers, and each occurrence in order.
     fn describe(&self, out: &mut String, depth: usize) {
-        use std::fmt::Write;
+        use core::fmt::Write;
         let pad = "  ".repeat(depth);
         let w = |out: &mut String, line: String| writeln!(out, "{pad}{line}").unwrap();
         w(

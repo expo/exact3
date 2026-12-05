@@ -120,6 +120,6 @@ where
                 outlet == held.outlet
             })
         };
-        std::iter::successors(Some(node), |node| scene.parent(*node)).any(covered)
+        core::iter::successors(Some(node), |node| scene.parent(*node)).any(covered)
     }
 }

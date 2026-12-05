@@ -1,3 +1,4 @@
+use crate::prelude::*;
 use exact_plan::Plan;
 include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 

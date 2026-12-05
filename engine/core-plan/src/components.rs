@@ -9,14 +9,15 @@
 //! Transitioning an instance or route visit to `OwnerLife::Retired` atomically drops
 //! local state and cancels all in-flight owned resource requests (`OwnerGone`).
 
+use crate::prelude::*;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::rc::Rc;
 use exact_core_eval::{check_value, run, ResourcePart, Scope, Step, Trap};
 use exact_plan::{
     ActionsId, ArmsId, BindingKind, ComponentDefsId, ComponentUsesId, EventKind, NodesId, Plan,
     RegionKind, ResourcesId, SlotsId, Value,
 };
 use exact_scene_schema::PropId;
-use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
 
 /// Deterministic identity of one mounted component instance (LLP 1210.002 D1/D2).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -343,7 +344,7 @@ impl ComponentRuntime {
                 if plan.is_component_carrier_region(rid) {
                     break;
                 }
-                if let std::collections::btree_map::Entry::Vacant(e) =
+                if let alloc::collections::btree_map::Entry::Vacant(e) =
                     outer_region_subjects.entry(rid.0)
                 {
                     e.insert(lower(plan.code(plan.region(rid).subject))?);
@@ -760,7 +761,7 @@ impl ComponentRuntime {
 
     /// Drain newly issued requests from mounted component-owned resources.
     pub fn take_requests(&mut self) -> Vec<OwnedRequest> {
-        std::mem::take(&mut self.pending_requests)
+        core::mem::take(&mut self.pending_requests)
     }
 
     /// Deliver a reply for an owned resource ticket. Returns `DeliveryVerdict::OwnerGone`

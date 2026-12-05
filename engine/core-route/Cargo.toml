@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = ["std"]
+std = ["exact-route/std", "exact-plan/std"]
+
 [dependencies]
-exact-route = { path = "../../route" }
-exact-plan = { path = "../../plan" }
+exact-route = { path = "../../route", default-features = false }
+exact-plan = { path = "../../plan", default-features = false }

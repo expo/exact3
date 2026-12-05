@@ -417,7 +417,7 @@ where
                             let slot = self.plan.write(row).slot;
                             Some((slot, session.slot(slot)?.clone()))
                         })
-                        .collect::<std::collections::BTreeMap<_, _>>()
+                        .collect::<alloc::collections::BTreeMap<_, _>>()
                 });
                 let verdict = self.deliver_action(id, kind, None, writes);
                 if repeated {

@@ -1,5 +1,20 @@
 //! Format-6 Contract sessions at the engine boundary.
 #![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "std"), no_std)]
+extern crate alloc;
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
+#[allow(unused_imports)]
+use prelude::*;
 
 mod border;
 mod carried;
@@ -20,6 +35,8 @@ pub use routing::checked as session_routes;
 #[cfg(exact_native)]
 mod submit;
 
+use alloc::collections::VecDeque;
+use alloc::rc::Rc;
 use exact_core::layout_seam::{Constraints, LayoutRefusalKey, LayoutRetirement, SessionInputs};
 use exact_core::style_ir::BodyFont;
 use exact_core::{CoreFault, CoreVerdict, RefusalCause};
@@ -30,8 +47,6 @@ use exact_plan::Plan;
 #[cfg(exact_native)]
 use exact_scene::Producer;
 use exact_scene::{Kind, Target};
-use std::collections::VecDeque;
-use std::rc::Rc;
 
 const QUEUE_BOUND: usize = 16;
 
@@ -130,10 +145,10 @@ pub struct CoreEngine<
     check: Option<(usize, Vec<String>)>,
     /// The entries that coverage has been read from.
     #[cfg(all(test, not(exact_native)))]
-    entries_read: std::cell::Cell<u64>,
+    entries_read: core::cell::Cell<u64>,
     /// The route declarations that coverage has read.
     #[cfg(all(test, not(exact_native)))]
-    declarations_read: std::cell::Cell<u64>,
+    declarations_read: core::cell::Cell<u64>,
 }
 
 /// Excess work a work check must refuse, done inside the path it checks.
@@ -234,7 +249,7 @@ fn measure_points(
     use exact_kernel::{text::Paragraph, AxisOffer, TextMeasureRequest, TextRun, TextStyle};
     let base = measure_style();
     let plain = measure_paragraph(base);
-    std::rc::Rc::new(move |r: &exact_core::layout_seam::TextRequest<'_>| {
+    alloc::rc::Rc::new(move |r: &exact_core::layout_seam::TextRequest<'_>| {
         let style = TextStyle {
             font_size: r.size,
             font_weight: r.weight,
@@ -1040,8 +1055,8 @@ where
                 }
                 let change = publisher::Change {
                     items: staged.items.iter().map(|(_, item)| item).collect(),
-                    rows: std::mem::take(&mut staged.rows),
-                    removals: std::mem::take(&mut staged.removals),
+                    rows: core::mem::take(&mut staged.rows),
+                    removals: core::mem::take(&mut staged.removals),
                 };
                 let next = self.scene.change(&last.tables.roots, change)?;
                 #[cfg(test)]

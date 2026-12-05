@@ -64,12 +64,13 @@
 //! code. Row handlers see the same projected values as the presented rows.
 
 use crate::bytes::{Reader, Writer, MAX_COUNT};
+use crate::prelude::*;
 use crate::{
     ActionsId, BindingKind, Code, FetchesId, FieldsId, Opcode, Operand, Plan, PlanError,
     RegionKind, RegionsId, SlotsId, Stdlib, StrId, TypeKind, TypesId, EXTENDED_FORMAT_DIGEST,
     FORMAT_DIGEST, FORMAT_VERSION,
 };
-use std::collections::{HashMap, HashSet};
+use alloc::collections::{BTreeMap, BTreeSet};
 
 include!(concat!(env!("OUT_DIR"), "/collection.rs"));
 
@@ -277,8 +278,8 @@ impl From<PlanError> for Error {
     }
 }
 
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let (name, reason) = match self {
             Self::Format(error) => return error.fmt(f),
             Self::ProductLinks { name } => {
@@ -332,7 +333,7 @@ impl std::fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl core::error::Error for Error {}
 
 /// The repeat key of a window over a two-field key, which no two rows share: the first
 /// field's text with its length and `:` before it, then `:` and the second field's text. The
@@ -378,7 +379,7 @@ pub struct CollectionPlan {
 /// Product entries checked against a collection plan before its writer opens.
 pub trait SelectCollection {
     /// What the engine opens with, carrying the plan used to build the catalog.
-    type Checked: std::borrow::Borrow<CollectionPlan>;
+    type Checked: core::borrow::Borrow<CollectionPlan>;
 
     /// Check the product's entries against the plan, retaining the checked selection.
     fn select(self, plan: CollectionPlan) -> Result<Self::Checked, String>;
@@ -388,7 +389,7 @@ impl CollectionPlan {
     /// Validate and encode a plan, retaining the normalized plan and declaration.
     #[inline]
     pub fn from_plan(plan: Plan, declaration: Declaration) -> Result<(Self, Vec<u8>), Error> {
-        let bytes = Self::encode(&plan, std::slice::from_ref(&declaration))?;
+        let bytes = Self::encode(&plan, core::slice::from_ref(&declaration))?;
         Ok((Self { plan, declaration }, bytes))
     }
 
@@ -862,7 +863,7 @@ impl Declaration {
     fn check_arguments(&self, plan: &Plan, sets: SetCheck) -> Result<(u32, u32), Error> {
         let (mut visits, mut instructions) = (0, 0);
         let argument = || named(&self.name, Refusal::Argument);
-        let mut args = HashMap::new();
+        let mut args = BTreeMap::new();
         let mut last = 0;
         for site in &self.sites {
             visits += 1;
@@ -876,7 +877,7 @@ impl Declaration {
             last = last.max(code.offset);
         }
         // The arguments whose value is decided as a scalar.
-        let mut scalars = HashMap::new();
+        let mut scalars = BTreeMap::new();
         let mut pool = Reader::new(&plan.code);
         while !args.is_empty() && pool.position() <= last as usize {
             let expected = args.remove(&(pool.position() as u32));
@@ -900,7 +901,7 @@ impl Declaration {
         }
         // A set's argument is read as its draft before any other shape, once
         // however many set sites share it: the check reads only the argument.
-        let mut drafts = HashMap::new();
+        let mut drafts = BTreeMap::new();
         for site in &self.sites {
             visits += 1;
             let code = site.argument;
@@ -961,7 +962,7 @@ impl Declaration {
                 .ok_or_else(bad);
         }
         let name = |id: FieldsId| plan.str(plan.field(id).name);
-        let mut names = HashSet::new();
+        let mut names = BTreeSet::new();
         if !shape.iter().all(|id| names.insert(name(id))) {
             return Err(bad());
         }
@@ -1268,7 +1269,7 @@ impl<'a> Body<'a> {
             self.row(SLOTS, id.0)
                 .is_some_and(|row| word(row, SLOTS_OWNER) == u32::MAX)
         };
-        let mut statuses = HashMap::new();
+        let mut statuses = BTreeMap::new();
         for id in [decl.pending, decl.current, decl.failure] {
             if !root_slot(id) || statuses.insert(id, None).is_some() {
                 return Err(bad(Refusal::StatusSlot));

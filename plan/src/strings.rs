@@ -2,6 +2,7 @@
 //! picks a table for the viewer, and the one placeholder grammar the
 //! compiler checks and the runner fills.
 
+use crate::prelude::*;
 use crate::{LocalesRow, Plan, PlanError, TypeKind};
 
 /// Validate the admitted MF2 simple-message subset before a table is baked.
@@ -53,7 +54,7 @@ enum Piece<'a> {
 fn pieces(text: &str) -> impl Iterator<Item = Result<Piece<'_>, String>> {
     let mut rest = text;
     let mut first = true;
-    std::iter::from_fn(move || {
+    core::iter::from_fn(move || {
         if rest.is_empty() {
             return None;
         }

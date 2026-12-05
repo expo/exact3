@@ -394,7 +394,7 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
                                 (links, k)
                             });
                             RegionChange::Whole {
-                                reads: std::mem::take(&mut image.reads),
+                                reads: core::mem::take(&mut image.reads),
                                 live,
                                 rows: kept,
                             }

@@ -11,6 +11,7 @@
 //! reply leaves equal, in the evaluator's sign-preserving sense, is the held one, so an
 //! unchanged row of a list reply allocates nothing that outlives its decoding and a
 //! later comparison of it with the held row is one pointer comparison.
+use crate::prelude::*;
 use exact_core::CoreFault::{self, DepthBudgetExceeded, MalformedRecord as Bad};
 use exact_core_http::Tokens;
 use exact_js_value::Shape;
@@ -706,7 +707,7 @@ pub(crate) fn identical(a: &Value, b: &Value) -> bool {
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Unit, Value::Unit) => true,
         (Value::Option(None), Value::Option(None)) => true,
-        (Value::Option(Some(a)), Value::Option(Some(b))) => std::rc::Rc::ptr_eq(a, b),
+        (Value::Option(Some(a)), Value::Option(Some(b))) => alloc::rc::Rc::ptr_eq(a, b),
         _ => Value::same_str(a, b),
     }
 }

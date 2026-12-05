@@ -1,9 +1,10 @@
 //! Row mounts reuse the plan's parsed constants. The table only contains wire values
 //! that the scalar parser cannot represent on its own.
+use crate::prelude::*;
 use crate::{translate, Links};
+use alloc::collections::BTreeMap;
 use exact_core::style_ir::{literal::Literal, StylePropId, StyleValue};
 use exact_plan::{BindingKind, Plan};
-use std::collections::BTreeMap;
 
 /// A plan without retained style operands carries only the absent pointer.
 pub(crate) struct Mounted {

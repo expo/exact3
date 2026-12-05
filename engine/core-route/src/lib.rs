@@ -1,11 +1,13 @@
-#![forbid(unsafe_code)]
 //! The format's positional Router, Tab, Entry and Params values at the
 //! boundary to the pure route operations.
+#![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "std"), no_std)]
+extern crate alloc;
+use alloc::{borrow::ToOwned, collections::BTreeSet, format, string::String, vec, vec::Vec};
+use core::cell::RefCell;
 use exact_plan::{Plan, Value};
 pub use exact_route::{top, Entry, Router};
 use exact_route::{Tab, Table};
-use std::cell::RefCell;
-use std::collections::BTreeSet;
 
 pub struct Routes {
     pub table: Table,
@@ -312,5 +314,5 @@ fn fields(value: &Value) -> Option<&[Value]> {
 }
 fn integer(value: &Value) -> Option<u64> {
     let n = value.as_number()?;
-    (n.fract() == 0. && (0.0..=9_007_199_254_740_991.).contains(&n)).then_some(n as u64)
+    ((0.0..=9_007_199_254_740_991.).contains(&n) && (n as u64) as f64 == n).then_some(n as u64)
 }

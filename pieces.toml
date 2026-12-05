@@ -98,6 +98,7 @@ grow = [
   [500, "Extract pure CSS style schema/enums/colors/lengths into engine/style/api and runner door/secrets/viewport helpers into engine/api (LLP 1210.000 D1)."],
   [200, "Generate TEXT_STYLES, METRICS, and pure no_std MetricColumn/inset_color in engine/style/api to decouple engine/core/build.rs from exact-kernel (LLP 1210.000 D1)."],
   [1500, "Implement LLP 1210.002 Phase 1 ComponentRuntime, frame-scoped local state/resources, static slot fills, P19 provenance, and atomic OwnerLife::Retired cleanup in engine/core-{plan,eval,engine}."],
+  [300, "Convert engine/core-{layout,eval,route,regions,http,fetch,data,plan,engine} to #![no_std] + alloc with feature-gated std (LLP 1210.000 D2)."],
 ]
 
 [[piece]]

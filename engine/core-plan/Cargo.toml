@@ -5,15 +5,27 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = ["std"]
+std = [
+    "exact-scene-schema/std",
+    "exact-style-api/std",
+    "exact-core-regions/std",
+    "exact-core-eval/std",
+    "exact-core-data/std",
+    "exact-plan/std",
+    "exact-num/std",
+]
+
 [dependencies]
-exact-scene-schema = { path = "../../scene/schema" }
-exact-style-api = { path = "../style/api" }
-exact-core-regions = { path = "../core-regions" }
-exact-core-eval = { path = "../core-eval" }
+exact-scene-schema = { path = "../../scene/schema", default-features = false }
+exact-style-api = { path = "../style/api", default-features = false }
+exact-core-regions = { path = "../core-regions", default-features = false }
+exact-core-eval = { path = "../core-eval", default-features = false }
 exact-core = { path = "../core" }
-exact-core-data = { path = "../core-data" }
-exact-plan = { path = "../../plan" }
-exact-num = { path = "../../num" }
+exact-core-data = { path = "../core-data", default-features = false }
+exact-plan = { path = "../../plan", default-features = false }
+exact-num = { path = "../../num", default-features = false }
 
 [build-dependencies]
 exact-scene-schema = { path = "../../scene/schema" }

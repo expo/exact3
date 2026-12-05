@@ -2,6 +2,8 @@ pub(super) fn write(w: &mut String) {
     w.push_str(
         r#"
 mod rows {
+    use alloc::vec::Vec;
+
     pub trait Row: Copy {
         const WIDTH: usize;
         fn read(bytes: &[u8]) -> Self;
@@ -86,8 +88,8 @@ mod rows {
 
     /// [`Rows::iter`]: rows by value, a lent table's read from its bytes in turn.
     pub enum RowsIter<'a, R> {
-        Owned(std::slice::Iter<'a, R>),
-        Lent(std::slice::ChunksExact<'a, u8>),
+        Owned(core::slice::Iter<'a, R>),
+        Lent(core::slice::ChunksExact<'a, u8>),
     }
 
     impl<R: Row> Iterator for RowsIter<'_, R> {
@@ -120,8 +122,8 @@ mod rows {
 
     impl<R: Row> ExactSizeIterator for RowsIter<'_, R> {}
 
-    impl<R: Row + std::fmt::Debug> std::fmt::Debug for Rows<R> {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    impl<R: Row + core::fmt::Debug> core::fmt::Debug for Rows<R> {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
             f.debug_list().entries(self.iter()).finish()
         }
     }

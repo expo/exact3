@@ -1,6 +1,22 @@
 //! The declared HTTP source link for format-6 plans.
 #![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "std"), no_std)]
+extern crate alloc;
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
+#[allow(unused_imports)]
+use prelude::*;
 
+use core::fmt::Write;
 use exact_core_data::{Failure, FetchLink, HttpRequest};
 use exact_js_value::Shape;
 
@@ -10,7 +26,6 @@ use exact_plan::{FetchesRow, Plan, TypesId, Value};
 pub use select::paged::{decode_bound_paged, DecodedPage, PageFailure, PageReply};
 pub use select::Counts;
 use serde_json::Value as Json;
-use std::fmt::Write;
 
 pub const FETCHES: FetchLink = FetchLink {
     request,

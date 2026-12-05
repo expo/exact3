@@ -4,10 +4,11 @@
 //! one. Every item is generic or `#[inline]`, so a product that never derives a set compiles
 //! none of it.
 
+use crate::prelude::*;
 use crate::{
     bytes::Reader, FetchesRow, Opcode as O, Operand, Plan, Stdlib, StrId, ThemeRow, Value,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet};
 
 /// What a launch URL decides: a literal, the top route entry's name, one of its path or
 /// query parameters, or a test over those.
@@ -305,7 +306,7 @@ fn read<'p, L: Lookup<'p>>(
     match never {
         true => Err("never asked at launch"),
         false => (args.iter().try_for_each(named))
-            .and_then(|_| std::mem::replace(gate, Err("read")).map(|gate| (gate, args))),
+            .and_then(|_| core::mem::replace(gate, Err("read")).map(|gate| (gate, args))),
     }
 }
 

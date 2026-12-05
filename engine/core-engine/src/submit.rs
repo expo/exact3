@@ -10,7 +10,7 @@ pub(super) struct Receiver {
     pub refused: Vec<u64>,
     #[cfg(all(test, debug_assertions))]
     pub held_visits: usize,
-    composing: std::collections::BTreeMap<u32, (u32, u32, String)>,
+    composing: alloc::collections::BTreeMap<u32, (u32, u32, String)>,
 }
 impl Receiver {
     pub fn new(epoch: reply_authority::ReplyEpoch) -> Self {

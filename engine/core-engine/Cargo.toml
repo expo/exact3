@@ -5,19 +5,30 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = ["std"]
+std = [
+    "exact-text/std",
+    "exact-core-plan/std",
+    "exact-route/std",
+    "exact-location/std",
+    "exact-plan/std",
+    "exact-num/std",
+]
+
 [dependencies]
 exact-core = { path = "../core" }
-exact-text = { path = "../../text/engine" }
-exact-core-plan = { path = "../core-plan" }
+exact-text = { path = "../../text/engine", default-features = false }
+exact-core-plan = { path = "../core-plan", default-features = false }
 exact-core-link = { path = "../core-link" }
 exact-engine-host = { path = "../host" }
 exact-engine-api = { path = "../api" }
 exact-kernel = { path = "../../kernel" }
-exact-route = { path = "../../route" }
-exact-location = { path = "../../location" }
-exact-plan = { path = "../../plan" }
+exact-route = { path = "../../route", default-features = false }
+exact-location = { path = "../../location", default-features = false }
+exact-plan = { path = "../../plan", default-features = false }
 exact-scene = { path = "../../scene" }
-exact-num = { path = "../../num" }
+exact-num = { path = "../../num", default-features = false }
 
 [dev-dependencies]
 exact-engine-cost = { path = "../cost" }

@@ -19,10 +19,14 @@ build = "build.rs"
 name = "exact_plan"
 crate-type = ["rlib"]
 
+[features]
+default = ["std"]
+std = ["exact-num/std", "form_urlencoded/std"]
+
 [dependencies]
-exact-num = { path = "../num" }
+exact-num = { path = "../num", default-features = false }
 arcstr = { version = "1.2", default-features = false }
-form_urlencoded = "1.2"
+form_urlencoded = { version = "1.2", default-features = false, features = ["alloc"] }
 triomphe = { version = "0.1.16", default-features = false }
 
 [build-dependencies]

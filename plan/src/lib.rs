@@ -28,6 +28,21 @@
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+#![cfg_attr(not(feature = "std"), no_std)]
+extern crate alloc;
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
+#[allow(unused_imports)]
+use prelude::*;
 
 pub mod asm;
 pub mod builder;
@@ -72,6 +87,8 @@ pub mod value;
 /// Generated from `tables/format.json`.
 #[allow(missing_docs, clippy::all)]
 pub mod generated {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     include!(concat!(env!("OUT_DIR"), "/format.rs"));
 }
 
@@ -161,8 +178,8 @@ pub struct StrId(pub u32);
 pub struct IconPathId(pub(crate) u32);
 
 /// Its index stays inside: a debug print shows none (C2).
-impl std::fmt::Debug for IconPathId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for IconPathId {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("IconPathId(..)")
     }
 }
@@ -383,8 +400,8 @@ impl Plan {
     }
 
     /// The declared list maximum, when the type has one.
-    pub fn list_maximum(&self, ty: TypesId) -> Option<std::num::NonZeroU32> {
-        std::num::NonZeroU32::new(self.list_maxima.get(ty.0 as usize)?.maximum)
+    pub fn list_maximum(&self, ty: TypesId) -> Option<core::num::NonZeroU32> {
+        core::num::NonZeroU32::new(self.list_maxima.get(ty.0 as usize)?.maximum)
     }
 
     /// The declared maximum exceeded by a list with this length.
@@ -392,7 +409,7 @@ impl Plan {
         &self,
         ty: TypesId,
         length: usize,
-    ) -> Option<std::num::NonZeroU32> {
+    ) -> Option<core::num::NonZeroU32> {
         self.list_maximum(ty)
             .filter(|maximum| length > maximum.get() as usize)
     }
@@ -1084,7 +1101,7 @@ impl Plan {
             row.initial_args = Bytes::default();
         }
         let mut data = Vec::new();
-        let mut moved = std::collections::HashMap::new();
+        let mut moved = alloc::collections::BTreeMap::new();
         plan.each_bytes_mut(&mut |b: &mut Bytes| {
             if b.len == 0 {
                 *b = Bytes::default();
@@ -1097,7 +1114,7 @@ impl Plan {
             });
             b.offset = offset;
         });
-        plan.data = std::borrow::Cow::Owned(data);
+        plan.data = alloc::borrow::Cow::Owned(data);
         plan
     }
 }
@@ -1204,13 +1221,13 @@ pub fn is_css_family_name(member: &str) -> bool {
     }
 }
 
-impl std::fmt::Display for PlanError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for PlanError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "{self:?}")
     }
 }
 
-impl std::error::Error for PlanError {}
+impl core::error::Error for PlanError {}
 
 /// Sources answered by the runner, with a result shape selected by each reader.
 pub const RUNNER_OWNED_SOURCES: &[&str] = &[
@@ -1251,7 +1268,7 @@ impl Plan {
     }
 
     /// Each used extension's interface identity, including event-only packages.
-    pub fn package_extensions(&self) -> std::collections::BTreeMap<&str, &str> {
+    pub fn package_extensions(&self) -> alloc::collections::BTreeMap<&str, &str> {
         self.modules
             .iter()
             .map(|m| (m.extension, m.package))

@@ -1,5 +1,6 @@
 use super::sites::selected_layout_kind;
 use super::support::{Field, Lower};
+use crate::prelude::*;
 use exact_core_regions::template::Template;
 use exact_plan::Plan;
 
@@ -69,7 +70,7 @@ pub(super) fn lower<const LISTS: bool, const ROWS: u16>(
     body: crate::BodyLink,
     styles: Option<&'static crate::StyleUnit>,
     columns: Option<&'static crate::ColumnLink>,
-) -> Result<Box<dyn std::any::Any>, String> {
+) -> Result<Box<dyn core::any::Any>, String> {
     Ok(Box::new(
         shape::<LISTS, ROWS>(p, styles, columns)?.lower_forest(p, body)?,
     ))

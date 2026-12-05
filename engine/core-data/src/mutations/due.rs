@@ -1,6 +1,7 @@
 //! One leaf per mutation. Each parent keeps the earlier of its two children, so
 //! arming or withdrawing a row needs no allocation after the book opens.
 use super::Due;
+use crate::prelude::*;
 
 type Key = (u64, Due);
 

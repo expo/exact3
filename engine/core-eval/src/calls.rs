@@ -6,6 +6,10 @@
 //! (`exact-stdlib`, `exact-num`, `exact-route`, `exact-motion`) or one of the sources
 //! both engines compile (`lists`, `strings`, `format`).
 use super::{bounds, format, lists, strings, Frame, Handler, Step, Trap};
+use crate::prelude::*;
+#[cfg(not(feature = "std"))]
+#[allow(unused_imports)]
+use crate::FloatExt as _;
 use exact_plan::{strings::MAX_STRING, Opcode, Stdlib, Value};
 
 struct Args<'a> {

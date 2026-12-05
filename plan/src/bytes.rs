@@ -4,6 +4,7 @@
 //! measured first. The kernel has its own copy of this idea for EXWF; the two
 //! crates share no code by design (`exact-plan` depends on nothing).
 
+use crate::prelude::*;
 use crate::PlanError;
 
 /// Most rows, strings, or pool bytes one count may announce; a hostile count
@@ -118,7 +119,7 @@ impl<'a> Reader<'a> {
     pub fn str(&mut self) -> Result<&'a str, PlanError> {
         let n = self.count()?;
         let bytes = self.bytes(n)?;
-        std::str::from_utf8(bytes).map_err(|_| PlanError::BadUtf8)
+        core::str::from_utf8(bytes).map_err(|_| PlanError::BadUtf8)
     }
 }
 

@@ -1,11 +1,10 @@
 //! A text, field or native button as the solvers' measured leaf: the host is asked
 //! through the session's text source, and each answer is kept until the leaf is replaced.
+use crate::prelude::*;
+use alloc::rc::Rc;
+use core::cell::{Cell, RefCell};
 use exact_core::layout_seam::{native_button_size, FontSize, LayoutKind, Measurement, TextSource};
 use exact_layout::*;
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
 
 pub(crate) struct CoreLeaf {
     kind: LayoutKind,
@@ -181,9 +180,15 @@ impl MeasureLeaf for CoreLeaf {
             if let Some(p) = pts {
                 // Ceil float unwrapped width onto the 1/64 px grid so a fit-content
                 // container never offers a rounded-down width that forces an extra wrap.
-                let ceiled = (f64::from(p[0]) * 64.).ceil();
-                if p[0] >= 0. && ceiled < f64::from(i32::MAX) + 1. {
-                    nat.width = nat.width.max(ceiled as i32);
+                if p[0] >= 0. {
+                    let scaled = f64::from(p[0]) * 64.;
+                    if scaled < f64::from(i32::MAX) + 1. {
+                        let trunc = scaled as i64 as f64;
+                        let ceiled = if scaled > trunc { trunc + 1. } else { trunc };
+                        if ceiled < f64::from(i32::MAX) + 1. {
+                            nat.width = nat.width.max(ceiled as i32);
+                        }
+                    }
                 }
             }
             let min = measurer

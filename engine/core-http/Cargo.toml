@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = ["std"]
+std = []
+
 [dependencies]
 exact-core = { path = "../core" }
 

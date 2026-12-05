@@ -242,6 +242,22 @@ fn main() {
     }
     out.push_str("}\n");
     fs::write(output.join("catalog.rs"), out).unwrap();
+
+    let margin_path = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("../../runner/src/instance/collection/margin.rs");
+    println!("cargo:rerun-if-changed={}", margin_path.display());
+    let margin_src = fs::read_to_string(&margin_path).expect("read runner margin.rs");
+    let mut wrapped = String::from("#[allow(unused_imports)]\nuse crate::prelude::*;\n");
+    for line in margin_src.lines() {
+        if let Some(rest) = line.strip_prefix("//!") {
+            wrapped.push_str("//");
+            wrapped.push_str(rest);
+        } else {
+            wrapped.push_str(line);
+        }
+        wrapped.push('\n');
+    }
+    fs::write(output.join("runner_margin.rs"), wrapped).unwrap();
 }
 
 /// The first selection bit of a row with no unit, above the bits of a product's entry

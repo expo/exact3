@@ -1,12 +1,13 @@
 //! Closed style alternatives are parsed before mount. Settlement selects the retained
 //! declaration by its evaluated number or string and never parses CSS.
 use crate::code::guarded_values;
+use crate::prelude::*;
+use alloc::collections::BTreeMap;
 use exact_core::{
     style_ir::{StyleOperand, StyleValue},
     CoreFault, SlotId, Turn,
 };
 use exact_plan::{BindingsRow, Plan, Value};
-use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Declaration {
@@ -268,8 +269,8 @@ pub fn guarded_forms<const SELECT: u16>(
 /// alternative of a computed one. `None` where a binding's domain is open, so that any
 /// keyword may arrive and a product links every solver. A measured leaf's display names
 /// no solver: a text, field or native button is laid out as a leaf whatever it says.
-pub fn display_forms(p: &Plan) -> Option<std::collections::BTreeSet<String>> {
-    let mut forms = std::collections::BTreeSet::new();
+pub fn display_forms(p: &Plan) -> Option<alloc::collections::BTreeSet<String>> {
+    let mut forms = alloc::collections::BTreeSet::new();
     each_display::<{ crate::GUARD_CALLS }>(p, |word| {
         forms.insert(word.to_owned());
     })?;
@@ -373,10 +374,10 @@ pub fn literal_value(p: &Plan, b: &BindingsRow) -> Option<Value> {
 }
 
 #[inline(never)]
-pub(crate) fn control_ancestors(p: &Plan) -> std::collections::BTreeSet<u32> {
+pub(crate) fn control_ancestors(p: &Plan) -> alloc::collections::BTreeSet<u32> {
     // Native controls can restart inherited text metrics and alignment. A computed
     // declaration above one cannot use the ordinary text inheritance path.
-    let mut control_ancestors = std::collections::BTreeSet::new();
+    let mut control_ancestors = alloc::collections::BTreeSet::new();
     for (i, node) in p.nodes.iter().enumerate() {
         if matches!(
             crate::catalog::name(crate::catalog::NODES, node.node_type.into()),

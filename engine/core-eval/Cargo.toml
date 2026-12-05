@@ -5,14 +5,23 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = ["std"]
+std = [
+    "exact-core-route/std",
+    "exact-plan/std",
+    "exact-num/std",
+    "exact-route/std",
+]
+
 [dependencies]
 exact-core = { path = "../core" }
-exact-core-route = { path = "../core-route" }
-exact-plan = { path = "../../plan" }
+exact-core-route = { path = "../core-route", default-features = false }
+exact-plan = { path = "../../plan", default-features = false }
 exact-motion = { path = "../../motion" }
-exact-num = { path = "../../num" }
+exact-num = { path = "../../num", default-features = false }
 exact-stdlib = { path = "../stdlib" }
-exact-route = { path = "../../route" }
+exact-route = { path = "../../route", default-features = false }
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }

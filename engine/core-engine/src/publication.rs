@@ -14,7 +14,7 @@ pub(super) struct Sites<const SELECT: u16> {
     clips: Option<exact_core_plan::ClipUnit>,
     columns: Option<&'static exact_core_plan::ColumnLink>,
     pub roots: Vec<SlotId>,
-    plan: std::rc::Rc<Plan>,
+    plan: alloc::rc::Rc<Plan>,
     #[cfg(exact_native)]
     pub navigation: bool,
     #[cfg(exact_native)]
@@ -82,7 +82,7 @@ pub(super) fn properties(
 
 impl<const SELECT: u16> Sites<SELECT> {
     pub fn new(
-        shared: std::rc::Rc<Plan>,
+        shared: alloc::rc::Rc<Plan>,
         _uses: &exact_core_plan::Counts,
         clips: Option<exact_core_plan::ClipUnit>,
         regions: Option<exact_core_plan::RegionLinks>,
@@ -214,7 +214,7 @@ impl<const SELECT: u16> Sites<SELECT> {
         #[cfg(exact_native)]
         let mut navigation = self.navigation.then(crate::native::Navigation::default);
         #[cfg(exact_native)]
-        let mut dialogs = std::collections::BTreeMap::new();
+        let mut dialogs = alloc::collections::BTreeMap::new();
         for record in numbers.walk(&reader, &self.roots, !entries.rows.is_empty()) {
             let host = record.map_err(fault)?;
             if KEYED {
@@ -287,7 +287,7 @@ impl<const SELECT: u16> Sites<SELECT> {
         let changes = next.rows.changes(&core.reader(), updates, frame);
         for (at, row) in changes.map_err(fault)? {
             let node = numbers.number(row.id).map_err(fault)?;
-            let children = std::mem::take(&mut next.tables.items[at].children);
+            let children = core::mem::take(&mut next.tables.items[at].children);
             remove_rows(&mut next.tables.sides, node);
             let host = HostRow::update(node, row, children).map_err(fault)?;
             next.tables.items[at] = self.row(core, host, &mut next.tables.sides)?;
@@ -675,7 +675,7 @@ struct Merge<'a>(&'a mut exact_scene::Sides, exact_scene::Sides);
 #[cfg(not(exact_native))]
 impl exact_scene::Visit for Merge<'_> {
     fn side<R: exact_scene::Side>(&mut self) {
-        let rows = std::mem::take(R::of_mut(&mut self.1));
+        let rows = core::mem::take(R::of_mut(&mut self.1));
         R::of_mut(self.0).extend(rows);
     }
 }
@@ -736,9 +736,9 @@ pub(super) struct Projection {
 /// entry names the first such node in preorder whose key is the visit's, and its outlet.
 #[derive(Clone, Default)]
 pub(super) struct Keyed {
-    pub backs: std::collections::BTreeSet<u32>,
-    pub nodes: std::collections::BTreeMap<u32, (u64, u32)>,
-    pub by_key: std::collections::BTreeMap<u64, std::collections::BTreeSet<u32>>,
+    pub backs: alloc::collections::BTreeSet<u32>,
+    pub nodes: alloc::collections::BTreeMap<u32, (u64, u32)>,
+    pub by_key: alloc::collections::BTreeMap<u64, alloc::collections::BTreeSet<u32>>,
 }
 impl Keyed {
     /// Whether the node is held as keyed below an outlet or as having a back action.
@@ -869,7 +869,7 @@ where
         // A whole-table producer releases the tables it held as acknowledged.
         #[cfg(exact_native)]
         {
-            let released = std::mem::replace(&mut self.held.0, self.held.1);
+            let released = core::mem::replace(&mut self.held.0, self.held.1);
             if let Some(session) = &self.session {
                 session
                     .core()

@@ -5,8 +5,12 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = ["std"]
+std = ["exact-core-eval/std", "exact-plan/std", "exact-num/std"]
+
 [dependencies]
 exact-core = { path = "../core" }
-exact-core-eval = { path = "../core-eval" }
-exact-plan = { path = "../../plan" }
-exact-num = { path = "../../num" }
+exact-core-eval = { path = "../core-eval", default-features = false }
+exact-plan = { path = "../../plan", default-features = false }
+exact-num = { path = "../../num", default-features = false }

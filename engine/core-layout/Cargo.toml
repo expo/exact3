@@ -5,12 +5,21 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = ["std"]
+std = [
+    "exact-layout/std",
+    "exact-layout-block/std",
+    "exact-layout-flex/std",
+    "exact-layout-grid/std",
+]
+
 [dependencies]
 exact-core = { path = "../core" }
-exact-layout = { path = "../../layout/api" }
-exact-layout-block = { path = "../../layout/block" }
-exact-layout-flex = { path = "../../layout/flex" }
-exact-layout-grid = { path = "../../layout/grid" }
+exact-layout = { path = "../../layout/api", default-features = false }
+exact-layout-block = { path = "../../layout/block", default-features = false }
+exact-layout-flex = { path = "../../layout/flex", default-features = false }
+exact-layout-grid = { path = "../../layout/grid", default-features = false }
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }

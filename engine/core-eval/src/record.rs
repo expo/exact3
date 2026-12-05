@@ -1,3 +1,7 @@
+use crate::prelude::*;
+#[cfg(not(feature = "std"))]
+#[allow(unused_imports)]
+use crate::FloatExt as _;
 use exact_plan::Value;
 
 /// A value as the current engine's record writes it: records positional, an integral

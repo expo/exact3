@@ -1,5 +1,84 @@
 //! Selected Contract instructions. Evaluation only visits function pointers in the body.
 #![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "std"), no_std)]
+extern crate alloc;
+#[allow(unused_imports)]
+pub(crate) mod prelude {
+    pub(crate) use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
+#[allow(unused_imports)]
+use prelude::*;
+#[cfg(not(feature = "std"))]
+#[allow(dead_code)]
+pub(crate) trait FloatExt {
+    fn trunc(self) -> f64;
+    fn floor(self) -> f64;
+    fn ceil(self) -> f64;
+    fn fract(self) -> f64;
+    fn rem_euclid(self, rhs: f64) -> f64;
+}
+#[cfg(not(feature = "std"))]
+impl FloatExt for f64 {
+    #[inline]
+    fn trunc(self) -> f64 {
+        if !self.is_finite() || self.abs() >= 4503599627370496.0 {
+            return self;
+        }
+        let i = self as i64;
+        if i == 0 {
+            0.0_f64.copysign(self)
+        } else {
+            i as f64
+        }
+    }
+    #[inline]
+    fn floor(self) -> f64 {
+        let t = <f64 as FloatExt>::trunc(self);
+        if self < t {
+            t - 1.0
+        } else {
+            t
+        }
+    }
+    #[inline]
+    fn ceil(self) -> f64 {
+        let t = <f64 as FloatExt>::trunc(self);
+        if self > t {
+            t + 1.0
+        } else {
+            t
+        }
+    }
+    #[inline]
+    fn fract(self) -> f64 {
+        self - <f64 as FloatExt>::trunc(self)
+    }
+    #[inline]
+    fn rem_euclid(self, rhs: f64) -> f64 {
+        if !self.is_finite() || rhs == 0.0 || rhs.is_nan() {
+            return f64::NAN;
+        }
+        let d = rhs.abs();
+        if d.is_infinite() {
+            return if self < 0.0 { self + d } else { self };
+        }
+        let r = self - <f64 as FloatExt>::floor(self / d) * d;
+        if r >= d {
+            r - d
+        } else if r < 0.0 {
+            r + d
+        } else {
+            r
+        }
+    }
+}
 mod bounds;
 mod callback;
 pub mod calls;
@@ -8,13 +87,16 @@ mod record;
 pub use record::untyped;
 /// The `en-US` formatters, one source with the current engine's linked `format` module.
 #[allow(dead_code)]
-#[path = "../../../runner/src/format/mod.rs"]
-mod format;
-#[path = "../../../runner/src/lists.rs"]
-mod lists;
+mod format {
+    include!(concat!(env!("OUT_DIR"), "/runner_format.rs"));
+}
+mod lists {
+    include!(concat!(env!("OUT_DIR"), "/runner_lists.rs"));
+}
 pub use exact_core_route as routes;
-#[path = "../../../runner/src/strings.rs"]
-mod strings;
+mod strings {
+    include!(concat!(env!("OUT_DIR"), "/runner_strings.rs"));
+}
 use exact_plan::{bytes::Reader, Opcode, Operand, Plan, SlotsId, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -326,7 +408,7 @@ pub trait Scope {
         Err(Trap::Malformed { pc })
     }
     /// A derive's lowered body, which the scope that owns the plan's derives holds.
-    fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>>;
+    fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>>;
     /// The frame depth a region's owner sits at; `None` region names the root.
     fn cut(&self, region: Option<u32>) -> Option<u16>;
     fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
@@ -369,7 +451,7 @@ pub trait Scope {
     fn refuse(&mut self, _intent: &str, _message: &str) {}
     /// The cells this scope's reads are recorded in, for a scope that records them; a
     /// nested scope answers with its outer scope's.
-    fn reads(&mut self) -> Option<&mut std::collections::BTreeSet<usize>> {
+    fn reads(&mut self) -> Option<&mut alloc::collections::BTreeSet<usize>> {
         None
     }
 }
@@ -716,7 +798,7 @@ pub fn lower(bytes: &[u8]) -> Result<Vec<Step>, String> {
 /// A compiler emits the selected roots as a Rust expression. A product
 /// evaluates the resulting slice directly, without linking the resolver.
 pub fn linked_body(bytes: &[u8]) -> Result<String, String> {
-    use std::fmt::Write;
+    use core::fmt::Write;
     let mut source = String::from("&[\n");
     for (step, name) in resolve(bytes)? {
         writeln!(

@@ -1,5 +1,6 @@
 //! Layout supplied by a view's semantic tag. The descriptor carries the kernel's
 //! fixed defaults as implied rules, below the plan's style bindings.
+use crate::prelude::*;
 use exact_core::style_ir::{StyleOperand, StylePropId as P, StyleRule, StyleValue as V};
 use exact_plan::{BindingKind, BindingsRow, NodesRow, Opcode, Plan, StrId};
 use exact_scene_schema::{NodeType, PropId};
@@ -74,7 +75,7 @@ pub(super) fn inspect(p: &Plan, n: &NodesRow, missing: &mut impl FnMut(String, u
             }
             if word == "textarea" && n.node_type == NodeType::TextInput as u8 {
                 if let Some(rows) = prop(PropId::Rows) {
-                    let ordinary = |v: exact_plan::Value| !matches!(v, exact_plan::Value::Number(n) if n.fract() == 0. && n > 0. && n != 2.);
+                    let ordinary = |v: exact_plan::Value| !matches!(v, exact_plan::Value::Number(n) if is_whole(n) && n > 0. && n != 2.);
                     if !crate::literal_value(p, &rows).map_or_else(
                         || {
                             crate::code::closed_values(p, &rows, |v| ordinary(v).then_some(()))

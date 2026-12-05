@@ -4,8 +4,9 @@
 //! interned after the decode, is its own `String`. Borrowing avoids an
 //! allocation per decoded string.
 
+use crate::prelude::*;
 use crate::{bytes::Reader, PlanError};
-use std::borrow::Cow;
+use alloc::borrow::Cow;
 
 /// A plan's strings by id: the pool its bytes decoded to, then those interned since.
 #[derive(Clone, Default)]
@@ -63,7 +64,7 @@ impl Strings {
             Some(&at) => {
                 let at = at as usize;
                 let len = u32::from_le_bytes(self.pool[at - 4..at].try_into().ok()?) as usize;
-                std::str::from_utf8(self.pool.get(at..at + len)?).ok()
+                core::str::from_utf8(self.pool.get(at..at + len)?).ok()
             }
             None => self.extra.get(id - self.at.len()).map(String::as_str),
         }
@@ -107,7 +108,7 @@ impl Strings {
     }
 }
 
-impl std::ops::Index<usize> for Strings {
+impl core::ops::Index<usize> for Strings {
     type Output = str;
     fn index(&self, id: usize) -> &str {
         self.get(id)
@@ -123,8 +124,8 @@ impl<'a> IntoIterator for &'a Strings {
     }
 }
 
-impl std::fmt::Debug for Strings {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for Strings {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_list().entries(self.iter()).finish()
     }
 }

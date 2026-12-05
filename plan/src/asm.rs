@@ -9,6 +9,7 @@
 
 use crate::bytes::Writer;
 use crate::generated::{Opcode, Operand, Stdlib};
+use crate::prelude::*;
 use crate::{DerivesId, MutationsId, ResourcesId, SlotsId, StrId, TypesId};
 
 /// A forward-jump label.

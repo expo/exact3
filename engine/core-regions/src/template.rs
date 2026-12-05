@@ -1,5 +1,6 @@
 //! Document-ordered nodes and regions in the lexical frame that owns them.
 use super::{Budget, Region};
+use crate::prelude::*;
 use exact_core::keyed::{
     instances::{Context, Instances, LocalWrites},
     schedule::{Group, Place, Site, Topology},
@@ -167,7 +168,7 @@ fn push_decimal(out: &mut String, mut n: usize) {
 /// One occurrence rendered on its own.
 pub struct Rendered {
     pub nodes: Vec<Node<Value>>,
-    pub reads: std::collections::BTreeSet<usize>,
+    pub reads: alloc::collections::BTreeSet<usize>,
     pub bytes: usize,
 }
 /// The single keyed collection occupies this interval among its parent's children.
@@ -393,7 +394,7 @@ impl Forest {
                         }
                         frame.initializing.insert(slot.0, value);
                     }
-                    Ok(std::mem::take(&mut frame.initializing))
+                    Ok(core::mem::take(&mut frame.initializing))
                 },
             )?;
         }
@@ -493,7 +494,7 @@ impl Forest {
         index: usize,
         hook: &mut Hook<'_>,
     ) -> Result<Rendered, Trap> {
-        let earlier = scope.reads().map(std::mem::take);
+        let earlier = scope.reads().map(core::mem::take);
         let mut frame = super::Item {
             region: Some(region),
             value: Some(&keyed.item),
@@ -525,7 +526,7 @@ impl Forest {
         );
         let reads = match (scope.reads(), earlier) {
             (Some(now), Some(mut earlier)) => {
-                let mine = std::mem::take(now);
+                let mine = core::mem::take(now);
                 earlier.extend(mine.iter().copied());
                 *now = earlier;
                 mine

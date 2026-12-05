@@ -2,6 +2,7 @@
 //! a row of its own in the admission table is carried as a column of the schema's kind.
 //! A product names [`COLUMNS`] only when its plan sets such a property, so the table of
 //! kinds, the store, the value rules and admission's part are in no other product.
+use crate::prelude::*;
 use crate::{binding_name, catalog, panels, support, support::Lower, Admission};
 use exact_core::scene_delta::columns::{link, Kind, Link, Value};
 use exact_plan::{BindingKind, BindingsRow, Plan};
@@ -122,7 +123,10 @@ fn state(properties: &exact_core::scene_delta::Properties) -> (u32, u32) {
     } else {
         0.
     };
-    (bits | catalog::VALUED, (fraction * 1e6).round() as u32)
+    (
+        bits | catalog::VALUED,
+        round_f64(f64::from(fraction * 1e6)) as u32,
+    )
 }
 
 /// The kind of the column a property of this ordinal is carried as.

@@ -3,11 +3,11 @@ use super::super::{
     array_index, json_kind, scalar_kind, select_with, Counts, Got, Reader, Selection,
 };
 use super::{spelled_number, Checked, Numbers};
+use crate::prelude::*;
+use core::cell::Cell;
 use exact_core::CoreFault::{self, MalformedRecord as Bad};
 use exact_js_value::Shape;
 use exact_plan::Value;
-
-use std::cell::Cell;
 
 /// A selected row field whose JSON kind does not match the declared type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

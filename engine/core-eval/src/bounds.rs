@@ -1,7 +1,7 @@
 //! A shared value contributes its full extent at each occurrence.
 use super::{Trap, Value};
+use alloc::collections::BTreeMap;
 use exact_plan::strings::MAX_STRING;
-use std::collections::HashMap;
 #[derive(Clone, Copy)]
 pub(crate) struct Size {
     nodes: u64,
@@ -33,7 +33,7 @@ pub(crate) fn size(value: &Value, pc: usize) -> Result<Size, Trap> {
     fn measure(
         v: &Value,
         level: usize,
-        seen: &mut HashMap<usize, Size>,
+        seen: &mut BTreeMap<usize, Size>,
         pc: usize,
     ) -> Result<Size, Trap> {
         if level > 64 {
@@ -60,7 +60,7 @@ pub(crate) fn size(value: &Value, pc: usize) -> Result<Size, Trap> {
         }
         Ok(out)
     }
-    measure(value, 0, &mut HashMap::new(), pc)
+    measure(value, 0, &mut BTreeMap::new(), pc)
 }
 pub(crate) fn check(value: &Value, pc: usize) -> Result<(), Trap> {
     size(value, pc).map(|_| ())

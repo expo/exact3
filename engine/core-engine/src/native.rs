@@ -1,5 +1,7 @@
 //! Native scene readers consume the same published properties as the other hosts.
 use super::publication::{insert, side};
+use crate::prelude::*;
+use alloc::collections::BTreeSet;
 use exact_core::scene_names::navigation::Navigation as Nodes;
 use exact_core::{scene_delta::StringProperty, scene_names::HostRow, style_ir::Display};
 use exact_core_plan::Site;
@@ -8,7 +10,6 @@ use exact_kernel::{
     NodeFacts, NodeType, PropId, StyleProps,
 };
 use exact_scene::{FieldHints, Kind, Sides};
-use std::collections::BTreeSet;
 
 #[derive(Default)]
 pub(super) struct Navigation(Nodes);
@@ -113,7 +114,7 @@ pub(super) fn needs_dialogs(plan: &exact_plan::Plan) -> bool {
         })
 }
 
-type Dialogs = std::collections::BTreeMap<u32, Option<String>>;
+type Dialogs = alloc::collections::BTreeMap<u32, Option<String>>;
 
 pub(super) fn dialog(host: &HostRow, dialogs: &mut Dialogs) -> Result<(), String> {
     let properties = &host.row.properties;
@@ -131,7 +132,7 @@ pub(super) fn dialog(host: &HostRow, dialogs: &mut Dialogs) -> Result<(), String
 
 pub(super) fn dialog_parts(tables: &mut exact_scene::Tables, dialogs: &Dialogs) {
     use exact_scene::{Dialog, DialogPart};
-    let items: std::collections::BTreeMap<_, _> =
+    let items: alloc::collections::BTreeMap<_, _> =
         tables.items.iter().map(|i| (i.node.node, i)).collect();
     for (&node, label) in dialogs {
         let mut lines = Vec::new();

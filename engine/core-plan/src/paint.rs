@@ -1,9 +1,10 @@
 //! Fixed declarations are shared by every mount of their plan node. An operation names
 //! its reader directly, so a product links only the readers its declarations use.
+use crate::prelude::*;
 use crate::{Declaration, StyleLink};
+use alloc::collections::BTreeMap;
 use exact_core::table_work::TableWork;
 use exact_plan::{BindingKind, Plan};
-use std::collections::{BTreeMap, HashMap};
 
 pub use crate::paint_field::{field, PaintField};
 
@@ -218,7 +219,7 @@ impl Op {
 pub struct PaintRows {
     /// A clear bit proves that the declaration has no paint. Collisions use the map.
     declarations: u64,
-    entries: HashMap<u32, Box<[Source]>>,
+    entries: BTreeMap<u32, Box<[Source]>>,
     read: for<'a> fn(
         &'a PaintRows,
         u32,
@@ -367,7 +368,7 @@ fn bind(
 /// `ROWS` are the rows with no unit the plan may declare, the bits of
 /// [`crate::UNREAD_ROWS`] its product selects.
 fn prepare<const BOUND: bool, const ROWS: u16>(p: &Plan, parse: StyleLink) -> Option<PaintRows> {
-    let mut rows = HashMap::new();
+    let mut rows = BTreeMap::new();
     for (i, node) in p.nodes.iter().enumerate() {
         let mut winners = BTreeMap::new();
         for id in node.bindings.iter() {
@@ -403,7 +404,7 @@ fn prepare<const BOUND: bool, const ROWS: u16>(p: &Plan, parse: StyleLink) -> Op
 /// The core and the fixed operands shared by its mounted rows. A snapshot holds its
 /// own bound choices, so reading it can never observe a later edit's operand.
 pub struct Reader<'a> {
-    pub(crate) list_generations: Option<&'a std::collections::BTreeMap<exact_core::SlotId, u32>>,
+    pub(crate) list_generations: Option<&'a alloc::collections::BTreeMap<exact_core::SlotId, u32>>,
     pub(crate) core: &'a exact_core::CoreSession,
     pub(crate) paint: Option<&'a PaintRows>,
 }

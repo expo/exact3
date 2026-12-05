@@ -1,6 +1,7 @@
 //! A painted side is the width and colours the core's published row resolved, unless the
 //! side has a selected colour pair; the background, corners and the roles a scene row
 //! cannot carry as colours are the selected paint's.
+use crate::prelude::*;
 use exact_core::style_ir::{BorderPaint, ComputedStyle};
 use exact_core_plan::paint::PaintInputs;
 use exact_kernel::{style::inset_color, Color};

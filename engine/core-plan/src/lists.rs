@@ -1,6 +1,7 @@
 //! List constructs selected by the product mask.
 pub(crate) mod cells;
 use super::support::{Lower, LIST_SUPPORT};
+use crate::prelude::*;
 
 #[inline(never)]
 pub(super) fn lookup(key: &str) -> Option<Lower> {
@@ -13,13 +14,46 @@ pub(super) fn lookup(key: &str) -> Option<Lower> {
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, Plan, RegionKind, Value};
 use exact_scene_schema::{NodeType, PropId};
 use exact_style_api::StyleId;
-#[path = "../../../runner/src/instance/collection/margin.rs"]
-mod margin;
+mod margin {
+    include!(concat!(env!("OUT_DIR"), "/runner_margin.rs"));
+}
 use margin::Margin;
 
 /// Both engines maintain the same keyed geometry. Only a selected window links it.
 #[allow(dead_code)]
 pub(crate) mod index {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
+    #[cfg(not(feature = "std"))]
+    #[allow(dead_code, unused_imports)]
+    mod std {
+        pub use alloc::rc;
+        pub use core::{cell, error, fmt, mem, ops};
+        pub mod collections {
+            pub use alloc::collections::{BTreeMap, BTreeSet};
+            #[derive(Clone, Debug, Default, PartialEq)]
+            pub struct HashMap<K, V>(BTreeMap<K, V>);
+            impl<K: Ord, V> HashMap<K, V> {
+                pub fn new() -> Self {
+                    Self(BTreeMap::new())
+                }
+                pub fn with_capacity(_: usize) -> Self {
+                    Self(BTreeMap::new())
+                }
+            }
+            impl<K, V> core::ops::Deref for HashMap<K, V> {
+                type Target = BTreeMap<K, V>;
+                fn deref(&self) -> &Self::Target {
+                    &self.0
+                }
+            }
+            impl<K, V> core::ops::DerefMut for HashMap<K, V> {
+                fn deref_mut(&mut self) -> &mut Self::Target {
+                    &mut self.0
+                }
+            }
+        }
+    }
     include!("../../../runner/src/instance/collection/index/geometry.rs");
 }
 
@@ -79,14 +113,14 @@ impl Options {
                     .filter(|n| n.is_finite() && *n > 0.0)
                     .ok_or("list.estimate")?;
                 let units = estimate * 64.;
-                if units.fract() != 0. || units > f64::from(i32::MAX) {
+                if !is_whole(units) || units > f64::from(i32::MAX) {
                     return Err("list.estimate-precision");
                 }
             } else if option(&b, PropId::InitialItemCount) {
                 initial = Some(
                     value()
                         .and_then(|v| v.as_number())
-                        .filter(|n| n.fract() == 0.0 && (1.0..=64.0).contains(n))
+                        .filter(|n| is_whole(*n) && (1.0..=64.0).contains(n))
                         .ok_or("list.initial-count")? as usize,
                 );
             } else if option(&b, PropId::ReachMargin) {
@@ -97,7 +131,8 @@ impl Options {
         }
         Ok(Self {
             estimate,
-            initial: initial.unwrap_or_else(|| (512.0 / estimate).ceil().clamp(1.0, 16.0) as usize),
+            initial: initial
+                .unwrap_or_else(|| ceil_f64(512.0 / estimate).clamp(1.0, 16.0) as usize),
             margin,
         })
     }
@@ -127,7 +162,7 @@ fn text_sets_row_height(p: &Plan, arm: exact_plan::ArmsId) -> bool {
             && [NodeType::Text, NodeType::TextInput, NodeType::Control]
                 .iter()
                 .any(|&ty| n.node_type == ty as u8)
-            && !std::iter::successors(Some(NodesId(i as u32)), |&id| p.node(id).parent)
+            && !core::iter::successors(Some(NodesId(i as u32)), |&id| p.node(id).parent)
                 .any(definite)
     })
 }
@@ -253,7 +288,7 @@ fn row_geometry(p: &Plan, port: NodesId, window: bool, count: &mut impl FnMut(St
     for i in 0..p.nodes.len() {
         let id = NodesId(i as u32);
         let parent = crate::sites::enclosing(p, id);
-        if !std::iter::successors(parent, |&n| crate::sites::enclosing(p, n)).any(|n| n == port) {
+        if !core::iter::successors(parent, |&n| crate::sites::enclosing(p, n)).any(|n| n == port) {
             continue;
         }
         if p.node(id).node_type == NodeType::Image as u8 {
@@ -281,7 +316,7 @@ fn row_geometry(p: &Plan, port: NodesId, window: bool, count: &mut impl FnMut(St
                 "height" | "min_height" | "max_height"
                     if window
                         && !every_value(p, &b, absolute)
-                        && std::iter::successors(parent, |&n| crate::sites::enclosing(p, n))
+                        && core::iter::successors(parent, |&n| crate::sites::enclosing(p, n))
                             .take_while(|&n| n != port)
                             .find(|&n| fixed_height(p, n) || indefinite_flex_row(p, n))
                             .is_some_and(|n| indefinite_flex_row(p, n)) =>
