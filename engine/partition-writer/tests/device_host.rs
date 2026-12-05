@@ -14,15 +14,14 @@
 #![cfg(unix)]
 
 use exact_collection_door::{CollectionKind, Collections};
+use exact_core_engine::DEFAULT_VIEWPORT;
+use exact_core_origin::{Collecting, CollectionCapability, Draws, Origin};
 use exact_engine_api::{
     Acknowledgement, Answered, Engine, Event, Metrics, Node, Platform, Question, Verdict,
 };
-use exact_engine_interim::{Links, DEFAULT_VIEWPORT};
-use exact_engine_origin::{Collecting, CollectionCapability, Origin};
 use exact_partition_writer::{Answer, Posted, Report, Start, Worker};
 use exact_plan::collection::{Admission, CollectionPlan};
 use exact_plan::Value;
-use exact_runner::runner::Draws;
 use exact_store_file_host::{collection_partition, NativeDirectory};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -101,14 +100,7 @@ type Open = fn(&[u8], u64, Origin) -> Result<Collecting, String>;
 /// The device host's entry: the envelope alone.
 fn on_envelope(envelope: &[u8], session: u64, origin: Origin) -> Result<Collecting, String> {
     let host = Box::new(Fixed);
-    Collecting::new(
-        envelope,
-        session,
-        host,
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-        origin,
-    )
+    Collecting::new(envelope, session, host, DEFAULT_VIEWPORT, origin)
 }
 
 impl Host {
@@ -121,7 +113,7 @@ impl Host {
             origin_links: None,
             directory: move || NativeDirectory::new(partition, Default::default()),
             path: path.to_owned(),
-            schema: exact_engine_origin::descriptor(&opened, &app_id)?,
+            schema: exact_core_origin::descriptor(&opened, &app_id)?,
             app_id: app_id.clone(),
             name,
         };
@@ -220,8 +212,7 @@ impl Host {
 
     /// The presented window's titles, in order.
     fn window(&self) -> Vec<String> {
-        let runner = self.engine.runner().expect("open");
-        let Some(Value::List(rows)) = runner.slot("notes") else {
+        let Some(Value::List(rows)) = self.engine.slot("notes") else {
             panic!("the window is a list");
         };
         (rows.iter())
@@ -327,7 +318,7 @@ fn seeded(envelope: &[u8], path: &Path, rows: &[(&str, &str)]) {
         opened.plan().app_id.as_str(),
         opened.declaration().name.clone(),
     );
-    let schema = exact_engine_origin::descriptor(&opened, app_id).unwrap();
+    let schema = exact_core_origin::descriptor(&opened, app_id).unwrap();
     let partition = Partition {
         origin_links: None,
         schema: &schema,
@@ -355,7 +346,7 @@ fn seeded(envelope: &[u8], path: &Path, rows: &[(&str, &str)]) {
     let CollectionReply::Opened(Ok(head)) = run(open) else {
         panic!("the seeding writer opens the collection");
     };
-    let shape = exact_engine_origin::shape_id(&opened).unwrap();
+    let shape = exact_core_origin::shape_id(&opened).unwrap();
     let row = |(key, title): &(&str, &str)| Row {
         shape,
         version: 1,

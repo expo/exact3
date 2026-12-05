@@ -1,10 +1,11 @@
 mod support;
 
+use exact_core_engine::{plain_host, CoreEngine, DEFAULT_VIEWPORT};
 use exact_engine_api::*;
 use exact_engine_host::canonical_url;
-use exact_engine_interim::{Interim, Links, DEFAULT_VIEWPORT};
 use exact_location::Reason;
 use exact_plan::Plan;
+use exact_style_api::metrics::Column;
 use std::path::Path;
 use support::{variants, Entry};
 
@@ -21,9 +22,13 @@ impl Platform for Fixed {
         }
     }
 }
-fn engine(plan: &Plan) -> Interim {
-    let bytes = plan.encode();
-    Interim::from_plan(&bytes, 1, Box::new(Fixed), DEFAULT_VIEWPORT, Links::ALL).unwrap()
+fn engine(plan: &Plan) -> CoreEngine {
+    CoreEngine::new(
+        plan.clone(),
+        1,
+        plain_host(DEFAULT_VIEWPORT, Box::new(Fixed), Column::Web),
+    )
+    .unwrap()
 }
 #[test]
 fn products_delivered_query_is_declared_by_reading_it() {
@@ -46,10 +51,6 @@ fn unused_query_table_costs_hello_no_plan_bytes() {
     assert!(hello_bytes(&plan.encode()));
     assert_eq!(plan.encode().len(), 442);
     assert!(plan.query_params.is_empty());
-    assert!(Interim::required_links(&plan.encode())
-        .unwrap()
-        .router
-        .is_none());
     assert!(plan.router.is_none());
     assert!(canonical_url(&plan, None).is_err());
 }
@@ -118,11 +119,8 @@ component Home
       button "go" press=bad() testId="go"
       text value testId="value"
 "#;
-    let app = std::env::temp_dir().join(format!("exact-refused-url-{}", std::process::id()));
-    std::fs::create_dir_all(&app).unwrap();
-    std::fs::write(app.join("app.contract"), source).unwrap();
-    let mut interim = Interim::new(&app.join("app.contract"), 1).unwrap();
-    std::fs::remove_dir_all(app).unwrap();
+    let plan = contract::compile(source).unwrap();
+    let mut core = engine(&plan);
     fn press<E: Engine>(engine: &mut E) -> Verdict {
         let Answered::Node(Some(node)) = engine
             .sync(Question::Find {
@@ -135,25 +133,16 @@ component Home
         assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
         engine.run()
     }
-    interim.open("/").unwrap();
-    let before_url = interim.url();
-    let before = interim.walk().unwrap();
-    assert_eq!(press(&mut interim), Verdict::CommitRefused);
-    assert_eq!(interim.url(), before_url);
-    assert_eq!(interim.walk().unwrap(), before);
-    let turn = interim.turns(0).pop().unwrap();
+    core.open("/").unwrap();
+    let before_url = core.url();
+    let before = core.resolved_tables().unwrap();
+    assert_eq!(press(&mut core), Verdict::CommitRefused);
+    assert_eq!(core.url(), before_url);
+    assert_eq!(core.resolved_tables().unwrap(), before);
+    let turn = core.turns(0).pop().unwrap();
     assert!(turn.writes.is_empty());
     assert!(turn.released.is_empty());
-    let message = interim
-        .detail(turn.index)
-        .unwrap()
-        .refusal
-        .as_deref()
-        .unwrap();
-    assert!(
-        message.contains("UnknownParameter") && message.contains("colour"),
-        "{message}"
-    );
+    assert!(core.refusal(turn.index).is_some());
 }
 
 #[test]

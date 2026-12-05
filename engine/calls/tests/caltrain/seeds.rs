@@ -39,7 +39,7 @@ impl Seeded {
 impl Engine for Seeded {
     type Capability = Capability;
     fn info(c: &Capability) -> CapabilityInfo {
-        Interim::info(c)
+        <CoreEngine>::info(c)
     }
     fn post(&mut self, event: Event) -> Verdict {
         self.e.post(event)
@@ -57,7 +57,7 @@ impl Engine for Seeded {
         let verdict = match self.e.deliver(c, reply.clone()) {
             Verdict::ReplyRefused if self.seed == Seed::AcceptsWrongType => Verdict::Accepted,
             Verdict::Cancelled if late => {
-                let source = self.sources.get(&Interim::info(c).ticket);
+                let source = self.sources.get(&<CoreEngine>::info(c).ticket);
                 let newest = source.and_then(|s| self.newest.get(s)).cloned();
                 newest.map_or(Verdict::Cancelled, |n| self.e.deliver(&n, reply))
             }
@@ -113,7 +113,7 @@ impl Calls for Seeded {
         for call in &calls {
             self.newest
                 .insert(call.source.clone(), call.capability.clone());
-            let ticket = Interim::info(&call.capability).ticket;
+            let ticket = <CoreEngine>::info(&call.capability).ticket;
             self.sources.insert(ticket, call.source.clone());
         }
         calls

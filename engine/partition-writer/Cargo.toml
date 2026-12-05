@@ -18,12 +18,10 @@ contract-analyze = { path = "../../contract/analyze" }
 contract-lower = { path = "../../contract/lower" }
 contract-syntax = { path = "../../contract/syntax" }
 contract-types = { path = "../../contract/types" }
+exact-core-engine = { path = "../core-engine" }
 exact-core-origin = { path = "../core-origin" }
 exact-engine-api = { path = "../api" }
-exact-engine-interim = { path = "../interim" }
-exact-engine-origin = { path = "../interim/origin" }
 exact-plan = { path = "../../plan" }
-exact-runner = { path = "../../runner" }
 exact-store-memory = { path = "../../store/memory" }
 exact-store-file-host = { path = "../../store/file-host" }
 exact-store-sqlite = { path = "../../store/sqlite" }

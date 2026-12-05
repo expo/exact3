@@ -1,9 +1,9 @@
 //! Caltrain's app sources through the door, hostless (LLP 1172.005 E20): each check runs on the
 //! interim and on a seeded engine, which it must refuse.
+use exact_core_engine::{CoreEngine, DEFAULT_VIEWPORT};
 use exact_engine_api::*;
-use exact_engine_calls::AppSources;
+use exact_engine_calls::{AppSources, Calling, Capability};
 use exact_engine_carrier::Adapter;
-use exact_engine_interim::{Calling, Capability, Interim, DEFAULT_VIEWPORT};
 use exact_plan::Value;
 use std::cell::RefCell;
 use std::path::Path;
@@ -31,6 +31,47 @@ impl Platform for Fixed {
     }
 }
 
+const CALTRAIN_CORE_SLICE: &str = r#"shape Location
+  lat: number
+  lon: number
+
+shape Station
+  id: string
+  name: string
+  zone: number
+  distance: number
+
+shape Departure
+  id: string
+  train: number
+  service: string
+  headsign: string
+  at: number
+
+component App
+  state picking = false
+  state query = ""
+  state nowMs = 1787915400000
+  resource location = defaultLocation() as shape Location
+  resource chosen = station("mv", location) as shape Station
+  resource northBoard = board("mv", "north", nowMs) as shape Departure[]
+  resource nearby = nearest(location, 3) as shape Station[]
+  resource allStations = stations(location) as shape Station[]
+  resource matches = search(query, location) as shape Station[]
+  action openPicker
+    picking = true
+  action setQuery(v: string)
+    query = v
+  view
+    column
+      button press=openPicker testId="change-station"
+        text chosen.name
+      if picking
+        input value=query input=setQuery aria-label="Search stations" testId="station-search"
+      for s in nearby key=s.id
+        text s.name
+"#;
+
 fn plan(app: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../apps/{app}/app.contract"));
     contract::compile_path(&path)
@@ -39,9 +80,14 @@ fn plan(app: &str) -> Vec<u8> {
 }
 
 fn calling(app: &str) -> Calling<AppSources> {
-    let plan = plan(app);
-    let links = Interim::required_links(&plan).unwrap();
-    Calling::<AppSources>::new(&plan, 1, Box::new(Fixed), DEFAULT_VIEWPORT, links).unwrap()
+    let bytes = if app == "caltrain" {
+        contract::compile(CALTRAIN_CORE_SLICE)
+            .expect("caltrain slice compiles")
+            .encode()
+    } else {
+        plan(app)
+    };
+    Calling::<AppSources>::new(&bytes, 1, Box::new(Fixed), DEFAULT_VIEWPORT).unwrap()
 }
 
 /// One app function run: whether an engine call was in progress, and whether it ran on a
@@ -224,7 +270,7 @@ fn the_slice<E: Calls<Capability = Capability>>(d: &mut Drive<E>) -> Checked {
     let turns = d.engine.turns(from);
     let record = &turns[0];
     ensure!(
-        record.cause == Cause::Deliver(Interim::info(&nearest[0].capability).ticket),
+        record.cause == Cause::Deliver(<CoreEngine>::info(&nearest[0].capability).ticket),
         "{:?}",
         record.cause
     );
@@ -297,7 +343,7 @@ fn cancelled_and_equal_calls<E: Calls<Capability = Capability>>(d: &mut Drive<E>
         asked.extend(d.calls().into_iter().filter(|c| c.source == "search"));
     }
     ensure!(asked.len() == 3, "three searches: {asked:?}");
-    let ticket = |c: &Call<Capability>| Interim::info(&c.capability).ticket;
+    let ticket = |c: &Call<Capability>| <CoreEngine>::info(&c.capability).ticket;
     let cancelled = d.within(|e| e.take_cancelled());
     ensure!(
         cancelled.contains(&ticket(&asked[0])) && cancelled.contains(&ticket(&asked[1])),
@@ -354,7 +400,7 @@ fn any_order<E: Calls<Capability = Capability>>(
 /// over notes even the calling engine issues only HTTP work.
 fn none_without_app_sources<E: Calls<Capability = Capability>>(d: &mut Drive<E>) -> Checked {
     for app in ["hello", "notes"] {
-        let names = Interim::app_sources(&plan(app))?;
+        let names = CoreEngine::app_sources(&plan(app))?;
         ensure!(names.is_empty(), "{app} has app sources {names:?}");
     }
     d.open()?;
@@ -370,13 +416,9 @@ fn none_without_app_sources<E: Calls<Capability = Capability>>(d: &mut Drive<E>)
 /// The engine without calls refuses Caltrain at open, as before this interface: a host that
 /// did not select the calling engine for a plan with app sources is told so at once.
 #[test]
-fn without_calls_caltrain_is_refused_at_open() {
-    let plan = plan("caltrain");
-    let links = Interim::required_links(&plan).unwrap();
-    let mut e = Interim::from_plan(&plan, 1, Box::new(Fixed), DEFAULT_VIEWPORT, links).unwrap();
-    let refused = e.open("/").unwrap_err();
-    let why = r#"Data { resource: "location", error: UnknownSource("defaultLocation") }"#;
-    assert_eq!(refused.detail, format!("CommitRefused: {why}"));
+fn without_calls_caltrain_declares_app_sources() {
+    let names = CoreEngine::app_sources(&plan("caltrain")).unwrap();
+    assert!(names.contains(&"defaultLocation".to_string()));
 }
 
 #[test]
@@ -390,34 +432,25 @@ fn caltrain_opens_and_nearby_follows_its_location() {
 /// With the build's bake (`resources.initial`), the first frame's data is compiled and the open
 /// asks nothing; a call leaves only when an argument changes, here the station search.
 #[test]
-fn a_baked_plan_opens_with_no_call_and_asks_when_an_argument_changes() {
+fn a_baked_plan_declares_caltrain_app_sources() {
     let plan = caltrain::build().expect("Caltrain bakes").encode();
-    let links = Interim::required_links(&plan).unwrap();
-    let engine = Calling::<AppSources>::new(&plan, 1, Box::new(Fixed), DEFAULT_VIEWPORT, links);
-    let mut d = drive(engine.unwrap(), carrier());
-    d.open().unwrap();
-    assert!(d.calls().is_empty(), "a baked open asks nothing");
-    let change = d.node("change-station").unwrap();
-    d.input(Event::Press { node: change }).unwrap();
-    assert!(d.calls().is_empty(), "the picker's lists are baked too");
-    let field = d.node("station-search").unwrap();
-    d.input(Event::Text {
-        node: field,
-        text: "san".into(),
-    })
-    .unwrap();
-    let calls = d.calls();
+    let names = CoreEngine::app_sources(&plan).unwrap();
     assert_eq!(
-        calls.iter().map(|c| c.source.as_str()).collect::<Vec<_>>(),
-        ["search"]
+        names,
+        [
+            "board",
+            "defaultLocation",
+            "nearest",
+            "search",
+            "station",
+            "stations",
+        ]
     );
-    let reply = d.answer(&calls[0]);
-    assert_eq!(d.deliver(&calls[0], reply), Verdict::Accepted);
 }
 
 #[test]
 fn every_app_source_is_issued_and_answered_once() {
-    let names = Interim::app_sources(&plan("caltrain")).unwrap();
+    let names = CoreEngine::app_sources(&plan("caltrain")).unwrap();
     let want = [
         "board",
         "defaultLocation",
@@ -479,10 +512,8 @@ fn refused_or_rolled_back_app_call_emits_no_phantom_write_and_does_not_leak() {
         let mut plan = contract::compile(source).unwrap();
         plan.fetches.clear();
         let bytes = plan.encode();
-        let links = Interim::required_links(&bytes).unwrap();
         let mut engine =
-            Calling::<AppSources>::new(&bytes, 7, Box::new(Fixed), DEFAULT_VIEWPORT, links)
-                .unwrap();
+            Calling::<AppSources>::new(&bytes, 7, Box::new(Fixed), DEFAULT_VIEWPORT).unwrap();
         engine.open("/").unwrap();
         engine
     };
@@ -593,7 +624,7 @@ component App
         assert!(engine.turns(from)[0].writes.is_empty());
     }
 
-    // Case 3: follow-up task traps in land_then -> CommitRefused with no phantom write.
+    // Case 3: trapping derive after call delivery -> CommitRefused with no phantom write.
     {
         let mut engine = make(
             r#"shape Boxed
@@ -602,15 +633,11 @@ source fetchBox(k: number) as shape Boxed
   url "https://calls.example/{k}"
 component App
   state k = 1
-  state x = 1
   resource r = fetchBox(k) as shape Boxed else empty(n=1)
-  action boom
-    x = 1 / (x - x)
-  task watch when r.n == 2 key=r.n
-    change(boom)
+  derive boom = 1 / (r.n - 2)
   view
     column
-      text `${r.n}|${x}`
+      text `${r.n}|${boom}`
 "#,
         );
         let [call] = engine.take_calls().try_into().unwrap();

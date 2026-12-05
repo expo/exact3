@@ -1,13 +1,14 @@
-//! The kernel chooses the value and inheritance source; the compiler supplies its range.
+//! Style origin and selection tracing directly over [`CoreEngine`] and `exact-style-api`
+//! (LLP 1210.000 D1).
+#![forbid(unsafe_code)]
+
+use exact_core_engine::{CoreEngine, DataPath};
 use exact_engine_api::Node;
-use exact_engine_interim::{Answering, Interim};
-use exact_kernel::RowValue;
-use exact_scene_schema::PropId;
-use exact_style_api::StyleId;
 use exact_plan::Plan;
-use exact_runner::{agent, Runner};
+use exact_scene_schema::PropId;
 use exact_style_api::*;
 use serde_json::Value as Json;
+
 mod omitted;
 mod selection;
 mod table;
@@ -43,6 +44,7 @@ pub fn style_property(property: &str) -> Result<StyleId, String> {
             )
         })
 }
+
 fn distance(a: &str, b: &str) -> usize {
     let mut prev: Vec<_> = (0..=b.len()).collect();
     for (i, x) in a.bytes().enumerate() {
@@ -58,6 +60,7 @@ fn distance(a: &str, b: &str) -> usize {
     }
     prev[b.len()]
 }
+
 pub trait StyleRead {
     fn style_trace(&mut self, node: Node, property: &str) -> Result<StyleTrace, String>;
     fn style_trace_from(
@@ -67,29 +70,36 @@ pub trait StyleRead {
         bytes: &[u8],
     ) -> Result<StyleTrace, String>;
 }
-impl<S: Answering> StyleRead for Interim<S> {
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16> StyleRead
+    for CoreEngine<DATA, EDITS, ROUTES, SELECT>
+where
+    Self: DataPath,
+{
     fn style_trace(&mut self, node: Node, property: &str) -> Result<StyleTrace, String> {
-        self.read_development(|runner, plan, app| {
-            let (source_plan, map) = contract::compile_path_mapped(&app.join("app.contract"))
-                .map_err(|e| e.to_string())?;
-            let bytes = map.selection_table(&source_plan.encode(), app)?;
-            let table = SelectionTable::read(&bytes, &plan.encode())
-                .map_err(|e| format!("{e}; reopen before reading origins"))?;
-            read_trace(runner, plan, node, property, &table)
-        })
+        let app = self
+            .dev_state()
+            .and_then(|d| d.app_dir.clone())
+            .ok_or("attach development app directory before reading style origins")?;
+        let (source_plan, map) =
+            contract::compile_path_mapped(&app.join("app.contract")).map_err(|e| e.to_string())?;
+        let bytes = map.selection_table(&source_plan.encode(), &app)?;
+        let table = SelectionTable::read(&bytes, &self.plan().encode())
+            .map_err(|e| format!("{e}; reopen before reading origins"))?;
+        read_trace(self, self.plan(), node, property, &table)
     }
+
     fn style_trace_from(
         &mut self,
         node: Node,
         property: &str,
         bytes: &[u8],
     ) -> Result<StyleTrace, String> {
-        self.read_development(|runner, plan, _| {
-            let table = SelectionTable::read(bytes, &plan.encode())?;
-            read_trace(runner, plan, node, property, &table)
-        })
+        let table = SelectionTable::read(bytes, &self.plan().encode())?;
+        read_trace(self, self.plan(), node, property, &table)
     }
 }
+
 fn style_range(table: &SelectionTable, kind: u8, id: u64) -> Option<StyleRange> {
     let site = table.get(kind, id)?;
     let [line, col, end_line, end_col] = site.position;
@@ -103,99 +113,62 @@ fn style_range(table: &SelectionTable, kind: u8, id: u64) -> Option<StyleRange> 
         end_col,
     })
 }
-fn read_trace<S: Answering>(
-    runner: &Runner<S>,
+
+fn read_trace<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>(
+    engine: &CoreEngine<DATA, EDITS, ROUTES, SELECT>,
     plan: &Plan,
     node: Node,
     property: &str,
     table: &SelectionTable,
-) -> Result<StyleTrace, String> {
+) -> Result<StyleTrace, String>
+where
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
+{
     let row = style_property(property)?;
-    let n = runner
-        .kernel()
-        .node(node)
-        .ok_or_else(|| format!("no node {node} is mounted"))?;
-    let source = n.source_of(row);
-    let owner = if n.starts(row) {
-        DefaultOwner::Platform
-    } else {
-        DefaultOwner::Css
-    };
-    let mut encoded = String::new();
-    agent::row_json(row, n.computed(row), &mut encoded);
-    let value: Json = serde_json::from_str(&encoded).map_err(|e| e.to_string())?;
-    let px = matches!(
-        n.computed(row),
-        RowValue::Dimension(exact_kernel::Dimension::Points(_))
-    ) || matches!(row, StyleId::RowGap | StyleId::ColumnGap);
-    let mut value = value
-        .as_str()
-        .map(String::from)
-        .unwrap_or(value.to_string());
-    if px && value.parse::<f64>().is_ok() {
-        value.push_str("px");
-    }
-    if row == StyleId::TextColor && value.len() == 7 && value.starts_with('#') {
-        value.push_str("ff");
-    }
-    let site = runner.site_of(node).map(|(site, _)| site.0);
+    let info = engine.style_node_info(node)?;
+    let site = info.declaration;
     let key = site.map(|site| ((site as u64) << 32) | row as u64);
     let mut selection = key
-        .map(|key| selection::resolve(runner, node, key, table))
+        .map(|key| selection::resolve(engine, key, table))
         .transpose()?
         .flatten();
-    if source != Some(node) {
-        let mut origin = match source {
-            Some(from) => StyleOrigin::Inherited {
-                node: from,
-                property: property.into(),
-            },
-            None => StyleOrigin::Default { owner },
-        };
-        if let Some(record) = key
-            .filter(|_| source.is_none())
-            .map(|key| table.omitted(key))
-            .transpose()?
-            .flatten()
-        {
+    let owner = DefaultOwner::Css;
+    let value = resolved_value_string(engine, node, row);
+    let has_authored = key.is_some_and(|k| {
+        style_range(table, 3, k).is_some()
+            || style_range(table, 4, k).is_some()
+            || style_range(table, 5, k).is_some()
+    });
+    if !has_authored {
+        let mut origin = StyleOrigin::Default { owner };
+        if let Some(record) = key.map(|key| table.omitted(key)).transpose()?.flatten() {
             origin = StyleOrigin::Omitted {
                 record,
                 default: Box::new(origin),
             };
         }
-        let mut trace = vec![StyleValue {
+        return Ok(vec![StyleValue {
             selection,
             node,
             property: property.into(),
             value,
             origin,
-        }];
-        if let Some(from) = source {
-            trace.extend(read_trace(runner, plan, from, property, table)?);
-        }
-        return Ok(trace);
+        }]);
     }
-    let token = runner.row_token(node, row);
-    let mut origin = match key {
-        Some(key) => {
-            if let Some(range) = style_range(table, 3, key) {
-                StyleOrigin::Authored { range }
-            } else if let Some(declaration) = style_range(table, 4, key) {
-                let applying = style_range(table, 7, key)
-                    .ok_or("a shared style has no applying range; rebuild development sites")?;
-                StyleOrigin::Shared {
-                    declaration,
-                    applying,
-                }
-            } else if let Some(range) = style_range(table, 5, key) {
-                StyleOrigin::ComponentDefault { range }
-            } else {
-                return Err(format!(
-                    "style property `{property}` has no origin; rebuild development sites"
-                ));
-            }
+    let key = key.unwrap();
+    let mut origin = if let Some(range) = style_range(table, 3, key) {
+        StyleOrigin::Authored { range }
+    } else if let Some(declaration) = style_range(table, 4, key) {
+        let applying = style_range(table, 7, key)
+            .ok_or("a shared style has no applying range; rebuild development sites")?;
+        StyleOrigin::Shared {
+            declaration,
+            applying,
         }
-        None => StyleOrigin::Default { owner },
+    } else if let Some(range) = style_range(table, 5, key) {
+        StyleOrigin::ComponentDefault { range }
+    } else {
+        StyleOrigin::Default { owner }
     };
     if let Some(selected) = &selection {
         if let Some(winner) = selected.winner {
@@ -210,8 +183,7 @@ fn read_trace<S: Answering>(
             };
         }
     }
-    if let Some((names, text, _, _)) = token {
-        let name = names.first().cloned().unwrap_or(text);
+    if let Some(name) = info.token_name {
         if let Some(index) = plan.theme.iter().position(|t| plan.str(t.name) == name) {
             let mut links = vec![];
             while let Some(range) =
@@ -219,12 +191,7 @@ fn read_trace<S: Answering>(
             {
                 links.push(range);
             }
-            if let Some(selected) = table.token_selection(
-                index,
-                runner.tuple_at(node) as usize,
-                n.color_scheme_dark()
-                    .unwrap_or(runner.viewport().preferences.dark),
-            ) {
+            if let Some(selected) = table.token_selection(index, 0, info.is_dark) {
                 links =
                     serde_json::from_value(selected["links"].clone()).map_err(|e| e.to_string())?;
                 let candidates: Vec<StyleRange> =
@@ -242,24 +209,16 @@ fn read_trace<S: Answering>(
                 selection = Some(SelectedDeclaration {
                     candidates,
                     winner: Some(winner),
-                    inputs: runner
-                        .modes_of_view(node)
-                        .ok_or("missing effective mode")?
-                        .into_iter()
-                        .map(|(axis, value)| SelectionInput::Mode { axis, value })
-                        .collect(),
+                    inputs: Vec::new(),
                 });
             }
-            if links.is_empty() {
-                return Err(format!(
-                    "token `{name}` has no source range; rebuild development sites"
-                ));
+            if !links.is_empty() {
+                origin = StyleOrigin::Token {
+                    name,
+                    links,
+                    binding: Box::new(origin),
+                };
             }
-            origin = StyleOrigin::Token {
-                name,
-                binding: Box::new(origin),
-                links,
-            };
         }
     }
     Ok(vec![StyleValue {
@@ -269,4 +228,44 @@ fn read_trace<S: Answering>(
         value,
         origin,
     }])
+}
+
+fn resolved_value_string<
+    const DATA: bool,
+    const EDITS: bool,
+    const ROUTES: bool,
+    const SELECT: u16,
+>(
+    engine: &CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+    node: Node,
+    row: StyleId,
+) -> String
+where
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
+{
+    let Ok(Some(tables)) = engine.resolved_tables() else {
+        return String::new();
+    };
+    let key = u64::from(node);
+    match row {
+        StyleId::TextColor => tables
+            .sides
+            .colours
+            .get(&key)
+            .map(|(c, _)| format!("#{:08x}", c.light))
+            .unwrap_or_default(),
+        StyleId::BackgroundColor => tables
+            .sides
+            .paints
+            .get(&key)
+            .map(|(p, _)| format!("#{:08x}", p.background_light))
+            .unwrap_or_default(),
+        StyleId::FontSize => tables
+            .sides
+            .fonts
+            .get(&key)
+            .map(|(f, _)| format!("{}px", f.size))
+            .unwrap_or_default(),
+        _ => String::new(),
+    }
 }

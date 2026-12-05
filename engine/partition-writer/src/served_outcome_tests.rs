@@ -30,8 +30,8 @@ fn pitch_one() -> String {
 }
 
 pub(super) fn status(served: &Served, subject: &str) -> Option<PlanValue> {
-    let runner = served.engine.runner().expect("open");
-    runner
+    served
+        .engine
         .slot(&format!("#collection:{subject}:items"))
         .cloned()
 }
@@ -397,7 +397,7 @@ fn tied_replace(seed: Seed) -> Result<(), String> {
     use exact_collection_api::{Cut, Refusal, Value};
     let source = served_order();
     let (dir, (_root, path)) = (Dir::default(), directory());
-    let in_order = exact_engine_origin::CollectionLinks::FLAT.with_served_order();
+    let in_order = exact_core_origin::CollectionLinks::FLAT.with_served_order();
     let mut first = launch_selected(&dir, &path, &source, in_order);
     first.answer(&reply(2));
     let shown = first.shown();

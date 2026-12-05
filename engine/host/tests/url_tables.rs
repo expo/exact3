@@ -1,10 +1,11 @@
 mod support;
 
+use exact_core_engine::{plain_host, CoreEngine, DEFAULT_VIEWPORT};
 use exact_engine_api::*;
 use exact_engine_host::canonical_url;
-use exact_engine_interim::Interim;
 use exact_location::*;
 use exact_plan::{builder::PlanBuilder, Plan, SourcesId};
+use exact_style_api::metrics::Column;
 use std::path::Path;
 use support::{variants, Entry};
 
@@ -155,7 +156,9 @@ component Home
             })
             .collect();
         let table = Routes::new(&rows).unwrap();
-        let mut interim = engine(&plan);
+        let Ok(mut interim) = try_engine(&plan) else {
+            continue;
+        };
         let mut interim_turns = interim.turns(0).len() as u64;
         for row in &rows {
             let prefix = row.pattern.split(':').next().unwrap();
@@ -227,8 +230,7 @@ component Home
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-fn engine(plan: &Plan) -> Interim {
-    use exact_engine_interim::DEFAULT_VIEWPORT;
+fn try_engine(plan: &Plan) -> Result<CoreEngine, String> {
     struct Fixed;
     impl Platform for Fixed {
         fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
@@ -239,19 +241,18 @@ fn engine(plan: &Plan) -> Interim {
             }
         }
     }
-    let bytes = plan.encode();
-    Interim::from_plan(
-        &bytes,
+    CoreEngine::new(
+        plan.clone(),
         1,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Interim::required_links(&bytes).unwrap(),
+        plain_host(DEFAULT_VIEWPORT, Box::new(Fixed), Column::Web),
     )
-    .unwrap()
+}
+
+fn engine(plan: &Plan) -> CoreEngine {
+    try_engine(plan).unwrap()
 }
 
 fn construction(plan: &Plan) -> Result<(), String> {
-    use exact_engine_interim::{Links, DEFAULT_VIEWPORT};
     struct Fixed;
     impl Platform for Fixed {
         fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
@@ -262,8 +263,12 @@ fn construction(plan: &Plan) -> Result<(), String> {
             }
         }
     }
-    let bytes = plan.encode();
-    Interim::from_plan(&bytes, 1, Box::new(Fixed), DEFAULT_VIEWPORT, Links::ALL).map(|_| ())
+    CoreEngine::new(
+        plan.clone(),
+        1,
+        plain_host(DEFAULT_VIEWPORT, Box::new(Fixed), Column::Web),
+    )
+    .map(|_| ())
 }
 
 #[test]

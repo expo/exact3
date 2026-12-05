@@ -9,11 +9,19 @@
 #![forbid(unsafe_code)]
 
 pub mod catalog;
+pub mod collecting;
+#[cfg(feature = "development")]
+pub mod development;
 pub mod door;
 pub mod links;
 pub mod session;
 
 pub use catalog::{catalog, descriptor, field_number, port_write, shape_id, SOURCE};
-pub use door::{CollectionCapability, Origin, OriginDoor};
+pub use collecting::{
+    Capability, Collecting, DrawRefusal, OriginCounts, RecordedDraw, ServedCounts, SourceCapability,
+};
+#[cfg(feature = "development")]
+pub use development::Development;
+pub use door::{CollectionCapability, Draws, Origin, OriginDoor};
 pub use links::{CollectionLinks, SelectedCollection};
 pub use session::{CoreOriginError, CoreOriginSession, MountedCollection, OriginWindowFrame};

@@ -6,18 +6,27 @@ license.workspace = true
 publish = false
 description = "Host-edge origin collection and ibex3 actor session wiring on engine/core (LLP 1210.003 D1)"
 
+[features]
+default = []
+development = ["dep:contract", "dep:exact-style"]
+
 [dependencies]
+contract = { path = "../../contract/cli", optional = true }
 exact-collection = { path = "../../store/collection" }
 exact-collection-api = { path = "../../store/collection-api" }
 exact-collection-door = { path = "../api/collections" }
 exact-core-engine = { path = "../core-engine" }
 exact-data-actor-api = { path = "../../data/actor-api" }
-exact-engine-api = { path = "../api" }
+exact-engine-api = { path = "../api", features = ["host-seams"] }
 exact-engine-wire = { path = "../wire" }
 exact-js-api = { path = "../../js/api" }
 exact-js-value = { path = "../../js/value" }
 exact-plan = { path = "../../plan" }
+exact-scene = { path = "../../scene" }
 exact-store-api = { path = "../../store/api" }
+exact-style = { path = "../style", optional = true }
+exact-style-api = { path = "../style/api" }
+serde_json = "1"
 
 [dev-dependencies]
 exact-js-ibex = { path = "../../js/ibex" }

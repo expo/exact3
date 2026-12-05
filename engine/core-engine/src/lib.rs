@@ -21,6 +21,13 @@ mod carried;
 mod covered;
 mod data;
 pub use data::{Capability, DataPath};
+#[cfg(feature = "std")]
+pub mod host_hooks;
+#[cfg(feature = "std")]
+pub use host_hooks::{
+    monospace_host, plain_host, DevState, MonospacePlatform, PlainPlatform, StyleNodeInfo,
+    DEFAULT_VIEWPORT,
+};
 mod input;
 mod journal;
 #[cfg(exact_native)]
@@ -117,6 +124,14 @@ pub struct CoreEngine<
     queue: VecDeque<QueuedInput>,
     #[cfg(exact_native)]
     receiver: submit::Receiver,
+    #[cfg(all(feature = "std", not(exact_native)))]
+    shown: host_hooks::ShownReceiver,
+    #[cfg(feature = "std")]
+    host_viewport: Viewport,
+    #[cfg(feature = "std")]
+    dev: Option<Box<host_hooks::DevState>>,
+    #[cfg(feature = "std")]
+    intrinsic_sizes: alloc::collections::BTreeMap<u32, (f32, f32)>,
     /// The turns kept, oldest first; `forgotten` turns before them are dropped.
     turns: Vec<Turn>,
     forgotten: u64,
@@ -335,6 +350,17 @@ where
             plan: shared.clone(),
             #[cfg(exact_native)]
             receiver: submit::Receiver::new(epoch.clone()),
+            #[cfg(all(feature = "std", not(exact_native)))]
+            shown: host_hooks::ShownReceiver {
+                epoch: epoch.clone(),
+                captured: false,
+            },
+            #[cfg(feature = "std")]
+            host_viewport: host.viewport,
+            #[cfg(feature = "std")]
+            dev: None,
+            #[cfg(feature = "std")]
+            intrinsic_sizes: alloc::collections::BTreeMap::new(),
             reply_epoch: (DATA && exact_core_plan::uses_data(plan, used)).then_some(epoch),
             viewport_points: (DATA && used.contains_key("resource.exactViewport"))
                 .then_some([host.viewport.width, host.viewport.height]),
@@ -603,7 +629,13 @@ where
                 .map(Answered::Node)
                 .map_err(|_| Verdict::AppRefused),
             Question::Text { node } => self.texts(node).map(Answered::Texts),
+            #[cfg(feature = "std")]
+            q @ (Question::Sources | Question::Site { .. } | Question::SetToken { .. }) => {
+                self.sync_dev(q)
+            }
+            #[cfg(not(feature = "std"))]
             Question::Sources => Ok(Answered::Texts(Vec::new())),
+            #[cfg(not(feature = "std"))]
             Question::Site { .. } | Question::SetToken { .. } => Err(Verdict::AppRefused),
         }
     }
@@ -663,6 +695,10 @@ where
         self.viewport_points = self.viewport_points.map(|_| points);
         self.viewport = next;
         self.body = body;
+        #[cfg(feature = "std")]
+        {
+            self.host_viewport = viewport;
+        }
         Verdict::Accepted
     }
 

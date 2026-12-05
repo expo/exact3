@@ -4,14 +4,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
+
 [dependencies]
-exact-style-api = { path = "api" }
-exact-engine-api = { path = "../api" }
+exact-core-engine = { path = "../core-engine" }
+exact-style-api = { path = "api", features = ["css"] }
+exact-engine-api = { path = "../api", features = ["host-seams"] }
 exact-scene-schema = { path = "../../scene/schema" }
-exact-engine-interim = { path = "../interim" }
-exact-kernel = { path = "../../kernel" }
 exact-plan = { path = "../../plan" }
-exact-runner = { path = "../../runner" }
 contract = { path = "../../contract/cli" }
 serde_json = "1"
 sha2 = "0.10"

@@ -10,7 +10,7 @@ use super::served_tests::*;
 use crate::tests::*;
 use crate::*;
 use exact_collection_door::{Collections, OriginRefusal, ReplaceRefusal};
-use exact_engine_origin::CollectionCapability;
+use exact_core_origin::CollectionCapability;
 
 /// Step the writer to its next answer, at most `steps` steps.
 pub(super) fn answered(

@@ -1,7 +1,7 @@
 mod support;
 
+use exact_core_engine::{monospace_host, CoreEngine, DEFAULT_VIEWPORT};
 use exact_engine_api::Engine;
-use exact_engine_interim::Interim;
 use exact_location::*;
 use std::path::Path;
 use support::{variants, Entry};
@@ -41,8 +41,7 @@ fn generated_urls_agree_with_location() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let table = Routes::new(Box::leak(Box::new([route("note", "/notes/:id")]))).unwrap();
     let plan = contract::compile_path(&root.join("apps/notes/app.contract")).unwrap();
-    let app = root.join("apps/notes/app.contract");
-    let mut interim = Interim::new(&app, 1).unwrap();
+    let mut interim = CoreEngine::new(plan.clone(), 1, monospace_host(DEFAULT_VIEWPORT)).unwrap();
     let mut differences = vec![];
     let mut spelling_differences = 0;
     let mut checked = 0;

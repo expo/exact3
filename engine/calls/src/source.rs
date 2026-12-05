@@ -1,295 +1,245 @@
-//! The engine's side: every app source answers `Later` (LLP 1172.005 step 7), its call leaves
-//! as work for the host's carrier, and its value lands through the door, checked against the
-//! source row's type.
-use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply, Ticket, Verdict, Write};
-use exact_engine_interim::{http, Answering, Capability, TicketHistory};
-use exact_plan::{Plan, Value};
-use exact_runner::{
-    agent, Answer, DataError, DataSource, FailureKind, Outcome, Request, RequestOut, Response,
-    Runner, Store,
+//! Thin app-call adapter over [`CoreEngine`].
+use exact_core_engine::{plain_host, Capability, CoreEngine};
+use exact_engine_api::{
+    Acknowledgement, Answered, ArmedDeadline, Call, Calls, CapabilityInfo, Deadline, Deadlines,
+    Engine, Event, Platform, Question, Refusal, Reply, Revision, ShownIdentity, ShownInput,
+    ShownInputs, Ticket, Turn, Verdict, Viewport, Work,
 };
+use exact_style_api::metrics::Column;
 use std::collections::BTreeMap;
+use std::ops::{Deref, DerefMut};
 
+/// Per-session call refusal tracker paired with [`Calling`].
 #[derive(Default)]
 pub struct AppSources {
-    token: u64,
-    /// Asked in a turn and not yet handed out, by continuation token.
-    asked: BTreeMap<u64, (String, Vec<u8>)>,
-    /// Handed out and not yet answered: the source and target, by ticket.
-    issued: BTreeMap<Ticket, (String, String)>,
-    released: Vec<Call<Capability>>,
-    /// The checked answer the runner's parse takes, set just before the runner hears it.
-    landing: Option<Result<Value, DataError>>,
-    /// Targets a value landed in, since the turn's record last read them.
-    landed: Vec<String>,
+    issued: BTreeMap<Ticket, String>,
     refused: BTreeMap<Ticket, String>,
-    finished: BTreeMap<Ticket, Verdict>,
     #[cfg(exact_app_calls)]
     keep_finished: std::cell::Cell<bool>,
     #[cfg(exact_app_calls)]
     ticket_visits: std::cell::Cell<usize>,
 }
 
-impl TicketHistory for AppSources {
-    fn finished_ticket(&mut self, ticket: Ticket, verdict: Verdict) {
-        if verdict == Verdict::Cancelled {
-            self.issued.remove(&ticket);
-        }
-        self.finished.insert(ticket, verdict);
-    }
-    fn ticket_verdict(&self, ticket: Ticket) -> Option<Verdict> {
-        self.finished.get(&ticket).copied()
-    }
-    #[cfg(exact_app_calls)]
-    fn keep_finished_tickets(&self) -> bool {
-        self.keep_finished.get()
-    }
-
-    #[cfg(exact_app_calls)]
-    fn visit_ticket(&self) {
-        self.ticket_visits.set(self.ticket_visits.get() + 1);
-    }
-}
-
 impl AppSources {
+    /// Why the delivery to `ticket` was refused, when its answer did not fit its call.
+    pub fn refusal(&self, ticket: Ticket) -> Option<&str> {
+        self.refused.get(&ticket).map(String::as_str)
+    }
+
     #[cfg(exact_app_calls)]
     pub fn take_ticket_visits(&self, seed: bool) -> usize {
         self.keep_finished.set(seed);
         self.ticket_visits.take()
     }
 
-    /// Why the delivery to `ticket` was refused, when its answer did not fit its call.
-    pub fn refusal(&self, ticket: Ticket) -> Option<&str> {
-        self.refused.get(&ticket).map(String::as_str)
-    }
-
-    /// Clear transient landing state and record landed writes for a wrapper `DataSource`.
-    pub fn finish_write<S: DataSource>(
-        &mut self,
-        runner: &Runner<S>,
-        verdict: Verdict,
-        writes: &mut Vec<Write>,
-    ) {
-        self.landing = None;
-        let targets = std::mem::take(&mut self.landed);
-        write_landed(runner, verdict, targets, writes);
-    }
-    /// The runner's parse fails the target with `why`, and the commit is refused.
-    fn refuse(&mut self, ticket: Ticket, why: String) -> String {
-        self.landing = Some(Err(DataError::Interface(why.clone())));
-        self.refused.insert(ticket, why.clone());
-        why
-    }
-}
-
-impl DataSource for AppSources {
-    fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
-        let why = format!("{name} answers only as a call: the engine runs no app code");
-        Err(DataError::UnknownSource(why))
-    }
-    fn answer(&mut self, _: &mut Store, source: &str, args: &[Value]) -> Result<Answer, DataError> {
-        self.token += 1;
-        let args = Value::list(args.to_vec()).to_bytes();
-        self.asked.insert(self.token, (source.into(), args));
-        Ok(Answer::Later(Request::continuation(self.token)))
-    }
-    fn parse(
-        &mut self,
-        _: &mut Store,
-        source: &str,
-        _: &[Value],
-        _: Outcome,
-    ) -> Result<Answer, DataError> {
-        let landed = self.landing.take();
-        let missing = || Err(DataError::Interface(format!("{source}: no answer landed")));
-        landed.unwrap_or_else(missing).map(Answer::Now)
-    }
-    fn discard(&mut self, token: u64) {
-        self.asked.remove(&token);
-    }
-}
-
-impl Answering for AppSources {
-    type Clock = ();
-    const CALLS: bool = true;
-    fn fresh() -> Self {
-        Self::default()
-    }
-    fn issued(&mut self, out: &RequestOut, capability: &Capability) -> bool {
-        let asked = out.request.continuation.and_then(|t| self.asked.remove(&t));
-        let Some((source, args)) = asked else {
-            return false;
-        };
-        self.issued
-            .insert(out.ticket, (source.clone(), out.target.clone()));
-        self.released.push(Call {
-            capability: capability.clone(),
-            target: out.target.clone(),
-            source,
-            args,
-        });
-        true
-    }
-    fn canonical_source(
-        &self,
-        ticket_map: &BTreeMap<u64, u64>,
-        out: &mut Vec<u8>,
-        _opaque: &mut Vec<&'static str>,
-        boundary_violations: &mut Vec<&'static str>,
-    ) {
-        let AppSources {
-            token,
-            asked,
-            issued,
-            released,
-            landing,
-            landed,
-            refused,
-            finished,
+    pub(crate) fn record_issued(&mut self, calls: &[Call<Capability>]) {
+        for call in calls {
+            let ticket = <CoreEngine>::info(&call.capability).ticket;
+            self.issued.insert(ticket, call.source.clone());
             #[cfg(exact_app_calls)]
-            keep_finished,
-            #[cfg(exact_app_calls)]
-            ticket_visits,
-        } = self;
-        let _ = (token, finished);
+            self.ticket_visits.set(self.ticket_visits.get() + 1);
+        }
+    }
+
+    pub(crate) fn record_delivery(&mut self, ticket: Ticket, verdict: Verdict, reply: &Reply) {
         #[cfg(exact_app_calls)]
-        let _ = (keep_finished, ticket_visits);
-        if !asked.is_empty() || landing.is_some() || !landed.is_empty() {
-            boundary_violations.push("AppSources.inflight");
+        {
+            if self.keep_finished.get() {
+                self.ticket_visits
+                    .set(self.ticket_visits.get() + self.refused.len() + 1);
+            } else {
+                self.ticket_visits.set(self.ticket_visits.get() + 1);
+            }
         }
-        out.extend_from_slice(&(issued.len() as u64).to_le_bytes());
-        let mut live: Vec<(u64, &str, &str)> = issued
-            .iter()
-            .map(|(&t, (src, tgt))| {
-                (
-                    ticket_map.get(&t).copied().unwrap_or(t),
-                    src.as_str(),
-                    tgt.as_str(),
-                )
-            })
-            .collect();
-        live.sort_by_key(|(ct, _, _)| *ct);
-        for (ct, src, tgt) in live {
-            out.extend_from_slice(&ct.to_le_bytes());
-            out.extend_from_slice(&(src.len() as u64).to_le_bytes());
-            out.extend_from_slice(src.as_bytes());
-            out.extend_from_slice(&(tgt.len() as u64).to_le_bytes());
-            out.extend_from_slice(tgt.as_bytes());
-        }
-        out.extend_from_slice(&(released.len() as u64).to_le_bytes());
-        for call in released {
-            let raw_ticket = exact_engine_interim::Interim::info(&call.capability).ticket;
-            let ct = ticket_map.get(&raw_ticket).copied().unwrap_or(raw_ticket);
-            out.extend_from_slice(&ct.to_le_bytes());
-            out.extend_from_slice(&(call.target.len() as u64).to_le_bytes());
-            out.extend_from_slice(call.target.as_bytes());
-            out.extend_from_slice(&(call.source.len() as u64).to_le_bytes());
-            out.extend_from_slice(call.source.as_bytes());
-            out.extend_from_slice(&(call.args.len() as u64).to_le_bytes());
-            out.extend_from_slice(&call.args);
-        }
-        let mut live_refused: Vec<(u64, &str)> = refused
-            .iter()
-            .filter(|(t, _)| issued.contains_key(t))
-            .map(|(&t, why)| (ticket_map.get(&t).copied().unwrap_or(t), why.as_str()))
-            .collect();
-        live_refused.sort_by_key(|(ct, _)| *ct);
-        out.extend_from_slice(&(live_refused.len() as u64).to_le_bytes());
-        for (ct, why) in live_refused {
-            out.extend_from_slice(&ct.to_le_bytes());
-            out.extend_from_slice(&(why.len() as u64).to_le_bytes());
-            out.extend_from_slice(why.as_bytes());
-        }
-    }
-    fn released(&mut self) -> Vec<Call<Capability>> {
-        std::mem::take(&mut self.released)
-    }
-    fn land(&mut self, plan: &Plan, ticket: Ticket, reply: Reply) -> Result<Outcome, String> {
-        let Some((source, target)) = self.issued.remove(&ticket) else {
-            return http(reply);
-        };
-        let (landing, outcome) = match reply {
-            Reply::Called(Ok(body)) => {
-                let row = plan.sources.iter().find(|s| plan.str(s.name) == source);
-                match (row, Value::from_bytes(&body)) {
-                    (Some(row), Ok(value)) if value.conforms(plan, row.ty) => {
-                        self.landed.push(target);
-                        let reply = Response {
-                            status: 200,
-                            headers: vec![],
-                            body,
-                        };
-                        (Ok(value), Outcome::Response(reply))
-                    }
-                    (_, value) => {
-                        let seen = value.map_or_else(|e| e.to_string(), |v| json(&v));
-                        let why = format!(
-                            "{source} answered a value that is not its declared type: {seen}"
-                        );
-                        return Err(self.refuse(ticket, why));
-                    }
+        if verdict == Verdict::ReplyRefused {
+            let source = self
+                .issued
+                .get(&ticket)
+                .map(String::as_str)
+                .unwrap_or("source");
+            let why = match reply {
+                Reply::Called(Ok(_)) => {
+                    format!("{source} answered a value that is not its declared type")
                 }
-            }
-            Reply::Called(Err(CallFailure { kind, message })) => {
-                let error = match kind {
-                    CallFailureKind::UnknownSource => DataError::UnknownSource(message.clone()),
-                    CallFailureKind::BadArguments => DataError::BadArguments(message.clone()),
-                    CallFailureKind::Unavailable => DataError::Unavailable(message.clone()),
-                };
-                (
-                    Err(error),
-                    Outcome::Failed {
-                        kind: FailureKind::Unsupported,
-                        message,
-                    },
-                )
-            }
-            other => {
-                let why = format!("{source} is an app call; {other:?} is not its answer");
-                return Err(self.refuse(ticket, why));
-            }
+                other => format!("{source} is an app call; {other:?} is not its answer"),
+            };
+            self.refused.insert(ticket, why);
+        }
+        if matches!(verdict, Verdict::Accepted | Verdict::Cancelled) {
+            self.issued.remove(&ticket);
+        }
+    }
+}
+
+/// Core engine wrapper exposing [`Calls`] alongside [`AppSources`] diagnostics.
+pub struct Calling<S = AppSources> {
+    engine: CoreEngine,
+    source: S,
+}
+
+impl<S: Default> Calling<S> {
+    pub fn new(
+        plan: &[u8],
+        session: u64,
+        host: Box<dyn Platform>,
+        viewport: Viewport,
+    ) -> Result<Self, String> {
+        let engine =
+            CoreEngine::from_plan_bytes(plan, session, plain_host(viewport, host, Column::Web))?;
+        Ok(Self {
+            engine,
+            source: S::default(),
+        })
+    }
+
+    pub fn from_engine(engine: CoreEngine) -> Self {
+        Self {
+            engine,
+            source: S::default(),
+        }
+    }
+
+    pub fn source(&self) -> Option<&S> {
+        Some(&self.source)
+    }
+
+    pub fn into_inner(self) -> CoreEngine {
+        self.engine
+    }
+}
+
+impl<S> Deref for Calling<S> {
+    type Target = CoreEngine;
+    fn deref(&self) -> &CoreEngine {
+        &self.engine
+    }
+}
+
+impl<S> DerefMut for Calling<S> {
+    fn deref_mut(&mut self) -> &mut CoreEngine {
+        &mut self.engine
+    }
+}
+
+pub trait CallTracker {
+    fn record_issued(&mut self, calls: &[Call<Capability>]);
+    fn record_delivery(&mut self, ticket: Ticket, verdict: Verdict, reply: &Reply);
+}
+
+impl CallTracker for AppSources {
+    fn record_issued(&mut self, calls: &[Call<Capability>]) {
+        AppSources::record_issued(self, calls);
+    }
+    fn record_delivery(&mut self, ticket: Ticket, verdict: Verdict, reply: &Reply) {
+        AppSources::record_delivery(self, ticket, verdict, reply);
+    }
+}
+
+impl<S: CallTracker> Engine for Calling<S> {
+    type Capability = Capability;
+
+    fn info(capability: &Capability) -> CapabilityInfo {
+        <CoreEngine>::info(capability)
+    }
+    fn post(&mut self, event: Event) -> Verdict {
+        self.engine.post(event)
+    }
+    fn run(&mut self) -> Verdict {
+        self.engine.run()
+    }
+    fn sync(&mut self, question: Question) -> Result<Answered, Verdict> {
+        self.engine.sync(question)
+    }
+    fn deliver(&mut self, capability: &Capability, reply: Reply) -> Verdict {
+        let ticket = <CoreEngine>::info(capability).ticket;
+        let snapshot = match &reply {
+            Reply::Called(Ok(_)) => Reply::Called(Ok(Vec::new())),
+            Reply::Called(Err(e)) => Reply::Called(Err(e.clone())),
+            Reply::Response { status, .. } => Reply::Response {
+                status: *status,
+                headers: Vec::new(),
+                body: Vec::new(),
+            },
+            Reply::Failed { kind, message } => Reply::Failed {
+                kind: *kind,
+                message: message.clone(),
+            },
+            Reply::Durable(d) => Reply::Durable(d.clone()),
         };
-        self.landing = Some(landing);
-        Ok(outcome)
+        let verdict = self.engine.deliver(capability, reply);
+        self.source.record_delivery(ticket, verdict, &snapshot);
+        verdict
     }
-    fn wrote(runner: &mut Runner<Self>, verdict: Verdict, writes: &mut Vec<Write>) {
-        runner.data().landing = None;
-        let targets = std::mem::take(&mut runner.data().landed);
-        write_landed(runner, verdict, targets, writes);
+    fn take_work(&mut self) -> Vec<Work<Capability>> {
+        self.engine.take_work()
     }
-}
-
-fn json(value: &Value) -> String {
-    let mut out = String::new();
-    agent::untyped_json(value, &mut out);
-    out
-}
-
-#[inline(always)]
-fn write_landed<S: DataSource>(
-    runner: &Runner<S>,
-    verdict: Verdict,
-    targets: Vec<String>,
-    writes: &mut Vec<Write>,
-) {
-    if verdict != Verdict::Accepted || targets.is_empty() {
-        return;
+    fn take_cancelled(&mut self) -> Vec<Ticket> {
+        self.engine.take_cancelled()
     }
-    let failed = runner.failed_resources();
-    for target in targets {
-        if failed.iter().any(|(name, _)| *name == target) {
-            continue;
-        }
-        if let Some(value) = runner.resource(&target) {
-            let value = json(value);
-            writes.push(Write {
-                slot: target,
-                value,
-                source: None,
-            });
-        }
+    fn resize(&mut self, viewport: Viewport) -> Verdict {
+        self.engine.resize(viewport)
+    }
+    fn acknowledge(&mut self, shown: Acknowledgement) -> Verdict {
+        self.engine.acknowledge(shown)
+    }
+    fn refuse(&mut self, shown: Acknowledgement) -> Verdict {
+        self.engine.refuse(shown)
+    }
+    fn take_revision(&mut self) -> Result<Option<Revision>, String> {
+        self.engine.take_revision()
+    }
+    fn open(&mut self, url: &str) -> Result<String, Refusal> {
+        self.engine.open(url)
+    }
+    fn url(&self) -> String {
+        self.engine.url()
+    }
+    fn turns(&self, from: u64) -> Vec<Turn> {
+        self.engine.turns(from)
+    }
+    fn next_turn_index(&self) -> u64 {
+        self.engine.next_turn_index()
+    }
+    fn forget_turns(&mut self, before: u64) {
+        self.engine.forget_turns(before)
     }
 }
 
-#[path = "captured.rs"]
-pub(super) mod captured;
+impl<S: CallTracker> Calls for Calling<S> {
+    fn take_calls(&mut self) -> Vec<Call<Capability>> {
+        let calls = self.engine.take_calls();
+        self.source.record_issued(&calls);
+        calls
+    }
+}
+
+impl<S: CallTracker> Deadlines for Calling<S> {
+    fn live_clock(&mut self, clock: Box<dyn FnMut() -> f64>) -> Verdict {
+        self.engine.live_clock(clock)
+    }
+    fn deadline(&self) -> Option<Deadline> {
+        self.engine.deadline()
+    }
+    fn armed_deadline(&mut self) -> Option<ArmedDeadline> {
+        self.engine.armed_deadline()
+    }
+    fn post_deadline(&mut self, deadline: ArmedDeadline, now_ms: f64) -> Verdict {
+        self.engine.post_deadline(deadline, now_ms)
+    }
+}
+
+impl<S: CallTracker> ShownInputs for Calling<S> {
+    fn shown_identity(&mut self) -> ShownIdentity {
+        self.engine.shown_identity()
+    }
+    fn post_shown(
+        &mut self,
+        identity: ShownIdentity,
+        revision: u64,
+        generation: u32,
+        input: impl Into<ShownInput>,
+    ) -> Verdict {
+        self.engine
+            .post_shown(identity, revision, generation, input)
+    }
+}

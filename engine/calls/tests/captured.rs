@@ -1,10 +1,10 @@
 #![cfg(exact_app_calls)]
 
+use exact_core_engine::DEFAULT_VIEWPORT;
 use exact_engine_api::{
     Answered, Calls, Engine, Event, Metrics, Platform, Question, Reply, Verdict,
 };
-use exact_engine_calls::CapturedAppSources;
-use exact_engine_interim::{Answering, Calling, CapturedInputs, Interim, DEFAULT_VIEWPORT};
+use exact_engine_calls::{Calling, CapturedAppSources};
 use exact_plan::Value;
 
 struct Measure;
@@ -60,17 +60,12 @@ fn captured_ticket_visits_count_once_and_reset() {
     check_visits::<true, true>(&plan);
 }
 
-fn check_visits<const CLOCK: bool, const SHOWN: bool>(plan: &[u8])
-where
-    CapturedInputs<CLOCK, SHOWN>: Answering,
-{
-    let links = Interim::required_links(plan).unwrap();
+fn check_visits<const CLOCK: bool, const SHOWN: bool>(plan: &[u8]) {
     let mut engine = Calling::<CapturedAppSources<CLOCK, SHOWN>>::new(
         plan,
         7,
         Box::new(Measure),
         DEFAULT_VIEWPORT,
-        links,
     )
     .unwrap();
     engine.open("/").unwrap();
@@ -133,13 +128,11 @@ fn captured_app_sources_emit_no_phantom_write_on_refused_or_rolled_back_delivery
         let mut plan = contract::compile(source).unwrap();
         plan.fetches.clear();
         let bytes = plan.encode();
-        let links = Interim::required_links(&bytes).unwrap();
         let mut engine = Calling::<CapturedAppSources<false, false>>::new(
             &bytes,
             7,
             Box::new(Measure),
             DEFAULT_VIEWPORT,
-            links,
         )
         .unwrap();
         engine.open("/").unwrap();

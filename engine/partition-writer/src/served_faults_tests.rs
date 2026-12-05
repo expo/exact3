@@ -56,8 +56,7 @@ fn rows(n: usize) -> Vec<(f64, String)> {
 }
 
 fn slot(served: &Served, subject: &str) -> bool {
-    let runner = served.engine.runner().expect("open");
-    runner.slot(&format!("#collection:{subject}:items")) == Some(&PlanValue::Bool(true))
+    served.engine.slot(&format!("#collection:{subject}:items")) == Some(&PlanValue::Bool(true))
 }
 
 /// One walk run: what its store calls were, and what it broke.

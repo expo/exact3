@@ -17,11 +17,59 @@ use std::collections::BTreeMap;
 const FIRST_TICKET: Ticket = 1;
 const DEFAULT_WINDOW_LIMIT: usize = 64;
 
+/// Random 16-byte draw source for made collection keys.
+pub enum Draws {
+    /// Live random 16-byte draw callback.
+    Live(Box<dyn FnMut() -> [u8; 16]>),
+    /// Recorded draws replayed in order.
+    Replay(Vec<[u8; 16]>),
+}
+
+impl Default for Draws {
+    fn default() -> Self {
+        let mut seq = 1u128;
+        Self::Live(Box::new(move || {
+            let bytes = seq.to_le_bytes();
+            seq = seq.wrapping_add(1);
+            bytes
+        }))
+    }
+}
+
+impl std::fmt::Debug for Draws {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Live(_) => f.write_str("Draws::Live(..)"),
+            Self::Replay(v) => f.debug_tuple("Draws::Replay").field(&v.len()).finish(),
+        }
+    }
+}
+
+impl Draws {
+    pub fn next(&mut self) -> Option<[u8; 16]> {
+        match self {
+            Self::Live(f) => Some(f()),
+            Self::Replay(v) => (!v.is_empty()).then(|| v.remove(0)),
+        }
+    }
+}
+
 /// Origin startup identity supplied by the host partition writer.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Origin {
     pub app_id: String,
     pub epoch: u64,
+    pub draws: Draws,
+}
+
+impl Origin {
+    pub fn new(app_id: impl Into<String>, epoch: u64, draws: Draws) -> Self {
+        Self {
+            app_id: app_id.into(),
+            epoch,
+            draws,
+        }
+    }
 }
 
 /// Capability minted by [`OriginDoor`] for one open, read, edit, or replace operation.
@@ -37,6 +85,30 @@ pub struct CollectionCapability {
 }
 
 impl CollectionCapability {
+    pub(crate) fn from_parts(
+        ticket: Ticket,
+        session: u64,
+        generation: u64,
+        owner: u64,
+        kind: CollectionKind,
+        op: Option<OperationId>,
+        stamp: ReplyStamp,
+    ) -> Self {
+        Self {
+            ticket,
+            session,
+            generation,
+            owner,
+            kind,
+            op,
+            stamp,
+        }
+    }
+
+    pub(crate) fn stamp(&self) -> ReplyStamp {
+        self.stamp
+    }
+
     pub fn ticket(&self) -> Ticket {
         self.ticket
     }
@@ -351,6 +423,7 @@ mod tests {
             Origin {
                 app_id: "dev.exact.notes".into(),
                 epoch: 1,
+                draws: Draws::default(),
             },
         )
         .unwrap();
@@ -412,6 +485,7 @@ mod tests {
             Origin {
                 app_id: "dev.exact.notes".into(),
                 epoch: 1,
+                draws: Draws::default(),
             },
         )
         .unwrap();
@@ -421,6 +495,7 @@ mod tests {
             Origin {
                 app_id: "dev.exact.notes".into(),
                 epoch: 1,
+                draws: Draws::default(),
             },
         )
         .unwrap();
@@ -435,6 +510,7 @@ mod tests {
             Origin {
                 app_id: "dev.exact.notes".into(),
                 epoch: 1,
+                draws: Draws::default(),
             },
         )
         .unwrap();

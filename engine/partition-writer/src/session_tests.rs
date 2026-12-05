@@ -9,10 +9,8 @@ use crate::worker::{Report, Start, Worker};
 use crate::*;
 use exact_collection_door::CollectionKind::{self, Edit, Open, Read};
 use exact_collection_door::Collections;
+use exact_core_origin::{Collecting, CollectionCapability, Draws, Origin};
 use exact_engine_api::{Engine, Verdict};
-use exact_engine_interim::Links;
-use exact_engine_origin::{Collecting, CollectionCapability, Origin};
-use exact_runner::runner::Draws;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -107,8 +105,7 @@ impl Session {
             epoch,
             draws,
         };
-        let engine =
-            Collecting::new(bytes, 7, Box::new(Fixed), VIEWPORT, Links::ALL, origin).unwrap();
+        let engine = Collecting::new(bytes, 7, Box::new(Fixed), VIEWPORT, origin).unwrap();
         let mut session = Self {
             engine,
             worker,
@@ -310,7 +307,7 @@ fn a_save_by_set_through_the_worker<B: Backing>() {
     let text = |s: &str| exact_collection_api::Value::Text(s.into());
     let set = exact_collection_door::Write::Set {
         key: vec![text(&drawn(1))],
-        fields: vec![(exact_engine_origin::field_number(1), text("alpha two"))],
+        fields: vec![(exact_core_origin::field_number(1), text("alpha two"))],
     };
     assert_eq!(edit.writes, [set], "the save posts a set of the title");
     session.worker.post(Posted::Origin(work)).unwrap();
@@ -359,8 +356,7 @@ component Notes
 
 /// The presented window's rows, every field.
 fn rows(engine: &Collecting) -> Vec<Vec<String>> {
-    let runner = engine.runner().expect("open");
-    let Some(exact_plan::Value::List(rows)) = runner.slot(NAME) else {
+    let Some(exact_plan::Value::List(rows)) = engine.slot(NAME) else {
         panic!("the window is a list");
     };
     (rows.iter())

@@ -26,6 +26,8 @@ pub trait DataPath {
     fn released_http(&mut self) -> Vec<Work<Capability>>;
     fn cancelled_work(&mut self) -> Vec<Ticket>;
     fn work_events(&mut self) -> exact_core_plan::WorkEvents;
+    #[cfg(feature = "std")]
+    fn resource_value(&self, index: usize) -> Option<&exact_plan::Value>;
 }
 
 impl<const EDITS: bool, const ROUTES: bool, const SELECT: u16> DataPath
@@ -49,6 +51,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u16> DataPath
     }
     fn work_events(&mut self) -> exact_core_plan::WorkEvents {
         exact_core_plan::WorkEvents::default()
+    }
+    #[cfg(feature = "std")]
+    fn resource_value(&self, _: usize) -> Option<&exact_plan::Value> {
+        None
     }
 }
 
@@ -126,6 +132,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u16> DataPath
         self.session
             .as_mut()
             .map_or_else(exact_core_plan::WorkEvents::default, |s| s.work_events())
+    }
+    #[cfg(feature = "std")]
+    fn resource_value(&self, index: usize) -> Option<&exact_plan::Value> {
+        self.session.as_ref()?.resource_value(index)
     }
 }
 
