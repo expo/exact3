@@ -6,8 +6,12 @@ license.workspace = true
 publish = false
 description = "The interim engine over a plan with an origin collection (LLP 1172.026.006 §9 patch 3)"
 
+[features]
+app-calls = ["dep:exact-engine-calls"]
+
 [dependencies]
 exact-engine-api = { path = "../../api" }
+exact-engine-calls = { path = "../../calls", optional = true }
 exact-collection-door = { path = "../../api/collections" }
 exact-collection-api = { path = "../../../store/collection-api" }
 exact-engine-interim = { path = ".." }

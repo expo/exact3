@@ -29,7 +29,7 @@ exact-session-host = { path = "host" }
 exact-studio = { path = "../studio" }
 exact-collection-api = { path = "../store/collection-api" }
 exact-collection-door = { path = "../engine/api/collections" }
-exact-engine-origin = { path = "../engine/interim/origin" }
+exact-engine-origin = { path = "../engine/interim/origin", features = ["app-calls"] }
 exact-engine-origin-development = { path = "../engine/interim/origin/development" }
 exact-partition-writer = { path = "../engine/partition-writer" }
 exact-origin-start = { path = "../engine/origin-start" }

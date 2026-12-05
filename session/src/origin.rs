@@ -623,10 +623,9 @@ impl<D: Door> Engine for Collected<D> {
 /// Journal replay rebuilds an engine, which an origin session refuses ([`NO_REMAKE`]): its
 /// replay entries are reached only past that refusal, and refuse.
 impl<D: Door> Carries for Collected<D> {
-    /// None: an app call is answered by an app source, and the origin engine's data source
-    /// answers no source call, so it releases none.
+    /// App-source calls released alongside the origin collection (LLP 1210.003 D1).
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
-        vec![]
+        self.engine.take_calls()
     }
     fn dispatch_type(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict> {
         let typed = self.engine.type_from_host(test_id, text);

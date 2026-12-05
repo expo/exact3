@@ -446,7 +446,42 @@ impl CarrierChannel {
                     Ok(compiled) => compiled,
                     Err(why) => {
                         if crate::origin::plain(&app)?.is_none() {
-                            return Err("An origin collection cannot run alongside app.ts here. Use one of them in this app.".into());
+                            let collection =
+                                contract::compile_path_collection_mapped(&app.join("app.contract"))
+                                    .map_err(|e| e.to_string())?;
+                            let plan = collection.plan.plan().encode();
+                            let engine = crate::origin::launch_compiled(
+                                &begun.inbox,
+                                begun.tell.clone(),
+                                &app,
+                                collection,
+                                None,
+                                |worker| worker,
+                            )?;
+                            if Interim::app_sources(&plan)?.is_empty() {
+                                let _ = ready.send(Ok(()));
+                                begun.run(
+                                    engine,
+                                    Box::new(|| Err(crate::origin::NO_REMAKE.into())),
+                                    None,
+                                );
+                                return Ok(());
+                            }
+                            let mut carried = crate::carry(
+                                Err("The app.ts module thread closed. Reopen the session.".into()),
+                                begun.tell.clone(),
+                            );
+                            let inbox = carried.inbox.clone();
+                            let ask =
+                                module(&app, plan, Arc::new(move |heard| inbox.put(0, heard)))?;
+                            carried.running = Some(Running::Module(Box::new(ask)));
+                            let _ = ready.send(Ok(()));
+                            begun.run(
+                                engine,
+                                Box::new(|| Err(crate::origin::NO_REMAKE.into())),
+                                Some(carried),
+                            );
+                            return Ok(());
                         }
                         return Err(why);
                     }

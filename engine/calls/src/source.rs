@@ -62,6 +62,18 @@ impl AppSources {
     pub fn refusal(&self, ticket: Ticket) -> Option<&str> {
         self.refused.get(&ticket).map(String::as_str)
     }
+
+    /// Clear transient landing state and record landed writes for a wrapper `DataSource`.
+    pub fn finish_write<S: DataSource>(
+        &mut self,
+        runner: &Runner<S>,
+        verdict: Verdict,
+        writes: &mut Vec<Write>,
+    ) {
+        self.landing = None;
+        let targets = std::mem::take(&mut self.landed);
+        write_landed(runner, verdict, targets, writes);
+    }
     /// The runner's parse fails the target with `why`, and the commit is refused.
     fn refuse(&mut self, ticket: Ticket, why: String) -> String {
         self.landing = Some(Err(DataError::Interface(why.clone())));

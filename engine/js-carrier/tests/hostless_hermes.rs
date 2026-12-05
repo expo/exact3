@@ -1094,7 +1094,7 @@ fn selection_refuses_both_and_opens_neither() {
 }
 
 #[test]
-fn origin_collection_with_app_ts_is_refused_at_open() {
+fn origin_collection_with_app_ts_runs_both_in_one_session() {
     let fixture = Fixture::new("first");
     let path = fixture.app.join("app.contract");
     let source = r#"shape Note
@@ -1124,16 +1124,29 @@ component Calls
         .sources
         .iter()
         .any(|source| plan.str(source.name) == "compute"));
-    let why = match Live::new(&fixture, options(MODES[0])) {
-        Ok(_) => panic!("the session opened with both an origin collection and app.ts"),
-        Err(why) => why,
-    };
+    let _live = Live::new(&fixture, options(MODES[0]))
+        .expect("LLP 1210.003 D1: origin collection and app.ts co-host in one session");
     assert!(
-        why.contains("app.ts") && why.contains("origin collection"),
-        "{why}"
+        fixture.app.join(".exact/data").exists(),
+        "origin collection partition directory should be created"
     );
-    assert!(!fixture.app.join(".exact/data").exists());
-    assert!(Client::connect(&fixture.session).is_err());
+    let mut client = Client::connect(&fixture.session).unwrap();
+    client.open("/").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let lines = screen(&client);
+        if lines
+            .iter()
+            .any(|l| l.starts_with("Score: ") && l != "Score: ")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for app.ts compute answer alongside origin collection; screen={lines:?}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
 }
 
 #[test]

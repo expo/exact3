@@ -92,11 +92,47 @@ pub struct OriginSource {
     owed_by: Ticket,
     /// An accepted turn left a publication due; the public entry runs it once it returns.
     due: bool,
+    #[cfg(feature = "app-calls")]
+    calls: exact_engine_calls::AppSources,
 }
 
 impl DataSource for OriginSource {
-    fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(name.into()))
+    fn query(&mut self, name: &str, args: &[Value]) -> Result<Value, DataError> {
+        #[cfg(feature = "app-calls")]
+        {
+            self.calls.query(name, args)
+        }
+        #[cfg(not(feature = "app-calls"))]
+        {
+            let _ = args;
+            Err(DataError::UnknownSource(name.into()))
+        }
+    }
+
+    #[cfg(feature = "app-calls")]
+    fn answer(
+        &mut self,
+        store: &mut Store,
+        source: &str,
+        args: &[Value],
+    ) -> Result<exact_runner::Answer, DataError> {
+        self.calls.answer(store, source, args)
+    }
+
+    #[cfg(feature = "app-calls")]
+    fn parse(
+        &mut self,
+        store: &mut Store,
+        source: &str,
+        args: &[Value],
+        outcome: Outcome,
+    ) -> Result<exact_runner::Answer, DataError> {
+        self.calls.parse(store, source, args, outcome)
+    }
+
+    #[cfg(feature = "app-calls")]
+    fn discard(&mut self, token: u64) {
+        self.calls.discard(token);
     }
 
     /// Every runner commit ends here: one that stood keeps its staged points for the
@@ -117,28 +153,80 @@ impl DataSource for OriginSource {
 }
 
 impl TicketHistory for OriginSource {
-    fn finished_ticket(&mut self, _: Ticket, _: Verdict) {}
-    fn ticket_verdict(&self, _: Ticket) -> Option<Verdict> {
-        None
+    fn finished_ticket(&mut self, ticket: Ticket, verdict: Verdict) {
+        #[cfg(feature = "app-calls")]
+        self.calls.finished_ticket(ticket, verdict);
+        #[cfg(not(feature = "app-calls"))]
+        let _ = (ticket, verdict);
+    }
+    fn ticket_verdict(&self, ticket: Ticket) -> Option<Verdict> {
+        #[cfg(feature = "app-calls")]
+        {
+            self.calls.ticket_verdict(ticket)
+        }
+        #[cfg(not(feature = "app-calls"))]
+        {
+            let _ = ticket;
+            None
+        }
     }
 }
 
 impl Answering for OriginSource {
+    #[cfg(feature = "app-calls")]
+    const CALLS: bool = true;
+    #[cfg(not(feature = "app-calls"))]
     const CALLS: bool = false;
     type Clock = Clockless;
     fn fresh() -> Self {
         Self::default()
     }
-    fn issued(&mut self, _: &RequestOut, _: &InterimCapability) -> bool {
-        false
+    fn issued(&mut self, out: &RequestOut, capability: &InterimCapability) -> bool {
+        #[cfg(feature = "app-calls")]
+        {
+            self.calls.issued(out, capability)
+        }
+        #[cfg(not(feature = "app-calls"))]
+        {
+            let _ = (out, capability);
+            false
+        }
     }
     fn released(&mut self) -> Vec<Call<InterimCapability>> {
-        Vec::new()
+        #[cfg(feature = "app-calls")]
+        {
+            self.calls.released()
+        }
+        #[cfg(not(feature = "app-calls"))]
+        {
+            Vec::new()
+        }
     }
-    fn land(&mut self, _: &Plan, _: Ticket, reply: Reply) -> Result<Outcome, String> {
-        http(reply)
+    fn land(&mut self, plan: &Plan, ticket: Ticket, reply: Reply) -> Result<Outcome, String> {
+        #[cfg(feature = "app-calls")]
+        {
+            self.calls.land(plan, ticket, reply)
+        }
+        #[cfg(not(feature = "app-calls"))]
+        {
+            let _ = (plan, ticket);
+            http(reply)
+        }
     }
-    fn wrote(_: &mut Runner<Self>, _: Verdict, _: &mut Vec<exact_engine_api::Write>) {}
+    fn wrote(
+        runner: &mut Runner<Self>,
+        verdict: Verdict,
+        writes: &mut Vec<exact_engine_api::Write>,
+    ) {
+        #[cfg(feature = "app-calls")]
+        {
+            let mut calls = std::mem::take(&mut runner.data().calls);
+            calls.finish_write(runner, verdict, writes);
+            runner.data().calls = calls;
+        }
+        #[cfg(not(feature = "app-calls"))]
+        let _ = (runner, verdict, writes);
+    }
 
     fn turn_recorded(engine: &mut Interim<Self>, verdict: Verdict) {
         let accepted = verdict == Verdict::Accepted;
@@ -408,6 +496,21 @@ impl Collecting {
             }),
             viewport,
         })
+    }
+
+    /// Take app-source calls released by the inner engine (LLP 1210.003 D1).
+    #[cfg(feature = "app-calls")]
+    pub fn take_calls(&mut self) -> Vec<Call<Capability>> {
+        self.engine
+            .take_calls()
+            .into_iter()
+            .map(|call| Call {
+                capability: Capability::Engine(call.capability),
+                target: call.target,
+                source: call.source,
+                args: call.args,
+            })
+            .collect()
     }
 
     fn state(&self) -> Option<&OriginState> {
