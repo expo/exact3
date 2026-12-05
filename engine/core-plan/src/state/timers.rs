@@ -49,6 +49,24 @@ impl Timers {
         self.entries.is_empty()
     }
 
+    /// Resolve the lexical context for a timer whose action writes an arm-owned slot.
+    /// Returns `None` if the timer belongs to an unmounted arm (so it stays disarmed).
+    fn timer_context(p: &Plan, state: &State, action: ActionsId) -> Option<Context<Value>> {
+        let owned = p
+            .action(action)
+            .writes
+            .iter()
+            .map(|w| p.write(w).slot)
+            .find(|&slot| p.slot(slot).owner.is_some());
+        match owned {
+            Some(slot) => state
+                .region
+                .as_ref()
+                .and_then(|r| r.live.context_for_slot(slot.0)),
+            None => Some(Context::default()),
+        }
+    }
+
     /// Re-evaluate every timer's gate and key against the committed state snapshot.
     pub(super) fn sync<const DATA: bool>(p: &Plan, state: &mut State) -> Result<(), Trap> {
         if state.timers.is_empty() {
@@ -60,8 +78,15 @@ impl Timers {
         let mut updates = Vec::new();
         for (i, row) in p.timers.iter().enumerate() {
             let entry = &state.timers.entries[i];
+            let Some(context) = Self::timer_context(p, state, row.action) else {
+                if entry.armed || entry.key.is_some() {
+                    updates.push((i, false, None, row.interval_ms));
+                }
+                continue;
+            };
             let on = if let Some(gate) = &entry.gate {
                 let mut scope = Image::<DATA>::new(state, &changes);
+                scope.context = context.clone();
                 eval(run, gate, p, &mut scope)? == Value::Bool(true)
             } else {
                 !entry.fired_once
@@ -69,6 +94,7 @@ impl Timers {
             let key = if on {
                 if let Some(kb) = &entry.key_body {
                     let mut scope = Image::<DATA>::new(state, &changes);
+                    scope.context = context;
                     let val = eval(run, kb, p, &mut scope)?;
                     key_text(&val)
                 } else {
@@ -141,16 +167,21 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
     pub fn fire_due_timers(&mut self) -> Result<Vec<SlotsId>, ActionError> {
         let mut written = Vec::new();
         for _ in 0..1024 {
-            let action = {
+            let due = {
                 let Some(state) = self.state.as_mut() else {
                     break;
                 };
-                state.timers.pop_due(&self.plan, state.now_ms)
+                state
+                    .timers
+                    .pop_due(&self.plan, state.now_ms)
+                    .and_then(|action| {
+                        Timers::timer_context(&self.plan, state, action).map(|ctx| (action, ctx))
+                    })
             };
-            let Some(action) = action else {
+            let Some((action, context)) = due else {
                 break;
             };
-            let changed = self.invoke(action, &[], Context::default(), |_, _| Ok(()))?;
+            let changed = self.invoke(action, &[], context, |_, _| Ok(()))?;
             written.extend(changed);
         }
         Ok(written)

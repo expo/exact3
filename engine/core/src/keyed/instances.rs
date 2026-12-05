@@ -148,6 +148,13 @@ impl<V: Clone> Instances<V> {
     pub fn site(&self, key: &str) -> Option<&(u32, Context<V>)> {
         self.sites.get(key)
     }
+    /// The live lexical context that owns `slot`, if any mounted arm instance holds it.
+    pub fn context_for_slot(&self, slot: u32) -> Option<Context<V>> {
+        self.frames
+            .values()
+            .find(|f| f.locals.contains_key(&slot))
+            .map(|f| Context(Some(Rc::clone(f))))
+    }
     /// Install a render of some occurrences: every frame and site at or under each of
     /// `replaced`'s prefixes and every field of `dropped` go, then `render`'s come in.
     pub fn patch(&mut self, replaced: &[String], dropped: &[crate::SlotId], render: Self) {
