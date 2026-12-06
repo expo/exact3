@@ -495,11 +495,11 @@ pub(super) fn count_install(install: impl FnOnce()) {
 #[cfg(target_pointer_width = "64")]
 fn the_window_payload_keeps_the_region_and_prepared_sizes() {
     use std::mem::size_of;
-    // `Prepared` holds the committed actions' host commands, 24 bytes.
+    // `Prepared` boxes optional host commands and timer updates behind an 8-byte pointer.
     let (region, prepared) = if cfg!(debug_assertions) {
-        (344, 344)
+        (344, 328)
     } else {
-        (328, 328)
+        (328, 312)
     };
     assert_eq!(size_of::<MountedRegion>(), region);
     assert_eq!(size_of::<Prepared>(), prepared);
@@ -525,8 +525,7 @@ fn install_after_commit_allocates_nothing() {
             region_reads: None,
             names: s.mounted.names.clone(),
             lines: vec!["router push refused: seeded".into()],
-            commands: Vec::new(),
-            timer_updates: Vec::new(),
+            effects: None,
         };
         s.journal.reserve(1);
         let journal = &mut s.journal;

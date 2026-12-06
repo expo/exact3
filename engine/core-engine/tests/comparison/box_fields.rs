@@ -23,7 +23,9 @@ pub(super) fn row(k: K, s: &ComputedStyle) -> Option<RowValue<'static>> {
             Display::Grid => "grid",
             Display::None => "none",
         }),
-        K::PositionType => RowValue::Enum(["static", "relative", "absolute"][s.position as usize]),
+        K::PositionType => {
+            RowValue::Enum(["static", "relative", "absolute", "sticky"][s.position as usize])
+        }
         K::Top | K::Right | K::Bottom | K::Left => dimension(
             s.insets[match k {
                 K::Top => 0,

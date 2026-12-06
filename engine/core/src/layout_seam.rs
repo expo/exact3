@@ -547,6 +547,10 @@ impl LayoutOutput {
     pub(crate) fn has_presentation(self) -> bool {
         self.text != Default::default() || self.relative || self.appearance != 0
     }
+    #[inline]
+    pub fn sticky(self) -> bool {
+        self.appearance & (1 << 4) != 0
+    }
 }
 /// A product with a border-style declaration retains its painted sides.
 pub type BorderReader = fn(&ComputedStyle) -> crate::style_ir::BorderPaint;
@@ -641,7 +645,8 @@ impl LayoutRow {
             content_baseline: self.content_baseline,
             text: style.text,
             appearance: style.appearance
-                | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3),
+                | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
+                | (u8::from(style.position == 3) << 4),
             relative: style.relative,
             parent: self.parent,
             rect: self.rect,

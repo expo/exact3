@@ -248,7 +248,7 @@ impl StylePropId {
             Self::WEIGHT => matches!(v, Keyword(1..=1000) | HeadingWeight),
             Self::TEXT_ALIGN => matches!(v, Keyword(1..=6)),
             Self::APPEARANCE => matches!(v, Keyword(1..=2)),
-            Self::POSITION => matches!(v, Keyword(0..=2)),
+            Self::POSITION => matches!(v, Keyword(0..=3)),
             Self::BOX_SIZING | Self::SHORTHAND => matches!(v, Keyword(0 | 1)),
             Self(id) => id >= 0x8000,
         }

@@ -600,6 +600,10 @@ impl MountedRegion {
     }
 }
 
+struct PreparedEffects {
+    commands: Vec<(String, Vec<Value>)>,
+    timer_updates: Vec<timers::TimerUpdate>,
+}
 struct Prepared {
     candidate: Candidate<Value>,
     region_reads: Option<RegionChange>,
@@ -608,8 +612,7 @@ struct Prepared {
     runs: usize,
     lines: Vec<String>,
     work: Option<Box<dyn core::any::Any>>,
-    commands: Vec<(String, Vec<Value>)>,
-    timer_updates: Vec<timers::TimerUpdate>,
+    effects: Option<Box<PreparedEffects>>,
 }
 
 #[derive(Default)]
@@ -634,7 +637,11 @@ fn install<const DATA: bool, const SELECT: u32>(
     }
     sites.names = prepared.names;
     journal.extend(prepared.lines);
-    for (name, args) in prepared.commands {
+    let (commands, timer_updates) = match prepared.effects {
+        Some(effects) => (effects.commands, effects.timer_updates),
+        None => (Vec::new(), Vec::new()),
+    };
+    for (name, args) in commands {
         if name == "showModal" {
             if let Some(id) = args.first().and_then(Value::as_str) {
                 state.open_modals.retain(|existing| existing != id);
@@ -648,8 +655,8 @@ fn install<const DATA: bool, const SELECT: u32>(
         state.commands.push((name, args));
     }
     prepared.candidate.install(&mut state.graph);
-    if const { SELECT & crate::TIMERS != 0 } && !prepared.timer_updates.is_empty() {
-        timers::apply(&mut state.timers, prepared.timer_updates);
+    if const { SELECT & crate::TIMERS != 0 } && !timer_updates.is_empty() {
+        timers::apply(&mut state.timers, timer_updates);
     }
     if let (true, Some(work)) = (DATA, prepared.work) {
         state
@@ -1073,7 +1080,7 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         let (order, marker) = translate::schedule(p, links.regions);
         let stateful = needs_session(p, used, links.opcodes);
         if SELECT & crate::MOUNTED_STYLE != 0 {
-            session.styles = crate::baked::mount_operands(p, links, stateful);
+            session.styles = crate::baked::mount_operands(&session.plan, links, stateful);
         }
         let layout = translate::scene::<SELECT>(
             p,

@@ -4,41 +4,41 @@ fixtures	16
 plan	apple-alerts	app	0	0
 plan	apple-appearance	app	0	0
 plan	apple-fields	app	0	0
-plan	apple-images	app	5	13	layout.image-paint-order=1 node.Image=5 prop.imageSource=5 regions.arm-shape=1 style-binding.computed=1
+plan	apple-images	app	4	12	layout.image-paint-order=1 node.Image=5 prop.imageSource=5 regions.arm-shape=1
 plan	apple-list	app	0	0
 plan	apple-navigation	app	4	4	layout.image-paint-order=1 node.Image=1 prop.imageSource=1 regions.arm-shape=1
 plan	apple-tabs	app	0	0
 plan	apple-text	app	0	0
 plan	apple-vectors	app	12	30	node.Svg=5 node.SvgCircle=1 node.SvgPath=5 regions.arm-shape=1 style.cx=1 style.cy=1 style.fill=5 style.r=1 style.stroke=3 style.stroke_linecap=3 style.stroke_linejoin=1 style.stroke_width=3
-plan	caltrain	app	33	127	completion.endActivity=2 completion.exactActivities=1 completion.exactDelivery=1 completion.exactTime=1 completion.startActivity=2 completion.updateActivity=1 handlers.event.blur=4 handlers.event.focus=12 handlers.event.hover=12 handlers.event.key=4 handlers.event.load=2 handlers.event.message=2 layout.image-paint-order=3 node.Canvas=7 node.Head=1 node.Image=3 node.WebView=2 nodes.surface=7 prop.imageSource=3 regions.arm-shape=1 resource.exactActivities=1 resource.exactDelivery=1 resource.exactTime=1 send.endActivity=2 send.startActivity=2 send.updateActivity=1 style-binding.computed=1 style-binding.control-inheritance=1 style.accent_color=1 style.color_scheme=3 surfaces.mode.positional=7 table.surface_args=28 table.surfaces=7
+plan	caltrain	app	26	90	completion.endActivity=2 completion.exactActivities=1 completion.exactDelivery=1 completion.exactTime=1 completion.startActivity=2 completion.updateActivity=1 layout.image-paint-order=3 node.Canvas=7 node.Head=1 node.Image=3 node.WebView=2 nodes.surface=7 prop.imageSource=3 regions.arm-shape=1 resource.exactActivities=1 resource.exactDelivery=1 resource.exactTime=1 send.endActivity=2 send.startActivity=2 send.updateActivity=1 style-binding.control-inheritance=1 style.accent_color=1 style.color_scheme=3 surfaces.mode.positional=7 table.surface_args=28 table.surfaces=7
 plan	caltrain	departure	7	23	header.snapshot_entry=1 layout.image-paint-order=1 node.Image=1 opcode.NativeProps=8 prop.imageSource=1 table.activity_slots=8 value.prop.datetime=3
-plan	caltrain	next-trains	5	8	header.snapshot_entry=1 header.snapshot_refresh=1 regions.style-binding.computed=1 style-binding.computed=2 value.prop.datetime=3
+plan	caltrain	next-trains	3	5	header.snapshot_entry=1 header.snapshot_refresh=1 value.prop.datetime=3
 plan	caltrain	service-alert	7	28	header.snapshot_entry=1 layout.image-paint-order=3 node.Image=3 opcode.NativeProps=8 prop.imageSource=3 table.activity_slots=8 value.prop.datetime=2
 plan	caltrain	watch	7	8	completion.exactTime=1 layout.image-paint-order=1 node.Image=1 prop.imageSource=1 regions.arm-shape=1 resource.exactTime=1 value.prop.datetime=2
 plan	chronobounce	app	7	7	completion.exactSurface=1 node.Canvas=1 nodes.surface=1 regions.container=1 resource.exactSurface=1 surfaces.mode.named=1 table.surfaces=1
-plan	duo-lab	app	54	492	handlers.event.blur=3 handlers.event.focus=2 handlers.event.heightrelease=1 layout.image-paint-order=12 list.grouped-cells=2 list.row-image=1 node.Image=12 opcode.NativeProps=5 prop.imageSource=12 prop.popover=6 prop.popovertarget=23 prop.popovertargetaction=17 regions.style-binding.computed=1 style-binding.computed=69 style.corner_shape=8 style.hyphens=13 style.overflow_wrap=19 style.position_area=4 style.touch_action=1 style.transition=1 table.hatches=4 table.icons=3 value.prop.type=1 value.style.background_color=10 value.style.border_color_bottom=8 value.style.border_color_left=8 value.style.border_color_right=8 value.style.border_color_top=8 value.style.border_radius_bottom_left=8 value.style.border_radius_bottom_right=8 value.style.border_radius_top_left=8 value.style.border_radius_top_right=8 value.style.border_style_bottom=8 value.style.border_style_left=8 value.style.border_style_right=8 value.style.border_style_top=8 value.style.border_width_bottom=8 value.style.border_width_left=8 value.style.border_width_right=8 value.style.border_width_top=8 value.style.height=1 value.style.left=1 value.style.margin_bottom=8 value.style.margin_left=10 value.style.margin_right=10 value.style.margin_top=1 value.style.max_width=8 value.style.padding_bottom=25 value.style.padding_left=12 value.style.padding_right=12 value.style.padding_top=27 value.style.row_gap=8 value.style.top=1 value.style.width=10
+plan	duo-lab	app	49	410	layout.image-paint-order=12 list.grouped-cells=2 list.row-image=1 node.Image=12 opcode.NativeProps=5 prop.imageSource=12 prop.popover=6 prop.popovertarget=23 prop.popovertargetaction=17 regions.style-binding.computed=1 style-binding.computed=2 style.corner_shape=8 style.hyphens=13 style.overflow_wrap=19 style.position_area=4 style.touch_action=1 style.transition=1 table.hatches=4 table.icons=3 value.prop.type=1 value.style.background_color=10 value.style.border_color_bottom=8 value.style.border_color_left=8 value.style.border_color_right=8 value.style.border_color_top=8 value.style.border_radius_bottom_left=8 value.style.border_radius_bottom_right=8 value.style.border_radius_top_left=8 value.style.border_radius_top_right=8 value.style.border_style_bottom=8 value.style.border_style_left=8 value.style.border_style_right=8 value.style.border_style_top=8 value.style.border_width_bottom=8 value.style.border_width_left=8 value.style.border_width_right=8 value.style.border_width_top=8 value.style.height=1 value.style.left=1 value.style.margin_left=10 value.style.margin_right=10 value.style.max_width=8 value.style.padding_bottom=25 value.style.padding_left=12 value.style.padding_right=12 value.style.padding_top=27 value.style.row_gap=8 value.style.top=1 value.style.width=10
 plan	forma-starter	app	3	3	layout.image-paint-order=1 node.Image=1 prop.imageSource=1
 plan	hello	app	0	0
 plan	navigation-forms	app	4	4	layout.image-paint-order=1 node.Image=1 prop.imageSource=1 regions.arm-shape=1
 plan	notes	app	0	0
-plan	plant-life	app	11	53	completion.exactSurface=1 layout.image-paint-order=10 node.Canvas=1 node.Image=10 nodes.surface=1 prop.imageSource=10 regions.container=1 resource.exactSurface=1 style-binding.computed=16 surfaces.mode.named=1 table.surfaces=1
+plan	plant-life	app	10	37	completion.exactSurface=1 layout.image-paint-order=10 node.Canvas=1 node.Image=10 nodes.surface=1 prop.imageSource=10 regions.container=1 resource.exactSurface=1 surfaces.mode.named=1 table.surfaces=1
 plan	product-tabs	app	0	0
-plan	shop	app	23	176	handlers.event.scroll=1 layout.image-paint-order=8 list.row-image=2 node.Image=8 node.Svg=15 node.SvgCircle=6 node.SvgPath=21 prop.imageSource=8 regions.arm-shape=1 style-binding.control-inheritance=3 style.aspect_ratio=6 style.cx=6 style.cy=6 style.fill=15 style.r=6 style.stroke=15 style.stroke_linecap=15 style.stroke_linejoin=15 style.stroke_width=15 value.style.border_color_bottom=1 value.style.border_color_left=1 value.style.border_color_right=1 value.style.border_color_top=1
+plan	shop	app	21	172	layout.image-paint-order=8 list.row-image=2 node.Image=8 node.Svg=15 node.SvgCircle=6 node.SvgPath=21 prop.imageSource=8 regions.arm-shape=1 style.aspect_ratio=6 style.cx=6 style.cy=6 style.fill=15 style.r=6 style.stroke=15 style.stroke_linecap=15 style.stroke_linejoin=15 style.stroke_width=15 value.style.border_color_bottom=1 value.style.border_color_left=1 value.style.border_color_right=1 value.style.border_color_top=1
 plan	studio	app	0	0
 plan	studio	whole.contract	0	0
-plan	web-fixture	app	13	58	layout.image-paint-order=3 node.Head=8 node.Image=3 prop.headTitle=8 prop.imageSource=3 regions.arm-shape=1 routes.render.request=2 style-binding.computed=2 style-binding.control-inheritance=15 value.prop.semanticTag.table=1 value.prop.semanticTag.td=6 value.prop.semanticTag.th=2 value.prop.semanticTag.tr=4
+plan	web-fixture	app	10	39	layout.image-paint-order=3 node.Head=8 node.Image=3 prop.headTitle=8 prop.imageSource=3 regions.arm-shape=1 value.prop.semanticTag.table=1 value.prop.semanticTag.td=6 value.prop.semanticTag.th=2 value.prop.semanticTag.tr=4
 plan	web-fixture/back-hint	app	0	0
 plan	web-fixture/clock	app	0	0
 plan	web-fixture/counter	app	0	0
-plan	web-fixture/data	app	2	3	regions.style-binding.computed=1 style-binding.control-inheritance=2
+plan	web-fixture/data	app	0	0
 plan	web-fixture/delivery-mount	app	0	0
 plan	web-fixture/delivery-turn	app	0	0
-plan	web-fixture/delivery-turn/startup	app	1	1	routes.render.request=1
+plan	web-fixture/delivery-turn/startup	app	0	0
 plan	web-fixture/dialog-command	app	0	0
 plan	web-fixture/draft	app	0	0
 plan	web-fixture/dynamic-controls	app	0	0
-plan	web-fixture/events	app	8	8	handlers.event.blur=1 handlers.event.focus=1 handlers.event.focusin=1 handlers.event.focusout=1 handlers.event.key=1 handlers.event.keycapture=1 handlers.event.keyup=1 handlers.event.scroll=1
-plan	web-fixture/events	paging.contract	8	8	handlers.event.blur=1 handlers.event.focus=1 handlers.event.focusin=1 handlers.event.focusout=1 handlers.event.key=1 handlers.event.keycapture=1 handlers.event.keyup=1 handlers.event.scroll=1
+plan	web-fixture/events	app	0	0
+plan	web-fixture/events	paging.contract	0	0
 plan	web-fixture/expr	app	0	0
 plan	web-fixture/feed	app	0	0
 plan	web-fixture/finite-values	app	0	0
@@ -47,7 +47,7 @@ plan	web-fixture/form/items	app	0	0
 plan	web-fixture/layout-defaults	app	0	0
 plan	web-fixture/list-default	app	0	0
 plan	web-fixture/list-window	app	0	0
-plan	web-fixture/long-list	app	3	3	value.prop.href=1 value.style.position_type=1 value.style.text_color=1
+plan	web-fixture/long-list	app	1	1	value.prop.href=1
 plan	web-fixture/navigation-shell	app	0	0
 plan	web-fixture/nodes	app	5	5	node.Image=1 node.Svg=1 node.SvgCircle=1 node.SvgPath=1 prop.imageSource=1
 plan	web-fixture/nodes	live.contract	4	4	node.Svg=1 node.SvgCircle=1 node.SvgPath=1 regions.arm-shape=1
@@ -66,7 +66,7 @@ plan	web-fixture/routed-items	app	0	0
 plan	web-fixture/routes	app	0	0
 plan	web-fixture/routes/gates	app	0	0
 plan	web-fixture/routes/gates	boolean.contract	0	0
-plan	web-fixture/routes/links	app	2	3	regions.style-binding.computed=1 style-binding.computed=2
+plan	web-fixture/routes/links	app	0	0
 plan	web-fixture/routes/navigate	app	0	0
 plan	web-fixture/saves	app	0	0
 plan	web-fixture/shadow	app	0	0
@@ -88,21 +88,21 @@ plan	web-fixture/turn-startup/slots	app	0	0
 plan	web-fixture/value-projections	app	0	0
 plan	web-fixture/viewport-pointer	app	0	0
 plan	web-fixture/viewport-pointer/style	app	0	0
-plan	web-fixture/words-beside-live	app	3	6	regions.style-binding.computed=1 style-binding.computed=1 style-binding.control-inheritance=4
+plan	web-fixture/words-beside-live	app	0	0
 plan	web-fixture/wprops	alerts.contract	0	0
-plan	web-fixture/wprops	app	5	8	layout.image-paint-order=2 layout.positioned-viewport-geometry=1 node.Image=2 prop.imageSource=2 regions.arm-shape=1
+plan	web-fixture/wprops	app	4	7	layout.image-paint-order=2 node.Image=2 prop.imageSource=2 regions.arm-shape=1
 plan	web-fixture/wprops	navigation.contract	0	0
 plan	web-fixture/wprops	nested.contract	0	0
 plan	web-fixture/wprops	state.contract	2	2	node.Image=1 prop.imageSource=1
 plan	web-fixture/wprops	symbols-live.contract	3	3	node.Image=1 prop.imageSource=1 regions.arm-shape=1
 plan	web-fixture/wprops	tint.contract	3	3	node.Svg=1 node.SvgPath=1 style.fill=1
-app	caltrain	39	194	completion.endActivity=2 completion.exactActivities=1 completion.exactDelivery=1 completion.exactTime=2 completion.startActivity=2 completion.updateActivity=1 handlers.event.blur=4 handlers.event.focus=12 handlers.event.hover=12 handlers.event.key=4 handlers.event.load=2 handlers.event.message=2 header.snapshot_entry=3 header.snapshot_refresh=1 layout.image-paint-order=8 node.Canvas=7 node.Head=1 node.Image=8 node.WebView=2 nodes.surface=7 opcode.NativeProps=16 prop.imageSource=8 regions.arm-shape=2 regions.style-binding.computed=1 resource.exactActivities=1 resource.exactDelivery=1 resource.exactTime=2 send.endActivity=2 send.startActivity=2 send.updateActivity=1 style-binding.computed=3 style-binding.control-inheritance=1 style.accent_color=1 style.color_scheme=3 surfaces.mode.positional=7 table.activity_slots=16 table.surface_args=28 table.surfaces=7 value.prop.datetime=10
+app	caltrain	31	154	completion.endActivity=2 completion.exactActivities=1 completion.exactDelivery=1 completion.exactTime=2 completion.startActivity=2 completion.updateActivity=1 header.snapshot_entry=3 header.snapshot_refresh=1 layout.image-paint-order=8 node.Canvas=7 node.Head=1 node.Image=8 node.WebView=2 nodes.surface=7 opcode.NativeProps=16 prop.imageSource=8 regions.arm-shape=2 resource.exactActivities=1 resource.exactDelivery=1 resource.exactTime=2 send.endActivity=2 send.startActivity=2 send.updateActivity=1 style-binding.control-inheritance=1 style.accent_color=1 style.color_scheme=3 surfaces.mode.positional=7 table.activity_slots=16 table.surface_args=28 table.surfaces=7 value.prop.datetime=10
 app	studio	0	0
-app	web-fixture/events	8	16	handlers.event.blur=2 handlers.event.focus=2 handlers.event.focusin=2 handlers.event.focusout=2 handlers.event.key=2 handlers.event.keycapture=2 handlers.event.keyup=2 handlers.event.scroll=2
+app	web-fixture/events	0	0
 app	web-fixture/nodes	6	9	node.Image=1 node.Svg=2 node.SvgCircle=2 node.SvgPath=2 prop.imageSource=1 regions.arm-shape=1
 app	web-fixture/requests	0	0
 app	web-fixture/routes/gates	0	0
-app	web-fixture/wprops	8	16	layout.image-paint-order=2 layout.positioned-viewport-geometry=1 node.Image=4 node.Svg=1 node.SvgPath=1 prop.imageSource=4 regions.arm-shape=2 style.fill=1
+app	web-fixture/wprops	7	15	layout.image-paint-order=2 node.Image=4 node.Svg=1 node.SvgPath=1 prop.imageSource=4 regions.arm-shape=2 style.fill=1
 used	command.blur	2
 used	command.deliveryActivate	1
 used	command.focus	4
@@ -155,7 +155,6 @@ used	header.snapshot_refresh	1
 used	header.surface	95
 used	layout.image-paint-order	47
 used	layout.positioned-paint-order	35
-used	layout.positioned-viewport-geometry	1
 used	list.grouped-cells	2
 used	list.row-image	3
 used	mutations.assigned	2
@@ -313,7 +312,7 @@ used	regions.container	2
 used	regions.kind.each	178
 used	regions.kind.match	29
 used	regions.kind.when	390
-used	regions.style-binding.computed	5
+used	regions.style-binding.computed	1
 used	resource.exactActivities	1
 used	resource.exactDelivery	1
 used	resource.exactSurface	2
@@ -389,8 +388,8 @@ used	stdlib.toString	799
 used	stdlib.toUpperCase	1
 used	stdlib.top	75
 used	stdlib.trim	8
-used	style-binding.computed	94
-used	style-binding.control-inheritance	25
+used	style-binding.computed	2
+used	style-binding.control-inheritance	1
 used	style-binding.implied	4173
 used	style.accent_color	1
 used	style.align_items	190
@@ -558,32 +557,23 @@ used	value.style.border_width_right	8
 used	value.style.border_width_top	8
 used	value.style.height	1
 used	value.style.left	1
-used	value.style.margin_bottom	8
 used	value.style.margin_left	10
 used	value.style.margin_right	10
-used	value.style.margin_top	1
 used	value.style.max_width	8
 used	value.style.padding_bottom	25
 used	value.style.padding_left	12
 used	value.style.padding_right	12
 used	value.style.padding_top	27
-used	value.style.position_type	1
 used	value.style.row_gap	8
-used	value.style.text_color	1
 used	value.style.top	1
 used	value.style.width	10
 missing	node.Image	12	55
 missing	prop.imageSource	12	55
 missing	layout.image-paint-order	10	47
 missing	regions.arm-shape	9	11
-missing	style-binding.computed	7	94
-missing	style-binding.control-inheritance	5	25
-missing	regions.style-binding.computed	5	5
 missing	node.SvgPath	4	29
 missing	node.Svg	4	23
 missing	style.fill	3	21
-missing	handlers.event.focus	3	16
-missing	handlers.event.blur	3	9
 missing	node.Canvas	3	9
 missing	node.SvgCircle	3	9
 missing	nodes.surface	3	9
@@ -601,10 +591,7 @@ missing	value.style.border_color_top	2	9
 missing	style.cx	2	7
 missing	style.cy	2	7
 missing	style.r	2	7
-missing	handlers.event.key	2	6
-missing	handlers.event.scroll	2	3
 missing	list.row-image	2	3
-missing	routes.render.request	2	3
 missing	completion.exactSurface	2	2
 missing	regions.container	2	2
 missing	resource.exactSurface	2	2
@@ -617,7 +604,6 @@ missing	style.overflow_wrap	1	19
 missing	prop.popovertargetaction	1	17
 missing	table.activity_slots	1	16
 missing	style.hyphens	1	13
-missing	handlers.event.hover	1	12
 missing	value.style.padding_left	1	12
 missing	value.style.padding_right	1	12
 missing	value.prop.datetime	1	10
@@ -639,7 +625,6 @@ missing	value.style.border_width_bottom	1	8
 missing	value.style.border_width_left	1	8
 missing	value.style.border_width_right	1	8
 missing	value.style.border_width_top	1	8
-missing	value.style.margin_bottom	1	8
 missing	value.style.max_width	1	8
 missing	value.style.row_gap	1	8
 missing	surfaces.mode.positional	1	7
@@ -655,27 +640,22 @@ missing	table.icons	1	3
 missing	completion.endActivity	1	2
 missing	completion.exactTime	1	2
 missing	completion.startActivity	1	2
-missing	handlers.event.focusin	1	2
-missing	handlers.event.focusout	1	2
-missing	handlers.event.keycapture	1	2
-missing	handlers.event.keyup	1	2
-missing	handlers.event.load	1	2
-missing	handlers.event.message	1	2
 missing	list.grouped-cells	1	2
 missing	node.WebView	1	2
 missing	resource.exactTime	1	2
 missing	send.endActivity	1	2
 missing	send.startActivity	1	2
+missing	style-binding.computed	1	2
 missing	value.prop.semanticTag.th	1	2
 missing	completion.exactActivities	1	1
 missing	completion.exactDelivery	1	1
 missing	completion.updateActivity	1	1
-missing	handlers.event.heightrelease	1	1
 missing	header.snapshot_refresh	1	1
-missing	layout.positioned-viewport-geometry	1	1
+missing	regions.style-binding.computed	1	1
 missing	resource.exactActivities	1	1
 missing	resource.exactDelivery	1	1
 missing	send.updateActivity	1	1
+missing	style-binding.control-inheritance	1	1
 missing	style.accent_color	1	1
 missing	style.touch_action	1	1
 missing	style.transition	1	1
@@ -684,8 +664,4 @@ missing	value.prop.semanticTag.table	1	1
 missing	value.prop.type	1	1
 missing	value.style.height	1	1
 missing	value.style.left	1	1
-missing	value.style.margin_top	1	1
-missing	value.style.position_type	1	1
-missing	value.style.text_color	1	1
 missing	value.style.top	1	1
-refused	routes.render.request	2	3

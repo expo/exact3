@@ -21,10 +21,12 @@ pub(super) enum Binding {
     Paint(crate::paint::PaintField),
     Style(StylePropId, StyleValue),
     Linked(StylePropId, StyleValue),
+    Clear(StylePropId),
 }
 
 pub(super) fn href(s: &str) -> bool {
     s.is_empty()
+        || (!cfg!(exact_native) && s.starts_with('#'))
         || (s.starts_with('/') && !s.starts_with("//"))
         || s.split_once(':').is_some_and(|(scheme, _)| {
             !scheme.is_empty()
@@ -169,6 +171,7 @@ fn binding_in<const SELECT: u32>(
                     None
                 }
                 crate::Declaration::Set(v) => Some(Binding::Linked(id, v)),
+                crate::Declaration::Clear => Some(Binding::Clear(id)),
                 _ => None,
             }
         }
@@ -320,6 +323,7 @@ pub(super) fn scene<const SELECT: u32>(
                 .ok_or(key)?
             {
                 Binding::NoLayout | Binding::Paint(_) => {}
+                Binding::Clear(property) => rules.retain(|r| r.property != property),
                 Binding::Text(s) => text = Some(s),
                 Binding::Style(property, value) | Binding::Linked(property, value) => {
                     rules.push(StyleRule {

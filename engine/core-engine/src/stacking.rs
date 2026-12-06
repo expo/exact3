@@ -79,6 +79,7 @@ impl Inputs {
             .filter(|_| positioned || item)
             .map(|z| z.clamp(-Z_MAX, Z_MAX));
         let authored = z.is_some()
+            || layout.is_some_and(|l| l.sticky())
             || paint
                 .as_ref()
                 .and_then(|p| p.opacity)

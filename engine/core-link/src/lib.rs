@@ -112,7 +112,7 @@ fn delivered(p: &Plan) -> impl Iterator<Item = (u32, u32)> {
 /// The paint unit of a session that can load any plan: its walk passes by every row of
 /// the admission table with no unit.
 const BOUND_PAINT: paint::PaintUnit =
-    paint::bound_with::<{ exact_core_plan::UNREAD_ROWS | exact_core_plan::GUARD_CALLS }>();
+    paint::dynamic_bound_with::<{ exact_core_plan::UNREAD_ROWS | exact_core_plan::GUARD_CALLS }>();
 
 /// The columns a session may be given.
 const METRIC_COLUMNS: [StyleColumn; 6] = [

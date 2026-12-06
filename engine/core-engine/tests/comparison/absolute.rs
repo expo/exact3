@@ -377,6 +377,11 @@ fn edits_the_rules_cannot_follow_are_refused_at_admission() {
     let open_height = format!("{app}    view width=\"100%\" height=\"100%\"\n      view position=\"relative\" width=200 height=(v.length + 10)\n        view position=\"absolute\" inset=0\n          text v input=go testId=\"label\"\n");
     let plan = contract::compile(&open_height).unwrap();
     let missing = exact_core_link::admit(&plan).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+
+    let open_overflow = format!("{app}    view width=\"100%\" height=\"100%\"\n      view position=\"relative\" width=200 overflow-x=(v == \"1\" ? \"hidden\" : v)\n        view position=\"absolute\" inset=0\n          text v input=go testId=\"label\"\n");
+    let plan = contract::compile(&open_overflow).unwrap();
+    let missing = exact_core_link::admit(&plan).unwrap().missing;
     assert!(
         missing.contains_key("style-binding.computed"),
         "{missing:?}"

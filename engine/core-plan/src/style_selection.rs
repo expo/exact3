@@ -94,9 +94,9 @@ pub(super) fn stacking_style(b: &BindingsRow) -> bool {
             .any(|&id| b.id == id as u16)
 }
 
-pub(super) fn plain_button_colour(p: &Plan, id: u32, node: &exact_plan::NodesRow) -> bool {
-    use crate::vocab::{NodeType, StyleId};
-    use exact_plan::{NodesId, Opcode, StrId};
+pub(super) fn plain_button_colour(p: &Plan, _id: u32, node: &exact_plan::NodesRow) -> bool {
+    use crate::vocab::StyleId;
+    use exact_plan::{Opcode, StrId};
     crate::sites::button_box(p, node)
         && node
             .bindings
@@ -109,10 +109,6 @@ pub(super) fn plain_button_colour(p: &Plan, id: u32, node: &exact_plan::NodesRow
                     && crate::direct(p.code(b.expr), Opcode::Str)
                         .is_some_and(|s| p.str(StrId(s)) == "none")
             })
-        && p.nodes.iter().all(|n| {
-            n.node_type == NodeType::Text as u8
-                || exact_core_regions::template::layout_parent(p, &n) != Some(NodesId(id))
-        })
 }
 
 pub(super) fn percent_block_offset<const SELECT: u32>(
@@ -200,10 +196,11 @@ pub(super) fn positioned_gaps<const SELECT: u32>(
     use exact_core::layout_seam::eligibility::{paint_gaps, PositionedGap};
     paint_gaps(boxes, layout_parent, |node, reason| {
         let declaration = exact_plan::NodesId(node as u32);
-        // Terminal modal dialogs are re-anchored directly against the terminal viewport
-        // by host/terminal's overlay layer, independent of root containing-block height.
+        // Terminal and native modal dialogs are anchored against the viewport
+        // out of flow, independent of the document root's containing block.
         if matches!(reason, PositionedGap::ViewportGeometry { .. })
-            && is_terminal_dialog(p, links, declaration)
+            && (is_terminal_dialog(p, links, declaration)
+                || crate::sites::dialog_block(p, &p.node(declaration)))
         {
             return;
         }

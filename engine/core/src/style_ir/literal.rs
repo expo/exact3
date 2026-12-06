@@ -150,6 +150,7 @@ pub fn value_in(
             Some(V::Keyword(1))
         }
         (P::POSITION, Literal::Str("absolute")) => Some(V::Keyword(2)),
+        (P::POSITION, Literal::Str("sticky")) => Some(V::Keyword(3)),
         (P::SHRINK | P::FLEX_GROW, Literal::Number(n))
             if n == 0. || (1. / 1048576. ..=1048576.).contains(&n) =>
         {

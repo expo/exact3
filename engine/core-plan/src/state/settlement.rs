@@ -25,7 +25,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         let state = self.state.as_mut().ok_or(ActionError::MissingRouter)?;
         let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
-        let publish_row = crate::field::repeated::<SELECT>(state.columns::<SELECT>(), paint_rows);
+        let publish_row =
+            crate::field::repeated::<SELECT>(&self.plan, state.columns::<SELECT>(), paint_rows);
         let mut refusal = None;
         let mut refuse = |error, fault| {
             refusal = Some(error);
@@ -274,6 +275,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         return Err(CoreFault::InvalidPlan);
                     }
                     Destination::Style(site, field, ref forms, view, _) => forms.publish(
+                        &self.plan,
+                        paint_rows,
                         turn,
                         site,
                         field,
@@ -489,6 +492,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             };
             // Every write, reader, ticket, cancellation and writer count is staged here.
             before_settlement(turn, state)?;
+            let effects = (!commands.is_empty() || !timer_updates.is_empty()).then(|| {
+                Box::new(PreparedEffects {
+                    commands,
+                    timer_updates,
+                })
+            });
             Ok((
                 Prepared {
                     candidate,
@@ -497,8 +506,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     runs,
                     lines,
                     work,
-                    commands,
-                    timer_updates,
+                    effects,
                 },
                 written,
             ))

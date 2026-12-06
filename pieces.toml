@@ -271,6 +271,7 @@ grow = [
   [207, "Reconcile engine piece ceiling after Core interval timer and scroll-snap merges onto main."],
   [259, "Implement Core late slots, replaced image intrinsic sizing (LayoutKind::Image), and auto-repeat/rem grid column templates with Core-vs-Interim comparison tests."],
   [262, "Implement Core commands, native modal dialog containing blocks (LayoutKind::Dialog), general commandfor/command invocations, and native dialog events with Core-vs-Interim tests."],
+  [390, "Admit open computed layout/paint styles, sticky positioning, literal CSS clears, request-rendered routes, and remaining event handlers in Core with Core-vs-Interim tests."],
 ]
 
 [[piece]]

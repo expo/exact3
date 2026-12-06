@@ -212,6 +212,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     }
     let mut links = links;
     let publish_row = crate::field::repeated::<SELECT>(
+        p,
         links.selected_columns::<SELECT>(),
         session.styles.as_ref().and_then(|s| s.paint()),
     );
@@ -399,6 +400,8 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
                 let target = if let Some(forms) = forms {
                     let view = index as u32 + 1;
                     forms.publish(
+                        p,
+                        session.styles.as_ref().and_then(|s| s.paint()),
                         turn,
                         site,
                         field,

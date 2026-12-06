@@ -535,11 +535,12 @@ impl super::TextNode {
         {
             return None;
         }
-        let policy = host_policy
-            || self
-                .properties
-                .string(StringProperty::ImageSource)
-                .is_some_and(|s| s.starts_with("symbol:"));
+        let policy = !l.sticky()
+            && (host_policy
+                || self
+                    .properties
+                    .string(StringProperty::ImageSource)
+                    .is_some_and(|s| s.starts_with("symbol:")));
         (l.relative || policy).then_some((l.relative, policy))
     }
 }

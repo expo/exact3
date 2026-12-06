@@ -37,6 +37,7 @@ pub enum Tint {
 #[derive(Default)]
 pub struct PaintInputs<'a> {
     pub shadows: &'a [ShadowLayer],
+    pub owned_shadows: Option<ShadowList>,
     pub background: [u32; 2],
     /// One plus the schema colour role of the background and each physical side.
     pub roles: [u8; 5],
@@ -188,6 +189,7 @@ enum Op {
     Shadows(ShadowList),
     Empty,
 }
+#[derive(Clone, Copy)]
 struct Scalar {
     apply: Apply,
     index: usize,
@@ -200,6 +202,9 @@ enum Source {
     Regional {
         ordinal: u16,
         ops: core::ops::Range<usize>,
+    },
+    Dynamic {
+        ordinal: u16,
     },
 }
 
@@ -248,11 +253,72 @@ impl Op {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum DynamicKey {
+    None,
+    Number(u64),
+    Str(String),
+}
+
+struct DynamicPaint {
+    parse: StyleLink,
+    bindings: BTreeMap<(u32, u16), exact_plan::BindingsRow>,
+    ops: core::cell::RefCell<Vec<Op>>,
+    keys: core::cell::RefCell<BTreeMap<(u16, bool, DynamicKey), u32>>,
+}
+
+impl DynamicPaint {
+    fn intern_binding(
+        &self,
+        plan: &Plan,
+        binding: &exact_plan::BindingsRow,
+        value: &exact_plan::Value,
+    ) -> Option<u32> {
+        let key = match value {
+            exact_plan::Value::Option(None) => DynamicKey::None,
+            exact_plan::Value::Number(n) => DynamicKey::Number(n.to_bits()),
+            v => DynamicKey::Str(v.as_str()?.to_owned()),
+        };
+        if let Some(&idx) = self
+            .keys
+            .borrow()
+            .get(&(binding.id, binding.written, key.clone()))
+        {
+            return Some(idx);
+        }
+        let decl = if matches!(value, exact_plan::Value::Option(None)) {
+            Declaration::Clear
+        } else {
+            (self.parse)(plan, binding, value)?
+        };
+        let op = Op::from(decl)?;
+        let mut ops = self.ops.borrow_mut();
+        let idx = u32::try_from(ops.len()).ok()?;
+        ops.push(op);
+        self.keys
+            .borrow_mut()
+            .insert((binding.id, binding.written, key), idx);
+        Some(idx)
+    }
+
+    fn intern(
+        &self,
+        plan: &Plan,
+        declaration: u32,
+        ordinal: u16,
+        value: &exact_plan::Value,
+    ) -> Option<u32> {
+        let binding = self.bindings.get(&(declaration, ordinal))?;
+        self.intern_binding(plan, binding, value)
+    }
+}
+
 pub struct PaintRows {
     /// A clear bit proves that the declaration has no paint. Collisions use the map.
     declarations: u64,
     entries: HashMap<u32, Box<[Source]>>,
     regional: Option<Box<Regional>>,
+    dynamic: Option<Box<DynamicPaint>>,
     read: for<'a> fn(
         &'a PaintRows,
         u32,
@@ -262,18 +328,36 @@ pub struct PaintRows {
     ) -> Option<PaintInputs<'a>>,
 }
 impl PaintRows {
+    pub(crate) fn intern_binding(
+        &self,
+        plan: &Plan,
+        binding: &exact_plan::BindingsRow,
+        value: &exact_plan::Value,
+    ) -> Option<u32> {
+        self.dynamic.as_ref()?.intern_binding(plan, binding, value)
+    }
+
     pub(crate) fn choice_index(
         &self,
+        plan: &Plan,
         declaration: u32,
         field: u16,
         value: &exact_plan::Value,
     ) -> Option<u32> {
-        let map = self.regional.as_ref()?.choices.get(&(declaration, field))?;
-        match value {
-            exact_plan::Value::Option(None) => map.none,
-            exact_plan::Value::Number(n) => map.numbers.get(&n.to_bits()).copied(),
-            s => s.as_str().and_then(|s| map.strings.get(s).copied()),
+        if let Some(map) = self
+            .regional
+            .as_ref()
+            .and_then(|r| r.choices.get(&(declaration, field)))
+        {
+            return match value {
+                exact_plan::Value::Option(None) => map.none,
+                exact_plan::Value::Number(n) => map.numbers.get(&n.to_bits()).copied(),
+                s => s.as_str().and_then(|s| map.strings.get(s).copied()),
+            };
         }
+        self.dynamic
+            .as_ref()?
+            .intern(plan, declaration, field, value)
     }
 }
 
@@ -287,15 +371,22 @@ pub const BOUND: PaintUnit = bound_with::<0>();
 /// ([`crate::unread_rows`]): the walk passes each by.
 pub const fn fixed_with<const ROWS: u32>() -> PaintUnit {
     PaintUnit {
-        prepare: prepare::<false, ROWS>,
+        prepare: prepare::<false, false, ROWS>,
         bind: None,
     }
 }
 /// [`BOUND`] for a plan that declares the rows with no unit `ROWS` names.
 pub const fn bound_with<const ROWS: u32>() -> PaintUnit {
     PaintUnit {
-        prepare: prepare::<true, ROWS>,
+        prepare: prepare::<true, false, ROWS>,
         bind: Some(bind::<ROWS>),
+    }
+}
+/// [`BOUND`] with open dynamic paint parsing for the dynamic loader.
+pub const fn dynamic_bound_with<const ROWS: u32>() -> PaintUnit {
+    PaintUnit {
+        prepare: prepare::<true, true, ROWS>,
+        bind: Some(bind_dynamic::<ROWS>),
     }
 }
 
@@ -342,7 +433,30 @@ fn read<'a, const BOUND: bool>(
                 };
                 op
             }
-            Source::Choice(..) | Source::Regional { .. } => {
+            Source::Dynamic { ordinal } if BOUND => {
+                let Some(i) = row.properties.style_choice(*ordinal) else {
+                    continue;
+                };
+                let Some(dynamic) = rows.dynamic.as_ref() else {
+                    continue;
+                };
+                let ops = dynamic.ops.borrow();
+                match ops.get(i as usize) {
+                    Some(Op::Scalar(op)) => {
+                        let op = *op;
+                        drop(ops);
+                        (op.apply)(&mut out, op.value, op.index, Basis { size, row });
+                    }
+                    Some(Op::Shadows(s)) => {
+                        let s = s.clone();
+                        drop(ops);
+                        out.owned_shadows = Some(s);
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            Source::Choice(..) | Source::Regional { .. } | Source::Dynamic { .. } => {
                 unreachable!("fixed paint contains only literals")
             }
         };
@@ -375,26 +489,36 @@ impl Regional {
 }
 impl PaintRows {
     pub(crate) fn has_regional(&self) -> bool {
-        self.regional.is_some()
+        self.regional.is_some() || self.dynamic.is_some()
     }
 
     pub(crate) fn regional_choice(
         &self,
+        plan: &Plan,
         declaration: u32,
         ordinal: u16,
         value: Literal<'_>,
     ) -> Option<u32> {
-        let choices = self
+        if let Some(choices) = self
             .regional
-            .as_ref()?
-            .choices
-            .get(&(declaration, ordinal))?;
-        match value {
-            Literal::Number(n) => choices.numbers.get(&n.to_bits()),
-            Literal::Str(s) => choices.strings.get(s),
-            Literal::Bool(_) => None,
+            .as_ref()
+            .and_then(|r| r.choices.get(&(declaration, ordinal)))
+        {
+            return match value {
+                Literal::Number(n) => choices.numbers.get(&n.to_bits()),
+                Literal::Str(s) => choices.strings.get(s),
+                Literal::Bool(_) => None,
+            }
+            .copied();
         }
-        .copied()
+        let val = match value {
+            Literal::Number(n) => exact_plan::Value::Number(n),
+            Literal::Str(s) => exact_plan::Value::str(s),
+            Literal::Bool(b) => exact_plan::Value::Bool(b),
+        };
+        self.dynamic
+            .as_ref()?
+            .intern(plan, declaration, ordinal, &val)
     }
 }
 #[derive(Default)]
@@ -406,6 +530,8 @@ struct Choices {
 impl crate::BoundStyle for Choices {
     fn publish(
         &self,
+        _: &Plan,
+        _: Option<&PaintRows>,
         turn: &mut exact_core::Turn<'_>,
         site: exact_core::SlotId,
         field: exact_core::scene_delta::Field,
@@ -423,6 +549,30 @@ impl crate::BoundStyle for Choices {
         }
         .ok_or(exact_core::CoreFault::InvalidPlan)?;
         turn.set_style_choice(site, field, *index)
+    }
+}
+
+struct DynamicChoice(exact_plan::BindingsRow);
+
+impl crate::BoundStyle for DynamicChoice {
+    fn publish(
+        &self,
+        plan: &Plan,
+        paint: Option<&PaintRows>,
+        turn: &mut exact_core::Turn<'_>,
+        site: exact_core::SlotId,
+        field: exact_core::scene_delta::Field,
+        value: &exact_plan::Value,
+        _: &mut Vec<String>,
+        _: u32,
+    ) -> Result<(), exact_core::CoreFault> {
+        let exact_core::scene_delta::Field::HostStyle(ordinal) = field else {
+            return Err(exact_core::CoreFault::InvalidPlan);
+        };
+        let idx = paint
+            .and_then(|rows| rows.intern_binding(plan, &self.0, value))
+            .ok_or(exact_core::CoreFault::InvalidPlan)?;
+        turn.set_style_choice(site, ordinal, idx)
     }
 }
 fn choices<const ROWS: u32>(
@@ -478,13 +628,37 @@ fn bind<const ROWS: u32>(
     Some(Box::new(choices::<ROWS>(p, b, parse)?.0))
 }
 
+fn bind_dynamic<const ROWS: u32>(
+    p: &Plan,
+    b: &exact_plan::BindingsRow,
+    parse: StyleLink,
+) -> Option<Box<dyn crate::BoundStyle>> {
+    if let Some((keys, _)) = choices::<ROWS>(p, b, parse) {
+        return Some(Box::new(keys));
+    }
+    let is_open = crate::code::guarded_values::<ROWS>(p, b, |_| Some(())).is_none();
+    let key = crate::binding_name(b);
+    let paint_rule = is_open
+        && crate::support::lookup(&key).is_some_and(|r| {
+            matches!(
+                r,
+                crate::support::Lower::Paint(_) | crate::support::Lower::PlaceholderColour
+            )
+        });
+    paint_rule.then(|| Box::new(DynamicChoice(*b)) as Box<dyn crate::BoundStyle>)
+}
+
 /// Each declaration has one winning operand per physical field. Repeated mounts share
 /// the constants. A bound row holds its selected alternative in the committed reader.
 /// `ROWS` are the rows with no unit the plan may declare, the bits of
 /// [`crate::UNREAD_ROWS`] its product selects.
-fn prepare<const BOUND: bool, const ROWS: u32>(p: &Plan, parse: StyleLink) -> Option<PaintRows> {
+fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
+    p: &Plan,
+    parse: StyleLink,
+) -> Option<PaintRows> {
     let mut rows = HashMap::new();
     let mut regional = None::<Box<Regional>>;
+    let mut dynamic = None::<Box<DynamicPaint>>;
     for (i, node) in p.nodes.iter().enumerate() {
         let mut winners = BTreeMap::new();
         for id in node.bindings.iter() {
@@ -497,15 +671,44 @@ fn prepare<const BOUND: bool, const ROWS: u32>(p: &Plan, parse: StyleLink) -> Op
             let source = if let Some(v) = crate::literal_value(p, &b) {
                 parse(p, &b, &v).and_then(Op::from).map(Source::Fixed)
             } else if BOUND {
-                choices::<ROWS>(p, &b, parse).map(|(choices, ops)| {
-                    if node.arm.is_some() {
-                        regional
-                            .get_or_insert_with(Default::default)
-                            .add(i as u32, b.id, choices, ops)
-                    } else {
-                        Source::Choice(b.id, ops)
-                    }
-                })
+                choices::<ROWS>(p, &b, parse)
+                    .map(|(choices, ops)| {
+                        if node.arm.is_some() {
+                            regional
+                                .get_or_insert_with(Default::default)
+                                .add(i as u32, b.id, choices, ops)
+                        } else {
+                            Source::Choice(b.id, ops)
+                        }
+                    })
+                    .or_else(|| {
+                        if !DYNAMIC
+                            || crate::code::guarded_values::<ROWS>(p, &b, |_| Some(())).is_some()
+                        {
+                            return None;
+                        }
+                        let key = crate::binding_name(&b);
+                        let is_paint = crate::support::lookup(&key).is_some_and(|r| {
+                            matches!(
+                                r,
+                                crate::support::Lower::Paint(_)
+                                    | crate::support::Lower::PlaceholderColour
+                            )
+                        });
+                        if !is_paint {
+                            return None;
+                        }
+                        let dyn_paint = dynamic.get_or_insert_with(|| {
+                            Box::new(DynamicPaint {
+                                parse,
+                                bindings: BTreeMap::new(),
+                                ops: Default::default(),
+                                keys: Default::default(),
+                            })
+                        });
+                        dyn_paint.bindings.insert((i as u32, b.id), b);
+                        Some(Source::Dynamic { ordinal: b.id })
+                    })
             } else {
                 None
             };
@@ -522,6 +725,7 @@ fn prepare<const BOUND: bool, const ROWS: u32>(p: &Plan, parse: StyleLink) -> Op
         declarations: rows.keys().fold(0, |bits, &id| bits | declaration_bit(id)),
         entries: rows,
         regional,
+        dynamic,
         read: read::<BOUND>,
     })
 }

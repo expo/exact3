@@ -202,6 +202,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let state = self.state.as_ref().unwrap();
         let region = state.region.as_ref().unwrap();
         let publish_row = crate::field::repeated::<SELECT>(
+            &self.plan,
             state.columns::<SELECT>(),
             self.styles.as_ref().and_then(|s| s.paint()),
         );

@@ -32,7 +32,7 @@ pub(crate) const DYNAMIC: Links = Links {
         named: Some(NAMED_STYLES),
         metric: Some(dynamic_style::metric),
         baked: Some(baked::prepare_guarded),
-        paint: Some(const { &paint::bound_with::<{ UNREAD_ROWS | GUARD_CALLS }>() }),
+        paint: Some(const { &paint::dynamic_bound_with::<{ UNREAD_ROWS | GUARD_CALLS }>() }),
         parse: dynamic_style::parse,
         bind: Some(bind_painted_style),
     }),
@@ -177,6 +177,45 @@ fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
         assert_eq!(fixture.used.get(key), Some(&1), "{key}");
         keys.insert(key.into());
     }
+    let routing_and_commands = r#"
+enum SortOrder
+  Relevance
+  Newest
+
+routes nav
+  notes "/"
+    newNote "/notes/new" modal detents="medium,large"
+    preview "/notes/preview" fullscreen
+    inspector "/notes/inspect" modal-on-compact
+    note "/notes/:id: uint/:delta: int" ?edit: bool = false & sort: SortOrder = Relevance & q: string = "a"
+      when signedIn else redirect login
+  login "/login"
+  redirect "/n/:id: uint/:delta: int" -> note status=301
+
+component App
+  state signedIn = true
+  action quit
+    close()
+  view
+    column
+      button press=quit
+        text "Close"
+"#;
+    let typed = contract::compile(routing_and_commands).unwrap();
+    let typed = Plan::decode(&typed.encode()).unwrap();
+    let typed_report = admit(&typed).unwrap();
+    assert!(
+        typed_report.missing.is_empty(),
+        "{:?}",
+        typed_report.missing
+    );
+    keys.extend(
+        typed_report
+            .used
+            .keys()
+            .filter(|k| support::keys().any(|name| name == k.as_str()))
+            .cloned(),
+    );
     // Observed: the dynamic loader's own lookup, its rows with no unit selected and
     // its lists not. The table's inventory below is only what is expected of it.
     let lookup = DYNAMIC.lookup::<UNREAD_ROWS>();
@@ -483,7 +522,8 @@ component App
     .unwrap();
     assert!(report.missing.is_empty(), "{:?}", report.missing);
 
-    // An arm whose result is not a closed literal is still refused as style-binding.computed.
+    // An open computed paint expression is now admitted dynamically, while an open
+    // unsupported style (such as overflow-x) is still refused as style-binding.computed.
     let open = r##"component App
   state stage = 0
   state custom = "#999999"
@@ -492,11 +532,21 @@ component App
 "##;
     let open_plan = Plan::decode(&contract::compile(open).unwrap().encode()).unwrap();
     let open_report = admit(&open_plan).unwrap();
+    assert!(open_report.missing.is_empty(), "{:?}", open_report.missing);
+
+    let refused_open = r##"component App
+  state stage = 0
+  state custom = "visible"
+  view
+    view overflow-x=(stage == 0 ? "hidden" : custom)
+"##;
+    let refused_plan = Plan::decode(&contract::compile(refused_open).unwrap().encode()).unwrap();
+    let refused_report = admit(&refused_plan).unwrap();
     assert_eq!(
-        open_report.missing.get("style-binding.computed"),
+        refused_report.missing.get("style-binding.computed"),
         Some(&1),
         "{:?}",
-        open_report.missing
+        refused_report.missing
     );
 
     // web-fixture/viewport-pointer is now admitted whole and boots cleanly.

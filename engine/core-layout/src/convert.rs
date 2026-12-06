@@ -71,7 +71,7 @@ impl CoreLayoutDriver {
         };
         let position = match style.position {
             0 => Position::Static,
-            1 => Position::Relative,
+            1 | 3 => Position::Relative,
             2 => Position::Absolute,
             _ => return Err(CoreFault::MalformedStyle),
         };
@@ -94,12 +94,16 @@ impl CoreLayoutDriver {
         let mut out = BoxStyle {
             display,
             position,
-            inset: [
-                self.box_length(style.insets[0])?,
-                self.box_length(style.insets[1])?,
-                self.box_length(style.insets[2])?,
-                self.box_length(style.insets[3])?,
-            ],
+            inset: if style.position == 3 {
+                [LengthValue::Auto; 4]
+            } else {
+                [
+                    self.box_length(style.insets[0])?,
+                    self.box_length(style.insets[1])?,
+                    self.box_length(style.insets[2])?,
+                    self.box_length(style.insets[3])?,
+                ]
+            },
             size: [
                 self.box_length(style.width)?,
                 self.box_length(style.height)?,

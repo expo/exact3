@@ -56,7 +56,43 @@ pub fn scrolled(source: &str, edits: usize, ports: &[&str]) -> Outcome {
 
 /// As [`scrolled`], for a plan compiled with its files.
 pub fn compiled(plan: exact_plan::Plan, edits: usize, ports: &[&str]) -> Outcome {
+    if exact_engine_interim::Interim::app_sources(&plan.encode()).is_ok_and(|s| !s.is_empty()) {
+        return compare_calling_plan(plan, edits, ports);
+    }
     compare_plan(plan, edits, ports, |_| {})
+}
+
+fn compare_calling_plan(plan: Plan, edits: usize, ports: &[&str]) -> Outcome {
+    match exact_core_link::admit(&plan) {
+        Ok(a) if a.missing.is_empty() => {}
+        Ok(a) => {
+            let keys: Vec<_> = a.missing.keys().cloned().collect();
+            return Outcome::Refused(keys.join(" "));
+        }
+        Err(e) => return Outcome::Refused(e),
+    }
+    let mut run = Run::default();
+    let core = match CoreEngine::new(&plan, 7, measured()) {
+        Ok(e) => Host::new(e, &plan),
+        Err(e) => {
+            run.difference("construct", format!("core constructor: {e}"));
+            return Outcome::Ran(run);
+        }
+    };
+    let interim = match exact_engine_interim::Calling::<exact_engine_calls::AppSources>::new(
+        &plan.encode(),
+        7,
+        Box::new(Measurer),
+        VIEWPORT,
+        Links::ALL,
+    ) {
+        Ok(e) => Host::new(e, &plan),
+        Err(e) => {
+            run.difference("construct", format!("interim calling constructor: {e:?}"));
+            return Outcome::Ran(run);
+        }
+    };
+    run_pair(core, interim, edits, ports, |_| {})
 }
 
 fn compare_plan(
@@ -74,13 +110,24 @@ fn compare_plan(
         Err(e) => return Outcome::Refused(e),
     }
     let mut run = Run::default();
-    let (mut core, mut interim) = match hosts(&plan, false) {
+    let (core, interim) = match hosts(&plan, false) {
         Ok(pair) => pair,
         Err(e) => {
             run.difference("construct", e);
             return Outcome::Ran(run);
         }
     };
+    run_pair(core, interim, edits, ports, read)
+}
+
+fn run_pair<I: Engine + Deadlines + Placed>(
+    mut core: Host<CoreEngine>,
+    mut interim: Host<I>,
+    edits: usize,
+    ports: &[&str],
+    read: impl FnOnce(&Host<I>),
+) -> Outcome {
+    let mut run = Run::default();
     open(&mut run, &mut core, &mut interim);
     if !run.refused && interim.scene.header.revision != 0 {
         read(&interim);

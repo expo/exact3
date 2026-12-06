@@ -90,17 +90,17 @@ pub(super) fn valid_level(n: f64) -> bool {
 
 /// Each row uses the same selected publisher and the same column store as its parent.
 pub(super) fn repeated<'a, const SELECT: u32>(
+    plan: &'a exact_plan::Plan,
     columns: Option<&'static crate::ColumnLink>,
     paint: Option<&'a crate::paint::PaintRows>,
 ) -> impl Fn(Field, &mut Turn<'_>, SlotId, Option<&Value>) -> Result<(), CoreFault> + Copy + 'a {
     move |field, turn, node, value| {
         if let Field::HostStyle(style_id) = field {
-            let Some(val) = value else {
-                return Ok(());
-            };
+            let none = Value::Option(None);
+            let val = value.unwrap_or(&none);
             let decl = turn.declaration(node).ok_or(CoreFault::InvalidPlan)?;
             let idx = paint
-                .and_then(|rows| rows.choice_index(decl, style_id, val))
+                .and_then(|rows| rows.choice_index(plan, decl, style_id, val))
                 .ok_or(CoreFault::InvalidPlan)?;
             return turn.set_style_choice(node, style_id, idx);
         }

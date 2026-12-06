@@ -30,6 +30,7 @@ pub(super) fn supports(p: P) -> bool {
                 | P::ALIGN_CONTENT
                 | P::JUSTIFY
                 | P::DISPLAY
+                | P::POSITION
                 | P::WHITE_SPACE
                 | P::TEXT_OVERFLOW
                 | P::TEXT_DECORATION_LINE
@@ -62,7 +63,12 @@ pub(super) fn lower(
     Some(match patch.get(k) {
         RowValue::Dimension(d) => match d {
             Dimension::Auto => V::Auto,
-            Dimension::Points(n) => V::Length(units(n, 64.)?),
+            Dimension::Points(n) => units(n, 64.).map(V::Length).or_else(|| {
+                let signed = p.margin_side().is_some()
+                    || matches!(p, P::TOP | P::RIGHT | P::BOTTOM | P::LEFT);
+                (p.font_relative_length() && n.is_finite() && (n >= 0. || signed))
+                    .then(|| V::Points(n.to_bits()))
+            })?,
             Dimension::Percent(n) => {
                 if let Some(s) = original.as_str().and_then(|s| s.trim().strip_suffix('%')) {
                     let bits = literal::basis_points(s.strip_prefix('-').unwrap_or(s))?;

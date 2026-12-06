@@ -882,14 +882,6 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             );
         }
     }
-    let fields_selected = p.handlers.iter().any(|h| {
-        matches!(
-            h.event,
-            exact_plan::EventKind::Submit
-                | exact_plan::EventKind::Focus
-                | exact_plan::EventKind::Blur
-        ) && lookup(&format!("handlers.event.{}", h.event.name())).is_some()
-    });
     let nodes = p.nodes.len();
     let limit = exact_core::vm::VmBudget::default().mount_limit();
     mapped("nodes.empty-revision".into(), usize::from(nodes == 0));
@@ -1085,7 +1077,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     }
                     computed_style = !edge_missing
                         && SELECT & BOUND_STYLE != 0
-                        && (rule.style().is_some() && closed || paint)
+                        && (rule.style().is_some() && (closed || links.product.is_none()) || paint)
                         && styles.and_then(|unit| unit.prepare(p, &b, paint)).is_some();
                     if !computed_style
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
@@ -1267,28 +1259,17 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             mapped("layout.control-metrics".into(), 1);
         }
         for h in n.handlers.iter().map(|id| p.handler(id)) {
-            if fields_selected
-                && name == Some("TextInput")
-                && h.event == exact_plan::EventKind::Change
-            {
-                mapped("handlers.field-completion".into(), 1);
-            }
-            if matches!(
-                h.event,
-                exact_plan::EventKind::Submit
-                    | exact_plan::EventKind::Focus
-                    | exact_plan::EventKind::Blur
-            ) && lookup(&format!("handlers.event.{}", h.event.name())).is_some()
+            if h.event == exact_plan::EventKind::Submit
+                && lookup("handlers.event.submit").is_some()
                 && (name != Some("TextInput")
-                    || h.event == exact_plan::EventKind::Submit
-                        && n.bindings.iter().map(|id| p.binding(id)).any(|b| {
-                            b.kind == BindingKind::Prop
-                                && catalog::name(catalog::PROPS, b.id) == Some("semanticTag")
-                                && direct(p.code(b.expr), Opcode::Str)
-                                    .is_none_or(|id| p.str(exact_plan::StrId(id)) == "textarea")
-                        }))
+                    || n.bindings.iter().map(|id| p.binding(id)).any(|b| {
+                        b.kind == BindingKind::Prop
+                            && catalog::name(catalog::PROPS, b.id) == Some("semanticTag")
+                            && direct(p.code(b.expr), Opcode::Str)
+                                .is_none_or(|id| p.str(exact_plan::StrId(id)) == "textarea")
+                    }))
             {
-                mapped(format!("handlers.{}-target", h.event.name()), 1);
+                mapped("handlers.submit-target".into(), 1);
             }
         }
         let kind = BoxKind {

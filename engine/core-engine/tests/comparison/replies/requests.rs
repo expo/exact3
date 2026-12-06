@@ -300,27 +300,29 @@ fn the_current_engine_exposes_resource_and_mutation_failure_records_until_retry(
 
 #[test]
 fn a_request_rendered_route_opens_pending_then_publishes_its_answer() {
+    fn check<E: Engine + Deadlines + Placed>(host: &mut Carrier<E>) {
+        let at = "/arrivals/7";
+        let opened = step(host, Input::Open(at));
+        assert_eq!(opened.url, at);
+        assert!(
+            matches!(&opened.releases[..], [Release::Http(w)] if w.url.ends_with("/arrival/7"))
+        );
+        assert!(visible(host, "row-7").is_none());
+        step(host, Input::Reply(0, Answer::Failure(FailureKind::Network)));
+        assert!(visible(host, "retry").is_some());
+        step(host, Input::Press("retry"));
+        let data = Answer::Bytes(br#"{"rows":[{"id":7,"label":"arrived"}]}"#);
+        let received = step(host, Input::Reply(1, data));
+        assert_eq!(received.url, at);
+        assert!(visible(host, "row-7").unwrap().contains("arrived"));
+    }
     let p = app("delivery-turn/startup/app.contract");
-    assert!(exact_core_link::admit(&p)
-        .unwrap()
-        .missing
-        .contains_key("routes.render.request"));
-    let mut host = current(&p);
-    let at = "/arrivals/7";
-    let opened = step(&mut host, Input::Open(at));
-    assert_eq!(opened.url, at);
-    assert!(matches!(&opened.releases[..], [Release::Http(w)] if w.url.ends_with("/arrival/7")));
-    assert!(visible(&mut host, "row-7").is_none());
-    step(
-        &mut host,
-        Input::Reply(0, Answer::Failure(FailureKind::Network)),
-    );
-    assert!(visible(&mut host, "retry").is_some());
-    step(&mut host, Input::Press("retry"));
-    let data = Answer::Bytes(br#"{"rows":[{"id":7,"label":"arrived"}]}"#);
-    let received = step(&mut host, Input::Reply(1, data));
-    assert_eq!(received.url, at);
-    assert!(visible(&mut host, "row-7").unwrap().contains("arrived"));
+    let missing = exact_core_link::admit(&p).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+    check(&mut current(&p));
+    check(&mut Carrier::new(hosts(&p, false).unwrap().0, |_| {
+        Vec::new()
+    }));
 }
 
 /// The interactive part of a served route. Page admission additionally requires the

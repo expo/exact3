@@ -138,6 +138,7 @@ pub(super) fn field_flags(plan: &Plan, site: exact_core_plan::Site) -> u32 {
             EventKind::Blur => flag::FIELDBLUR,
             EventKind::Input => flag::FIELDINPUT,
             EventKind::Change => flag::FIELDCHANGE,
+            EventKind::Key => flag::FIELDKEY,
             EventKind::Submit if site.node_type == NodeType::TextInput as u8 => flag::FIELDSUBMIT,
             _ => 0,
         }

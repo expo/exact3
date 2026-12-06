@@ -85,6 +85,8 @@ impl StyleUnit {
 pub trait BoundStyle {
     fn publish(
         &self,
+        plan: &Plan,
+        paint: Option<&crate::paint::PaintRows>,
         turn: &mut Turn<'_>,
         site: SlotId,
         field: exact_core::scene_delta::Field,
@@ -135,6 +137,59 @@ pub(crate) struct Alternatives {
     strings: BTreeMap<String, Declaration>,
 }
 
+/// Whether an open (unbounded) runtime style expression can be parsed dynamically by
+/// the dynamic style link (`exact_core_link::parse_style`). Display, overflow, grid
+/// templates, and shorthand keep closed admission so layout solver selection stays exact.
+pub(crate) fn open_style_supported(p: exact_core::style_ir::StylePropId) -> bool {
+    use exact_core::style_ir::StylePropId as P;
+    p.limit().is_some()
+        || p.padding_side().is_some()
+        || p.margin_side().is_some()
+        || p.border_style_side().is_some()
+        || p.border_width_side().is_some()
+        || matches!(
+            p,
+            P::WIDTH
+                | P::HEIGHT
+                | P::ROW_GAP
+                | P::COLUMN_GAP
+                | P::TOP
+                | P::RIGHT
+                | P::BOTTOM
+                | P::LEFT
+                | P::FLEX_BASIS
+                | P::SHRINK
+                | P::FLEX_GROW
+                | P::BOX_SIZING
+                | P::APPEARANCE
+                | P::FLEX_DIRECTION
+                | P::WRAP
+                | P::ALIGN
+                | P::ALIGN_SELF
+                | P::ALIGN_CONTENT
+                | P::JUSTIFY
+                | P::POSITION
+                | P::COLOR
+                | P::FONT_SIZE
+                | P::LINE_HEIGHT
+                | P::FONT_STYLE
+                | P::FONT_FAMILY
+                | P::FONT_VARIANT_NUMERIC
+                | P::WEIGHT
+                | P::TEXT_ALIGN
+                | P::DIRECTION
+                | P::POINTER_EVENTS
+                | P::SCROLL_SNAP_TYPE
+                | P::SCROLL_SNAP_ALIGN
+                | P::LETTER_SPACING
+                | P::LINE_CLAMP
+                | P::WHITE_SPACE
+                | P::TEXT_OVERFLOW
+                | P::TEXT_DECORATION
+                | P::OPACITY
+        )
+}
+
 /// A changed border can leave the frame unchanged. Its selected scalar also belongs
 /// to the immutable host row used to decide whether to publish paint.
 pub fn bind_painted_style(
@@ -146,11 +201,58 @@ pub fn bind_painted_style(
     let property = crate::support::lookup(&key)
         .or_else(|| crate::terminal_style(&key))?
         .style()?;
-    if property.border_width_side().is_none() && property.border_style_side().is_none() {
-        // A session that can load any plan holds the table's `guards` block.
-        return bind_guarded_style(p, b, parse);
+    let border = (property.border_width_side().is_some() || property.border_style_side().is_some())
+        .then_some(b.id);
+    if let Some(table) = alternatives::<{ crate::GUARD_CALLS }>(p, b, parse) {
+        return Some(match border {
+            Some(id) => Box::new(BorderBinding(id, table)),
+            None => Box::new(table),
+        });
     }
-    bind_guarded_border(p, b, parse)
+    let is_open = guarded_values::<{ crate::GUARD_CALLS }>(p, b, |_| Some(())).is_none();
+    (is_open && open_style_supported(property)).then(|| {
+        Box::new(DynamicStyle {
+            binding: *b,
+            parse,
+            border,
+        }) as Box<dyn BoundStyle>
+    })
+}
+
+struct DynamicStyle {
+    binding: BindingsRow,
+    parse: StyleLink,
+    border: Option<u16>,
+}
+
+impl BoundStyle for DynamicStyle {
+    fn publish(
+        &self,
+        plan: &Plan,
+        _: Option<&crate::paint::PaintRows>,
+        turn: &mut Turn<'_>,
+        site: SlotId,
+        field: crate::support::Field,
+        value: &Value,
+        journal: &mut Vec<String>,
+        view: u32,
+    ) -> Result<(), CoreFault> {
+        let d = if matches!(value, Value::Option(None)) {
+            Declaration::Clear
+        } else {
+            (self.parse)(plan, &self.binding, value).ok_or(CoreFault::InvalidPlan)?
+        };
+        if let Some(id) = self.border {
+            let scalar = match &d {
+                Declaration::Set(v) => v.edge_scalar().ok_or(CoreFault::InvalidPlan)?,
+                Declaration::Clear | Declaration::Invalid(_) => u32::MAX,
+                _ => return Err(CoreFault::InvalidPlan),
+            };
+            d.publish(turn, site, field, journal, view)?;
+            return turn.set_style_choice(site, id, scalar);
+        }
+        d.publish(turn, site, field, journal, view)
+    }
 }
 
 /// The product selected a bound physical edge by its schema ordinal.
@@ -190,6 +292,8 @@ impl Alternatives {
 impl BoundStyle for BorderBinding {
     fn publish(
         &self,
+        _: &Plan,
+        _: Option<&crate::paint::PaintRows>,
         turn: &mut Turn<'_>,
         site: SlotId,
         field: crate::support::Field,
@@ -211,6 +315,8 @@ impl BoundStyle for BorderBinding {
 impl BoundStyle for Alternatives {
     fn publish(
         &self,
+        _: &Plan,
+        _: Option<&crate::paint::PaintRows>,
         turn: &mut Turn<'_>,
         site: SlotId,
         field: crate::support::Field,
@@ -427,10 +533,15 @@ pub(crate) fn control_ancestors(p: &Plan) -> alloc::collections::BTreeSet<u32> {
     // declaration above one cannot use the ordinary text inheritance path.
     let mut control_ancestors = alloc::collections::BTreeSet::new();
     for (i, node) in p.nodes.iter().enumerate() {
-        if matches!(
+        let is_link = node.bindings.iter().any(|id| {
+            let b = p.binding(id);
+            b.kind == exact_plan::BindingKind::Prop && b.id == crate::vocab::PropId::Href as u16
+        });
+        let is_control = matches!(
             crate::catalog::name(crate::catalog::NODES, node.node_type.into()),
-            Some("Control" | "TextInput" | "Pressable")
-        ) {
+            Some("Control" | "TextInput")
+        ) || (crate::sites::button_box(p, &node) && !is_link);
+        if is_control {
             let mut at = Some(exact_plan::NodesId(i as u32));
             while let Some(id) = at {
                 if !control_ancestors.insert(id.0) {

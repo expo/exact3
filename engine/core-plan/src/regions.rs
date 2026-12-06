@@ -67,9 +67,14 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
             }
             match crate::rule_of(b, columns) {
                 Some(Lower::ControlType) => Ok(None),
-                Some(Lower::PlaceholderColour) => super::literal_value(p, b)
-                    .map(|_| None)
-                    .ok_or("regions.style-binding.computed"),
+                Some(Lower::PlaceholderColour) => {
+                    if super::literal_value(p, b).is_some() {
+                        return Ok(None);
+                    }
+                    unit.and_then(|unit| unit.prepare(p, b, true))
+                        .map(|_| Some(Field::HostStyle(b.id)))
+                        .ok_or("regions.style-binding.computed")
+                }
                 Some(Lower::Paint(ordinal)) => {
                     if super::literal_value(p, b).is_some() {
                         return Ok(None);
@@ -82,10 +87,16 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
                     let f = rule.field(b.written).ok_or("regions.arm-bindings")?;
                     if let Field::Style(property, _) = f {
                         if super::literal_value(p, b).is_none() {
-                            super::code::guarded_values::<ROWS>(p, b, |v| {
+                            let closed = super::code::guarded_values::<ROWS>(p, b, |v| {
                                 crate::baked::region_value(p, b, property, &v, unit)
-                            })
-                            .ok_or("regions.style-binding.computed")?;
+                            });
+                            if closed.is_none()
+                                && (super::code::guarded_values::<ROWS>(p, b, |_| Some(()))
+                                    .is_some()
+                                    || unit.and_then(|u| u.prepare(p, b, false)).is_none())
+                            {
+                                return Err("regions.style-binding.computed");
+                            }
                             return Ok(Some(Field::border(b.id, property, b.written).unwrap_or(f)));
                         }
                     }

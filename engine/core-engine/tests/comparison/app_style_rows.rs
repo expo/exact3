@@ -106,6 +106,20 @@ pub(super) fn compare_row<'a>(
     })
 }
 
+struct PendingSources;
+impl exact_runner::DataSource for PendingSources {
+    fn query(
+        &mut self,
+        source: &str,
+        _: &[exact_plan::Value],
+    ) -> Result<exact_plan::Value, exact_runner::DataError> {
+        Err(exact_runner::DataError::UnknownSource(source.into()))
+    }
+    fn ready(&self) -> bool {
+        false
+    }
+}
+
 pub(super) fn observe(
     p: &Plan,
     counts: &mut Counts,
@@ -114,7 +128,7 @@ pub(super) fn observe(
     let core = exact_core_link::boot(p, 1, Default::default(), exact_core_plan::StyleColumn::Web)?;
     let runner = exact_runner::Runner::boot(
         p.clone(),
-        (),
+        PendingSources,
         exact_kernel::Kernel::with_monospace(),
         Default::default(),
         "/",

@@ -23,8 +23,7 @@ pub(crate) fn style(key: &str) -> Option<Lower> {
 /// Constructs admitted only when `StyleColumn::Terminal` is selected.
 pub(crate) fn lookup(key: &str) -> Option<Lower> {
     style(key).or_else(|| match key {
-        "handlers.event.key"
-        | "command.openURL"
+        "command.openURL"
         | "command.scrollIntoView"
         | "command.scrollBy"
         | "layout.image-paint-order"

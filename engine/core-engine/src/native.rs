@@ -89,7 +89,7 @@ impl Navigation {
         if host.row.layout.is_some_and(|l| l.display == Display::None) {
             style.display = exact_kernel::Display::None;
         }
-        if host.row.layout.is_some_and(|l| l.appearance == 10) {
+        if host.row.layout.is_some_and(|l| l.appearance & 0x0b == 10) {
             style.appearance = exact_kernel::Appearance::None;
             style.written.set(exact_kernel::StyleId::Appearance);
         }

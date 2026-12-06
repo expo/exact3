@@ -59,11 +59,13 @@ fn a_panel_shown_by_its_route_is_admitted_and_each_other_call_is_refused() {
     assert!(refused(&page(nested)).is_empty());
     let seeds = [
         "display=(e.name.includes(\"home\") ? \"flex\" : \"none\")",
-        "width=(e.id == top(nav).id ? 10 : 20)",
+        "overflow-x=(e.id == top(nav).id ? \"hidden\" : \"visible\")",
     ];
     for seed in seeds {
         assert_eq!(refused(&page(seed)), COMPUTED, "{seed}");
     }
+    // Dynamic loader admits open/guarded layout styles such as width.
+    assert!(refused(&page("width=(e.id == top(nav).id ? 10 : 20)")).is_empty());
     // The two words are a flex box shown and a box hidden: the same guard choosing a
     // grid is refused by its value, as a bound grid is under any guard.
     for grid in [
