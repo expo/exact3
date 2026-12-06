@@ -9,6 +9,8 @@ pub enum PaintField {
     Shadows,
     ZIndex,
     Opacity,
+    Fill,
+    Stroke,
     Border(usize),
     Corner(usize),
 }
@@ -29,6 +31,10 @@ pub fn field(name: &str) -> Option<PaintField> {
         Some(PaintField::Opacity)
     } else if name == "object_fit" {
         Some(PaintField::ObjectFit)
+    } else if name == "fill" {
+        Some(PaintField::Fill)
+    } else if name == "stroke" {
+        Some(PaintField::Stroke)
     } else if let Some(side) = name.strip_prefix("border_color_") {
         SIDES
             .iter()

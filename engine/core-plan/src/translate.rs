@@ -99,10 +99,7 @@ fn binding_in<const SELECT: u32>(
         (Lower::Metadata, _) if SELECT & crate::LISTS != 0 => Some(Binding::NoLayout),
         // A style row another host honours: its literal is held by the plan and read by
         // nothing here.
-        (Lower::Metadata, _)
-            if SELECT & crate::UNREAD_ROWS != 0
-                && binding.kind == exact_plan::BindingKind::Style =>
-        {
+        (Lower::Metadata, _) if binding.kind == exact_plan::BindingKind::Style => {
             Some(Binding::NoLayout)
         }
         (Lower::Property(Field::Text), Value::Str(s)) => Some(Binding::Text(s)),

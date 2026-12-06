@@ -34,6 +34,8 @@ mod wave2a;
 mod wave2b;
 #[path = "comparison/wave3a.rs"]
 mod wave3a;
+#[path = "comparison/wave3b.rs"]
+mod wave3b;
 include!("comparison/host.rs");
 
 fn hosts(plan: &Plan, selected: bool) -> Result<(Host<CoreEngine>, Host<Interim>), String> {

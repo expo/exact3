@@ -67,7 +67,36 @@ fn publish(
         Value::Number(n) => Operand::Number(*n),
         other => other.as_str().map_or(Operand::Other, Operand::Text),
     });
-    turn.set_column(store, id, column, kind, operand)
+    let ok = turn.set_column(store, id, column, kind, operand)?;
+    if column == crate::vocab::PropId::ViewBox as u16 {
+        let size = if ok {
+            value.and_then(Value::as_str).and_then(parse_view_box)
+        } else {
+            None
+        };
+        turn.set_svg_view_box(id, size)?;
+    }
+    Ok(ok)
+}
+
+fn parse_view_box(text: &str) -> Option<(f32, f32)> {
+    let mut parts = [0.0f32; 4];
+    let mut count = 0usize;
+    for chunk in text.split(|c: char| c.is_ascii_whitespace() || c == ',') {
+        if chunk.is_empty() {
+            continue;
+        }
+        if count >= 4 {
+            return None;
+        }
+        let n = chunk.parse::<f32>().ok()?;
+        if !n.is_finite() {
+            return None;
+        }
+        parts[count] = n;
+        count += 1;
+    }
+    (count == 4 && parts[2] > 0.0 && parts[3] > 0.0).then_some((parts[2], parts[3]))
 }
 
 /// The journal line for a column given a value of another kind: the column is unset and

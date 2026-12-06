@@ -47,6 +47,26 @@ pub(super) fn parse(
         };
         return Some(PaintOp::tint(tint));
     }
+    if matches!(f, PaintField::Fill | PaintField::Stroke) {
+        use super::super::paint::VectorColor;
+        use exact_kernel::svg::Paint as SvgPaint;
+        let RowValue::Paint(svg) = patch.get(k) else {
+            return None;
+        };
+        let vc = match svg {
+            SvgPaint::None => VectorColor::None,
+            SvgPaint::CurrentColor => VectorColor::Current,
+            SvgPaint::Color(ColorValue::Fixed(c)) => VectorColor::Pair([c.0; 2]),
+            SvgPaint::Color(ColorValue::LightDark(l, d)) => VectorColor::Pair([l.0, d.0]),
+            SvgPaint::Color(ColorValue::Role(id)) => VectorColor::Role(*id + 1),
+            _ => return None,
+        };
+        return Some(if f == PaintField::Fill {
+            PaintOp::fill(vc)
+        } else {
+            PaintOp::stroke(vc)
+        });
+    }
     match (f, patch.get(k)) {
         (PaintField::ZIndex, _) => Some(PaintOp::z_index(patch.z_index)),
         (PaintField::Opacity, _) => Some(PaintOp::opacity(patch.opacity.clamp(0., 1.).to_bits())),
@@ -63,6 +83,7 @@ pub(super) fn parse(
         {
             Some(PaintOp::percent(i, n.to_bits()))
         }
+        (PaintField::Border(i), RowValue::Enum("currentcolor")) => Some(PaintOp::border_current(i)),
         (field, RowValue::ColorValue(colour)) => {
             if let ColorValue::Role(role) = colour {
                 return (cfg!(not(target_os = "ios"))

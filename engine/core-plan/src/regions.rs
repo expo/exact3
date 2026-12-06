@@ -66,7 +66,7 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
                     .or(Err("regions.style-binding.computed"));
             }
             match crate::rule_of(b, columns) {
-                Some(Lower::ControlType) => Ok(None),
+                Some(Lower::ControlType | Lower::Metadata) => Ok(None),
                 Some(Lower::PlaceholderColour) => {
                     if super::literal_value(p, b).is_some() {
                         return Ok(None);

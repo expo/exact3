@@ -83,6 +83,11 @@ pub(super) fn row(k: K, s: &ComputedStyle) -> Option<RowValue<'static>> {
         K::ScrollSnapAlign => {
             RowValue::Enum(exact_kernel::ScrollSnapAlign::from_wire(s.snap() >> 4)?.name())
         }
+        K::AspectRatio => {
+            let (auto, ratio) = s.aspect_ratio();
+            let value = Box::leak(Box::new(exact_kernel::ratio::AspectRatio { auto, ratio }));
+            RowValue::AspectRatio(value)
+        }
         K::LetterSpacing => RowValue::Number(f64::from(f32::from_bits(s.typography().spacing))),
         K::LineClamp => RowValue::Number(s.typography().clamp.into()),
         K::WhiteSpace => {

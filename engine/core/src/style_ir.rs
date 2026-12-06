@@ -79,7 +79,8 @@ impl StylePropId {
     pub const OPACITY: Self = Self(64);
     pub const SCROLL_SNAP_TYPE: Self = Self(65);
     pub const SCROLL_SNAP_ALIGN: Self = Self(66);
-    const LAST: Self = Self::SCROLL_SNAP_ALIGN;
+    pub const ASPECT_RATIO: Self = Self(67);
+    const LAST: Self = Self::ASPECT_RATIO;
     pub fn margin_side(self) -> Option<usize> {
         self.0
             .checked_sub(Self::MARGIN_TOP.0)
@@ -193,6 +194,14 @@ impl StylePropId {
             Self::POINTER_EVENTS => matches!(v, Keyword(0..=1)),
             Self::SCROLL_SNAP_TYPE => matches!(v, Keyword(0..=6)),
             Self::SCROLL_SNAP_ALIGN => matches!(v, Keyword(0..=15)),
+            Self::ASPECT_RATIO => match v {
+                Auto => true,
+                Ratio([w, h]) | AutoRatio([w, h]) => {
+                    let (w, h) = (f32::from_bits(w), f32::from_bits(h));
+                    w.is_finite() && h.is_finite() && w >= 0.0 && h >= 0.0
+                }
+                _ => false,
+            },
             Self::OPACITY => matches!(
                 v,
                 Factor(bits) if f32::from_bits(bits).is_finite()
@@ -330,6 +339,8 @@ pub enum StyleValue {
     Inset(InsetLength),
     Em(u32),
     Points(u32),
+    Ratio([u32; 2]),
+    AutoRatio([u32; 2]),
 }
 impl StyleValue {
     /// The scene identity of a closed border width or style, preserved at equal geometry.
@@ -1172,6 +1183,8 @@ impl ComputedStyle {
             && self.flex_basis == other.flex_basis
             && self.grid_columns() == other.grid_columns()
             && self.grid_rem().to_bits() == other.grid_rem().to_bits()
+            && self.extension(StylePropId::ASPECT_RATIO)
+                == other.extension(StylePropId::ASPECT_RATIO)
             && self.measurement_typography() == other.measurement_typography()
             && self.position == other.position
             && self.insets == other.insets
@@ -1200,6 +1213,19 @@ impl ComputedStyle {
             _ => 0,
         };
         ty | (align << 4)
+    }
+
+    /// Authored CSS `aspect-ratio` (`(auto, ratio)`). Initial value is `(true, None)`.
+    pub fn aspect_ratio(&self) -> (bool, Option<[f32; 2]>) {
+        match self.extension(StylePropId::ASPECT_RATIO) {
+            Some(StyleValue::Ratio([w, h])) => {
+                (false, Some([f32::from_bits(w), f32::from_bits(h)]))
+            }
+            Some(StyleValue::AutoRatio([w, h])) => {
+                (true, Some([f32::from_bits(w), f32::from_bits(h)]))
+            }
+            _ => (true, None),
+        }
     }
 
     pub fn grid_columns(&self) -> Option<u32> {
@@ -1411,7 +1437,8 @@ impl ComputedStyle {
                 | P::TEXT_DECORATION
                 | P::POINTER_EVENTS
                 | P::SCROLL_SNAP_TYPE
-                | P::SCROLL_SNAP_ALIGN,
+                | P::SCROLL_SNAP_ALIGN
+                | P::ASPECT_RATIO,
                 v,
             ) => self.set_extension(p, v)?,
             // Resolve the share against the parent's binary32 size before rounding

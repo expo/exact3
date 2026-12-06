@@ -673,6 +673,31 @@ fn style_entries(
                         }
                         (F::Background, V::Pair(c)) => format!("background({c:?})"),
                         (F::Border(i), V::Pair(c)) => format!("border({i}, {c:?})"),
+                        (F::Border(i), V::Current) => format!("border_current({i})"),
+                        (F::Fill, V::None) => {
+                            "fill(exact_core_plan::paint::VectorColor::None)".into()
+                        }
+                        (F::Fill, V::Current) => {
+                            "fill(exact_core_plan::paint::VectorColor::Current)".into()
+                        }
+                        (F::Fill, V::Pair(c)) => {
+                            format!("fill(exact_core_plan::paint::VectorColor::Pair({c:?}))")
+                        }
+                        (F::Fill, V::Role(r)) => {
+                            format!("fill(exact_core_plan::paint::VectorColor::Role({r}))")
+                        }
+                        (F::Stroke, V::None) => {
+                            "stroke(exact_core_plan::paint::VectorColor::None)".into()
+                        }
+                        (F::Stroke, V::Current) => {
+                            "stroke(exact_core_plan::paint::VectorColor::Current)".into()
+                        }
+                        (F::Stroke, V::Pair(c)) => {
+                            format!("stroke(exact_core_plan::paint::VectorColor::Pair({c:?}))")
+                        }
+                        (F::Stroke, V::Role(r)) => {
+                            format!("stroke(exact_core_plan::paint::VectorColor::Role({r}))")
+                        }
                         (F::Tint, V::Current) => {
                             "tint(exact_core_plan::paint::Tint::Current)".into()
                         }

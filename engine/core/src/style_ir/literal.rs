@@ -324,6 +324,10 @@ pub fn value_in(
         }
         (P::SCROLL_SNAP_TYPE, Literal::Str(s)) => scroll_snap_type(s).map(V::Keyword),
         (P::SCROLL_SNAP_ALIGN, Literal::Str(s)) => scroll_snap_align(s).map(V::Keyword),
+        (P::ASPECT_RATIO, Literal::Number(n)) if n.is_finite() && n >= 0. => {
+            Some(V::Ratio([(n as f32).to_bits(), 1.0f32.to_bits()]))
+        }
+        (P::ASPECT_RATIO, Literal::Str(s)) => aspect_ratio(s),
         _ => None,
     }
 }
@@ -398,6 +402,77 @@ pub fn scroll_snap_align(s: &str) -> Option<u16> {
         (3, 2) => 15,
         _ => return None,
     })
+}
+
+/// CSS Box Sizing 4 `aspect-ratio`: `auto || <ratio>`.
+fn aspect_ratio(css: &str) -> Option<super::StyleValue> {
+    let mut tokens = css.split_ascii_whitespace().peekable();
+    let mut parts: [Option<&str>; 6] = [None; 6];
+    let mut len = 0usize;
+    for raw in &mut tokens {
+        let mut rest = raw;
+        while !rest.is_empty() {
+            if let Some(slash) = rest.find('/') {
+                if slash > 0 {
+                    if len >= parts.len() {
+                        return None;
+                    }
+                    parts[len] = Some(&rest[..slash]);
+                    len += 1;
+                }
+                if len >= parts.len() {
+                    return None;
+                }
+                parts[len] = Some("/");
+                len += 1;
+                rest = &rest[slash + 1..];
+            } else {
+                if len >= parts.len() {
+                    return None;
+                }
+                parts[len] = Some(rest);
+                len += 1;
+                break;
+            }
+        }
+    }
+    let mut i = 0;
+    let (mut auto, mut ratio) = (false, None);
+    while i < len {
+        let token = parts[i]?;
+        i += 1;
+        if token.eq_ignore_ascii_case("auto") {
+            if auto {
+                return None;
+            }
+            auto = true;
+            continue;
+        }
+        if ratio.is_some() {
+            return None;
+        }
+        let w = token
+            .parse::<f32>()
+            .ok()
+            .filter(|n| n.is_finite() && *n >= 0.0)?;
+        let h = if i < len && parts[i] == Some("/") {
+            i += 1;
+            let next = parts.get(i).copied().flatten()?;
+            i += 1;
+            next.parse::<f32>()
+                .ok()
+                .filter(|n| n.is_finite() && *n >= 0.0)?
+        } else {
+            1.0
+        };
+        ratio = Some([w.to_bits(), h.to_bits()]);
+    }
+    match (auto, ratio) {
+        (true, None) => Some(super::StyleValue::Auto),
+        (false, Some(pair)) => Some(super::StyleValue::Ratio(pair)),
+        (true, Some(pair)) => Some(super::StyleValue::AutoRatio(pair)),
+        (false, None) => None,
+    }
 }
 
 /// `(snap_x, snap_y, mandatory)` for a packed `ScrollSnapType` discriminant `0..=6`.

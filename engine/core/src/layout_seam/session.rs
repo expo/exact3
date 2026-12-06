@@ -222,8 +222,28 @@ impl Turn<'_> {
             let Some(row) = s.layout.rows.get(id) else {
                 return Ok(());
             };
-            if row.kind != LayoutKind::Image {
+            if !matches!(row.kind, LayoutKind::Image | LayoutKind::Svg) {
                 return Err(CoreFault::TypeMismatch);
+            }
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_intrinsic_size(id, size)?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
+    /// Set an SVG node's viewBox natural ratio when `id` is an `Svg` box; no-op on other kinds.
+    pub fn set_svg_view_box(
+        &mut self,
+        id: SlotId,
+        size: Option<(f32, f32)>,
+    ) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let Some(row) = s.layout.rows.get(id) else {
+                return Ok(());
+            };
+            if row.kind != LayoutKind::Svg {
+                return Ok(());
             }
             if let Some(driver) = s.layout_links.driver.as_mut() {
                 driver.set_intrinsic_size(id, size)?;

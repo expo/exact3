@@ -9,7 +9,7 @@ plan	apple-list	app	0	0
 plan	apple-navigation	app	0	0
 plan	apple-tabs	app	0	0
 plan	apple-text	app	0	0
-plan	apple-vectors	app	12	30	node.Svg=5 node.SvgCircle=1 node.SvgPath=5 regions.arm-shape=1 style.cx=1 style.cy=1 style.fill=5 style.r=1 style.stroke=3 style.stroke_linecap=3 style.stroke_linejoin=1 style.stroke_width=3
+plan	apple-vectors	app	0	0
 plan	caltrain	app	23	81	completion.endActivity=2 completion.exactActivities=1 completion.exactDelivery=1 completion.exactTime=1 completion.startActivity=2 completion.updateActivity=1 node.Canvas=7 node.Head=1 node.WebView=2 nodes.surface=7 regions.arm-shape=1 resource.exactActivities=1 resource.exactDelivery=1 resource.exactTime=1 send.endActivity=2 send.startActivity=2 send.updateActivity=1 style-binding.control-inheritance=1 style.accent_color=1 style.color_scheme=3 surfaces.mode.positional=7 table.surface_args=28 table.surfaces=7
 plan	caltrain	departure	4	20	header.snapshot_entry=1 opcode.NativeProps=8 table.activity_slots=8 value.prop.datetime=3
 plan	caltrain	next-trains	3	5	header.snapshot_entry=1 header.snapshot_refresh=1 value.prop.datetime=3
@@ -23,7 +23,7 @@ plan	navigation-forms	app	0	0
 plan	notes	app	0	0
 plan	plant-life	app	7	7	completion.exactSurface=1 node.Canvas=1 nodes.surface=1 regions.container=1 resource.exactSurface=1 surfaces.mode.named=1 table.surfaces=1
 plan	product-tabs	app	0	0
-plan	shop	app	17	146	node.Svg=15 node.SvgCircle=6 node.SvgPath=21 regions.arm-shape=1 style.aspect_ratio=6 style.cx=6 style.cy=6 style.fill=15 style.r=6 style.stroke=15 style.stroke_linecap=15 style.stroke_linejoin=15 style.stroke_width=15 value.style.border_color_bottom=1 value.style.border_color_left=1 value.style.border_color_right=1 value.style.border_color_top=1
+plan	shop	app	0	0
 plan	studio	app	0	0
 plan	studio	whole.contract	0	0
 plan	web-fixture	app	7	30	node.Head=8 prop.headTitle=8 regions.arm-shape=1 value.prop.semanticTag.table=1 value.prop.semanticTag.td=6 value.prop.semanticTag.th=2 value.prop.semanticTag.tr=4
@@ -49,8 +49,8 @@ plan	web-fixture/list-default	app	0	0
 plan	web-fixture/list-window	app	0	0
 plan	web-fixture/long-list	app	1	1	value.prop.href=1
 plan	web-fixture/navigation-shell	app	0	0
-plan	web-fixture/nodes	app	3	3	node.Svg=1 node.SvgCircle=1 node.SvgPath=1
-plan	web-fixture/nodes	live.contract	4	4	node.Svg=1 node.SvgCircle=1 node.SvgPath=1 regions.arm-shape=1
+plan	web-fixture/nodes	app	0	0
+plan	web-fixture/nodes	live.contract	0	0
 plan	web-fixture/pages	app	0	0
 plan	web-fixture/products	app	0	0
 plan	web-fixture/reach	app	0	0
@@ -95,14 +95,14 @@ plan	web-fixture/wprops	navigation.contract	0	0
 plan	web-fixture/wprops	nested.contract	0	0
 plan	web-fixture/wprops	state.contract	0	0
 plan	web-fixture/wprops	symbols-live.contract	0	0
-plan	web-fixture/wprops	tint.contract	3	3	node.Svg=1 node.SvgPath=1 style.fill=1
+plan	web-fixture/wprops	tint.contract	0	0
 app	caltrain	28	129	completion.endActivity=2 completion.exactActivities=1 completion.exactDelivery=1 completion.exactTime=2 completion.startActivity=2 completion.updateActivity=1 header.snapshot_entry=3 header.snapshot_refresh=1 node.Canvas=7 node.Head=1 node.WebView=2 nodes.surface=7 opcode.NativeProps=16 regions.arm-shape=1 resource.exactActivities=1 resource.exactDelivery=1 resource.exactTime=2 send.endActivity=2 send.startActivity=2 send.updateActivity=1 style-binding.control-inheritance=1 style.accent_color=1 style.color_scheme=3 surfaces.mode.positional=7 table.activity_slots=16 table.surface_args=28 table.surfaces=7 value.prop.datetime=10
 app	studio	0	0
 app	web-fixture/events	0	0
-app	web-fixture/nodes	4	7	node.Svg=2 node.SvgCircle=2 node.SvgPath=2 regions.arm-shape=1
+app	web-fixture/nodes	0	0
 app	web-fixture/requests	0	0
 app	web-fixture/routes/gates	0	0
-app	web-fixture/wprops	3	3	node.Svg=1 node.SvgPath=1 style.fill=1
+app	web-fixture/wprops	0	0
 used	command.blur	2
 used	command.deliveryActivate	1
 used	command.focus	4
@@ -306,7 +306,7 @@ used	prop.value	60
 used	prop.viewBox	23
 used	prop.viewportFit	5
 used	prop.virtualized	10
-used	regions.arm-shape	5
+used	regions.arm-shape	2
 used	regions.container	2
 used	regions.kind.each	178
 used	regions.kind.match	29
@@ -538,10 +538,10 @@ used	value.prop.semanticTag.th	2
 used	value.prop.semanticTag.tr	4
 used	value.prop.type	1
 used	value.style.background_color	10
-used	value.style.border_color_bottom	9
-used	value.style.border_color_left	9
-used	value.style.border_color_right	9
-used	value.style.border_color_top	9
+used	value.style.border_color_bottom	8
+used	value.style.border_color_left	8
+used	value.style.border_color_right	8
+used	value.style.border_color_top	8
 used	value.style.border_radius_bottom_left	8
 used	value.style.border_radius_bottom_right	8
 used	value.style.border_radius_top_left	8
@@ -566,28 +566,13 @@ used	value.style.padding_top	27
 used	value.style.row_gap	8
 used	value.style.top	1
 used	value.style.width	10
-missing	regions.arm-shape	5	5
-missing	node.SvgPath	4	29
-missing	node.Svg	4	23
-missing	style.fill	3	21
 missing	node.Canvas	3	9
-missing	node.SvgCircle	3	9
 missing	nodes.surface	3	9
 missing	table.surfaces	3	9
 missing	opcode.NativeProps	2	21
-missing	style.stroke	2	18
-missing	style.stroke_linecap	2	18
-missing	style.stroke_width	2	18
-missing	style.stroke_linejoin	2	16
 missing	node.Head	2	9
-missing	value.style.border_color_bottom	2	9
-missing	value.style.border_color_left	2	9
-missing	value.style.border_color_right	2	9
-missing	value.style.border_color_top	2	9
-missing	style.cx	2	7
-missing	style.cy	2	7
-missing	style.r	2	7
 missing	completion.exactSurface	2	2
+missing	regions.arm-shape	2	2
 missing	regions.container	2	2
 missing	resource.exactSurface	2	2
 missing	surfaces.mode.named	2	2
@@ -608,6 +593,10 @@ missing	value.style.margin_right	1	10
 missing	value.style.width	1	10
 missing	prop.headTitle	1	8
 missing	style.corner_shape	1	8
+missing	value.style.border_color_bottom	1	8
+missing	value.style.border_color_left	1	8
+missing	value.style.border_color_right	1	8
+missing	value.style.border_color_top	1	8
 missing	value.style.border_radius_bottom_left	1	8
 missing	value.style.border_radius_bottom_right	1	8
 missing	value.style.border_radius_top_left	1	8
@@ -624,7 +613,6 @@ missing	value.style.max_width	1	8
 missing	value.style.row_gap	1	8
 missing	surfaces.mode.positional	1	7
 missing	prop.popover	1	6
-missing	style.aspect_ratio	1	6
 missing	value.prop.semanticTag.td	1	6
 missing	style.position_area	1	4
 missing	table.hatches	1	4

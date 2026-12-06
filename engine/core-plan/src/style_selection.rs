@@ -16,6 +16,10 @@ pub fn style_operand(id: crate::vocab::StyleId) -> Option<exact_core::style_ir::
 /// declaration another host honours, which a product links no style for.
 pub fn unread_style(id: crate::vocab::StyleId) -> bool {
     support::unread_row(id as u16).is_some()
+        || matches!(
+            support::lookup(&format!("style.{}", id.name())),
+            Some(support::Lower::Metadata)
+        )
 }
 
 /// The rows with no unit a plan declares, as the bits of [`UNREAD_ROWS`]: what the

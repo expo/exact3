@@ -968,7 +968,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         let rule = lookup(&key).or_else(|| columns::column(&b, links.selected_columns::<SELECT>()));
         let style = rule.and_then(Lower::style);
         // A style row nothing lowers asks no style link of its product.
-        let unread = SELECT & UNREAD_ROWS != 0 && matches!(rule, Some(Lower::Metadata));
+        let unread = matches!(rule, Some(Lower::Metadata));
         let lowered = b.kind == BindingKind::Style && !unread;
         let unlinked = if SELECT & STYLED == 0 && (lowered || style.is_some()) {
             Some("style.unlinked")

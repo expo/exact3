@@ -181,6 +181,90 @@ pub(super) fn paint<const BORDERS: bool>(
     )))
 }
 
+#[cfg(exact_vectors)]
+pub(super) fn project_vector_paint(
+    sides: &mut exact_scene::Sides,
+    node: u32,
+    kind: exact_scene::Kind,
+    site: exact_core_plan::Site,
+    row: &exact_core::scene_delta::TextNode,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+    core: &exact_core_plan::paint::Reader<'_>,
+    parent_site: impl Fn(exact_core::SlotId) -> Option<exact_core_plan::Site>,
+) -> Result<(), String> {
+    use exact_core_plan::paint::VectorColor;
+    let is_label = |id: u8| {
+        exact_kernel::style::roles::role_of(id)
+            .is_some_and(|role| matches!(role.name, "CanvasText" | "label"))
+    };
+    let current = match row.layout {
+        Some(l) if l.text.role_ink() => {
+            if is_label((l.color - 1) as u8) {
+                (0, 0, 0)
+            } else {
+                return Err(
+                    "vector paint needs sRGB or light-dark colours; replace the platform or wide-gamut colour"
+                        .into(),
+                );
+            }
+        }
+        Some(l) if l.text.paired_ink() => (1, l.color, l.dark),
+        Some(l) if l.text.colour() => (1, l.color, l.color),
+        _ => (0, 0, 0),
+    };
+    let mut fill = paint.and_then(|p| p.fill);
+    let mut stroke = paint.and_then(|p| p.stroke);
+    if kind == exact_scene::Kind::SvgPart && (fill.is_none() || stroke.is_none()) {
+        let mut parent = row.layout.and_then(|l| l.parent);
+        while let Some(pid) = parent {
+            let Some(prow) = core.reader().get(pid) else {
+                break;
+            };
+            if let Some(psite) = parent_site(pid) {
+                if let Some(pp) = core.paint(psite.declaration, &prow, [0.; 2]) {
+                    fill = fill.or(pp.fill);
+                    stroke = stroke.or(pp.stroke);
+                }
+            }
+            if fill.is_some() && stroke.is_some() {
+                break;
+            }
+            parent = prow.layout.and_then(|l| l.parent);
+        }
+    }
+    let resolve = |vc: VectorColor| -> Result<(u32, u32, u32), String> {
+        match vc {
+            VectorColor::None => Ok((1, 0, 0)),
+            VectorColor::Current => Ok(current),
+            VectorColor::Pair([l, d]) => Ok((1, l, d)),
+            VectorColor::Role(r) if is_label(r - 1) => Ok((0, 0, 0)),
+            VectorColor::Role(_) => Err(
+                "vector paint needs sRGB or light-dark colours; replace the platform or wide-gamut colour"
+                    .into(),
+            ),
+        }
+    };
+    let (f, fl, fd) = resolve(fill.unwrap_or(VectorColor::Current))?;
+    let (s, sl, sd) = resolve(stroke.unwrap_or(VectorColor::None))?;
+    super::publication::side(
+        sides,
+        exact_scene::VectorPaint::new(
+            node,
+            site.declaration,
+            current.0,
+            current.1,
+            current.2,
+            f,
+            fl,
+            fd,
+            s,
+            sl,
+            sd,
+        ),
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

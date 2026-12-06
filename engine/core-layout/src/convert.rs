@@ -82,12 +82,18 @@ impl CoreLayoutDriver {
             },
             mode: WritingMode::HorizontalTb,
         };
+        let (ar_auto, ar_pair) = style.aspect_ratio();
+        let aspect_ratio = ar_pair.and_then(|[w, h]| {
+            let r = w / h;
+            (w > 0. && h > 0. && r.is_finite() && r > 0.).then(|| AspectRatio::new(w, h))
+        });
+        let aspect_ratio_content_box = ar_auto && aspect_ratio.is_some();
         let leaf_sizing = match kind {
             LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::ProgressBar => {
                 LeafSizing::BlockText
             }
-            LayoutKind::Image => LeafSizing::Replaced {
-                ratio_from_host: false,
+            LayoutKind::Image | LayoutKind::Svg => LeafSizing::Replaced {
+                ratio_from_host: ar_auto || aspect_ratio.is_none(),
             },
             _ => LeafSizing::Intrinsic,
         };
@@ -184,6 +190,8 @@ impl CoreLayoutDriver {
             align_content: pick(&CONTENT, style.align_content)?.1,
             writing,
             leaf_sizing,
+            aspect_ratio,
+            aspect_ratio_content_box,
             ..Default::default()
         };
         // A declared template with no linked resolver is refused, never laid out as none.

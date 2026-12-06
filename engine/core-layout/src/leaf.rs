@@ -122,6 +122,22 @@ impl CoreLeaf {
                 };
                 return Ok(m);
             }
+            LayoutKind::Svg => {
+                let iw = u(300 * 64);
+                let ih = u(150 * 64);
+                let mut m = LeafMetrics::fixed([known[0].unwrap_or(iw), known[1].unwrap_or(ih)]);
+                m.has_natural_size = false;
+                m.contributions[0] = MinMaxSizes {
+                    min_content: LayoutUnit::ZERO,
+                    max_content: iw,
+                };
+                m.contributions[1] = MinMaxSizes {
+                    min_content: ih,
+                    max_content: ih,
+                };
+                m.ratio = self.natural.map(|(w, h)| f64::from(w) / f64::from(h));
+                return Ok(m);
+            }
             LayoutKind::Image => {
                 let Some((w, h)) = self.natural else {
                     let mut m = LeafMetrics::fixed([
@@ -306,7 +322,7 @@ impl CoreLeaf {
 
 impl MeasureLeaf for CoreLeaf {
     fn natural_block_is_final(&self) -> bool {
-        self.kind != LayoutKind::Image
+        !matches!(self.kind, LayoutKind::Image | LayoutKind::Svg)
     }
 
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
@@ -328,6 +344,7 @@ impl super::CoreLayoutDriver {
                     | LayoutKind::Progress
                     | LayoutKind::ProgressBar
                     | LayoutKind::Image
+                    | LayoutKind::Svg
             )
     }
 
@@ -371,7 +388,8 @@ impl super::CoreLayoutDriver {
         let Some(meta) = self.nodes.find(&super::slot_key(id)) else {
             return Ok(());
         };
-        if meta.kind != LayoutKind::Image {
+        let kind = meta.kind;
+        if !matches!(kind, LayoutKind::Image | LayoutKind::Svg) {
             return Err(CoreFault::TypeMismatch);
         }
         if let Some((w, h)) = size {
@@ -400,7 +418,7 @@ impl super::CoreLayoutDriver {
             }
         }
         if let Some((key, style, text)) = rebuild {
-            let (leaf, cell) = self.make_leaf(LayoutKind::Image, &style, &text, size);
+            let (leaf, cell) = self.make_leaf(kind, &style, &text, size);
             self.job.txn_set_leaf(key, Some(leaf));
             self.nodes
                 .find_mut(&super::slot_key(id))

@@ -181,6 +181,7 @@ pub(crate) fn open_style_supported(p: exact_core::style_ir::StylePropId) -> bool
                 | P::POINTER_EVENTS
                 | P::SCROLL_SNAP_TYPE
                 | P::SCROLL_SNAP_ALIGN
+                | P::ASPECT_RATIO
                 | P::LETTER_SPACING
                 | P::LINE_CLAMP
                 | P::WHITE_SPACE
@@ -499,6 +500,7 @@ fn node_display<const SELECT: u32>(
                         | exact_core::layout_seam::LayoutKind::Progress
                         | exact_core::layout_seam::LayoutKind::ProgressBar
                         | exact_core::layout_seam::LayoutKind::Image
+                        | exact_core::layout_seam::LayoutKind::Svg
                 )
         }) {
             continue;

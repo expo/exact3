@@ -64,6 +64,29 @@ pub(super) fn compare_row<'a>(
                 == Some(node.style.object_fit as u32),
         );
     }
+    if matches!(reader, PaintField::Fill | PaintField::Stroke) {
+        use exact_kernel::svg::Paint as SvgPaint;
+        use paint::VectorColor;
+        let RowValue::Paint(svg) = expected else {
+            return Some(false);
+        };
+        let want = match svg {
+            SvgPaint::None => VectorColor::None,
+            SvgPaint::CurrentColor => VectorColor::Current,
+            SvgPaint::Color(ColorValue::Fixed(c)) => VectorColor::Pair([c.0; 2]),
+            SvgPaint::Color(ColorValue::LightDark(l, d)) => VectorColor::Pair([l.0, d.0]),
+            SvgPaint::Color(ColorValue::Role(id)) => VectorColor::Role(*id + 1),
+            _ => return None,
+        };
+        let got = paint([40., 20.]).and_then(|p| {
+            if reader == PaintField::Fill {
+                p.fill
+            } else {
+                p.stroke
+            }
+        });
+        return Some(got == Some(want));
+    }
     if let PaintField::Corner(i) = reader {
         let RowValue::Dimension(d) = expected else {
             return Some(false);
@@ -79,6 +102,11 @@ pub(super) fn compare_row<'a>(
             }
         }
         return Some(true);
+    }
+    if let (PaintField::Border(i), RowValue::Enum("currentcolor")) = (reader, &expected) {
+        return Some(
+            paint([40., 20.]).is_some_and(|p| p.borders[i].is_none() && p.roles[i + 1] == 0),
+        );
     }
     let RowValue::ColorValue(c) = expected else {
         return None;

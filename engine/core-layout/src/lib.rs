@@ -643,7 +643,7 @@ impl CoreLayoutDriver {
                 }
             }
         }
-        if kind != LayoutKind::Button {
+        if kind != LayoutKind::Button && kind != LayoutKind::Svg {
             for caption in self.take_captions(slot) {
                 self.uncaption(caption, Some(key))?;
             }
@@ -846,9 +846,12 @@ impl LayoutDriver for CoreLayoutDriver {
                 "pending mount arguments changed"
             );
         }
-        let is_caption = parent
-            .and_then(|p| self.nodes.find(&slot_key(p)))
-            .is_some_and(|p| p.kind == LayoutKind::Button || p.is_caption);
+        let is_caption = kind == LayoutKind::Metadata
+            || parent
+                .and_then(|p| self.nodes.find(&slot_key(p)))
+                .is_some_and(|p| {
+                    p.kind == LayoutKind::Button || p.kind == LayoutKind::Svg || p.is_caption
+                });
         let grid = !is_caption && self.keeps_line_lengths(kind);
         let core::task::Poll::Ready(text) =
             TextEdit::poll(&mut self.text_edit, "mount", id, text, None, grid)?

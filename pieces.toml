@@ -285,6 +285,7 @@ grow = [
   [262, "Implement Core commands, native modal dialog containing blocks (LayoutKind::Dialog), general commandfor/command invocations, and native dialog events with Core-vs-Interim tests."],
   [390, "Admit open computed layout/paint styles, sticky positioning, literal CSS clears, request-rendered routes, and remaining event handlers in Core with Core-vs-Interim tests."],
   [905, "Add ExactApp multi-window handle, Arc PlanRef sharing, adaptive split column projection, WindowIntent drain, auth-fence broadcast, fenced NavSnapshot codec, and atomic Event::DismissModal (LLP 1212.000 D1-D4)."],
+  [285, "Admit SVG viewports/shapes, vector fill/stroke paint, CSS aspect-ratio, and currentColor border sides in Core with Core-vs-Interim tests."],
 ]
 
 [[piece]]

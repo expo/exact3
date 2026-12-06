@@ -12,6 +12,7 @@ pub use crate::paint_field::{field, PaintField};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaintValue {
+    None,
     Current,
     Pair([u32; 2]),
     Fit(u32),
@@ -34,6 +35,14 @@ pub enum Tint {
     Role(u8),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VectorColor {
+    None,
+    Current,
+    Pair([u32; 2]),
+    Role(u8),
+}
+
 #[derive(Default)]
 pub struct PaintInputs<'a> {
     pub shadows: &'a [ShadowLayer],
@@ -49,6 +58,8 @@ pub struct PaintInputs<'a> {
     pub placeholder: Option<[u32; 2]>,
     pub z_index: Option<i32>,
     pub opacity: Option<f32>,
+    pub fill: Option<VectorColor>,
+    pub stroke: Option<VectorColor>,
 }
 
 #[derive(Clone, Copy)]
@@ -78,6 +89,10 @@ fn background(out: &mut PaintInputs, pair: [u32; 2], _: usize, _: Basis) {
 }
 fn border(out: &mut PaintInputs, pair: [u32; 2], side: usize, _: Basis) {
     out.borders[side] = Some(pair);
+}
+fn border_current(out: &mut PaintInputs, _: [u32; 2], side: usize, _: Basis) {
+    out.borders[side] = None;
+    out.roles[side + 1] = 0;
 }
 fn colour_role(out: &mut PaintInputs, data: [u32; 2], slot: usize, _: Basis) {
     out.roles[slot] = data[0] as u8;
@@ -129,6 +144,55 @@ impl PaintOp {
             field: PaintField::Border(side),
             value: PaintValue::Pair(pair),
             apply: border,
+        }
+    }
+    pub fn border_current(side: usize) -> Self {
+        Self {
+            field: PaintField::Border(side),
+            value: PaintValue::Current,
+            apply: border_current,
+        }
+    }
+    pub fn fill(color: VectorColor) -> Self {
+        let (value, apply): (PaintValue, Apply) = match color {
+            VectorColor::None => (PaintValue::None, |p, _, _, _| {
+                p.fill = Some(VectorColor::None)
+            }),
+            VectorColor::Current => (PaintValue::Current, |p, _, _, _| {
+                p.fill = Some(VectorColor::Current)
+            }),
+            VectorColor::Pair(pair) => (PaintValue::Pair(pair), |p, pair, _, _| {
+                p.fill = Some(VectorColor::Pair(pair))
+            }),
+            VectorColor::Role(role) => (PaintValue::Role(role), |p, v, _, _| {
+                p.fill = Some(VectorColor::Role(v[0] as u8))
+            }),
+        };
+        Self {
+            field: PaintField::Fill,
+            value,
+            apply,
+        }
+    }
+    pub fn stroke(color: VectorColor) -> Self {
+        let (value, apply): (PaintValue, Apply) = match color {
+            VectorColor::None => (PaintValue::None, |p, _, _, _| {
+                p.stroke = Some(VectorColor::None)
+            }),
+            VectorColor::Current => (PaintValue::Current, |p, _, _, _| {
+                p.stroke = Some(VectorColor::Current)
+            }),
+            VectorColor::Pair(pair) => (PaintValue::Pair(pair), |p, pair, _, _| {
+                p.stroke = Some(VectorColor::Pair(pair))
+            }),
+            VectorColor::Role(role) => (PaintValue::Role(role), |p, v, _, _| {
+                p.stroke = Some(VectorColor::Role(v[0] as u8))
+            }),
+        };
+        Self {
+            field: PaintField::Stroke,
+            value,
+            apply,
         }
     }
     pub fn role(field: PaintField, role: u8) -> Self {
@@ -217,12 +281,14 @@ impl Op {
                     | PaintField::ObjectFit
                     | PaintField::Tint
                     | PaintField::ZIndex
-                    | PaintField::Opacity => 0,
+                    | PaintField::Opacity
+                    | PaintField::Fill
+                    | PaintField::Stroke => 0,
                     PaintField::Border(i) | PaintField::Corner(i) if i < 4 => i,
                     _ => return None,
                 };
                 let value = match op.value {
-                    PaintValue::Current => [0; 2],
+                    PaintValue::None | PaintValue::Current => [0; 2],
                     PaintValue::Pair(pair) => pair,
                     PaintValue::Role(id) => {
                         index += usize::from(matches!(op.field, PaintField::Border(_)));

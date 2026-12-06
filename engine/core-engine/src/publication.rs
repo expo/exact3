@@ -962,6 +962,19 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
         }
+        #[cfg(exact_vectors)]
+        if matches!(kind, Kind::Svg | Kind::SvgPart) {
+            crate::border::project_vector_paint(
+                sides,
+                node,
+                kind,
+                site,
+                row,
+                paint.as_ref(),
+                core,
+                |id| self.site(core, id).map(|(_, s)| s),
+            )?;
+        }
         #[cfg(exact_native)]
         let fields = {
             let mut fields = fields;

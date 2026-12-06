@@ -94,7 +94,9 @@ pub(crate) fn quantize_terminal_style(style: &ComputedStyle) -> ComputedStyle {
 /// 44 px mobile touch target.
 fn terminal_kind(kind: LayoutKind) -> LayoutKind {
     match kind {
-        LayoutKind::Button | LayoutKind::Image | LayoutKind::Dialog => LayoutKind::Container,
+        LayoutKind::Button | LayoutKind::Image | LayoutKind::Dialog | LayoutKind::Svg => {
+            LayoutKind::Container
+        }
         other => other,
     }
 }

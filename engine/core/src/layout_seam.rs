@@ -386,10 +386,12 @@ pub enum LayoutKind {
     Image,
     /// A native modal dialog laid out out-of-flow in its own viewport containing block.
     Dialog,
+    /// A replaced SVG viewport whose child vector shapes do not enter box layout.
+    Svg,
 }
 impl LayoutKind {
     /// Every kind a plan or a wire can mount, in wire order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Container,
         Self::Text,
         Self::Field,
@@ -404,6 +406,7 @@ impl LayoutKind {
         Self::Link,
         Self::Image,
         Self::Dialog,
+        Self::Svg,
     ];
     pub fn is_text(self) -> bool {
         matches!(

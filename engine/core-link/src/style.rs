@@ -139,6 +139,7 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
                 | K::PointerEvents
                 | K::ScrollSnapType
                 | K::ScrollSnapAlign
+                | K::AspectRatio
                 | K::LetterSpacing
                 | K::LineClamp
                 | K::WhiteSpace
@@ -236,6 +237,15 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
             RowValue::Enum(word) => {
                 StyleValue::Keyword(exact_core::style_ir::literal::scroll_snap_align(word)?)
             }
+            _ => return None,
+        },
+        K::AspectRatio => match patch.get(id) {
+            RowValue::AspectRatio(r) => match (r.auto, r.ratio) {
+                (true, None) => StyleValue::Auto,
+                (false, Some([w, h])) => StyleValue::Ratio([w.to_bits(), h.to_bits()]),
+                (true, Some([w, h])) => StyleValue::AutoRatio([w.to_bits(), h.to_bits()]),
+                (false, None) => return None,
+            },
             _ => return None,
         },
         K::LetterSpacing => match patch.relative.get(id) {
