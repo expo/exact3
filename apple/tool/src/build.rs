@@ -695,7 +695,14 @@ fn build_at(
         match canvas_product {
             Some(canvas) => canvas.emit_clock(&mut header, &mut registry),
             None if origin.is_some() => {
-                origin_product::startup(&mut header, &mut registry, &mut sources, simulator, probe);
+                origin_product::startup(
+                    &mut header,
+                    &mut registry,
+                    &mut sources,
+                    simulator,
+                    clock,
+                    probe,
+                );
             }
             None => {
                 registry += &swift_hooks::create_app_session(&create, measure, resident.is_some())
@@ -836,7 +843,7 @@ fn build_at(
                 || (origin.is_none() && selected_inputs.is_some_and(|s| s.shown)),
             captured_clock: ordinary_resident
                 || canvas_product.is_some_and(|c| c.clock)
-                || selected_inputs.is_some_and(|s| s.clock),
+                || (origin.is_none() && selected_inputs.is_some_and(|s| s.clock)),
             canvas,
             worlds: !app_worlds.is_empty(),
             canvas_field_events,
@@ -1125,6 +1132,10 @@ fn build_at(
             ),
             (accessibility, "ACCESSIBILITY"),
             (test_identifiers, "TEST_IDENTIFIERS"),
+            (
+                probe.is_some_and(|p| p.name == "counted"),
+                "ORIGIN_ROW_REUSE",
+            ),
             (navigation, "NAVIGATION"),
             (routed_paint, "ROUTED_PAINT"),
             (app == "notes", "NOTES"),
@@ -1278,8 +1289,13 @@ fn build_at(
         let archive = if gestures {
             swift_hooks::gesture_session_archive(target, &catalogue, piece)?
         } else if let Some(origin) = &origin {
-            let archive =
-                origin_product::archive(&out, target, &catalogue, piece, probe.is_some())?;
+            let archive = origin_product::archive(
+                &out,
+                target,
+                &catalogue,
+                piece,
+                (probe.is_some(), origin.collection, clock),
+            )?;
             origin_product::link(&mut args, &bundle, origin)?;
             archive
         } else {
@@ -1451,29 +1467,9 @@ fn build_at(
             ],
         )?;
     }
-    let executable_bytes = fs::metadata(&executable).map_err(|e| e.to_string())?.len();
-    let ledger = ledger::of_bundle(&out.join("link.map"), &bundle, &executable)?;
-    let bundle_bytes = directory_bytes(&bundle)?;
-    if ledger.values().sum::<u64>() != bundle_bytes {
-        return Err(Failure::Internal(format!(
-            "the ledger attributes {} of the bundle's {bundle_bytes} bytes",
-            ledger.values().sum::<u64>()
-        )));
-    }
-    let product = Product {
-        bundle_bytes,
-        bundle,
-        executable,
-        identifier,
-        executable_bytes,
-        ledger,
-    };
-    fs::write(
-        out.join("product.json"),
-        serde_json::to_vec_pretty(&product).unwrap(),
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(Some(product))
+    Ok(Some(publication::record_product(
+        &out, bundle, executable, identifier,
+    )?))
 }
 
 #[path = "../../transport/build.rs"]

@@ -1,10 +1,10 @@
 //! A qualified origin product links a session archive of its own.
 
 use super::*;
+use crate::selection::OriginCollection;
 
 pub(super) const RESOURCE: &str = "origin.plan";
 const ARCHIVE: &str = "exact_apple_origin";
-const PACKAGE: &str = "exact-apple-origin";
 pub(super) const START: &str = "_exact_apple_origin_start";
 
 /// Link the Notebook origin product for SDK qualification and size recording.
@@ -62,9 +62,9 @@ pub(super) fn archive(
     target: &str,
     catalogue: &str,
     piece: &str,
-    probe: bool,
+    selection: (bool, OriginCollection, bool),
 ) -> Result<PathBuf> {
-    let (cargo, args) = command(out, target, (catalogue, piece), probe)?;
+    let (cargo, args) = command(out, target, (catalogue, piece), selection)?;
     let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
     core_product::artifact_archive(&messages, ARCHIVE)
         .ok_or_else(|| "Cargo reported no origin archive".into())
@@ -74,37 +74,92 @@ pub(super) fn command(
     out: &Path,
     target: &str,
     (catalogue, piece): (&str, &str),
-    probe: bool,
+    (probe, collection, timer): (bool, OriginCollection, bool),
 ) -> Result<(std::process::Command, Vec<String>)> {
-    if (catalogue, piece) != ("rust", "shown") {
+    if !matches!((catalogue, piece), ("rust", "shown" | "inputs")) {
         return Err(format!(
-            "origin qualification needs the shown Rust archive, but this plan selects {catalogue}/{piece}"
+            "origin qualification needs the shown or inputs Rust archive, but this plan selects {catalogue}/{piece}"
         )
         .into());
     }
-    let directory = if let Some(target) = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET") {
-        PathBuf::from(target).join(if probe {
-            "rust-origin-probes"
-        } else {
-            "rust-origin"
-        })
-    } else if probe {
-        product_directory("simulator-notebook-origin-probes").join("rust-origin")
-    } else {
-        out.join("rust-origin")
-    };
+    let private = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").map(PathBuf::from);
+    let directory = archive_directory(out, private.as_deref(), probe, (collection, timer));
     let directory = directory
         .to_str()
         .ok_or("the origin output path is not UTF-8")?;
-    let mut args = rust_archive_in(target, directory, PACKAGE);
+    let mut args = rust_archive_in(target, directory, "exact-apple-origin");
     if probe {
         args.extend(strings(&["--features", "startup-probe"]));
+    }
+    args.extend(strings(collection.features()));
+    if timer {
+        args.extend(strings(&["--features", "timer"]));
     }
     args.push("--message-format=json-render-diagnostics".into());
     Ok((
         catalogue::device_cargo(&root(), Path::new(directory), &mut args)?,
         args,
     ))
+}
+
+fn archive_directory(
+    out: &Path,
+    private: Option<&Path>,
+    probe: bool,
+    (collection, timer): (OriginCollection, bool),
+) -> PathBuf {
+    let name = match collection {
+        OriginCollection::Flat => "rust-origin",
+        OriginCollection::Projected => "rust-origin-projected",
+        OriginCollection::Notebook => "rust-origin-notebook",
+    };
+    let name = if timer {
+        format!("{name}-timer")
+    } else {
+        name.to_owned()
+    };
+    match private {
+        Some(private) if probe => private.join(format!("{name}-probes")),
+        Some(private) => private.join(name),
+        None if probe => product_directory("simulator-notebook-origin-probes").join(name),
+        None => out.join(name),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn origin_archives_have_distinct_directories_under_a_shared_target() {
+    let target = Path::new("shared");
+    let out = Path::new("product");
+    for (probe, timer, flat, projected) in [
+        (false, false, "rust-origin", "rust-origin-projected"),
+        (
+            true,
+            false,
+            "rust-origin-probes",
+            "rust-origin-projected-probes",
+        ),
+        (
+            false,
+            true,
+            "rust-origin-timer",
+            "rust-origin-projected-timer",
+        ),
+    ] {
+        assert_eq!(
+            archive_directory(out, Some(target), probe, (OriginCollection::Flat, timer)),
+            target.join(flat)
+        );
+        assert_eq!(
+            archive_directory(
+                out,
+                Some(target),
+                probe,
+                (OriginCollection::Projected, timer)
+            ),
+            target.join(projected)
+        );
+    }
 }
 
 pub(super) fn link(args: &mut Vec<String>, bundle: &Path, origin: &origin::Origin) -> Result<()> {
@@ -122,15 +177,20 @@ pub(super) fn startup(
     swift: &mut String,
     sources: &mut Vec<PathBuf>,
     simulator: bool,
+    clock: bool,
     probe: Option<Probe<'_>>,
 ) {
     *header += "#include \"Origin.h\"\n";
+    if clock {
+        *header += "bool exact_origin_view_live_clock(void *, double (*)(void));\n";
+        *header += "bool exact_origin_view_deadline(void *, double, double *, double *);\n";
+        *header += "bool exact_origin_view_wake(void *, double);\n";
+    }
     *swift += r#"@inline(__always) func appSceneDelegate(_: SceneDelegate.Type) -> AnyClass { OriginStartup.self }
 @inline(__always) func defersAppSession(_: SessionView.Type) -> Bool { true }
 func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { preconditionFailure("mount a certified origin session") }
 "#;
     for name in [
-        "open",
         "resize",
         "run",
         "take",
@@ -144,6 +204,12 @@ func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: F
     ] {
         use std::fmt::Write;
         let _ = writeln!(swift, "let exact_session_{name} = exact_origin_view_{name}");
+    }
+    if clock {
+        for name in ["live_clock", "deadline", "wake"] {
+            use std::fmt::Write;
+            let _ = writeln!(swift, "let exact_session_{name} = exact_origin_view_{name}");
+        }
     }
     if simulator {
         *header += "#include \"Clock.h\"\n";

@@ -347,6 +347,23 @@ impl Place {
     }
 }
 
+/// Whether a plan's resource table reads the wall clock.
+pub fn reads_wall_clock(plan: &exact_plan::Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|row| plan.str(row.source) == SOURCE)
+}
+
+/// Add host facts to the current launch without discarding facts already supplied to it.
+pub fn extending_launch<T>(
+    update: impl FnOnce(&mut Launch) -> Result<(), String>,
+    boot: impl FnOnce() -> T,
+) -> Result<T, String> {
+    let mut launch = LAUNCH.with(|facts| facts.borrow().clone());
+    update(&mut launch)?;
+    Ok(launching_with(launch, boot))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

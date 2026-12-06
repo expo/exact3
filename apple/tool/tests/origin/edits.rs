@@ -2,6 +2,9 @@ use super::*;
 use exact_apple_tool::{root, strings};
 use std::process::Command;
 
+const RELEASE_SEED_ROWS: usize = 37;
+const RELEASE_ADD: &str = "Observe/EditInput/testAddFromNativeField";
+
 pub(super) const SEEDS: &[(&str, &str)] = &[
     ("drop-last-character", "DROP_LAST_BUNDLE"),
     ("withheld-covering-reads", "WITHHELD_COVERING_READS_BUNDLE"),
@@ -31,6 +34,8 @@ fn origin_edits_reach_the_store_and_survive_relaunch() -> Result<()> {
         device.install(&product)?;
         device.install(&counted)?;
         device.install(&background)?;
+        let release_data = data_path(&device, &product)?;
+        prepare(&release_data, RELEASE_SEED_ROWS)?;
         for (_, seeded) in &variants {
             device.install(seeded)?;
         }
@@ -43,7 +48,7 @@ fn origin_edits_reach_the_store_and_survive_relaunch() -> Result<()> {
                 .1,
         )?;
         prepare(&alternate, 1)?;
-        let input_result = input(&out, &device, &counted);
+        let input_result = input(&out, &device, &counted, &release_data);
         let normal = readings(&mut device, &counted);
         let timings = check_timings(&device, &counted);
         let seeds = check_seeds(&mut device, &variants, &product);
@@ -101,11 +106,112 @@ fn stage(
     Ok(())
 }
 
-fn input(out: &Path, device: &Simulator, counted: &Product) -> Result<()> {
+fn input(out: &Path, device: &Simulator, counted: &Product, release_data: &Path) -> Result<()> {
+    let released = run_input(
+        out,
+        device,
+        &format!("-only-testing:{RELEASE_ADD}"),
+        "xctest-release.log",
+        None,
+        1,
+    )?;
+    let mut ids = released
+        .lines()
+        .filter_map(|line| line.strip_prefix("Release saved row IDs: "));
+    let keys = ids
+        .next()
+        .ok_or("the release edit did not report its four mounted row IDs")?;
+    assert!(ids.next().is_none(), "one release save witness");
+    let expected = expected_release_rows(keys)?;
+    let window = seed::read_rows(release_data)?;
+    let actual = window
+        .rows
+        .iter()
+        .map(|row| {
+            use exact_collection_api::Value;
+            let [Value::Text(key), Value::Text(title), Value::Number(_)] =
+                row.row.fields.as_slice()
+            else {
+                return Err("the persisted release row has the wrong fields");
+            };
+            Ok((key.clone(), title.clone()))
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    check_release_rows(&actual, &expected)?;
+    eprintln!(
+        "release save kept every ordered key and title across all {} persisted rows",
+        actual.len()
+    );
+
     let documents = device.documents(counted)?;
-    let first = documents.join("origin-adds.json");
-    let release = documents.join("origin-adds.json.release");
-    let log = out.join("xctest.log");
+    run_input(
+        out,
+        device,
+        &format!("-skip-testing:{RELEASE_ADD}"),
+        "xctest.log",
+        Some(&documents.join("origin-adds.json")),
+        4 + SEEDS.len(),
+    )?;
+    Ok(())
+}
+
+type SavedRow = (String, String);
+
+fn expected_release_rows(keys: &str) -> Result<Vec<SavedRow>> {
+    let keys = keys
+        .split_whitespace()
+        .map(|row| row.strip_prefix("row-"))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("the release save reported an invalid row ID")?;
+    let [cold, edited, third, existing] = keys.as_slice() else {
+        return Err("the release save must report four row IDs".into());
+    };
+    Ok([
+        (*cold, "cold edit"),
+        (*edited, "edited"),
+        (*third, "abc"),
+        (*existing, "existing"),
+    ]
+    .into_iter()
+    .map(|(key, title)| (key.to_owned(), title.to_owned()))
+    .chain(
+        (0..RELEASE_SEED_ROWS)
+            .rev()
+            .map(|i| (format!("r{i:08}"), format!("note {i}"))),
+    )
+    .collect())
+}
+
+fn check_release_rows(actual: &[SavedRow], expected: &[SavedRow]) -> Result<()> {
+    if actual != expected {
+        return Err(format!(
+            "release partition has {} rows instead of the expected ordered {} keys and titles: {actual:?}",
+            actual.len(), expected.len()
+        ).into());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_release_save_that_loses_the_seeded_rows_is_refused() {
+    let expected = expected_release_rows("row-cold row-edited row-third row-existing").unwrap();
+    check_release_rows(&expected, &expected).unwrap();
+    let refusal = check_release_rows(&expected[..4], &expected).unwrap_err();
+    assert!(refusal
+        .to_string()
+        .contains("release partition has 4 rows instead of the expected ordered 41"));
+}
+
+fn run_input(
+    out: &Path,
+    device: &Simulator,
+    selection: &str,
+    log: &str,
+    watch: Option<&Path>,
+    expected_tests: usize,
+) -> Result<String> {
+    let release = watch.map(|path| path.with_extension("json.release"));
+    let log = out.join(log);
     let output = fs::File::create(&log).map_err(|e| e.to_string())?;
     let mut child = Command::new("xcodebuild")
         .current_dir(out)
@@ -126,6 +232,7 @@ fn input(out: &Path, device: &Simulator, counted: &Product) -> Result<()> {
             "NO",
             "ARCHS=arm64",
             "CODE_SIGNING_ALLOWED=NO",
+            selection,
             "test",
         ]))
         .stdout(output.try_clone().map_err(|e| e.to_string())?)
@@ -143,8 +250,10 @@ fn input(out: &Path, device: &Simulator, counted: &Product) -> Result<()> {
                 return Err(error.to_string().into());
             }
         }
-        if matches!(witnessed, Ok(false)) && first.is_file() {
-            witnessed = release_after_pending_frame(&first, &release);
+        if let Some((first, release)) = watch.zip(release.as_deref()) {
+            if matches!(witnessed, Ok(false)) && first.is_file() {
+                witnessed = release_after_pending_frame(first, release);
+            }
         }
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -164,15 +273,15 @@ fn input(out: &Path, device: &Simulator, counted: &Product) -> Result<()> {
         )
         .into());
     }
-    if !witnessed? {
+    if watch.is_some() && !witnessed? {
         return Err("the outside observer did not see a presented pending row".into());
     }
     let passed = report
         .lines()
         .filter(|line| line.starts_with("Test Case ") && line.contains(" passed ("))
         .count();
-    assert_eq!(passed, 4 + SEEDS.len(), "every input case must run");
-    Ok(())
+    assert_eq!(passed, expected_tests, "every selected input case must run");
+    Ok(report)
 }
 
 fn pending_frame(entry: &Value, tap: &Value) -> bool {

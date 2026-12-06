@@ -14,6 +14,7 @@ exact-engine-images = { path = "../../engine/images" }
 exact-engine-interim = { path = "../../engine/interim" }
 exact-kernel = { path = "../../kernel" }
 exact-loader = { path = "../../loader" }
+exact-motion = { path = "../../motion" }
 exact-plan = { path = "../../plan" }
 exact-scene = { package = "exact-scene-images", path = "../../scene/images" }
 

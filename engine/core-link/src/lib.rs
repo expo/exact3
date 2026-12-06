@@ -17,6 +17,9 @@ mod style;
 
 /// Emit the native collection entries named by the admitted plan's census.
 pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String {
+    if exact_runner::runner::notebook_write_stamps(plan) {
+        return String::from("exact_engine_origin::CollectionLinks::NOTEBOOK");
+    }
     let declaration = plan.declaration();
     let mut links = String::from("exact_engine_origin::CollectionLinks::FLAT");
     if declaration.has_mapped_fields() {

@@ -59,4 +59,36 @@ impl<S: Answering> Interim<S> {
             verdict => Err(verdict),
         }
     }
+
+    /// Settle every timer due by `cutoff_ms` on a live clock independently of its current
+    /// reading, continuing past a refused timer so later due timers run before an arrival at
+    /// `cutoff_ms` while preserving the first refusal.
+    #[inline(never)]
+    pub fn clock_to(&mut self, cutoff_ms: f64) -> Verdict {
+        let Some(_) = self.runner else {
+            return Verdict::Ended;
+        };
+        if !cutoff_ms.is_finite() || cutoff_ms < 0. || cutoff_ms > exact_runner::MAX_CLOCK_MS {
+            return self.turn(
+                Cause::Event(Event::Clock {
+                    by_ms: Some(cutoff_ms),
+                }),
+                |_| Verdict::AppRefused,
+            );
+        }
+        let mut refused = None;
+        let outcome = self.clock_steps(cutoff_ms, true, false, |me, next, step| {
+            let verdict = me.clock_step(
+                Cause::Event(Event::Clock {
+                    by_ms: Some(step.by_ms),
+                }),
+                next,
+            );
+            if verdict != Verdict::Accepted {
+                refused.get_or_insert(verdict);
+            }
+            verdict
+        });
+        refused.unwrap_or(outcome)
+    }
 }

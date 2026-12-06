@@ -165,6 +165,34 @@ fn the_origin_registry_selects_geometry_used_only_by_a_write_argument() -> Resul
 }
 
 #[test]
+fn the_origin_registry_selects_a_clock_used_only_by_a_write_argument() -> Result<()> {
+    let original = include_str!("../../tests/origin/default-order/app.contract");
+    let add = "notes.add(Note(title=draft))";
+    assert_eq!(original.matches(add).count(), 1);
+    let changed = original.replace(add, "notes.add(Note(title=performanceNow().toString()))");
+    for (name, source, uses_clock) in [
+        ("flat-clock-free", original, false),
+        ("flat-clock", &changed, true),
+    ] {
+        let app = App::new(name, source);
+        let (_, selected) = origin::compile_for_build(
+            &app.source(),
+            origin::Target::Standalone(&app.0, false),
+            true,
+            |error| error.to_string().into(),
+        )?;
+        let selected = selected.ok_or("the fixture must admit the origin collection")?;
+        let ((header, _), _) = crate::selection::swift_origin_registry(&selected.envelope)?;
+        assert_eq!(
+            header.contains("exact_origin_view_open_monotonic"),
+            uses_clock
+        );
+        assert!(!header.contains("exact_origin_view_open_clocked"));
+    }
+    Ok(())
+}
+
+#[test]
 fn an_origin_fixture_creates_its_missing_build_directory() {
     let parent = App::new("fixture-parent", "");
     let build = parent.0.join("fresh/build");
@@ -395,6 +423,131 @@ fn an_ios_build_refuses_the_reached_package_at_its_authored_use() {
             "{error}"
         );
     }
+}
+
+fn ordered(name: &str, order: &str) -> (App, contract::CompiledCollection) {
+    assert_eq!(ORIGIN.matches("  order (id)\n").count(), 1);
+    let app = App::new(name, &ORIGIN.replacen("  order (id)\n", order, 1));
+    let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
+    (app, compiled)
+}
+
+#[test]
+fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
+    use crate::selection::OriginCollection;
+    let orders = [
+        ("key", "  order (id)\n", false),
+        ("key-asc", "  order (id asc)\n", false),
+        ("key-desc", "  order (id desc)\n", true),
+        ("title", "  order (title)\n", true),
+        ("title-desc", "  order (title desc)\n", true),
+    ];
+    let mut compared = 0;
+    for (name, order, declared) in orders {
+        let (_app, compiled) = ordered(name, order);
+        let apple = OriginCollection::for_envelope(&compiled.envelope).unwrap();
+        let emitted = exact_core_link::emit_collection(&compiled.plan);
+        let expected = match apple {
+            OriginCollection::Flat => "exact_engine_origin::CollectionLinks::FLAT",
+            OriginCollection::Projected => {
+                "exact_engine_origin::CollectionLinks::FLAT.with_projected_order()"
+            }
+            OriginCollection::Notebook => panic!("this fixture has no timestamp writes"),
+        };
+        assert_eq!(emitted, expected, "{order:?}");
+        assert_eq!(apple == OriginCollection::Projected, declared, "{order:?}");
+        compared += 1;
+    }
+    assert_eq!(compared, orders.len());
+    let notebook = root().join("apps/notebook/app.contract");
+    let compiled = contract::compile_path_collection_mapped(&notebook).unwrap();
+    assert_eq!(
+        OriginCollection::for_envelope(&compiled.envelope)?,
+        OriginCollection::Notebook,
+    );
+    assert_eq!(
+        exact_core_link::emit_collection(&compiled.plan),
+        "exact_engine_origin::CollectionLinks::NOTEBOOK",
+    );
+    let ((header, swift), _) = crate::selection::swift_origin_registry(&compiled.envelope)?;
+    // Notebook binds the wall and elapsed openers and no wake. Its only resource is the
+    // runner's clock, which the runner answers itself, so it selects no request part.
+    assert!(header.contains("void *exact_origin_links_create_notebook(uint8_t);"));
+    assert!(swift.contains("let links = exact_origin_links_create_notebook(3)!"));
+    assert!(swift.contains("let exact_session_open = exact_origin_view_open_clocked"));
+    assert!(!header.contains("requests") && !swift.contains("requests"));
+    Ok(())
+}
+
+#[test]
+fn a_selection_that_disagrees_with_the_plan_is_refused_by_name_before_linking() {
+    use crate::selection::OriginCollection;
+    let opened = |compiled: &contract::CompiledCollection| {
+        CollectionPlan::decode(&compiled.envelope, Admission::Open).unwrap()
+    };
+    let (_key, ascending) = ordered("seed-key", "  order (id)\n");
+    let (_desc, descending) = ordered("seed-desc", "  order (id desc)\n");
+    let notebook =
+        contract::compile_path_collection_mapped(&root().join("apps/notebook/app.contract"))
+            .unwrap();
+    let expected = "collection \"notes\": regenerate its product links from the admitted plan; \
+                    an Apple origin product carries the flat or the projected entries";
+    // Seeds: a registry that always selects flat, and one that always selects projected.
+    for (seeded, plan) in [
+        (OriginCollection::Flat, &descending),
+        (OriginCollection::Projected, &ascending),
+        (OriginCollection::Projected, &notebook),
+        (OriginCollection::Notebook, &descending),
+    ] {
+        let refused = seeded.check(opened(plan)).unwrap_err().to_string();
+        eprintln!("Seed {seeded:?} refused: {refused}");
+        assert_eq!(refused, expected);
+    }
+    for (selected, plan) in [
+        (OriginCollection::Flat, &ascending),
+        (OriginCollection::Projected, &descending),
+    ] {
+        assert_eq!(selected.check(opened(plan)).unwrap(), selected);
+        assert_eq!(
+            OriginCollection::for_envelope(&plan.envelope).unwrap(),
+            selected
+        );
+    }
+    assert_eq!(OriginCollection::Flat.features(), [] as [&str; 0]);
+    assert_eq!(
+        OriginCollection::Projected.features(),
+        ["--features", "projected-order"]
+    );
+}
+
+#[test]
+fn a_timer_without_an_elapsed_read_selects_the_clocked_opener() -> Result<()> {
+    use exact_engine_origin::{reads_elapsed_clock, ClockEntries};
+    let notebook = root().join("apps/notebook/app.contract");
+    let source = fs::read_to_string(&notebook).unwrap();
+    let (read, view) = (" + performanceNow()", "  view\n");
+    assert_eq!(source.matches(read).count(), 2);
+    assert_eq!(source.matches(view).count(), 1);
+    let timer = "  task closeSoon when opened != \"\" key=opened\n    after(250, done)\n  view\n";
+    let app = App::new("timer-only", &source.replace(read, "").replace(view, timer));
+    fs::copy(notebook.with_file_name("app.json"), app.0.join("app.json")).unwrap();
+    let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
+    assert!(!reads_elapsed_clock(&compiled.plan));
+    let opener = crate::selection::origin_open(&compiled.plan);
+    assert_eq!(opener, "exact_origin_view_open_clocked");
+    let ((_, swift), _) = crate::selection::swift_origin_registry(&compiled.envelope)?;
+    assert!(swift.contains("let links = exact_origin_links_create_notebook(7)!"));
+    // Seed: the rule without its scheduled-work condition picks the wall opener, which would
+    // boot the timer on the seek clock.
+    let seeded = ClockEntries {
+        elapsed: reads_elapsed_clock(&compiled.plan),
+        ..ClockEntries::for_plan(&compiled.plan)
+    };
+    assert_eq!(
+        crate::selection::opener(seeded),
+        "exact_origin_view_open_wall"
+    );
+    Ok(())
 }
 
 #[test]

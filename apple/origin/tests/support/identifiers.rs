@@ -1,5 +1,5 @@
 use super::*;
-use crate::{exact_apple_origin_start, OriginProduct, OriginRegistry};
+use crate::{exact_apple_origin_start, OriginRegistry};
 use exact_apple_session::identifiers::exact_identifier_cursor_free;
 use exact_engine_api::{Measurement, Metrics, Revision, StyledPlatform};
 use exact_origin_start::Progress;
@@ -10,7 +10,9 @@ extern "C" fn exact_apple_origin_product_links() -> *mut c_void {
     let mut links = OriginRegistry::core();
     links.select_lists();
     links.linked.1 = exact_apple_session::accessibility::ACCESSIBLE_RECEIPTS;
-    OriginProduct::new(links).into_raw()
+    let app = crate::startup_tests::notebook_app();
+    let product = crate::startup_tests::product(&app.envelope, links);
+    product.into_raw()
 }
 
 struct Measure;
@@ -36,8 +38,7 @@ extern "C" fn receive(context: *mut c_void, _: u32, node: u32, bytes: *const u8,
 }
 
 fn notebook(path: &Path) -> (*mut c_void, mpsc::Receiver<()>) {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notebook/app.contract");
-    let app = contract::compile_path_collection_mapped(&source).unwrap();
+    let app = crate::startup_tests::notebook_app();
     let (wake, reports) = mpsc::channel();
     let signal = move || {
         let _ = wake.send(());

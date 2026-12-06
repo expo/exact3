@@ -4,11 +4,12 @@
 //! `Hello` APKs never link `exact-motion` and add 0 bytes.
 
 use exact_motion::gesture::{
-    parse_gesture_dsl, GestureClause, GestureEventKind, GestureId, GestureProgramEvent,
-    GestureRuntime, GestureSpec, HapticCue, HapticKind, PointerPhase, PointerSample, ProgramId,
-    ScrollAxes,
+    parse_gesture_dsl, GestureClause, GestureId, GestureProgramEvent, GestureRuntime, GestureSpec,
+    HapticCue, HapticKind, PlatformFeel, PointerPhase, PointerSample, ProgramId, ScrollAxes,
 };
-use exact_motion::{Change, Engine, Property, Value};
+use exact_motion::{
+    Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
+};
 
 /// Scroll arbitration bitmask returned to Java `ExactGestureBridge`.
 pub const SCROLL_ALLOW_SIMULTANEOUS: u32 = 1 << 0;
@@ -68,10 +69,47 @@ impl AndroidGestureSession {
         ok
     }
 
-    /// Parses and registers a Contract `gesture="..."` DSL string on `node`, applying
-    /// Android's `scaled_touch_slop` floor to pan/tap recognizers so density-scaled
-    /// touch tolerances match the platform (`LLP 1215.002` D2).
+    fn seed_node_motion(&mut self, node: u64) {
+        let now = self.engine.now();
+        for (prop, val) in [
+            (Property::Translate, Value::new(0.0, 0.0)),
+            (Property::Scale, Value::new(1.0, 0.0)),
+            (Property::Rotate, Value::new(0.0, 0.0)),
+            (Property::Opacity, Value::new(1.0, 0.0)),
+        ] {
+            if self.engine.value(node, prop).is_none() {
+                let _ = self.observe(node, prop, val, now);
+            }
+        }
+        let spring = Transition::new(
+            TransitionProperty::All,
+            0.0,
+            TimingFunction::Spring(PlatformFeel::android().spring),
+        );
+        let _ = self.engine.set_transitions(node, Transitions(vec![spring]));
+    }
+
+    /// Parses and registers a Contract `gesture="..."` DSL string on `node`, seeding
+    /// unobserved transform/opacity slots and Android's default spring while applying
+    /// Android's `scaled_touch_slop` floor (`LLP 1215.002` D2).
     pub fn register_dsl(&mut self, node: u64, dsl: &str) -> Result<Vec<ProgramId>, String> {
+        self.register_dsl_with_primary(node, dsl)
+            .map(|(pids, _)| pids)
+    }
+
+    /// Registers `dsl` on `node` and returns the primary [`GestureId`] backing the
+    /// first program or standalone recognizer (`0` if none).
+    pub fn register_dsl_gesture_id(&mut self, node: u64, dsl: &str) -> Result<u32, String> {
+        self.register_dsl_with_primary(node, dsl)
+            .map(|(_, gid)| gid.map_or(0, |g| g.0))
+    }
+
+    fn register_dsl_with_primary(
+        &mut self,
+        node: u64,
+        dsl: &str,
+    ) -> Result<(Vec<ProgramId>, Option<GestureId>), String> {
+        self.seed_node_motion(node);
         let parsed = parse_gesture_dsl(dsl).map_err(|e| e.to_string())?;
         // For standalone recognizers, enforce platform scaled_touch_slop as a minimum slop floor.
         let has_only_recognizers = parsed
@@ -79,6 +117,7 @@ impl AndroidGestureSession {
             .iter()
             .all(|c| matches!(c, GestureClause::Recognizer { .. }));
         if has_only_recognizers {
+            let mut first = None;
             for clause in parsed.clauses {
                 if let GestureClause::Recognizer { mut spec, scroll } = clause {
                     match &mut spec {
@@ -90,17 +129,63 @@ impl AndroidGestureSession {
                         }
                         _ => {}
                     }
-                    self.runtime
+                    let gid = self
+                        .runtime
                         .arena_mut()
                         .register(node, spec, scroll)
                         .map_err(|e| e.to_string())?;
+                    if first.is_none() {
+                        first = Some(gid);
+                    }
                 }
             }
-            return Ok(Vec::new());
+            return Ok((Vec::new(), first));
         }
-        self.runtime
+        let pids = self
+            .runtime
             .register_dsl(node, dsl)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        let first = pids
+            .first()
+            .and_then(|p| self.runtime.primary_gesture_id(*p));
+        Ok((pids, first))
+    }
+
+    /// Returns the primary [`GestureId`] backing `pid`, if registered.
+    pub fn primary_gesture_id(&self, pid: ProgramId) -> Option<GestureId> {
+        self.runtime.primary_gesture_id(pid)
+    }
+
+    /// Advances the session's `Engine` to `now_s` and samples `[tx, ty, scale, rotate_deg, opacity]`
+    /// for `node`, returning `true` while a hold or spring animation is still active.
+    pub fn sample_transform(&mut self, node: u64, now_s: f64) -> ([f64; 5], bool) {
+        let t = now_s.max(self.engine.now());
+        let _ = self.engine.advance(t);
+        let _ = self.engine.frame();
+        let tr = self
+            .engine
+            .value(node, Property::Translate)
+            .unwrap_or(Value::new(0.0, 0.0));
+        let sc = self
+            .engine
+            .value(node, Property::Scale)
+            .unwrap_or(Value::new(1.0, 0.0));
+        let rot = self
+            .engine
+            .value(node, Property::Rotate)
+            .unwrap_or(Value::new(0.0, 0.0));
+        let op = self
+            .engine
+            .value(node, Property::Opacity)
+            .unwrap_or(Value::new(1.0, 0.0));
+        let active = self.engine.settle_time().is_some()
+            || Property::ALL.iter().any(|p| self.engine.is_held(node, *p));
+        ([tr.x, tr.y, sc.x, rot.x, op.x], active)
+    }
+
+    /// Returns `(min_detent, max_detent)` when `node` declares a vertical `scroll=handoff` detent sheet.
+    pub fn handoff_bounds(&self, node: u64) -> Option<(f64, f64)> {
+        self.runtime.handoff_detent_bounds(node)
     }
 
     /// Computes `ScrollDecision` bitmask for `(gesture_id, scroller_axes)` to drive
@@ -194,7 +279,9 @@ pub fn haptic_wire_code(kind: HapticKind) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exact_motion::gesture::{EdgeDistances, EdgeYield, PanAxes, ScrollPolicy};
+    use exact_motion::gesture::{
+        EdgeDistances, EdgeYield, GestureEventKind, PanAxes, ScrollPolicy,
+    };
 
     #[test]
     fn seeded_android_hybrid_slop_scroll_and_haptics() {
@@ -335,5 +422,42 @@ mod tests {
                 ..
             } if (v.y - 600.0).abs() < 1e-6
         )));
+        // Spring runs after release and settles cleanly at detent 600.0.
+        let (mid, mid_active) = sheet.sample_transform(10, 0.10);
+        assert!(mid_active, "spring should remain active after release");
+        assert!(mid[1] > 300.0 && mid[1] <= 660.0, "mid ty = {}", mid[1]);
+        let (settled, still_active) = sheet.sample_transform(10, 2.0);
+        assert!(!still_active, "spring should settle cleanly by 2.0s");
+        assert!(
+            (settled[1] - 600.0).abs() < 1e-3,
+            "settled ty = {}",
+            settled[1]
+        );
+
+        // 4. Shared multi-node session returns real primary GestureId + scroll=handoff bounds.
+        let mut shared = AndroidGestureSession::new(8.0);
+        let swipe_gid = shared
+            .register_dsl_gesture_id(20, "swipe(right, knee=64, scroll=block)")
+            .unwrap();
+        let photo_gid = shared
+            .register_dsl_gesture_id(21, "photo-transform(min-scale=0.6, max-scale=3.0)")
+            .unwrap();
+        let sheet_gid = shared
+            .register_dsl_gesture_id(
+                22,
+                "detents(translate, -240, -120, 0, resistance=0.2, scroll=handoff)",
+            )
+            .unwrap();
+        assert!(photo_gid > swipe_gid);
+        assert!(
+            sheet_gid >= photo_gid + 3,
+            "must return primary GestureId, not ProgramId"
+        );
+        assert_eq!(
+            shared.scroll_arbitration(GestureId(sheet_gid), ScrollAxes::Vertical),
+            SCROLL_ALLOW_SIMULTANEOUS
+        );
+        assert_eq!(shared.handoff_bounds(22), Some((-240.0, 0.0)));
+        assert_eq!(shared.handoff_bounds(20), None);
     }
 }

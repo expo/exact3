@@ -767,12 +767,12 @@ impl<D: DataSource> Runner<D> {
     ) -> Result<Runner<D>, RunnerError> {
         let program = plan.into();
         let plan = &*program;
-        links
-            .check_data(&program)
-            .map_err(|message| RunnerError::Data {
-                resource: "plan".into(),
-                error: DataError::Unavailable(message),
-            })?;
+        // An origin source checks its data links through its hooks;
+        // an ordinary source's check is the one it always was.
+        links::checked!(D, links, &program).map_err(|message| RunnerError::Data {
+            resource: "plan".into(),
+            error: DataError::Unavailable(message),
+        })?;
         let sources = kept::boot_sources(links, &program);
         viewport.device_pixel_ratio = kernel
             .reported_display_scale()
@@ -1460,9 +1460,9 @@ mod stream_tests;
 mod txn_refusal;
 pub(crate) use origin::ProjectionReads;
 pub use origin::{
-    DrawRefusal, Draws, Field, Head, Op, OriginAnswer, OriginCounts, OriginHooks, OriginState,
-    OriginWork, Point, PortRefusal, ProjectedOrderLinks, RecordedDraw, ReplyStatus, WindowLinks,
-    MAX_POINTS, MAX_WINDOW, RECOVERY, WINDOW_LEAD,
+    notebook_write_stamps, CaptureEntry, DrawRefusal, Draws, Field, Head, Op, OriginAnswer,
+    OriginCounts, OriginHooks, OriginState, OriginWork, Point, PortRefusal, ProjectedOrderLinks,
+    RecordedDraw, ReplyStatus, WindowLinks, MAX_POINTS, MAX_WINDOW, RECOVERY, WINDOW_LEAD,
 };
 
 pub(crate) mod kept_declared;

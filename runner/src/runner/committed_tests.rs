@@ -302,7 +302,7 @@ fn an_error_after_a_routes_commit_keeps_the_route_and_says_committed() {
 /// The source of a runner whose plan has an origin collection. Every commit's conclusion
 /// reaches the collection through it, as the selected engine's source does.
 #[derive(Default)]
-pub(super) struct Collected(Option<Box<OriginState>>);
+pub(super) struct Collected(Option<Box<OriginState>>, CaptureEntry<Collected>);
 impl DataSource for Collected {
     fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
         Err(DataError::UnknownSource(source.into()))
@@ -320,6 +320,7 @@ impl DataSource for Collected {
     }
     fn origin_hooks() -> Option<OriginHooks<Self>> {
         Some(OriginHooks::new(
+            |source| source.1,
             |source| source.0.as_deref(),
             |source| source.0.as_deref_mut(),
         ))
@@ -401,7 +402,12 @@ pub(super) fn collecting_from(
     });
     let kernel = exact_kernel::Kernel::with_monospace();
     let mut r = Runner::boot(plan, Collected::default(), kernel, Default::default(), "/").unwrap();
-    let state = OriginState::new(declaration, window, key_index, sets, 384., 1, draws);
+    let projected = declaration.projected_order().map(|(field, descending)| {
+        let index = field.0 as usize - (declaration.key.0 as usize - key_index);
+        (index, descending, &ProjectedOrderLinks::PROJECTED)
+    });
+    let state = OriginState::new(declaration, window, key_index, sets, 384., 1, draws)
+        .with_projected_order(projected);
     r.data.0 = Some(Box::new(state));
     r
 }
@@ -530,6 +536,131 @@ fn a_measure_named_only_in_a_write_argument_is_prepared_and_the_body_alone_misse
     let mut r = collecting_from(&source, |_, _| None, live());
     assert_eq!(prepared(&mut r, every_unit), ["label"]);
     assert_eq!(prepared(&mut r, body_only), Vec::<String>::new());
+}
+
+#[test]
+fn a_second_capture_at_stamp_exhaustion_refuses_both_adds_in_one_public_turn() {
+    for (collide, unnamed) in [(false, false), (true, false), (false, true)] {
+        stamp_exhaustion(collide, unnamed);
+    }
+}
+
+fn stamp_exhaustion(collide: bool, unnamed: bool) {
+    let source = format!(
+        r#"shape Note
+  id: string
+  updatedAt: number
+collection notes: Note key id origin
+  order (updatedAt desc)
+component Notebook
+  action first
+    write {first}notes.add(Note(updatedAt=1))
+  action second
+    write two = notes.add(Note(updatedAt=1))
+  view
+    list virtualized=true height=384 estimated-item-height=48
+      for n in notes
+        row height=48
+          text n.id
+"#,
+        first = if unnamed { "" } else { "one = " }
+    );
+    let head = Head::default();
+    let floor = f64::MAX.next_down();
+    let failure = Value::some(Value::record(vec![
+        Value::str("collection-exhausted"),
+        Value::str("a collection with room above its highest write stamp"),
+        Value::str("admission"),
+    ]));
+    for retained in [1, 8] {
+        let mut draws = [[7; 16], [8; 16]].into_iter();
+        let mut r = collecting_from(
+            &source,
+            |_, _| None,
+            Draws::Live(Box::new(move || {
+                draws.next().expect("exactly two reached adds")
+            })),
+        );
+        let state = r.data.0.take().unwrap();
+        r.data.0 = Some(Box::new(state.with_projected_order(Some((
+            1,
+            true,
+            &ProjectedOrderLinks::PROJECTED,
+        )))));
+        r.data.1 = CaptureEntry::STAMPED;
+        r.origin_answer(OriginAnswer::Opened(Ok(head))).unwrap();
+        let work = collection(&mut r).take_work();
+        let Some(&OriginWork::Read { read, .. }) = work.last() else {
+            panic!("an opened collection reads its window");
+        };
+        let rows = (0..retained)
+            .map(|i| {
+                Value::record(vec![
+                    Value::str(&if collide && i == 0 {
+                        "07".repeat(16)
+                    } else {
+                        format!("kept-{i}")
+                    }),
+                    Value::Number(if i == 0 { floor } else { -(i as f64) }),
+                ])
+            })
+            .collect::<Vec<_>>();
+        r.origin_answer(OriginAnswer::Window {
+            read,
+            rows: Ok((head, rows.clone())),
+        })
+        .unwrap();
+        let window = r.slots.len() - 1;
+        let before = collection(&mut r).counts();
+        let start = std::time::Instant::now();
+        // Two runner commits stand within the same public turn. Only its end can post.
+        r.act("first", vec![]).unwrap();
+        let Value::List(staged) = &r.slots[window] else {
+            panic!("the first capture presents a run")
+        };
+        assert_eq!(staged.len(), retained + usize::from(!collide));
+        r.act("second", vec![]).unwrap();
+        r.origin_turn_ended(true, true);
+        assert!(
+            collection(&mut r).take_work().is_empty(),
+            "a partial edit posted"
+        );
+        assert_eq!(r.slots[window], Value::list(rows));
+        let after = collection(&mut r).counts();
+        #[cfg(debug_assertions)]
+        {
+            let counted = (
+                after.stamp_floor_reads - before.stamp_floor_reads,
+                after.stamped_points - before.stamped_points,
+                after.copied - before.copied,
+                after.publications - before.publications,
+            );
+            eprintln!(
+                "{retained} retained rows: {counted:?}, {:?}",
+                start.elapsed()
+            );
+            assert_eq!((counted.0, counted.1, counted.3), (2, 2, 0));
+            assert!(counted.2 <= 4 * retained + 1, "{counted:?}");
+        }
+        if unnamed {
+            assert!(r.journal().any(|line| line.contains(
+                "write to notes at first byte 0 refused at admission (collection-exhausted): a collection with room above its highest write stamp"
+            )), "the reached unnamed add was not journaled: {:?}", r.journal().collect::<Vec<_>>());
+        }
+        let opened = r.data.0.as_deref().unwrap();
+        for site in opened
+            .declaration()
+            .sites
+            .iter()
+            .filter(|site| site.result.is_some())
+        {
+            assert_eq!(
+                r.slots[site.pending.unwrap().0 as usize],
+                Value::Bool(false)
+            );
+            assert_eq!(r.slots[site.result.unwrap().0 as usize], failure);
+        }
+    }
 }
 
 #[test]

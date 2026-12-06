@@ -16,6 +16,8 @@ use exact_kernel::{generated::StyleId, ColorValue, ObjectFit, PropId, TextAlign}
 use exact_loader::{Exchange, Loader, Request, Transport};
 use exact_plan::launch_set::LaunchSet;
 use exact_plan::Plan;
+#[cfg(exact_native)]
+use exact_scene::Gesture;
 use exact_scene::{
     flag, ClipRect, Font, Heading, ImageSource, ImageStyle, Kind, Label, Paint, Revision, Role,
     Snapshot, Table, Target, Text, TextColour,
@@ -23,6 +25,7 @@ use exact_scene::{
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+pub mod gestures;
 #[cfg(target_os = "android")]
 mod jni;
 
@@ -539,7 +542,26 @@ impl Session {
                 }
             }
         }
-        self.encode_nodes(revision, generation, true, &[], &[], &node_ids);
+        #[allow(unused_mut)]
+        let mut gestures: Vec<(u32, String)> = Vec::new();
+        #[cfg(exact_native)]
+        for &(id, _) in &node_ids {
+            if let Some((_, spec)) = self.snapshot.row::<Gesture>(id) {
+                if !spec.is_empty() {
+                    gestures.push((id, spec.clone()));
+                }
+            }
+        }
+        self.encode_nodes(
+            revision,
+            generation,
+            true,
+            &[],
+            &[],
+            &node_ids,
+            &gestures,
+            &[],
+        );
     }
 
     fn encode_delta(&mut self, rev: &Revision, renewed: &[u32], force_whole: bool) {
@@ -748,6 +770,49 @@ impl Session {
             }
         }
 
+        #[allow(unused_mut)]
+        let mut gesture_updates: Vec<(u32, String)> = Vec::new();
+        #[allow(unused_mut)]
+        let mut removed_gestures: Vec<u32> = Vec::new();
+        #[cfg(exact_native)]
+        {
+            if whole {
+                for &(id, _) in &node_entries {
+                    if let Some((_, spec)) = self.snapshot.row::<Gesture>(id) {
+                        if !spec.is_empty() {
+                            gesture_updates.push((id, spec.clone()));
+                        }
+                    }
+                }
+            } else {
+                let mut g_seen: BTreeSet<u32> = BTreeSet::new();
+                for row in &rev.gestures {
+                    if g_seen.insert(row.node) {
+                        if let Some((_, spec)) = self.snapshot.row::<Gesture>(row.node) {
+                            gesture_updates.push((row.node, spec.clone()));
+                        }
+                    }
+                }
+                for &(id, mask) in &node_entries {
+                    if mask == MASK_ALL && g_seen.insert(id) {
+                        if let Some((_, spec)) = self.snapshot.row::<Gesture>(id) {
+                            if !spec.is_empty() {
+                                gesture_updates.push((id, spec.clone()));
+                            }
+                        }
+                    }
+                }
+                for r in &rev.removals {
+                    if r.table == Table::Gesture as u32 {
+                        let id = r.key as u32;
+                        if self.snapshot.row::<Gesture>(id).is_none() {
+                            removed_gestures.push(id);
+                        }
+                    }
+                }
+            }
+        }
+
         self.encode_nodes(
             rev.header.revision,
             rev.header.generation,
@@ -755,9 +820,12 @@ impl Session {
             &removed,
             renewed,
             &node_entries,
+            &gesture_updates,
+            &removed_gestures,
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn encode_nodes(
         &mut self,
         revision: u64,
@@ -766,6 +834,8 @@ impl Session {
         removed: &[u32],
         renewed: &[u32],
         node_entries: &[(u32, u8)],
+        gesture_updates: &[(u32, String)],
+        removed_gestures: &[u32],
     ) {
         let dark = self.dark;
         let mut buf = std::mem::take(&mut self.delta_buf);
@@ -1017,6 +1087,17 @@ impl Session {
                 push_str(&mut buf, placeholder);
             }
         }
+
+        push_u32(&mut buf, gesture_updates.len() as u32);
+        for (id, spec) in gesture_updates {
+            push_u32(&mut buf, *id);
+            push_str(&mut buf, spec);
+        }
+        push_u32(&mut buf, removed_gestures.len() as u32);
+        for &id in removed_gestures {
+            push_u32(&mut buf, id);
+        }
+
         self.delta_buf = buf;
     }
 }
@@ -1234,6 +1315,32 @@ component App
             "compact bitmask delta ({}) must be smaller than seeded full delta ({})",
             compact.len(),
             full.len()
+        );
+    }
+
+    #[cfg(exact_native)]
+    #[test]
+    fn gesture_table_projects_into_hybrid_delta() {
+        let src = r##"
+component App
+  view
+    column width="100%" height="100%"
+      column width=200 height=80 gesture="swipe(both, knee=64, commit=110)"
+        text "Swipe me"
+"##;
+        let plan = contract::compile(src).unwrap().encode();
+        let viewport = Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        };
+        let mut session =
+            Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+        let delta = session.take_delta().expect("initial delta").to_vec();
+        let needle = b"swipe(both, knee=64, commit=110)";
+        assert!(
+            delta.windows(needle.len()).any(|w| w == needle),
+            "expected encoded delta to carry Table::Gesture spec"
         );
     }
 }

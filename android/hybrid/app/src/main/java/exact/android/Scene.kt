@@ -98,6 +98,7 @@ class SceneNode(var id: Int) {
     var testId: String = ""
     var imageUrl: String = ""
     var placeholder: String = ""
+    var gestureSpec: String = ""
 
     // Platform-owned scroll state for scrollable containers.
     var scrollY: Float = 0f
@@ -138,7 +139,7 @@ class SceneNode(var id: Int) {
         contentWidth = 0f; contentHeight = 0f
         quietLo = Float.POSITIVE_INFINITY; quietHi = Float.NEGATIVE_INFINITY
         inert = false; children = EMPTY_INTS
-        text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""
+        text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""; gestureSpec = ""
         scrollY = 0f; renderDirty = true
         cachedLayout = null; cachedLayoutWidthPx = -1; singleLineState = 0; singleLineWidthPx = 0f
         cachedShader = null; cachedShaderBmp = null; cachedShaderW = -1f; cachedShaderH = -1f; cachedShaderFit = -1
@@ -158,7 +159,9 @@ class SceneState {
     val editableIds = HashSet<Int>(8)
     val scrollableIds = HashSet<Int>(8)
     val scrollAncestors = HashSet<Int>(32)
+    val gestureNodeIds = HashSet<Int>(8)
     var editableChanged: Boolean = true
+    var gesturesChanged: Boolean = true
 
     private val dirtyVisual = ArrayList<Int>(64)
     private val dirtyPos = ArrayList<Int>(64)
@@ -196,6 +199,7 @@ class SceneState {
         val renewedIds = IntArray(renewedCount) { buf.int }
 
         editableChanged = whole
+        gesturesChanged = whole
         var scrollableTopologyChanged = whole
 
         if (whole) {
@@ -205,11 +209,13 @@ class SceneState {
             editableIds.clear()
             scrollableIds.clear()
             scrollAncestors.clear()
+            gestureNodeIds.clear()
         } else {
             for (id in removedIds) {
                 val old = nodes.remove(id)
                 if (editableIds.remove(id)) editableChanged = true
                 if (scrollableIds.remove(id)) scrollableTopologyChanged = true
+                if (gestureNodeIds.remove(id)) gesturesChanged = true
                 if (old != null) {
                     if (old.imageUrl.isNotEmpty()) {
                         imageNodesByUrl[old.imageUrl]?.remove(id)
@@ -466,6 +472,34 @@ class SceneState {
                 if (parent != null && !parent.isScrollable) {
                     markEnclosingRowDirty(pid)
                 }
+            }
+        }
+
+        if (buf.remaining() >= 4) {
+            val gestureCount = buf.int
+            for (i in 0 until gestureCount) {
+                val gid = buf.int
+                val spec = readUtf8(buf)
+                val node = nodes[gid]
+                if (node != null) {
+                    if (node.gestureSpec != spec) {
+                        node.gestureSpec = spec
+                        gesturesChanged = true
+                    }
+                    if (spec.isNotEmpty()) {
+                        if (gestureNodeIds.add(gid)) gesturesChanged = true
+                    } else if (gestureNodeIds.remove(gid)) {
+                        gesturesChanged = true
+                    }
+                }
+            }
+        }
+        if (buf.remaining() >= 4) {
+            val removedGestureCount = buf.int
+            for (i in 0 until removedGestureCount) {
+                val gid = buf.int
+                nodes[gid]?.gestureSpec = ""
+                if (gestureNodeIds.remove(gid)) gesturesChanged = true
             }
         }
     }

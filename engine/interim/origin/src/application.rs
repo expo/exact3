@@ -203,6 +203,7 @@ impl<A: Application> DataSource for OriginSource<A> {
 
     fn origin_hooks() -> Option<OriginHooks<Self>> {
         Some(OriginHooks::new(
+            |source| source.capture,
             |source| source.state.as_deref(),
             |source| source.state.as_deref_mut(),
         ))

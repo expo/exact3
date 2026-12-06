@@ -37,5 +37,10 @@ public final class ExactJni {
 
     public static native void gestureDetachNode(long handle, long nodeId);
 
+    public static native boolean gestureSampleTransform(
+            long handle, long nodeId, double nowS, double[] out5);
+
+    public static native boolean gestureHandoffBounds(long handle, long nodeId, double[] out2);
+
     public static native int[] gestureTakeHaptics(long handle);
 }

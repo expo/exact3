@@ -563,6 +563,7 @@ class ExactActivity : Activity() {
     private fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
 
     override fun onDestroy() {
+        canvasView.destroyGestures()
         val h = sessionHandle
         sessionHandle = 0L
         if (h != 0L) owner.execute { Native.destroy(h) }

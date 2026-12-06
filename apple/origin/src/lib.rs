@@ -3,6 +3,7 @@
 extern crate exact_apple_shown;
 
 mod attempt;
+mod clock;
 mod directory;
 mod presentation;
 #[cfg(feature = "startup-probe")]
@@ -16,7 +17,8 @@ use exact_collection_door::{CollectionReply, CollectionWork, Collections};
 use exact_engine_api::{StyledPlatform, Verdict, Viewport};
 use exact_engine_interim::SelectedLinks;
 use exact_engine_origin::{
-    descriptor, Collecting, CollectionCapability, CollectionLinks, Origin, OriginSource,
+    descriptor, ClockEntries, Collecting, CollectionCapability, CollectionLinks, Origin,
+    OriginSource,
 };
 use exact_origin_start::{Collection, Launched, ProductLinks, StartRefused, Starting, Why};
 use exact_partition_writer::ProjectedOrigin;
@@ -27,53 +29,38 @@ use std::{ffi::c_void, path::PathBuf, time::Duration};
 
 type OriginRegistry = Registry<OriginSource>;
 
-#[repr(C)]
-struct OriginProduct {
-    registry: OriginRegistry,
-    read: fn(&[u8], Admission) -> Result<CollectionPlan, exact_plan::collection::Error>,
-    links: ProductLinks<CollectionLinks>,
-}
-
-impl OriginProduct {
-    fn new(registry: OriginRegistry) -> Self {
-        Self {
-            registry,
-            read: CollectionPlan::decode_flat,
-            links: ProductLinks {
-                collection: CollectionLinks::FLAT,
-                writer: None,
-            },
-        }
-    }
-
-    fn into_raw(self) -> *mut c_void {
-        Box::into_raw(Box::new(self)).cast()
-    }
-
-    /// The generated registry transfers ownership of the product once.
-    unsafe fn take(raw: *mut c_void) -> Self {
-        *Box::from_raw(raw.cast())
-    }
-}
-
 extern "C" {
     fn exact_apple_origin_product_links() -> *mut c_void;
 }
 
-/// # Safety
-/// The result transfers once to the owner of this product's startup.
-#[no_mangle]
-pub unsafe extern "C" fn exact_origin_links_create() -> *mut c_void {
-    OriginProduct::new(OriginRegistry::core()).into_raw()
+#[cfg_attr(
+    all(feature = "projected-order", not(feature = "notebook-write-stamps")),
+    export_name = "exact_origin_links_create_projected"
+)]
+#[cfg_attr(
+    feature = "notebook-write-stamps",
+    export_name = "exact_origin_links_create_notebook"
+)]
+#[cfg_attr(
+    not(feature = "projected-order"),
+    export_name = "exact_origin_links_create_flat"
+)]
+pub extern "C" fn create_links(clock: u8) -> *mut c_void {
+    Product::selected(
+        OriginRegistry::core(),
+        ClockEntries::from_bits(clock),
+        cfg!(feature = "timer"),
+    )
+    .into_raw()
 }
 
 /// # Safety
 /// The product links must be live and exclusively borrowed.
 #[no_mangle]
 pub unsafe extern "C" fn exact_origin_links_projected(links: *mut c_void) {
-    let product = &mut *links.cast::<OriginProduct>();
+    let product = &mut *links.cast::<Product>();
     product.read = CollectionPlan::decode;
-    product.links = ProductLinks {
+    product.product_links = ProductLinks {
         collection: CollectionLinks::FLAT.with_projected_order(),
         writer: ProjectedOrigin::LINKS,
     };
@@ -105,7 +92,7 @@ pub unsafe extern "C" fn exact_origin_links_projected(links: *mut c_void) {
 /// The product links must be live and exclusively borrowed.
 #[no_mangle]
 pub unsafe extern "C" fn exact_origin_links_account(links: *mut c_void) {
-    let product = &mut *links.cast::<OriginProduct>();
+    let product = &mut *links.cast::<Product>();
     product.read = |bytes, admission| {
         CollectionPlan::decode_account(bytes, admission, CollectionPlan::decode_flat)
             .map(|(plan, _)| plan)
@@ -118,7 +105,7 @@ pub unsafe extern "C" fn exact_origin_links_account(links: *mut c_void) {
 /// The product links must be live and exclusively borrowed.
 #[no_mangle]
 pub unsafe extern "C" fn exact_origin_links_account_projected(links: *mut c_void) {
-    let product = &mut *links.cast::<OriginProduct>();
+    let product = &mut *links.cast::<Product>();
     product.read = |bytes, admission| {
         CollectionPlan::decode_account(bytes, admission, CollectionPlan::decode)
             .map(|(plan, _)| plan)
@@ -126,24 +113,163 @@ pub unsafe extern "C" fn exact_origin_links_account_projected(links: *mut c_void
 }
 
 /// # Safety
-/// The registry must be live and exclusively borrowed.
+/// The product's selection must be live and exclusively borrowed.
 #[no_mangle]
 pub unsafe extern "C" fn exact_origin_links_lists(links: *mut c_void) {
-    (*links.cast::<OriginRegistry>()).select_lists();
+    (*links.cast::<Product>()).links.select_lists();
 }
 
 /// # Safety
-/// The registry must be live and exclusively borrowed.
+/// The product's selection must be live and exclusively borrowed.
 #[no_mangle]
 pub unsafe extern "C" fn exact_origin_links_list_seek(links: *mut c_void) {
-    (*links.cast::<OriginRegistry>()).select_seek();
+    (*links.cast::<Product>()).links.select_seek();
 }
 
 /// # Safety
-/// The registry must be live and exclusively borrowed.
+/// The product's selection must be live and exclusively borrowed.
 #[no_mangle]
 pub unsafe extern "C" fn exact_origin_links_requests(links: *mut c_void) {
-    (*links.cast::<OriginRegistry>()).select_requests();
+    (*links.cast::<Product>()).links.select_requests();
+}
+
+/// What the generated product selected: its typed links, the clock entries it binds and
+/// whether this archive compiles the wake entries. The generated registry passes this
+/// pointer to the shared `exact_links_*` entries, which read it as the `#[repr(C)]`
+/// registry, so `links` stays the first field.
+#[repr(C)]
+pub(crate) struct Product {
+    links: OriginRegistry,
+    clock: ClockEntries,
+    wakes: bool,
+    read: fn(&[u8], Admission) -> Result<CollectionPlan, exact_plan::collection::Error>,
+    product_links: ProductLinks<CollectionLinks>,
+}
+
+const _: () = assert!(std::mem::offset_of!(Product, links) == 0);
+
+impl Product {
+    fn selected(links: OriginRegistry, clock: ClockEntries, wakes: bool) -> Self {
+        #[cfg(not(feature = "projected-order"))]
+        let (read, product_links): (
+            fn(&[u8], Admission) -> Result<CollectionPlan, exact_plan::collection::Error>,
+            ProductLinks<CollectionLinks>,
+        ) = (
+            CollectionPlan::decode_flat,
+            ProductLinks {
+                collection: CollectionLinks::FLAT,
+                writer: None,
+            },
+        );
+        #[cfg(all(feature = "projected-order", not(feature = "notebook-write-stamps")))]
+        let (read, product_links): (
+            fn(&[u8], Admission) -> Result<CollectionPlan, exact_plan::collection::Error>,
+            ProductLinks<CollectionLinks>,
+        ) = (
+            CollectionPlan::decode,
+            ProductLinks {
+                collection: CollectionLinks::FLAT.with_projected_order(),
+                writer: ProjectedOrigin::LINKS,
+            },
+        );
+        #[cfg(feature = "notebook-write-stamps")]
+        let (read, product_links): (
+            fn(&[u8], Admission) -> Result<CollectionPlan, exact_plan::collection::Error>,
+            ProductLinks<CollectionLinks>,
+        ) = (
+            CollectionPlan::decode,
+            ProductLinks {
+                collection: CollectionLinks::NOTEBOOK,
+                writer: ProjectedOrigin::LINKS,
+            },
+        );
+        Self {
+            links,
+            clock,
+            wakes,
+            read,
+            product_links,
+        }
+    }
+
+    /// A product with these typed links that binds `clock`, from an archive that wakes
+    /// exactly when `clock` does, as a generated one would.
+    #[cfg(test)]
+    pub(crate) fn new(links: OriginRegistry, clock: ClockEntries) -> Self {
+        Self::selected(links, clock, clock.wake)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_plan(plan: &CollectionPlan, links: OriginRegistry) -> Self {
+        let clock = ClockEntries::for_plan(plan);
+        let collection = CollectionLinks::for_admitted_plan(plan);
+        let projected = plan.projected_order().is_some();
+        Self {
+            links,
+            clock,
+            wakes: clock.wake,
+            read: if projected {
+                CollectionPlan::decode
+            } else {
+                CollectionPlan::decode_flat
+            },
+            product_links: ProductLinks {
+                collection,
+                writer: projected.then_some(ProjectedOrigin::LINKS).flatten(),
+            },
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn as_flat(mut self) -> Self {
+        self.read = CollectionPlan::decode_flat;
+        self.product_links = ProductLinks {
+            collection: CollectionLinks::FLAT,
+            writer: None,
+        };
+        self
+    }
+
+    pub(crate) fn into_raw(self) -> *mut c_void {
+        Box::into_raw(Box::new(self)).cast()
+    }
+
+    /// # Safety
+    /// The pointer owns a live selection from [`create_links`] and transfers once.
+    unsafe fn take(raw: *mut c_void) -> Self {
+        *Box::from_raw(raw.cast())
+    }
+}
+
+/// Refuse, before the lease, a product whose collection entries, clock entries or typed links
+/// differ from what the admitted plan needs, or whose wake entry differs from the archive's.
+#[cfg(test)]
+fn select_product(
+    selection: Result<exact_engine_origin::SelectedCollection, String>,
+    name: &str,
+    path: &std::path::Path,
+    product: Product,
+) -> Result<
+    (
+        exact_engine_origin::SelectedCollection,
+        SelectedLinks<OriginSource>,
+    ),
+    StartRefused,
+> {
+    let refused = |why| StartRefused {
+        name: name.into(),
+        path: path.into(),
+        why,
+    };
+    let selected = selection
+        .ok()
+        .filter(|selected| product.clock == ClockEntries::for_plan(selected.plan()))
+        .filter(|_| product.clock.wake == product.wakes)
+        .ok_or_else(|| refused(Why::product_links(name)))?;
+    let links = product.links.selected();
+    let checked = links.check(selected.plan());
+    checked.map_err(|reason| refused(Why::Engine(reason)))?;
+    Ok((selected, links))
 }
 
 /// Select requests with account classification, for a plan that needs it.
@@ -152,7 +278,7 @@ pub unsafe extern "C" fn exact_origin_links_requests(links: *mut c_void) {
 /// The registry must be live and exclusively borrowed.
 #[no_mangle]
 pub unsafe extern "C" fn exact_origin_links_requests_account(links: *mut c_void) {
-    (*links.cast::<OriginRegistry>()).select_account_requests();
+    (*links.cast::<Product>()).links.select_account_requests();
 }
 
 pub struct OriginEngine(pub Collecting);
@@ -213,7 +339,7 @@ pub fn exact_apple_origin_start(
     wake: Box<dyn Fn() + Send + Sync>,
     #[cfg(feature = "startup-probe")] probe: std::sync::Arc<probe::Probe>,
 ) -> Result<Starting<OriginEngine>, StartRefused> {
-    start_with_registry(
+    collection::start(
         envelope,
         path,
         session,
@@ -221,14 +347,14 @@ pub fn exact_apple_origin_start(
         viewport,
         silent,
         wake,
-        // The generated registry transfers its product's typed links to this owner.
-        || unsafe { OriginProduct::take(exact_apple_origin_product_links()) },
+        // The generated registry transfers its product's selection to this owner.
+        || unsafe { Product::take(exact_apple_origin_product_links()) },
         #[cfg(feature = "startup-probe")]
         probe,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 fn start_with_registry(
     envelope: Vec<u8>,
     path: PathBuf,
@@ -237,25 +363,35 @@ fn start_with_registry(
     viewport: Viewport,
     silent: Duration,
     wake: Box<dyn Fn() + Send + Sync>,
-    product: impl FnOnce() -> OriginProduct,
+    product: impl FnOnce() -> Product,
     #[cfg(feature = "startup-probe")] probe: std::sync::Arc<probe::Probe>,
 ) -> Result<Starting<OriginEngine>, StartRefused> {
     #[cfg(feature = "startup-probe")]
     probe.begin();
-    let OriginProduct {
-        registry,
+    let Product {
+        links: registry,
+        clock,
+        wakes,
         read,
-        links: product_links,
+        product_links,
     } = product();
     let plan =
         read(&envelope, Admission::Open).map_err(|error| StartRefused::envelope(&path, error))?;
+    let name = plan.declaration().name.clone();
+    if clock != ClockEntries::for_plan(&plan) || clock.wake != wakes {
+        return Err(StartRefused {
+            name: name.clone(),
+            path,
+            why: Why::product_links(&name),
+        });
+    }
     let links = registry.selected();
     links.check(&plan).map_err(|reason| StartRefused {
-        name: plan.declaration().name.clone(),
+        name: name.clone(),
         path: path.clone(),
         why: Why::Engine(reason),
     })?;
-    let partition = collection_partition(&plan.plan().app_id, &plan.declaration().name);
+    let partition = collection_partition(&plan.plan().app_id, &name);
     exact_origin_start::start_admitted(
         plan,
         product_links,
@@ -311,5 +447,6 @@ extern "C" {
     fn SecRandomCopyBytes(random: *const c_void, count: usize, bytes: *mut u8) -> i32;
 }
 
+mod collection;
 #[cfg(test)]
 mod startup_tests;

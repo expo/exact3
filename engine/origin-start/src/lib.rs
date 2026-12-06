@@ -317,11 +317,11 @@ where
         writer: origin_links,
     } = links;
     if projected != origin_links.is_some() {
-        return Err(refused(&name, Why::Links));
+        return Err(refused(&name, Why::product_links(&name)));
     }
     let selection = collection
         .select(plan)
-        .map_err(|_| refused(&name, Why::Links))?;
+        .map_err(|_| refused(&name, Why::product_links(&name)))?;
     if account.is_some() {
         return Err(refused(&name, Why::AccountDirectory));
     }

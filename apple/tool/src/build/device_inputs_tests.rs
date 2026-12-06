@@ -1006,7 +1006,13 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
     snapshot_launched(&command, &super::root(), &core, &core);
 
     let target = catalogue::target(true);
-    let command = origin_product::command(&out.work, target, ("rust", "shown"), false).unwrap();
+    let command = origin_product::command(
+        &out.work,
+        target,
+        ("rust", "shown"),
+        (false, crate::selection::OriginCollection::Flat, false),
+    )
+    .unwrap();
     let origin = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
         .map_or(out.work.join("rust-origin"), |target| {
             PathBuf::from(target).join("rust-origin")

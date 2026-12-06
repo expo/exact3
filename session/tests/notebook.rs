@@ -9,7 +9,7 @@
 mod support;
 
 use exact_engine_api::{Answered, Event, Node, Question, Verdict};
-use exact_session::api::{Answer, Op, Until};
+use exact_session::api::{Answer, Op, Until, Why};
 use exact_session::client::Client;
 use exact_session::Started;
 use std::io::{BufRead, BufReader};
@@ -28,10 +28,11 @@ const LEG: &str = "EXACT_NOTEBOOK_KILLED_LEG";
 /// What the killed leg prints once the screen says both notes are saved.
 const SAVED: &str = "notebook: both notes saved";
 
-const ADD: &str = "    write added = notes.add(Note(title=draft))\n";
+const ADD: &str = "    write added = notes.add(Note(title=draft, updatedAt=(wall.epochAtZero + performanceNow())))\n";
 
 /// The seed's add: a put under one key, so each note replaces the last.
-const ONE_KEY: &str = "    write added = notes.put(Note(id=\"one\", title=draft))\n";
+const ONE_KEY: &str = "    write added = notes.put(Note(id=\"one\", title=draft, updatedAt=(wall.epochAtZero + performanceNow())))\n";
+const SAVE: &str = "    write saved = notes.put(Note(id=opened, title=title, updatedAt=(wall.epochAtZero + performanceNow())))\n";
 
 fn notebook() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notebook")
@@ -160,29 +161,27 @@ fn listed(client: &Client) -> Vec<String> {
 /// listed then.
 fn added(client: &Client) -> Result<Vec<String>, String> {
     for title in ["first", "second"] {
-        typed_then_pressed(client, "draft", title, "add");
+        add(client, title)?;
     }
-    settled(client, "Adding…")?;
-    Ok(sorted(listed(client)))
+    Ok(listed(client))
 }
 
-/// The collection orders by the drawn key: compare titles as a set.
-fn sorted(mut titles: Vec<String>) -> Vec<String> {
-    titles.sort();
-    titles
+fn add(client: &Client, title: &str) -> Result<(), String> {
+    typed_then_pressed(client, "draft", title, "add");
+    settled(client, "Adding…")
 }
 
 /// Start a session again on `data` and read its list; then close it.
 fn listed_again(scratch: &Scratch, app: &Path, data: &Path) -> Result<Vec<String>, String> {
     let again = start(&scratch.0.join("again"), app, data)?;
-    let titles = sorted(listed(&again));
+    let titles = listed(&again);
     again.call(Op::Close).map_err(|e| format!("{e:?}"))?;
     Ok(titles)
 }
 
 /// Both notes, in the session that added them and in the one started after it.
 fn both(during: Vec<String>, after: Vec<String>) -> Result<(), String> {
-    let want = ["first", "second"];
+    let want = ["second", "first"];
     if during != want {
         return Err(format!("the session lists {during:?}, not both notes"));
     }
@@ -278,26 +277,143 @@ fn an_add_that_replaces_the_last_note_is_refused() {
     assert_eq!(closed_in_order(true), Err(refused.into()));
 }
 
-/// A note opened from its row is saved under the title typed into its editor; the next
-/// session lists the new title, not the old.
-#[test]
-fn an_opened_note_is_saved_under_its_new_title() {
-    let scratch = Scratch::new("notebook-edit");
+fn row_identity(client: &Client, title: &str) -> (u64, String, Node) {
+    let answer = client.call(Op::Why(format!("open-{title}")));
+    if let Ok(Answer::Why(Ok(why))) = answer {
+        if let Why::Node(row) = *why {
+            let key: String = serde_json::from_str(&row.mount.keys[0]).unwrap();
+            let id = format!("row-{key}");
+            return (row.mount.site, id.clone(), node(client, &id));
+        }
+    }
+    panic!("the displayed note {title:?} has no row identity");
+}
+
+fn displayed_ids(client: &Client, button_site: u64) -> Vec<String> {
+    let answer = client.call(Op::Mounted(vec![button_site]));
+    let Ok(Answer::Mounted(rows)) = answer else {
+        panic!("the note buttons were not mounted: {answer:?}");
+    };
+    rows.into_iter()
+        .map(|row| {
+            let key: String = serde_json::from_str(&row.keys.unwrap()[0]).unwrap();
+            format!("row-{key}")
+        })
+        .collect()
+}
+
+fn edited_last(wrong_key: bool) -> Result<(), String> {
+    let scratch = Scratch::new(&format!("notebook-edit-{}", u8::from(wrong_key)));
     let app = copied(&scratch, false);
+    if wrong_key {
+        let path = app.join("app.contract");
+        let source = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(source.matches(SAVE).count(), 1, "the save's write, once");
+        let seeded = SAVE.replace("id=opened", "id=\"another-note\"");
+        std::fs::write(path, source.replacen(SAVE, &seeded, 1)).unwrap();
+    }
     let data = scratch.0.join("data");
     let first = start(&scratch.0.join("first"), &app, &data).unwrap();
-    typed_then_pressed(&first, "draft", "draft title", "add");
-    assert_eq!(settled(&first, "Adding…"), Ok(()));
-    pressed(&first, "open-draft title");
-    assert_eq!(shown(&first, "title", "draft title"), Ok(()));
-    typed_then_pressed(&first, "title", "kept title", "save");
-    assert_eq!(settled(&first, "Saving…"), Ok(()));
-    assert_eq!(listed(&first), ["kept title"]);
+    let mut ids = Vec::new();
+    let mut identities = Vec::new();
+    let mut site = 0;
+    for title in ["first", "second", "third"] {
+        add(&first, title)?;
+        let (button_site, id, identity) = row_identity(&first, title);
+        site = button_site;
+        ids.insert(0, id.clone());
+        identities.push((id, identity));
+        assert_eq!(
+            displayed_ids(&first, site),
+            ids,
+            "add {title} must put its ID first"
+        );
+    }
+    assert_eq!(listed(&first), ["third", "second", "first"]);
+    pressed(&first, "open-first");
+    shown(&first, "title", "first")?;
+    typed_then_pressed(&first, "title", "edited", "save");
+    settled(&first, "Saving…")?;
+    let titles = listed(&first);
+    if titles != ["edited", "third", "second"] {
+        return Err(format!(
+            "editing the last note lists {titles:?}; expected edited first"
+        ));
+    }
+    ids.rotate_right(1);
+    assert_eq!(displayed_ids(&first, site), ids);
+    for (id, identity) in &identities {
+        assert_eq!(
+            node(&first, id),
+            *identity,
+            "the existing row {id} was rebuilt"
+        );
+    }
     pressed(&first, "done");
-    assert_eq!(shown(&first, "add", "Add note"), Ok(()));
+    shown(&first, "add", "Add note")?;
     assert!(matches!(first.call(Op::Close), Ok(Answer::Closed(_))));
+    let again = start(&scratch.0.join("again"), &app, &data)?;
+    assert_eq!(displayed_ids(&again, site), ids);
+    assert_eq!(listed(&again), ["edited", "third", "second"]);
+    pressed(&again, "open-second");
+    shown(&again, "title", "second")?;
+    typed_then_pressed(&again, "title", "edited after relaunch", "save");
+    settled(&again, "Saving…")?;
+    ids.rotate_right(1);
     assert_eq!(
-        listed_again(&scratch, &app, &data),
-        Ok(vec!["kept title".into()])
+        displayed_ids(&again, site),
+        ids,
+        "a cold launch has a fresh timestamp"
     );
+    assert_eq!(listed(&again), ["edited after relaunch", "edited", "third"]);
+    assert!(matches!(again.call(Op::Close), Ok(Answer::Closed(_))));
+    Ok(())
+}
+
+#[test]
+fn the_last_note_moves_to_the_front_in_place_and_after_a_cold_open() {
+    edited_last(false).unwrap();
+}
+
+#[test]
+fn a_save_that_creates_another_note_is_refused() {
+    let refused = edited_last(true).unwrap_err();
+    assert_eq!(
+        refused,
+        "editing the last note lists [\"edited\", \"third\", \"second\", \"first\"]; expected edited first"
+    );
+    eprintln!("Seed refused: {refused}");
+}
+
+#[test]
+fn development_keeps_the_seek_clock_while_notebook_writes_advance() {
+    let scratch = Scratch::new("notebook-seek-clock");
+    let app = copied(&scratch, false);
+    let path = app.join("app.contract");
+    let mut source = std::fs::read_to_string(&path).unwrap();
+    for (from, to) in [
+        (
+            "  action add\n",
+            "  state reading = -1\n  action add\n    reading = performanceNow()\n",
+        ),
+        (
+            "    column gap=8\n",
+            "    column gap=8\n      text `${reading}/${wall.epochAtZero}` testId=\"clock\"\n",
+        ),
+    ] {
+        assert_eq!(source.matches(from).count(), 1);
+        source = source.replacen(from, to, 1);
+    }
+    std::fs::write(path, source).unwrap();
+    let client = start(&scratch.0.join("dev"), &app, &scratch.0.join("data")).unwrap();
+    for title in ["first", "second"] {
+        add(&client, title).unwrap();
+        assert!(screen(&client).contains(&"0/0".into()));
+    }
+    assert_eq!(listed(&client), ["second", "first"]);
+    input(&client, Event::Clock { by_ms: Some(32.) });
+    add(&client, "third").unwrap();
+    assert!(screen(&client).contains(&"32/0".into()));
+    assert_eq!(listed(&client), ["third", "second", "first"]);
+    assert!(matches!(client.call(Op::Close), Ok(Answer::Closed(_))));
 }

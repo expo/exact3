@@ -159,6 +159,16 @@ grow = [
   [10, "Guard transform/haptics until UIKit grants recognition and cancel speculative holds on reset in GestureBridge (LLP 1215.002)."],
   [31, "Add atomic modal-group dismissal FFI, visit-keyed changesNavigation, webpageOrigin resolution, and per-route detents (LLP 1212 D3)."],
   [239, "Share one AppleGestureSession + 120Hz CADisplayLink per SessionView, add continuous scroll=handoff detent coordination, and configure PlatformFeel::ios (LLP 1215.002)."],
+  [68, "Select the release origin clock and preserve the host's launch facts."],
+  [62, "Select Notebook write stamps and elapsed-only origin open at native link time."],
+  [41, "Select Apple wall facts and live clocks independently and sample the local UTC offset."],
+  [14, "Calibrate sampled wall time and keep elapsed-only startup independent of its wall opener."],
+  [155, "Support scheduled timer wakes, bracketed wall calibration, and pre-capability link checks in Apple origin startup."],
+  [80, "Order timed origin inputs after due timers, select origin wakes in product links, and calibrate the live clock from one zero."],
+  [175, "Queue timed origin arrivals and wakes for the deferred run, refuse a boot clock past the clock range, select the wake by archive, and keep the clock faults as seeded tests."],
+  [168, "Add delayed-drain cutoff, refused-timer continuation, clipped-row visibility, request-driver link checks, and mock-clock reset tests, and extract product recording from build.rs."],
+  [41, "Unify Apple origin Product and Registry::Origin across selected write-stamp/clock entries and account-scoped envelopes after merging main."],
+  [9, "Add test-only Product::as_flat helper in apple/origin for feature-independent flat startup tests."],
 ]
 
 [[piece]]
@@ -246,6 +256,9 @@ grow = [
   [94, "Route engine/core-route redirects and engine/host canonical_url through exact_location::canonical_resolved with fragments and E5 tab contexts (LLP 1212 D1)."],
   [36, "Add atomic CoreEngine::dismiss_modal/dismiss and non-colliding modal_group encoding (LLP 1212 D3)."],
   [116, "Enforce compiled bytecode route_guards in engine/core-plan boot and turn settlement with ?next= forwarding (LLP 1212 D1/D2)."],
+  [130, "Select origin collection links and settle live-clock timers by absolute cutoff past refused firings."],
+  [26, "Preserve selected write-stamp capture entry across generic OriginSource and Collecting after merging main."],
+  [4, "Keep notebook_write_stamps check behind Projected links so flat origin startup does not link projected_order."],
 ]
 
 [[piece]]
@@ -919,6 +932,7 @@ grow = [
   [38, "Count production Java sources in android/session under the piece-table Java extension rule."],
   [381, "Add opt-in Android hybrid gesture session and Java 8 ExactGestureBridge (LLP 1215.002)."],
   [268, "Expose feature-gated JNI gesture session entries and Java 8 ExactGestureBridge native bindings (LLP 1215.002)."],
+  [148, "Seed Android spring/transform defaults, return primary GestureId, and expose sampleTransform and handoffBounds across JNI and Java 8 (LLP 1215.002)."],
 ]
 
 [[piece]]
@@ -930,6 +944,7 @@ ceiling = 1400
 grow = [
   [130, "Support live dark-mode palette switching, single-line text drawing, nested RenderNode caching, and edge-to-edge system bars."],
   [158, "Add bitmask delta wire encoding, pooled SceneNode/UTF-8 decoding, tactile press ripple overlay, and build-std/version-script release stripping."],
+  [574, "Project Table::Gesture into hybrid deltas and add session-scoped HybridGestureSession with Choreographer spring sampling, scroll=handoff, and haptics (LLP 1215.002)."],
 ]
 
 [[piece]]

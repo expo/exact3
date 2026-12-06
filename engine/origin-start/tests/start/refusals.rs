@@ -128,11 +128,6 @@ fn cases() -> Vec<(Why, Retry, String)> {
         ),
         (Why::NoAppId, Retry::Never, "the app states none".into()),
         (
-            Why::Links,
-            Retry::Never,
-            "regenerate its product links".into(),
-        ),
-        (
             Why::AccountDirectory,
             Retry::Never,
             "requires an account-capable directory".into(),
@@ -204,7 +199,6 @@ fn cases() -> Vec<(Why, Retry, String)> {
             | Why::NoAppId
             | Why::Catalog(_)
             | Why::Engine(_)
-            | Why::Links
             | Why::AccountDirectory
             | Why::AccountSource(_)
             | Why::Store(_)
@@ -244,7 +238,7 @@ fn each_refusal_says_what_to_show_and_whether_a_retry_may_succeed() {
             .collect();
         assert!(shown.is_empty(), "{why:?} shows {shown:?}: {message}");
     }
-    assert_eq!(cases.len(), 12 + 13 + 2 * 22 + 3);
+    assert_eq!(cases.len(), 11 + 13 + 2 * 22 + 3);
 }
 
 /// An engine whose build takes longer than the start's bound.
@@ -444,7 +438,12 @@ fn a_flat_start_refuses_projected_links_before_taking_epoch_one() {
     )
     .err()
     .expect("refuse before launch");
-    assert_eq!(wrong.why, Why::Links);
+    assert_eq!(
+        wrong.why,
+        Why::Store(Refused::Partition(OriginRefusal::ProductLinks {
+            name: "notes".into(),
+        }))
+    );
     assert_eq!(wrong.name, "notes");
     assert!(!path.exists());
     assert!(log.whats().is_empty());
@@ -508,7 +507,7 @@ fn a_mapped_served_envelope_names_the_collection_when_its_reader_is_unselected()
         open,
     );
     let refused = start.err().expect("the wrong reader refused the envelope");
-    assert_eq!(refused.why, Why::Links);
+    assert_eq!(refused.why, product_links("items"));
     assert_eq!(refused.name, "items");
     assert_eq!(
         refused.message(),
@@ -527,6 +526,12 @@ fn a_mapped_served_envelope_names_the_collection_when_its_reader_is_unselected()
     );
 }
 
+fn product_links(name: &str) -> Why {
+    Why::Store(Refused::Partition(OriginRefusal::ProductLinks {
+        name: name.into(),
+    }))
+}
+
 #[test]
 fn a_catalog_with_another_order_refuses_the_named_collection() {
     use exact_partition_writer::ProjectedOrigin;
@@ -540,11 +545,19 @@ fn a_catalog_with_another_order_refuses_the_named_collection() {
     let descending = CollectionPlan::encode(default.plan(), &[declared]).unwrap();
     let descriptor = exact_engine_origin::descriptor;
     let unlinked = refused(&path, &descending, descriptor, BOUND, open, Plan::default());
+    assert_eq!(unlinked.why, product_links("notes"));
     assert_eq!(
         unlinked.message(),
         "collection \"notes\": regenerate its product links from the admitted plan"
     );
 
+    let notebook_source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apple/tool/tests/origin/default-order/app.contract");
+    let contract::PortCompiled::Collection(notebook) =
+        contract::compile_path_ported(&notebook_source).unwrap()
+    else {
+        panic!("default-order Notebook declares a collection");
+    };
     let flat = CollectionLinks::FLAT;
     let projected = ProjectedOrigin::LINKS;
     let cases = [
@@ -554,6 +567,11 @@ fn a_catalog_with_another_order_refuses_the_named_collection() {
         (envelope(), LINKS, projected),
         (descending.as_slice(), LINKS, None),
         (envelope(), flat, projected),
+        (
+            notebook.envelope.as_slice(),
+            CollectionLinks::NOTEBOOK,
+            projected,
+        ),
     ];
     for (bytes, links, writer) in cases {
         let log = Log::default();
@@ -573,6 +591,7 @@ fn a_catalog_with_another_order_refuses_the_named_collection() {
             |_, _| -> Result<Engine, String> { panic!("a refused selection reached the opener") },
         );
         let refusal = starting.err().expect("a mismatched selection was launched");
+        assert_eq!(refusal.why, product_links("notes"));
         assert_eq!(
             refusal.message(),
             "collection \"notes\": regenerate its product links from the admitted plan"

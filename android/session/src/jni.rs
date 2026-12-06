@@ -17,7 +17,7 @@ pub use exact_scene::Array;
 #[cfg(target_os = "android")]
 pub use exact_scene::ANDROID_CATALOGUE_FINGERPRINT;
 pub use jni::errors::{Result, ThrowRuntimeExAndDefault};
-pub use jni::objects::{JByteArray, JClass, JIntArray, JLongArray, JObject, JString};
+pub use jni::objects::{JByteArray, JClass, JDoubleArray, JIntArray, JLongArray, JObject, JString};
 use jni::objects::{JByteBuffer, JValue};
 use jni::strings::JNIString;
 pub use jni::sys::{jboolean, jbyteArray, jdouble, jint, jintArray, jlong, jobject};
@@ -439,8 +439,8 @@ macro_rules! __android_gesture_jni_entries {
             let shell = reported(env, unsafe { gesture_session(raw) })?;
             let mut session = reported(env, shell.open())?;
             let dsl = dsl.try_to_string(env)?;
-            let ids = reported(env, session.register_dsl(node_id as u64, &dsl))?;
-            Ok(ids.first().map_or(1, |id| id.0 as jint))
+            let gid = reported(env, session.register_dsl_gesture_id(node_id as u64, &dsl))?;
+            Ok(gid as jint)
         });
         $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_gestureScrollArbitration(
             env, raw: jlong, gesture_id: jint, scroller_axes: jint
@@ -466,6 +466,7 @@ macro_rules! __android_gesture_jni_entries {
                 0 => PointerPhase::Down,
                 1 => PointerPhase::Move,
                 2 => PointerPhase::Up,
+                4 => PointerPhase::LostCapture,
                 _ => PointerPhase::Cancel,
             };
             let mut hit_raw = Vec::new();
@@ -509,6 +510,30 @@ macro_rules! __android_gesture_jni_entries {
             let mut session = reported(env, shell.open())?;
             session.detach_node(node_id as u64);
             Ok(())
+        });
+        $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_gestureSampleTransform(
+            env, raw: jlong, node_id: jlong, now_s: jdouble, out5: JDoubleArray<'frame>
+        ) -> jboolean {
+            let shell = reported(env, unsafe { gesture_session(raw) })?;
+            let mut session = reported(env, shell.open())?;
+            let (vals, active) = session.sample_transform(node_id as u64, now_s);
+            if !out5.is_null() && out5.len(env)? >= 5 {
+                out5.set_region(env, 0, &vals)?;
+            }
+            Ok(active)
+        });
+        $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_gestureHandoffBounds(
+            env, raw: jlong, node_id: jlong, out2: JDoubleArray<'frame>
+        ) -> jboolean {
+            let shell = reported(env, unsafe { gesture_session(raw) })?;
+            let session = reported(env, shell.open())?;
+            let Some((lo, hi)) = session.handoff_bounds(node_id as u64) else {
+                return Ok(false);
+            };
+            if !out2.is_null() && out2.len(env)? >= 2 {
+                out2.set_region(env, 0, &[lo, hi])?;
+            }
+            Ok(true)
         });
         $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_gestureTakeHaptics(
             env, raw: jlong
