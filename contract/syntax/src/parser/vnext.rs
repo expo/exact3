@@ -202,10 +202,20 @@ impl Parser<'_> {
                 "Contract forbids wildcard imports (`use *`): list names with `use { A, B } from \"...\"` or qualify with `use \"...\" as Alias`",
             );
         }
-        // Namespace import: `use "./shapes.contract" as Shapes`.
+        // Built-in vocabulary package import (`use "exact/svg"`) or namespace import
+        // (`use "./shapes.contract" as Shapes`).
         if let TokenKind::Str(path) = self.peek_kind().clone() {
             self.next();
             self.validate_use_path(&path, span)?;
+            if crate::grammar::is_vocab_package(&path) && !self.at_ident("as") {
+                self.newline()?;
+                return Ok(UseDecl {
+                    names: Vec::new(),
+                    namespace: None,
+                    path,
+                    span,
+                });
+            }
             self.expect_word("as")?;
             let (alias, alias_span) = self.ident()?;
             self.names.names.insert(span, alias_span);
@@ -305,6 +315,19 @@ impl Parser<'_> {
     }
 
     fn validate_use_path(&self, path: &str, span: Span) -> R<()> {
+        if path.starts_with("exact/") {
+            if !crate::grammar::is_vocab_package(path) {
+                return Err(SyntaxError {
+                    id: "syntax-unknown-vocab-package",
+                    message: format!(
+                        "unknown vocabulary package `{path}`: built-in packages are {}",
+                        crate::grammar::VOCAB_PACKAGES.join(", ")
+                    ),
+                    span,
+                });
+            }
+            return Ok(());
+        }
         let relative = path.starts_with("./") || path.starts_with("../");
         let other = [".ts", ".tsx", ".js", ".mjs", ".cjs", ".json"]
             .iter()
@@ -603,6 +626,12 @@ impl Parser<'_> {
             self.newline()?;
             let legacy = matches!(self.peek_kind(), TokenKind::Indent)
                 && matches!(self.peek2(), TokenKind::Ident(w) if w == "case");
+            if legacy && self.strict_vnext {
+                return self.err(
+                    "syntax-legacy-match",
+                    "legacy `case` arms in `match` are removed in Exact 3 (`P17`): write `Pattern => ...` without `case`",
+                );
+            }
             if !legacy && matches!(self.peek_kind(), TokenKind::Indent) {
                 let stmts = self.match_stmt_indented(subject, span, action)?;
                 out.extend(stmts);

@@ -129,6 +129,12 @@ impl Parser<'_> {
         self.newline()?;
         let legacy = matches!(self.peek_kind(), TokenKind::Indent)
             && matches!(self.peek2(), TokenKind::Ident(w) if w == "case");
+        if legacy && self.strict_vnext {
+            return self.err(
+                "syntax-legacy-match",
+                "legacy `case` arms in `match` are removed in Exact 3 (`P17`): write `Pattern => ...` without `case`",
+            );
+        }
         if !legacy && matches!(self.peek_kind(), TokenKind::Indent) {
             return self.match_view_indented(subject, span, out);
         }
@@ -251,6 +257,19 @@ impl Parser<'_> {
         if paren_call {
             self.parse_paren_element_args(&word, span, &mut positional, &mut attrs)?;
         } else {
+            if self.strict_vnext
+                && !matches!(
+                    self.peek_kind(),
+                    TokenKind::Newline | TokenKind::Eof | TokenKind::Indent | TokenKind::Dedent
+                )
+            {
+                return self.err(
+                    "syntax-legacy-attrs",
+                    format!(
+                        "bare space-separated attributes on `{word}` are removed in Exact 3 (`P17`): write `{word}(...)` instead"
+                    ),
+                );
+            }
             self.attr_line(&mut positional, &mut attrs, false, Some((&word, span)))?;
         }
         self.newline()?;
@@ -269,6 +288,14 @@ impl Parser<'_> {
                 if self.at_state() {
                     self.state_part(&format!("`{word}`"), false, &mut attrs)?;
                     continue;
+                }
+                if self.strict_vnext {
+                    return self.err(
+                        "syntax-legacy-attrs",
+                        format!(
+                            "indented attribute continuations on `{word}` are removed in Exact 3 (`P17`): put attributes inside `{word}(...)`"
+                        ),
+                    );
                 }
                 self.attr_line(&mut positional, &mut attrs, true, Some((&word, span)))?;
                 self.newline()?;

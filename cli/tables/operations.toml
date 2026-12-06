@@ -94,8 +94,8 @@ verbs = 51 # Add `edit` for lossless CST structural edits (LLP 1216.000 D6).
 # +1398 buys `dev` (LLP 1199 D1): its page, flags, arguments, refusals and list entry.
 # +1800 buys `fmt` and `check` (LLP 1209.009 D3): pages, flags and list entries.
 # +3967 buys `setup`, `build`, `push`, `symbolicate`, and `migrate` (LLP 1209.002/004/008).
-# +1686 buys `check --same-plan/--against/--hot-classify` and `edit` CST verb (LLP 1216.000 D6).
-help_bytes = 40981
+# +1997 buys `check --same-plan/--against/--hot-classify/--strict-vnext`, `migrate --vnext/--dry-run`, and `edit` CST verb (LLP 1216.000 D6).
+help_bytes = 41292
 
 [[flag]]
 name = "json"
@@ -1995,6 +1995,7 @@ target = { name = "path", required = false, help = "Contract file to check (defa
 flags = [
   { name = "grammar-textmate", help = "Emit the P15 table-generated TextMate grammar JSON." },
   { name = "grammar-treesitter", help = "Emit the P15 table-generated Tree-sitter grammar.js." },
+  { name = "strict-vnext", help = "Enforce Exact 3 single-spelling (`P17`) syntax without legacy fallbacks." },
 ]
 args = [
   { name = "same-plan", type = "path", required = false, help = "Assert byte-identical Plan output against a baseline file." },
@@ -2191,6 +2192,8 @@ target = { name = "path", required = false, help = "Optional project directory."
 flags = [
   { name = "from-exact2", help = "Produce the exact2-to-exact3 migration checklist." },
   { name = "stability-inventory", help = "Emit the P15 1.0 GA stability inventory and OS support policy." },
+  { name = "vnext", help = "Rewrite a legacy Contract file to strict Exact 3 vNext syntax in place." },
+  { name = "dry-run", help = "Preview `--vnext` migration without modifying files." },
 ]
 side_effects = []
 progress = "none"

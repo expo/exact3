@@ -349,6 +349,70 @@ component Legacy
         migrated.contains("button(\"Go\", press=noop, autofocus=true)"),
         "{migrated}"
     );
-    // Migrated output compiles end-to-end!
+    // Migrated output passes strict Exact 3 P17 parsing AND compiles end-to-end!
+    contract_syntax::parse_strict(&migrated)
+        .unwrap_or_else(|e| panic!("migrated output failed strict P17 parse: {e}\n{migrated}"));
     let _plan = compile_source(&migrated);
+}
+
+#[test]
+fn w1_strict_p17_cutover_refuses_every_legacy_spelling_in_app_and_strict_mode() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "syntax-legacy-bool",
+            "app BoolApp\n  state a = true\n  derive b = a and true\n  view\n    text(`${b}`)\n",
+        ),
+        (
+            "syntax-legacy-bool",
+            "app BoolOrApp\n  state a = true\n  derive b = a or false\n  view\n    text(`${b}`)\n",
+        ),
+        (
+            "syntax-legacy-bool",
+            "app BoolNotApp\n  state a = true\n  derive b = not a\n  view\n    text(`${b}`)\n",
+        ),
+        (
+            "syntax-legacy-option",
+            "app OptApp\n  state x: option<string> = none\n  view\n    text(x ?? \"\")\n",
+        ),
+        (
+            "syntax-legacy-match",
+            "app MatchBraceApp\n  state x: string? = none\n  derive y = match x { case some(v) => v, case none => \"\" }\n  view\n    text(y)\n",
+        ),
+        (
+            "syntax-legacy-match",
+            "app MatchCaseViewApp\n  state x: string? = none\n  view\n    match x\n      case some(v)\n        text(v)\n      case none\n        text(\"empty\")\n",
+        ),
+        (
+            "syntax-legacy-attrs",
+            "app BareAttrsApp\n  view\n    text \"hello\" color=\"#111111\"\n",
+        ),
+        (
+            "syntax-legacy-tool",
+            "app ToolApp\n  state n = 0\n  action bump\n    n = n + 1\n  tool bump writes \"Bump\" -> bump\n  view\n    text(`${n}`)\n",
+        ),
+        (
+            "syntax-legacy-props",
+            "app PropsApp\n  props\n    label: string\n  view\n    text(label)\n",
+        ),
+        (
+            "syntax-legacy-predicate",
+            "shape Item\n  id: string\n\napp PredApp\n  mutation save as shape Item\n  derive busy = pending(save)\n  view\n    text(`${busy}`)\n",
+        ),
+        (
+            "syntax-legacy-property",
+            "always \"legacy\"\n  state count >= 0\n",
+        ),
+    ];
+
+    for (expected_id, src) in cases {
+        let err = if src.contains("app ") {
+            contract_syntax::parse(src).unwrap_err()
+        } else {
+            contract_syntax::parse_strict(src).unwrap_err()
+        };
+        assert_eq!(
+            err.id, *expected_id,
+            "expected `{expected_id}` for:\n{src}\ngot: {err}"
+        );
+    }
 }

@@ -135,6 +135,12 @@ impl Parser<'_> {
                     }
                     match w.as_str() {
                         "props" | "inject" => {
+                            if w == "props" && self.strict_vnext {
+                                return self.err(
+                                    "syntax-legacy-props",
+                                    "standalone `props` section is removed in Exact 3 (`P17`): declare parameters inline as `component Name(prop: Type)`",
+                                );
+                            }
                             if w == "props" && has_header_props {
                                 return self.err(
                                     "syntax-duplicate-declaration",
@@ -373,12 +379,9 @@ impl Parser<'_> {
             }
             "resource" => c.resources.push(self.resource()?),
             "mutation" => {
-                let (m, synths, task) = self.mutation()?;
+                let (m, synths) = self.mutation()?;
                 c.mutations.push(m);
                 c.actions.extend(synths);
-                if let Some(t) = task {
-                    c.tasks.push(t);
-                }
             }
             "action" => self.action_into(c)?,
             "task" => {
@@ -388,7 +391,15 @@ impl Parser<'_> {
                     c.actions.push(a);
                 }
             }
-            "tool" => self.tool(c)?,
+            "tool" => {
+                if self.strict_vnext {
+                    return self.err(
+                        "syntax-legacy-tool",
+                        "standalone `tool` is removed in Exact 3 (`P17`): write `action <name> [when <cond>] expose(...)` instead",
+                    );
+                }
+                self.tool(c)?;
+            }
             _ => c.sequences.push(self.sequence()?),
         }
         Ok(())

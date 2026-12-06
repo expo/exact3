@@ -79,6 +79,16 @@ pub fn parse(src: &str) -> Result<File, SyntaxError> {
     parse_source(src, 0)
 }
 
+/// Parse one file in strict Exact 3 (`P17`) single-spelling mode, refusing legacy
+/// spellings (`and`/`or`/`not`, `option<T>`, braced/`case` `match`, bare-space element
+/// attributes, standalone `tool`/`props`, `always`/`after`/`never`, and `pending(x)`/`failed(x)`/`ok(x)`).
+pub fn parse_strict(src: &str) -> Result<File, SyntaxError> {
+    let tokens = Lexer::tokenize(src, 1).map_err(SyntaxError::from)?;
+    let mut p = Parser::for_file(tokens, src);
+    p.strict_vnext = true;
+    p.file()
+}
+
 /// Parse a file with the loader's source identity on every token and error.
 pub fn parse_source(src: &str, source_id: u32) -> Result<File, SyntaxError> {
     parse_source_all(src, source_id).map_err(|mut all| all.swap_remove(0))
@@ -168,6 +178,17 @@ struct Parser<'src> {
     synth: u32,
     /// Open expression bracket depth (`()`, `[]`, `{}` and `${...}`).
     bracket_depth: u32,
+    /// Strict Exact 3 single-spelling (`P17`) enforcement: enabled automatically on files
+    /// declaring `app Name` and via [`parse_strict`].
+    pub(super) strict_vnext: bool,
+}
+
+pub(super) fn tokens_has_top_level_app(tokens: &[Token]) -> bool {
+    tokens.windows(2).any(|w| {
+        w[0].span.col == 1
+            && matches!(&w[0].kind, TokenKind::Ident(k) if k == "app")
+            && matches!(&w[1].kind, TokenKind::Ident(_))
+    })
 }
 
 type R<T> = Result<T, SyntaxError>;
@@ -583,6 +604,15 @@ impl Parser<'_> {
                 TokenKind::Ident(w)
                     if matches!(w.as_str(), "always" | "after" | "never" | "check") =>
                 {
+                    if self.strict_vnext && w != "check" {
+                        let word = w.clone();
+                        return self.err(
+                            "syntax-legacy-property",
+                            format!(
+                                "legacy `{word}` is removed in Exact 3 (`P17`): write unified `check` instead"
+                            ),
+                        );
+                    }
                     file.properties.push(self.property_decl()?);
                 }
                 TokenKind::Ident(w) if LAUNCH.contains(&w.as_str()) => {
@@ -611,7 +641,16 @@ impl Parser<'_> {
                     }
                     file.members = Some(block);
                 }
-                TokenKind::Ident(w) if w == "use" => file.uses.push(self.use_decl()?),
+                TokenKind::Ident(w) if w == "use" => {
+                    let decl = self.use_decl()?;
+                    if crate::grammar::is_vocab_package(&decl.path) {
+                        if !file.vocab_imports.contains(&decl.path) {
+                            file.vocab_imports.push(decl.path);
+                        }
+                    } else {
+                        file.uses.push(decl);
+                    }
+                }
                 other => {
                     if let Some(e) = self.continued_expression("syntax-expected-declaration") {
                         return e;
@@ -843,6 +882,13 @@ impl Parser<'_> {
                 TypeExpr::Enum(values, span)
             }
             "option" => {
+                if self.strict_vnext {
+                    return Err(SyntaxError {
+                        id: "syntax-legacy-option",
+                        message: "legacy `option<T>` is removed in Exact 3 (`P17`): write `T?` instead (run `exact migrate --vnext`)".into(),
+                        span,
+                    });
+                }
                 self.expect_punct("<")?;
                 let inner = self.type_expr()?;
                 self.expect_punct(">")?;

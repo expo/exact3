@@ -385,7 +385,10 @@ pub(crate) fn script(
             .map_err(|_| "mutation slot")?;
         let refresh = &plan.mutation_refreshes
             [row.refreshes.start as usize..(row.refreshes.start + row.refreshes.len) as usize];
-        js.push_str(&format!("{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},mode:{},pending:false,failure:null,active:[],waiting:[],then:{},due:Infinity,next:Infinity,stalled:null,concluded:0,refresh:[{}],decode:v=>{}}},",quote(match row.mode {exact_plan::MutationMode::Newest=>"newest",exact_plan::MutationMode::Queue=>"queue",_=>"parallel"}),row.then.map(|id| { let body=census.expression(plan,plan.action(id).body,&crate::expr::Scope::default(),&format!("mutation:{mutation_id}")); format!("({})=>{{{body}}}", crate::window_mode::argument(plan)) }).unwrap_or("null".into()),refresh.iter().map(|r|r.resource.0.to_string()).collect::<Vec<_>>().join(","),decode(plan,row.ty,"v",Some(plan.str(row.name)))?));
+        let on_fail = row
+            .then
+            .is_some_and(|id| plan.str(plan.action(id).name).starts_with("__on_"));
+        js.push_str(&format!("{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},mode:{},pending:false,failure:null,active:[],waiting:[],then:{}{},due:Infinity,next:Infinity,stalled:null,concluded:0,refresh:[{}],decode:v=>{}}},",quote(match row.mode {exact_plan::MutationMode::Newest=>"newest",exact_plan::MutationMode::Queue=>"queue",_=>"parallel"}),row.then.map(|id| { let body=census.expression(plan,plan.action(id).body,&crate::expr::Scope::default(),&format!("mutation:{mutation_id}")); format!("({})=>{{{body}}}", crate::window_mode::argument(plan)) }).unwrap_or("null".into()),if on_fail { ",onFail:1" } else { "" },refresh.iter().map(|r|r.resource.0.to_string()).collect::<Vec<_>>().join(","),decode(plan,row.ty,"v",Some(plan.str(row.name)))?));
     }
     if crate::routes::joined(plan) {
         js.push_str(if crate::expr::indexed(plan) {
@@ -439,6 +442,17 @@ pub(crate) fn script(
         include_str!("region-turn.js").to_owned()
     } else {
         let template = reply_recovery(include_str!("mutation.js"), reply_source, reply_cause)?;
+        let template = if plan.mutations.iter().any(|r| {
+            r.then
+                .is_some_and(|id| plan.str(plan.action(id).name).starts_with("__on_"))
+        }) {
+            template.replace(
+                "if(success&&mutation.then)mutation.due=sample();",
+                "if((success||mutation.onFail)&&mutation.then)mutation.due=sample();",
+            )
+        } else {
+            template
+        };
         let template = crate::resource::request_mount(&template, plan)?;
         let template = crate::commands::turn_template(plan, &template, popovers)?;
         let template = late_checkpoint(&template, late)?;

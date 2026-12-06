@@ -42,6 +42,7 @@ impl<D: DataSource> Runner<D> {
             .and_then(|_| self.gate_step())
             .and_then(|_| self.update());
         let stood = self.conclude(checkpoint, &result);
+        self.arm_then(stood);
         self.arm_next(stood);
         self.log_outcome(&what, &result);
         match result {
@@ -373,6 +374,9 @@ impl<D: DataSource> Runner<D> {
                 // leaves that one's outcome (LLP 1161.000 D4).
                 if self.conclude_send(target) {
                     self.failed_mut[m] = Some(why);
+                    if self.mutation_handles_failure(m) {
+                        self.landed.push(m);
+                    }
                 }
                 // Its write ends, and what it showed in is asked again.
                 self.end_write(target, write);

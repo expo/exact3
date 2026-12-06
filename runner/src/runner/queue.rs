@@ -292,6 +292,9 @@ impl<D: DataSource> Runner<D> {
             }
             Ok(Asked::Failed) => {
                 self.trace_branch("ask/structured-failure");
+                if self.mutation_handles_failure(m) {
+                    self.landed.push(m);
+                }
                 None
             }
             Err(e) => {
@@ -306,7 +309,7 @@ impl<D: DataSource> Runner<D> {
         // Answered at once, it has landed: what it changes is asked, as an
         // action's or a reply's landing asks it. In flight, its write shows
         // through the overlay.
-        if self.landed.contains(&m) {
+        if self.landed.contains(&m) && self.failed_mut[m].is_none() {
             for r in self.declared_refreshes(m) {
                 self.force_refresh(r);
             }

@@ -120,6 +120,10 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
             &[("app.contract", b"component Example\n  view\n    text \"hi\"\n")],
         ),
         (
+            "exact check app.contract --strict-vnext",
+            &[("app.contract", b"app Example\n  view\n    text(\"hi\")\n")],
+        ),
+        (
             "exact check app.contract --same-plan base.contract",
             &[
                 ("base.contract", b"component Example\n  view\n    text \"hi\"\n"),
@@ -164,6 +168,10 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
         ),
         ("exact migrate --from-exact2", &[]),
         ("exact migrate --stability-inventory", &[]),
+        (
+            "exact migrate app.contract --vnext --dry-run",
+            &[("app.contract", b"component Legacy\n  state ok = true and not false\n  view\n    text \"hi\"\n")],
+        ),
         (
             "exact test",
             &[

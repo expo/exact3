@@ -181,6 +181,8 @@ pub struct File {
     pub operations: Vec<OperationDecl>,
     /// Explicit `app Name` root declaration span, when present (`LLP 1216.000` D2).
     pub explicit_app: Option<Span>,
+    /// Imported built-in vocabulary packages (`use "exact/svg"`, etc., `LLP 1216.000` D2).
+    pub vocab_imports: Vec<String>,
     /// Native modules' sources and sends, read from packages (LLP 1133.001).
     pub modules: Vec<crate::ModuleDecl>,
     /// `test` declarations, in order (LLP 1017 P7) — normally in a file of

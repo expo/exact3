@@ -58,17 +58,39 @@ pub const CORE_SECTIONS: &[&str] = &[
     "props", "state", "derive", "action", "resource", "mutation", "task", "view",
 ];
 
-/// Classify a top-level declaration keyword into its vocabulary package.
+/// Classify a top-level declaration keyword into its vocabulary package,
+/// sharing the `P15` grammar table in [`contract_syntax::grammar`].
 pub fn top_level_package(keyword: &str) -> VocabPackage {
-    match keyword {
-        "use" | "app" | "component" | "routes" | "shape" | "enum" | "fn" | "style" | "api"
-        | "source" | "collection" | "operation" | "test" | "check" | "always" | "after"
-        | "never" | "theme" => VocabPackage::Core,
-        "sound" => VocabPackage::Audio,
-        "font" | "decoration" | "atom" | "keyframes" | "timeline" | "color-profile" | "members" => {
-            VocabPackage::Design
-        }
-        _ => VocabPackage::Design,
+    use contract_syntax::grammar::{classify_top_level, TopLevelKind};
+    match classify_top_level(keyword) {
+        Some(
+            TopLevelKind::Use
+            | TopLevelKind::App
+            | TopLevelKind::Component
+            | TopLevelKind::Routes
+            | TopLevelKind::Shape
+            | TopLevelKind::Enum
+            | TopLevelKind::Fn
+            | TopLevelKind::Style
+            | TopLevelKind::Api
+            | TopLevelKind::Source
+            | TopLevelKind::Collection
+            | TopLevelKind::Operation
+            | TopLevelKind::Test
+            | TopLevelKind::Property
+            | TopLevelKind::Theme,
+        ) => VocabPackage::Core,
+        Some(TopLevelKind::Sound) => VocabPackage::Audio,
+        Some(
+            TopLevelKind::Font
+            | TopLevelKind::Decoration
+            | TopLevelKind::Atom
+            | TopLevelKind::Keyframes
+            | TopLevelKind::Timeline
+            | TopLevelKind::ColorProfile
+            | TopLevelKind::Members,
+        )
+        | None => VocabPackage::Design,
     }
 }
 
@@ -235,6 +257,29 @@ pub fn audit_file(file: &File) -> Vec<PackageUse> {
     out
 }
 
+/// Enforce explicit vocabulary package imports (`use "exact/svg"`, `use "exact/audio"`,
+/// `use "exact/media"`, `use "exact/apple"`, `use "exact/design"`) on Exact 3 `app` files
+/// and any file that opts into vocabulary package imports (`LLP 1216.000` D2 §1, `P9`).
+pub(crate) fn enforce_vocab_packages(file: &File, errors: &mut Vec<crate::LowerError>) {
+    if file.explicit_app.is_none() && file.vocab_imports.is_empty() {
+        return;
+    }
+    let mut reported = std::collections::BTreeSet::new();
+    for item in audit_file(file) {
+        let pkg_name = item.package.name();
+        if !file.vocab_imports.iter().any(|p| p == pkg_name) && reported.insert(pkg_name) {
+            errors.push(crate::LowerError {
+                id: "lower-vocab-package",
+                message: format!(
+                    "{} `{}` belongs to vocabulary package `{pkg_name}`: add `use \"{pkg_name}\"` at the top of the file (LLP 1216.000 D2)",
+                    item.kind, item.name
+                ),
+                span: item.span,
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,5 +319,41 @@ mod tests {
             non_core.is_empty(),
             "apps/hello must link zero non-core vocabulary packages: {non_core:?}"
         );
+    }
+
+    #[test]
+    fn w1_enforced_vocab_packages_refuse_missing_import_and_admit_explicit_import() {
+        let missing_svg = r#"app IconDemo
+  view
+    svg(width=24, height=24, viewBox="0 0 24 24")
+      path(d="M0 0h24v24H0z")
+"#;
+        let file = contract_syntax::parse(missing_svg).expect("parse missing svg");
+        let mut errs = Vec::new();
+        enforce_vocab_packages(&file, &mut errs);
+        assert_eq!(
+            errs.len(),
+            1,
+            "expected 1 missing vocab package error: {errs:?}"
+        );
+        assert_eq!(errs[0].id, "lower-vocab-package");
+        assert!(
+            errs[0].message.contains("use \"exact/svg\""),
+            "{}",
+            errs[0].message
+        );
+
+        let with_svg = format!("use \"exact/svg\"\n{missing_svg}");
+        let file_ok = contract_syntax::parse(&with_svg).expect("parse with svg");
+        let mut errs_ok = Vec::new();
+        enforce_vocab_packages(&file_ok, &mut errs_ok);
+        assert!(
+            errs_ok.is_empty(),
+            "explicit `use \"exact/svg\"` must pass: {errs_ok:?}"
+        );
+
+        let bogus = "use \"exact/nonexistent\"\napp Bad\n  view\n    text(\"hi\")\n";
+        let err = contract_syntax::parse(bogus).unwrap_err();
+        assert_eq!(err.id, "syntax-unknown-vocab-package");
     }
 }

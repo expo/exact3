@@ -157,6 +157,10 @@ component App
       text(`${notes.length}`, testId="count")
 "#;
     let plan = contract::compile(src).unwrap_or_else(|e| panic!("compile failed: {e}"));
+    assert!(
+        plan.timers.is_empty(),
+        "on ok/failed/cancelled must use native hooks with zero synthetic timers"
+    );
     // Verify `api` inherited base URL + verb shorthands onto `plan.fetches`.
     assert_eq!(plan.fetches.len(), 3);
     let urls: Vec<&str> = plan.fetches.iter().map(|f| plan.str(f.url)).collect();
@@ -176,6 +180,7 @@ fn closed_mutation_lifecycle_drop_cancel_fencing_and_is_predicates() {
   label: string
 
 component App
+  budget(timers=0)
   state log = "init"
   state fails = 0
   state cancels = 0
@@ -200,6 +205,10 @@ component App
       text(`${fails}:${cancels}`, testId="counts")
 "#;
     let plan = contract::compile(src).unwrap_or_else(|e| panic!("compile failed: {e}"));
+    assert!(
+        plan.timers.is_empty(),
+        "on ok/failed/cancelled must use native hooks with zero synthetic timers"
+    );
     let mut r = Runner::boot(
         plan,
         MockNet {

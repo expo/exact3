@@ -136,7 +136,7 @@ impl DataSource for SafetySource {
         _args: &[Value],
     ) -> Result<Answer, DataError> {
         if self.async_mode {
-            Ok(Answer::Later(Request::post_json(&format!("https://verify.local/{source}"), "{}")))
+            Ok(Answer::Later(Request::post_json(&format!("https://verify.example/{source}"), "{}")))
         } else {
             Ok(Answer::Now(Value::Unit))
         }

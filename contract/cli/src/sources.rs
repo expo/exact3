@@ -1317,6 +1317,18 @@ impl Loader<'_> {
             sources: std::mem::take(&mut files[0].sources),
             operations: all!(operations),
             explicit_app: files[0].explicit_app,
+            vocab_imports: {
+                let mut pkgs = Vec::new();
+                for pkg in files
+                    .iter_mut()
+                    .flat_map(|file| std::mem::take(&mut file.vocab_imports))
+                {
+                    if !pkgs.contains(&pkg) {
+                        pkgs.push(pkg);
+                    }
+                }
+                pkgs
+            },
             modules: all!(modules),
             components: all!(components),
             // Each block is spliced into its component (LLP 1091.002 D4).

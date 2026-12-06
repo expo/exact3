@@ -276,6 +276,7 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         sources,
         operations: _,
         explicit_app: _,
+        vocab_imports: _,
         modules,
         tests,
         properties,

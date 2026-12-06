@@ -112,9 +112,25 @@ impl Parser<'_> {
         loop {
             let (op, prec) = match self.peek_kind() {
                 TokenKind::Punct("||") => (BinOp::Or, 1),
-                TokenKind::Ident(w) if w == "or" => (BinOp::Or, 1),
+                TokenKind::Ident(w) if w == "or" => {
+                    if self.strict_vnext {
+                        return self.err(
+                            "syntax-legacy-bool",
+                            "legacy `or` is removed in Exact 3 (`P17`): write `||` instead",
+                        );
+                    }
+                    (BinOp::Or, 1)
+                }
                 TokenKind::Punct("&&") => (BinOp::And, 2),
-                TokenKind::Ident(w) if w == "and" => (BinOp::And, 2),
+                TokenKind::Ident(w) if w == "and" => {
+                    if self.strict_vnext {
+                        return self.err(
+                            "syntax-legacy-bool",
+                            "legacy `and` is removed in Exact 3 (`P17`): write `&&` instead",
+                        );
+                    }
+                    (BinOp::And, 2)
+                }
                 TokenKind::Punct("==") => (BinOp::Eq, 3),
                 TokenKind::Punct("!=") => (BinOp::Ne, 3),
                 TokenKind::Punct("<") => (BinOp::Lt, 4),
@@ -156,7 +172,15 @@ impl Parser<'_> {
         self.refuse_update_operator()?;
         let op = if self.at_punct("-") {
             UnOp::Neg
-        } else if self.at_punct("!") || self.at_ident("not") {
+        } else if self.at_punct("!") {
+            UnOp::Not
+        } else if self.at_ident("not") {
+            if self.strict_vnext {
+                return self.err(
+                    "syntax-legacy-bool",
+                    "legacy `not` is removed in Exact 3 (`P17`): write `!` instead",
+                );
+            }
             UnOp::Not
         } else {
             return self.postfix();
@@ -477,6 +501,12 @@ impl Parser<'_> {
         if !self.at_punct("{") {
             return self.match_expr_indented(subject, below, span);
         }
+        if self.strict_vnext {
+            return self.err(
+                "syntax-legacy-match",
+                "braced `match ... { case ... }` is removed in Exact 3 (`P17`): write brace-free indented `match` without `{` or `case`",
+            );
+        }
         self.expect_punct("{")?;
         if self.is_enum_match_ahead() {
             return self.enum_match_expr(subject, below, span);
@@ -513,6 +543,23 @@ impl Parser<'_> {
         let args = self.call_args();
         self.bracket_depth = self.bracket_depth.saturating_sub(1);
         let args = args?;
+        if self.strict_vnext
+            && args.len() == 1
+            && matches!(name.as_str(), "pending" | "failed" | "ok")
+        {
+            let state = match name.as_str() {
+                "pending" => "Pending",
+                "failed" => "Failed",
+                _ => "Ok",
+            };
+            return Err(SyntaxError {
+                id: "syntax-legacy-predicate",
+                message: format!(
+                    "legacy `{name}(x)` is removed in Exact 3 (`P17`): write `x is {state}` instead"
+                ),
+                span,
+            });
+        }
         if (crate::idioms::is_method(&name) || name == "length") && !args.is_empty() {
             let message = crate::idioms::method_form(&name, &args);
             let edits = self.method_edits(start, &name, args.len());

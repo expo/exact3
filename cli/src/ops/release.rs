@@ -210,6 +210,55 @@ pub fn symbolicate(request: &Request) -> Outcome {
 /// `exact migrate [path] [--from-exact2] [--stability-inventory]`: reports exact2->exact3
 /// migration checklist or the P15 1.0 GA stability inventory (`LLP 1209.008` D1, D3, D4).
 pub fn migrate(request: &Request) -> Outcome {
+    if request.flag("vnext") {
+        let target = request.target.as_deref().unwrap_or("app.contract");
+        let path = request.cwd.join(target);
+        let src = match std::fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                return Outcome::refused(vec![Diagnostic::new(
+                    ids::CLI_INTERNAL,
+                    format!("cannot read `{target}`: {e}"),
+                )]);
+            }
+        };
+        let migrated = match contract_syntax::migrate::migrate_vnext(&src) {
+            Ok(m) => m,
+            Err(errs) => {
+                let msg = errs
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                return Outcome::refused(vec![Diagnostic::new(
+                    ids::CLI_INTERNAL,
+                    format!("vNext migration of `{target}` failed: {msg}"),
+                )]);
+            }
+        };
+        let changed = migrated != src;
+        if changed && !request.flag("dry-run") {
+            if let Err(e) = std::fs::write(&path, &migrated) {
+                return Outcome::refused(vec![Diagnostic::new(
+                    ids::CLI_INTERNAL,
+                    format!("cannot write `{target}`: {e}"),
+                )]);
+            }
+        }
+        return Outcome::new(
+            json!({
+                "from_exact2": false,
+                "stability_inventory": null,
+                "os_support_policy": BETA_OS_SUPPORT_POLICY,
+                "checklist": [if changed { format!("migrated {target}") } else { format!("{target}: already vNext") }],
+            }),
+            if changed {
+                format!("migrated {target} to Exact 3 vNext")
+            } else {
+                format!("{target}: already Exact 3 vNext")
+            },
+        );
+    }
     if request.flag("stability-inventory") {
         return Outcome::new(
             json!({

@@ -360,6 +360,16 @@ impl<D: DataSource> Runner<D> {
         result
     }
 
+    /// Whether mutation `m` carries a closed vNext lifecycle handler (`__on_*`)
+    /// that handles failure/cancellation natively without a synthetic timer.
+    pub(super) fn mutation_handles_failure(&self, m: usize) -> bool {
+        self.plan.mutations[m].then.is_some_and(|a| {
+            self.plan
+                .str(self.plan.actions[a.0 as usize].name)
+                .starts_with("__on_")
+        })
+    }
+
     /// Arm the `then` action of each mutation answered in the commit just
     /// made, if it stood. It runs as its own commit when the host next
     /// advances the clock, which it does at once for a due time already
@@ -519,6 +529,9 @@ impl<D: DataSource> Runner<D> {
                         self.pending_mut[m] = false;
                     }
                     failed_now.push(m);
+                    if self.mutation_handles_failure(m) {
+                        self.landed.push(m);
+                    }
                 }
                 Err(e) => {
                     self.discard_later(&later);

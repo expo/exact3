@@ -133,6 +133,17 @@ pub fn run(request: &Request) -> Outcome {
             )]);
         }
     };
+    if request.flag("strict-vnext") {
+        if let Err(err) = contract_syntax::parse_strict(&src) {
+            let msg = err.to_string();
+            let mut out = Outcome::new(
+                json!({ "file": target, "ok": false, "errors": 1, "grammar": null, "report": null }),
+                msg.clone(),
+            );
+            out.findings.push(Diagnostic::new(ids::CLI_INTERNAL, msg));
+            return out;
+        }
+    }
     if let Err(errors) = contract_lower::editor_grammar::check_source(&src, path.parent()) {
         let count = errors.len();
         let text = errors.join("\n");

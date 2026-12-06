@@ -5,6 +5,7 @@ use crate::migrate::Edit;
 
 impl<'src> Parser<'src> {
     pub(super) fn new(tokens: Vec<Token>) -> Self {
+        let strict_vnext = tokens_has_top_level_app(&tokens);
         Self {
             source: "",
             lines: Vec::new(),
@@ -30,6 +31,7 @@ impl<'src> Parser<'src> {
             first_refused: false,
             synth: 0,
             bracket_depth: 0,
+            strict_vnext,
         }
     }
 

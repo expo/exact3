@@ -10,7 +10,7 @@ impl Parser<'_> {
     /// with optional indented `on ok[(v)]`, `on failed[(e)]`, `on cancelled` lifecycle blocks.
     /// Clauses after `as shape T` may appear in any order, on the same line or continued indented
     /// lines (`LLP 1216.000` D4/D5).
-    pub(super) fn mutation(&mut self) -> R<(MutationDecl, Vec<Action>, Option<Task>)> {
+    pub(super) fn mutation(&mut self) -> R<(MutationDecl, Vec<Action>)> {
         let span = self.expect_word("mutation")?;
         let name = self.named_ident(span)?;
         self.expect_word("as")?;
@@ -174,53 +174,15 @@ impl Parser<'_> {
             }
         }
         let mut synth_actions = Vec::new();
-        let mut synth_task = None;
-        if on_ok.is_some() || on_cancelled.is_some() {
+        if on_ok.is_some() || on_failed.is_some() || on_cancelled.is_some() {
             let synth_name = format!("__on_{name}");
             let (ok_var, ok_body) = match on_ok {
                 Some((v, stmts, _)) => (v.unwrap_or_else(|| "__ok".into()), stmts),
                 None => ("__ok".into(), Vec::new()),
             };
             let cancel_body = on_cancelled.map(|(stmts, _)| stmts).unwrap_or_default();
-            let mut body = vec![Stmt::If {
-                cond: Expr::Unary(
-                    UnOp::Not,
-                    Box::new(Expr::Call(
-                        "failed".into(),
-                        vec![Expr::Ident(name.clone(), span)],
-                        span,
-                    )),
-                    span,
-                ),
-                then: vec![Stmt::Match {
-                    subject: Expr::Ident(name.clone(), span),
-                    some: (ok_var, ok_body),
-                    none: cancel_body,
-                    span,
-                }],
-                otherwise: Vec::new(),
-                span,
-            }];
-            if let Some((then_name, then_span)) = then.take() {
-                body.push(Stmt::Command {
-                    name: then_name,
-                    args: Vec::new(),
-                    span: then_span,
-                });
-            }
-            then = Some((synth_name.clone(), span));
-            synth_actions.push(Action {
-                name: synth_name,
-                params: Vec::new(),
-                requires: Vec::new(),
-                body,
-                span,
-            });
-        }
-        if let Some((err_var, err_body, fspan)) = on_failed {
-            let fail_action = format!("__on_failed_{name}");
-            let body = if let Some(ev) = err_var {
-                vec![Stmt::Match {
+            let fail_body = match on_failed {
+                Some((Some(ev), err_body, fspan)) => vec![Stmt::Match {
                     subject: Expr::Call(
                         "failure".into(),
                         vec![Expr::Ident(name.clone(), fspan)],
@@ -229,29 +191,36 @@ impl Parser<'_> {
                     some: (ev, err_body),
                     none: Vec::new(),
                     span: fspan,
-                }]
-            } else {
-                err_body
+                }],
+                Some((None, err_body, _)) => err_body,
+                None => Vec::new(),
             };
+            let mut non_failed_body = vec![Stmt::Match {
+                subject: Expr::Ident(name.clone(), span),
+                some: (ok_var, ok_body),
+                none: cancel_body,
+                span,
+            }];
+            if let Some((then_name, then_span)) = then.take() {
+                non_failed_body.push(Stmt::Command {
+                    name: then_name,
+                    args: Vec::new(),
+                    span: then_span,
+                });
+            }
+            let body = vec![Stmt::If {
+                cond: Expr::Call("failed".into(), vec![Expr::Ident(name.clone(), span)], span),
+                then: fail_body,
+                otherwise: non_failed_body,
+                span,
+            }];
+            then = Some((synth_name.clone(), span));
             synth_actions.push(Action {
-                name: fail_action.clone(),
+                name: synth_name,
                 params: Vec::new(),
                 requires: Vec::new(),
                 body,
-                span: fspan,
-            });
-            synth_task = Some(Task {
-                name: format!("__on_failed_task_{name}"),
-                kind: TaskKind::After,
-                gate: Some(Expr::Call(
-                    "failed".into(),
-                    vec![Expr::Ident(name.clone(), fspan)],
-                    fspan,
-                )),
-                key: None,
-                timer: (Expr::Number(1.0, fspan), fail_action, fspan),
-                options: Vec::new(),
-                span: fspan,
+                span,
             });
         }
         Ok((
@@ -264,7 +233,6 @@ impl Parser<'_> {
                 span,
             },
             synth_actions,
-            synth_task,
         ))
     }
 
