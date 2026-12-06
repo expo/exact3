@@ -322,7 +322,7 @@ impl AxisSizing {
             return;
         }
         if flexible {
-            if single && !self.has_spanning_flex {
+            if single {
                 if self.single_flex_slot.is_empty() {
                     self.single_flex_slot.resize(self.count, u32::MAX);
                 }
@@ -336,9 +336,7 @@ impl AxisSizing {
                 }
                 return;
             }
-            if !single {
-                self.has_spanning_flex = true;
-            }
+            self.has_spanning_flex = true;
         }
         self.groups
             .entry((flexible, if flexible { 0 } else { span.len() }))
@@ -816,4 +814,114 @@ impl AxisSizing {
         self.active_index += usize::from(active);
         self.index += 1;
     }
+}
+
+/// Synchronously maximizes, solves definite `fr` tracks, and positions a slice of
+/// non-collapsed tracks using the exact arithmetic of `AxisSizing`.
+pub(crate) fn finalize_simple_tracks(
+    tracks: &mut [Track],
+    gap: LayoutUnit,
+    basis: Option<LayoutUnit>,
+    min: LayoutUnit,
+    max: LayoutUnit,
+    align: ContentAlign,
+) -> LayoutUnit {
+    let count = tracks.len();
+    let gap_sum = i64::from(gap.raw()) * count.saturating_sub(1) as i64;
+    let mut base_sum = 0i64;
+    let mut growth_count = 0usize;
+    let mut auto_count = 0usize;
+    let mut flex_count = 0usize;
+    for t in tracks.iter_mut() {
+        if basis.is_none() {
+            t.base = t.limit();
+        }
+        base_sum += i64::from(t.base.raw());
+        growth_count += usize::from(t.limit() > t.base);
+        auto_count += usize::from(t.max == Breadth::Auto);
+        flex_count += usize::from(t.weight() > 0);
+    }
+
+    // 1. Maximize tracks with room up to their growth limit.
+    if let Some(b) = basis {
+        let mut free = (i64::from(b.raw()) - (base_sum + gap_sum)).max(0);
+        while free > 0 && growth_count > 0 {
+            let mut grown = 0i64;
+            let mut prefix = 0i128;
+            let mut distributed = 0i64;
+            let mut next_growth = 0usize;
+            for t in tracks.iter_mut() {
+                let room = t.limit() - t.base;
+                if room > LayoutUnit::ZERO {
+                    prefix += 1;
+                    let end = share(free, prefix, growth_count as i128);
+                    let inc = unit(end - distributed).min(room);
+                    distributed = end;
+                    t.base = t.base + inc;
+                    base_sum += i64::from(inc.raw());
+                    grown += i64::from(inc.raw());
+                    next_growth += usize::from(t.limit() > t.base);
+                }
+            }
+            free -= grown;
+            growth_count = next_growth;
+        }
+    }
+
+    // 2. Expand flexible (`fr`) tracks against a definite basis.
+    if flex_count > 0 {
+        if let Some(b) = basis {
+            let mut find = FindFr::new(0..count, i64::from(b.raw()), gap_sum);
+            let fraction = loop {
+                if let Some(f) = find.step(tracks, true) {
+                    break f;
+                }
+            };
+            let mut rem = FrRemainder::default();
+            for t in tracks.iter_mut() {
+                let weight = t.weight();
+                if weight > 0 {
+                    let base = rem.expand(fraction.numerator, fraction.denominator, weight, t.base);
+                    base_sum += i64::from((base - t.base).raw());
+                    t.base = base;
+                }
+            }
+        }
+    }
+
+    let total = base_sum + gap_sum;
+    let used = unit(total);
+    let inner = basis.unwrap_or(used).max(min).min(max);
+    let free = i64::from(inner.raw()) - total;
+    let positive = free.max(0);
+    let mut offset = 0i64;
+    let mut prefix = 0i128;
+    let mut distributed = 0i64;
+    let count_i = count as i64;
+    for (idx, t) in tracks.iter_mut().enumerate() {
+        if idx > 0 {
+            offset += i64::from(gap.raw());
+        }
+        let i = idx as i64;
+        let spacing = match align {
+            ContentAlign::End => free,
+            ContentAlign::Center => free / 2,
+            ContentAlign::Between if count_i > 1 => i * (positive / (count_i - 1)),
+            ContentAlign::Around if count_i > 0 => {
+                positive / (2 * count_i) + i * (positive / count_i)
+            }
+            ContentAlign::Evenly => (i + 1) * (positive / (count_i + 1)),
+            _ => 0,
+        };
+        t.start = offset + spacing;
+        if align == ContentAlign::Stretch && t.max == Breadth::Auto && positive > 0 {
+            let remaining = (auto_count as i128 - prefix) as i64;
+            let inc = (positive - distributed) / remaining;
+            t.base = t.base + unit(inc);
+            distributed += inc;
+            prefix += 1;
+        }
+        offset += i64::from(t.base.raw());
+    }
+    inner
 }

@@ -253,6 +253,7 @@ impl SimpleTree {
         self.leaves
             .get_or_insert_with(|| Box::<MeasuredLeaves>::default())
             .set(node, source.map(Some));
+        self.set_node_has_leaf(node, present);
         if was != present || old_final != new_final {
             self.bump_natural_gen();
         }
@@ -277,6 +278,7 @@ impl SimpleTree {
         self.leaves
             .get_or_insert_with(|| Box::<MeasuredLeaves>::default())
             .set(node, source.map(Some));
+        self.set_node_has_leaf(node, present);
         if was != present || old_final != new_final {
             self.bump_natural_gen();
         }
@@ -519,6 +521,97 @@ fn read_memoized_miss(
     }
     record_memo(entry, known, &m);
     Ok(m)
+}
+
+/// Measures a `natural_block_is_final()` leaf using the session `LeafMemo` cache.
+/// Returns `(min_w, max_w, nat_h, baseline)` (with `min_w == max_w == w` when `known[0]` is `Some(w)`).
+#[inline]
+pub fn measure_leaf_cached(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    src: &dyn MeasureLeaf,
+    env: EnvRevision,
+    known: [Option<U>; 2],
+    leaf_memos: &mut crate::pages::Pages<crate::fragment::LeafMemo>,
+) -> Option<(U, U, U, Option<U>)> {
+    use crate::fragment::NO_LEAF_UNIT;
+    let epoch = tree.epoch(node);
+    if let Some(memo) = leaf_memos.get(&node) {
+        if memo.epoch == epoch && memo.env == env {
+            match known[0] {
+                None => {
+                    if memo.min_w != NO_LEAF_UNIT
+                        && baseline_safe(memo.nat_baseline, memo.nat_block_cap, known[1])
+                    {
+                        let bl = (memo.nat_baseline != NO_LEAF_UNIT)
+                            .then(|| U::from_raw(memo.nat_baseline));
+                        return Some((
+                            U::from_raw(memo.min_w),
+                            U::from_raw(memo.max_w),
+                            U::from_raw(memo.nat_h),
+                            bl,
+                        ));
+                    }
+                }
+                Some(w) => {
+                    if memo.last_w == w.raw()
+                        && baseline_safe(memo.last_baseline, memo.last_block_cap, known[1])
+                    {
+                        let bl = (memo.last_baseline != NO_LEAF_UNIT)
+                            .then(|| U::from_raw(memo.last_baseline));
+                        return Some((w, w, U::from_raw(memo.last_h), bl));
+                    }
+                    if memo.min_w != NO_LEAF_UNIT
+                        && w.raw() >= memo.max_w
+                        && baseline_safe(memo.nat_baseline, memo.nat_block_cap, known[1])
+                    {
+                        let bl = (memo.nat_baseline != NO_LEAF_UNIT)
+                            .then(|| U::from_raw(memo.nat_baseline));
+                        return Some((w, w, U::from_raw(memo.nat_h), bl));
+                    }
+                }
+            }
+        }
+    }
+    let m = src.measure(known).ok()?;
+    if m.ratio.is_some()
+        || !m.has_natural_size
+        || m.contributions[1].min_content != m.contributions[1].max_content
+        || (known[0].is_none() && m.size[0] != m.contributions[0].max_content)
+    {
+        return None;
+    }
+    let entry =
+        leaf_memos.get_or_insert_with(node, || crate::fragment::LeafMemo::empty(epoch, env));
+    if entry.epoch != epoch || entry.env != env {
+        *entry = crate::fragment::LeafMemo::empty(epoch, env);
+    }
+    let bl_raw = m.baseline.map_or(NO_LEAF_UNIT, |u| u.raw());
+    let cap_raw = known[1].map_or(NO_LEAF_UNIT, |u| u.raw());
+    match known[0] {
+        None => {
+            if entry.min_w == NO_LEAF_UNIT || cap_raw == NO_LEAF_UNIT {
+                entry.min_w = m.contributions[0].min_content.raw();
+                entry.max_w = m.contributions[0].max_content.raw();
+                entry.nat_h = m.contributions[1].max_content.raw();
+                entry.nat_baseline = bl_raw;
+                entry.nat_block_cap = cap_raw;
+            }
+            Some((
+                m.contributions[0].min_content,
+                m.contributions[0].max_content,
+                m.contributions[1].max_content,
+                m.baseline,
+            ))
+        }
+        Some(w) => {
+            entry.last_w = w.raw();
+            entry.last_h = m.contributions[1].max_content.raw();
+            entry.last_baseline = bl_raw;
+            entry.last_block_cap = cap_raw;
+            Some((w, w, m.contributions[1].max_content, m.baseline))
+        }
+    }
 }
 
 #[inline(never)]

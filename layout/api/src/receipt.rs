@@ -476,11 +476,17 @@ impl ReceiptDiffJob {
             let parent = &store.fragments.get(&parent_id).expect("unknown fragment").0;
             let parent_key = key(parent);
             let len = parent.children.len();
-            let mut descended = None;
+            let mut descended_mid: Option<(FragmentId, usize)> = None;
+            let mut descended: Option<FragmentId> = None;
             while remaining > 0 && idx < len {
-                let chunk_idx = idx / CHUNK_SIZE;
-                let slice = parent.children.chunk_slice(chunk_idx);
-                let in_chunk = idx % CHUNK_SIZE;
+                let (slice, in_chunk) = if let Some(all) = parent.children.single_slice() {
+                    (all, idx)
+                } else {
+                    (
+                        parent.children.chunk_slice(idx / CHUNK_SIZE),
+                        idx % CHUNK_SIZE,
+                    )
+                };
                 let base_idx = idx;
                 let take = (slice.len() - in_chunk).min(remaining).min(len - idx);
                 for (offset, c) in slice[in_chunk..in_chunk + take].iter().enumerate() {
@@ -492,8 +498,9 @@ impl ReceiptDiffJob {
                         .get(&c.fragment)
                         .expect("unknown fragment")
                         .0;
+                    let f_key = key(f);
                     let op = ReceiptOp::Insert {
-                        key: key(f),
+                        key: f_key,
                         record: SceneRecord {
                             geometry: Geometry::from(f),
                             placement: Placement {
@@ -509,6 +516,47 @@ impl ReceiptDiffJob {
                         ops.push(op);
                     }
                     if !f.children.is_empty() {
+                        if direct {
+                            if let Some(sub) = f.children.single_slice() {
+                                if sub.len() <= remaining {
+                                    let mut sub_desc = None;
+                                    for (si, gc) in sub.iter().enumerate() {
+                                        remaining -= 1;
+                                        let gf = &store
+                                            .fragments
+                                            .get(&gc.fragment)
+                                            .expect("unknown fragment")
+                                            .0;
+                                        ops.push_direct(ReceiptOp::Insert {
+                                            key: key(gf),
+                                            record: SceneRecord {
+                                                geometry: Geometry::from(gf),
+                                                placement: Placement {
+                                                    parent: Some(f_key),
+                                                    ordinal: si,
+                                                    offset: gc.offset,
+                                                },
+                                            },
+                                        });
+                                        if !gf.children.is_empty() {
+                                            sub_desc = Some((si + 1, gc.fragment));
+                                            break;
+                                        }
+                                    }
+                                    if let Some((next_si, gf_id)) = sub_desc {
+                                        if next_si < sub.len() {
+                                            descended_mid = Some((c.fragment, next_si));
+                                        }
+                                        descended = Some(gf_id);
+                                        break;
+                                    }
+                                    if remaining == 0 {
+                                        break;
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
                         descended = Some(c.fragment);
                         break;
                     }
@@ -521,6 +569,13 @@ impl ReceiptDiffJob {
                 lists.pop();
             } else {
                 lists.last_mut().unwrap().index = idx;
+            }
+            if let Some((mid_id, mid_idx)) = descended_mid {
+                lists.push(Children {
+                    old: None,
+                    new: Some(mid_id),
+                    index: mid_idx,
+                });
             }
             if let Some(child_id) = descended {
                 lists.push(Children {

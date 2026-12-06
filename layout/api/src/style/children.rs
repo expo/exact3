@@ -73,6 +73,7 @@ impl BoxChildren {
     }
 
     /// Advance over at most one tree edge, including display:contents ancestors.
+    #[inline]
     pub fn step(&mut self, tree: &dyn LayoutTree) -> Option<Option<NodeKey>> {
         if let Cursor::Measured { parent, index } = &mut self.0 {
             if *index == DONE_INDEX {
@@ -94,6 +95,12 @@ impl BoxChildren {
                 _ => Some(Some(child)),
             };
         }
+        self.step_slow(tree)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn step_slow(&mut self, tree: &dyn LayoutTree) -> Option<Option<NodeKey>> {
         let (walk, scanner) = match &mut self.0 {
             Cursor::Measured { .. } => unreachable!(),
             Cursor::MeasuredNested(walk) => (&mut **walk, None),

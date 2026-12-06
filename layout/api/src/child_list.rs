@@ -327,6 +327,16 @@ impl ChildList {
             hint: expected.min(u16::MAX as usize) as u16,
         })
     }
+    /// Contiguous slice when the list fits in a single inline buffer or single chunk.
+    #[inline(always)]
+    pub(crate) fn single_slice(&self) -> Option<&[PlacedChild]> {
+        match &self.0 {
+            Chunks::Empty { .. } => Some(&[]),
+            Chunks::Inline { len, buf, .. } => Some(&buf[..*len as usize]),
+            Chunks::One { chunk, .. } => Some(chunk.as_ref()),
+            Chunks::Many { .. } => None,
+        }
+    }
     #[inline]
     pub fn len(&self) -> usize {
         match &self.0 {

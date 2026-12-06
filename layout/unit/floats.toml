@@ -135,6 +135,7 @@ reason = "A host's measurement states its ratio as a float. A ratio equal to the
 "eq" = "call 1, field 2"
 "fmt" = "field 1"
 "measure" = "local 1, call 3, field 1"
+"measure_leaf_cached" = "call 1, field 1"
 "ratio_components" = "named 1, local 1, arithmetic 1, comparison 1, call 2"
 "read_em_block" = "named 2, local 1, arithmetic 1, call 5, field 1"
 "record_memo" = "call 1, field 1"
@@ -306,6 +307,33 @@ reason = "An item's flex factors are tested against zero and one before measurin
 "add_to_line" = "field 2"
 "measure_base" = "comparison 2, constant 2, field 2"
 "step" = "comparison 4, constant 4, field 4"
+
+["layout/flex/src/simple_inline.rs"]
+class = "distribution"
+reason = "The inline flex fast path reads flex factors from computed style, widens them via factor (layout/flex/src/distribution.rs) in CSS order in binary64, and passes the running sum to PhaseShares."
+"solve_simple_flex_items" = "local 1, arithmetic 1, comparison 8, call 3, constant 8, field 17"
+
+["layout/flex/src/simple_inline/support.rs"]
+class = "distribution"
+reason = "Inline flex support stores item flex factors from computed style, tests grow and shrink against zero and one, and runs the CSS Flexbox §9.7 freeze loop in binary64 matching distribution::Resolution."
+"EMPTY" = "constant 3"
+"SimpleItem" = "stored 3"
+"SimpleLine" = "stored 1"
+"child_is_simple_inner" = "comparison 3, constant 3, field 3"
+"default" = "call 1"
+"nested_child_unsolvable" = "comparison 1, constant 1, field 1"
+"resolve_line_flex" = "named 5, local 7, arithmetic 5, comparison 3, cast 2, call 7, constant 5, field 9"
+"validate_flex_children" = "comparison 2, constant 2, field 2"
+
+["layout/grid/src/simple_inline/support.rs"]
+class = "distribution"
+reason = "Exact intrinsic inline sizing tests a flex child's grow and shrink factors against zero to check whether it participates as an inflexible item."
+"exact_intrinsic_inline" = "comparison 2, constant 2, field 2"
+
+["layout/api/src/job/cold.rs"]
+class = "style"
+reason = "Root space normalization checks whether an authored pixel width is finite and non-negative before normalizing the root available width."
+"normalize_root_space" = "local 1, comparison 1, call 1, constant 1"
 
 ["layout/flex/src/layout/cold.rs"]
 class = "distribution"

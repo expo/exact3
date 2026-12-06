@@ -45,7 +45,7 @@ impl LayoutTree for SimpleTree {
     }
     #[inline]
     fn leaf_source(&self, node: NodeKey) -> Option<Option<&alloc::rc::Rc<dyn crate::MeasureLeaf>>> {
-        if node.is_anonymous_text() {
+        if node.is_anonymous_text() || !self.node(node).has_leaf {
             return None;
         }
         self.leaves.as_ref()?.get(node)
@@ -58,11 +58,7 @@ impl LayoutTree for SimpleTree {
     /// for its current font is still a leaf, and its frame refuses.
     #[inline]
     fn has_measured_leaf(&self, node: NodeKey) -> bool {
-        !node.is_anonymous_text()
-            && self
-                .leaves
-                .as_ref()
-                .is_some_and(|table| table.get(node).is_some())
+        !node.is_anonymous_text() && self.node(node).has_leaf
     }
     #[inline]
     fn children(&self, k: NodeKey) -> &[NodeKey] {
@@ -125,5 +121,28 @@ impl LayoutTree for SimpleTree {
     #[inline]
     fn calc_table(&self) -> &CalcTable {
         &self.calc
+    }
+    #[inline]
+    fn node_info(&self, k: NodeKey) -> NodeInfo<'_> {
+        let n = self.node(k);
+        if k.is_anonymous_text() {
+            NodeInfo {
+                style: Self::anonymous_node_style(n),
+                children: &[],
+                deps: &self.anonymous_deps,
+                epoch: n.epoch,
+                has_text: n.text.is_some(),
+                has_leaf: false,
+            }
+        } else {
+            NodeInfo {
+                style: &n.style,
+                children: &n.children,
+                deps: &n.deps,
+                epoch: n.epoch,
+                has_text: n.text.is_some(),
+                has_leaf: n.has_leaf,
+            }
+        }
     }
 }

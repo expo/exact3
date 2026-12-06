@@ -26,6 +26,7 @@ mod intrinsic;
 mod item;
 mod layout;
 mod resume;
+mod simple_inline;
 
 use exact_layout::*;
 pub use fast_path::{diagnose_fast_path_exit, FastPathExitReason};
@@ -173,6 +174,21 @@ impl SolverFrame for FlexFrame {
         self.resume = resumed.map(|resume| Box::new(resume) as _);
         self.resume.is_some()
     }
+    fn allows_cold_inline_dispatch(&self) -> bool {
+        self.enable_fast
+    }
+    fn try_answer_cold_inline(
+        &self,
+        kind: &QuestionKind,
+        ctx: &StepContext<'_>,
+        cold: &mut ColdContext<'_>,
+        budget: &mut Budget,
+    ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
+        if !self.enable_fast {
+            return None;
+        }
+        simple_inline::try_answer_simple_flex(kind, ctx, cold, budget)
+    }
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
         let mut limit = 64u32;
         let parent = ctx.tree.style(ctx.node);
@@ -216,6 +232,18 @@ impl SolverFrame for Whole {
     }
     fn recycle(&mut self, node: NodeKey, kind: &QuestionKind) -> bool {
         self.0.recycle(node, kind)
+    }
+    fn allows_cold_inline_dispatch(&self) -> bool {
+        self.0.allows_cold_inline_dispatch()
+    }
+    fn try_answer_cold_inline(
+        &self,
+        kind: &QuestionKind,
+        ctx: &StepContext<'_>,
+        cold: &mut ColdContext<'_>,
+        budget: &mut Budget,
+    ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
+        self.0.try_answer_cold_inline(kind, ctx, cold, budget)
     }
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
         self.0.step(ctx, budget)

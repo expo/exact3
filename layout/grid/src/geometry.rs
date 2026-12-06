@@ -644,13 +644,13 @@ fn natural_box(
     {
         return false;
     }
-    let deps = tree.deps(node);
-    if deps.percentage[1] != 0 || deps.calc[1] != 0 {
+    if s.gap[1].reads_basis(calc) {
         return false;
     }
     let children = tree.children(node);
     if children.is_empty() {
-        return true;
+        let deps = tree.deps(node);
+        return deps.percentage[1] == 0 && deps.calc[1] == 0;
     }
     if children.len() > usize::from(*budget) {
         return false;
@@ -670,7 +670,10 @@ fn natural_box(
             return false;
         }
         if cs.position == Position::Absolute {
+            let cdeps = tree.deps(c);
             if s.position != Position::Relative
+                || cdeps.percentage[1] != 0
+                || cdeps.calc[1] != 0
                 || !(tree.has_measured_leaf(c)
                     || (tree.children(c).is_empty() && tree.text(c).is_empty()))
             {
@@ -706,6 +709,16 @@ fn natural_box(
                         && cs.size[0] != LengthValue::Auto
                         && cs.size[1] == LengthValue::Auto
                         && min_h_unbounded(cs, calc)))
+        } else if cs.aspect_ratio.is_none()
+            && matches!(resolve_length(cs.size[1], None, calc), Ok(Some(v)) if v >= LayoutUnit::ZERO)
+            && !cs.min_size[1].reads_basis(calc)
+            && !cs.max_size[1].reads_basis(calc)
+            && non_scrolling_overflow(cs)
+            && cs.columns.is_none()
+            && matches!(cs.display, Display::Block | Display::Flex | Display::Grid)
+        {
+            // Fixed non-percentage height isolates this subtree's block basis.
+            true
         } else {
             cs.aspect_ratio.is_none()
                 && cs.size[1] == LengthValue::Auto

@@ -4,12 +4,15 @@ use crate::incremental::finished;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::*;
+mod cold;
 mod shaping;
 use crate::no_std_collections::HashMap;
 use alloc::{
     collections::{BTreeMap, LinkedList, VecDeque},
     rc::Rc,
 };
+pub use cold::ColdContext;
+use cold::InlineOutcome;
 use core::cell::RefCell;
 pub(crate) use shaping::ShapeStore;
 
@@ -205,6 +208,10 @@ impl SolverRegistry {
     pub(crate) fn is_default(&self) -> bool {
         self.configured.is_none()
     }
+    #[inline]
+    pub(crate) fn has_leaf_factory(&self) -> bool {
+        self.leaf.is_some()
+    }
     pub fn new(block: SolverFactory) -> Self {
         Self {
             block,
@@ -297,6 +304,22 @@ pub trait SolverFrame {
     ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
         None
     }
+    /// True only for built-in solvers whose box semantics match synchronous
+    /// inline child evaluation; custom and reference frames return `false`.
+    fn allows_cold_inline_dispatch(&self) -> bool {
+        false
+    }
+    /// Synchronous fast-path for simple containers when per-child
+    /// incremental observations are not being recorded.
+    fn try_answer_cold_inline(
+        &self,
+        _kind: &QuestionKind,
+        _ctx: &StepContext<'_>,
+        _cold: &mut ColdContext<'_>,
+        _budget: &mut Budget,
+    ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
+        None
+    }
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep;
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -369,14 +392,19 @@ const MAX_POOLED_FRAMES: usize = 4;
 pub(crate) struct Work {
     pub(crate) release: Option<RetiredWork>,
     pub(crate) stack: Vec<ActiveFrame>,
-    pub(crate) frame_pool: [Vec<Box<dyn SolverFrame>>; 2],
+    pub(crate) frame_pool: [Vec<Box<dyn SolverFrame>>; 3],
     pub(crate) answer: Option<Answer>,
     pub(crate) answer_proof: Option<HeightProof>,
     pub(crate) pending_ask: Option<Question>,
+    pub(crate) root_cold: Option<QuestionKind>,
     pub(crate) diff: Option<Box<ReceiptDiffJob>>,
     pub(crate) root: Option<FragmentId>,
     pub(crate) preserve_layout_root: bool,
     pub(crate) record_observations: bool,
+    pub(crate) warm_same_space: bool,
+    pub(crate) used_cold: bool,
+    pub(crate) builtin_solvers: [u8; 3],
+    pub(crate) dirty_prev: Vec<(NodeKey, FragmentId)>,
     /// What the box of the frame on top saved, while it is read: that frame waits. Only
     /// a solver that resumes knows its type.
     pub(crate) resuming: core::cell::Cell<Option<Box<dyn core::any::Any>>>,
@@ -411,17 +439,13 @@ impl Drop for Work {
 }
 impl Work {
     #[inline]
-    fn pool_slot(solver: Solver) -> Option<usize> {
+    pub(crate) fn pool_slot(solver: Solver) -> Option<usize> {
         match solver {
             Solver::Block => Some(0),
             Solver::Flex => Some(1),
+            Solver::Grid => Some(2),
             _ => None,
         }
-    }
-    #[inline]
-    pub(crate) fn peek_pooled_frame(&self, solver: Solver) -> Option<&dyn SolverFrame> {
-        let slot = Self::pool_slot(solver)?;
-        self.frame_pool[slot].last().map(|f| f.as_ref())
     }
     #[inline]
     pub(crate) fn pop_pooled_frame(
@@ -541,6 +565,7 @@ pub(crate) struct JobState {
     pub(crate) retired: RetiredWork,
     pub(crate) reclaim_next: bool,
     pub(crate) accepted: Option<FragmentId>,
+    pub(crate) last_layout_used_cold: bool,
     pub(crate) cancellations: u32,
     pub(crate) shaping: Option<Box<dyn ShapeStore>>,
 }
@@ -784,11 +809,26 @@ impl<T: LayoutTree> LayoutJob<T> {
                     } else {
                         deps
                     };
-                let norm = space.normalize(deps);
+                let mut norm = space.normalize(deps);
+                if work.stack.is_empty()
+                    && !work.record_observations
+                    && self.tree.parent(q.node).is_none()
+                {
+                    self.normalize_root_space(q.node, q.solver, &mut norm);
+                }
                 let hash = crate::space::fast_hash(&norm);
                 if let Some(cache) = self.state.caches.get(&q.node) {
                     if let Some(id) = self.state.arena.lookup_space_hashed(&norm, hash) {
-                        if let Some((frag_id, proof)) = cache.lookup(q.solver, kind, (id, epoch)) {
+                        let flex_measure_hit = kind == CacheKind::Measure
+                            && q.solver == Solver::Flex
+                            && !work.record_observations
+                            && self.has_builtin_solver(work, Solver::Flex);
+                        let hit = cache.lookup(q.solver, kind, (id, epoch)).or_else(|| {
+                            flex_measure_hit
+                                .then(|| cache.lookup(q.solver, CacheKind::Layout, (id, epoch)))
+                                .flatten()
+                        });
+                        if let Some((frag_id, proof)) = hit {
                             let answer = FrameAnswer::Layout(frag_id);
                             if work.record_observations && caller.is_some() {
                                 self.record_observation(
@@ -910,57 +950,53 @@ impl<T: LayoutTree> LayoutJob<T> {
             self.state.enter(&self.tree, work);
             return Ok(());
         }
+        let mut prebuilt_frame = None;
+        let save_root_cold = budget.is_none()
+            && work.stack.is_empty()
+            && self.registry.is_default()
+            && !work.record_observations
+            && Work::pool_slot(q.solver).is_some();
         if self.registry.is_default() {
             if let Some(budget) = budget.filter(|b| {
                 b.remaining > 0
                     && (!work.record_observations || self.state.bookmarks.get(&q.node).is_none())
             }) {
-                if let Some(pooled_ref) = work.peek_pooled_frame(q.solver) {
-                    let key = match input {
-                        CacheInput::Box(_, s, e) => Some((s, e)),
-                        _ => None,
-                    };
-                    let ctx = StepContext {
-                        prior: None,
-                        tree: &self.tree,
-                        arena: &self.state.arena,
-                        node: q.node,
-                        key,
-                        child: None,
-                        child_proof: None,
-                        provisional: None,
-                        shaping: &[],
-                    };
-                    if let Some(res) = pooled_ref.try_answer_inline(&q.kind, &ctx, budget) {
-                        match res {
-                            Ok(answer) => {
-                                self.finish_inline_answer(
-                                    work, caller, q.node, q.solver, input, answer,
-                                );
-                                return Ok(());
-                            }
-                            Err(e) => {
-                                if let CacheInput::Box(_, id, _) = input {
-                                    self.state.arena.release_space(id);
-                                }
-                                return Err(e);
-                            }
+                match self.try_ask_inline(work, &q, input, budget) {
+                    Ok(InlineOutcome::Answered(Ok(answer))) => {
+                        self.finish_inline_answer(work, caller, q.node, q.solver, input, answer);
+                        return Ok(());
+                    }
+                    Ok(InlineOutcome::Answered(Err(e))) | Err(e) => {
+                        if let CacheInput::Box(_, id, _) = input {
+                            self.state.arena.release_space(id);
                         }
+                        return Err(e);
+                    }
+                    Ok(InlineOutcome::Fallback(frame)) => {
+                        prebuilt_frame = frame;
                     }
                 }
             }
         }
-        let pooled = if self.registry.is_default() {
-            work.pop_pooled_frame(q.solver, q.node, &q.kind)
-        } else {
-            None
-        };
-        let frame = match pooled {
+        let frame = match prebuilt_frame {
             Some(solver) => Ok(solver),
-            None => self.registry.frame_non_leaf(&q),
+            None => {
+                let pooled = if self.registry.is_default() {
+                    work.pop_pooled_frame(q.solver, q.node, &q.kind)
+                } else {
+                    None
+                };
+                match pooled {
+                    Some(solver) => Ok(solver),
+                    None => self.registry.frame_non_leaf(&q),
+                }
+            }
         };
         match frame {
             Ok(solver) => {
+                if save_root_cold {
+                    work.root_cold = Some(q.kind);
+                }
                 work.stack.push(ActiveFrame {
                     solver_id: q.solver,
                     node: q.node,
@@ -1120,6 +1156,7 @@ impl<T: LayoutTree> LayoutJob<T> {
     /// Accepts the layout `work` finished, whose receipt is `receipt`.
     fn accept(&mut self, mut work: Box<Work>, receipt: LayoutReceipt) -> Poll {
         let root = work.root.take().unwrap();
+        self.state.last_layout_used_cold = work.used_cold;
         if let Some(old) = self.state.accepted.replace(root) {
             self.state.arena.release(old)
         }
@@ -1239,6 +1276,17 @@ impl<T: LayoutTree> LayoutJob<T> {
                 self.state.reclaim_next = false;
                 continue;
             }
+            if let Some(kind) = self.state.current.as_mut().unwrap().root_cold.take() {
+                let mut w = self.state.current.take().unwrap();
+                match self.try_root_cold(&mut w, kind, budget) {
+                    Some(Ok(())) => {
+                        self.state.current = Some(w);
+                        continue;
+                    }
+                    Some(Err(e)) => return self.refuse(w, e),
+                    None => self.state.current = Some(w),
+                }
+            }
             self.state.reclaim_next = true;
             let next = self.state.step_frame(&self.tree, budget);
             match next {
@@ -1342,8 +1390,12 @@ impl JobState {
     pub(crate) fn recycle_work(&mut self, mut work: Box<Work>) {
         work.release = None;
         work.answer_proof = None;
+        work.root_cold = None;
         work.preserve_layout_root = false;
         work.record_observations = false;
+        work.warm_same_space = false;
+        work.used_cold = false;
+        work.dirty_prev.clear();
         work.next_run = 0;
         work.requested = 0;
         work.received = 0;

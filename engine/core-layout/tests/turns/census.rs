@@ -98,6 +98,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "with_lines",
             "column_record",
             "natural_flag",
+            "prev_child_at",
         ],
     ),
     (
@@ -105,6 +106,9 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         Within,
         &[
             "insert",
+            "insert_in_space",
+            "insert_leaf_in_space",
+            "reuse_child_if_matches",
             "set_natural_flag",
             "retain",
             "release",
@@ -131,6 +135,8 @@ const PLACES: &[(&str, Place, &[&str])] = &[
     ("Budget", Operation, &["new"]),
     ("Budget", Within, &["charge"]),
     ("ReceiptDiffJob", Within, &["new", "step"]),
+    ("ColdContext", Read, &["has_builtin_leaf"]),
+    ("ColdContext", Within, &["has_builtin", "try_answer"]),
     (
         "BoxChildren",
         Within,

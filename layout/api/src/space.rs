@@ -101,7 +101,7 @@ pub(crate) fn fast_hash<T: Hash>(value: &T) -> u64 {
     hasher.finish()
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, Eq)]
 pub struct ConstraintSpace {
     pub available: [Available; 2],
     pub fixed: [Option<(LayoutUnit, Definite)>; 2],
@@ -123,6 +123,40 @@ pub struct ConstraintSpace {
 }
 
 impl ConstraintSpace {
+    #[inline(always)]
+    fn has_rare(&self) -> bool {
+        self.margin_strut.positive.raw() != 0
+            || self.margin_strut.negative.raw() != 0
+            || self.bfc_offset.is_some()
+            || self.clearance_floor.is_some()
+            || self.exclusions.is_some()
+            || self.fragmentainer.is_some()
+            || self.incoming_break.is_some()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn eq_rare(&self, other: &Self) -> bool {
+        self.margin_strut == other.margin_strut
+            && self.bfc_offset == other.bfc_offset
+            && self.clearance_floor == other.clearance_floor
+            && self.exclusions == other.exclusions
+            && self.fragmentainer == other.fragmentainer
+            && self.incoming_break == other.incoming_break
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn hash_rare<H: Hasher>(&self, state: &mut H) {
+        self.margin_strut.hash(state);
+        self.bfc_offset.hash(state);
+        self.clearance_floor.hash(state);
+        self.exclusions.hash(state);
+        self.fragmentainer.hash(state);
+        self.incoming_break.hash(state);
+    }
+
+    #[inline]
     pub fn normalize(&self, deps: &SubtreeDeps) -> Self {
         let mut key = *self;
         for axis in 0..2 {
@@ -137,6 +171,98 @@ impl ConstraintSpace {
             key.bfc_offset = None
         }
         key
+    }
+}
+
+impl PartialEq for ConstraintSpace {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        if self.available != other.available
+            || self.fixed != other.fixed
+            || self.percent_basis != other.percent_basis
+            || self.env != other.env
+            || self.ignore_own_size != other.ignore_own_size
+            || self.ignore_own_bounds != other.ignore_own_bounds
+            || self.layout_root != other.layout_root
+            || self.new_formatting_context != other.new_formatting_context
+            || self.writing != other.writing
+        {
+            return false;
+        }
+        let rare_a = self.has_rare();
+        let rare_b = other.has_rare();
+        if !(rare_a | rare_b) {
+            true
+        } else if rare_a != rare_b {
+            false
+        } else {
+            self.eq_rare(other)
+        }
+    }
+}
+
+#[inline(always)]
+fn pack_available(a: Available) -> (u64, u32) {
+    match a {
+        Available::Definite(u) => (0, u.raw() as u32),
+        Available::MinContent => (1, 0),
+        Available::MaxContent => (2, 0),
+    }
+}
+
+#[inline(always)]
+fn pack_fixed(f: Option<(LayoutUnit, Definite)>) -> (u64, u32) {
+    match f {
+        None => (0, 0),
+        Some((u, d)) => (1 + u64::from(d.0), u.raw() as u32),
+    }
+}
+
+#[inline(always)]
+fn pack_opt_unit(u: Option<LayoutUnit>) -> (u64, u32) {
+    match u {
+        None => (0, 0),
+        Some(v) => (1, v.raw() as u32),
+    }
+}
+
+impl Hash for ConstraintSpace {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let (ta0, va0) = pack_available(self.available[0]);
+        let (ta1, va1) = pack_available(self.available[1]);
+        let (tf0, vf0) = pack_fixed(self.fixed[0]);
+        let (tf1, vf1) = pack_fixed(self.fixed[1]);
+        let (tp0, vp0) = pack_opt_unit(self.percent_basis[0]);
+        let (tp1, vp1) = pack_opt_unit(self.percent_basis[1]);
+        let rare = self.has_rare();
+        let flags = (ta0
+            | (ta1 << 2)
+            | (tf0 << 4)
+            | (tf1 << 6)
+            | (tp0 << 8)
+            | (tp1 << 9)
+            | (u64::from(self.ignore_own_size[0]) << 10)
+            | (u64::from(self.ignore_own_size[1]) << 11)
+            | (u64::from(self.ignore_own_bounds[0]) << 12)
+            | (u64::from(self.ignore_own_bounds[1]) << 13)
+            | (u64::from(self.layout_root) << 14)
+            | (u64::from(self.new_formatting_context) << 15)
+            | (u64::from(self.writing.mode as u8) << 16)
+            | (u64::from(self.writing.direction as u8) << 18)
+            | (u64::from(rare) << 19))
+            ^ self.env.0.rotate_left(20);
+        state.write_u64(flags);
+        state.write_u64(u64::from(va0) | (u64::from(va1) << 32));
+        if (tf0 | tf1) != 0 {
+            state.write_u64(u64::from(vf0) | (u64::from(vf1) << 32));
+        }
+        if (tp0 | tp1) != 0 {
+            state.write_u64(u64::from(vp0) | (u64::from(vp1) << 32));
+        }
+        if rare {
+            self.hash_rare(state);
+        }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -295,12 +421,14 @@ impl PartialEq for KeyedSpace {
 impl Eq for KeyedSpace {}
 
 const EMPTY_SPACE_SLOT: SpaceId = SpaceId(u32::MAX);
+const RECENT_SPACES: usize = 64;
+const RECENT_SPACES_MASK: usize = RECENT_SPACES - 1;
 
 pub struct SpaceInterner {
     next: u32,
     by_value: HashMap<KeyedSpace, u32, BuildHasherDefault<IdentityHasher>>,
     values: Pages<(KeyedSpace, u32)>,
-    recent: [(u64, SpaceId); 8],
+    recent: [(u64, SpaceId); RECENT_SPACES],
 }
 impl Default for SpaceInterner {
     fn default() -> Self {
@@ -308,14 +436,14 @@ impl Default for SpaceInterner {
             next: 0,
             by_value: HashMap::with_hasher(BuildHasherDefault::default()),
             values: Pages::default(),
-            recent: [(0, EMPTY_SPACE_SLOT); 8],
+            recent: [(0, EMPTY_SPACE_SLOT); RECENT_SPACES],
         }
     }
 }
 impl SpaceInterner {
     #[inline]
     pub fn lookup_hashed(&self, value: &ConstraintSpace, hash: u64) -> Option<SpaceId> {
-        let (h, id) = self.recent[(hash as usize) & 7];
+        let (h, id) = self.recent[(hash as usize) & RECENT_SPACES_MASK];
         if h == hash && id != EMPTY_SPACE_SLOT {
             if let Some((key, _)) = self.values.get(&id.0) {
                 if key.value == *value {
@@ -336,7 +464,7 @@ impl SpaceInterner {
     }
     #[inline]
     pub fn intern_hashed(&mut self, value: ConstraintSpace, hash: u64) -> SpaceId {
-        let slot = (hash as usize) & 7;
+        let slot = (hash as usize) & RECENT_SPACES_MASK;
         let (h, id) = self.recent[slot];
         if h == hash && id != EMPTY_SPACE_SLOT {
             if let Some((key, refs)) = self.values.get_mut(&id.0) {
@@ -384,7 +512,7 @@ impl SpaceInterner {
             return false;
         }
         let (key, _) = self.values.remove(&id.0).unwrap();
-        let slot = (key.hash as usize) & 7;
+        let slot = (key.hash as usize) & RECENT_SPACES_MASK;
         if self.recent[slot].1 == id {
             self.recent[slot] = (0, EMPTY_SPACE_SLOT);
         }
@@ -401,7 +529,7 @@ impl SpaceInterner {
         *refs -= 1;
         if *refs == 0 {
             let (key, _) = self.values.remove(&id.0).unwrap();
-            let slot = (key.hash as usize) & 7;
+            let slot = (key.hash as usize) & RECENT_SPACES_MASK;
             if self.recent[slot].1 == id {
                 self.recent[slot] = (0, EMPTY_SPACE_SLOT);
             }

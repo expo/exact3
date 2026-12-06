@@ -23,6 +23,7 @@ mod named_lines;
 mod placement;
 mod position;
 mod repeat;
+mod simple_inline;
 mod sizing;
 mod style;
 mod tracks;
@@ -1409,6 +1410,28 @@ impl GridFrame {
 }
 
 impl SolverFrame for GridFrame {
+    fn prepare_for_pool(&mut self) -> bool {
+        simple_inline::support::prepare_grid_frame_for_pool(self)
+    }
+
+    fn recycle(&mut self, _node: NodeKey, kind: &QuestionKind) -> bool {
+        simple_inline::support::recycle_grid_frame(self, kind)
+    }
+
+    fn allows_cold_inline_dispatch(&self) -> bool {
+        true
+    }
+
+    fn try_answer_cold_inline(
+        &self,
+        kind: &QuestionKind,
+        ctx: &StepContext<'_>,
+        cold: &mut ColdContext<'_>,
+        budget: &mut Budget,
+    ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
+        simple_inline::try_answer_cold_grid(kind, ctx, cold, budget)
+    }
+
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
         #[cfg(debug_assertions)]
         let before = self.scroll_content.map_or(0, ScrollContent::visits);

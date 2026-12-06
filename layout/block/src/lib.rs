@@ -47,6 +47,7 @@ mod place_seed;
 mod position;
 pub mod positioned;
 mod shaper;
+mod simple_inline;
 
 pub use button::{button_fits, configure_button_content, ButtonFrame};
 pub use clamp::{ClampFrame, ClampSizes};
@@ -1325,6 +1326,9 @@ impl SolverFrame for BlockFrame {
         self.text_checkpoint = None;
         self.flow.recycle(node, kind)
     }
+    fn allows_cold_inline_dispatch(&self) -> bool {
+        self.flow.allows_cold_inline_dispatch()
+    }
     fn try_answer_inline(
         &self,
         kind: &QuestionKind,
@@ -1379,6 +1383,26 @@ impl SolverFrame for MeasuredBlockFrame {
             return None;
         }
         geometry::try_answer_empty_block(kind, ctx, budget)
+    }
+    fn allows_cold_inline_dispatch(&self) -> bool {
+        #[cfg(debug_assertions)]
+        if self.omitted.is_some() {
+            return false;
+        }
+        true
+    }
+    fn try_answer_cold_inline(
+        &self,
+        kind: &QuestionKind,
+        ctx: &StepContext<'_>,
+        cold: &mut ColdContext<'_>,
+        budget: &mut Budget,
+    ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
+        #[cfg(debug_assertions)]
+        if self.omitted.is_some() {
+            return None;
+        }
+        simple_inline::try_answer_cold_block(kind, ctx, cold, budget)
     }
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
         self.step_with_text(ctx, budget, &mut |_, _| Some(false))

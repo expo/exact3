@@ -604,6 +604,17 @@ impl Default for LineCount {
         Self(core::num::NonZeroU8::new(2).unwrap())
     }
 }
+/// Per-node metadata fetched in a single tree lookup on hot layout paths.
+#[derive(Clone, Copy)]
+pub struct NodeInfo<'a> {
+    pub style: &'a BoxStyle,
+    pub children: &'a [NodeKey],
+    pub deps: &'a SubtreeDeps,
+    pub epoch: Epoch,
+    pub has_text: bool,
+    pub has_leaf: bool,
+}
+
 pub trait LayoutTree {
     /// Release one owned tree slot after the last question. Borrowed stores have none.
     fn retire_slot(&mut self) -> bool;
@@ -640,6 +651,18 @@ pub trait LayoutTree {
     }
     fn deps(&self, node: NodeKey) -> &SubtreeDeps;
     fn calc_table(&self) -> &CalcTable;
+    /// Combined hot-path node lookup; defaults to individual trait methods.
+    #[inline]
+    fn node_info(&self, node: NodeKey) -> NodeInfo<'_> {
+        NodeInfo {
+            style: self.style(node),
+            children: self.children(node),
+            deps: self.deps(node),
+            epoch: self.epoch(node),
+            has_text: !self.text(node).is_empty(),
+            has_leaf: self.has_measured_leaf(node),
+        }
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct TextVersion(pub u64);
@@ -763,6 +786,7 @@ struct TreeNode {
     paragraph_limit: Option<core::num::NonZeroU32>,
     epoch: Epoch,
     deps: SubtreeDeps,
+    has_leaf: bool,
     unsupported_boxes: u32,
     refusal: Option<Box<LayoutRefusal>>,
     refusing_children: RefusingChildren,
@@ -888,6 +912,10 @@ impl SimpleTree {
     #[inline]
     pub(crate) fn bump_natural_gen(&mut self) {
         self.natural_gen = self.natural_gen.wrapping_add(1);
+    }
+    #[inline]
+    pub(crate) fn set_node_has_leaf(&mut self, key: NodeKey, has_leaf: bool) {
+        self.node_mut(key).has_leaf = has_leaf;
     }
     fn replace_text(&mut self, key: NodeKey, bytes: String) {
         let text = (!bytes.is_empty()).then(|| {
@@ -1038,6 +1066,7 @@ impl SimpleTree {
             paragraph_limit: None,
             epoch: self.turn,
             deps,
+            has_leaf: false,
         };
         let index = self.free.pop().unwrap_or_else(|| {
             let i = self.slots.len().try_into().expect("node table exhausted");
@@ -1244,6 +1273,7 @@ impl SimpleTree {
             paragraph_limit: None,
             epoch: self.turn,
             deps,
+            has_leaf: false,
         };
         let index = self.free.pop().unwrap_or_else(|| {
             let i = self.slots.len().try_into().expect("node table exhausted");

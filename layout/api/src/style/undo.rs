@@ -101,6 +101,7 @@ impl SimpleTree {
         node.text = snap.text;
         node.paragraph_limit = snap.paragraph_limit;
         node.epoch = snap.epoch;
+        node.has_leaf = snap.has_leaf;
         let new_own_deps = self.own_deps(k);
         let new_vert = self.unsupported_boxes(k);
         walk.refusal = RefusalWalk::new(parent, old_vert, new_vert).with_child(k);
@@ -271,6 +272,7 @@ impl SimpleTree {
         if let Some(table) = &mut self.leaves {
             table.restore(removed.key, removed.has_leaf);
         }
+        slot.1.as_mut().unwrap().has_leaf = removed.has_leaf;
         if let (Some(p), Some(idx)) = (removed.parent, removed.index) {
             self.undo_attach(removed.key, (p, idx), walk);
             if let Some(ep) = removed.parent_epoch {

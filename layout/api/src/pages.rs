@@ -163,6 +163,12 @@ impl<V> Pages<V> {
     /// zero-initializing and replacing a whole `Option<V>` on the stack.
     #[inline]
     pub(crate) fn insert_fresh(&mut self, key: impl PageKey, value: V) {
+        self.insert_fresh_with(key, move || value);
+    }
+    /// Insert into a slot known to be empty, constructing the value directly inside
+    /// the destination slot to avoid intermediate stack copies of large fragments.
+    #[inline]
+    pub(crate) fn insert_fresh_with(&mut self, key: impl PageKey, make: impl FnOnce() -> V) {
         let slot = key.slot();
         let number = slot >> 8;
         let i = self
@@ -172,7 +178,7 @@ impl<V> Pages<V> {
         let page = &mut self.chunks[i / PAGES_PER_CHUNK][i % PAGES_PER_CHUNK];
         let at = (slot & 255) as usize;
         if at == page.slots.len() {
-            page.slots.push(Some(value));
+            page.slots.push(Some(make()));
             page.live += 1;
             self.live += 1;
         } else {
@@ -183,7 +189,7 @@ impl<V> Pages<V> {
                 page.live += 1;
                 self.live += 1;
             }
-            page.slots[at] = Some(value);
+            page.slots[at] = Some(make());
         }
     }
 
