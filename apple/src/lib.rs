@@ -418,6 +418,24 @@ pub unsafe extern "C" fn exact_session_back(raw: *mut c_void) -> bool {
     (*raw.cast::<Session>()).post(Event::Back)
 }
 /// # Safety
+/// Session is live and exclusive. Called after UIKit dismisses an entire modal controller stack
+/// (`modal_root_visit`, containing `count` visits), popping every visit in the dismissed group.
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+pub unsafe extern "C" fn exact_session_dismiss_modal(
+    raw: *mut c_void,
+    _modal_root_visit: u64,
+    count: u32,
+) -> bool {
+    let s = &mut *raw.cast::<Session>();
+    let pops = count.max(1);
+    for _ in 0..pops {
+        if !s.post(Event::Back) {
+            return false;
+        }
+    }
+    true
+}
+/// # Safety
 /// Session is live and exclusive. The posted turn is separate from the control's action.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_run(raw: *mut c_void) -> bool {

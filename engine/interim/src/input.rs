@@ -497,7 +497,7 @@ impl<S: Answering> Interim<S> {
         Verdict::AppRefused
     }
 
-    fn clock_steps(
+    pub(super) fn clock_steps(
         &mut self,
         end: f64,
         live: bool,

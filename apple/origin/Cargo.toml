@@ -7,6 +7,12 @@ publish = false
 
 [features]
 startup-probe = []
+# The build selects this for an origin whose plan declares a projected order.
+projected-order = []
+notebook-write-stamps = ["projected-order"]
+# The build selects this for an origin whose plan schedules a timer: the wake entries and
+# the live clock they share.
+timer = []
 
 [dependencies]
 exact-apple-session = { path = ".." }
@@ -22,6 +28,9 @@ exact-store-file-host = { path = "../../store/file-host" }
 exact-partition-writer = { path = "../../engine/partition-writer" }
 exact-store-api = { path = "../../store/api" }
 exact-scene = { path = "../../scene" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }

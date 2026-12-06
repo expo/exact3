@@ -58,6 +58,27 @@ object Native {
     @JvmStatic external fun setDark(handle: Long, dark: Boolean): Boolean
     @JvmStatic external fun lastError(handle: Long): String
     @JvmStatic external fun destroy(handle: Long)
+
+    @JvmStatic external fun gestureCreate(scaledTouchSlopDp: Double): Long
+    @JvmStatic external fun gestureDestroy(handle: Long)
+    @JvmStatic external fun gestureRegisterDsl(handle: Long, nodeId: Long, dsl: String): Int
+    @JvmStatic external fun gestureScrollArbitration(handle: Long, gestureId: Int, scrollerAxes: Int): Int
+    @JvmStatic external fun gestureStepPointer(
+        handle: Long,
+        pointerId: Int,
+        phase: Int,
+        x: Double,
+        y: Double,
+        timeS: Double,
+        leadingEdge: Double,
+        trailingEdge: Double,
+        hitNodes: LongArray,
+    ): Int
+    @JvmStatic external fun gestureAdvance(handle: Long, nowS: Double): Int
+    @JvmStatic external fun gestureDetachNode(handle: Long, nodeId: Long)
+    @JvmStatic external fun gestureSampleTransform(handle: Long, nodeId: Long, nowS: Double, out5: DoubleArray): Boolean
+    @JvmStatic external fun gestureHandoffBounds(handle: Long, nodeId: Long, out2: DoubleArray): Boolean
+    @JvmStatic external fun gestureTakeHaptics(handle: Long): IntArray?
 }
 
 /**

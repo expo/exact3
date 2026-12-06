@@ -800,6 +800,7 @@ dependencies = [
  "exact-engine-interim",
  "exact-kernel",
  "exact-loader",
+ "exact-motion",
  "exact-plan",
  "exact-scene",
  "exact-scene-images",
@@ -956,6 +957,7 @@ dependencies = [
  "exact-scene",
  "exact-store-api",
  "exact-store-file-host",
+ "libc",
  "tempfile",
 ]
 

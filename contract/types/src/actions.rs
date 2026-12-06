@@ -241,6 +241,20 @@ impl Cx<'_, '_> {
                         }
                         return Ok(());
                     }
+                    if shapes.route_components.contains(&self.c.name)
+                        && shapes.route_slot.as_deref() == Some(target.as_str())
+                    {
+                        let t = infer(expr, scope, shapes)?;
+                        let rt = Ty::Record("Router".into());
+                        if t != Ty::Unknown && t != rt {
+                            return err(
+                                "type-assign",
+                                format!("`{target}` is `Router`, cannot assign `{t}`"),
+                                *span,
+                            );
+                        }
+                        return Ok(());
+                    }
                     return err(
                         "type-assign-not-state",
                         format!("`{target}` is not a state or a mutation"),

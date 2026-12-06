@@ -253,7 +253,7 @@ fn notebook_over_the_styled_origin_engine_links_no_unselected_entry() {
     let (root, binaries) = notebook_products(&products);
     let output = tempfile::tempdir().unwrap();
     let out = output.path();
-    let notebook = root.join("apps/notebook/app.contract");
+    let notebook = root.join("apple/tool/tests/origin/default-order/app.contract");
     let app = contract::compile_path_collection_mapped(&notebook).unwrap();
     let envelope = out.join("notebook.envelope");
     std::fs::write(&envelope, &app.envelope).unwrap();
@@ -392,7 +392,7 @@ fn the_origin_notebook_session_links_no_router_its_registry_does_not_select() {
     let (root, binaries) = notebook_products(&products);
     let output = tempfile::tempdir().unwrap();
     let out = output.path();
-    let notebook = root.join("apps/notebook/app.contract");
+    let notebook = root.join("apple/tool/tests/origin/default-order/app.contract");
     let app = contract::compile_path_collection_mapped(&notebook).unwrap();
     let envelope = out.join("notebook.envelope");
     std::fs::write(&envelope, &app.envelope).unwrap();

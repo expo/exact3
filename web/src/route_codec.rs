@@ -68,7 +68,9 @@ pub(crate) struct RouteSpec {
     pub name: String,
     pub pattern: String,
     pub parent: Option<u32>,
+    pub tab: bool,
     pub notfound: bool,
+    pub presentation: exact_plan::RoutePresentation,
     pub path_params: Vec<ParamSpec>,
     pub query_params: Vec<ParamSpec>,
 }
@@ -153,7 +155,9 @@ impl CodecSpec {
                     name: plan.str(r.name).to_owned(),
                     pattern: pattern.to_owned(),
                     parent: r.parent.map(|p| p.0),
+                    tab: r.tab,
                     notfound: r.notfound,
+                    presentation: r.presentation,
                     path_params,
                     query_params,
                 }
@@ -249,6 +253,8 @@ impl CodecSpec {
     pub(crate) fn needs_encoder(&self) -> bool {
         !self.all_query_names().is_empty()
             || !self.redirects.is_empty()
+            || !self.guards.is_empty()
+            || self.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2
             || self
                 .routes
                 .iter()
@@ -256,6 +262,21 @@ impl CodecSpec {
     }
 }
 
+pub(crate) fn plan_needs_encoder(plan: &Plan) -> bool {
+    !plan.query_params.is_empty()
+        || !plan.redirects.is_empty()
+        || !plan.route_guards.is_empty()
+        || plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2
+        || plan.routes.iter().any(|route| {
+            route.notfound
+                || plan
+                    .str(route.pattern)
+                    .split('/')
+                    .any(|p| p.starts_with(':'))
+        })
+}
+
+#[cfg(test)]
 impl GuardExpr {
     fn emit_js(&self) -> String {
         match self {
@@ -326,6 +347,43 @@ fn emit_type_descriptor(ty: &ParamType) -> Json {
     }
 }
 
+/// Emit standalone guard admission (`routeGuards` + `routeAdmit`) compiled from
+/// full plan predicate bytecode (`plan.route_guards[].predicate`), placed after
+/// slot declarations in `mutation.rs` so `routeURL` stays 100% pure and free of TDZ
+/// or slot-index drift (LLP 1212 D1/D4).
+pub(crate) fn emit_guards(plan: &Plan) -> Result<String, String> {
+    if plan.route_guards.is_empty() {
+        return Ok(String::new());
+    }
+    let mut js = String::from("const routeGuards={");
+    let mut first = true;
+    for g in &plan.route_guards {
+        let Some(route) = plan.routes.get(g.route.0 as usize) else {
+            continue;
+        };
+        let Some(target) = plan.routes.get(g.redirect_to.0 as usize) else {
+            continue;
+        };
+        let target_idx = g.redirect_to.0 as usize;
+        let accepts_next = plan.route_params.iter().any(|rp| {
+            rp.route.0 as usize == target_idx && rp.is_query && plan.str(rp.name) == "next"
+        }) || plan.query_params.iter().any(|q| plan.str(q.name) == "next");
+        let pred_js = crate::expr::expr(plan, g.predicate)?;
+        if !first {
+            js.push(',');
+        }
+        first = false;
+        js.push_str(&format!(
+            "{}:[()=>Boolean({pred_js}),{},{}]",
+            quote(plan.str(route.name)),
+            quote(plan.str(target.pattern)),
+            if accepts_next { "1" } else { "0" },
+        ));
+    }
+    js.push_str("};function routeAdmit(d){const g=routeGuards[d.row.name];if(!g||g[0]())return d;let t=g[1];if(g[2]&&!t.includes('next='))t+=(t.includes('?')?'&':'?')+'next='+urlEncode(d.url);const next=routeURL(t+(d.fragment&&!t.includes('#')?'#'+d.fragment:''),true);next.redirected=true;next.status=302;return next;}");
+    Ok(js)
+}
+
 /// Emit the complete per-app compiled URL prelude directly from `plan`.
 pub(crate) fn emit_for_plan(plan: &Plan) -> String {
     let spec = CodecSpec::from_plan(plan);
@@ -342,13 +400,38 @@ pub(crate) fn emit_codec(spec: &CodecSpec) -> String {
     let has_scoped_queries = spec.has_route_scoped_queries();
     let has_typed = spec.has_typed_params();
     let has_redirects = !spec.redirects.is_empty();
-    let has_guards = !spec.guards.is_empty();
     let has_identity_queries = !spec.identity_queries.is_empty();
+
+    let tab_contexts: Vec<&str> = spec
+        .routes
+        .iter()
+        .filter(|r| {
+            !r.notfound
+                && r.tab
+                && r.path_params.is_empty()
+                && !r.query_params.iter().any(|q| q.required)
+        })
+        .map(|r| r.name.as_str())
+        .collect();
+    let has_tab_contexts = tab_contexts.len() >= 2;
+    let ancestor_tab = |start: usize| -> Option<&str> {
+        let mut current = spec.routes.get(start)?.parent;
+        for _ in 0..spec.routes.len() {
+            let idx = current? as usize;
+            let row = spec.routes.get(idx)?;
+            if row.tab && tab_contexts.contains(&row.name.as_str()) {
+                return Some(row.name.as_str());
+            }
+            current = row.parent;
+        }
+        tab_contexts.first().copied()
+    };
 
     let rows: Vec<Json> = spec
         .routes
         .iter()
-        .map(|r| {
+        .enumerate()
+        .map(|(idx, r)| {
             let parts = split_parts(&r.pattern, r.notfound);
             let spell: Vec<String> = parts
                 .iter()
@@ -373,6 +456,24 @@ pub(crate) fn emit_codec(spec: &CodecSpec) -> String {
                 "parent": r.parent,
                 "notfound": r.notfound,
             });
+            if has_tab_contexts && !r.notfound && !r.tab {
+                row["contexts"] = json!(tab_contexts);
+                if let Some(def_ctx) = ancestor_tab(idx) {
+                    row["defaultContext"] = json!(def_ctx);
+                }
+            }
+            match r.presentation {
+                exact_plan::RoutePresentation::Push => {}
+                exact_plan::RoutePresentation::Sheet => {
+                    row["presentation"] = json!("sheet");
+                }
+                exact_plan::RoutePresentation::FullScreen => {
+                    row["presentation"] = json!("fullscreen");
+                }
+                exact_plan::RoutePresentation::ModalOnCompact => {
+                    row["presentation"] = json!("modalOnCompact");
+                }
+            }
             if spell.iter().zip(&parts).any(|(a, b)| a != b) {
                 row["spell"] = json!(spell);
             }
@@ -482,23 +583,6 @@ pub(crate) fn emit_codec(spec: &CodecSpec) -> String {
         ));
     }
 
-    if has_guards {
-        js.push_str("const routeGuards={");
-        for (idx, g) in spec.guards.iter().enumerate() {
-            if idx > 0 {
-                js.push(',');
-            }
-            js.push_str(&format!(
-                "{}:[(p,q)=>{},{},{}]",
-                quote(&g.route),
-                g.allow.emit_js(),
-                quote(&g.redirect_to),
-                g.status
-            ));
-        }
-        js.push_str("};");
-    }
-
     js.push_str("function routeURL(raw,external=false){");
     js.push_str("const hash=raw.indexOf('#'),fragment=hash<0?'':new URL('http://x/'+raw.slice(hash)).hash.slice(1);if(hash>=0)raw=raw.slice(0,hash);");
     js.push_str(
@@ -582,7 +666,6 @@ pub(crate) fn emit_codec(spec: &CodecSpec) -> String {
         js.push_str(&format!(
             "const allowed=row.queries||queryNames,kept=[];for(const [name,value]of ordered){{if({is_path}){{kept.push([name,value]);continue;}}if(!allowed.includes(name)){{if(external)continue;urlRefuse('UnknownParameter',name,'use a parameter declared on this destination');}}kept.push([name,value]);}}"
         ));
-        js.push_str("if(row.req)for(const req of row.req)if(!kept.some(([n])=>n===req))urlRefuse('Missing',req,'supply the required query parameter');");
     } else {
         let query_ok = if has_queries {
             "!queryNames.includes(name)"
@@ -612,59 +695,61 @@ pub(crate) fn emit_codec(spec: &CodecSpec) -> String {
             "for(const [name,value]of {iter})routeCheckType(row,name,value);"
         ));
     }
-
-    js.push_str("if(context!==undefined){const child=routeURL(context);urlRefuse('Placement',child.row.name,'choose a context allowed by the destination');}");
-    js.push_str("for(const [name,value]of outlets){routeURL(value);urlRefuse('Placement',name.slice(8),'declare this outlet on its owning destination');}");
-
-    if has_guards {
-        let iter = if has_scoped_queries {
-            "kept"
-        } else {
-            "ordered"
-        };
-        let filter = if has_path_params {
-            ".filter(([n])=>!row.parts.includes(':'+n))"
-        } else {
-            ""
-        };
-        js.push_str(&format!(
-            "const g=routeGuards[row.name];if(g&&!g[0](params,new Map({iter}{filter}))){{const next=routeURL(g[1]+(fragment&&!g[1].includes('#')?'#'+fragment:''),external);next.redirected=true;next.status=g[2];return next;}}"
-        ));
+    if has_scoped_queries {
+        js.push_str("if(row.req)for(const req of row.req)if(!kept.some(([n])=>n===req))urlRefuse('Missing',req,'supply the required query parameter');");
     }
+
+    if has_tab_contexts {
+        js.push_str("let ctxUrl,ctxParsed;if(context!==undefined){const child=routeURL(context);if(!row.contexts||!row.contexts.includes(child.row.name))urlRefuse('Placement',child.row.name,'choose a context allowed by the destination');if(!(child.row.name===row.defaultContext&&!child.url.includes('?'))){ctxUrl=child.url;ctxParsed=child;}}");
+    } else {
+        js.push_str("if(context!==undefined){const child=routeURL(context);urlRefuse('Placement',child.row.name,'choose a context allowed by the destination');}");
+    }
+    js.push_str("for(const [name,value]of outlets){routeURL(value);urlRefuse('Placement',name.slice(8),'declare this outlet on its owning destination');}");
 
     let query_list = if has_scoped_queries {
         "kept"
     } else {
         "ordered"
     };
-    if has_queries {
+    if has_queries || has_tab_contexts {
         let filter = if has_path_params {
             ".filter(([n])=>!row.parts.includes(':'+n))"
         } else {
             ""
         };
-        js.push_str(&format!(
-            "const suffix={query_list}{filter}.map(([n,v])=>urlEncode(n)+'='+urlEncode(v)).join('&');"
-        ));
+        if has_tab_contexts {
+            js.push_str(&format!(
+                "const qPairs={query_list}{filter}.slice();if(ctxUrl!==undefined){{qPairs.push(['_context',ctxUrl]);qPairs.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);}}const suffix=qPairs.map(([n,v])=>urlEncode(n)+'='+urlEncode(v)).join('&');"
+            ));
+        } else {
+            js.push_str(&format!(
+                "const suffix={query_list}{filter}.map(([n,v])=>urlEncode(n)+'='+urlEncode(v)).join('&');"
+            ));
+        }
     }
     let path_expr = if has_fallback {
         "unmatched?new URL('http://x/'+segments.map(urlEncode).join('/')).pathname:routePathname(row,params)"
     } else {
         "routePathname(row,params)"
     };
-    let url_expr = if has_queries {
+    let url_expr = if has_queries || has_tab_contexts {
         format!("({path_expr})+(suffix?'?'+suffix:'')")
     } else {
         path_expr.to_owned()
     };
     let extra = if has_redirects {
         ",fragment,redirected,status"
-    } else if has_guards {
-        ",fragment,redirected:false"
     } else {
         ",fragment"
     };
-    js.push_str(&format!("return {{row,params,url:{url_expr}{extra}}};}}"));
+    let ctx_extra = if has_tab_contexts {
+        ",ctx:ctxParsed"
+    } else {
+        ""
+    };
+    js.push_str(&format!(
+        "return {{row,params,url:{url_expr}{extra}{ctx_extra}}};}}"
+    ));
     js
 }
 

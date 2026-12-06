@@ -18,11 +18,12 @@ use exact_engine_api::{
     Acknowledgement, Answered, Engine, Event, Metrics, Node, Platform, Question, Verdict,
 };
 use exact_engine_interim::{Links, DEFAULT_VIEWPORT};
-use exact_engine_origin::{Collecting, CollectionCapability, Origin};
-use exact_partition_writer::{Answer, Posted, Report, Start, Worker};
+use exact_engine_origin::{Collecting, CollectionCapability, CollectionLinks, Origin};
+use exact_partition_writer::{Answer, OriginLinks, Posted, ProjectedOrigin, Report, Start, Worker};
 use exact_plan::collection::{Admission, CollectionPlan};
 use exact_plan::Value;
 use exact_runner::runner::Draws;
+use exact_runner::time::{launching_with, Launch, Place, WallTime};
 use exact_store_file_host::{collection_partition, NativeDirectory};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -98,17 +99,46 @@ struct Host {
 /// How a host opens its engine: the envelope's bytes, the session, the origin.
 type Open = fn(&[u8], u64, Origin) -> Result<Collecting, String>;
 
-/// The device host's entry: the envelope alone.
+/// The device host opens with the collection links selected from the admitted plan.
 fn on_envelope(envelope: &[u8], session: u64, origin: Origin) -> Result<Collecting, String> {
-    let host = Box::new(Fixed);
-    Collecting::new(
+    selected_envelope(
         envelope,
         session,
-        host,
+        origin,
+        CollectionLinks::for_admitted_plan,
+    )
+}
+
+fn unstamped_envelope(envelope: &[u8], session: u64, origin: Origin) -> Result<Collecting, String> {
+    selected_envelope(envelope, session, origin, |plan| {
+        CollectionLinks::for_plan(plan.declaration())
+    })
+}
+
+fn selected_envelope(
+    envelope: &[u8],
+    session: u64,
+    origin: Origin,
+    select: impl FnOnce(&CollectionPlan) -> CollectionLinks,
+) -> Result<Collecting, String> {
+    let plan = CollectionPlan::decode(envelope, Admission::Open).map_err(|e| e.to_string())?;
+    Collecting::new_selected(
+        envelope,
+        session,
+        Box::new(Fixed),
         DEFAULT_VIEWPORT,
-        Links::ALL,
+        Links::ALL.into(),
+        select(&plan),
         origin,
     )
+}
+
+fn writer_links(plan: &CollectionPlan) -> OriginLinks {
+    if CollectionLinks::for_plan(plan.declaration()).has_projected_order() {
+        ProjectedOrigin::LINKS
+    } else {
+        None
+    }
 }
 
 impl Host {
@@ -118,7 +148,7 @@ impl Host {
         let name = opened.declaration().name.clone();
         let partition = collection_partition(&app_id, &name);
         let start = Start {
-            origin_links: None,
+            origin_links: writer_links(&opened),
             directory: move || NativeDirectory::new(partition, Default::default()),
             path: path.to_owned(),
             schema: exact_engine_origin::descriptor(&opened, &app_id)?,
@@ -316,6 +346,15 @@ fn an_engine_opened_on_the_plan_alone_is_refused() {
 /// A test host's rows, written through the partition's writer over the store a device host
 /// opens, before any engine runs: each `(key, title)` put in one strict commit.
 fn seeded(envelope: &[u8], path: &Path, rows: &[(&str, &str)]) {
+    let rows: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, &(key, title))| (key, title, i as f64 + 1.))
+        .collect();
+    seeded_with_stamps(envelope, path, &rows);
+}
+
+fn seeded_with_stamps(envelope: &[u8], path: &Path, rows: &[(&str, &str, f64)]) {
     use exact_collection_api::{Row, Value as Field};
     use exact_collection_door::{
         collection_id, CollectionOp, CollectionReply, CollectionWork, Edit, EditDelivery,
@@ -329,7 +368,7 @@ fn seeded(envelope: &[u8], path: &Path, rows: &[(&str, &str)]) {
     );
     let schema = exact_engine_origin::descriptor(&opened, app_id).unwrap();
     let partition = Partition {
-        origin_links: None,
+        origin_links: writer_links(&opened),
         schema: &schema,
         app_id,
         name: &name,
@@ -356,10 +395,14 @@ fn seeded(envelope: &[u8], path: &Path, rows: &[(&str, &str)]) {
         panic!("the seeding writer opens the collection");
     };
     let shape = exact_engine_origin::shape_id(&opened).unwrap();
-    let row = |(key, title): &(&str, &str)| Row {
+    let row = |&(key, title, stamp): &(&str, &str, f64)| Row {
         shape,
         version: 1,
-        fields: vec![Field::Text(key.to_string()), Field::Text(title.to_string())],
+        fields: vec![
+            Field::Text(key.to_string()),
+            Field::Text(title.to_string()),
+            Field::Number(stamp),
+        ],
     };
     let edit = Edit {
         collection: collection_id(app_id, &name).unwrap(),
@@ -400,7 +443,7 @@ fn notebook_over_seeded_rows(path: &Path, again: &Path) -> Result<Vec<String>, S
 fn notebook_on_a_device_lists_the_rows_a_host_seeded() {
     let (_root, path) = directory();
     let listed = notebook_over_seeded_rows(&path, &path);
-    assert_eq!(listed, Ok(vec!["seeded one".into(), "seeded two".into()]));
+    assert_eq!(listed, Ok(vec!["seeded two".into(), "seeded one".into()]));
 }
 
 /// The seed: a device host launched over another directory than the one seeded lists none
@@ -409,4 +452,246 @@ fn notebook_on_a_device_lists_the_rows_a_host_seeded() {
 fn rows_seeded_in_another_directory_are_not_listed() {
     let ((_one, path), (_two, other)) = (directory(), directory());
     assert_eq!(notebook_over_seeded_rows(&path, &other), Ok(vec![]));
+}
+
+fn clocked_notebook() -> Vec<u8> {
+    notebook_with(|source| source)
+}
+
+fn notebook_with(edit: impl FnOnce(String) -> String) -> Vec<u8> {
+    let copy = tempfile::tempdir().unwrap();
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notebook");
+    std::fs::copy(app.join("app.json"), copy.path().join("app.json")).unwrap();
+    let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
+    assert_eq!(source.matches("  epochAtZero: number\n").count(), 1);
+    assert_eq!(source.matches("  action add\n").count(), 1);
+    let source = source
+        .replace(
+            "  epochAtZero: number\n",
+            "  epochAtZero: number\n  utcOffset: number\n  locale: string\n",
+        )
+        .replace(
+            "  action add\n",
+            "  state sampled = 0\n  action add\n    sampled = performanceNow()\n",
+        );
+    let path = copy.path().join("app.contract");
+    std::fs::write(&path, edit(source)).unwrap();
+    let contract::PortCompiled::Collection(app) = contract::compile_path_ported(&path).unwrap()
+    else {
+        panic!("Notebook declares one collection");
+    };
+    app.envelope
+}
+
+fn open_at(host: &mut Host, epoch: f64) {
+    let launch = Launch {
+        time: Some(WallTime {
+            epoch_at_zero: epoch,
+            utc_offset: 120.,
+        }),
+        place: Some(Place {
+            locale: "fr-FR".into(),
+            ..Place::default()
+        }),
+        ..Launch::NONE
+    };
+    launching_with(launch, || host.engine.open("/")).unwrap();
+    host.present();
+    host.serve();
+}
+
+fn stamps(host: &Host) -> Vec<f64> {
+    let Some(Value::List(rows)) = host.engine.runner().unwrap().slot("notes") else {
+        panic!("the window is a list");
+    };
+    rows.iter()
+        .map(|row| {
+            let Value::Record(fields) = row else {
+                panic!("a row, not {row:?}")
+            };
+            let Value::Number(stamp) = fields[2] else {
+                panic!("a number stamp")
+            };
+            stamp
+        })
+        .collect()
+}
+
+#[test]
+fn collection_open_preserves_the_host_facts_and_seek_clock() {
+    let (_root, path) = directory();
+    let envelope = clocked_notebook();
+    let mut host = Host::launch(&envelope, &path, on_envelope, draws(0)).unwrap();
+    open_at(&mut host, 10_000_000.);
+    host.add("first");
+    host.serve();
+    let runner = host.engine.runner().unwrap();
+    assert_eq!(
+        runner.now_ms(),
+        0.,
+        "a seek clock stays at zero until input moves it"
+    );
+    assert_eq!(runner.slot("sampled"), Some(&Value::Number(0.)));
+    assert_eq!(stamps(&host), [10_000_000.]);
+    host.dispatched(Event::Clock { by_ms: Some(32.) });
+    host.add("second");
+    host.serve();
+    let runner = host.engine.runner().unwrap();
+    assert_eq!(runner.slot("sampled"), Some(&Value::Number(32.)));
+    assert_eq!(stamps(&host), [10_000_032., 10_000_000.]);
+    let wall = runner.resource("wall").expect("exactTime settles at boot");
+    assert_eq!(
+        wall,
+        &Value::record(vec![
+            Value::Number(10_000_000.),
+            Value::Number(120.),
+            Value::str("fr-FR")
+        ])
+    );
+}
+
+#[test]
+fn notebook_stamps_advance_on_a_fixed_seek_clock_and_after_a_backward_cold_open() {
+    assert!(backward_reopen(true));
+}
+
+#[test]
+fn a_cold_open_without_the_partition_stamp_floor_leaves_the_edit_last() {
+    assert!(!backward_reopen(false));
+}
+
+fn backward_reopen(stamped: bool) -> bool {
+    let (_root, path) = directory();
+    let envelope = ported("apps/notebook");
+    let mut host = Host::launch(&envelope, &path, on_envelope, draws(0)).unwrap();
+    open_at(&mut host, 10_000_000.);
+    for title in ["first", "second"] {
+        host.add(title);
+        host.serve();
+    }
+    let before = stamps(&host);
+    assert_eq!(host.window(), ["second", "first"]);
+    assert_eq!(before[0], before[1].next_up());
+    drop(host);
+
+    let (envelope, reopen): (_, Open) = if stamped {
+        (envelope, on_envelope)
+    } else {
+        let ineligible = notebook_with(|source| {
+            let anchor = "  action add\n";
+            assert_eq!(source.matches(anchor).count(), 1);
+            source.replace(
+                anchor,
+                "  action remove\n    write notes.remove(\"unused\")\n  action add\n",
+            )
+        });
+        (ineligible, unstamped_envelope)
+    };
+    let mut reopened = Host::launch(&envelope, &path, reopen, draws(2)).unwrap();
+    open_at(&mut reopened, 6_400_000.);
+    assert_eq!(stamps(&reopened), before);
+    let last = reopened.node("open-first").unwrap();
+    reopened.dispatched(Event::Press { node: last });
+    let title = reopened.node("title").unwrap();
+    reopened.dispatched(Event::Text {
+        node: title,
+        text: "edited".into(),
+    });
+    let save = reopened.node("save").unwrap();
+    reopened.dispatched(Event::Press { node: save });
+    reopened.serve();
+    let titles = reopened.window();
+    let after = stamps(&reopened);
+    if titles == ["edited", "second"] {
+        assert_eq!(after[0], before[0].next_up());
+        assert_eq!(after[1], before[0]);
+        true
+    } else {
+        assert_eq!(titles, ["second", "edited"]);
+        assert_eq!(after, [before[0], 6_400_000.]);
+        false
+    }
+}
+
+#[test]
+fn a_maximum_stamp_refuses_save_by_name_and_keeps_the_head() {
+    let (_root, path) = directory();
+    let envelope = ported("apps/notebook");
+    seeded_with_stamps(&envelope, &path, &[("at-max", "original", f64::MAX)]);
+    let mut host = Host::launch(&envelope, &path, on_envelope, draws(0)).unwrap();
+    open_at(&mut host, 10_000_000.);
+    let head = host.engine.head().expect("opened with the seeded head");
+    assert_eq!(head.seq, 1);
+    let original = host.node("open-original").unwrap();
+    host.dispatched(Event::Press { node: original });
+    let title = host.node("title").unwrap();
+    host.dispatched(Event::Text {
+        node: title,
+        text: "discarded".into(),
+    });
+    let save = host.node("save").unwrap();
+    assert_eq!(
+        host.engine.post(Event::Press { node: save }),
+        Verdict::Queued
+    );
+    let verdict = host.engine.run();
+    host.present();
+    let plan = CollectionPlan::decode(&envelope, Admission::Open).unwrap();
+    let result = plan
+        .declaration()
+        .sites
+        .iter()
+        .find(|site| site.operation == exact_plan::collection::Operation::Put)
+        .and_then(|site| site.result)
+        .expect("Save names a result");
+    let plan = plan.plan();
+    let name = plan.str(plan.slots[result.0 as usize].name);
+    assert_eq!(
+        host.engine.runner().unwrap().slot(name),
+        Some(&Value::some(Value::record(vec![
+            Value::str("collection-exhausted"),
+            Value::str("a collection with room above its highest write stamp"),
+            Value::str("admission"),
+        ]))),
+    );
+    assert_eq!(verdict, Verdict::Accepted);
+    assert!(host.node("save-failed").is_some());
+    assert!(host.engine.take_collection_work().is_empty());
+    assert!(host.engine.head() == Some(head));
+    assert_eq!(host.window(), ["original"]);
+    assert_eq!(stamps(&host), [f64::MAX]);
+    drop(host);
+    let mut reopened = Host::launch(&envelope, &path, on_envelope, draws(0)).unwrap();
+    open_at(&mut reopened, 10_000_000.);
+    assert!(reopened.engine.head() == Some(head));
+    assert_eq!(reopened.window(), ["original"]);
+    assert_eq!(stamps(&reopened), [f64::MAX]);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn one_admitted_write_stamp_reads_only_the_ordered_prefix() {
+    let envelope = ported("apps/notebook");
+    for count in [1, 8] {
+        let (_root, path) = directory();
+        let keys: Vec<_> = (0..count).map(|index| format!("seed-{index}")).collect();
+        let rows: Vec<_> = keys.iter().map(|key| (key.as_str(), "seeded")).collect();
+        seeded(&envelope, &path, &rows);
+        let mut host = Host::launch(&envelope, &path, on_envelope, draws(0)).unwrap();
+        open_at(&mut host, 1.);
+        let before = host.engine.counts();
+        let start = std::time::Instant::now();
+        host.add("newest");
+        host.serve();
+        let elapsed = start.elapsed();
+        let after = host.engine.counts();
+        let work = (
+            after.stamp_floor_reads - before.stamp_floor_reads,
+            after.stamped_points - before.stamped_points,
+        );
+        assert_eq!(host.window().first().unwrap(), "newest");
+        assert_eq!(stamps(&host)[0], (count as f64).next_up());
+        eprintln!("{count} retained rows: {work:?} (floor reads, stamped points), {elapsed:?}");
+        assert_eq!(work, (1, 1));
+    }
 }

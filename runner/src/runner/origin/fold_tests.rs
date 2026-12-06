@@ -705,3 +705,74 @@ fn a_set_of_one_place_folds_as_the_store_holds_it() {
     s.apply(&mut run, &[set("a", &[(2, "rewritten")])]);
     assert_eq!(run.rows, [note("a", "renamed", "rewritten")]);
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_stamp_work_bound_refuses_a_full_scan_with_the_right_stamp() {
+    use super::super::{Field, Point};
+
+    let check =
+        |count, stamp: fn(&OriginState, &mut [Point], &Run, usize) -> Result<(), &'static str>| {
+            let state = admitted_over(shape(8), Vec::new(), &[]);
+            let run = Run::whole(
+                (1..=count)
+                    .rev()
+                    .map(|stamp| Value::record(vec![Value::Number(stamp as f64)]))
+                    .collect(),
+            );
+            let mut points = [Point::Add(vec![Field::Number(0.)])];
+            stamp(&state, &mut points, &run, 0).unwrap();
+            let Point::Add(fields) = &points[0] else {
+                unreachable!()
+            };
+            assert!(matches!(fields[0], Field::Number(value) if value == (count as f64).next_up()));
+            let counts = state.counts();
+            assert_eq!(counts.stamped_points, 1);
+            (counts.stamp_floor_reads == 1)
+                .then_some(())
+                .ok_or(counts.stamp_floor_reads)
+        };
+    let full_scan = |state: &OriginState, points: &mut [Point], run: &Run, field| {
+        state.stamp_rows(points, &run.rows, field, f64::NEG_INFINITY)
+    };
+    let leading = |state: &OriginState, points: &mut [Point], run: &Run, field| {
+        state.stamp_rows(points, run.shown(1), field, f64::NEG_INFINITY)
+    };
+    for count in [1, 8] {
+        assert_eq!(check(count, leading), Ok(()));
+    }
+    assert_eq!(check(1, full_scan), Ok(()));
+    assert_eq!(check(8, full_scan), Err(8));
+}
+
+#[test]
+fn a_staged_refusal_pair_beside_the_journal_fails_the_layout_bound() {
+    use super::super::{AdmissionJournal, Named, Point, Staged};
+    use std::mem::size_of;
+    // The layout that carried a stamp refusal on every staged record, flat origins too.
+    #[allow(dead_code)]
+    struct Seeded {
+        points: Vec<Point>,
+        named: Vec<Named>,
+        refusal: Option<(&'static str, &'static str)>,
+        journal: AdmissionJournal,
+        steps: Vec<Step>,
+        run: Option<Run>,
+    }
+    #[allow(dead_code)]
+    struct Unstamped {
+        points: Vec<Point>,
+        named: Vec<Named>,
+        admit: bool,
+        journal: Option<String>,
+        steps: Vec<Step>,
+        run: Option<Run>,
+    }
+    println!(
+        "staged {} B, seeded {} B",
+        size_of::<Staged>(),
+        size_of::<Seeded>()
+    );
+    assert_eq!(size_of::<Staged>(), size_of::<Unstamped>());
+    assert!(size_of::<Seeded>() > size_of::<Unstamped>());
+}

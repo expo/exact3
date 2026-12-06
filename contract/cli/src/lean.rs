@@ -738,14 +738,47 @@ impl Emitter<'_> {
             .iter()
             .flat_map(|t| &t.routes)
             .map(|r| {
-                format!(
-                    "{{ name := {}, pattern := {}, parent := {}, tab := {}, notfound := {} }}",
-                    string(&r.name),
-                    string(&r.pattern),
-                    r.parent.map_or(".none".into(), |p| format!(".some {p}")),
-                    r.tab,
-                    r.notfound
-                )
+                let row_decl = self
+                    .checked
+                    .file
+                    .routes
+                    .iter()
+                    .flat_map(|decl| &decl.rows)
+                    .find(|row| row.name == r.name);
+                let id_qs: Vec<String> = row_decl
+                    .map(|row| {
+                        row.query_params
+                            .iter()
+                            .filter(|q| q.identity)
+                            .map(|q| string(&q.name))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let pres = row_decl
+                    .and_then(|row| row.presentation.as_deref())
+                    .map(|p| match p {
+                        "modal" | "sheet" => "sheet",
+                        "fullscreen" => "fullscreen",
+                        "modal-on-compact" | "modalOnCompact" => "modalOnCompact",
+                        _ => "push",
+                    });
+                let mut fields = vec![
+                    format!("name := {}", string(&r.name)),
+                    format!("pattern := {}", string(&r.pattern)),
+                    format!(
+                        "parent := {}",
+                        r.parent.map_or(".none".into(), |p| format!(".some {p}"))
+                    ),
+                    format!("tab := {}", r.tab),
+                    format!("notfound := {}", r.notfound),
+                ];
+                if !id_qs.is_empty() {
+                    fields.push(format!("identityQueries := [{}]", id_qs.join(", ")));
+                }
+                if let Some(p) = pres.filter(|p| *p != "push") {
+                    fields.push(format!("presentation := {}", string(p)));
+                }
+                format!("{{ {} }}", fields.join(", "))
             })
             .collect();
         format!("[{}]", routes.join(",\n    "))

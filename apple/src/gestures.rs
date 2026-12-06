@@ -6,11 +6,10 @@
 use core::ffi::c_void;
 use exact_motion::gesture::{
     EdgeDistances, GestureEventKind, GestureId, GestureProgramEvent, GestureRuntime, HapticCue,
-    HapticKind, PointerPhase, PointerSample, ProgramId, ScrollAxes,
+    HapticKind, PlatformFeel, PointerPhase, PointerSample, ProgramId, ScrollAxes,
 };
 use exact_motion::{
-    Change, Engine, Property, SpringConfig, TimingFunction, Transition, TransitionProperty,
-    Transitions, Value,
+    Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
 };
 
 /// Scroll arbitration bitmask returned to UIKit's `UIGestureRecognizerDelegate`.
@@ -46,11 +45,13 @@ impl Default for AppleGestureSession {
 }
 
 impl AppleGestureSession {
-    /// Creates an empty session-scoped gesture bridge.
+    /// Creates an empty session-scoped gesture bridge configured with iOS feel defaults.
     pub fn new() -> Self {
+        let mut runtime = GestureRuntime::new();
+        runtime.set_platform_feel(PlatformFeel::ios());
         Self {
             engine: Engine::new(),
-            runtime: GestureRuntime::new(),
+            runtime,
             last_events: Vec::new(),
             pending_haptics: Vec::new(),
         }
@@ -95,11 +96,7 @@ impl AppleGestureSession {
         let spring = Transition::new(
             TransitionProperty::All,
             0.0,
-            TimingFunction::Spring(SpringConfig {
-                stiffness: 300.0,
-                damping: 32.0,
-                mass: 1.0,
-            }),
+            TimingFunction::Spring(PlatformFeel::ios().spring),
         );
         let _ = self.engine.set_transitions(node, Transitions(vec![spring]));
         self.runtime
@@ -132,6 +129,16 @@ impl AppleGestureSession {
         let active = self.engine.settle_time().is_some()
             || Property::ALL.iter().any(|p| self.engine.is_held(node, *p));
         ([tr.x, tr.y, sc.x, rot.x, op.x], active)
+    }
+
+    /// Returns `(min_detent, max_detent)` when `node` declares a vertical `scroll=handoff` detent sheet.
+    pub fn handoff_bounds(&self, node: u64) -> Option<(f64, f64)> {
+        self.runtime.handoff_detent_bounds(node)
+    }
+
+    /// Returns the primary [`GestureId`] backing `pid`, if registered.
+    pub fn primary_gesture_id(&self, pid: ProgramId) -> Option<GestureId> {
+        self.runtime.primary_gesture_id(pid)
     }
 
     /// Unregisters a gesture program, cancelling any active hold cleanly.
@@ -276,7 +283,10 @@ pub unsafe extern "C" fn exact_gesture_register_dsl(
     session
         .register_dsl(node, dsl)
         .ok()
-        .and_then(|ids| ids.first().map(|p| p.0))
+        .and_then(|ids| {
+            ids.first()
+                .and_then(|p| session.primary_gesture_id(*p).map(|g| g.0))
+        })
         .unwrap_or(0)
 }
 
@@ -415,6 +425,30 @@ pub unsafe extern "C" fn exact_gesture_sample_transform(
     active
 }
 
+/// Writes `(min_detent, max_detent)` for a vertical `scroll=handoff` detent sheet on `node`.
+/// Returns `false` when `node` does not declare a `scroll=handoff` detent sheet.
+///
+/// # Safety
+/// `raw` must be a live handle and `out_min`/`out_max` valid pointers when non-null.
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_handoff_bounds(
+    raw: *mut c_void,
+    node: u64,
+    out_min: *mut f64,
+    out_max: *mut f64,
+) -> bool {
+    if raw.is_null() || out_min.is_null() || out_max.is_null() {
+        return false;
+    }
+    let session = &*raw.cast::<AppleGestureSession>();
+    let Some((lo, hi)) = session.handoff_bounds(node) else {
+        return false;
+    };
+    *out_min = lo;
+    *out_max = hi;
+    true
+}
+
 /// Drains up to `cap` queued haptic kinds (`0=Selection,1=Light,2=Medium,3=Commit`) into `out_kinds`.
 ///
 /// # Safety
@@ -537,11 +571,31 @@ mod tests {
             ));
             assert_eq!(out, [0.0, 0.0, 1.0, 0.0, 1.0]);
             assert_eq!(
-                exact_gesture_scroll_arbitration(raw, 1, 2),
+                exact_gesture_scroll_arbitration(raw, pid, 2),
                 SCROLL_BLOCK_INTERCEPT
             );
+            // Multi-node shared session: photo-transform (3 GestureIds) + scroll=handoff detent sheet.
+            let photo = b"photo-transform(min-scale=0.6, max-scale=3.0)";
+            let photo_gid = exact_gesture_register_dsl(raw, 21, photo.as_ptr(), photo.len());
+            assert!(photo_gid > pid);
+            let sheet = b"detents(translate, -240, -120, 0, resistance=0.2, scroll=handoff)";
+            let sheet_gid = exact_gesture_register_dsl(raw, 22, sheet.as_ptr(), sheet.len());
+            assert!(
+                sheet_gid >= photo_gid + 3,
+                "shared session returns real primary GestureId, not ProgramId"
+            );
+            assert_eq!(
+                exact_gesture_scroll_arbitration(raw, sheet_gid, 2),
+                SCROLL_ALLOW_SIMULTANEOUS
+            );
+            let (mut lo, mut hi) = (0.0, 0.0);
+            assert!(exact_gesture_handoff_bounds(raw, 22, &mut lo, &mut hi));
+            assert_eq!((lo, hi), (-240.0, 0.0));
+            assert!(!exact_gesture_handoff_bounds(raw, 20, &mut lo, &mut hi));
             assert_eq!(exact_gesture_next_deadline(raw), -1.0);
             exact_gesture_detach_node(raw, 20);
+            exact_gesture_detach_node(raw, 21);
+            exact_gesture_detach_node(raw, 22);
             exact_gesture_session_free(raw);
         }
     }

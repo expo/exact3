@@ -38,6 +38,18 @@ export function documentFor(table,raw) {
   const samePath=(a,b)=>{try{return JSON.stringify(a.split('/').map(decodeURIComponent))===JSON.stringify(b.split('/').map(decodeURIComponent));}catch{return false;}};
   const known=table.find(row=>row.head_path&&samePath(row.url,path));if(known)return known;
   const redirect=table.find(row=>row.redirect&&row.pattern===raw);if(redirect)return redirect;
+  const query=raw.includes('?')?raw.slice(raw.indexOf('?')).split('#')[0]:'';
+  for(const row of table) {
+    if(!row.redirect||!row.pattern)continue;
+    let a;try{a=path.split('/').map(decodeURIComponent);}catch{continue;}const b=row.pattern.split('/');
+    if(a.length===b.length&&b.every((s,i)=>s.startsWith(':')?!!a[i]:s===a[i])) {
+      const bound=new Map();
+      b.forEach((s,i)=>{if(s.startsWith(':'))bound.set(s.slice(1),a[i]);});
+      const map=new Map((row.param_map||'').split(',').filter(Boolean).map(p=>p.split('=')));
+      const target=row.redirect.split('/').map(s=>s.startsWith(':')?encodeURIComponent(bound.get(map.get(s.slice(1))??s.slice(1))??''):s).join('/');
+      return {...row,redirect:target+query};
+    }
+  }
   for(const row of table) {
     if(row.notfound||row.url)continue;
     let a;try{a=path.split('/').map(decodeURIComponent);}catch{continue;}const b=row.pattern.split('/');

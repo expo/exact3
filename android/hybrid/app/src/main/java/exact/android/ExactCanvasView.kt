@@ -27,7 +27,9 @@ import android.widget.EdgeEffect
 import android.widget.OverScroller
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * HWUI RenderNode-backed scene canvas with native OverScroller physics, API 35+ adaptive
@@ -46,6 +48,7 @@ class ExactCanvasView(
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val minFlingVel = ViewConfiguration.get(context).scaledMinimumFlingVelocity
     private val maxFlingVel = ViewConfiguration.get(context).scaledMaximumFlingVelocity
+    private val gestures = GestureController(this, scene, density, touchSlop / density)
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val rectFillPaint = Paint().apply { style = Paint.Style.FILL }
@@ -86,7 +89,15 @@ class ExactCanvasView(
     }
 
     fun onSceneUpdated() {
+        if (scene.gesturesChanged) {
+            scene.gesturesChanged = false
+            gestures.syncFromScene()
+        }
         invalidate()
+    }
+
+    fun destroyGestures() {
+        gestures.destroy()
     }
 
     fun onScrollReportComplete(nodeId: Int, hasDelta: Boolean, quietLo: Float, quietHi: Float) {
@@ -303,6 +314,8 @@ class ExactCanvasView(
             wPx <= MAX_RENDER_NODE_PX &&
             hPx <= MAX_RENDER_NODE_PX
 
+        val gt = gestures.transformFor(node.id)
+
         if (shouldCache) {
             val rw = ceil(wPx).toInt().coerceAtLeast(1)
             val rh = ceil(hPx).toInt().coerceAtLeast(1)
@@ -327,14 +340,32 @@ class ExactCanvasView(
                 node.renderDirty = false
             }
             val save = canvas.save()
-            canvas.translate(xPx.roundToInt().toFloat(), yPx.roundToInt().toFloat())
+            if (gt != null && gt.hasNonIdentity()) {
+                canvas.translate(xPx + gt.tx * density, yPx + gt.ty * density)
+                if (gt.rotateDeg != 0f) canvas.rotate(gt.rotateDeg, wPx * 0.5f, hPx * 0.5f)
+                if (gt.scale != 1f) canvas.scale(gt.scale, gt.scale, wPx * 0.5f, hPx * 0.5f)
+                if (gt.opacity < 0.999f) {
+                    canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (gt.opacity * 255f).roundToInt().coerceIn(0, 255))
+                }
+            } else {
+                canvas.translate(xPx.roundToInt().toFloat(), yPx.roundToInt().toFloat())
+            }
             canvas.drawRenderNode(rn)
             canvas.restoreToCount(save)
             return
         }
 
         val save = canvas.save()
-        canvas.translate(xPx, yPx)
+        if (gt != null && gt.hasNonIdentity()) {
+            canvas.translate(xPx + gt.tx * density, yPx + gt.ty * density)
+            if (gt.rotateDeg != 0f) canvas.rotate(gt.rotateDeg, wPx * 0.5f, hPx * 0.5f)
+            if (gt.scale != 1f) canvas.scale(gt.scale, gt.scale, wPx * 0.5f, hPx * 0.5f)
+            if (gt.opacity < 0.999f) {
+                canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (gt.opacity * 255f).roundToInt().coerceIn(0, 255))
+            }
+        } else {
+            canvas.translate(xPx, yPx)
+        }
         drawNodeBody(
             canvas,
             node,
@@ -736,6 +767,9 @@ class ExactCanvasView(
                 downTargetGen = hits.pressableGen
                 downTargetRev = scene.revision
                 activeScrollId = hits.scrollId
+                if (gestures.hasGestures()) {
+                    gestures.onTouchEvent(event, hits.gestureChain(), hits.scrollId)
+                }
                 if (downTargetId != 0 && hits.pressableW > 0f && hits.pressableH > 0f) {
                     isPressingRipple = true
                     rippleStartMs = SystemClock.uptimeMillis()
@@ -750,7 +784,32 @@ class ExactCanvasView(
                 }
                 return true
             }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                if (gestures.hasGestures()) {
+                    val decision = gestures.onTouchEvent(event, SceneNode.EMPTY_INTS, activeScrollId)
+                    if (decision == GestureController.TouchDecision.CLAIMED) {
+                        dragging = false
+                        downTargetId = 0
+                        isPressingRipple = false
+                        rippleStartMs = 0L
+                    }
+                }
+                return true
+            }
             MotionEvent.ACTION_MOVE -> {
+                if (gestures.hasGestures()) {
+                    val decision = gestures.onTouchEvent(event, SceneNode.EMPTY_INTS, activeScrollId)
+                    if (decision == GestureController.TouchDecision.CLAIMED) {
+                        dragging = false
+                        downTargetId = 0
+                        if (isPressingRipple || rippleStartMs != 0L) {
+                            isPressingRipple = false
+                            rippleStartMs = 0L
+                        }
+                        lastY = event.y
+                        return true
+                    }
+                }
                 val dyPx = event.y - lastY
                 val totalDy = abs(event.y - downY)
                 if (!dragging && activeScrollId != 0 && totalDy > touchSlop) {
@@ -784,6 +843,21 @@ class ExactCanvasView(
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                if (gestures.hasGestures()) {
+                    val decision = gestures.onTouchEvent(event, SceneNode.EMPTY_INTS, activeScrollId)
+                    if (decision == GestureController.TouchDecision.CLAIMED) {
+                        dragging = false
+                        downTargetId = 0
+                        if (isPressingRipple) {
+                            isPressingRipple = false
+                            rippleReleaseMs = SystemClock.uptimeMillis()
+                            postInvalidateOnAnimation()
+                        }
+                        velocityTracker?.recycle()
+                        velocityTracker = null
+                        return true
+                    }
+                }
                 if (dragging && activeScrollId != 0) {
                     topEdge.onRelease()
                     bottomEdge.onRelease()
@@ -815,6 +889,9 @@ class ExactCanvasView(
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                if (gestures.hasGestures()) {
+                    gestures.onTouchEvent(event, SceneNode.EMPTY_INTS, activeScrollId)
+                }
                 dragging = false
                 downTargetId = 0
                 isPressingRipple = false
@@ -840,7 +917,11 @@ class ExactCanvasView(
         var pressableH: Float = 0f,
         var pressableRadius: Float = 0f,
         var scrollId: Int = 0,
-    )
+        val gestures: ArrayList<Int> = ArrayList(4),
+    ) {
+        fun gestureChain(): IntArray =
+            if (gestures.isEmpty()) SceneNode.EMPTY_INTS else IntArray(gestures.size) { gestures[it] }
+    }
 
     private fun hitTest(xDp: Float, yDp: Float): HitResult {
         val result = HitResult()
@@ -860,17 +941,38 @@ class ExactCanvasView(
         out: HitResult,
     ): Boolean {
         if (node.inert || node.opacity <= 0f) return false
-        val nx = localX - node.x
-        val ny = localY - node.y
+        val gt = gestures.transformFor(node.id)
+        val nx: Float
+        val ny: Float
+        val sx: Float
+        val sy: Float
+        if (gt != null && gt.hasNonIdentity()) {
+            val cx = node.width * 0.5f
+            val cy = node.height * 0.5f
+            val dx = localX - (node.x + gt.tx + cx)
+            val dy = localY - (node.y + gt.ty + cy)
+            val rad = -gt.rotateDeg * (Math.PI / 180.0)
+            val c = cos(rad).toFloat()
+            val s = sin(rad).toFloat()
+            val sc = gt.scale.coerceAtLeast(0.05f)
+            nx = (dx * c - dy * s) / sc + cx
+            ny = (dx * s + dy * c) / sc + cy
+            sx = screenOffsetX + node.x + gt.tx
+            sy = screenOffsetY + node.y + gt.ty
+        } else {
+            nx = localX - node.x
+            ny = localY - node.y
+            sx = screenOffsetX + node.x
+            sy = screenOffsetY + node.y
+        }
         if (nx < 0f || ny < 0f || nx > node.width || ny > node.height) return false
-        val sx = screenOffsetX + node.x
-        val sy = screenOffsetY + node.y
 
         val childY = if (node.isScrollable) ny + node.scrollY else ny
         val childSy = if (node.isScrollable) sy - node.scrollY else sy
         for (i in node.children.size - 1 downTo 0) {
             val child = scene.nodes[node.children[i]] ?: continue
             if (hitNode(child, nx, childY, sx, childSy, out)) {
+                if (node.gestureSpec.isNotEmpty()) out.gestures.add(node.id)
                 if (out.scrollId == 0 && node.isScrollable) out.scrollId = node.id
                 if (out.pressableId == 0 && node.isPressable && !node.isDisabled) {
                     out.pressableId = node.id
@@ -884,6 +986,7 @@ class ExactCanvasView(
                 return true
             }
         }
+        if (node.gestureSpec.isNotEmpty()) out.gestures.add(node.id)
         if (node.isScrollable && out.scrollId == 0) out.scrollId = node.id
         if (node.isPressable && !node.isDisabled && out.pressableId == 0) {
             out.pressableId = node.id
@@ -895,7 +998,7 @@ class ExactCanvasView(
             out.pressableRadius = node.radiusTL
             return true
         }
-        return node.isScrollable || node.bgColor != 0
+        return node.gestureSpec.isNotEmpty() || node.isScrollable || node.bgColor != 0
     }
 
     private val axProvider = object : AccessibilityNodeProvider() {

@@ -16,6 +16,7 @@ void exact_revision_release(void *);
 bool exact_session_press(void *, const ExactSceneTarget *);
 bool exact_session_text(void *, const ExactSceneTarget *, const uint8_t *, size_t);
 bool exact_session_back(void *);
+bool exact_session_dismiss_modal(void *, uint64_t, uint32_t);
 bool exact_session_run(void *);
 bool exact_session_acknowledge(void *, const ExactSceneAcknowledgement *);
 void exact_session_keep_turns(void *);

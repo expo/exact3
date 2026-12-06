@@ -21,6 +21,8 @@ use exact_plan::launch_set::LaunchSet;
 use exact_plan::Plan;
 #[cfg(exact_core_product)]
 use exact_scene::text::AxisOffer;
+#[cfg(exact_native)]
+use exact_scene::Gesture;
 #[cfg(exact_core_product)]
 use exact_scene::TextStyle;
 use exact_scene::{
@@ -38,7 +40,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[cfg(exact_core_product)]
 mod core_engine;
-
+pub mod gestures;
 #[cfg(target_os = "android")]
 mod jni;
 
@@ -659,7 +661,26 @@ impl Session {
                 }
             }
         }
-        self.encode_nodes(revision, generation, true, &[], &[], &node_ids);
+        #[allow(unused_mut)]
+        let mut gestures: Vec<(u32, String)> = Vec::new();
+        #[cfg(exact_native)]
+        for &(id, _) in &node_ids {
+            if let Some((_, spec)) = self.snapshot.row::<Gesture>(id) {
+                if !spec.is_empty() {
+                    gestures.push((id, spec.clone()));
+                }
+            }
+        }
+        self.encode_nodes(
+            revision,
+            generation,
+            true,
+            &[],
+            &[],
+            &node_ids,
+            &gestures,
+            &[],
+        );
     }
 
     fn encode_delta(&mut self, rev: &Revision, renewed: &[u32], force_whole: bool) {
@@ -921,6 +942,49 @@ impl Session {
             }
         }
 
+        #[allow(unused_mut)]
+        let mut gesture_updates: Vec<(u32, String)> = Vec::new();
+        #[allow(unused_mut)]
+        let mut removed_gestures: Vec<u32> = Vec::new();
+        #[cfg(exact_native)]
+        {
+            if whole {
+                for &(id, _) in &node_entries {
+                    if let Some((_, spec)) = self.snapshot.row::<Gesture>(id) {
+                        if !spec.is_empty() {
+                            gesture_updates.push((id, spec.clone()));
+                        }
+                    }
+                }
+            } else {
+                let mut g_seen: BTreeSet<u32> = BTreeSet::new();
+                for row in &rev.gestures {
+                    if g_seen.insert(row.node) {
+                        if let Some((_, spec)) = self.snapshot.row::<Gesture>(row.node) {
+                            gesture_updates.push((row.node, spec.clone()));
+                        }
+                    }
+                }
+                for &(id, mask) in &node_entries {
+                    if mask == MASK_ALL && g_seen.insert(id) {
+                        if let Some((_, spec)) = self.snapshot.row::<Gesture>(id) {
+                            if !spec.is_empty() {
+                                gesture_updates.push((id, spec.clone()));
+                            }
+                        }
+                    }
+                }
+                for r in &rev.removals {
+                    if r.table == Table::Gesture as u32 {
+                        let id = r.key as u32;
+                        if self.snapshot.row::<Gesture>(id).is_none() {
+                            removed_gestures.push(id);
+                        }
+                    }
+                }
+            }
+        }
+
         self.encode_nodes(
             rev.header.revision,
             rev.header.generation,
@@ -928,9 +992,12 @@ impl Session {
             &removed,
             renewed,
             &node_entries,
+            &gesture_updates,
+            &removed_gestures,
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn encode_nodes(
         &mut self,
         revision: u64,
@@ -939,6 +1006,8 @@ impl Session {
         removed: &[u32],
         renewed: &[u32],
         node_entries: &[(u32, u8)],
+        gesture_updates: &[(u32, String)],
+        removed_gestures: &[u32],
     ) {
         let dark = self.dark;
         let mut buf = std::mem::take(&mut self.delta_buf);
@@ -1242,6 +1311,17 @@ impl Session {
                 push_str(&mut buf, placeholder);
             }
         }
+
+        push_u32(&mut buf, gesture_updates.len() as u32);
+        for (id, spec) in gesture_updates {
+            push_u32(&mut buf, *id);
+            push_str(&mut buf, spec);
+        }
+        push_u32(&mut buf, removed_gestures.len() as u32);
+        for &id in removed_gestures {
+            push_u32(&mut buf, id);
+        }
+
         self.delta_buf = buf;
     }
 }
@@ -1303,162 +1383,4 @@ fn push_str(buf: &mut Vec<u8>, s: &str) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn find_scroll(snap: &Snapshot, id: u32) -> Option<u32> {
-        let item = snap.item(id)?;
-        if item.node.flags & flag::SCROLLS != 0 {
-            return Some(id);
-        }
-        for &c in &item.children {
-            if let Some(found) = find_scroll(snap, c) {
-                return Some(found);
-            }
-        }
-        None
-    }
-
-    #[test]
-    fn seeded_dropped_quiet_interval_is_detected() {
-        let src = r##"
-shape Row
-  id: string
-  title: string
-
-source fetchRows() as shape Row[200]
-  url "http://127.0.0.1:8787/rows"
-
-component App
-  resource rows = fetchRows() as shape Row[200] else empty()
-  view
-    column width="100%" height="100%"
-      list virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=48
-        for row in rows key=row.id
-          column width="100%" height=48
-            text row.title
-"##;
-        let plan = contract::compile(src).unwrap().encode();
-        let viewport = Viewport {
-            width: 390.0,
-            height: 844.0,
-            font: 16.0,
-        };
-        let mut session =
-            Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
-        let _ = session.take_delta();
-        let reqs = session.take_http_requests();
-        let rows: Vec<String> = (1..=100)
-            .map(|i| format!(r#"{{"id":"r-{i}","title":"Item #{i}"}}"#))
-            .collect();
-        let body = format!("[{}]", rows.join(",")).into_bytes();
-        assert!(session.complete_http(
-            reqs[0].id,
-            200,
-            vec![("content-type".into(), "application/json".into())],
-            body,
-            10,
-        ));
-        let _ = session.take_delta();
-        let list_id = session
-            .roots()
-            .iter()
-            .copied()
-            .find_map(|root| find_scroll(session.snapshot(), root))
-            .expect("list node");
-        assert!(session.scroll(list_id, 1.0, 15));
-        let _ = session.take_delta();
-        assert!(session.quiet_interval(list_id).is_some());
-        session.seed_drop_quiet_interval = true;
-        assert!(session.quiet_interval(list_id).is_none());
-    }
-
-    #[test]
-    fn dark_mode_switches_light_dark_paint_and_refuses_seeded_ignore() {
-        let src = r##"
-component App
-  view
-    column width="100%" height="100%" background-color="Canvas"
-      text "Theme" color="CanvasText"
-"##;
-        let plan = contract::compile(src).unwrap().encode();
-        let viewport = Viewport {
-            width: 390.0,
-            height: 844.0,
-            font: 16.0,
-        };
-        let mut session =
-            Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
-        let light_delta = session.take_delta().expect("initial light delta").to_vec();
-        assert_eq!(light_delta[12], 1);
-        assert!(session.set_dark(true), "dark toggle registers change");
-        let dark_delta = session
-            .take_delta()
-            .expect("dark theme refresh delta")
-            .to_vec();
-        assert_eq!(dark_delta[12], 1, "theme flip emits whole refresh delta");
-        assert_ne!(
-            light_delta, dark_delta,
-            "dark theme encodes distinct palette colors"
-        );
-        assert!(!session.set_dark(true), "same scheme is a no-op");
-        assert!(session.take_delta().is_none());
-
-        session.seed_ignore_dark = true;
-        assert!(
-            !session.set_dark(false),
-            "seeded dark ignore suppresses theme toggle"
-        );
-    }
-
-    #[test]
-    fn incremental_delta_omits_unchanged_fields_and_seeded_full_is_larger() {
-        let src = r##"
-component App
-  state count = 0
-  action inc
-    count = count + 1
-  view
-    column width="100%" height="100%" background-color="Canvas"
-      button press=inc testId="inc-btn"
-        text `Count: ${count}` color="CanvasText" testId="count-label"
-"##;
-        let plan = contract::compile(src).unwrap().encode();
-        let viewport = Viewport {
-            width: 390.0,
-            height: 844.0,
-            font: 16.0,
-        };
-        let mut session =
-            Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
-        let _ = session.take_delta().expect("initial whole");
-        fn find_pressable(snap: &Snapshot, id: u32) -> Option<(u32, u32)> {
-            let item = snap.item(id)?;
-            if item.node.flags & flag::PRESSABLE != 0 {
-                return Some((id, item.node.generation));
-            }
-            item.children.iter().find_map(|&c| find_pressable(snap, c))
-        }
-        let btn = session
-            .roots()
-            .iter()
-            .copied()
-            .find_map(|root| find_pressable(session.snapshot(), root))
-            .expect("pressable button");
-        let rev = session.snapshot().header.revision;
-        assert!(session.press(rev, btn.0, btn.1, 10));
-        let compact = session.take_delta().expect("compact delta").to_vec();
-        assert_eq!(compact[12], 0, "incremental delta");
-
-        session.seed_force_full_delta = true;
-        let rev2 = session.snapshot().header.revision;
-        assert!(session.press(rev2, btn.0, btn.1, 20));
-        let full = session.take_delta().expect("seeded full delta").to_vec();
-        assert!(
-            compact.len() < full.len(),
-            "compact bitmask delta ({}) must be smaller than seeded full delta ({})",
-            compact.len(),
-            full.len()
-        );
-    }
-}
+mod tests;

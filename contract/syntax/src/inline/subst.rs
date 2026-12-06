@@ -67,6 +67,11 @@ pub(super) struct Subst<'m, T> {
     /// caller's own names, which the callee never reads; the component's
     /// names, when lifting substitutes them into caller and callee alike.
     callee: Option<&'m BTreeMap<String, T>>,
+    /// Route-component resources lifted into visit-keyed root `each` resources:
+    /// `pending(r)`, `failed(r)`, `failure(r)` and `refresh r` name the lifted
+    /// resource identifier even though value reads of `r` expand to the
+    /// visit-lookup expression.
+    resources: Option<&'m BTreeMap<String, String>>,
 }
 
 impl<'m, T: SubstitutionValue> Subst<'m, T> {
@@ -79,7 +84,22 @@ impl<'m, T: SubstitutionValue> Subst<'m, T> {
             value_only: BTreeSet::new(),
             records,
             callee: None,
+            resources: None,
         }
+    }
+
+    pub(super) fn with_resources(mut self, resources: &'m BTreeMap<String, String>) -> Self {
+        if !resources.is_empty() {
+            self.resources = Some(resources);
+        }
+        self
+    }
+
+    fn resource_name(&self, name: &str) -> Option<&str> {
+        if self.binders.iter().any(|(b, _)| b == name) {
+            return None;
+        }
+        self.resources?.get(name).map(String::as_str)
     }
 
     /// The same substitution, and `map` into the bodies of the calls it
@@ -213,6 +233,17 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
             None => e.clone(),
         },
         Expr::Call(n, args, span) => {
+            if matches!(n.as_str(), "pending" | "failed" | "failure") {
+                if let [Expr::Ident(target, target_span)] = args.as_slice() {
+                    if let Some(lifted) = s.resource_name(target) {
+                        return Expr::Call(
+                            n.clone(),
+                            vec![Expr::Ident(lifted.to_owned(), *target_span)],
+                            *span,
+                        );
+                    }
+                }
+            }
             let args: Vec<Expr> = args.iter().map(|a| subst_expr(a, s)).collect();
             if !s.calls || s.value_only.contains(n) || s.records.contains(n) || s.binds_call(n) {
                 return Expr::Call(n.clone(), args, *span);
@@ -428,11 +459,15 @@ pub(super) fn subst_stmts(
             },
             Stmt::Refresh { target, span } => Stmt::Refresh {
                 // A name that stands for another resource (a child's device
-                // fact, the root's `name@Component`) refreshes that one.
-                target: match s.get(target) {
-                    Some(Replacement::Name(name)) => name.to_owned(),
-                    Some(Replacement::Expr(Expr::Ident(name, _))) => name.clone(),
-                    _ => target.clone(),
+                // fact or a lifted route resource) refreshes that one.
+                target: if let Some(lifted) = s.resource_name(target) {
+                    lifted.to_owned()
+                } else {
+                    match s.get(target) {
+                        Some(Replacement::Name(name)) => name.to_owned(),
+                        Some(Replacement::Expr(Expr::Ident(name, _))) => name.clone(),
+                        _ => target.clone(),
+                    }
                 },
                 span: *span,
             },
@@ -498,6 +533,7 @@ pub(super) fn subst_stmts(
                         let mut deep = Subst::new(map, s.records)
                             .with_value_only(&s.value_only)
                             .into_calls(map);
+                        deep.resources = s.resources;
                         deep.calls = s.calls;
                         inner.extend(subst_stmts(&body[params..], &mut deep, names));
                     }

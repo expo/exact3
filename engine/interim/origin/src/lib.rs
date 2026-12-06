@@ -38,15 +38,18 @@ use exact_engine_interim::{
 use exact_plan::collection::{Admission, CollectionPlan, Declaration, SERVED};
 use exact_plan::{Code, Opcode, Plan, SlotsId, SlotsRow, TypeKind, TypesId, TypesRow, Value};
 use exact_runner::runner::{
-    DrawRefusal, Draws, Field, Head, Op, OriginAnswer, OriginCounts, OriginState, OriginWork,
-    Point, PortRefusal, ProjectedOrderLinks, RecordedDraw, WindowLinks, RECOVERY,
+    CaptureEntry, DrawRefusal, Draws, Field, Head, Op, OriginAnswer, OriginCounts, OriginState,
+    OriginWork, Point, PortRefusal, ProjectedOrderLinks, RecordedDraw, WindowLinks, RECOVERY,
 };
 use exact_runner::{Outcome, RequestOut, Runner};
 use std::collections::BTreeMap;
 
 pub use catalog::{catalog, descriptor, shape_id};
 pub use exact_engine_interim::Application;
-pub use links::{CollectionLinks, SelectedCollection};
+pub use exact_runner::runner::notebook_write_stamps;
+pub use links::{
+    reads_elapsed_clock, reads_wall_clock, ClockEntries, CollectionLinks, SelectedCollection,
+};
 pub use served::{ServedCounts, SourceCapability};
 
 mod application;
@@ -89,6 +92,8 @@ fn set_places(
 pub struct OriginSource<A: Application = Declared> {
     application: A,
     state: Option<Box<OriginState>>,
+    /// The capture the collection links selected: stamped only for Notebook's write stamps.
+    capture: CaptureEntry<Self>,
     /// The latest delivery, whose projection an owed publication carries.
     owed_by: Ticket,
     /// An accepted turn left a publication due; the public entry runs it once it returns.
@@ -128,6 +133,7 @@ impl<A: Application> Answering for OriginSource<A> {
         Self {
             application: A::fresh(),
             state: None,
+            capture: CaptureEntry::PLAIN,
             owed_by: 0,
             due: false,
         }
@@ -231,12 +237,13 @@ struct Door {
     issued: BTreeMap<Ticket, Issued>,
 }
 
-struct Pending {
+struct Pending<A: Application = Declared> {
     declaration: Declaration,
     window: SlotsId,
     key_index: usize,
     window_links: Option<&'static WindowLinks>,
     projected: Option<(usize, bool, &'static ProjectedOrderLinks)>,
+    capture: CaptureEntry<OriginSource<A>>,
     sets: BTreeMap<usize, Vec<u32>>,
     epoch: u64,
     draws: Draws,
@@ -250,7 +257,7 @@ pub struct Collecting<A: Application = Declared> {
     app_id: String,
     collection: records::CollectionId,
     shape: u32,
-    pending: Option<Pending>,
+    pending: Option<Pending<A>>,
     viewport: Viewport,
     fields: Vec<RowField>,
     check_window: Option<links::CheckWindow>,
@@ -345,7 +352,7 @@ impl Collecting {
                     CollectionPlan::decode_extended,
                 )
             },
-            CollectionLinks::for_plan,
+            CollectionLinks::for_admitted_plan,
             inner,
         )
     }
@@ -356,13 +363,21 @@ impl Collecting {
         viewport: Viewport,
         origin: Origin,
         read_plan: links::ReadPlan,
-        select: impl FnOnce(&Declaration) -> CollectionLinks,
+        select: impl FnOnce(&CollectionPlan) -> CollectionLinks,
         inner: impl FnOnce(Plan, &CollectionPlan) -> Result<Calling<OriginSource>, String>,
     ) -> Result<Self, String> {
         let opened = read_plan(envelope, Admission::Open).map_err(|e| e.to_string())?;
-        let links = select(opened.declaration());
-        links.check(opened.declaration())?;
-        Self::open_checked(&opened, links, session, viewport, origin, inner)
+        let links = select(&opened);
+        links.check(&opened)?;
+        Self::open_checked(
+            &opened,
+            links,
+            links.capture(),
+            session,
+            viewport,
+            origin,
+            inner,
+        )
     }
 
     /// Open with the admitted plan and selection already checked before durable startup.
@@ -373,7 +388,15 @@ impl Collecting {
         origin: Origin,
         inner: impl FnOnce(Plan, &CollectionPlan) -> Result<Calling<OriginSource>, String>,
     ) -> Result<Self, String> {
-        Self::opened_with_application(selection, session, viewport, origin, inner)
+        Self::open_checked(
+            selection.plan(),
+            selection.links,
+            selection.links.capture(),
+            session,
+            viewport,
+            origin,
+            inner,
+        )
     }
 }
 
@@ -386,9 +409,15 @@ impl<A: Application> Collecting<A> {
         origin: Origin,
         inner: impl FnOnce(Plan, &CollectionPlan) -> Result<Calling<OriginSource<A>>, String>,
     ) -> Result<Self, String> {
+        let capture = if selection.links.has_write_stamps() {
+            CaptureEntry::STAMPED
+        } else {
+            CaptureEntry::PLAIN
+        };
         Self::open_checked(
             selection.plan(),
             selection.links,
+            capture,
             session,
             viewport,
             origin,
@@ -399,6 +428,7 @@ impl<A: Application> Collecting<A> {
     fn open_checked(
         opened: &CollectionPlan,
         links: CollectionLinks,
+        capture: CaptureEntry<OriginSource<A>>,
         session: u64,
         viewport: Viewport,
         origin: Origin,
@@ -460,6 +490,7 @@ impl<A: Application> Collecting<A> {
                 key_index,
                 window_links: links.window,
                 projected,
+                capture,
                 sets,
                 epoch: origin.epoch,
                 draws: origin.draws,
@@ -533,6 +564,22 @@ impl<A: Application> Collecting<A> {
     /// The runner, for a check that reads its slots and journal.
     pub fn runner(&self) -> Option<&Runner<OriginSource<A>>> {
         self.engine.selected_runner_ref()
+    }
+
+    /// Lend the open origin runner the release host's sample of elapsed time.
+    pub fn live_clock(&mut self, sample: Box<dyn FnMut() -> f64>) -> Verdict {
+        let Some(runner) = self.engine.selected_runner() else {
+            return Verdict::Ended;
+        };
+        runner.set_live_clock(Some(sample));
+        Verdict::Accepted
+    }
+
+    /// Settle every timer due by `cutoff_ms` on the live clock independently of its current
+    /// reading, preserving the first refusal, then publish what its turns left owed.
+    pub fn clock_to(&mut self, cutoff_ms: f64) -> Verdict {
+        let verdict = self.engine.clock_to(cutoff_ms);
+        self.publish_due(verdict)
     }
 
     /// Whether `reply` to `capability`'s work fits what is outstanding, as the door checks
@@ -1072,34 +1119,7 @@ impl<A: Application> Engine for Collecting<A> {
         self.engine.take_revision()
     }
     fn open(&mut self, url: &str) -> Result<String, Refusal> {
-        let opened = self.engine.open(url);
-        self.publish_due(Verdict::Accepted);
-        let opened = opened?;
-        if let Some(pending) = self.pending.take() {
-            let height = self.viewport.height as f64;
-            let data = self
-                .engine
-                .selected_runner()
-                .expect("an opened engine has a runner")
-                .data();
-            let state = OriginState::new(
-                pending.declaration,
-                pending.window,
-                pending.key_index,
-                pending.sets,
-                height,
-                pending.epoch,
-                pending.draws,
-            );
-            data.state = Some(Box::new(
-                state
-                    .with_window_links(pending.window_links)
-                    .with_projected_order(pending.projected),
-            ));
-            // The source is asked as the app opens, beside the window read of stored rows.
-            self.ask_served();
-        }
-        Ok(opened)
+        self.open_selected(url)
     }
     fn url(&self) -> String {
         self.engine.url()
@@ -1112,6 +1132,40 @@ impl<A: Application> Engine for Collecting<A> {
     }
     fn forget_turns(&mut self, before: u64) {
         self.engine.forget_turns(before)
+    }
+}
+
+impl<A: Application> Collecting<A> {
+    fn open_selected(&mut self, url: &str) -> Result<String, Refusal> {
+        let opened = self.engine.open(url);
+        self.publish_due(Verdict::Accepted);
+        let opened = opened?;
+        if let Some(pending) = self.pending.take() {
+            let height = self.viewport.height as f64;
+            let runner = self
+                .engine
+                .selected_runner()
+                .expect("an opened engine has a runner");
+            let data = runner.data();
+            let state = OriginState::new(
+                pending.declaration,
+                pending.window,
+                pending.key_index,
+                pending.sets,
+                height,
+                pending.epoch,
+                pending.draws,
+            );
+            data.capture = pending.capture;
+            data.state = Some(Box::new(
+                state
+                    .with_window_links(pending.window_links)
+                    .with_projected_order(pending.projected),
+            ));
+            // The source is asked as the app opens, beside the window read of stored rows.
+            self.ask_served();
+        }
+        Ok(opened)
     }
 }
 

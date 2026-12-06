@@ -560,6 +560,7 @@ pub(crate) fn launch_prepared<D: Door, A: Application>(
     };
     let envelope = compiled.envelope.clone();
     let identity = identity(app);
+    let collection = CollectionLinks::for_admitted_plan(&compiled.plan);
     let open = move |launched: Launched, selection| {
         let origin = Origin {
             app_id: launched.app_id,
@@ -570,8 +571,7 @@ pub(crate) fn launch_prepared<D: Door, A: Application>(
     };
     let refused = |why| rendered(app, &app_id, why);
     let directory = collection_directory(&app_id, &name);
-    let order_entries = |declaration: &exact_plan::collection::Declaration| {
-        let collection = CollectionLinks::for_plan(declaration);
+    let order_entries = move |_: &exact_plan::collection::Declaration| {
         let writer = if collection.has_projected_order() {
             ProjectedOrigin::LINKS
         } else {
@@ -655,9 +655,6 @@ pub(crate) fn rendered(app: &Path, app_id: &str, refused: StartRefused) -> Strin
             format!("the collection `{name}` cannot open {path}: {reason}")
         }
         Why::Catalog(why) | Why::Engine(why) | Why::Envelope(why) => why,
-        Why::Links => {
-            exact_plan::collection::Error::ProductLinks { name: refused.name }.to_string()
-        }
         Why::AccountDirectory => format!(
             "the collection `{name}` cannot open {path}: select a host with an account-capable directory"
         ),

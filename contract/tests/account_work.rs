@@ -1,4 +1,4 @@
-use exact_plan::collection::{AccountFrameWork, Admission, CollectionPlan, DIGEST};
+use exact_plan::collection::{AccountFrameWork, Admission, CollectionPlan, ORIGIN_ORDER_DIGEST};
 use std::fmt::Write;
 use std::time::Instant;
 
@@ -74,7 +74,7 @@ fn account_framing_has_constant_work() {
     }
     let (plan, envelope) =
         super::compile_account_work(include_str!("../../apps/notebook/app.contract"), 0);
-    assert_eq!(envelope[4..12], DIGEST.to_le_bytes());
+    assert_eq!(envelope[4..12], ORIGIN_ORDER_DIGEST.to_le_bytes());
     assert!(
         CollectionPlan::decode_account(&envelope, Admission::Open, CollectionPlan::decode).is_err()
     );

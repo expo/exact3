@@ -229,8 +229,16 @@ type TaggedEnumVariant = (String, Vec<(String, Ty)>);
 pub struct Shapes {
     /// Checked app route table, when declared. @ref LLP 1038 D2/D3.
     pub routes: Option<exact_route::Table>,
+    /// Declared router slot name (`routes <slot>`), when declared.
+    pub route_slot: Option<String>,
+    /// Components bound directly to declarative routes (`LLP 1212` D2).
+    pub route_components: std::collections::BTreeSet<String>,
     /// Declared typed path parameters `(route_name, param_name) -> kind` (`LLP 1209` D2).
     pub route_param_kinds: BTreeMap<(String, String), contract_syntax::RouteParamKindAst>,
+    /// Declared typed query parameters `(route_name, query_name) -> kind` (`LLP 1212` D2).
+    pub route_query_kinds: BTreeMap<(String, String), contract_syntax::RouteParamKindAst>,
+    /// Declared tab root route names (`LLP 1212` E5).
+    pub route_tabs: std::collections::BTreeSet<String>,
     /// Shape name → fields in order.
     pub map: BTreeMap<String, Vec<(String, Ty)>>,
     /// Declared payload-bearing `enum`s: name → variants `(variant, [(field, ty)])`.
@@ -624,6 +632,17 @@ impl Types {
                 Ref::Action(i as u32),
                 Ty::Action(ct.actions[i].clone()),
             ));
+        }
+        if self.shapes.route_components.contains(&c.name) {
+            if let Some(slot) = &self.shapes.route_slot {
+                if !names.iter().any(|(n, _, _)| n == slot) {
+                    names.push((
+                        slot.clone(),
+                        Ref::Slot(u32::MAX),
+                        Ty::Record("Router".into()),
+                    ));
+                }
+            }
         }
         let mut scope = Scope {
             component: Arc::from(c.name.as_str()),
@@ -1356,19 +1375,23 @@ fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
     // must not open N requests, and only the root has a clock — but it may
     // read the device's facts, which open none (`DEVICE_FACTS`).
     for c in file.components.iter().skip(1) {
+        let is_route_comp = types.shapes.route_components.contains(&c.name);
         let data = c
             .resources
             .iter()
             .any(|r| !contract_syntax::inline::reads_device(r));
-        if data || !c.mutations.is_empty() || !c.tasks.is_empty() {
-            let span = c
-                .resources
-                .iter()
-                .find(|r| !contract_syntax::inline::reads_device(r))
-                .map(|r| r.span)
-                .or(c.mutations.first().map(|m| m.span))
-                .or(c.tasks.first().map(|t| t.span))
-                .unwrap_or(c.span);
+        if (!is_route_comp && data) || !c.mutations.is_empty() || !c.tasks.is_empty() {
+            let span = if !is_route_comp {
+                c.resources
+                    .iter()
+                    .find(|r| !contract_syntax::inline::reads_device(r))
+                    .map(|r| r.span)
+            } else {
+                None
+            }
+            .or(c.mutations.first().map(|m| m.span))
+            .or(c.tasks.first().map(|t| t.span))
+            .unwrap_or(c.span);
             sink.push(TypeError {
                 id: "type-child-resource",
                 // The rule and the root lead: a root written
@@ -1376,6 +1399,56 @@ fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
                 message: tasks::child_owns(&file.components[0].name, c),
                 span,
             });
+        } else if is_route_comp && data {
+            let state_names: std::collections::BTreeSet<&str> =
+                c.states.iter().map(|s| s.name.as_str()).collect();
+            let resolved_derives = contract_syntax::inline::resolved_derives(c).unwrap_or_default();
+            let state_derives: std::collections::BTreeSet<&str> = resolved_derives
+                .iter()
+                .filter(|(_, e)| {
+                    e.walk().any(
+                        |n| matches!(n, Expr::Ident(id, _) if state_names.contains(id.as_str())),
+                    )
+                })
+                .map(|(d, _)| d.name.as_str())
+                .collect();
+            for r in c
+                .resources
+                .iter()
+                .filter(|r| !contract_syntax::inline::reads_device(r))
+            {
+                if r.keep {
+                    sink.push(TypeError {
+                        id: "type-route-resource-keep",
+                        message: format!(
+                            "route resource `{}` is visit-owned and cannot declare `keep`",
+                            r.name
+                        ),
+                        span: r.span,
+                    });
+                }
+                for expr in r.args.iter().chain(&r.gate) {
+                    if let Some(bad) = expr.walk().find_map(|n| match n {
+                        Expr::Ident(id, sp)
+                            if state_names.contains(id.as_str())
+                                || state_derives.contains(id.as_str()) =>
+                        {
+                            Some((id.as_str(), *sp))
+                        }
+                        _ => None,
+                    }) {
+                        sink.push(TypeError {
+                            id: "type-route-resource-state",
+                            message: format!(
+                                "route resource `{}` cannot read visit-local state `{}`: pass it as a route query parameter or root state",
+                                r.name, bad.0
+                            ),
+                            span: bad.1,
+                        });
+                        break;
+                    }
+                }
+            }
         }
     }
     for c in file.components.iter().skip(1) {

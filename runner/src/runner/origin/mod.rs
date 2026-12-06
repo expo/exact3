@@ -7,13 +7,15 @@
 //! crate gives shared drop glue another caller, which changes an ordinary inlining decision
 //! before link-time optimisation drops the function.
 //!
-//! The ordinary runner reaches this module at one point only, an `#[inline(always)]` call
-//! that matches `D::origin_hooks()` and so folds away for an ordinary source:
-//! `Runner::run_action_inner` evaluates an action body through [`Runner::eval_action`].
+//! The ordinary runner reaches this module at three points only, each a match on
+//! `D::origin_hooks()` that folds away for an ordinary source: `Runner::run_action_inner`
+//! evaluates an action body through an `#[inline(always)]` [`Runner::eval_action`], and the
+//! boot and router installation check the runner's links through `links::checked!`, whose
+//! origin arm calls the hooks' entry and instantiates nothing for an ordinary source.
 //! The fed region and the status slots need no hook: the selected engine gives its plan
 //! one root slot that holds the presented window and points the declared repeat at it, and
-//! status projections are ordinary slot writes. When changing that call site, keep
-//! `commit.rs`'s line count: a release links its panic locations.
+//! status projections are ordinary slot writes. When changing a call site, keep its file's
+//! line count (`commit.rs`, `runner.rs`, `links.rs`): a release links its panic locations.
 //!
 //! The runner stages; the selected engine decides, at the public turn's boundary. An
 //! action's reached markers are captured in execution order against the pre-turn
@@ -58,28 +60,86 @@ pub(crate) use projection::{ProjectionReads, ReplyInputs};
 
 type ActionEntry<D> = fn(&Runner<D>, ActionsId, &[u8], &Env<'_>, &[u32]) -> Result<Outcome, Trap>;
 
+/// Whether an admitted plan selects Notebook's increasing write stamps.
+pub fn notebook_write_stamps(opened: &exact_plan::collection::CollectionPlan) -> bool {
+    use exact_plan::collection::{row_field, Operation, ORIGIN};
+    let plan = opened.plan();
+    let declaration = opened.declaration();
+    let Some((field, true)) = declaration.projected_order() else {
+        return false;
+    };
+    let field = plan.field(field);
+    plan.app_id == "com.exact.notebook"
+        && declaration.name == "notes"
+        && declaration.authority == ORIGIN
+        && plan.str(field.name) == "updatedAt"
+        && row_field(plan, field.ty, false) == Some((exact_plan::TypeKind::Number, false))
+        && !declaration.sites.is_empty()
+        && declaration
+            .sites
+            .iter()
+            .all(|site| matches!(site.operation, Operation::Add | Operation::Put))
+        && crate::time::reads_wall_clock(plan)
+}
+
 /// The entries a source with an origin collection selects through
 /// [`DataSource::origin_hooks`]. Each is reached only from that source's runner.
 #[doc(hidden)]
 pub struct OriginHooks<D: DataSource> {
-    /// Evaluate an action body, capturing its write points against the pre-turn snapshot.
-    pub(crate) action: ActionEntry<D>,
+    /// The action entry the source selected: it evaluates an action body, capturing its
+    /// write points against the pre-turn snapshot.
+    action: fn(&D) -> CaptureEntry<D>,
     state: fn(&D) -> Option<&OriginState>,
     state_mut: fn(&mut D) -> Option<&mut OriginState>,
+    /// The check of the runner's links at boot (`links::check_origin`) and
+    /// router requirements (`links::origin_router_requirements`).
+    pub(super) check_boot: fn(RunnerLinks, &crate::Program) -> Result<(), String>,
+    pub(super) router_requirements: fn(&Plan) -> super::links::Required,
 }
 
 impl<D: DataSource> OriginHooks<D> {
-    /// The runner's entries over the source's collection state, once installed.
+    /// The runner's entries over the source's collection state, once installed, and the
+    /// capture `action` reads from the source.
     #[inline]
     pub fn new(
+        action: fn(&D) -> CaptureEntry<D>,
         state: fn(&D) -> Option<&OriginState>,
         state_mut: fn(&mut D) -> Option<&mut OriginState>,
     ) -> Self {
         Self {
-            action: Runner::<D>::capture,
+            action,
             state,
             state_mut,
+            check_boot: super::links::check_origin::<D>,
+            router_requirements: super::links::origin_router_requirements::<D>,
         }
+    }
+}
+
+/// The capture a source holds as its action entry: the plain one, or the one that also
+/// prepares Notebook's increasing write stamps. A source takes the stamped one only from
+/// collection links that select the stamps, so a product of any other selection links
+/// neither their preparation nor a check for it.
+pub struct CaptureEntry<D: DataSource>(ActionEntry<D>);
+
+impl<D: DataSource> CaptureEntry<D> {
+    /// Capture write points and admit them as the collection's order places them.
+    pub const PLAIN: Self = Self(Runner::<D>::capture::<false>);
+    /// [`Self::PLAIN`], each added or put row stamped above the window's leading row.
+    pub const STAMPED: Self = Self(Runner::<D>::capture::<true>);
+}
+
+impl<D: DataSource> Clone for CaptureEntry<D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<D: DataSource> Copy for CaptureEntry<D> {}
+
+impl<D: DataSource> Default for CaptureEntry<D> {
+    fn default() -> Self {
+        Self::PLAIN
     }
 }
 
@@ -259,6 +319,10 @@ pub struct OriginCounts {
     /// Generated add keys materialized as VM values for write-result locals.
     #[cfg(debug_assertions)]
     pub add_result_values: usize,
+    #[cfg(debug_assertions)]
+    pub stamp_floor_reads: usize,
+    #[cfg(debug_assertions)]
+    pub stamped_points: usize,
     /// Rows a point's searches or cutoff check read.
     pub probes: usize,
     /// Retained row references moved to another slot by an effective point.
@@ -305,31 +369,106 @@ struct Named {
     before: (Value, Value),
 }
 
-/// Points staged by one commit, or kept by a public turn's commits that stood.
+/// What a refused admission journals. A flat or unstamped origin holds at most one line; a
+/// stamped origin's reached unnamed sites, with the refusal they report, take one box that
+/// only a stamped write allocates.
 #[derive(Default)]
+enum AdmissionJournal {
+    #[default]
+    None,
+    Line(Box<str>),
+    Unnamed(Box<Unnamed>),
+}
+
+/// A stamped origin's unnamed sites reached in a public turn, and the refusal that stopped it.
+struct Unnamed {
+    sites: Vec<(ActionsId, u32)>,
+    refusal: Option<(&'static str, &'static str)>,
+}
+
+impl AdmissionJournal {
+    /// The refusal a stamped commit recorded, which later commits of its public turn share.
+    fn stamp_refusal(&self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Unnamed(unnamed) => unnamed.refusal,
+            Self::None | Self::Line(_) => None,
+        }
+    }
+}
+
+/// Points staged by one commit, or kept by a public turn's commits that stood. An empty
+/// record admits: only a commit refused at admission clears `admit`.
 struct Staged {
     points: Vec<Point>,
     named: Vec<Named>,
     admit: bool,
-    journal: Option<String>,
+    journal: AdmissionJournal,
     /// The points as the fold applies them, and the run they present.
     steps: Vec<Step>,
     run: Option<Run>,
 }
 
+// The staged and capture records keep the size they had with `admit: bool` and a journal of
+// `Option<String>`, so an origin without write stamps pays no byte for them.
+const _: () = {
+    use std::mem::size_of;
+    #[allow(dead_code)]
+    struct Unstamped {
+        points: Vec<Point>,
+        named: Vec<Named>,
+        admit: bool,
+        journal: Option<String>,
+        steps: Vec<Step>,
+        run: Option<Run>,
+    }
+    #[allow(dead_code)]
+    struct UnstampedCapture {
+        evaluations: u64,
+        staged: Unstamped,
+        kept: Unstamped,
+        draws: Draws,
+        record: Vec<RecordedDraw>,
+        refusal: Option<DrawRefusal>,
+    }
+    assert!(size_of::<AdmissionJournal>() == size_of::<Option<String>>());
+    assert!(size_of::<Staged>() == size_of::<Unstamped>());
+    assert!(size_of::<Capture>() == size_of::<UnstampedCapture>());
+};
+
+impl Default for Staged {
+    fn default() -> Self {
+        Self {
+            points: Vec::new(),
+            named: Vec::new(),
+            admit: true,
+            journal: AdmissionJournal::None,
+            steps: Vec::new(),
+            run: None,
+        }
+    }
+}
+
 impl Staged {
     #[inline]
     fn join(&mut self, later: Staged) {
-        if self.points.is_empty() && self.named.is_empty() {
-            self.admit = later.admit;
-        }
+        // A public turn stands only if every commit it kept was admitted.
+        self.admit &= later.admit;
         self.points.extend(later.points);
         for named in later.named {
             if !self.named.iter().any(|n| n.result == named.result) {
                 self.named.push(named);
             }
         }
-        self.journal = self.journal.take().or(later.journal);
+        match (&mut self.journal, later.journal) {
+            (_, AdmissionJournal::None) => {}
+            (AdmissionJournal::None, other) => self.journal = other,
+            (AdmissionJournal::Unnamed(kept), AdmissionJournal::Unnamed(more)) => {
+                kept.sites.extend(more.sites);
+                kept.refusal = kept.refusal.or(more.refusal);
+            }
+            (AdmissionJournal::Line(_), _)
+            | (AdmissionJournal::Unnamed(_), AdmissionJournal::Line(_)) => {}
+        }
         self.steps.extend(later.steps);
         self.run = later.run.or(self.run.take());
     }
@@ -430,6 +569,10 @@ pub struct ProjectedOrderLinks {
     validate: fn(&OriginState, &[Value], Order) -> Result<(), &'static str>,
     repair: ProjectedBase,
 }
+
+// Three entries: write stamps are selected through the source's action entry, not here.
+const _: () =
+    assert!(std::mem::size_of::<ProjectedOrderLinks>() == 3 * std::mem::size_of::<usize>());
 
 impl ProjectedOrderLinks {
     /// The product entry for a non-default origin order.
@@ -908,7 +1051,9 @@ impl<D: DataSource> Runner<D> {
         E: FnOnce(&[u8], &Env<'_>, &[u32]) -> Result<Outcome, Trap>,
     {
         match D::origin_hooks() {
-            Some(hooks) => (hooks.action)(self, action, self.plan.code(body), env, allowed),
+            Some(hooks) => {
+                ((hooks.action)(&self.data).0)(self, action, self.plan.code(body), env, allowed)
+            }
             None => eval(self.plan.code(body), env, allowed),
         }
     }
@@ -1036,6 +1181,7 @@ impl<D: DataSource> Runner<D> {
                 .retain(|(slot, _)| *slot != result && !(admit && *slot == pending));
         }
         let mut line = None;
+        let mut unnamed_refusal = None;
         if kept.points.is_empty() {
             // Nothing was reached.
         } else if kept.admit {
@@ -1060,7 +1206,15 @@ impl<D: DataSource> Runner<D> {
             state.post_next();
             debug_assert!(state.fold_holds(), "an admission keeps fold(base, edits)");
         } else {
-            line = kept.journal;
+            match kept.journal {
+                AdmissionJournal::None => {}
+                AdmissionJournal::Line(text) => line = Some(text),
+                AdmissionJournal::Unnamed(unnamed) => {
+                    let Unnamed { sites, refusal } = *unnamed;
+                    let why = refusal.expect("a refused stamped turn records its refusal");
+                    unnamed_refusal = Some((state.declaration.name.clone(), why, sites));
+                }
+            }
         }
         if state.owed.is_empty() {
             // Nothing is owed after a turn that stood: it published each refused edit's
@@ -1072,7 +1226,15 @@ impl<D: DataSource> Runner<D> {
             state.reply_status = None;
         }
         if let Some(line) = line {
-            self.log(line);
+            self.log(line.into_string());
+        }
+        if let Some((name, (code, fix), sites)) = unnamed_refusal {
+            for (action, offset) in sites {
+                let action = self.plan.str(self.plan.action(action).name);
+                self.log(format!(
+                    "write to {name} at {action} byte {offset} refused at admission ({code}): {fix}"
+                ));
+            }
         }
         due
     }

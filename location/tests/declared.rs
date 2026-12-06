@@ -98,6 +98,7 @@ fn rows(d: &mut Draw) -> Vec<Declared<'static>> {
                 0 => Some(d.below(n + 2)),
                 _ => None,
             },
+            tab: false,
             notfound: d.below(5) == 0,
         })
         .collect()
@@ -161,6 +162,7 @@ fn an_out_of_range_parent_is_refused_and_a_dot_path_reopens() {
         name,
         pattern,
         parent,
+        tab: false,
         notfound,
     };
     let bad = [row("home", "/", Some(1), false)];
@@ -187,6 +189,7 @@ fn a_fallback_spelling_that_reopens_to_a_refusal_is_refused() {
         name,
         pattern,
         parent: None,
+        tab: false,
         notfound,
     };
     let rows = [

@@ -452,6 +452,7 @@ void exact_session_free(void *s) {
 bool exact_session_press(void *s, const ExactSceneTarget *t) { (void)s; (void)t; return true; }
 bool exact_session_text(void *s, const ExactSceneTarget *t, const uint8_t *b, size_t n) { (void)s; (void)t; (void)b; (void)n; return true; }
 bool exact_session_back(void *s) { (void)s; return true; }
+bool exact_session_dismiss_modal(void *s, uint64_t v, uint32_t c) { (void)s; (void)v; (void)c; return true; }
 bool exact_session_run(void *s) { (void)s; return true; }
 bool exact_session_acknowledge(void *s, const ExactSceneAcknowledgement *a) { (void)s; (void)a; return true; }
 bool exact_session_refuse(void *s, const ExactSceneAcknowledgement *a) { (void)s; (void)a; return true; }

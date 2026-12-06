@@ -346,9 +346,9 @@ fn lookups(inspected: &Value, at: &Lookup<'_>) -> Result<(), Wrong> {
     })?;
     let e = at("lookup no declaration", &["lookup", "app.contract:1:1"])?;
     refused("lookup no declaration", &e, "session.no-target", 13)?;
-    let e = at("lookup what is not mounted", &["lookup", "app.contract:60"])?;
+    let e = at("lookup what is not mounted", &["lookup", "app.contract:80"])?;
     passes("lookup what is not mounted", &e, 13, |r| {
-        r["nodes"] == json!([]) && r["declaration"]["line"] == 60
+        r["nodes"] == json!([]) && r["declaration"]["line"] == 80
     })
     .map(drop)
 }
@@ -626,11 +626,8 @@ fn typed(
 
     let name = "set the gap: one diff, the source's one write";
     let e = set(name, "16")?;
-    let line = |v: &str| {
-        format!(
-            "          column navigationKey=`${{e.id}}` position=\"absolute\" inset=0 gap={v} testId=\"not-found\""
-        )
-    };
+    let line =
+        |v: &str| format!("    column position=\"absolute\" inset=0 gap={v} testId=\"not-found\"");
     let diff = |a: &str, b: &str| json!([format!("-{}", line(a)), format!("+{}", line(b))]);
     let first = passes(name, &e, 7 + step, |r| {
         r["checkpoint"] != before.as_str()

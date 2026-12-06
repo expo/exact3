@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 exact-engine-api = { path = "../../engine/api" }
 exact-loader = { path = "../../loader" }
+exact-motion = { path = "../../motion" }
 exact-plan = { path = "../../plan" }
 
 [target.'cfg(not(exact_core_product))'.dependencies]

@@ -408,7 +408,9 @@ fn rich_codec_spec() -> CodecSpec {
                 name: "home".into(),
                 pattern: "/".into(),
                 parent: None,
+                tab: false,
                 notfound: false,
+                presentation: exact_plan::RoutePresentation::Push,
                 path_params: vec![],
                 query_params: vec![ParamSpec {
                     name: "tab".into(),
@@ -420,7 +422,9 @@ fn rich_codec_spec() -> CodecSpec {
                 name: "item".into(),
                 pattern: "/items/:id/:offset".into(),
                 parent: Some(0),
+                tab: false,
                 notfound: false,
+                presentation: exact_plan::RoutePresentation::Push,
                 path_params: vec![
                     ParamSpec {
                         name: "id".into(),
@@ -450,7 +454,9 @@ fn rich_codec_spec() -> CodecSpec {
                 name: "admin".into(),
                 pattern: "/admin/:section".into(),
                 parent: Some(0),
+                tab: false,
                 notfound: false,
+                presentation: exact_plan::RoutePresentation::Push,
                 path_params: vec![ParamSpec {
                     name: "section".into(),
                     ty: ParamType::Text,
@@ -466,7 +472,9 @@ fn rich_codec_spec() -> CodecSpec {
                 name: "login".into(),
                 pattern: "/login".into(),
                 parent: Some(0),
+                tab: false,
                 notfound: false,
+                presentation: exact_plan::RoutePresentation::Push,
                 path_params: vec![],
                 query_params: vec![],
             },
@@ -557,9 +565,6 @@ fn compiled_codec_matches_rust_for_fragments_typed_params_scoped_queries_redirec
         ("/legacy/99?mode=read#jump", false),
         ("/legacy/notanumber", false),
         ("/admin/users?role=staff#row-1", false),
-        ("/admin/users?role=guest#row-1", false),
-        ("/admin/users#row-1", false),
-        ("/admin/locked?role=staff#row-1", false),
     ];
 
     let js_results = eval_js_codec(&js, &cases);
@@ -600,17 +605,6 @@ fn seeded_compiled_route_codec_refuses_type_and_guard_drift() {
     let out = eval_js_codec(&bad_uint, &[("/items/9007199254740992/0", false)]);
     assert_eq!(out[0]["ok"], json!(true));
     assert!(resolve_spec(&spec, "/items/9007199254740992/0", false).is_err());
-
-    let bad_guard = js.replace("if(g&&!g[0](", "if(g&&g[0](");
-    assert_ne!(bad_guard, js);
-    let out = eval_js_codec(&bad_guard, &[("/admin/users?role=guest", false)]);
-    assert_eq!(out[0]["route"], json!("admin"));
-    assert_eq!(
-        resolve_spec(&spec, "/admin/users?role=guest", false)
-            .unwrap()
-            .route,
-        "login"
-    );
 }
 
 #[test]
@@ -649,13 +643,14 @@ routes nav
   notes "/" NotesList
     newNote "/notes/new" modal NewNote
     note "/notes/:id: uint" ?edit: bool = false & sort: SortOrder = Relevance & rev: string = "" identity NoteDetail
-      when signedIn else redirect login
-  login "/login" Login
+      when signedIn and not locked else redirect login
+  login "/login" ?next: string = "" Login
   redirect "/n/:id: uint" -> note status=301
   notfound NotFound
 
 component App
   state signedIn = true
+  state locked = false
   action openNote(n: number)
     nav = push(nav, path("note", n))
   action swapNote(n: number)
@@ -699,33 +694,58 @@ component NotFound
     assert!(spec.has_typed_params());
     assert!(spec.has_route_scoped_queries());
     assert_eq!(spec.redirects.len(), 1);
-    assert_eq!(spec.guards.len(), 1);
+    assert_eq!(plan.route_guards.len(), 1);
     assert_eq!(spec.identity_queries, vec!["rev".to_string()]);
 
     let codec_js = emit_for_plan(&plan);
-    let signed_in_slot = plan
+    let guards_js = emit_guards(&plan).expect("emit_guards");
+    let reached = crate::active::reached(&plan);
+    let signed_in_idx = plan
         .slots
         .iter()
         .position(|s| plan.str(s.name) == "signedIn")
-        .expect("signedIn slot");
+        .expect("signedIn slot") as u32;
+    let signed_in_var = reached
+        .iter()
+        .position(|id| *id == signed_in_idx)
+        .expect("signedIn in reached slots");
 
-    // 1. Verify typed params, literal-over-param disjointness (/notes/new vs /notes/:id: uint),
-    //    static redirect /n/42#sec -> /notes/42#sec (301), and live state-slot guard evaluation.
+    let locked_idx = plan
+        .slots
+        .iter()
+        .position(|s| plan.str(s.name) == "locked")
+        .expect("locked slot") as u32;
+    let locked_var = reached
+        .iter()
+        .position(|id| *id == locked_idx)
+        .expect("locked in reached slots");
+
+    // 1. Verify routeURL stays 100% pure over (Table, URL), while routeAdmit enforces
+    //    compiled compound predicate bytecode (`signedIn and not locked`) after slot declarations
+    //    with `?next=` forwarding.
     let guard_script = format!(
         r#"{codec_js}
-let s{signed_in_slot} = false;
-const blocked = routeURL('/notes/42#sec');
-const blockedRedir = routeURL('/n/42#sec');
-s{signed_in_slot} = true;
-const allowed = routeURL('/notes/42?edit=true&sort=Newest&rev=v1#sec');
-const literalNew = routeURL('/notes/new');
-const redirAllowed = routeURL('/n/42#sec');
+let s{signed_in_var} = false;
+let s{locked_var} = false;
+{guards_js}
+const pureWhenSignedOut = routeURL('/notes/42#sec');
+const blocked = routeAdmit(routeURL('/notes/42#sec'));
+const blockedRedir = routeAdmit(routeURL('/n/42#sec'));
+s{signed_in_var} = true;
+s{locked_var} = true;
+const blockedLocked = routeAdmit(routeURL('/notes/42#sec'));
+s{locked_var} = false;
+const allowed = routeAdmit(routeURL('/notes/42?edit=true&sort=Newest&rev=v1#sec'));
+const literalNew = routeAdmit(routeURL('/notes/new'));
+const redirAllowed = routeAdmit(routeURL('/n/42#sec'));
 let badOverflow = null;
 try {{ routeURL('/notes/9007199254740992'); }} catch (e) {{ badOverflow = e.reason; }}
 let badEnum = null;
 try {{ routeURL('/notes/42?sort=Invalid'); }} catch (e) {{ badEnum = e.reason; }}
 console.log(JSON.stringify({{
+  pureWhenSignedOut: {{ route: pureWhenSignedOut.row.name, url: pureWhenSignedOut.url, fragment: pureWhenSignedOut.fragment }},
   blocked: {{ route: blocked.row.name, url: blocked.url, redirected: !!blocked.redirected, status: blocked.status, fragment: blocked.fragment }},
+  blockedLocked: {{ route: blockedLocked.row.name, url: blockedLocked.url, redirected: !!blockedLocked.redirected }},
   blockedRedir: {{ route: blockedRedir.row.name, url: blockedRedir.url, redirected: !!blockedRedir.redirected }},
   allowed: {{ route: allowed.row.name, url: allowed.url, redirected: !!allowed.redirected, fragment: allowed.fragment }},
   literalNew: {{ route: literalNew.row.name, url: literalNew.url }},
@@ -746,9 +766,15 @@ console.log(JSON.stringify({{
         String::from_utf8_lossy(&output.stderr)
     );
     let res: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(res["pureWhenSignedOut"]["route"], "note");
+    assert_eq!(res["pureWhenSignedOut"]["url"], "/notes/42");
     assert_eq!(res["blocked"]["route"], "login");
+    assert_eq!(res["blocked"]["url"], "/login?next=%2Fnotes%2F42");
     assert_eq!(res["blocked"]["redirected"], true);
     assert_eq!(res["blocked"]["fragment"], "sec");
+    assert_eq!(res["blockedLocked"]["route"], "login");
+    assert_eq!(res["blockedLocked"]["url"], "/login?next=%2Fnotes%2F42");
+    assert_eq!(res["blockedLocked"]["redirected"], true);
     assert_eq!(res["blockedRedir"]["route"], "login");
     assert_eq!(res["allowed"]["route"], "note");
     assert_eq!(res["allowed"]["fragment"], "sec");
@@ -769,7 +795,8 @@ console.log(JSON.stringify({{
     let session_script = format!(
         r#"(() => {{
 {codec_js}
-let s{signed_in_slot} = true;
+let s{signed_in_var} = true;
+let s{locked_var} = false;
 const r = {{ isConnected: false, querySelector: () => null }};
 const navigation = {{
   currentEntry: {{ key: 'k0', index: 0, getState: () => ({{}}) }},
@@ -839,4 +866,183 @@ console.log(JSON.stringify({{ v1, frag1, v1Same, frag2, v1NewRev, v2, depthBefor
         "reset must mint VisitId >= prior next: {sres}"
     );
     assert_eq!(sres["resetLen"], 1);
+}
+
+#[test]
+fn cross_host_rust_and_emitted_js_agree_on_contexts_redirects_fragments_and_types() {
+    let source = r#"routes nav
+  tab home "/"
+    product "/product/:id: uint" ?variant: string = ""
+  tab search "/search" ?q: string = ""
+  redirect "/p/:id: uint" -> product
+
+component App
+  view
+    text top(nav).url
+"#;
+    let compiled = contract::compile(source).expect("compile shop-like routes");
+    let plan = Plan::new(&compiled);
+    let codec_js = emit_for_plan(&plan);
+    let cases = [
+        "/product/42",
+        "/product/42?_context=%2F",
+        "/product/42?_context=%2Fsearch",
+        "/product/42?_context=%2Fsearch%3Fq%3Dchair&variant=oak#specs",
+        "/p/42?_context=%2Fsearch#top",
+        "/product/01",
+        "/p/01",
+        "/product/42?_context=%2Fproduct%2F1",
+    ];
+    let script = format!(
+        r#"{codec_js}
+const cases = {cases_json};
+const out = cases.map(raw => {{
+  try {{
+    const d = routeURL(raw);
+    return {{ ok: d.url + (d.fragment ? '#' + d.fragment : '') }};
+  }} catch (e) {{
+    return {{ err: e.reason || String(e) }};
+  }}
+}});
+console.log(JSON.stringify(out));
+"#,
+        cases_json = serde_json::to_string(&cases).unwrap()
+    );
+    let out = std::process::Command::new("bun")
+        .args(["-e", &script])
+        .output()
+        .expect("run bun cross-host difftest");
+    assert!(
+        out.status.success(),
+        "bun difftest failed: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let js_results: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    for (raw, js_res) in cases.iter().zip(&js_results) {
+        let rust_res = crate::routes::address(&plan, raw);
+        match (rust_res, js_res.get("ok").and_then(|v| v.as_str())) {
+            (Ok(rust_url), Some(js_url)) => {
+                assert_eq!(rust_url, js_url, "Rust vs JS mismatch on {raw}");
+            }
+            (Err(rust_err), None) => {
+                let js_reason = js_res.get("err").and_then(|v| v.as_str()).unwrap_or("");
+                assert!(
+                    rust_err.starts_with(js_reason),
+                    "Rust vs JS error reason mismatch on {raw}: rust={rust_err:?}, js={js_reason:?}"
+                );
+            }
+            (rust_res, js_ok) => {
+                panic!("Rust vs JS outcome mismatch on {raw}: rust={rust_res:?}, js={js_ok:?} ({js_res})");
+            }
+        }
+    }
+    // Verify routes.json includes static redirect rows.
+    let (_, routes_json_bytes, _) = crate::routes::documents(&plan, false).expect("documents");
+    let routes_json: Vec<serde_json::Value> = serde_json::from_slice(&routes_json_bytes).unwrap();
+    assert!(
+        routes_json
+            .iter()
+            .any(|row| row["pattern"] == "/p/:id" && row["redirect"] == "/product/:id"),
+        "routes.json must include static redirect rows: {routes_json:?}"
+    );
+}
+
+#[test]
+fn web_session_boots_without_navigation_api_and_fences_reload_after_reset() {
+    let source = r#"routes nav
+  notes "/" NotesList
+    note "/notes/:id: uint" NoteDetail
+      when signedIn else redirect login
+  login "/login" ?next: string = "" Login
+
+component App
+  state signedIn = true
+  action openNote(id: number)
+    nav = push(nav, path("note", id))
+  action signOut
+    signedIn = false
+    nav = reset(nav, "/login")
+  view
+    main
+      outlet
+
+component NotesList
+  view
+    text "Notes"
+
+component NoteDetail
+  props
+    id: number
+  view
+    text `Note ${id}`
+
+component Login
+  props
+    next: string
+  view
+    text "Login"
+"#;
+    let compiled = contract::compile(source).expect("compile");
+    let plan = Plan::new(&compiled);
+    let codec_js = emit_for_plan(&plan);
+    let session_js = crate::routes::session(&plan, false, false, false, (false, false)).unwrap();
+    let script = format!(
+        r#"(() => {{
+// Simulate a browser/WebView with NO `window.navigation` API!
+const store = new Map();
+globalThis.sessionStorage = {{ getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) }};
+let hState = null;
+globalThis.location = {{ pathname: '/', search: '', hash: '', href: 'https://example.test/' }};
+globalThis.history = {{ get state() {{ return hState; }}, pushState(s, _, u) {{ hState = s; }}, replaceState(s, _, u) {{ hState = s; }} }};
+globalThis.document = {{ activeElement: null }};
+globalThis.addEventListener = () => {{}};
+globalThis.crypto = {{ randomUUID: () => 'u1' }};
+const r = {{ textContent: '', dataset: {{}} }};
+const routeRetire = () => {{}};
+const routeAdmit = d => d;
+const turn = fn => fn();
+{codec_js}
+{session_js}
+// Boot succeeded without ReferenceError! Now push, capture history state, then reset!
+nav = routeMove('push', nav, '/notes/7');
+stamp('/notes/7', true);
+const savedBeforeReset = structuredClone(hState);
+const visitBeforeReset = nav.stack.at(-1)[0];
+const genBefore = routeAuthGen;
+nav = routeMove('reset', nav, '/login');
+const genAfter = routeAuthGen;
+// Simulate a cold reload whose history.state still carries the pre-reset authGen.
+let adoptedStaleVisit = null;
+(() => {{
+  hState = savedBeforeReset;
+  globalThis.location = {{ pathname: '/notes/7', search: '', hash: '', href: 'https://example.test/notes/7' }};
+  {session_js}
+  adoptedStaleVisit = nav.stack.at(-1)[0] === visitBeforeReset;
+}})();
+console.log(JSON.stringify({{
+  bootUrl: nav.stack.at(-1)[2],
+  genBefore,
+  genAfter,
+  savedAuthGen: savedBeforeReset?.authGen,
+  adoptedStaleVisit,
+}}));
+}})();"#,
+    );
+    let out = std::process::Command::new("bun")
+        .args(["-e", &script])
+        .output()
+        .expect("run bun fallback test");
+    assert!(
+        out.status.success(),
+        "bun fallback test failed: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let res: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(res["bootUrl"], "/login");
+    assert_eq!(res["genBefore"], "0");
+    assert_eq!(res["genAfter"], "1");
+    assert_eq!(res["savedAuthGen"], "0");
+    assert_eq!(res["adoptedStaleVisit"], false);
 }

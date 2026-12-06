@@ -1,10 +1,12 @@
-//! Declarative `routes` outlet expansion and screen-owned resource lifting
-//! (LLP 1209 D2, LLP 1210.002 D2).
+//! Declarative `routes` outlet expansion and visit-owned route resource helpers
+//! (LLP 1209 D2, LLP 1212 D2).
 
-use super::subst::{subst_expr, Subst};
-use crate::ast::{Attr, BinOp, Component, Expr, File, Node, RouteDecl, RoutesDecl, TemplatePart};
+use crate::ast::{
+    Attr, BinOp, Expr, File, IdCarrier, Node, Placeholder, RouteDecl, RoutesDecl, TemplatePart,
+    TypeExpr,
+};
 use crate::Span;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// Internal route entry loop variable synthesized by declarative `outlet` expansion.
 pub const ROUTE_ENTRY_VAR: &str = "@e";
@@ -265,6 +267,18 @@ fn decode_typed_route_value(
 }
 
 fn route_component_args(file: &File, row: &RouteDecl, comp_name: &str) -> Vec<Attr> {
+    route_component_args_for_var(file, row, comp_name, ROUTE_ENTRY_VAR)
+}
+
+/// Build the route prop argument bindings for `comp_name` on `row`, reading
+/// from the entry variable `entry_var` (either `@e` at the outlet or `@rv`
+/// inside a visit-keyed route resource).
+pub(super) fn route_component_args_for_var(
+    file: &File,
+    row: &RouteDecl,
+    comp_name: &str,
+    entry_var: &str,
+) -> Vec<Attr> {
     let span = row.span;
     let Some(comp) = file.components.iter().find(|c| c.name == comp_name) else {
         return Vec::new();
@@ -279,7 +293,7 @@ fn route_component_args(file: &File, row: &RouteDecl, comp_name: &str) -> Vec<At
         if params.contains(&prop.name.as_str()) {
             let raw = Expr::Member(
                 Box::new(Expr::Member(
-                    Box::new(Expr::Ident(ROUTE_ENTRY_VAR.into(), span)),
+                    Box::new(Expr::Ident(entry_var.into(), span)),
                     "params".into(),
                     span,
                 )),
@@ -301,7 +315,7 @@ fn route_component_args(file: &File, row: &RouteDecl, comp_name: &str) -> Vec<At
             let raw = Expr::Call(
                 "searchParam".into(),
                 vec![
-                    Expr::Ident(ROUTE_ENTRY_VAR.into(), span),
+                    Expr::Ident(entry_var.into(), span),
                     Expr::Str(qp.name.clone(), span),
                 ],
                 span,
@@ -323,7 +337,7 @@ fn route_component_args(file: &File, row: &RouteDecl, comp_name: &str) -> Vec<At
             args.push(Attr {
                 name: "url".into(),
                 value: Expr::Member(
-                    Box::new(Expr::Ident(ROUTE_ENTRY_VAR.into(), span)),
+                    Box::new(Expr::Ident(entry_var.into(), span)),
                     "url".into(),
                     span,
                 ),
@@ -333,7 +347,7 @@ fn route_component_args(file: &File, row: &RouteDecl, comp_name: &str) -> Vec<At
         } else if prop.name == "entry" {
             args.push(Attr {
                 name: "entry".into(),
-                value: Expr::Ident(ROUTE_ENTRY_VAR.into(), span),
+                value: Expr::Ident(entry_var.into(), span),
                 span,
                 written: false,
             });
@@ -342,7 +356,7 @@ fn route_component_args(file: &File, row: &RouteDecl, comp_name: &str) -> Vec<At
                 name: "visitId".into(),
                 value: Expr::Template(
                     vec![TemplatePart::Expr(Expr::Member(
-                        Box::new(Expr::Ident(ROUTE_ENTRY_VAR.into(), span)),
+                        Box::new(Expr::Ident(entry_var.into(), span)),
                         "id".into(),
                         span,
                     ))],
@@ -356,23 +370,26 @@ fn route_component_args(file: &File, row: &RouteDecl, comp_name: &str) -> Vec<At
     args
 }
 
-/// If `cond` is `<var>.name == "<route>"`, return `Some((route, var))`.
-pub fn route_arm_match(cond: &Expr) -> Option<(String, String)> {
+/// If `cond` is `<var>.name == "<route>"` for a synthesized outlet entry
+/// variable (`@e` or `@e#N`), return `Some((route, var))`.
+pub(super) fn route_arm_match(cond: &Expr) -> Option<(String, String)> {
+    let check = |base: &Expr, field: &str, name: &str| {
+        if field == "name" {
+            if let Expr::Ident(var, _) = base {
+                if var == ROUTE_ENTRY_VAR || var.starts_with(&format!("{ROUTE_ENTRY_VAR}#")) {
+                    return Some((name.to_owned(), var.clone()));
+                }
+            }
+        }
+        None
+    };
     match cond {
         Expr::Binary(BinOp::Eq, l, r, _) => {
             if let (Expr::Member(base, field, _), Expr::Str(name, _)) = (&**l, &**r) {
-                if field == "name" {
-                    if let Expr::Ident(var, _) = &**base {
-                        return Some((name.clone(), var.clone()));
-                    }
-                }
+                return check(base, field, name);
             }
             if let (Expr::Str(name, _), Expr::Member(base, field, _)) = (&**l, &**r) {
-                if field == "name" {
-                    if let Expr::Ident(var, _) = &**base {
-                        return Some((name.clone(), var.clone()));
-                    }
-                }
+                return check(base, field, name);
             }
             None
         }
@@ -380,362 +397,204 @@ pub fn route_arm_match(cond: &Expr) -> Option<(String, String)> {
     }
 }
 
-/// Whether `expr` reads `<entry_var>` anywhere.
-pub fn mentions_ident(expr: &Expr, name: &str) -> bool {
-    match expr {
-        Expr::Ident(n, _) => n == name,
-        _ => expr
-            .scoped_operands()
-            .any(|(child, binds)| !binds.contains(name) && mentions_ident(child, name)),
-    }
-}
-
-/// Replace free occurrences of `<entry_var>.params.<p>` or `<entry_var>` for a
-/// lifted route-screen resource. In a non-tabbed app, `<entry_var>` becomes
-/// `top(<slot>)`; in a tabbed app, `<entry_var>.params.<p>` reads the active
-/// entry for `<route_name>` across `<slot>.tabs` so covered screens stay cached
-/// across push and tab switches.
-pub fn entry_to_route_root(
-    expr: &Expr,
-    entry_var: &str,
-    slot: &str,
-    route_name: &str,
-    tabbed: bool,
-    records: &BTreeSet<String>,
-) -> Expr {
-    if !tabbed {
-        return entry_to_top(expr, entry_var, slot, records);
-    }
-    rewrite_tabbed_params(expr, entry_var, slot, route_name, records)
-}
-
-fn tabbed_param_expr(slot: &str, route_name: &str, param: &str, span: Span) -> Expr {
-    // match first(slot.tabs.map(t => t.stack.filter(e => e.name == route_name)).flat()) {
-    //   case some(e) => e.params.<param>,
-    //   case none => ""
-    // }
-    let tabs = Expr::Member(
-        Box::new(Expr::Ident(slot.into(), span)),
-        "tabs".into(),
-        span,
-    );
-    let inner_pred = Expr::Arrow {
-        params: vec!["@re".into()],
-        body: Box::new(Expr::Binary(
-            BinOp::Eq,
-            Box::new(Expr::Member(
-                Box::new(Expr::Ident("@re".into(), span)),
-                "name".into(),
-                span,
-            )),
-            Box::new(Expr::Str(route_name.into(), span)),
+/// List of all active `Entry` visits currently on route `route_name`.
+pub(super) fn route_visits_expr(routes: &RoutesDecl, route_name: &str, span: Span) -> Expr {
+    let tabbed = routes.rows.iter().any(|r| r.tab);
+    let all_entries = if tabbed {
+        let tabs = Expr::Member(
+            Box::new(Expr::Ident(routes.slot.clone(), span)),
+            "tabs".into(),
             span,
-        )),
-        span,
-    };
-    let map_fn = Expr::Arrow {
-        params: vec!["@rt".into()],
-        body: Box::new(Expr::Call(
-            "filter".into(),
+        );
+        let map_stacks = Expr::Call(
+            "map".into(),
             vec![
-                Expr::Member(
-                    Box::new(Expr::Ident("@rt".into(), span)),
-                    "stack".into(),
+                tabs,
+                Expr::Arrow {
+                    params: vec!["@rt".into()],
+                    body: Box::new(Expr::Member(
+                        Box::new(Expr::Ident("@rt".into(), span)),
+                        "stack".into(),
+                        span,
+                    )),
                     span,
-                ),
-                inner_pred,
+                },
             ],
             span,
-        )),
+        );
+        Expr::Call("flat".into(), vec![map_stacks], span)
+    } else {
+        Expr::Call(
+            "stack".into(),
+            vec![Expr::Ident(routes.slot.clone(), span)],
+            span,
+        )
+    };
+    Expr::Call(
+        "filter".into(),
+        vec![
+            all_entries,
+            Expr::Arrow {
+                params: vec!["@re".into()],
+                body: Box::new(Expr::Binary(
+                    BinOp::Eq,
+                    Box::new(Expr::Member(
+                        Box::new(Expr::Ident("@re".into(), span)),
+                        "name".into(),
+                        span,
+                    )),
+                    Box::new(Expr::Str(route_name.into(), span)),
+                    span,
+                )),
+                span,
+            },
+        ],
+        span,
+    )
+}
+
+/// Lookup expression selecting the single visit-owned member from lifted
+/// `each` resource `lifted_name` whose visit id matches `visit_id_expr`.
+pub(super) fn route_resource_lookup_expr(
+    visits: &Expr,
+    lifted_name: &str,
+    visit_id_expr: Expr,
+    fallback: Expr,
+    span: Span,
+) -> Expr {
+    let at_item = Expr::Call(
+        "at".into(),
+        vec![
+            Expr::Ident(lifted_name.into(), span),
+            Expr::Ident("@ri".into(), span),
+        ],
+        span,
+    );
+    let some_list = Expr::Match {
+        subject: Box::new(at_item),
+        var: "@val".into(),
+        some: Box::new(Expr::List(vec![Expr::Ident("@val".into(), span)], span)),
+        none: Box::new(Expr::List(Vec::new(), span)),
         span,
     };
-    let mapped = Expr::Call("map".into(), vec![tabs, map_fn], span);
+    let eq_id = Expr::Binary(
+        BinOp::Eq,
+        Box::new(Expr::Member(
+            Box::new(Expr::Ident("@rv".into(), span)),
+            "id".into(),
+            span,
+        )),
+        Box::new(visit_id_expr),
+        span,
+    );
+    let mapped = Expr::Call(
+        "map".into(),
+        vec![
+            visits.clone(),
+            Expr::Arrow {
+                params: vec!["@rv".into(), "@ri".into()],
+                body: Box::new(Expr::Ternary(
+                    Box::new(eq_id),
+                    Box::new(some_list),
+                    Box::new(Expr::List(Vec::new(), span)),
+                    span,
+                )),
+                span,
+            },
+        ],
+        span,
+    );
     let flat = Expr::Call("flat".into(), vec![mapped], span);
     let first = Expr::Call("first".into(), vec![flat], span);
     Expr::Match {
         subject: Box::new(first),
-        var: "@me".into(),
-        some: Box::new(Expr::Member(
-            Box::new(Expr::Member(
-                Box::new(Expr::Ident("@me".into(), span)),
-                "params".into(),
-                span,
-            )),
-            param.into(),
-            span,
-        )),
-        none: Box::new(Expr::Str(String::new(), span)),
+        var: "@hit".into(),
+        some: Box::new(Expr::Ident("@hit".into(), span)),
+        none: Box::new(fallback),
         span,
     }
 }
 
-fn rewrite_tabbed_params(
-    expr: &Expr,
-    entry_var: &str,
-    slot: &str,
-    route_name: &str,
-    records: &BTreeSet<String>,
-) -> Expr {
-    if let Expr::Member(base, param, span) = expr {
-        if let Expr::Member(inner, field, _) = &**base {
-            if field == "params" {
-                if let Expr::Ident(v, _) = &**inner {
-                    if v == entry_var {
-                        return tabbed_param_expr(slot, route_name, param, *span);
-                    }
-                }
-            }
-        }
-    }
-    let rec = |e: &Expr| rewrite_tabbed_params(e, entry_var, slot, route_name, records);
-    match expr {
-        Expr::Ident(v, _) if v == entry_var => entry_to_top(expr, entry_var, slot, records),
-        Expr::Call(f, args, sp) => Expr::Call(f.clone(), args.iter().map(rec).collect(), *sp),
-        Expr::NamedArg(n, v, sp) => Expr::NamedArg(n.clone(), Box::new(rec(v)), *sp),
-        Expr::Member(b, f, sp) => Expr::Member(Box::new(rec(b)), f.clone(), *sp),
-        Expr::Unary(op, x, sp) => Expr::Unary(*op, Box::new(rec(x)), *sp),
-        Expr::Binary(op, a, b, sp) => Expr::Binary(*op, Box::new(rec(a)), Box::new(rec(b)), *sp),
-        Expr::Ternary(c, a, b, sp) => {
-            Expr::Ternary(Box::new(rec(c)), Box::new(rec(a)), Box::new(rec(b)), *sp)
-        }
-        Expr::List(xs, sp) => Expr::List(xs.iter().map(rec).collect(), *sp),
-        Expr::Some(x, sp) => Expr::Some(Box::new(rec(x)), *sp),
-        Expr::Typed(x, ty, sp) => Expr::Typed(Box::new(rec(x)), ty.clone(), *sp),
-        Expr::Template(parts, sp) => Expr::Template(
-            parts
-                .iter()
-                .map(|p| match p {
-                    TemplatePart::Text(t) => TemplatePart::Text(t.clone()),
-                    TemplatePart::Expr(e) => TemplatePart::Expr(rec(e)),
-                })
-                .collect(),
-            *sp,
-        ),
-        Expr::Match {
-            subject,
-            var,
-            some,
-            none,
-            span,
-        } => Expr::Match {
-            subject: Box::new(rec(subject)),
-            var: var.clone(),
-            some: Box::new(if var == entry_var {
-                (**some).clone()
-            } else {
-                rec(some)
-            }),
-            none: Box::new(rec(none)),
-            span: *span,
-        },
-        Expr::Arrow { params, body, span } => Expr::Arrow {
-            params: params.clone(),
-            body: Box::new(if params.iter().any(|p| p == entry_var) {
-                (**body).clone()
-            } else {
-                rec(body)
-            }),
-            span: *span,
-        },
-        Expr::Let {
-            name,
-            value,
-            body,
-            span,
-        } => Expr::Let {
-            name: name.clone(),
-            value: Box::new(rec(value)),
-            body: Box::new(if name == entry_var {
-                (**body).clone()
-            } else {
-                rec(body)
-            }),
-            span: *span,
-        },
-        other => other.clone(),
-    }
-}
-
-/// Replace free occurrences of `<entry_var>` with `top(<slot>)`.
-pub fn entry_to_top(expr: &Expr, entry_var: &str, slot: &str, records: &BTreeSet<String>) -> Expr {
-    let span = expr.span();
-    let mut map = BTreeMap::new();
-    map.insert(
-        entry_var.to_string(),
-        Expr::Call("top".into(), vec![Expr::Ident(slot.into(), span)], span),
-    );
-    let mut subst = Subst::new(&map, records);
-    subst_expr(expr, &mut subst)
-}
-
-/// Collect parameter names referenced via `<entry_var>.params.<param>` in `expr`.
-pub fn referenced_entry_params(expr: &Expr, entry_var: &str, out: &mut BTreeSet<String>) {
-    if let Expr::Member(base, param, _) = expr {
-        if let Expr::Member(inner, field, _) = &**base {
-            if field == "params" {
-                if let Expr::Ident(v, _) = &**inner {
-                    if v == entry_var {
-                        out.insert(param.clone());
-                        return;
-                    }
-                }
-            }
-        }
-    }
-    for (child, binds) in expr.scoped_operands() {
-        if !binds.contains(entry_var) {
-            referenced_entry_params(child, entry_var, out);
-        }
-    }
-}
-
-/// Build the automatic route gate for a lifted route-screen resource:
-/// - In a non-tabbed app: `top(<slot>).name == "<route>"` conjoined with
-///   `top(<slot>).params.<p> != ""` for each referenced parameter `<p>`.
-/// - In a tabbed app: `<tabbed_param> != ""` for each referenced parameter `<p>`,
-///   so covered tab stacks keep their cached screen resources across pushes and
-///   tab switches.
-pub fn route_gate(
-    slot: &str,
-    route_name: &str,
-    params: &BTreeSet<String>,
-    tabbed: bool,
+/// Construct the zero (or `else empty(...)` overridden) value expression for a
+/// route-component resource shape.
+pub(super) fn zero_expr_for_type(
+    ty: &TypeExpr,
+    placeholder: Option<&Placeholder>,
+    file: &File,
     span: Span,
 ) -> Expr {
-    if tabbed {
-        let mut cond: Option<Expr> = None;
-        for param in params {
-            let nonempty = Expr::Binary(
-                BinOp::Ne,
-                Box::new(tabbed_param_expr(slot, route_name, param, span)),
-                Box::new(Expr::Str(String::new(), span)),
-                span,
-            );
-            cond = Some(match cond {
-                Some(prev) => Expr::Binary(BinOp::And, Box::new(prev), Box::new(nonempty), span),
-                None => nonempty,
-            });
-        }
-        if let Some(c) = cond {
-            return c;
-        }
-    }
-    let top = || Expr::Call("top".into(), vec![Expr::Ident(slot.into(), span)], span);
-    let mut cond = Expr::Binary(
-        BinOp::Eq,
-        Box::new(Expr::Member(Box::new(top()), "name".into(), span)),
-        Box::new(Expr::Str(route_name.into(), span)),
-        span,
-    );
-    for param in params {
-        let nonempty = Expr::Binary(
-            BinOp::Ne,
-            Box::new(Expr::Member(
-                Box::new(Expr::Member(Box::new(top()), "params".into(), span)),
-                param.clone(),
-                span,
-            )),
-            Box::new(Expr::Str(String::new(), span)),
+    let mut visiting = BTreeSet::new();
+    let overrides: Vec<&Expr> = placeholder
+        .filter(|p| p.source == "empty")
+        .map(|p| p.args.iter().collect())
+        .unwrap_or_default();
+    build_zero_expr(ty, &overrides, file, span, &mut visiting)
+}
+
+fn build_zero_expr(
+    ty: &TypeExpr,
+    overrides: &[&Expr],
+    file: &File,
+    span: Span,
+    visiting: &mut BTreeSet<String>,
+) -> Expr {
+    match ty {
+        TypeExpr::Named(name, _) => match name.as_str() {
+            "number" => Expr::Number(0.0, span),
+            "string" => Expr::Str(String::new(), span),
+            "bool" => Expr::Bool(false, span),
+            other => {
+                if let Some(shape) = file.shapes.iter().find(|s| s.name == other) {
+                    if !visiting.insert(other.to_owned()) {
+                        return Expr::Ident("?".into(), span);
+                    }
+                    let mut args = Vec::with_capacity(shape.fields.len());
+                    for field in &shape.fields {
+                        let override_val = overrides.iter().find_map(|a| match a {
+                            Expr::NamedArg(n, v, _) if n == &field.name => Some((**v).clone()),
+                            _ => None,
+                        });
+                        let val = override_val.unwrap_or_else(|| {
+                            build_zero_expr(&field.ty, &[], file, span, visiting)
+                        });
+                        args.push(Expr::NamedArg(field.name.clone(), Box::new(val), span));
+                    }
+                    visiting.remove(other);
+                    Expr::Call(shape.name.clone(), args, span)
+                } else if let Some(en) = file.enums.iter().find(|e| e.name == other) {
+                    if let Some(first) = en.variants.first() {
+                        let vargs = first
+                            .fields
+                            .iter()
+                            .map(|f| build_zero_expr(&f.ty, &[], file, span, visiting))
+                            .collect();
+                        Expr::EnumVariant {
+                            enum_name: en.name.clone(),
+                            variant: first.name.clone(),
+                            args: vargs,
+                            span,
+                        }
+                    } else {
+                        Expr::Str(String::new(), span)
+                    }
+                } else {
+                    Expr::Str(String::new(), span)
+                }
+            }
+        },
+        TypeExpr::Enum(values, _) => Expr::Str(values.first().cloned().unwrap_or_default(), span),
+        TypeExpr::Id(entity, carrier, _) => Expr::ParseId {
+            entity: entity.clone(),
+            carrier: *carrier,
+            expr: Box::new(match carrier {
+                IdCarrier::Number => Expr::Number(0.0, span),
+                IdCarrier::String => Expr::Str(String::new(), span),
+            }),
             span,
-        );
-        cond = Expr::Binary(BinOp::And, Box::new(cond), Box::new(nonempty), span);
-    }
-    cond
-}
-
-/// Whether `c` is eligible for standalone `component_defs` compilation (matching
-/// `contract_lower::components::prepare`) rather than arm-expanded lowering.
-pub fn is_standalone_route_component(c: &Component) -> bool {
-    const BODY_TAGS: &[&str] = &[
-        "view", "column", "row", "text", "image", "hr", "button", "input", "header", "main",
-        "section", "footer", "nav", "span",
-    ];
-    const ROOTS: &[&str] = &[
-        "view", "column", "row", "text", "button", "header", "main", "section",
-    ];
-    if !c.mutations.is_empty()
-        || !c.tasks.is_empty()
-        || !c.sequences.is_empty()
-        || !c.tools.is_empty()
-        || !c.provides.is_empty()
-        || !c.injects.is_empty()
-        || !c.params.list.is_empty()
-        || !c.anatomy.is_empty()
-    {
-        return false;
-    }
-    if c.props
-        .iter()
-        .any(|p| p.ty.as_ref().is_some_and(super::is_action))
-    {
-        return false;
-    }
-    let state_names: BTreeSet<&str> = c.states.iter().map(|s| s.name.as_str()).collect();
-    let own_actions = c.actions.iter().all(|a| {
-        a.effects()
-            .iter()
-            .all(|e| !e.send && state_names.contains(e.target))
-            && !action_calls_external(&a.body, c)
-    });
-    if !own_actions {
-        return false;
-    }
-    if c.view.len() != 1
-        || !matches!(c.view.first(), Some(Node::Element { tag, .. }) if ROOTS.contains(&tag.as_str()))
-    {
-        return false;
-    }
-    Node::walk(&c.view).all(|n| match n {
-        Node::Element { tag, attrs, .. } => {
-            BODY_TAGS.contains(&tag.as_str())
-                && attrs.iter().all(|a| !a.name.starts_with("navigation"))
+        },
+        TypeExpr::Option(_, _) => Expr::Typed(Box::new(Expr::None(span)), ty.clone(), span),
+        TypeExpr::List(_, _) | TypeExpr::BoundedList(_, _, _) => {
+            Expr::Typed(Box::new(Expr::List(Vec::new(), span)), ty.clone(), span)
         }
-        Node::Children { .. } => c.slot,
-        Node::Use { .. } => false,
-        _ => true,
-    })
-}
-
-fn action_calls_external(stmts: &[crate::Stmt], c: &Component) -> bool {
-    use crate::Stmt;
-    stmts.iter().any(|st| match st {
-        Stmt::Command { name, .. } => {
-            c.props.iter().any(|p| p.name == *name) || c.injects.iter().any(|p| p.name == *name)
-        }
-        Stmt::Send { .. } | Stmt::Refresh { .. } => true,
-        Stmt::If {
-            then, otherwise, ..
-        } => action_calls_external(then, c) || action_calls_external(otherwise, c),
-        Stmt::Match { some, none, .. } => {
-            action_calls_external(&some.1, c) || action_calls_external(none, c)
-        }
-        _ => false,
-    })
-}
-
-/// Whether `nodes` contains a `role="tablist"` element (without descending into uses).
-pub fn has_tablist(nodes: &[Node]) -> bool {
-    nodes.iter().any(|n| match n {
-        Node::Element {
-            attrs, children, ..
-        } => {
-            attrs
-                .iter()
-                .any(|a| a.name == "role" && matches!(&a.value, Expr::Str(r, _) if r == "tablist"))
-                || has_tablist(children)
-        }
-        Node::Use { .. } | Node::Children { .. } => false,
-        node => node.child_lists().into_iter().any(has_tablist),
-    })
-}
-
-/// Whether `list` is `stack(<slot>)` or `<tab>.stack`.
-pub fn is_stack_list(list: &Expr, slot: &str) -> bool {
-    match list {
-        Expr::Call(f, args, _) => {
-            f == "stack" && matches!(args.as_slice(), [Expr::Ident(name, _)] if name == slot)
-        }
-        Expr::Member(_, field, _) => field == "stack",
-        _ => false,
     }
 }

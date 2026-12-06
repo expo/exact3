@@ -367,8 +367,24 @@ own patterns. -/
 def chain (t : Table) (location : String) : List Destination := Id.run do
   let url := canonical location
   let .some (index, params) := matchIndex t url | return []
-  let .some root := rootFor t index | return []
   let .some leaf := t[index]? | return []
+  -- Honor E5 visible context (`_context=<tab_url>`) when it names a declared tab root.
+  if !leaf.notfound && !leaf.tab then
+    let ctxRaw := searchParam url "_context"
+    if !ctxRaw.isEmpty then
+      let ctxUrl := canonical ctxRaw
+      match matchIndex t ctxUrl with
+      | .some (ctxIdx, ctxParams) =>
+        match t[ctxIdx]? with
+        | .some ctxRoute =>
+          if ctxRoute.tab && (roots t).contains ctxIdx then
+            return [
+              { name := ctxRoute.name, url := ctxUrl, tab := ctxRoute.name, params := ctxParams },
+              { name := leaf.name, url, tab := ctxRoute.name, params }
+            ]
+        | .none => pure ()
+      | .none => pure ()
+  let .some root := rootFor t index | return []
   let tab := ((t[root]?).map (·.name)).getD ""
   -- Up the parent links to the root (the crate's loop, bounded).
   let rec up : Nat → List Nat → Option Nat → Option (List Nat)
@@ -434,9 +450,14 @@ def mint (r : Router) (d : Destination) : Except String (Entry × Router) :=
 def setStack (r : Router) (i : Nat) (f : List Entry → List Entry) : Router :=
   { r with tabs := r.tabs.modify i fun t => { t with stack := f t.stack } }
 
-/-- Select the declared tab and replace its chain: the same URL at the
-same position keeps its id. Seeds every tab at its root first, when there
-are none, the location's own tab at its chain's root visit. -/
+def sameEntity (old : Entry) (d : Destination) (identityQueries : List String) : Bool :=
+  old.name == d.name &&
+  Params.eq old.params d.params &&
+  identityQueries.all fun q => searchParam old.url q == searchParam d.url q
+
+/-- Select the declared tab (or `_context` tab) and replace its chain: the same
+URL at the same position keeps its id. Seeds every tab at its root first, when
+there are none, the location's own tab at its chain's root visit. -/
 def «open» (t : Table) (r : Router) (location : String) : Verb := do
   let ch := chain t location
   let .some d0 := ch.head? | throw (noMatch location)
@@ -511,8 +532,8 @@ def replace (t : Table) (r : Router) (location : String) : Verb :=
 
 /-- Rewrite the top visit at the same stack depth, minting a fresh id when the
 route, any path parameter, or any declared identity query parameter changes
-(LLP 1209 D1). -/
-def replaceEntity (t : Table) (r : Router) (location : String) (identityQueries : List String) : Verb :=
+(LLP 1212 D1). -/
+def replaceEntity (t : Table) (r : Router) (location : String) (identityQueries : List String := []) : Verb :=
   if r.tabs.isEmpty then «open» t r location else do
   let d ← destination t r location
   let index ← selected r
@@ -521,10 +542,9 @@ def replaceEntity (t : Table) (r : Router) (location : String) (identityQueries 
   if tab.stack.length == 1 && d.name != root.name then
     throw "replace cannot change the tab's root route"
   let .some old := tab.stack.getLast? | throw "router has no top"
-  let sameEntity :=
-    old.name == d.name &&
-    Params.eq old.params d.params &&
-    identityQueries.all fun q => searchParam old.url q == searchParam d.url q
+  let routeIdQueries := ((t.find? (·.name == d.name)).map (·.identityQueries)).getD []
+  let effectiveQueries := if identityQueries.isEmpty then routeIdQueries else identityQueries
+  let sameEntity := sameEntity old d effectiveQueries
   let fragment := fragmentOf location
   if sameEntity then
     let e : Entry := { id := old.id, name := d.name, url := d.url, tab := d.tab, params := d.params, fragment }
@@ -544,6 +564,33 @@ def back (r : Router) : Router :=
   | .ok i =>
     if (((r.tabs[i]?).map (·.stack.length)).getD 0) > 1 then setStack r i (·.dropLast) else r
   | .error _ => r
+
+/-- Atomically pop `modalRootVisit` and every pushed descendant above it on the
+selected stack (LLP 1212 D3). -/
+def dismissGroup (r : Router) (modalRootVisit : Nat) : Verb :=
+  match selected r with
+  | .error msg => .error msg
+  | .ok i =>
+    let s := ((r.tabs[i]?).map (·.stack)).getD []
+    match (s.zipIdx.filter (·.1.id == modalRootVisit)).getLast?.map (·.2) with
+    | .none => .error "modal root visit not on the selected stack"
+    | .some 0 => .error "cannot dismiss the tab root visit"
+    | .some pos => .ok (setStack r i (·.take pos))
+
+/-- Atomically dismiss the topmost modal group on the selected stack, falling back
+to `back` when no modal root sits above the tab root (LLP 1212 D3). -/
+def dismiss (t : Table) (r : Router) : Router :=
+  match selected r with
+  | .error _ => r
+  | .ok i =>
+    let s := ((r.tabs[i]?).map (·.stack)).getD []
+    let isModal (e : Entry) : Bool :=
+      match t.find? (·.name == e.name) with
+      | .some row => row.presentation == "sheet" || row.presentation == "fullscreen" || row.presentation == "modalOnCompact"
+      | .none => false
+    match (s.zipIdx.filter fun (e, idx) => idx > 0 && isModal e).getLast?.map (·.2) with
+    | .some pos => setStack r i (·.take pos)
+    | .none => back r
 
 /-- Show a retained tab; reselecting the current one pops it to its root. -/
 def select (r : Router) (name : String) : Verb :=

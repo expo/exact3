@@ -89,6 +89,7 @@ fn top(plan: &Plan, url: &str) -> Option<(Option<Entry>, Vec<String>)> {
             name: plan.str(r.name),
             pattern: plan.str(r.pattern),
             parent: r.parent.map(|p| p.0 as usize),
+            tab: r.tab,
             notfound: r.notfound,
         })
         .collect();

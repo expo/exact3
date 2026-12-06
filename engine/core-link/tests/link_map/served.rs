@@ -187,7 +187,7 @@ fn served_products_link_the_mapped_decoder_only_when_selected() {
         let (_, bytes) = measured_product_in("exact-engine-origin", "hello-session-host", &hello);
         failures.extend(excess_size("hello-session-host", bytes));
     }
-    let notebook = root.join("apps/notebook/app.contract");
+    let notebook = root.join("apple/tool/tests/origin/default-order/app.contract");
     let cases = [
         (
             "flat-served-host",

@@ -673,7 +673,11 @@ fn served_window_refusals_leave_the_read_capability_live() {
 fn existing_collection_shapes_keep_their_ids() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     for (path, id) in [
-        ("apps/notebook/app.contract", 4180915697),
+        (
+            "apple/tool/tests/origin/default-order/app.contract",
+            4180915697,
+        ),
+        ("apps/notebook/app.contract", 510238811),
         ("contract/corpus/origin-collection.contract", 4180915697),
         ("contract/corpus/origin-collection-set.contract", 4180915697),
         (

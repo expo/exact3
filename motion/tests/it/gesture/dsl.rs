@@ -60,11 +60,28 @@ fn seeded_dsl_parse_and_refusals() {
         .expect("detent target");
     assert_eq!(committed.y, 300.0);
 
-    // 3. Swipe + height-drag + photo-transform recipes parse cleanly.
+    // 3. Swipe + height-drag + photo-transform + scroll=handoff recipes parse cleanly.
     parse_gesture_dsl("swipe(both, knee=72, resistance=0.25, commit=220)").unwrap();
     parse_gesture_dsl("height-drag(min=100, max=500, detents=120 300 480)").unwrap();
     parse_gesture_dsl("photo-transform(min-scale=1, max-scale=4, cx=200, cy=150)").unwrap();
     parse_gesture_dsl("pinch(min-delta=0.05); rotate(min-deg=6); simultaneous(0, 1)").unwrap();
+    let mut handoff_rt = GestureRuntime::new();
+    handoff_rt.set_platform_feel(exact_motion::gesture::PlatformFeel::ios());
+    let handoff_pids = handoff_rt
+        .register_dsl(
+            11,
+            "detents(translate, -240, -120, 0, resistance=0.2, scroll=handoff)",
+        )
+        .expect("scroll=handoff detent DSL");
+    let handoff_gid = handoff_rt
+        .primary_gesture_id(handoff_pids[0])
+        .expect("primary gesture id");
+    assert_eq!(handoff_rt.handoff_detent_bounds(11), Some((-240.0, 0.0)));
+    let dec = handoff_rt
+        .arena()
+        .scroll_arbitration(handoff_gid, exact_motion::gesture::ScrollAxes::Vertical)
+        .expect("scroll arbitration");
+    assert!(dec.allow_simultaneous && !dec.require_scroll_failure && !dec.block_scroll_intercept);
 
     // 4. W1 seeded refusals: malformed syntax, unsorted detents, bad resistance,
     //    bad scroll policy, out-of-bounds index, contradiction, and combinator cycle!

@@ -117,21 +117,24 @@ fn seeded_account_envelope_reuses_anonymous_digest() {
 
 #[test]
 fn hello_and_anonymous_notebook_plan_bytes_are_unchanged() {
-    for (name, snapshot) in [
+    for (name, rel, snapshot) in [
         (
             "hello",
+            "apps/hello/app.contract",
             include_str!("fixtures/account/unchanged/hello.txt"),
         ),
         (
             "notes",
+            "apps/notes/app.contract",
             include_str!("fixtures/account/unchanged/notes.txt"),
         ),
         (
             "notebook",
+            "apple/tool/tests/origin/default-order/app.contract",
             include_str!("fixtures/account/unchanged/notebook.txt"),
         ),
     ] {
-        let path = repository().join(format!("apps/{name}/app.contract"));
+        let path = repository().join(rel);
         let bytes = match compile_path_ported(&path).unwrap() {
             PortCompiled::Ordinary(plan, _) => plan.encode(),
             PortCompiled::Collection(compiled) => {

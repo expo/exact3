@@ -101,6 +101,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     .map_err(|e| refuse(ActionError::write(e, name), CoreFault::TypeMismatch))?;
                 final_writes.insert(id, value);
             }
+            // Enforce compiled route guards across both navigation turns and reactive
+            // state changes (e.g. sign-out) before router admission and resource settlement.
+            enforce_turn_route_guards::<DATA>(&self.plan, state, &mut final_writes);
             // The router's last write wins, as state's does: the route link checks the
             // router the turn commits.
             if !admits(state, &self.plan, &final_writes) {

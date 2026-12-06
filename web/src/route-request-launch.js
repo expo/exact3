@@ -1,5 +1,5 @@
 const held=new Map(),address=location.pathname+location.search;
-let launchEntry=navigation.currentEntry,entry;
+let launchEntry=globalThis.navigation?.currentEntry,entry;
 /*work{*/const work={prepared:0,starts:0,probes:0,promoted:0,retired:0,caught:0};/*}else{*//*}work*/
 function start(index,source,args){
   /*work{*/work.prepared++;/*}else{*//*}work*/
@@ -20,12 +20,12 @@ function retire(){
 }
 const script=document.body.exactLaunchScript=document.currentScript;
 script.exactLaunch={routeRows,paramNames,routePathname,urlEncode,encode,formatters,fetchRequest,retire,requestArgs,
-  attach(){if(navigation.currentEntry.key!==launchEntry?.key)retire();},
+  attach(){if(globalThis.navigation?.currentEntry?.key!==launchEntry?.key)retire();},
   routeURL(raw,external){if(external&&raw===address&&entry)return entry;return routeURL(raw,external);},
   /*work{*/work,/*}else{*//*}work*/take(index,request,forced,url){
     const pending=held.get(index);
     /*work{*/work.probes++;/*}else{*//*}work*/
-    if(pending&&!forced&&url===entry.url&&navigation.currentEntry.key===launchEntry.key/*args{*/&&JSON.stringify(request[requestArgs])===JSON.stringify(pending.args)/*}else{*//*}args*/){
+    if(pending&&!forced&&url===entry.url&&globalThis.navigation?.currentEntry?.key===launchEntry?.key/*args{*/&&JSON.stringify(request[requestArgs])===JSON.stringify(pending.args)/*}else{*//*}args*/){
       /*work{*/work.promoted++;/*}else{*//*}work*/held.delete(index);return pending;
     }
   }

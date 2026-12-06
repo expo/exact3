@@ -224,7 +224,11 @@ pub(crate) fn decode_destination(
                     })?,
                 ),
                 Kind::SafeUint => {
-                    let parsed = if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
+                    let canonical_uint = text == "0"
+                        || (!text.is_empty()
+                            && !text.starts_with('0')
+                            && text.bytes().all(|b| b.is_ascii_digit()));
+                    let parsed = if canonical_uint {
                         text.parse::<u64>().ok().filter(|n| *n <= SAFE_INT_MAX)
                     } else {
                         None
@@ -239,8 +243,16 @@ pub(crate) fn decode_destination(
                 }
                 Kind::SafeInt => {
                     let digits = text.strip_prefix('-').unwrap_or(&text);
-                    let parsed = if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-                    {
+                    let canonical_int = if text == "0" {
+                        true
+                    } else if text == "-0" {
+                        false
+                    } else {
+                        !digits.is_empty()
+                            && !digits.starts_with('0')
+                            && digits.bytes().all(|b| b.is_ascii_digit())
+                    };
+                    let parsed = if canonical_int {
                         text.parse::<i64>()
                             .ok()
                             .filter(|n| *n >= SAFE_INT_MIN && *n <= SAFE_INT_MAX as i64)

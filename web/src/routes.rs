@@ -11,6 +11,7 @@ use serde_json::json;
 use std::collections::{BTreeSet, HashSet};
 #[path = "route_codec.rs"]
 pub(crate) mod codec;
+pub(crate) use codec::emit_guards;
 #[path = "route_kept.rs"]
 mod kept;
 pub(crate) use kept::build_note as kept_values_note;
@@ -42,7 +43,10 @@ use locations::{declared_rows, location_table};
 pub(crate) use locations::{location_params, location_rows, CheckedLocations, LocationLookup};
 
 pub(crate) fn address(plan: &Plan, raw: &str) -> Result<String, String> {
-    if plan.route_params.is_empty() {
+    if plan.route_params.is_empty()
+        && plan.redirects.is_empty()
+        && !plan.routes.iter().any(|r| r.tab)
+    {
         location_table(plan, |table| match table.open(raw) {
             Ok(value) => table.url(&value).map_err(|e| e.to_string()),
             Err(error)
@@ -89,8 +93,41 @@ pub(crate) fn address(plan: &Plan, raw: &str) -> Result<String, String> {
                 }
             })
             .collect();
-        exact_location::canonical_typed(&rows, &params, &queries, &typed_params, true, Some(raw))
-            .map_err(|e| e.to_string())
+        let redirect_maps: Vec<Vec<(&str, &str)>> = plan
+            .redirects
+            .iter()
+            .map(|rd| {
+                plan.str(rd.param_map)
+                    .split(',')
+                    .filter(|s| !s.is_empty())
+                    .filter_map(|pair| pair.split_once('='))
+                    .collect()
+            })
+            .collect();
+        let redirects: Vec<exact_location::Redirect<'_>> = plan
+            .redirects
+            .iter()
+            .enumerate()
+            .filter_map(|(i, rd)| {
+                let target = plan.routes.get(rd.to_route.0 as usize)?;
+                Some(exact_location::Redirect {
+                    from_pattern: plan.str(rd.from_pattern),
+                    to_route: plan.str(target.name),
+                    param_map: &redirect_maps[i],
+                    status: rd.status as u16,
+                })
+            })
+            .collect();
+        exact_location::canonical_resolved(
+            &rows,
+            &params,
+            &queries,
+            &typed_params,
+            &redirects,
+            true,
+            Some(raw),
+        )
+        .map_err(|e| e.to_string())
     }
 }
 
@@ -454,6 +491,22 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool) -> DocumentResult {
         documents.push((sample, document.clone()));
         rows.push(json!({"pattern":pattern,"document":document}));
     }
+    for rd in &plan.redirects {
+        if let Some(target) = plan.routes.get(rd.to_route.0 as usize) {
+            let from = plan.str(rd.from_pattern);
+            let to = plan.str(target.pattern);
+            let param_map = plan.str(rd.param_map);
+            let mut row = json!({
+                "pattern": from,
+                "redirect": to,
+                "status": rd.status,
+            });
+            if !param_map.is_empty() {
+                row["param_map"] = json!(param_map);
+            }
+            rows.push(row);
+        }
+    }
     Ok((documents, serde_json::to_vec(&rows).unwrap(), shells))
 }
 pub(crate) fn pane_attr(plan: &Plan, site: usize, covered: &str) -> String {
@@ -607,14 +660,7 @@ pub(crate) fn emit_url_rows(
 const ROUTE_ENCODER: &str = include_str!("route-url-encode.js");
 
 pub(crate) fn prelude_encodes(plan: &Plan) -> bool {
-    !plan.query_params.is_empty()
-        || plan.routes.iter().any(|route| {
-            route.notfound
-                || plan
-                    .str(route.pattern)
-                    .split('/')
-                    .any(|p| p.starts_with(':'))
-        })
+    codec::plan_needs_encoder(plan)
 }
 
 pub(crate) fn encoder(plan: &Plan, encodes: bool) -> &'static str {
@@ -1003,6 +1049,7 @@ pub(crate) fn session(
     let redo = plan.routes.len() > 1 || fallback || parameterized || !plan.query_params.is_empty();
     // The development route door can invoke these operations without an authored call.
     let [mut back, mut replace, mut select, mut reset] = [plan.facts.development; 4];
+    let mut authored_reset = false;
     let mut authored_shorten = false;
     let shrinking = [
         Stdlib::Back,
@@ -1015,7 +1062,15 @@ pub(crate) fn session(
     let router = plan.router.map(|id| u64::from(id.0));
     let (mut saved_router, mut router_store) = (false, false);
     plan.each_code(&mut |code| {
-        if back && replace && select && reset && authored_shorten && saved_router && router_store {
+        if back
+            && replace
+            && select
+            && reset
+            && authored_reset
+            && authored_shorten
+            && saved_router
+            && router_store
+        {
             return;
         }
         let instructions = exact_runner::vm::instructions(plan.code(code))
@@ -1026,7 +1081,9 @@ pub(crate) fn session(
                 back |= op.args[0] == Stdlib::Back as u64;
                 replace |= op.args[0] == Stdlib::Replace as u64;
                 select |= op.args[0] == Stdlib::Select as u64;
-                reset |= op.args[0] == Stdlib::Reset as u64;
+                let is_reset = op.args[0] == Stdlib::Reset as u64;
+                reset |= is_reset;
+                authored_reset |= is_reset;
                 authored_shorten |= shrinking.contains(&op.args[0]);
             }
         }
@@ -1088,6 +1145,16 @@ pub(crate) fn session(
     let source = select_template(&source, "back", back);
     let has_id_queries = plan.route_params.iter().any(|p| p.is_query && p.identity);
     let source = select_template(&source, "id-queries", has_id_queries);
+    let has_guards = !plan.route_guards.is_empty();
+    let source = select_template(&source, "guards", has_guards);
+    let source = select_template(&source, "auth-fence", has_guards || authored_reset);
+    let has_modal = plan
+        .routes
+        .iter()
+        .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
+    let source = select_template(&source, "modal", has_modal);
+    let has_tab_contexts = plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2;
+    let source = select_template(&source, "tab-contexts", has_tab_contexts);
     let source = select_template(&source, "replace", replace);
     let source = select_template(&source, "reset", reset);
     let source = select_template(&source, "select", select);
@@ -1369,7 +1436,7 @@ fn client(plan: &Plan) -> bool {
         || plan
             .resources
             .iter()
-            .any(|r| plan.type_(r.ty).kind == exact_plan::TypeKind::Record)
+            .any(|r| plan.type_(r.ty).kind == exact_plan::TypeKind::Record || !r.each.is_empty())
 }
 
 // A scalar routed document still needs a session to handle authored navigation.

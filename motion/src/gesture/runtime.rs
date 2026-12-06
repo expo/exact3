@@ -10,7 +10,8 @@ use crate::gesture::program::{
 };
 use crate::gesture::types::{
     GestureError, GestureEvent, GestureEventKind, GestureId, GesturePayload, GestureSpec, PanAxes,
-    PointerSample, ProgramId, Relation, TouchAction, MAX_RELEASE_VELOCITY,
+    PlatformFeel, PointerSample, ProgramId, Relation, ScrollPolicy, TouchAction,
+    MAX_RELEASE_VELOCITY,
 };
 use crate::property::{Property, Value};
 use std::collections::BTreeMap;
@@ -115,6 +116,7 @@ struct ActiveSingle {
 #[derive(Debug, Clone)]
 struct ActiveTransform {
     pair: TransformHold,
+    rotate_token: Option<HoldToken>,
     caught_translate: Value,
     caught_scale: f64,
     anchor_translate: [f64; 2],
@@ -122,10 +124,13 @@ struct ActiveTransform {
     anchor_focal: [f64; 2],
     last_pan_tr: [f64; 2],
     last_pinch_scale: f64,
+    last_rotate_rad: f64,
     pan_active: bool,
     pinch_active: bool,
+    rotate_active: bool,
     cur_translate: [f64; 2],
     cur_scale: f64,
+    cur_rotate_deg: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -140,6 +145,7 @@ enum RegisteredProgram {
         id: ProgramId,
         pan_id: GestureId,
         pinch_id: GestureId,
+        rotate_id: GestureId,
         program: TransformProgram,
         active: Option<ActiveTransform>,
     },
@@ -153,12 +159,51 @@ pub struct GestureRuntime {
     next_program_id: u32,
     programs: BTreeMap<ProgramId, RegisteredProgram>,
     by_gesture: BTreeMap<GestureId, ProgramId>,
+    feel: Option<PlatformFeel>,
 }
 
 impl GestureRuntime {
     /// Creates an empty session-scoped gesture runtime.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Configures per-platform default touch feel (slop, spring, deceleration horizon).
+    pub fn set_platform_feel(&mut self, feel: PlatformFeel) {
+        self.feel = Some(feel);
+    }
+
+    /// Returns the active platform feel profile, if configured.
+    pub fn platform_feel(&self) -> Option<PlatformFeel> {
+        self.feel
+    }
+
+    /// Returns the primary [`GestureId`] backing `pid`, if registered.
+    pub fn primary_gesture_id(&self, pid: ProgramId) -> Option<GestureId> {
+        match self.programs.get(&pid)? {
+            RegisteredProgram::Single { gesture_id, .. } => Some(*gesture_id),
+            RegisteredProgram::TransformPair { pan_id, .. } => Some(*pan_id),
+        }
+    }
+
+    /// Returns `(min_detent, max_detent)` when `node` declares a vertical detent sheet with
+    /// `ScrollPolicy::HandoffScroll` (`LLP 1215.002` D2).
+    pub fn handoff_detent_bounds(&self, node: u64) -> Option<(f64, f64)> {
+        self.programs.values().find_map(|reg| match reg {
+            RegisteredProgram::Single { program, .. }
+                if program.node == node
+                    && program.channel == InputChannel::PanY
+                    && program.scroll == ScrollPolicy::HandoffScroll =>
+            {
+                match &program.release {
+                    ReleaseRule::SnapDetents { detents, .. } if !detents.is_empty() => {
+                        Some((detents[0], *detents.last().unwrap()))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
     }
 
     /// Borrows the underlying [`GestureArena`].
@@ -262,14 +307,28 @@ impl GestureRuntime {
             .ok_or(GestureError::RecognizerLimitExceeded)?;
         let pid = ProgramId(next);
         match program {
-            GestureProgram::Single(p) => {
-                let spec = match p.channel {
+            GestureProgram::Single(mut p) => {
+                let mut spec = match p.channel {
                     InputChannel::PanX => GestureSpec::pan(PanAxes::Horizontal),
                     InputChannel::PanY => GestureSpec::pan(PanAxes::Vertical),
                     InputChannel::PanXY => GestureSpec::pan(PanAxes::Any),
                     InputChannel::PinchScale => GestureSpec::pinch(),
                     InputChannel::RotateRadians => GestureSpec::rotate(),
                 };
+                if let Some(feel) = self.feel {
+                    if let GestureSpec::Pan { min_distance, .. } = &mut spec {
+                        *min_distance = feel.slop;
+                    }
+                    if p.spring.is_none() {
+                        p.spring = Some(feel.spring);
+                    }
+                    if let ReleaseRule::SnapDetents {
+                        projection_tau_s, ..
+                    } = &mut p.release
+                    {
+                        *projection_tau_s = feel.deceleration_tau_s;
+                    }
+                }
                 let gid = self.arena.register(p.node, spec, p.scroll)?;
                 self.next_program_id = next;
                 self.by_gesture.insert(gid, pid);
@@ -283,10 +342,23 @@ impl GestureRuntime {
                     },
                 );
             }
-            GestureProgram::TransformPair(p) => {
+            GestureProgram::TransformPair(mut p) => {
                 let mut pan_spec = GestureSpec::pan(PanAxes::Any);
-                if let GestureSpec::Pan { max_pointers, .. } = &mut pan_spec {
+                if let GestureSpec::Pan {
+                    min_distance,
+                    max_pointers,
+                    ..
+                } = &mut pan_spec
+                {
                     *max_pointers = 2;
+                    if let Some(feel) = self.feel {
+                        *min_distance = feel.slop;
+                    }
+                }
+                if let Some(feel) = self.feel {
+                    if p.spring.is_none() {
+                        p.spring = Some(feel.spring);
+                    }
                 }
                 let pan_id = self.arena.register(p.node, pan_spec, p.scroll)?;
                 let pinch_id = match self.arena.register(p.node, GestureSpec::pinch(), p.scroll) {
@@ -296,23 +368,37 @@ impl GestureRuntime {
                         return Err(e);
                     }
                 };
-                if let Err(e) = self
-                    .arena
-                    .add_relation(Relation::Simultaneous(pan_id, pinch_id))
-                {
-                    let _ = self.arena.unregister(pan_id, self.arena.now());
-                    let _ = self.arena.unregister(pinch_id, self.arena.now());
-                    return Err(e);
+                let rotate_id = match self.arena.register(p.node, GestureSpec::rotate(), p.scroll) {
+                    Ok(id) => id,
+                    Err(e) => {
+                        let _ = self.arena.unregister(pan_id, self.arena.now());
+                        let _ = self.arena.unregister(pinch_id, self.arena.now());
+                        return Err(e);
+                    }
+                };
+                for rel in [
+                    Relation::Simultaneous(pan_id, pinch_id),
+                    Relation::Simultaneous(pan_id, rotate_id),
+                    Relation::Simultaneous(pinch_id, rotate_id),
+                ] {
+                    if let Err(e) = self.arena.add_relation(rel) {
+                        let _ = self.arena.unregister(pan_id, self.arena.now());
+                        let _ = self.arena.unregister(pinch_id, self.arena.now());
+                        let _ = self.arena.unregister(rotate_id, self.arena.now());
+                        return Err(e);
+                    }
                 }
                 self.next_program_id = next;
                 self.by_gesture.insert(pan_id, pid);
                 self.by_gesture.insert(pinch_id, pid);
+                self.by_gesture.insert(rotate_id, pid);
                 self.programs.insert(
                     pid,
                     RegisteredProgram::TransformPair {
                         id: pid,
                         pan_id,
                         pinch_id,
+                        rotate_id,
                         program: p,
                         active: None,
                     },
@@ -354,16 +440,19 @@ impl GestureRuntime {
             RegisteredProgram::TransformPair {
                 pan_id,
                 pinch_id,
+                rotate_id,
                 program,
                 active,
                 ..
             } => {
                 self.by_gesture.remove(&pan_id);
                 self.by_gesture.remove(&pinch_id);
+                self.by_gesture.remove(&rotate_id);
                 let _ = self.arena.unregister(pan_id, now_s);
                 let _ = self.arena.unregister(pinch_id, now_s);
+                let _ = self.arena.unregister(rotate_id, now_s);
                 if let Some(a) = active {
-                    cancel_transform_pair(engine, a.pair, now_s);
+                    cancel_transform_pair(engine, a.pair, a.rotate_token, now_s);
                     out.push(GestureProgramEvent::Lifecycle {
                         program_id: id,
                         node: program.node,
@@ -499,10 +588,11 @@ impl GestureRuntime {
                 id,
                 pan_id,
                 pinch_id,
+                rotate_id,
                 program,
                 active,
             } => apply_transform_event(
-                *id, *pan_id, *pinch_id, program, active, ev, now_s, engine, out,
+                *id, *pan_id, *pinch_id, *rotate_id, program, active, ev, now_s, engine, out,
             ),
         }
     }
@@ -544,20 +634,29 @@ fn apply_single_event(
                 });
             };
             let caught_scalar = read_bound_scalar(program.property, program.channel, start.value);
-            let origin_scalar = match program.bounds {
-                TransferBounds::RubberBand {
-                    min,
-                    max,
-                    resistance,
+            let committed_rest = matches!(
+                program.release,
+                ReleaseRule::CommitThreshold {
+                    committed_target: Some(_),
+                    threshold,
                     ..
-                } => rubber_band_inv(caught_scalar, min, max, resistance),
-                _ => caught_scalar,
-            };
+                } if caught_scalar.abs() >= threshold
+            );
             let (dyn_clamp_min, dyn_clamp_max) = match program.bounds {
                 TransferBounds::Clamp { min, max } => {
                     (min.min(caught_scalar), max.max(caught_scalar))
                 }
-                _ => (f64::NEG_INFINITY, f64::INFINITY),
+                TransferBounds::RubberBand { min, max, .. } if committed_rest => {
+                    (min.min(caught_scalar), max.max(caught_scalar))
+                }
+                TransferBounds::RubberBand { min, max, .. } => (min, max),
+                TransferBounds::Unbounded => (f64::NEG_INFINITY, f64::INFINITY),
+            };
+            let origin_scalar = match program.bounds {
+                TransferBounds::RubberBand { resistance, .. } => {
+                    rubber_band_inv(caught_scalar, dyn_clamp_min, dyn_clamp_max, resistance)
+                }
+                _ => caught_scalar,
             };
             let haptics = SchmittTracker::new(&program.haptics, caught_scalar);
             *active = Some(ActiveSingle {
@@ -677,7 +776,16 @@ fn apply_single_event(
                         CommitDirection::Either => projected.abs() >= *threshold,
                     };
                     if did_commit {
-                        (*committed_target, true)
+                        let signed_target = match direction {
+                            CommitDirection::Either => {
+                                committed_target.map(|t| projected.signum() * t.abs())
+                            }
+                            CommitDirection::Negative => {
+                                committed_target.map(|t| if t > 0.0 { -t } else { t })
+                            }
+                            CommitDirection::Positive => *committed_target,
+                        };
+                        (signed_target, true)
                     } else {
                         (*rest_target, false)
                     }
@@ -756,6 +864,7 @@ fn apply_transform_event(
     pid: ProgramId,
     pan_id: GestureId,
     pinch_id: GestureId,
+    rotate_id: GestureId,
     program: &TransformProgram,
     active: &mut Option<ActiveTransform>,
     ev: GestureEvent,
@@ -765,7 +874,8 @@ fn apply_transform_event(
 ) -> Result<(), GestureError> {
     let is_pan = ev.gesture_id == pan_id;
     let is_pinch = ev.gesture_id == pinch_id;
-    if !is_pan && !is_pinch {
+    let is_rotate = ev.gesture_id == rotate_id;
+    if !is_pan && !is_pinch && !is_rotate {
         return Ok(());
     }
     match ev.kind {
@@ -789,15 +899,29 @@ fn apply_transform_event(
                         property: Property::Translate,
                     });
                 };
+                let (rotate_token, r_deg) =
+                    if engine.value(program.node, Property::Rotate).is_some() {
+                        engine
+                            .begin_hold(program.node, Property::Rotate, now_s, None)?
+                            .map_or((None, 0.0), |h| (Some(h.token), h.value.x))
+                    } else {
+                        (None, 0.0)
+                    };
                 let t = pair.translate().value;
                 let s = pair.scale().value.x.max(1e-4);
                 let focal = match ev.payload {
                     GesturePayload::Pan { x, y, .. } => [x, y],
                     GesturePayload::Pinch { focal, .. } => focal,
+                    GesturePayload::Rotate { focal, .. } => focal,
                     _ => program.center,
+                };
+                let last_rotate_rad = match ev.payload {
+                    GesturePayload::Rotate { rotation_rad, .. } => rotation_rad,
+                    _ => 0.0,
                 };
                 *active = Some(ActiveTransform {
                     pair,
+                    rotate_token,
                     caught_translate: t,
                     caught_scale: s,
                     anchor_translate: [t.x, t.y],
@@ -805,10 +929,13 @@ fn apply_transform_event(
                     anchor_focal: focal,
                     last_pan_tr: [0.0, 0.0],
                     last_pinch_scale: 1.0,
+                    last_rotate_rad,
                     pan_active: is_pan,
                     pinch_active: is_pinch,
+                    rotate_active: is_rotate,
                     cur_translate: [t.x, t.y],
                     cur_scale: s,
+                    cur_rotate_deg: r_deg,
                 });
                 out.push(GestureProgramEvent::Lifecycle {
                     program_id: pid,
@@ -832,7 +959,7 @@ fn apply_transform_event(
                     value: Value::scalar(s),
                 });
             } else if let Some(a) = active.as_mut() {
-                // Second recognizer joined: re-anchor focal/translate/scale cleanly.
+                // Additional recognizer joined: re-anchor focal/translate/scale/rotate cleanly.
                 a.anchor_translate = a.cur_translate;
                 a.anchor_scale = a.cur_scale;
                 if is_pan {
@@ -852,6 +979,18 @@ fn apply_transform_event(
                         a.last_pinch_scale = scale;
                     }
                 }
+                if is_rotate {
+                    a.rotate_active = true;
+                    if let GesturePayload::Rotate {
+                        focal,
+                        rotation_rad,
+                        ..
+                    } = ev.payload
+                    {
+                        a.anchor_focal = focal;
+                        a.last_rotate_rad = rotation_rad;
+                    }
+                }
             }
         }
         GestureEventKind::Changed => {
@@ -866,6 +1005,8 @@ fn apply_transform_event(
                     a.cur_translate[0] += dx;
                     a.cur_translate[1] += dy;
                     a.anchor_translate = a.cur_translate;
+                    a.anchor_focal[0] += dx;
+                    a.anchor_focal[1] += dy;
                 }
                 GesturePayload::Pinch { focal, scale, .. } => {
                     let ratio = (scale / a.last_pinch_scale.max(1e-6)).max(1e-6);
@@ -894,6 +1035,31 @@ fn apply_transform_event(
                     ];
                     a.cur_scale = next_scale;
                     a.anchor_focal = focal;
+                }
+                GesturePayload::Rotate {
+                    focal,
+                    rotation_rad,
+                    ..
+                } => {
+                    let d_rad = rotation_rad - a.last_rotate_rad;
+                    a.last_rotate_rad = rotation_rad;
+                    a.cur_rotate_deg += d_rad.to_degrees();
+                    let fx = focal[0] - program.center[0];
+                    let fy = focal[1] - program.center[1];
+                    let (sin_r, cos_r) = d_rad.sin_cos();
+                    let vx = a.cur_translate[0] - fx;
+                    let vy = a.cur_translate[1] - fy;
+                    a.cur_translate = [fx + vx * cos_r - vy * sin_r, fy + vx * sin_r + vy * cos_r];
+                    if let Some(r_tok) = a.rotate_token {
+                        let r_val = Value::scalar(a.cur_rotate_deg);
+                        let _ = engine.update_hold(r_tok, now_s, r_val)?;
+                        out.push(GestureProgramEvent::Present {
+                            program_id: pid,
+                            node: program.node,
+                            property: Property::Rotate,
+                            value: r_val,
+                        });
+                    }
                 }
                 _ => {}
             }
@@ -928,7 +1094,10 @@ fn apply_transform_event(
             if is_pinch {
                 a.pinch_active = false;
             }
-            if a.pan_active || a.pinch_active {
+            if is_rotate {
+                a.rotate_active = false;
+            }
+            if a.pan_active || a.pinch_active || a.rotate_active {
                 // Surviving gesture continues smoothly; re-anchor.
                 a.anchor_translate = a.cur_translate;
                 a.anchor_scale = a.cur_scale;
@@ -985,6 +1154,23 @@ fn apply_transform_event(
                     program.spring,
                 )?;
             }
+            if let Some(r_tok) = a.rotate_token.filter(|t| engine.has_hold(*t)) {
+                let rv = clamp_velocity(engine.hold_velocity(r_tok, now_s).unwrap_or(Value::ZERO));
+                engine.observe(Change {
+                    node: program.node,
+                    property: Property::Rotate,
+                    value: Value::scalar(a.cur_rotate_deg),
+                    velocity: None,
+                })?;
+                let _ = engine.end_hold_with_fallback(
+                    r_tok,
+                    now_s,
+                    HoldEnd::Release {
+                        velocity: Value::scalar(rv.x),
+                    },
+                    program.spring,
+                )?;
+            }
             out.push(GestureProgramEvent::Lifecycle {
                 program_id: pid,
                 node: program.node,
@@ -1008,7 +1194,7 @@ fn apply_transform_event(
             let Some(a) = active.take() else {
                 return Ok(());
             };
-            cancel_transform_pair(engine, a.pair, now_s);
+            cancel_transform_pair(engine, a.pair, a.rotate_token, now_s);
             let _ = a.caught_scale;
             out.push(GestureProgramEvent::Lifecycle {
                 program_id: pid,
@@ -1024,7 +1210,12 @@ fn apply_transform_event(
     Ok(())
 }
 
-fn cancel_transform_pair(engine: &mut Engine, pair: TransformHold, now_s: f64) {
+fn cancel_transform_pair(
+    engine: &mut Engine,
+    pair: TransformHold,
+    rotate_token: Option<HoldToken>,
+    now_s: f64,
+) {
     let t_tok = pair.translate().token;
     let s_tok = pair.scale().token;
     if engine.has_hold(t_tok) {
@@ -1032,6 +1223,9 @@ fn cancel_transform_pair(engine: &mut Engine, pair: TransformHold, now_s: f64) {
     }
     if engine.has_hold(s_tok) {
         let _ = engine.end_hold(s_tok, now_s, HoldEnd::Cancel);
+    }
+    if let Some(r_tok) = rotate_token.filter(|t| engine.has_hold(*t)) {
+        let _ = engine.end_hold(r_tok, now_s, HoldEnd::Cancel);
     }
 }
 
@@ -1141,13 +1335,12 @@ fn eval_scalar_bounds(
             clamped
         }
         TransferBounds::RubberBand {
-            min,
-            max,
             resistance,
             hard_min,
             hard_max,
+            ..
         } => {
-            let mut v = rubber_band(origin + delta, min, max, resistance);
+            let mut v = rubber_band(origin + delta, *dyn_clamp_min, *dyn_clamp_max, resistance);
             if let Some(lo) = hard_min {
                 v = v.max(lo);
             }

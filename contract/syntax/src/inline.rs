@@ -428,6 +428,8 @@ fn expand_prepared(
         thunks: Vec::new(),
         extra_states: Vec::new(),
         extra_actions: Vec::new(),
+        extra_resources: Vec::new(),
+        route_entry: None,
         instance: 0,
         capture_callers,
         typed_props,
@@ -479,6 +481,7 @@ fn expand_prepared(
         root.actions.push(a);
         action_instances.push(instance);
     }
+    root.resources.extend(ctx.extra_resources);
     calls::resolve(&mut root.actions, &records, file, &mut ctx.errors);
     let errors = ctx.errors;
     let expanded = Expanded {
@@ -528,6 +531,11 @@ struct Ctx<'a> {
     thunks: Vec<Thunk>,
     /// The children's `action`s lifted into the root, with their instance.
     extra_actions: Vec<(Action, u32)>,
+    /// Visit-keyed route-component `resource`s lifted into the root.
+    extra_resources: Vec<ResourceDecl>,
+    /// Active declarative route arm `(route_name, entry_var)` when inlining
+    /// inside an expanded `outlet` branch.
+    route_entry: Option<(String, String)>,
     /// The instantiation whose view is being inlined: 0 at the root.
     instance: u32,
     capture_callers: bool,
@@ -741,7 +749,11 @@ fn inline_nodes(
                 ..
             } => {
                 let tag = ctx.tag();
+                let prev_route = routes::route_arm_match(cond).map(|m| ctx.route_entry.replace(m));
                 let then = ctx.in_arm(tag, 0, |ctx| inline_nodes(then, subst, ctx));
+                if let Some(prev) = prev_route {
+                    ctx.route_entry = prev;
+                }
                 let otherwise = ctx.in_arm(tag, 1, |ctx| inline_nodes(otherwise, subst, ctx));
                 out.push(Node::When {
                     tag,

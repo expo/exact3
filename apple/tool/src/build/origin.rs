@@ -1,6 +1,7 @@
 //! Apple build admission for a compiled collection envelope.
 
 use super::{Failure, Result};
+use crate::selection::OriginCollection;
 use contract::{CompileError, CompiledCollection, PortCompiled, SourceMap};
 use exact_diag::{Applicability, Diagnostic, Fix, Range};
 use exact_plan::{
@@ -18,6 +19,8 @@ pub(super) enum Target<'a> {
 pub(super) struct Origin {
     pub(super) envelope: Vec<u8>,
     range: Option<Range>,
+    /// The collection entries the product's archive compiles.
+    pub(super) collection: OriginCollection,
 }
 
 pub(super) fn compile(
@@ -87,11 +90,14 @@ impl Origin {
             Target::Standalone(app_dir, compile_only) => {
                 let plan = compiled.plan.plan();
                 if !crate::selection::app_drawers_requested(plan, app_dir, compile_only) {
+                    let collection = OriginCollection::for_envelope(&compiled.envelope)
+                        .map_err(|reason| refusal(source, range.clone(), reason.to_string()))?;
                     return Ok((
                         (plan.clone(), compiled.map),
                         Self {
                             envelope: compiled.envelope,
                             range,
+                            collection,
                         },
                     ));
                 }
