@@ -157,6 +157,12 @@ impl CoreLayoutDriver {
         if meta.placed_parent == dom_parent_key {
             return meta.placed_offset;
         }
+        if let Some(anon) = self.table_anon_offset(meta.placed_parent, parent) {
+            return LayoutPoint {
+                x: meta.placed_offset.x + anon.x,
+                y: meta.placed_offset.y + anon.y,
+            };
+        }
         let mut sum_x: i64 = 0;
         let mut sum_y: i64 = 0;
         let mut cur = meta.parent;
@@ -183,5 +189,52 @@ impl CoreLayoutDriver {
             x: LayoutUnit::from_raw((i64::from(meta.placed_offset.x.raw()) - sum_x) as i32),
             y: LayoutUnit::from_raw((i64::from(meta.placed_offset.y.raw()) - sum_y) as i32),
         }
+    }
+
+    pub(crate) fn scene_slot(&self, key: SceneKey) -> Option<SlotId> {
+        if key.1 != 0 || key.0.is_anonymous_text() {
+            return None;
+        }
+        self.key_to_slot.find(&key.0).copied()
+    }
+
+    pub(crate) fn apply_geometry_op(
+        &mut self,
+        op: &ReceiptOp,
+        root: NodeKey,
+        layout_root: bool,
+    ) -> (Option<SlotId>, bool) {
+        // A boundary receipt changes its contents. Its placement belongs to the parent.
+        let place = |key: SceneKey| layout_root || key.0 != root;
+        let (key, geometry, placement) = match op {
+            ReceiptOp::Insert { key, record } => (
+                *key,
+                Some(&record.geometry),
+                place(*key).then_some((record.placement.parent, record.placement.offset)),
+            ),
+            ReceiptOp::Update { key, geometry } => (*key, Some(geometry), None),
+            ReceiptOp::Replace {
+                key,
+                parent,
+                offset,
+            } if place(*key) => (*key, None, Some((*parent, *offset))),
+            _ => return (None, false),
+        };
+        let Some(slot) = self.scene_slot(key) else {
+            let moved = self.table_record_anon_placement(key.0, placement.map(|(_, o)| o));
+            return (None, moved && placement.is_some());
+        };
+        self.save_meta(slot);
+        if let (Some(geometry), Some(meta)) = (geometry, self.nodes.find_mut(&slot_key(slot))) {
+            meta.participates = true;
+            meta.size = geometry.size;
+            meta.baseline = geometry.baselines.first.unwrap_or(geometry.size.height);
+            meta.scroll = scroll_bounds(geometry.scroll).map(Box::new);
+            meta.first_baseline = meta.first_line.as_ref().map_or(0, |c| c.get());
+        }
+        if let Some((parent, offset)) = placement {
+            self.place(slot, parent.map(|(k, _)| k), offset);
+        }
+        (Some(slot), placement.is_some())
     }
 }

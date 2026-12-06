@@ -28,6 +28,8 @@ impl CoreLayoutDriver {
         let mut unmounting = match self.unmounting.take() {
             Some(unmounting) => unmounting,
             None => {
+                let parent = self.nodes.find(&slot_key(id)).and_then(|m| m.parent);
+                self.table_before_unmount(id, parent);
                 let Some(old) = self.nodes.remove(&slot_key(id)) else {
                     return Ok(true);
                 };

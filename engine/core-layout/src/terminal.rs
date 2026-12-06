@@ -106,7 +106,9 @@ struct TerminalLayoutDriver(CoreLayoutDriver);
 /// Full solver set (block + flex + grid) with terminal cell-quantized borders, spaces,
 /// and button sizing (LLP 1211 D2).
 pub fn driver_terminal() -> Box<dyn LayoutDriver> {
-    Box::new(TerminalLayoutDriver(crate::inspectable_driver()))
+    let mut driver = crate::inspectable_driver();
+    driver.set_terminal_tables();
+    Box::new(TerminalLayoutDriver(driver))
 }
 
 /// Select extended measurement typography on a terminal layout driver (LLP 1211 D2).
@@ -178,6 +180,14 @@ impl LayoutDriver for TerminalLayoutDriver {
     }
     fn set_kind(&mut self, id: SlotId, kind: LayoutKind) -> Result<(), CoreFault> {
         self.0.set_kind(id, terminal_kind(kind))
+    }
+    fn set_table_span(
+        &mut self,
+        id: SlotId,
+        row: bool,
+        span: Option<u32>,
+    ) -> Result<(), CoreFault> {
+        self.0.set_table_span(id, row, span)
     }
     fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault> {
         self.0.constrain_root(id, space)

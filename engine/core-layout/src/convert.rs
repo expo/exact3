@@ -226,6 +226,9 @@ impl CoreLayoutDriver {
         if kind == LayoutKind::Dialog {
             self.apply_dialog_style(&mut out);
         }
+        if kind == LayoutKind::TableCell {
+            crate::table::apply_cell_padding(style, self.terminal_tables, &mut out);
+        }
         Ok(out)
     }
 }

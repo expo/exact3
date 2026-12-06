@@ -39,28 +39,6 @@ fn inline_start(p: &Plan, n: &NodesRow) -> Option<P> {
     }
 }
 
-/// A row participates only as a child of a table or of one of its groups.
-fn table_row(p: &Plan, n: &NodesRow) -> bool {
-    let parent =
-        |n: &NodesRow| exact_core_regions::template::layout_parent(p, n).map(|id| p.node(id));
-    let has = |n: &NodesRow, words: &[&str]| {
-        n.node_type == NodeType::View as u8
-            && n.bindings
-                .iter()
-                .map(|id| p.binding(id))
-                .filter(tag)
-                .any(|b| {
-                    let mut found = false;
-                    !crate::closed_words(p, &b, |v| found |= words.contains(&v)) || found
-                })
-    };
-    parent(n).is_some_and(|group| {
-        has(&group, &["table"])
-            || has(&group, &["thead", "tbody", "tfoot"])
-                && parent(&group).is_some_and(|table| has(&table, &["table"]))
-    })
-}
-
 pub(super) fn inspect(p: &Plan, n: &NodesRow, missing: &mut impl FnMut(String, usize)) {
     for b in n.bindings.iter().map(|id| p.binding(id)).filter(tag) {
         let fixed = literal(p, &b);
@@ -90,9 +68,10 @@ pub(super) fn inspect(p: &Plan, n: &NodesRow, missing: &mut impl FnMut(String, u
             }
             let refused = match word {
                 _ if n.node_type != NodeType::View as u8 => false,
-                "table" => true,
-                "tr" => table_row(p, n),
-                "dl" | "dd" | "th" | "td" => {
+                "table" | "caption" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td" => {
+                    fixed.is_none()
+                }
+                "dl" | "dd" => {
                     fixed.is_none()
                         || n.arm.is_some()
                         || word == "dd" && inline_start(p, n).is_none()
@@ -128,11 +107,6 @@ pub(super) fn defaults(p: &Plan, n: &NodesRow, rules: &mut Vec<StyleRule>) {
         })
     };
     match literal(p, &b) {
-        Some("th" | "td") => {
-            for side in [P::PAD_TOP, P::PAD_RIGHT, P::PAD_BOTTOM, P::PAD_LEFT] {
-                implied(side, V::Length(64));
-            }
-        }
         Some("dl") => {
             for side in [P::MARGIN_TOP, P::MARGIN_BOTTOM] {
                 implied(side, V::Em(1f32.to_bits()));

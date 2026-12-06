@@ -58,17 +58,17 @@ fn write_row(ledger: &mut String, label: &str, counts: &Counts) {
 }
 
 /// The shared fixtures include metadata refusals from catalogues without scene admission.
-/// With it, the web fixture's arm reaches its computed-style check.
+/// With it (and images), the web fixture's arms admit `Head` and clear `regions.arm-shape`.
 fn with_scene_metadata(stored: &str) -> String {
     const ARM: &str = "regions.arm-shape";
-    const STYLE: &str = "regions.style-binding.computed";
+    let clears_arm = cfg!(exact_canvas_images);
     let metadata = |key| matches!(key, "node.Head" | "prop.headTitle");
     let count = |key, n: &str| {
         let n: usize = n.parse().unwrap();
-        match key {
-            ARM => n - 1,
-            STYLE => n + 1,
-            _ => n,
+        if clears_arm && key == ARM {
+            n - 1
+        } else {
+            n
         }
     };
     let mut result = String::new();
@@ -78,16 +78,18 @@ fn with_scene_metadata(stored: &str) -> String {
         let fields: Vec<_> = line.split('\t').collect();
         let (prefix, pairs) = match fields.as_slice() {
             ["used", key, n] => {
-                writeln!(result, "used\t{key}\t{}", count(*key, n)).unwrap();
+                let n = count(*key, n);
+                if n > 0 {
+                    writeln!(result, "used\t{key}\t{n}").unwrap();
+                }
                 continue;
             }
             ["missing", key, apps, uses] => {
                 if !metadata(*key) {
-                    rank.push((
-                        std::cmp::Reverse(count(*key, apps)),
-                        std::cmp::Reverse(count(*key, uses)),
-                        *key,
-                    ));
+                    let (a, u) = (count(*key, apps), count(*key, uses));
+                    if u > 0 {
+                        rank.push((std::cmp::Reverse(a), std::cmp::Reverse(u), *key));
+                    }
                 }
                 continue;
             }
@@ -108,9 +110,8 @@ fn with_scene_metadata(stored: &str) -> String {
             .filter(|(key, _)| !metadata(*key))
             .map(|(key, n)| (key.to_owned(), n.parse().unwrap()))
             .collect();
-        if prefix == "plan\tweb-fixture\tapp" {
+        if clears_arm && prefix == "plan\tweb-fixture\tapp" {
             assert_eq!(counts.remove(ARM), Some(1));
-            assert_eq!(counts.insert(STYLE.into(), 1), None);
         }
         write_row(&mut result, &prefix, &counts);
     }

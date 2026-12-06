@@ -1152,8 +1152,19 @@ impl ComputedStyle {
         // scroll overflow even when their computed value equals the initial value.
         const LAYOUT_WRITTEN: u64 = (1 << (StylePropId::WIDTH.0 - 1))
             | (1 << (StylePropId::HEIGHT.0 - 1))
+            | (1 << (StylePropId::MIN_WIDTH.0 - 1))
+            | (1 << (StylePropId::MAX_WIDTH.0 - 1))
+            | (1 << (StylePropId::DISPLAY.0 - 1))
             | (1 << (StylePropId::BOX_SIZING.0 - 1))
-            | (1 << (StylePropId::OVERFLOW_Y.0 - 1));
+            | (1 << (StylePropId::OVERFLOW_Y.0 - 1))
+            | (1 << (StylePropId::PAD_TOP.0 - 1))
+            | (1 << (StylePropId::PAD_RIGHT.0 - 1))
+            | (1 << (StylePropId::PAD_BOTTOM.0 - 1))
+            | (1 << (StylePropId::PAD_LEFT.0 - 1))
+            | (1 << (StylePropId::MARGIN_TOP.0 - 1))
+            | (1 << (StylePropId::MARGIN_RIGHT.0 - 1))
+            | (1 << (StylePropId::MARGIN_BOTTOM.0 - 1))
+            | (1 << (StylePropId::MARGIN_LEFT.0 - 1));
         (self.written & LAYOUT_WRITTEN) == (other.written & LAYOUT_WRITTEN)
             && self.limits == other.limits
             && self.width == other.width

@@ -168,6 +168,15 @@ pub trait LayoutDriver: core::any::Any {
     ) -> Result<(), CoreFault> {
         Ok(())
     }
+    /// Update or clear a table cell's `colspan` (`row == false`) or `rowspan` (`row == true`).
+    fn set_table_span(
+        &mut self,
+        _id: SlotId,
+        _row: bool,
+        _span: Option<u32>,
+    ) -> Result<(), CoreFault> {
+        Ok(())
+    }
     fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault>;
 
     /// Revalidate dirty subtrees and invoke `emit` only for nodes whose settled

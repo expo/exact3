@@ -76,6 +76,29 @@ fn publish(
         };
         turn.set_svg_view_box(id, size)?;
     }
+    if column == crate::vocab::PropId::ColSpan as u16
+        || column == crate::vocab::PropId::RowSpan as u16
+    {
+        let is_row = column == crate::vocab::PropId::RowSpan as u16;
+        let span = if ok {
+            value.and_then(|v| match v {
+                Value::Number(n) if n.is_finite() => {
+                    let n = *n as i64;
+                    Some(if n < 0 {
+                        1
+                    } else if is_row {
+                        n.clamp(0, 65534) as u32
+                    } else {
+                        n.clamp(1, 1000) as u32
+                    })
+                }
+                _ => None,
+            })
+        } else {
+            None
+        };
+        turn.set_table_span(id, is_row, span)?;
+    }
     Ok(ok)
 }
 

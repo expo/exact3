@@ -42,6 +42,7 @@ mod convert;
 mod leaf;
 mod modal;
 mod state;
+mod table;
 pub mod templates;
 mod text_edit;
 mod undo;
@@ -114,7 +115,7 @@ pub fn driver_flex_buttons_without_inline() -> Box<dyn LayoutDriver> {
 /// Block + grid driver without inline text shaping, flex or `ButtonFrame`.
 pub fn driver_grid_without_inline() -> Box<dyn LayoutDriver> {
     let mut reg = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
-    exact_layout_grid::register_measured_grid(&mut reg);
+    table::register_grid_and_table(&mut reg);
     reg.register_measured_leaves();
     Box::new(CoreLayoutDriver::new(reg, None))
 }
@@ -123,7 +124,7 @@ pub fn driver_grid_without_inline() -> Box<dyn LayoutDriver> {
 pub fn driver_grid_flex_without_inline() -> Box<dyn LayoutDriver> {
     let mut reg = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     reg.flex = exact_layout_flex::measured_flex_factory;
-    exact_layout_grid::register_measured_grid(&mut reg);
+    table::register_grid_and_table(&mut reg);
     reg.register_measured_leaves();
     Box::new(CoreLayoutDriver::new(reg, None))
 }
@@ -168,7 +169,7 @@ fn with_buttons(
         reg.flex = flex;
     }
     if grid {
-        exact_layout_grid::register_measured_grid(&mut reg);
+        table::register_grid_and_table(&mut reg);
     }
     let flex_factory = reg.flex;
     let grid_factory = reg.grid;
@@ -331,6 +332,10 @@ pub struct CoreLayoutDriver {
     /// The document root viewport, mirrored into out-of-flow modal dialog blocks.
     viewport_space: Constraints,
     viewport_space_before: Option<Constraints>,
+    /// HTML table grids, allocated lazily only when a session mounts table parts.
+    tables: Option<Box<table::Tables>>,
+    tables_before: Option<Option<Box<table::Tables>>>,
+    terminal_tables: bool,
     /// An unmount some of whose box's children are still to be made roots.
     unmounting: Option<Box<unmount::Unmounting>>,
     columns: Option<templates::Columns>,
@@ -404,6 +409,7 @@ impl CoreLayoutDriver {
         self.captions_before = None;
         self.intrinsic_before = None;
         self.viewport_space_before = None;
+        self.tables_before = None;
         self.meta_saved.reclaim(self.job.arena());
         self.undo.settle();
         self.poll_releases();
@@ -440,6 +446,9 @@ impl CoreLayoutDriver {
         }
         if let Some(space) = self.viewport_space_before.take() {
             self.viewport_space = space;
+        }
+        if let Some(tables) = self.tables_before.take() {
+            self.tables = tables;
         }
         self.undo.settle();
         self.poll_releases();
@@ -552,6 +561,9 @@ impl CoreLayoutDriver {
             intrinsic_before: None,
             viewport_space: Constraints::default(),
             viewport_space_before: None,
+            tables: None,
+            tables_before: None,
+            terminal_tables: false,
             unmounting: None,
             columns: None,
             typography: None,
@@ -956,6 +968,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 was_abs: false,
             });
         }
+        self.table_on_mount(id, parent, kind);
         Ok(true)
     }
 
@@ -987,6 +1000,9 @@ impl LayoutDriver for CoreLayoutDriver {
             .find(&slot_key(id))
             .is_some_and(|m| m.viewport().is_some())
         {
+            return Ok(());
+        }
+        if self.table_place_before(id, parent, before) {
             return Ok(());
         }
         let Some(parent_key) = self.key_of(parent) else {
@@ -1066,6 +1082,7 @@ impl LayoutDriver for CoreLayoutDriver {
             self.nodes.find_mut(&slot_key(id)).unwrap().first_line = Some(cell);
             self.releafed.push(id);
         }
+        self.table_on_style(id, kind);
         Ok(())
     }
 
@@ -1145,6 +1162,7 @@ impl LayoutDriver for CoreLayoutDriver {
         };
         self.nodes.find_mut(&slot_key(id)).unwrap().first_line = first_line;
         self.releafed.push(id);
+        self.table_on_kind(id, old_kind, kind);
         Ok(())
     }
 
@@ -1155,6 +1173,17 @@ impl LayoutDriver for CoreLayoutDriver {
     ) -> Result<(), CoreFault> {
         unmounted!(self, "set_intrinsic_size");
         self.set_image_intrinsic(id, size)
+    }
+
+    fn set_table_span(
+        &mut self,
+        id: SlotId,
+        row: bool,
+        span: Option<u32>,
+    ) -> Result<(), CoreFault> {
+        unmounted!(self, "set_table_span");
+        self.table_set_span(id, row, span);
+        Ok(())
     }
 
     fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault> {
@@ -1199,50 +1228,6 @@ impl LayoutDriver for CoreLayoutDriver {
 }
 
 impl CoreLayoutDriver {
-    fn scene_slot(&self, key: SceneKey) -> Option<SlotId> {
-        if key.1 != 0 || key.0.is_anonymous_text() {
-            return None;
-        }
-        self.key_to_slot.find(&key.0).copied()
-    }
-
-    fn apply_geometry_op(
-        &mut self,
-        op: &ReceiptOp,
-        root: NodeKey,
-        layout_root: bool,
-    ) -> Option<(SlotId, bool)> {
-        // A boundary receipt changes its contents. Its placement belongs to the parent.
-        let place = |key: SceneKey| layout_root || key.0 != root;
-        let (key, geometry, placement) = match op {
-            ReceiptOp::Insert { key, record } => (
-                *key,
-                Some(&record.geometry),
-                place(*key).then_some((record.placement.parent, record.placement.offset)),
-            ),
-            ReceiptOp::Update { key, geometry } => (*key, Some(geometry), None),
-            ReceiptOp::Replace {
-                key,
-                parent,
-                offset,
-            } if place(*key) => (*key, None, Some((*parent, *offset))),
-            _ => return None,
-        };
-        let slot = self.scene_slot(key)?;
-        self.save_meta(slot);
-        if let (Some(geometry), Some(meta)) = (geometry, self.nodes.find_mut(&slot_key(slot))) {
-            meta.participates = true;
-            meta.size = geometry.size;
-            meta.baseline = geometry.baselines.first.unwrap_or(geometry.size.height);
-            meta.scroll = scroll_bounds(geometry.scroll).map(Box::new);
-            meta.first_baseline = meta.first_line.as_ref().map_or(0, |c| c.get());
-        }
-        if let Some((parent, offset)) = placement {
-            self.place(slot, parent.map(|(k, _)| k), offset);
-        }
-        Some((slot, placement.is_some()))
-    }
-
     pub async fn flush_at(
         &mut self,
         text: &TextSource,
@@ -1251,6 +1236,7 @@ impl CoreLayoutDriver {
     ) -> Result<DriverStats, CoreFault> {
         unmounted!(self, "flush");
         self.poll_releases();
+        self.refresh_tables()?;
         *self.measurer.borrow_mut() = text.clone();
         self.summarize_measured_text(slices).await?;
         self.asked.set(0);
@@ -1348,10 +1334,9 @@ impl CoreLayoutDriver {
                 if i % 32 == 0 {
                     slices.charge().await;
                 }
-                if let Some((slot, moved)) =
-                    self.apply_geometry_op(op, receipt_root, is_layout_root)
-                {
-                    any_moved |= moved;
+                let (slot, moved) = self.apply_geometry_op(op, receipt_root, is_layout_root);
+                any_moved |= moved;
+                if let Some(slot) = slot {
                     if dirty_seen.0.insert(slot_key(slot)) {
                         dirty_emit.push(slot);
                     }
@@ -1458,7 +1443,7 @@ pub fn driver_rows_buttons_without_inline() -> Box<dyn LayoutDriver> {
 pub fn driver_grid_rows_without_inline() -> Box<dyn LayoutDriver> {
     let mut reg = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     reg.flex = exact_layout_flex::measured_row_factory;
-    exact_layout_grid::register_measured_grid(&mut reg);
+    table::register_grid_and_table(&mut reg);
     reg.register_measured_leaves();
     Box::new(CoreLayoutDriver::new(reg, None))
 }

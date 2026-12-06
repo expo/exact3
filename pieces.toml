@@ -289,6 +289,7 @@ grow = [
   [905, "Add ExactApp multi-window handle, Arc PlanRef sharing, adaptive split column projection, WindowIntent drain, auth-fence broadcast, fenced NavSnapshot codec, and atomic Event::DismissModal (LLP 1212.000 D1-D4)."],
   [285, "Admit SVG viewports/shapes, vector fill/stroke paint, CSS aspect-ratio, and currentColor border sides in Core with Core-vs-Interim tests."],
   [394, "Add plan-selected gesture commit native event intake, pre-queue byte caps, finite domain validation, and CoreEngine multi-arg commit dispatch (LLP 1215.003)."],
+  [1253, "Admit HTML table layout (table, caption, thead, tbody, tfoot, tr, th, td, colspan, rowspan) in Core with Core-vs-Interim tests."],
 ]
 
 [[piece]]

@@ -104,6 +104,22 @@ pub(super) fn dialog_block(p: &Plan, n: &exact_plan::NodesRow) -> bool {
 pub(super) fn dialog_block(_p: &Plan, _n: &exact_plan::NodesRow) -> bool {
     false
 }
+pub(crate) fn table_part(p: &Plan, n: &exact_plan::NodesRow) -> Option<LayoutKind> {
+    if n.node_type != NodeType::View as u8 {
+        return None;
+    }
+    let tag = literal_prop(p, n, PropId::SemanticTag)?;
+    Some(match p.str(tag) {
+        "table" => LayoutKind::Table,
+        "caption" => LayoutKind::TableCaption,
+        "thead" => LayoutKind::TableHead,
+        "tbody" => LayoutKind::TableBody,
+        "tfoot" => LayoutKind::TableFoot,
+        "tr" => LayoutKind::TableRow,
+        "th" | "td" => LayoutKind::TableCell,
+        _ => return None,
+    })
+}
 pub(super) fn button(p: &Plan, n: &exact_plan::NodesRow) -> bool {
     n.node_type == NodeType::Control as u8
         && literal_prop(p, n, PropId::Type).is_some_and(|id| p.str(id) == "button")
@@ -255,6 +271,9 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
     }
     if crate::sites::dialog_block(p, n) {
         return Some(LayoutKind::Dialog);
+    }
+    if let Some(kind) = crate::sites::table_part(p, n) {
+        return Some(kind);
     }
     let key = super::ordinal("node", catalog::NODES, n.node_type.into());
     let rule = crate::support::lookup(&key)
