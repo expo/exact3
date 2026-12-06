@@ -156,7 +156,22 @@ pub(crate) fn check_component(
         ct.props.push(ty);
     }
     for r in &c.resources {
-        let t = sink.keep(shapes.resolve_value(&r.shape, &format!("resource `{}`", r.name)));
+        let t = if matches!(&r.shape, contract_syntax::TypeExpr::Named(n, _) if n == contract_syntax::INFERRED_SHAPE)
+        {
+            match shapes.source_shapes.get(&r.source) {
+                Some(ty) => ty.clone(),
+                None => sink.keep(err(
+                    "type-resource-infer",
+                    format!(
+                        "resource `{}` omits `as shape T`, but `{}` is not a declared `source` with a known shape: add `as shape T` or declare `source {}(...) as shape T`",
+                        r.name, r.source, r.source
+                    ),
+                    r.span,
+                )),
+            }
+        } else {
+            sink.keep(shapes.resolve_value(&r.shape, &format!("resource `{}`", r.name)))
+        };
         let over = r.each.is_some() && t != Ty::Unknown;
         ct.resources
             .push(if over { Ty::List(Box::new(t)) } else { t });

@@ -160,16 +160,12 @@ fn a_refresh_while_idle_asks_nothing() {
 }
 
 #[test]
-fn a_gate_is_a_bool_and_a_family_takes_none() {
+fn a_gate_is_a_bool_and_a_family_may_gate_its_list() {
     let not_bool = "component App\n  resource r = src() when 1 as shape string else empty()\n  view\n    text r\n";
     let e = contract::compile(not_bool).unwrap_err();
     assert!(format!("{e:?}").contains("type-when-not-bool"), "{e:?}");
     let family = "component App\n  state ids = [\"a\"]\n  resource r = src(i) for i in ids when true as shape string\n  view\n    text \"x\"\n";
-    let e = contract::compile(family).unwrap_err();
-    assert!(
-        format!("{e:?}").contains("syntax-resource-for-when"),
-        "{e:?}"
-    );
+    contract::compile(family).unwrap();
 }
 
 #[test]

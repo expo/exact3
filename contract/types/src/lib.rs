@@ -247,6 +247,8 @@ pub struct Shapes {
     pub(crate) resolved_records: Arc<std::sync::Mutex<BTreeMap<Span, String>>>,
     /// Declared `style` parameter signatures: name → `(param_name, ty, has_default)`.
     pub style_params: BTreeMap<String, Vec<(String, Ty, bool)>>,
+    /// Declared `source` return shapes: source name → resolved return `Ty` (`LLP 1216.000` D5).
+    pub source_shapes: BTreeMap<String, Ty>,
     /// Declared payload-bearing `enum`s: name → variants `(variant, [(field, ty)])`.
     pub tagged_enums: BTreeMap<String, Vec<TaggedEnumVariant>>,
     /// The shapes the app declares, which `Shape(field=…)` builds
@@ -1194,31 +1196,7 @@ pub fn check_declarations(
     for decl in &file.enums {
         shapes.bounded(&Ty::TaggedEnum(decl.name.clone()), decl.span)?;
     }
-    for s in &file.shapes {
-        for f in &s.fields {
-            if let Some(def) = &f.default {
-                let (_, want) = shapes.field(&s.name, &f.name).expect("field resolved");
-                let want = want.clone();
-                records::hint_record_lit(&want, def, &shapes);
-                let have = infer(def, &Scope::default(), &shapes)?;
-                if !checks::accepts_expr(&want, def, &have, &Scope::default(), &shapes) {
-                    return err(
-                        "type-shape-default",
-                        format!(
-                            "default for field `{}` of shape `{}` expects `{want}`, given `{have}`",
-                            f.name, s.name
-                        ),
-                        def.span(),
-                    );
-                }
-                shapes
-                    .shape_defaults
-                    .entry(s.name.clone())
-                    .or_default()
-                    .insert(f.name.clone(), def.clone());
-            }
-        }
-    }
+    vnext_ops::declare_defaults_and_sources(file, &mut shapes)?;
     shapes.collections = collections::declare(file, &shapes)?;
     shapes.refused = collections::unheld_fields(file, &shapes);
     // `fn`s (LLP 1017 P5): signatures first, then each body in a scope of
@@ -1417,33 +1395,10 @@ fn check_with_sites(
 /// Children are views over their props, checked standalone before the
 /// root inlines them, so an error in a child is reported in its own terms.
 fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
-    // A child may own `state`, `derive`, and `action` (LLP 1017 P4c: its
-    // instances' own), never a `resource`, `mutation`, or `task` — a row
-    // must not open N requests, and only the root has a clock — but it may
-    // read the device's facts, which open none (`DEVICE_FACTS`).
-    for c in file.components.iter().skip(1) {
-        let data = c
-            .resources
-            .iter()
-            .any(|r| !contract_syntax::inline::reads_device(r));
-        if data || !c.mutations.is_empty() || !c.tasks.is_empty() {
-            let span = c
-                .resources
-                .iter()
-                .find(|r| !contract_syntax::inline::reads_device(r))
-                .map(|r| r.span)
-                .or(c.mutations.first().map(|m| m.span))
-                .or(c.tasks.first().map(|t| t.span))
-                .unwrap_or(c.span);
-            sink.push(TypeError {
-                id: "type-child-resource",
-                // The rule and the root lead: a root written
-                // below its helpers reads as the child.
-                message: tasks::child_owns(&file.components[0].name, c),
-                span,
-            });
-        }
-    }
+    // Bounded child components may own `resource`, `mutation`, `task`, and
+    // `persist` (`LLP 1191` S4b, `LLP 1216.000` D3/D4); loop-placed uses inside
+    // `for` are refused with `type-child-resource` / `type-persist-child` during
+    // expansion. Check every child standalone in its own scope here.
     for c in file.components.iter().skip(1) {
         let ct = component::check_component(c, types, None, sink);
         types.components.push(ct);

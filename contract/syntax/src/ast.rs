@@ -4,7 +4,6 @@ pub use crate::tap::TapForm;
 pub use crate::test_steps::{StateComparison, Step, TestDecl};
 use crate::Span;
 use std::collections::{BTreeMap, HashMap};
-use std::num::NonZeroU32;
 
 mod collections;
 pub(crate) use collections::CollectionSyntax;
@@ -12,6 +11,8 @@ pub use collections::{
     CollectionDecl, CollectionFieldPath, CollectionOp, CollectionWrite, ServedForm, ServedFrom,
     SourceForm, SourceWord, COMPOSITE_KEY,
 };
+#[path = "ast_methods.rs"]
+mod ast_methods;
 #[cfg(test)]
 mod extent_tests;
 mod spelling;
@@ -747,15 +748,15 @@ pub struct MutationDecl {
 /// How a mutation's sends overlap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MutationMode {
-    /// A send forgets the one in flight: the newest wins (LLP 1016 §4).
+    /// Newest/latest wins (LLP 1016 §4, LLP 1216.000 D4).
     #[default]
     Newest,
-    /// `queue`: one send in flight, later sends wait their turn in order
-    /// (LLP 1092 D1, D2).
+    /// `queue`: FIFO serialized sends (LLP 1092 D1).
     Queue,
-    /// `parallel`: every send is asked when it is made, and its reply
-    /// lands whatever else is out (LLP 1161.000 D1, D2).
+    /// `parallel`: concurrent sends (LLP 1161.000 D1).
     Parallel,
+    /// `drop`: ignore new sends while in flight (LLP 1216.000 D4).
+    Drop,
 }
 /// A typed parameter (`props` entry or action parameter).
 #[derive(Debug, Clone, PartialEq)]
@@ -795,52 +796,6 @@ pub struct Effect<'a> {
     /// The outermost call it is made through (the callee, the call's
     /// span), when a called action makes it (LLP 1089 D5).
     pub call: Option<(&'a str, Span)>,
-}
-impl Action {
-    /// Every slot the body assigns or sends, through every branch of its
-    /// `if`s and `match`es, in statement order with repeats. An action's
-    /// effects are inferred, never declared (LLP 1035.005.000 D1).
-    ///
-    /// A call's are its callee's, through every call it makes in turn (LLP
-    /// 1089 D5): the union is the plan's write allowlist, which the VM holds
-    /// every store and send to.
-    pub fn effects(&self) -> Vec<Effect<'_>> {
-        fn walk<'a>(stmts: &'a [Stmt], call: Option<(&'a str, Span)>, out: &mut Vec<Effect<'a>>) {
-            for stmt in stmts {
-                match stmt {
-                    Stmt::Assign { target, span, .. } => out.push(Effect {
-                        target,
-                        span: *span,
-                        send: false,
-                        call,
-                    }),
-                    Stmt::Send { target, span, .. } => out.push(Effect {
-                        target,
-                        span: *span,
-                        send: true,
-                        call,
-                    }),
-                    Stmt::If {
-                        then, otherwise, ..
-                    } => {
-                        walk(then, call, out);
-                        walk(otherwise, call, out);
-                    }
-                    Stmt::Match { some, none, .. } => {
-                        walk(&some.1, call, out);
-                        walk(none, call, out);
-                    }
-                    Stmt::Call {
-                        action, body, span, ..
-                    } => walk(body, call.or(Some((action, *span))), out),
-                    Stmt::Command { .. } | Stmt::Refresh { .. } | Stmt::Let { .. } => {}
-                }
-            }
-        }
-        let mut out = Vec::new();
-        walk(&self.body, None, &mut out);
-        out
-    }
 }
 /// A statement in an action body.
 #[derive(Debug, Clone, PartialEq)]
@@ -1424,72 +1379,4 @@ pub enum TemplatePart {
     Text(String),
     /// `${expr}`.
     Expr(Expr),
-}
-
-impl Expr {
-    pub(crate) fn expression_id(&self) -> Option<NonZeroU32> {
-        match self {
-            Self::Typed(..) => None,
-            _ => self.site().expression,
-        }
-    }
-
-    /// The existing token range used by diagnostics and source identities.
-    pub fn span(&self) -> Span {
-        self.site().token()
-    }
-
-    pub(crate) fn mark_expression(&mut self, id: NonZeroU32) {
-        match self {
-            Expr::Number(_, s)
-            | Expr::Str(_, s)
-            | Expr::Template(_, s)
-            | Expr::Bool(_, s)
-            | Expr::None(s)
-            | Expr::List(_, s)
-            | Expr::Some(_, s)
-            | Expr::Ident(_, s)
-            | Expr::Member(_, _, s)
-            | Expr::Call(_, _, s)
-            | Expr::NamedArg(_, _, s)
-            | Expr::Unary(_, _, s)
-            | Expr::Binary(_, _, _, s)
-            | Expr::Ternary(_, _, _, s)
-            | Expr::Match { span: s, .. }
-            | Expr::ParseId { span: s, .. }
-            | Expr::EnumVariant { span: s, .. }
-            | Expr::EnumMatch { span: s, .. }
-            | Expr::Arrow { span: s, .. }
-            | Expr::Let { span: s, .. } => s.expression = Some(id),
-            Expr::Typed(..) => {
-                unreachable!("the parser emits authored expressions")
-            }
-        }
-    }
-
-    fn site(&self) -> &Span {
-        match self {
-            Expr::Number(_, s)
-            | Expr::Str(_, s)
-            | Expr::Template(_, s)
-            | Expr::Bool(_, s)
-            | Expr::None(s)
-            | Expr::List(_, s)
-            | Expr::Some(_, s)
-            | Expr::Ident(_, s)
-            | Expr::Member(_, _, s)
-            | Expr::Call(_, _, s)
-            | Expr::NamedArg(_, _, s)
-            | Expr::Unary(_, _, s)
-            | Expr::Binary(_, _, _, s)
-            | Expr::Ternary(_, _, _, s)
-            | Expr::Match { span: s, .. }
-            | Expr::ParseId { span: s, .. }
-            | Expr::EnumVariant { span: s, .. }
-            | Expr::EnumMatch { span: s, .. }
-            | Expr::Arrow { span: s, .. }
-            | Expr::Let { span: s, .. }
-            | Expr::Typed(_, _, s) => s,
-        }
-    }
 }

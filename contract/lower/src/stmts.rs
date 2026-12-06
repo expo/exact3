@@ -96,6 +96,17 @@ impl Lowerer<'_> {
                 span,
                 ..
             } => {
+                let mi = self.mutation_names[target.as_str()];
+                let m = self.mutations[mi];
+                let skip = if self.root.mutations[mi].mode == contract_syntax::MutationMode::Drop {
+                    let label = asm.label();
+                    asm.pending_mutation(m);
+                    asm.simple(Opcode::Not);
+                    asm.jump_if_false(label);
+                    Some(label)
+                } else {
+                    None
+                };
                 let activity = matches!(
                     source.as_str(),
                     "startActivity" | "updateActivity" | "endActivity"
@@ -116,10 +127,12 @@ impl Lowerer<'_> {
                     let descriptor = self.b.str(&types.join(","));
                     asm.str(descriptor);
                 }
-                let m = self.mutations[self.mutation_names[target.as_str()]];
                 let source = self.b.str(source);
                 let count = args.len() + usize::from(activity);
                 asm.send(m, source, arguments(count, *span)?);
+                if let Some(label) = skip {
+                    asm.place(label);
+                }
             }
             Stmt::Refresh { target, .. } => {
                 let r = self.resources[root
@@ -170,6 +183,16 @@ impl Lowerer<'_> {
                 let name = self.b.str(name);
                 let at = args.first().map(Expr::span).unwrap_or_default();
                 asm.command(name, arguments(flat.len(), at)?);
+            }
+            Stmt::Command { name, args, span } if name == contract_syntax::CANCEL_CMD => {
+                let [Expr::Ident(target, _)] = args.as_slice() else {
+                    return crate::err("lower-cancel", "`cancel` names one mutation", *span);
+                };
+                let mi = self.mutation_names[target.as_str()];
+                let m = self.mutations[mi];
+                asm.number(f64::from(m.0));
+                let cmd = self.b.str(contract_syntax::RUNTIME_CANCEL_CMD);
+                asm.command(cmd, 1);
             }
             Stmt::Command { name, args, span } => {
                 // Said beside the rest, not in their place: a design's own

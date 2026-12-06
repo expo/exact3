@@ -3,18 +3,14 @@
 use super::*;
 
 /// The component's names that a read takes as a value: its states, derives,
-/// device facts, and props and injects that are not actions.
+/// resources, mutations, and props and injects that are not actions.
 fn value_names(c: &Component) -> BTreeSet<String> {
     c.states
         .iter()
         .chain(&c.derives)
         .map(|b| b.name.clone())
-        .chain(
-            c.resources
-                .iter()
-                .filter(|r| super::reads_device(r))
-                .map(|r| r.name.clone()),
-        )
+        .chain(c.resources.iter().map(|r| r.name.clone()))
+        .chain(c.mutations.iter().map(|m| m.name.clone()))
         .chain(
             c.props
                 .iter()
@@ -65,6 +61,45 @@ struct Prepared {
 /// (13 KiB in a debug build) is gone by then.
 #[inline(never)]
 pub(super) fn inline_use(
+    node: &Node,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'_>,
+) -> Result<Vec<Node>, SyntaxError> {
+    let Node::Use {
+        name, args, span, ..
+    } = node
+    else {
+        unreachable!("inline_use only receives uses")
+    };
+    // Reserved `key=` resets a component's state when `key` is not a declared prop
+    // (`LLP 1216.000` D3), lowered as a 1-element keyed `Node::Each` region.
+    let reset_key = ctx
+        .file
+        .components
+        .iter()
+        .find(|c| &c.name == name)
+        .filter(|c| !c.props.iter().any(|p| p.name == "key"))
+        .and_then(|_| args.iter().find(|a| a.name == "key"));
+    if let Some(key_attr) = reset_key {
+        let key_val = subst_expr(&key_attr.value, subst);
+        let tag = ctx.tag();
+        let body = ctx.in_arm(tag, 0, |ctx| inline_use_inner(node, subst, ctx))?;
+        let item_name = format!("__key#{tag}");
+        return Ok(vec![Node::Each {
+            tag,
+            var: item_name.clone(),
+            index: None,
+            list: Expr::List(vec![key_val], key_attr.span),
+            key: Expr::Ident(item_name, key_attr.span),
+            body,
+            span: *span,
+        }]);
+    }
+    inline_use_inner(node, subst, ctx)
+}
+
+#[inline(never)]
+fn inline_use_inner(
     node: &Node,
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
@@ -241,6 +276,49 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             });
         }
     }
+    // Bounded component ownership (`LLP 1191` S4b, `LLP 1216.000` D3/D4):
+    // non-device `resource`, `mutation`, `task`, and `persist` are admitted at
+    // bounded sites (`each_depth == 0`) and refused inside `for` loops.
+    let child_data_resources: Vec<&ResourceDecl> = c
+        .resources
+        .iter()
+        .filter(|r| !super::reads_device(r))
+        .collect();
+    let has_effects =
+        !child_data_resources.is_empty() || !c.mutations.is_empty() || !c.tasks.is_empty();
+    if ctx.each_depth > 0 && has_effects {
+        let root_name = &ctx.file.components[0].name;
+        let err_span = child_data_resources
+            .first()
+            .map(|r| r.span)
+            .or(c.mutations.first().map(|m| m.span))
+            .or(c.tasks.first().map(|t| t.span))
+            .unwrap_or(*span);
+        ctx.refuse(
+            "type-child-resource",
+            format!(
+                "`{name}` declares a `resource`, `mutation`, or `task` and is used inside a `for` loop: a row must not open N unbounded requests or timers; move the effect to `{root_name}` or use `{name}` at a bounded site"
+            ),
+            err_span,
+        );
+    }
+    if ctx.each_depth > 0 && !c.persist.is_empty() {
+        let root_name = &ctx.file.components[0].name;
+        for p in &c.persist {
+            ctx.refuse(
+                "type-persist-child",
+                format!(
+                    "`{name}` persists `{}` and is used inside a `for` loop: persisted settings must live at a bounded site or in `{root_name}`",
+                    p.name
+                ),
+                p.span,
+            );
+        }
+    }
+    let mounted_guard: Option<Expr> = ctx.guards.iter().cloned().reduce(|acc, g| {
+        let sp = g.span();
+        Expr::Binary(BinOp::And, Box::new(acc), Box::new(g), sp)
+    });
     let mut names: BTreeMap<String, String> = BTreeMap::new();
     for st in &c.states {
         names.insert(st.name.clone(), lifted(&st.name, n));
@@ -248,15 +326,32 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     for a in &c.actions {
         names.insert(a.name.clone(), lifted(&a.name, n));
     }
+    if ctx.each_depth == 0 {
+        for r in &child_data_resources {
+            names.insert(r.name.clone(), lifted(&r.name, n));
+        }
+        for m in &c.mutations {
+            names.insert(m.name.clone(), lifted(&m.name, n));
+        }
+    }
     for st in &c.states {
         child_subst.insert(st.name.clone(), Expr::Ident(names[&st.name].clone(), *span));
     }
-    // Its device facts read the root's one resource for them.
+    // Its device facts read the root's one resource for them; bounded non-device
+    // resources and mutations read their lifted root declarations.
     for r in c.resources.iter().filter(|r| super::reads_device(r)) {
         child_subst.insert(
             r.name.clone(),
             Expr::Ident(super::hoisted(&c.name, &r.name), *span),
         );
+    }
+    if ctx.each_depth == 0 {
+        for r in &child_data_resources {
+            child_subst.insert(r.name.clone(), Expr::Ident(names[&r.name].clone(), r.span));
+        }
+        for m in &c.mutations {
+            child_subst.insert(m.name.clone(), Expr::Ident(names[&m.name].clone(), m.span));
+        }
     }
     let value_names = value_names(c);
     // Closure-convert child props/injects into hidden action
@@ -374,15 +469,33 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     }
     let mut child = Subst::new(&child_subst, records).with_value_only(&value_names);
     for st in &c.states {
+        let is_persisted = ctx.each_depth == 0 && c.persists(&st.name);
+        let st_owner = if is_persisted {
+            Owner::Root
+        } else if ctx.each_depth == 0 && has_effects {
+            Owner::Instance
+        } else {
+            owner
+        };
         ctx.extra_states.push((
             Binding {
                 name: names[&st.name].clone(),
                 expr: subst_expr(&st.expr, &mut child),
                 span: st.span,
             },
-            owner,
+            st_owner,
             instance,
         ));
+    }
+    if ctx.each_depth == 0 {
+        for p in &c.persist {
+            if let Some(lifted_name) = names.get(&p.name) {
+                ctx.extra_persist.push(Persist {
+                    name: lifted_name.clone(),
+                    span: p.span,
+                });
+            }
+        }
     }
     for a in &c.actions {
         let mut action_subst = BTreeMap::new();
@@ -403,6 +516,14 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
                 r.name.clone(),
                 Expr::Ident(super::hoisted(&c.name, &r.name), r.span),
             );
+        }
+        if ctx.each_depth == 0 {
+            for r in &child_data_resources {
+                action_subst.insert(r.name.clone(), Expr::Ident(names[&r.name].clone(), r.span));
+            }
+            for m in &c.mutations {
+                action_subst.insert(m.name.clone(), Expr::Ident(names[&m.name].clone(), m.span));
+            }
         }
         let resolved: Vec<Expr> = {
             let mut base = Subst::new(&action_subst, records).with_value_only(&value_names);
@@ -447,6 +568,19 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             },
             instance,
         ));
+    }
+    if ctx.each_depth == 0 && has_effects {
+        lift_bounded_effects(
+            &child_data_resources,
+            c,
+            n,
+            instance,
+            &names,
+            &captures,
+            mounted_guard.as_ref(),
+            &mut child,
+            ctx,
+        );
     }
     if !children.is_empty() && !c.slot {
         ctx.refuse(
@@ -715,4 +849,189 @@ fn exceeds_site_budget(
         }
     }
     false
+}
+
+/// Lift non-device `resource`, `mutation`, and `task` declarations of a bounded child use
+/// (`each_depth == 0`) into the expanded root with mount-guard fencing (`LLP 1191` S4b,
+/// `LLP 1216.000` D3/D4).
+#[allow(clippy::too_many_arguments)]
+fn lift_bounded_effects(
+    child_data_resources: &[&ResourceDecl],
+    c: &Component,
+    n: u32,
+    instance: u32,
+    names: &BTreeMap<String, String>,
+    captures: &[(Param, Expr, String)],
+    mounted_guard: Option<&Expr>,
+    child: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'_>,
+) {
+    let conjoin =
+        |guard: Option<&Expr>, inner: Option<Expr>, span: crate::Span| match (guard, inner) {
+            (Some(g), Some(e)) => Some(Expr::Binary(
+                BinOp::And,
+                Box::new(g.clone()),
+                Box::new(e),
+                span,
+            )),
+            (Some(g), None) => Some(g.clone()),
+            (None, Some(e)) => Some(e),
+            (None, None) => None,
+        };
+    let mut wrap_idx = 0u32;
+    let mut bind_zero_arg = |target: &str,
+                             label: &str,
+                             guard: Option<&Expr>,
+                             span: crate::Span,
+                             ctx: &mut Ctx<'_>|
+     -> String {
+        let lifted_target = names
+            .get(target)
+            .cloned()
+            .unwrap_or_else(|| target.to_string());
+        if captures.is_empty() && guard.is_none() {
+            return lifted_target;
+        }
+        wrap_idx += 1;
+        let wrapper = format!("__bound_{label}_{wrap_idx}#{n}");
+        let call_args: Vec<Expr> = captures.iter().map(|(_, expr, _)| expr.clone()).collect();
+        let call_stmt = Stmt::Call {
+            action: format!("{}{}", super::calls::MARK, lifted_target),
+            authored: 0,
+            curried: call_args.len(),
+            args: call_args,
+            body: Vec::new(),
+            binding: Some(span),
+            span,
+        };
+        let body = match guard {
+            Some(g) => vec![Stmt::If {
+                cond: g.clone(),
+                then: vec![call_stmt],
+                otherwise: Vec::new(),
+                span,
+            }],
+            None => vec![call_stmt],
+        };
+        ctx.extra_actions.push((
+            Action {
+                name: wrapper.clone(),
+                params: Vec::new(),
+                requires: Vec::new(),
+                body,
+                span,
+            },
+            instance,
+        ));
+        wrapper
+    };
+    for r in child_data_resources {
+        let args = r.args.iter().map(|a| subst_expr(a, child)).collect();
+        let each = r.each.as_ref().map(|e| ResourceEach {
+            item: e.item.clone(),
+            list: subst_expr(&e.list, child),
+            key: e.key.as_ref().map(|k| subst_expr(k, child)),
+            span: e.span,
+        });
+        let gate = conjoin(
+            mounted_guard,
+            r.gate.as_ref().map(|g| subst_expr(g, child)),
+            r.span,
+        );
+        ctx.extra_resources.push(ResourceDecl {
+            name: names[&r.name].clone(),
+            source: r.source.clone(),
+            args,
+            identity: r.identity,
+            shape: r.shape.clone(),
+            placeholder: r.placeholder.clone(),
+            each,
+            transient: r.transient,
+            keep: r.keep,
+            gate,
+            span: r.span,
+        });
+    }
+    for m in &c.mutations {
+        let refreshes = m
+            .refreshes
+            .iter()
+            .map(|(rname, rspan)| {
+                (
+                    names.get(rname).cloned().unwrap_or_else(|| rname.clone()),
+                    *rspan,
+                )
+            })
+            .collect();
+        let then = m.then.as_ref().map(|(aname, aspan)| {
+            (
+                bind_zero_arg(aname, "then", mounted_guard, *aspan, ctx),
+                *aspan,
+            )
+        });
+        ctx.extra_mutations.push(MutationDecl {
+            name: names[&m.name].clone(),
+            shape: m.shape.clone(),
+            mode: m.mode,
+            refreshes,
+            then,
+            span: m.span,
+        });
+    }
+    for t in &c.tasks {
+        let gate = conjoin(
+            mounted_guard,
+            t.gate.as_ref().map(|g| subst_expr(g, child)),
+            t.span,
+        );
+        let key = t.key.as_ref().map(|k| subst_expr(k, child));
+        let timer_action = bind_zero_arg(&t.timer.1, "task", None, t.timer.2, ctx);
+        let options = t
+            .options
+            .iter()
+            .map(|(k, v, sp)| (k.clone(), subst_expr(v, child), *sp))
+            .collect();
+        ctx.extra_tasks.push(Task {
+            name: lifted(&t.name, n),
+            kind: t.kind,
+            gate,
+            key,
+            timer: (subst_expr(&t.timer.0, child), timer_action, t.timer.2),
+            options,
+            span: t.span,
+        });
+    }
+    if let Some(guard) = mounted_guard {
+        if !c.mutations.is_empty() {
+            let act_name = format!("__unmount_act#{n}");
+            let body = c
+                .mutations
+                .iter()
+                .map(|m| Stmt::Command {
+                    name: crate::CANCEL_CMD.into(),
+                    args: vec![Expr::Ident(names[&m.name].clone(), m.span)],
+                    span: m.span,
+                })
+                .collect();
+            ctx.extra_actions.push((
+                Action {
+                    name: act_name.clone(),
+                    params: Vec::new(),
+                    requires: Vec::new(),
+                    body,
+                    span: c.span,
+                },
+                instance,
+            ));
+            ctx.extra_tasks.push(Task {
+                name: format!("__unmount#{n}"),
+                kind: TaskKind::After,
+                gate: Some(Expr::Unary(UnOp::Not, Box::new(guard.clone()), c.span)),
+                key: None,
+                timer: (Expr::Number(1.0, c.span), act_name, c.span),
+                options: Vec::new(),
+                span: c.span,
+            });
+        }
+    }
 }

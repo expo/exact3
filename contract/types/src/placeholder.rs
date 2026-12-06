@@ -87,10 +87,13 @@ fn build(
         return Some(value);
     }
     let Ty::Record(shape) = ty else {
+        if args.len() == 1 && !matches!(args[0], Expr::NamedArg(..)) {
+            return constant(ty, &args[0], shapes, path, errors);
+        }
         error(
             errors,
             "type-placeholder-fields",
-            format!("`{path}` is `{ty}`, not a record: `empty()` takes fields only for a shape"),
+            format!("`{path}` is `{ty}`, not a record: `empty()` takes fields only for a shape, or a single constant for a scalar"),
             span,
         );
         return None;

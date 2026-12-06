@@ -36,7 +36,16 @@ impl Lowerer<'_> {
                         span: r.span,
                     });
                 }
-                let list = self.expr_code(&each.list, scope, 0)?;
+                let list_expr = match &r.gate {
+                    Some(gate) => Expr::Ternary(
+                        Box::new(gate.clone()),
+                        Box::new(each.list.clone()),
+                        Box::new(Expr::List(Vec::new(), r.span)),
+                        r.span,
+                    ),
+                    None => each.list.clone(),
+                };
+                let list = self.expr_code(&list_expr, scope, 0)?;
                 let item = match contract_types::infer(&each.list, scope, &self.types.shapes) {
                     Ok(Ty::List(t) | Ty::BoundedList(t, _)) => *t,
                     _ => Ty::Unknown,
@@ -60,9 +69,12 @@ impl Lowerer<'_> {
             let range = self.b.args(&args);
             self.b.set_resource_args(self.resources[i], range);
             // @ref LLP 1161.002 D1 — read in the root's scope, as the arguments are.
-            if let Some(gate) = &r.gate {
-                let code = self.expr_code(gate, &inner, 0)?;
-                self.b.set_resource_gate(self.resources[i], code);
+            // When `for` and `when` are both present, `when` already gated the list above.
+            if r.each.is_none() {
+                if let Some(gate) = &r.gate {
+                    let code = self.expr_code(gate, &inner, 0)?;
+                    self.b.set_resource_gate(self.resources[i], code);
+                }
             }
             // @ref LLP 1027.005 D6 — declare first, install the full argument
             // list, then count its context tail. No `with` keeps the default 0.

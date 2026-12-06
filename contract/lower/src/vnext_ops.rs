@@ -476,3 +476,74 @@ pub(crate) fn compile_coll_method(
         ),
     }
 }
+
+/// Lower `x is Ok | Idle | Cancelled` (`@isOk` / `@isIdle` / `@isCancelled`) (`LLP 1216.000` D4).
+pub(crate) fn compile_lifecycle_predicate(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    name: &str,
+    args: &[Expr],
+    span: Span,
+    scope: &Scope,
+) -> Result<Ty, LowerError> {
+    let [Expr::Ident(target, _)] = args else {
+        return err(
+            "lower-lifecycle",
+            "lifecycle state predicate takes one resource or mutation",
+            span,
+        );
+    };
+    let is_ok = name == contract_syntax::IS_OK_CALL;
+    match scope.lookup(target) {
+        Some((Ref::Resource(i), _)) => {
+            if is_ok {
+                let r = l.resources[i as usize];
+                let nope = asm.label();
+                let done = asm.label();
+                asm.pending_resource(r);
+                asm.simple(Opcode::Not);
+                asm.jump_if_false(nope);
+                asm.failed_resource(r);
+                asm.simple(Opcode::Not);
+                asm.jump(done);
+                asm.place(nope);
+                asm.bool(false);
+                asm.place(done);
+            } else {
+                asm.bool(false);
+            }
+            Ok(Ty::Bool)
+        }
+        Some((Ref::Mutation(i), _)) => {
+            let m = l.mutations[i as usize];
+            let slot = l.mutation_slots[i as usize];
+            let nope = asm.label();
+            let is_none = asm.label();
+            let done = asm.label();
+            asm.pending_mutation(m);
+            asm.simple(Opcode::Not);
+            asm.jump_if_false(nope);
+            asm.failed_mutation(m);
+            asm.simple(Opcode::Not);
+            asm.jump_if_false(nope);
+            asm.load_slot(slot);
+            asm.jump_if_none(is_none);
+            asm.simple(Opcode::Pop);
+            asm.bool(is_ok);
+            asm.jump(done);
+            asm.place(is_none);
+            asm.simple(Opcode::Pop);
+            asm.bool(!is_ok);
+            asm.jump(done);
+            asm.place(nope);
+            asm.bool(false);
+            asm.place(done);
+            Ok(Ty::Bool)
+        }
+        _ => err(
+            "lower-lifecycle",
+            format!("`{target}` is not a resource or mutation"),
+            span,
+        ),
+    }
+}

@@ -390,3 +390,76 @@ pub(crate) fn infer_coll_method(
         ),
     }
 }
+
+/// Validate shape field defaults and record declared `source` return shapes (`LLP 1216.000` D5).
+pub(crate) fn declare_defaults_and_sources(
+    file: &contract_syntax::File,
+    shapes: &mut Shapes,
+) -> Result<(), TypeError> {
+    for s in &file.shapes {
+        for f in &s.fields {
+            if let Some(def) = &f.default {
+                let (_, want) = shapes.field(&s.name, &f.name).expect("field resolved");
+                let want = want.clone();
+                records::hint_record_lit(&want, def, shapes);
+                let have = infer(def, &Scope::default(), shapes)?;
+                if !checks::accepts_expr(&want, def, &have, &Scope::default(), shapes) {
+                    return err(
+                        "type-shape-default",
+                        format!(
+                            "default for field `{}` of shape `{}` expects `{want}`, given `{have}`",
+                            f.name, s.name
+                        ),
+                        def.span(),
+                    );
+                }
+                shapes
+                    .shape_defaults
+                    .entry(s.name.clone())
+                    .or_default()
+                    .insert(f.name.clone(), def.clone());
+            }
+        }
+    }
+    for src in &file.sources {
+        if let Ok(ty) = shapes.resolve_value(&src.shape, &format!("source `{}`", src.name)) {
+            shapes.source_shapes.insert(src.name.clone(), ty);
+        }
+    }
+    Ok(())
+}
+
+/// Typecheck `x is Ok | Idle | Cancelled` (`@isOk` / `@isIdle` / `@isCancelled`) (`LLP 1216.000` D4).
+pub(crate) fn infer_lifecycle_predicate(
+    name: &str,
+    args: &[Expr],
+    span: Span,
+    scope: &Scope,
+) -> Result<Ty, TypeError> {
+    let state = match name {
+        contract_syntax::IS_OK_CALL => "Ok",
+        contract_syntax::IS_IDLE_CALL => "Idle",
+        contract_syntax::IS_CANCELLED_CALL => "Cancelled",
+        _ => "state",
+    };
+    let [Expr::Ident(target, tspan)] = args else {
+        return err(
+            "type-argument",
+            format!("`is {state}` applies to a resource or mutation name"),
+            span,
+        );
+    };
+    match scope.lookup(target) {
+        Some((Ref::Resource(_) | Ref::Mutation(_), _)) => Ok(Ty::Bool),
+        Some(_) => err(
+            "type-argument",
+            format!("`{target}` is not a resource or mutation (`is {state}` tests a resource or mutation)"),
+            *tspan,
+        ),
+        None => err(
+            "type-unknown-name",
+            format!("unknown name `{target}`"),
+            *tspan,
+        ),
+    }
+}

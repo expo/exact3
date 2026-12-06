@@ -56,6 +56,14 @@ pub(super) fn infer_call(
     ) {
         return super::vnext_ops::infer_coll_ctor(name, args, span, scope, shapes);
     }
+    if matches!(
+        name,
+        contract_syntax::IS_OK_CALL
+            | contract_syntax::IS_IDLE_CALL
+            | contract_syntax::IS_CANCELLED_CALL
+    ) {
+        return super::vnext_ops::infer_lifecycle_predicate(name, args, span, scope);
+    }
     if let Some(method) = name.strip_prefix(contract_syntax::COLL_METHOD_PREFIX) {
         return super::vnext_ops::infer_coll_method(method, args, span, scope, shapes);
     }

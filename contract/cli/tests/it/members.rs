@@ -196,11 +196,13 @@ fn a_members_file_is_checked_where_it_is_written() {
     );
     assert_eq!(error.span.line, 3, "{error}");
 
-    // A child's members file sees its props and is held to a child's rules.
+    // A child's members file sees its props and is refused inside a `for` loop.
     let root = "\
 component App
+  state ids = [\"a\"]
   view
-    Row(start=1)
+    for id in ids key=id
+      Row(start=1)
 component Row
   props
     start: number

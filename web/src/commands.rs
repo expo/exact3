@@ -101,6 +101,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             match name {
                 "setMode" => seen.window = true,
                 "setScheme" => seen.scheme = true,
+                "__exact_cancel_mutation" => {}
                 _ => {
                     seen.browser = true;
                     seen.dialog |= name == "showModal";
@@ -190,6 +191,14 @@ pub(crate) fn lower(
     args: &[String],
     handler: Option<&HandlerSite>,
 ) -> Result<String, String> {
+    if name == "__exact_cancel_mutation" {
+        let [mid] = args else {
+            return Err("cancel needs one mutation index".into());
+        };
+        return Ok(format!(
+            "(()=>{{const _m=mutations[{mid}];if(_m&&(_m.pending||_m.active.length||_m.waiting.length)){{ended.add({mid});for(const _e of _m.active){{_e.status='Cancelled';if(_e.controller)_e.controller.abort();}}_m.active=[];_m.waiting=[];_m.pending=false;_m.failure=null;_m.value=null;_m.concluded++;if(_m.then)_m.due=0;}}}})();"
+        ));
+    }
     if name == "setScheme" {
         let [value] = args else {
             return Err("setScheme needs light, dark or system".into());

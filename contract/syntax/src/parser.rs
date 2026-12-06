@@ -609,6 +609,14 @@ impl Parser<'_> {
                 TokenKind::Ident(w) if w == "color-profile" => self.color_profile(file)?,
                 TokenKind::Ident(w) if w == "theme" => self.theme(file)?,
                 TokenKind::Ident(w) if w == "fn" => file.fns.push(self.fn_decl()?),
+                TokenKind::Ident(w) if w == "api" => {
+                    for decl in self.api_decl()? {
+                        if let Some(first) = file.sources.iter().find(|s| s.name == decl.name) {
+                            return duplicate("source", &decl.name, decl.span, first.span);
+                        }
+                        file.sources.push(decl);
+                    }
+                }
                 TokenKind::Ident(w) if w == "source" => {
                     let decl = self.source_decl()?;
                     if let Some(first) = file.sources.iter().find(|s| s.name == decl.name) {
@@ -1067,6 +1075,17 @@ impl Parser<'_> {
             let target = self.named_ident(span)?;
             self.newline()?;
             return Ok(Stmt::Refresh { target, span });
+        }
+        if self.at_ident("cancel") && matches!(self.peek2(), TokenKind::Ident(_)) {
+            let span = self.expect_word("cancel")?;
+            let tspan = self.peek().span;
+            let target = self.named_ident(span)?;
+            self.newline()?;
+            return Ok(Stmt::Command {
+                name: crate::CANCEL_CMD.into(),
+                args: vec![Expr::Ident(target, tspan)],
+                span,
+            });
         }
         // @ref LLP 1035.005.000 D2 — `let` starts a statement only before a
         // name, as `send` does; `let = x` assigns a state named `let`.

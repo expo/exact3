@@ -687,8 +687,10 @@ impl Rewriter<'_> {
                 Stmt::Assign { expr, .. } => self.expr(expr)?,
                 // A send that answers nothing is a statement (LLP 1133.004 D5).
                 Stmt::Command { name, args, .. } => {
-                    self.source(name);
-                    self.scope.rename_source(name);
+                    if name != crate::CANCEL_CMD {
+                        self.source(name);
+                        self.scope.rename_source(name);
+                    }
                     self.exprs(args)?
                 }
                 Stmt::Send { source, args, .. } => {

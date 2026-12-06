@@ -266,6 +266,70 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// Take every `__exact_cancel_mutation` command emitted in this commit (from `from` on),
+    /// retiring in-flight tickets, clearing queues, setting slots to `none`, and arming
+    /// `on cancelled` via `self.landed` when an active send was cancelled (`LLP 1216.000` D4).
+    pub(super) fn cancel_mutations(
+        &mut self,
+        from: usize,
+        later: &mut Vec<super::Later>,
+        commit_unsent: &[super::Unsent],
+        let_go: &mut Vec<(u64, usize)>,
+    ) {
+        let mut cancelled = Vec::new();
+        let mut i = from;
+        while i < self.commands.len() {
+            if self.commands[i].name != "__exact_cancel_mutation" {
+                i += 1;
+                continue;
+            }
+            let args = self.commands.remove(i).args;
+            if let [Value::Number(n)] = args.as_slice() {
+                let m = *n as usize;
+                if m < self.plan.mutations.len() && !cancelled.contains(&m) {
+                    cancelled.push(m);
+                }
+            }
+        }
+        for m in cancelled {
+            let was_active = self.pending_mut[m]
+                || self.pending.iter().any(|p| p.target.mutation() == Some(m))
+                || self.unsent.iter().any(|u| u.0.mutation() == Some(m))
+                || self.queues.waits(m)
+                || later.iter().any(|l| l.0.mutation() == Some(m))
+                || commit_unsent.iter().any(|u| u.0.mutation() == Some(m));
+            later.retain(|l| l.0.mutation() != Some(m));
+            self.unsent.retain(|u| u.0.mutation() != Some(m));
+            if let Some(q) = self.queues.waiting.get_mut(m) {
+                q.clear();
+            }
+            if let Some(s) = self.queues.stalled.get_mut(m) {
+                *s = None;
+            }
+            if let Some(d) = self.queues.next_due.get_mut(m) {
+                *d = f64::INFINITY;
+            }
+            while let Some(pos) = self
+                .pending
+                .iter()
+                .position(|p| p.target.mutation() == Some(m))
+            {
+                let p = self.pending.remove(pos);
+                let_go.push((p.ticket, m));
+                self.note_retired(&p);
+                self.let_go_request(p);
+            }
+            self.end_pending(m, None);
+            self.pending_mut[m] = false;
+            self.failed_mut[m] = None;
+            let slot = self.plan.mutations[m].slot.0 as usize;
+            self.slots[slot] = Value::NONE;
+            if was_active {
+                self.landed.push(m);
+            }
+        }
+    }
+
     /// Take the topics the source's native module announces (LLP 1016.002),
     /// calling `wake` from the announcing thread; the host then calls
     /// [`Runner::apply_announced`] on its own. A source with no native

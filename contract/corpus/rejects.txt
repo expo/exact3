@@ -184,24 +184,27 @@ component A
       text "a"
 ---
 == type-child-resource
-# A child may own state, derives, and actions (LLP 1017 P4c) — never a
-# resource, mutation, or task: a row must not open N requests.
+# A child inside a `for` loop may not own a resource, mutation, or task:
+# a row must not open N unbounded requests (LLP 1191 S4b, LLP 1216.000 D3).
 shape S
   id: string
 component A
+  state ids = ["a"]
   view
-    Row()
+    for id in ids key=id
+      Row()
 component Row
   resource s = s() as shape S
   view
     text s.id
 ---
 == type-persist-child
-# `persist` is the root's (LLP 1116 D5): a child's state lives as long as
-# each of its instances.
+# A child inside a `for` loop may not declare `persist` (LLP 1116 D5, LLP 1216.000 D3).
 component A
+  state ids = ["a"]
   view
-    Row()
+    for id in ids key=id
+      Row()
 component Row
   state open = false persist
   view

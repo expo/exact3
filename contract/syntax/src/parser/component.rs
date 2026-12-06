@@ -347,9 +347,22 @@ impl Parser<'_> {
                 }
             }
             "resource" => c.resources.push(self.resource()?),
-            "mutation" => c.mutations.push(self.mutation()?),
+            "mutation" => {
+                let (m, synths, task) = self.mutation()?;
+                c.mutations.push(m);
+                c.actions.extend(synths);
+                if let Some(t) = task {
+                    c.tasks.push(t);
+                }
+            }
             "action" => c.actions.push(self.action()?),
-            "task" => c.tasks.push(self.task()?),
+            "task" => {
+                let (t, synth) = self.task()?;
+                c.tasks.push(t);
+                if let Some(a) = synth {
+                    c.actions.push(a);
+                }
+            }
             "tool" => self.tool(c)?,
             _ => c.sequences.push(self.sequence()?),
         }

@@ -15,7 +15,8 @@
 //! with its own state (owned by the arm around that `children`).
 
 use crate::ast::{
-    Action, Attr, Binding, Component, Expr, File, Node, Param, ResourceDecl, Stmt, TypeExpr,
+    Action, Attr, BinOp, Binding, Component, Expr, File, MutationDecl, Node, Param, Persist,
+    ResourceDecl, ResourceEach, Stmt, Task, TaskKind, TypeExpr, UnOp,
 };
 use crate::notfound::{implicit_notfound, implicit_notfound_view};
 use crate::parser::SyntaxError;
@@ -406,12 +407,18 @@ fn expand_prepared(
         provides: Vec::new(),
         fill: None,
         arms: Vec::new(),
+        each_depth: 0,
+        guards: Vec::new(),
         tabs: false,
         next_tag: 1,
         region_instances: BTreeMap::new(),
         thunks: Vec::new(),
         extra_states: Vec::new(),
         extra_actions: Vec::new(),
+        extra_resources: Vec::new(),
+        extra_mutations: Vec::new(),
+        extra_tasks: Vec::new(),
+        extra_persist: Vec::new(),
         instance: 0,
         capture_sites: true,
         typed_props,
@@ -463,6 +470,10 @@ fn expand_prepared(
         root.actions.push(a);
         action_instances.push(instance);
     }
+    root.resources.extend(ctx.extra_resources);
+    root.mutations.extend(ctx.extra_mutations);
+    root.tasks.extend(ctx.extra_tasks);
+    root.persist.extend(ctx.extra_persist);
     calls::resolve(&mut root.actions, &records, file, &mut ctx.errors);
     let errors = ctx.errors;
     let expanded = Expanded {
@@ -500,6 +511,10 @@ struct Ctx<'a> {
     fill: Option<Rc<Fill>>,
     /// The region arms enclosing the current site, outermost first.
     arms: Vec<Owner>,
+    /// Depth of enclosing authored `for` loops (0 = bounded site, `LLP 1191` S4b).
+    each_depth: u32,
+    /// Enclosing `if`/`match` conditions for mount-fencing lifted child effects.
+    guards: Vec<Expr>,
     /// Whether the current site lies between a navigation root and its
     /// routes, where a `tabpanel` is a tab built when first selected.
     tabs: bool,
@@ -512,6 +527,14 @@ struct Ctx<'a> {
     thunks: Vec<Thunk>,
     /// The children's `action`s lifted into the root, with their instance.
     extra_actions: Vec<(Action, u32)>,
+    /// Lifted child non-device `resource`s from bounded sites (`LLP 1191` S4b).
+    extra_resources: Vec<ResourceDecl>,
+    /// Lifted child `mutation`s from bounded sites (`LLP 1191` S4b).
+    extra_mutations: Vec<MutationDecl>,
+    /// Lifted child `task`s from bounded sites (`LLP 1191` S4b).
+    extra_tasks: Vec<Task>,
+    /// Lifted child `persist` declarations from bounded sites (`LLP 1191` S4b).
+    extra_persist: Vec<Persist>,
     /// The instantiation whose view is being inlined: 0 at the root.
     instance: u32,
     capture_sites: bool,
@@ -598,7 +621,18 @@ fn inline_nodes(
                 args,
                 children,
                 span,
-            } if children.is_empty() && ctx.compiled.is_some_and(|set| set.contains(name)) => {
+            } if children.is_empty()
+                && ctx.compiled.is_some_and(|set| set.contains(name))
+                && !args.iter().any(|a| {
+                    a.name == "key"
+                        && ctx
+                            .file
+                            .components
+                            .iter()
+                            .find(|c| &c.name == name)
+                            .is_some_and(|c| !c.props.iter().any(|p| p.name == "key"))
+                }) =>
+            {
                 ctx.instances.push(Instance {
                     component: name.clone(),
                     parent: Some(ctx.instance),
@@ -727,11 +761,17 @@ fn inline_nodes(
                 ..
             } => {
                 let tag = ctx.tag();
+                let sub_cond = subst_expr(cond, subst);
+                ctx.guards.push(sub_cond.clone());
                 let then = ctx.in_arm(tag, 0, |ctx| inline_nodes(then, subst, ctx));
+                ctx.guards.pop();
+                ctx.guards
+                    .push(Expr::Unary(UnOp::Not, Box::new(sub_cond.clone()), *span));
                 let otherwise = ctx.in_arm(tag, 1, |ctx| inline_nodes(otherwise, subst, ctx));
+                ctx.guards.pop();
                 out.push(Node::When {
                     tag,
-                    cond: subst_expr(cond, subst),
+                    cond: sub_cond,
                     then: then?,
                     otherwise: otherwise?,
                     span: *span,
@@ -747,7 +787,9 @@ fn inline_nodes(
                 ..
             } => {
                 let tag = ctx.tag();
+                ctx.each_depth += 1;
                 let body = ctx.in_arm(tag, 0, |ctx| inline_nodes(body, subst, ctx));
+                ctx.each_depth -= 1;
                 out.push(Node::Each {
                     tag,
                     var: var.clone(),
@@ -766,11 +808,24 @@ fn inline_nodes(
                 ..
             } => {
                 let tag = ctx.tag();
+                let sub_subject = subst_expr(subject, subst);
+                let is_some = Expr::Match {
+                    subject: Box::new(sub_subject.clone()),
+                    var: "__guard".into(),
+                    some: Box::new(Expr::Bool(true, *span)),
+                    none: Box::new(Expr::Bool(false, *span)),
+                    span: *span,
+                };
+                ctx.guards.push(is_some.clone());
                 let body = ctx.in_arm(tag, 0, |ctx| inline_nodes(&some.1, subst, ctx));
+                ctx.guards.pop();
+                ctx.guards
+                    .push(Expr::Unary(UnOp::Not, Box::new(is_some), *span));
                 let none = ctx.in_arm(tag, 1, |ctx| inline_nodes(none, subst, ctx));
+                ctx.guards.pop();
                 out.push(Node::Match {
                     tag,
-                    subject: subst_expr(subject, subst),
+                    subject: sub_subject,
                     some: (some.0.clone(), body?),
                     none: none?,
                     span: *span,

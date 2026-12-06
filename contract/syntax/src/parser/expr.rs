@@ -308,6 +308,26 @@ impl Parser<'_> {
             };
             self.record_expression(start, &mut e);
         }
+        // Closed effect lifecycle predicate: `x is Ok | Pending | Failed | Idle | Cancelled`
+        // (`LLP 1216.000` D4).
+        if self.at_ident("is")
+            && matches!(self.peek2(), TokenKind::Ident(s)
+                if matches!(s.as_str(), "Ok" | "Pending" | "Failed" | "Idle" | "Cancelled"))
+        {
+            self.next();
+            let (state, state_span) = self.ident()?;
+            let head = match state.as_str() {
+                "Pending" => "pending",
+                "Failed" => "failed",
+                "Ok" => crate::IS_OK_CALL,
+                "Idle" => crate::IS_IDLE_CALL,
+                "Cancelled" => crate::IS_CANCELLED_CALL,
+                _ => unreachable!(),
+            };
+            self.built(self.last, state_span)?;
+            e = Expr::Call(head.into(), vec![e], state_span);
+            self.record_expression(start, &mut e);
+        }
         Ok(e)
     }
 

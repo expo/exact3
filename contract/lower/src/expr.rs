@@ -557,6 +557,14 @@ fn compile_call(
     ) {
         return crate::vnext_ops::compile_coll_ctor(l, asm, name, args, span, scope, locals);
     }
+    if matches!(
+        name,
+        contract_syntax::IS_OK_CALL
+            | contract_syntax::IS_IDLE_CALL
+            | contract_syntax::IS_CANCELLED_CALL
+    ) {
+        return crate::vnext_ops::compile_lifecycle_predicate(l, asm, name, args, span, scope);
+    }
     if let Some(method) = name.strip_prefix(contract_syntax::COLL_METHOD_PREFIX) {
         return crate::vnext_ops::compile_coll_method(l, asm, method, args, span, scope, locals);
     }

@@ -687,34 +687,41 @@ fn a_mutations_clauses_may_continue_on_indented_lines() {
     assert!(err.message.contains("refreshes board, feed"), "{err:?}");
     assert_eq!(saved.then.as_ref().map(|t| &*t.0), Some("reload"));
     assert_eq!(a.states[0].name, "n");
-    // Out of order, the continued line is named.
+    // LLP 1216.000 D5 §5: mutation clauses may appear in any order on continued lines.
     let src = "component A\n  mutation m as shape Ok\n    then x\n    refreshes page\n  view\n    text \"a\"\n";
-    let err = parse(src).unwrap_err();
-    assert_eq!(err.id, "syntax-expected", "{}", err.message);
-    assert!(err.message.contains("in that order"), "{}", err.message);
+    let file = parse(src).unwrap();
+    let m = &file.components[0].mutations[0];
+    assert_eq!(m.then.as_ref().map(|(n, _)| n.as_str()), Some("x"));
+    assert_eq!(m.refreshes.len(), 1);
+    assert_eq!(m.refreshes[0].0, "page");
 }
 
-/// LLP 1161.000 D1: `parallel` takes `queue`'s place, and excludes it.
+/// LLP 1161.000 D1 / LLP 1216.000 D4-D5: `latest`, `queue`, `parallel`, and `drop` may appear
+/// in any clause order, and conflicting modes are refused.
 #[test]
 fn a_mutation_is_parallel_where_queue_would_go_and_never_both() {
-    let src = "component A\n  mutation renamed as shape Ok parallel refreshes page\n  mutation saved as shape Ok\n    parallel\n  view\n    text \"a\"\n";
+    let src = "component A\n  mutation renamed as shape Ok parallel refreshes page\n  mutation saved as shape Ok\n    parallel\n  mutation ordered as shape Ok refreshes page parallel\n  view\n    text \"a\"\n";
     let file = parse(src).unwrap();
     let modes: Vec<_> = file.components[0]
         .mutations
         .iter()
         .map(|m| m.mode)
         .collect();
-    assert_eq!(modes, [MutationMode::Parallel, MutationMode::Parallel]);
-    for both in [
-        "queue parallel",
-        "parallel queue",
-        "refreshes page parallel",
-    ] {
+    assert_eq!(
+        modes,
+        [
+            MutationMode::Parallel,
+            MutationMode::Parallel,
+            MutationMode::Parallel
+        ]
+    );
+    for both in ["queue parallel", "parallel queue", "latest drop"] {
         let src = format!("component A\n  mutation m as shape Ok {both}\n  view\n    text \"a\"\n");
         let err = parse(&src).unwrap_err();
         assert_eq!(err.id, "syntax-expected-newline", "{both}: {}", err.message);
         assert!(
-            err.message.contains("is out of place"),
+            err.message
+                .contains("conflicts with an earlier concurrency mode"),
             "{both}: {}",
             err.message
         );

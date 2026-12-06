@@ -707,7 +707,9 @@ fn lower_body<'a>(
     }
     for (i, m) in root.mutations.iter().enumerate() {
         let mode = match m.mode {
-            contract_syntax::MutationMode::Newest => exact_plan::MutationMode::Newest,
+            contract_syntax::MutationMode::Newest | contract_syntax::MutationMode::Drop => {
+                exact_plan::MutationMode::Newest
+            }
             contract_syntax::MutationMode::Queue => exact_plan::MutationMode::Queue,
             contract_syntax::MutationMode::Parallel => exact_plan::MutationMode::Parallel,
         };

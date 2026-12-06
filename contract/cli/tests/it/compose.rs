@@ -372,12 +372,16 @@ fn clearing_position_on_a_clipping_box_is_refused() {
 }
 
 #[test]
-fn a_mutation_clause_out_of_order_names_the_order() {
+fn a_mutation_clause_order_is_flexible_and_conflicts_are_refused() {
     let src = "shape Ack\n  ok: bool\nshape Card\n  id: string\n\ncomponent App\n  resource cards = board() as shape Card[]\n  mutation changed as shape Ack refreshes cards queue\n  view\n    text \"a\"\n";
-    let error = contract::compile(src).unwrap_err();
+    contract::compile(src).unwrap();
+    let conflict = "shape Ack\n  ok: bool\n\ncomponent App\n  mutation changed as shape Ack queue parallel\n  view\n    text \"a\"\n";
+    let error = contract::compile(conflict).unwrap_err();
     assert_eq!(error.id, "syntax-expected-newline", "{error}");
     assert!(
-        error.message.starts_with("`queue` is out of place: a mutation's clauses go `as shape T`, then `queue` or `parallel`, then `refreshes a, b`, then `then action`"),
+        error
+            .message
+            .contains("conflicts with an earlier concurrency mode"),
         "{error}"
     );
 }

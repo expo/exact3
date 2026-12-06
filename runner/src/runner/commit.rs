@@ -697,6 +697,7 @@ impl<D: DataSource> Runner<D> {
                 self.let_go_request(p);
             }
         }
+        self.cancel_mutations(first_command, &mut later, &unsent, &mut let_go);
         // A refusal from here is put back by the checkpoint (run_action),
         // the row slots with the turn record. The gate step joins this path
         // (LLP 1092 D8): before `enqueue` and `into_view`, which a refusal

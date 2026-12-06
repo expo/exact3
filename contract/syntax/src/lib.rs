@@ -92,6 +92,22 @@ pub const SET_FROM_CALL: &str = "@setFrom";
 /// `@coll.keys`, `@coll.values`, `@coll.entries`, `@coll.add`).
 pub const COLL_METHOD_PREFIX: &str = "@coll.";
 
+/// Sentinel type name when a `resource` omits `as shape T` and infers its type from a declared `source` (`LLP 1216.000` D4).
+pub const INFERRED_SHAPE: &str = "@inferred";
+
+/// Synthetic action command head for `cancel <mutation>` (`LLP 1216.000` D4).
+pub const CANCEL_CMD: &str = "@cancel";
+
+/// Runtime command name lowered for `cancel <mutation>`, intercepted by runner and web hosts.
+pub const RUNTIME_CANCEL_CMD: &str = "__exact_cancel_mutation";
+
+/// Synthetic call heads for closed effect outcome checks (`x is Ok | Idle | Cancelled`).
+pub const IS_OK_CALL: &str = "@isOk";
+/// Synthetic call head for `x is Idle`.
+pub const IS_IDLE_CALL: &str = "@isIdle";
+/// Synthetic call head for `x is Cancelled`.
+pub const IS_CANCELLED_CALL: &str = "@isCancelled";
+
 /// A token range in one source file. Lines and byte columns are 1-based.
 /// Expression extents describe nodes in the parsed file.
 /// The expression occurrence carried by a rewritten span is unspecified.

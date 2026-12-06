@@ -54,23 +54,7 @@ fn refusal(state: &str, t: &Ty) -> Option<String> {
 
 /// Refuse every `persist` that is not a root state of a type a launch can
 /// keep.
-pub(crate) fn check(file: &File, types: &Types, expanded: &Expanded, sink: &mut Sink) {
-    let root = &file.components[0].name;
-    for child in file.components.iter().skip(1) {
-        for p in &child.persist {
-            sink.push(TypeError {
-                id: "type-persist-child",
-                message: format!(
-                    "only the root's state may say `persist`: `{child}` is a child, whose state \
-                     lives as long as each of its instances. Keep the setting in `{root}` as \
-                     `state {name} = … persist` and pass it to `{child}` as a prop",
-                    child = child.name,
-                    name = p.name,
-                ),
-                span: p.span,
-            });
-        }
-    }
+pub(crate) fn check(_file: &File, types: &Types, expanded: &Expanded, sink: &mut Sink) {
     let Some(ct) = types.components.first() else {
         return;
     };

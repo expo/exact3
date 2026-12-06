@@ -688,15 +688,15 @@ fn child_resource_mutation_and_task_keep_type_child_resource_refusal() {
     let cases = [
         (
             "resource",
-            "component App\n  view\n    column\n      Child()\n      Child()\ncomponent Child\n  resource r = fetch(\"https://example.com\") as shape string\n  view\n    text \"x\"\n",
+            "component App\n  state ids = [\"a\", \"b\"]\n  view\n    column\n      for id in ids key=id\n        Child()\ncomponent Child\n  resource r = fetch(\"https://example.com\") as shape string\n  view\n    text \"x\"\n",
         ),
         (
             "mutation",
-            "component App\n  view\n    column\n      Child()\n      Child()\ncomponent Child\n  mutation m as shape string\n  view\n    text \"x\"\n",
+            "component App\n  state ids = [\"a\", \"b\"]\n  view\n    column\n      for id in ids key=id\n        Child()\ncomponent Child\n  mutation m as shape string\n  view\n    text \"x\"\n",
         ),
         (
             "task",
-            "component App\n  view\n    column\n      Child()\n      Child()\ncomponent Child\n  action tick\n    log(\"x\")\n  task t mount\n    every(1000, tick)\n  view\n    text \"x\"\n",
+            "component App\n  state ids = [\"a\", \"b\"]\n  view\n    column\n      for id in ids key=id\n        Child()\ncomponent Child\n  state n = 0\n  action tick\n    n = n + 1\n  task t mount\n    every(1000, tick)\n  view\n    text `${n}`\n",
         ),
     ];
     for (kind, src) in cases {

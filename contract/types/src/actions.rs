@@ -287,6 +287,19 @@ impl Cx<'_, '_> {
                 }
             }
             Stmt::Command { name, args, span } => {
+                if name == contract_syntax::CANCEL_CMD {
+                    let [Expr::Ident(target, tspan)] = args.as_slice() else {
+                        return err("type-cancel-target", "`cancel` names one mutation", *span);
+                    };
+                    if !self.names.mutations.contains_key(target.as_str()) {
+                        return err(
+                            "type-cancel-target",
+                            format!("`{target}` is not a mutation; `cancel` cancels an in-flight mutation"),
+                            *tspan,
+                        );
+                    }
+                    return Ok(());
+                }
                 if let Some(write) = shapes.collections.as_ref().and_then(|c| c.writes.get(span)) {
                     return super::collections::check_write(
                         write,

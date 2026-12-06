@@ -55,6 +55,14 @@ pub enum SourceWord {
     /// The authored spelling of a number.
     Number(String),
 }
+impl SourceWord {
+    /// The string contents of this word regardless of quoting.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Bare(s) | Self::Quoted(s) | Self::Number(s) => s.as_str(),
+        }
+    }
+}
 impl crate::spans::VisitSpans for SourceWord {
     fn visit_spans(&mut self, _: &mut impl FnMut(&mut Span)) {
         match self {

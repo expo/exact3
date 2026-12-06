@@ -25,12 +25,12 @@ pub(crate) fn check_prop_names(
         };
         if let Some(a) = args
             .iter()
-            .find(|a| !target.props.iter().any(|p| p.name == a.name))
+            .find(|a| a.name != "key" && !target.props.iter().any(|p| p.name == a.name))
         {
             sink.push(checks::unknown_props(target, args, a.span));
             let unknown: Vec<_> = args
                 .iter()
-                .filter(|a| !target.props.iter().any(|p| p.name == a.name))
+                .filter(|a| a.name != "key" && !target.props.iter().any(|p| p.name == a.name))
                 .collect();
             let missing: Vec<&str> = target
                 .props
@@ -233,6 +233,27 @@ fn walk_use(
                 }
                 for a in args {
                     if !target_c.props.iter().any(|p| p.name == a.name) {
+                        if a.name == "key" {
+                            let kt = infer(&a.value, scope, &types.shapes)?;
+                            if !matches!(
+                                kt,
+                                Ty::String
+                                    | Ty::Enum(_)
+                                    | Ty::Id(..)
+                                    | Ty::Number
+                                    | Ty::Bool
+                                    | Ty::Unknown
+                            ) {
+                                return err(
+                                    "type-each-key",
+                                    format!(
+                                        "component `key=` must be a string, number, or bool, given `{kt}`"
+                                    ),
+                                    a.span,
+                                );
+                            }
+                            continue;
+                        }
                         return Err(checks::unknown_props(target_c, args, a.span));
                     }
                 }

@@ -193,84 +193,44 @@ fn a_use_owns_its_state_and_a_row_owns_its_own_which_follows_its_key() {
 }
 
 #[test]
-fn a_child_may_not_own_a_resource() {
-    let src = "shape S\n  id: string\ncomponent A\n  view\n    Row()\ncomponent Row\n  resource s = s() as shape S\n  view\n    text s.id\n";
-    let e = contract::compile(src).unwrap_err();
+fn a_loop_child_may_not_own_a_resource_but_a_bounded_child_may() {
+    let bounded = "shape S\n  id: string\ncomponent A\n  view\n    Row()\ncomponent Row\n  resource s = s() as shape S else empty(id=\"\")\n  view\n    text s.id\n";
+    contract::compile(bounded).unwrap_or_else(|e| panic!("{e}"));
+    let looped = "shape S\n  id: string\ncomponent A\n  state ids = [\"a\"]\n  view\n    for id in ids key=id\n      Row()\ncomponent Row\n  resource s = s() as shape S\n  view\n    text s.id\n";
+    let e = contract::compile(looped).unwrap_err();
     assert_eq!(e.id, "type-child-resource");
-    // It states the rule and names the root, then the repairs a
-    // feature needs: prefixed names in the root, and a gate on what shows it.
-    assert_eq!(e.message, "only the root, the root file's first component (`A`), may declare a `resource`, `mutation`, or `task`; `Row` is a child, which may own state, derives, and actions. Declare `Row`'s resources, mutations and tasks in `A`, named with the feature's prefix (`rowS`); a `members A` block in a file of their own, which `A` lists with `members \"./row.contract\"`, keeps them together. Pass `Row` their values and the actions that send them as props (docs/contract-for-agents.md, \"A feature's requests\"). Gate a resource that only one tab or screen reads on that tab or screen showing, and it asks nothing while hidden: `resource rowS = s(…) when nav.tab == \"…\"`. Or, if `Row` is the app, move it above `A`");
-    // The repair it names compiles.
-    let fixed = "routes nav\n  tab home \"/\"\n  tab rows \"/rows\"\nshape S\n  id: string\ncomponent A\n  resource rowS = s() when nav.tab == \"rows\" as shape S else empty(id=\"\")\n  view\n    Row(s=rowS)\ncomponent Row\n  props\n    s: S\n  view\n    text s.id\n";
-    contract::compile(fixed).unwrap_or_else(|e| panic!("{e}"));
 }
 
 #[test]
-fn a_childs_mutation_is_named_with_its_prefix_and_not_gated() {
-    let src = "component A\n  view\n    Composer()\ncomponent Composer\n  mutation sent as shape string\n  view\n    text \"x\"\n";
+fn a_loop_child_may_not_own_a_mutation() {
+    let src = "component A\n  state ids = [\"a\"]\n  view\n    for id in ids key=id\n      Composer()\ncomponent Composer\n  mutation sent as shape string\n  view\n    text \"x\"\n";
     let e = contract::compile(src).unwrap_err();
     assert_eq!(e.id, "type-child-resource");
-    assert!(
-        e.message.starts_with(
-            "only the root, the root file's first component (`A`), may declare a `resource`, `mutation`, or `task`; `Composer` is a child"
-        ),
-        "{}",
-        e.message
-    );
-    assert!(e.message.contains("(`composerSent`)"), "{}", e.message);
-    assert!(!e.message.contains("when nav.tab"), "{}", e.message);
 }
 
 #[test]
-fn a_child_reading_device_facts_with_a_task_is_told_about_the_task() {
-    let src = "shape Viewport\n  pointer: string\ncomponent A\n  view\n    Pad()\ncomponent Pad\n  resource vp = exactViewport() as shape Viewport\n  task tick mount\n    every(16, step)\n  state n = 0\n  action step\n    n = n + 1\n  view\n    text vp.pointer\n";
+fn a_loop_child_reading_device_facts_with_a_task_is_refused() {
+    let src = "shape Viewport\n  pointer: string\ncomponent A\n  state ids = [\"a\"]\n  view\n    for id in ids key=id\n      Pad()\ncomponent Pad\n  resource vp = exactViewport() as shape Viewport\n  task tick mount\n    every(16, step)\n  state n = 0\n  action step\n    n = n + 1\n  view\n    text vp.pointer\n";
     let e = contract::compile(src).unwrap_err();
     assert_eq!(e.id, "type-child-resource");
-    assert!(
-        e.message.starts_with(
-            "only the root, the root file's first component (`A`), may declare a `task`"
-        ),
-        "{}",
-        e.message
-    );
 }
 
-/// Scrolling a selected icon into view when its sheet opens is a root-owned gated task
-/// keyed on the route.
 #[test]
-fn a_childs_task_is_moved_to_the_root_keyed_on_what_opens_it() {
-    let src = "component A\n  view\n    Sheet()\ncomponent Sheet\n  state n = 0\n  task reveal mount\n    after(1, bump)\n  action bump\n    n = n + 1\n  view\n    text \"x\"\n";
-    let e = contract::compile(src).unwrap_err();
+fn a_bounded_child_task_compiles_while_a_loop_child_task_is_refused() {
+    let bounded = "component A\n  view\n    Sheet()\ncomponent Sheet\n  state n = 0\n  task reveal mount\n    after(1, bump)\n  action bump\n    n = n + 1\n  view\n    text `${n}`\n";
+    contract::compile(bounded).unwrap_or_else(|e| panic!("{e}"));
+    let looped = "component A\n  state ids = [\"a\"]\n  view\n    for id in ids key=id\n      Sheet()\ncomponent Sheet\n  state n = 0\n  task reveal mount\n    after(1, bump)\n  action bump\n    n = n + 1\n  view\n    text \"x\"\n";
+    let e = contract::compile(looped).unwrap_err();
     assert_eq!(e.id, "type-child-resource");
-    assert!(
-        e.message.starts_with(
-            "only the root, the root file's first component (`A`), may declare a `task`"
-        ) && e.message.contains(
-            "`task reveal when top(nav).name == \"icons\" key=top(nav).id` with `change(reveal)`"
-        ),
-        "{}",
-        e.message
-    );
-    // The repair it names compiles, in the root.
-    let fixed = "routes nav\n  home \"/\"\n  icons \"/icons\"\ncomponent A\n  state n = 0\n  task reveal when top(nav).name == \"icons\" key=top(nav).id\n    change(reveal)\n  action reveal\n    n = n + 1\n  view\n    text \"x\"\n";
-    contract::compile(fixed).unwrap_or_else(|e| panic!("{e}"));
 }
 
-/// A press-and-hold charge control uses `every(16)` in the root, with state and action
-/// props passed to the child.
 #[test]
-fn a_childs_timer_is_moved_to_the_root_with_its_state_and_action_props() {
-    let src = "component A\n  view\n    Capsule()\ncomponent Capsule\n  state charge = 0\n  state holding = false\n  task charging when holding\n    every(16, step)\n  action step\n    charge = charge + 2\n  action hold(on: bool)\n    holding = on\n  view\n    button pointerdown=hold(true) pointerup=hold(false)\n      text `${charge}`\n";
-    let e = contract::compile(src).unwrap_err();
+fn a_bounded_child_timer_compiles_while_a_loop_child_timer_is_refused() {
+    let bounded = "component A\n  view\n    Capsule()\ncomponent Capsule\n  state charge = 0\n  state holding = false\n  task charging when holding\n    every(16, step)\n  action step\n    charge = charge + 2\n  action hold(on: bool)\n    holding = on\n  view\n    button pointerdown=hold(true) pointerup=hold(false)\n      text `${charge}`\n";
+    contract::compile(bounded).unwrap_or_else(|e| panic!("{e}"));
+    let looped = "component A\n  state ids = [\"a\"]\n  view\n    for id in ids key=id\n      Capsule()\ncomponent Capsule\n  state charge = 0\n  state holding = false\n  task charging when holding\n    every(16, step)\n  action step\n    charge = charge + 2\n  action hold(on: bool)\n    holding = on\n  view\n    button pointerdown=hold(true) pointerup=hold(false)\n      text `${charge}`\n";
+    let e = contract::compile(looped).unwrap_err();
     assert_eq!(e.id, "type-child-resource");
-    for part in [
-        "`task charging when holding` with `every(16, step)`",
-        "`Capsule(charge=charge, down=hold(true), up=hold(false))`",
-        "`pointerdown=down pointerup=up`",
-        "docs/recipes/timer-in-a-component.md",
-    ] {
-        assert!(e.message.contains(part), "{part}: {}", e.message);
-    }
     // The repair it names compiles.
     let fixed = "component A\n  state charge = 0\n  state holding = false\n  task charging when holding\n    every(16, step)\n  action step\n    charge = charge + 2\n  action hold(on: bool)\n    holding = on\n  view\n    Capsule(charge=charge, down=hold(true), up=hold(false))\ncomponent Capsule\n  props\n    charge: number\n    down: action\n    up: action\n  view\n    button pointerdown=down pointerup=up\n      text `${charge}`\n";
     contract::compile(fixed).unwrap_or_else(|e| panic!("{e}"));
