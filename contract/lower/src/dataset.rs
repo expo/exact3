@@ -280,7 +280,9 @@ fn gesture_refusal(tag: &str, a: &Attr) -> Option<LowerError> {
         if let Err(e) = exact_motion::gesture::parse_gesture_dsl(text) {
             return Some(LowerError {
                 id: "lower-gesture-spec",
-                message: format!("`gesture` declaration refused: {e}"),
+                message: format!(
+                    "`gesture` declaration refused: {e} (use a typed gesture descriptor or valid motion spec)"
+                ),
                 span: a.span,
             });
         }

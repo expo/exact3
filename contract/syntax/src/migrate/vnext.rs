@@ -239,6 +239,13 @@ fn rewrite_element_node(node: &GreenNode, out: &mut String) {
     // Upgrade `text ... role="heading" aria-level=N` -> `hN(...)` when literal level 1..=6.
     let mut final_tag = tag.to_string();
     let mut filtered_args = args;
+    if tag == "list" {
+        for arg in &mut filtered_args {
+            if arg.trim() == "appearance=\"grouped\"" {
+                *arg = "listStyle=\"inset-grouped\"".into();
+            }
+        }
+    }
     if tag == "text" {
         let is_heading = filtered_args.iter().any(|a| a.trim() == "role=\"heading\"");
         let level = filtered_args.iter().find_map(|a| {

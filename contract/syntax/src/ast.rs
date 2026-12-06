@@ -177,6 +177,10 @@ pub struct File {
     pub fns: Vec<FnDecl>,
     /// `source` declarations (LLP 1162.001): the root file's only.
     pub sources: Vec<SourceDecl>,
+    /// Unified replicated `operation` declarations (`LLP 1203.002`, `LLP 1216.000` F4).
+    pub operations: Vec<OperationDecl>,
+    /// Explicit `app Name` root declaration span, when present (`LLP 1216.000` D2).
+    pub explicit_app: Option<Span>,
     /// Native modules' sources and sends, read from packages (LLP 1133.001).
     pub modules: Vec<crate::ModuleDecl>,
     /// `test` declarations, in order (LLP 1017 P7) — normally in a file of
@@ -398,6 +402,55 @@ pub struct SourceLine {
     pub words: Vec<SourceWord>,
     /// Where.
     pub span: Span,
+}
+
+/// A unified replicated `operation Name(params...)` declaration (`LLP 1203.002`, `LLP 1216.000` F4).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OperationDecl {
+    /// Operation name.
+    pub name: String,
+    /// Typed parameters (`string`, `number`, `bool`).
+    pub params: Vec<Param>,
+    /// Ordered steps over Contract's unified expression AST.
+    pub steps: Vec<OperationStep>,
+    /// Where.
+    pub span: Span,
+}
+
+/// One step inside a replicated `operation` declaration.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OperationStep {
+    /// `require <cond> or "code"`.
+    Require {
+        /// Boolean condition expression.
+        cond: Expr,
+        /// Refusal code string.
+        code: String,
+        /// Where.
+        span: Span,
+    },
+    /// `let <slot> = <collection>.get(<keys...>) or "absent"`.
+    Get {
+        /// Bound row slot name.
+        slot: String,
+        /// Collection name.
+        collection: String,
+        /// Key term expressions (1..=4).
+        keys: Vec<Expr>,
+        /// Refusal code when absent.
+        absent: String,
+        /// Where.
+        span: Span,
+    },
+    /// `set <slot>.<field> = <expr>`.
+    Set {
+        /// Target row slot name.
+        slot: String,
+        /// Field assignments `(field_name, value_expr, field_span)`.
+        fields: Vec<(String, Expr, Span)>,
+        /// Where.
+        span: Span,
+    },
 }
 
 /// `use A, B as C from "./file.contract"` — declarations of another Contract

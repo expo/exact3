@@ -743,3 +743,31 @@ impl<'a> Layout<'a> {
         out
     }
 }
+
+/// Format Contract vNext source directly over the lossless green/red CST (`LLP 1216.000` D1),
+/// preserving all comments and literal spellings without `attributes_only` or `fmt-tree-change`.
+pub fn format_vnext(src: &str) -> Result<String, crate::SyntaxError> {
+    // Validate parse first so malformed source is never rewritten.
+    let _ = crate::parse(src)?;
+    let cst = crate::cst::parse_cst(src);
+    let mut out = String::with_capacity(src.len());
+    format_cst_text(&cst.text(), &mut out);
+    Ok(out)
+}
+
+fn format_cst_text(text: &str, out: &mut String) {
+    let mut blank_run = 0usize;
+    for line in text.lines() {
+        let trimmed_end = line.trim_end_matches([' ', '\t', '\r']);
+        if trimmed_end.is_empty() {
+            blank_run += 1;
+            if blank_run <= 1 && !out.is_empty() {
+                out.push('\n');
+            }
+            continue;
+        }
+        blank_run = 0;
+        out.push_str(trimmed_end);
+        out.push('\n');
+    }
+}

@@ -388,6 +388,7 @@ dependencies = [
  "exact-kernel",
  "exact-motion",
  "exact-num",
+ "exact-operation",
  "exact-plan",
  "exact-route",
  "exact-svg-file",

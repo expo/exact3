@@ -24,6 +24,7 @@ mod midi;
 mod migration;
 pub(crate) use migration::{attribute_value_end, parsed_with_edits};
 mod names;
+mod operation;
 pub use names::is_reserved;
 use names::unique_attrs;
 mod params;
@@ -499,65 +500,12 @@ impl Parser<'_> {
         }
     }
 
+    /// What the declaration refused at token `start` named (`component.rs`).
     fn partial(&mut self, file: Option<File>, errors: Vec<SyntaxError>) -> Partial {
         Partial {
             file: file.map(Box::new),
             errors,
             hidden: std::mem::take(&mut self.hidden),
-        }
-    }
-
-    /// What the declaration refused at token `start` named: a `use` line's
-    /// names, else the word after its keyword (`component Card`, `fn total`).
-    fn refused(&mut self, start: usize, file: &File) {
-        let line: Vec<&TokenKind> = self.tokens[start..]
-            .iter()
-            .map(|t| &t.kind)
-            .take_while(|k| !matches!(k, TokenKind::Newline | TokenKind::Indent | TokenKind::Eof))
-            .collect();
-        let word = |kind: &str, k: &TokenKind| match k {
-            TokenKind::Ident(w) => Some(Hidden {
-                name: w.clone(),
-                kind: kind.into(),
-                component: None,
-                lines: None,
-            }),
-            _ => None,
-        };
-        match line.as_slice() {
-            [TokenKind::Ident(k), rest @ ..] if k == "use" => self.hidden.extend(
-                rest.iter()
-                    .take_while(|t| !matches!(t, TokenKind::Ident(w) if w == "from"))
-                    .filter_map(|t| word(k, t))
-                    .filter(|w| w.name != "as"),
-            ),
-            [TokenKind::Ident(k), name, ..] => {
-                if k == "component" && file.components.is_empty() {
-                    self.first_refused = true;
-                }
-                self.hidden.extend(word(k, name));
-            }
-            _ => {}
-        }
-    }
-
-    /// Past a refused declaration: to the next token that begins a line in
-    /// the first column, where every declaration begins (possibly the token
-    /// the refusal stopped at), or the end.
-    fn skip_to_declaration(&mut self) {
-        while !matches!(self.peek_kind(), TokenKind::Eof) {
-            let at_line_start = self.pos > 0
-                && matches!(
-                    self.tokens[self.pos - 1].kind,
-                    TokenKind::Newline | TokenKind::Dedent
-                );
-            if at_line_start
-                && self.peek().span.col == 1
-                && matches!(self.peek_kind(), TokenKind::Ident(_))
-            {
-                return;
-            }
-            self.next();
         }
     }
 
@@ -624,8 +572,17 @@ impl Parser<'_> {
                     }
                     file.sources.push(decl);
                 }
+                TokenKind::Ident(w) if w == "operation" => {
+                    let decl = self.operation_decl()?;
+                    if let Some(first) = file.operations.iter().find(|o| o.name == decl.name) {
+                        return duplicate("operation", &decl.name, decl.span, first.span);
+                    }
+                    file.operations.push(decl);
+                }
                 TokenKind::Ident(w) if w == "test" => file.tests.push(self.test_decl()?),
-                TokenKind::Ident(w) if matches!(w.as_str(), "always" | "after" | "never") => {
+                TokenKind::Ident(w)
+                    if matches!(w.as_str(), "always" | "after" | "never" | "check") =>
+                {
                     file.properties.push(self.property_decl()?);
                 }
                 TokenKind::Ident(w) if LAUNCH.contains(&w.as_str()) => {
@@ -643,16 +600,9 @@ impl Parser<'_> {
                     }
                     file.launch.push(line);
                 }
-                TokenKind::Ident(w) if w == "component" => {
-                    let component = self.component()?;
-                    if let Some(first) = file
-                        .components
-                        .iter()
-                        .find(|prior| prior.name == component.name)
-                    {
-                        return duplicate("component", &component.name, component.span, first.span);
-                    }
-                    file.components.push(component);
+                TokenKind::Ident(w) if w == "app" || w == "component" => {
+                    let is_app = w == "app";
+                    self.push_component_decl(file, is_app)?;
                 }
                 TokenKind::Ident(w) if w == "members" => {
                     let block = self.members_block()?;

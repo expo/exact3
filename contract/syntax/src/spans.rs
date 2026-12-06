@@ -116,7 +116,8 @@ structs! {
     CollectionFieldPath { field, field_span, pointer, pointer_span }
     ServedFrom { source, span, arguments }
     CollectionWrite { action, target, target_span, op, op_span, result }
-    File { names, routes, uses, fonts, sounds, shapes, enums, styles, decorations, decoration_scopes, atoms, atom_scopes, keyframes, timelines, color_profiles, theme, design, package_designs, library, library_packages, fns, sources, modules, tests, properties, launch, components, members, deferred }
+    File { names, routes, uses, fonts, sounds, shapes, enums, styles, decorations, decoration_scopes, atoms, atom_scopes, keyframes, timelines, color_profiles, theme, design, package_designs, library, library_packages, fns, sources, operations, explicit_app, modules, tests, properties, launch, components, members, deferred }
+    OperationDecl { name, params, steps, span }
     KeyframesDecl { name, frames, span }
     TimelineDecl { name, span }
     ColorProfileDecl { name, attrs, span }
@@ -416,6 +417,25 @@ impl VisitSpans for PropertyForm {
     fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
         if let PropertyForm::Expr(expr) = self {
             expr.visit_spans(visit);
+        }
+    }
+}
+
+impl VisitSpans for OperationStep {
+    fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
+        match self {
+            Self::Require { cond, span, .. } => {
+                cond.visit_spans(visit);
+                visit(span);
+            }
+            Self::Get { keys, span, .. } => {
+                keys.visit_spans(visit);
+                visit(span);
+            }
+            Self::Set { fields, span, .. } => {
+                fields.visit_spans(visit);
+                visit(span);
+            }
         }
     }
 }

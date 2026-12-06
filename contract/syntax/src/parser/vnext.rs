@@ -934,4 +934,93 @@ impl Parser<'_> {
         self.newline()?;
         Ok(attrs)
     }
+
+    /// Collapsed typed vNext test steps (`LLP 1216.000` D2/D6):
+    /// - `advance <ms>` / `advance settle` / `advance data` -> `Step::Clock`
+    /// - `replay <seed>` -> `Step::Seed`
+    /// - `world viewport=1200x800` | `world locale="fr-FR"` | `world seed=42` | `world time-zone="..."`
+    pub(super) fn vnext_step(&mut self, word: &str, span: Span) -> R<Step> {
+        match word {
+            "advance" => {
+                let arg = match self.peek_kind().clone() {
+                    TokenKind::Number(n) => {
+                        self.next();
+                        format!("+{n}")
+                    }
+                    TokenKind::Ident(w) if w == "settle" || w == "data" => {
+                        self.next();
+                        w
+                    }
+                    other => {
+                        return self.err(
+                            "syntax-expected-step",
+                            format!(
+                                "`advance` takes milliseconds, `settle`, or `data`, found {}",
+                                describe(&other)
+                            ),
+                        )
+                    }
+                };
+                Ok(Step::Clock { arg, span })
+            }
+            "replay" => {
+                let seed = self.step_number("a replay seed (whole number)")?;
+                if seed.fract() != 0.0 || !(0.0..=4_294_967_295.0).contains(&seed) {
+                    return self.err(
+                        "syntax-expected-step",
+                        "`replay` takes a whole seed from 0 through 4294967295",
+                    );
+                }
+                Ok(Step::Seed { seed, span })
+            }
+            "world" => {
+                let (key, _) = self.ident()?;
+                self.expect_punct("=")?;
+                match key.as_str() {
+                    "viewport" => {
+                        let width = self.step_number("viewport width, e.g. 1200x800")?;
+                        let height = match self.peek_kind().clone() {
+                            TokenKind::Ident(w)
+                                if w.starts_with('x') && w[1..].parse::<u32>().is_ok() =>
+                            {
+                                self.next();
+                                w[1..].parse::<u32>().unwrap_or_default() as f64
+                            }
+                            other => {
+                                return self.err(
+                                    "syntax-expected-step",
+                                    format!(
+                                        "`world viewport=` takes WxH (e.g. 1200x800), found {}",
+                                        describe(&other)
+                                    ),
+                                )
+                            }
+                        };
+                        Ok(Step::Size {
+                            width,
+                            height,
+                            span,
+                        })
+                    }
+                    "locale" => Ok(Step::Locale {
+                        tag: self.str_lit("a BCP 47 locale tag")?,
+                        span,
+                    }),
+                    "time-zone" => Ok(Step::TimeZone {
+                        zone: self.str_lit("an IANA time zone")?,
+                        span,
+                    }),
+                    "seed" => Ok(Step::Seed {
+                        seed: self.step_number("a whole seed")?,
+                        span,
+                    }),
+                    other => self.err(
+                        "syntax-expected-step",
+                        format!("unknown `world` key `{other}` (use `viewport`, `locale`, `time-zone`, or `seed`)"),
+                    ),
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
 }

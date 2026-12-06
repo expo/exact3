@@ -75,6 +75,7 @@ pub mod motion;
 mod native;
 mod native_typed;
 mod nodes;
+pub mod operation;
 mod origin;
 mod overflow;
 pub mod params;
@@ -118,6 +119,7 @@ mod vnext_ops;
 pub mod warning_rank;
 pub use shorthands::style_values;
 pub mod vocab;
+pub mod vocab_packages;
 mod warnings;
 pub use dataset::{data_words, hatch_words};
 pub(crate) use error::{err, err_one, next_local, operand};
@@ -560,6 +562,11 @@ fn lower_body<'a>(
     }
     if theme::retained::stops_at_refusal() && !l.errors.is_empty() {
         return Err(Vec::new());
+    }
+    if !file.operations.is_empty() {
+        if let Err(op_errs) = crate::operation::compile_operations(file) {
+            l.errors.extend(op_errs);
+        }
     }
     l.declare_decorations(file)?;
     l.declare_atoms(file)?;

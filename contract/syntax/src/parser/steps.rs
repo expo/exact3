@@ -1117,6 +1117,7 @@ impl Parser<'_> {
             "fail" | "pass" => self.fault_step(&word, span)?,
             // @ref LLP 1116.006 D8 — `request POST "/items" {"title": "Bread"} as grace`.
             "request" => self.request_step(span)?,
+            "advance" | "replay" | "world" => self.vnext_step(&word, span)?,
             "reload" => Step::Reload { span },
             "close" => Step::Close { span },
             // @ref LLP 1116.006 D4 — the platform's Back from what is on top: it names no target.

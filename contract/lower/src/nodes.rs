@@ -350,9 +350,25 @@ impl Lowerer<'_> {
         let expanded = closedby.as_deref().unwrap_or(expanded);
         let numeric = controls::range_attrs(tag, control, expanded);
         let expanded = numeric.as_deref().unwrap_or(expanded);
-        // @ref LLP 1084 D1, D3 — a grouped list's sheet, before its
-        // author's rows, and its sections' shape.
-        let grouped = grouped::style(tag, expanded)?;
+        // @ref LLP 1084 D1, D3, LLP 1216.000 D2 §4 — a grouped list's sheet,
+        // before its author's rows, and its sections' shape. A non-virtualized
+        // `list` containing `section` children structurally derives `inset-grouped`
+        // without overloading CSS `appearance`.
+        let grouped = match grouped::style(tag, expanded)? {
+            Some(s) => Some(s),
+            None if tag == "list"
+                && !expanded.iter().any(|a| {
+                    a.name == "listStyle"
+                        || (a.name == "virtualized" && !matches!(a.value, Expr::Bool(false, _)))
+                })
+                && children
+                    .iter()
+                    .any(|c| matches!(c, Node::Element { tag, .. } if tag == "section")) =>
+            {
+                Some("inset-grouped")
+            }
+            None => None,
+        };
         let listed;
         let mut sections = None;
         let (expanded, children) = match grouped {

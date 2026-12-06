@@ -8,23 +8,44 @@ impl Parser<'_> {
         let TokenKind::Ident(word) = token.kind else {
             unreachable!()
         };
-        let kind = match word.as_str() {
-            "always" => PropertyKind::Always,
-            "after" if self.at_ident("clock") => {
+        let unified_check = word == "check";
+        let kind = if unified_check {
+            if self.at_ident("after") {
                 self.next();
-                PropertyKind::Clock
-            }
-            "after" => PropertyKind::After(self.str_lit("the action's name")?),
-            "never" => {
+                if self.at_ident("clock") {
+                    self.next();
+                    PropertyKind::Clock
+                } else {
+                    PropertyKind::After(self.str_lit("the action's name")?)
+                }
+            } else if self.at_ident("never") {
+                self.next();
                 self.expect_word("refuses")?;
                 PropertyKind::NeverRefuses
+            } else {
+                PropertyKind::Always
             }
-            _ => unreachable!(),
+        } else {
+            match word.as_str() {
+                "always" => PropertyKind::Always,
+                "after" if self.at_ident("clock") => {
+                    self.next();
+                    PropertyKind::Clock
+                }
+                "after" => PropertyKind::After(self.str_lit("the action's name")?),
+                "never" => {
+                    self.expect_word("refuses")?;
+                    PropertyKind::NeverRefuses
+                }
+                _ => unreachable!(),
+            }
         };
         let name = self.str_lit("the property's name")?;
         self.newline()?;
         let lines = if kind == PropertyKind::NeverRefuses {
             Vec::new()
+        } else if unified_check {
+            self.block(|p| p.check_line(&kind))?
         } else {
             self.block(|p| p.property_line(&kind))?
         };
@@ -33,6 +54,35 @@ impl Parser<'_> {
             kind,
             name,
             lines,
+        })
+    }
+
+    /// Unified `check` body line (`LLP 1216.000` D2): accepts `expect ...` or a bare pure
+    /// expression over the unified expression grammar.
+    fn check_line(&mut self, kind: &PropertyKind) -> R<PropertyLine> {
+        if self.at_ident("expect")
+            || self.at_ident("only")
+            || self.at_ident("writes")
+            || self.at_ident("command")
+        {
+            return self.property_line(kind);
+        }
+        let span = self.peek().span;
+        let after = matches!(kind, PropertyKind::After(_) | PropertyKind::Clock);
+        let expr = self.expr()?;
+        if !after {
+            if let Some(old_span) = find_old_call(&expr) {
+                return Err(SyntaxError {
+                    id: "syntax-property-old",
+                    message: "`old` is admitted only inside `after`".into(),
+                    span: old_span,
+                });
+            }
+        }
+        self.newline()?;
+        Ok(PropertyLine {
+            span,
+            form: PropertyForm::Expr(expr),
         })
     }
 

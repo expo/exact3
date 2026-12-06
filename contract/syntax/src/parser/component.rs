@@ -9,6 +9,27 @@ use super::*;
 use crate::members::MembersLine;
 
 impl Parser<'_> {
+    pub(super) fn app_decl(&mut self) -> R<Component> {
+        let from = self.hidden.len();
+        let c = self.component_body("app")?;
+        if c.members.lines.is_empty() {
+            let last = self.tokens[..self.pos]
+                .iter()
+                .rev()
+                .find(|t| {
+                    !matches!(
+                        t.kind,
+                        TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent | TokenKind::Eof
+                    )
+                })
+                .map_or(c.span.line, |t| t.span.line);
+            for h in &mut self.hidden[from..] {
+                h.lines = Some((c.span.line, last));
+            }
+        }
+        Ok(c)
+    }
+
     pub(super) fn component(&mut self) -> R<Component> {
         let from = self.hidden.len();
         let c = self.component_body("component")?;
@@ -206,7 +227,7 @@ impl Parser<'_> {
                             // `part=` is the anatomy's, never a node's (LLP 1139 D2).
                             c.anatomy.marks = crate::anatomy::take_marks(&mut c.view);
                         }
-                        "always" | "after" | "never" => {
+                        "always" | "after" | "never" | "check" => {
                             c.properties.push(self.property_decl()?);
                         }
                         "requires" => {
@@ -398,5 +419,81 @@ impl Parser<'_> {
             i += 1;
         }
         self.pos = i;
+    }
+
+    pub(super) fn push_component_decl(&mut self, file: &mut File, is_app: bool) -> R<()> {
+        let component = if is_app {
+            self.app_decl()?
+        } else {
+            self.component()?
+        };
+        if is_app {
+            if let Some(first) = file.explicit_app {
+                return duplicate("app", &component.name, component.span, first);
+            }
+            file.explicit_app = Some(component.span);
+        }
+        if let Some(first) = file
+            .components
+            .iter()
+            .find(|prior| prior.name == component.name)
+        {
+            return duplicate("component", &component.name, component.span, first.span);
+        }
+        if is_app {
+            file.components.insert(0, component);
+        } else {
+            file.components.push(component);
+        }
+        Ok(())
+    }
+
+    pub(super) fn refused(&mut self, start: usize, file: &File) {
+        let line: Vec<&TokenKind> = self.tokens[start..]
+            .iter()
+            .map(|t| &t.kind)
+            .take_while(|k| !matches!(k, TokenKind::Newline | TokenKind::Indent | TokenKind::Eof))
+            .collect();
+        let word = |kind: &str, k: &TokenKind| match k {
+            TokenKind::Ident(w) => Some(Hidden {
+                name: w.clone(),
+                kind: kind.into(),
+                component: None,
+                lines: None,
+            }),
+            _ => None,
+        };
+        match line.as_slice() {
+            [TokenKind::Ident(k), rest @ ..] if k == "use" => self.hidden.extend(
+                rest.iter()
+                    .take_while(|t| !matches!(t, TokenKind::Ident(w) if w == "from"))
+                    .filter_map(|t| word(k, t))
+                    .filter(|w| w.name != "as"),
+            ),
+            [TokenKind::Ident(k), name, ..] => {
+                if (k == "component" || k == "app") && file.components.is_empty() {
+                    self.first_refused = true;
+                }
+                self.hidden.extend(word(k, name));
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn skip_to_declaration(&mut self) {
+        while !matches!(self.peek_kind(), TokenKind::Eof) {
+            let at_line_start = self.pos > 0
+                && matches!(
+                    self.tokens[self.pos - 1].kind,
+                    TokenKind::Newline | TokenKind::Dedent
+                );
+            if at_line_start
+                && self.peek().span.col == 1
+                && matches!(self.peek_kind(), TokenKind::Ident(_))
+            {
+                return;
+            }
+            self.next();
+        }
     }
 }

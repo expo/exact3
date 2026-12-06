@@ -1315,6 +1315,8 @@ impl Loader<'_> {
             fns: all!(fns),
             // A declared source is the root file's (LLP 1162.001 D1).
             sources: std::mem::take(&mut files[0].sources),
+            operations: all!(operations),
+            explicit_app: files[0].explicit_app,
             modules: all!(modules),
             components: all!(components),
             // Each block is spliced into its component (LLP 1091.002 D4).
