@@ -295,15 +295,21 @@ pub(crate) fn swift_registry(bytes: &[u8]) -> Result<((String, String), bool)> {
 }
 
 pub(crate) fn swift_origin_registry(envelope: &[u8]) -> Result<((String, String), bool)> {
-    let opened = CollectionPlan::decode(envelope, Admission::Open).map_err(|e| e.to_string())?;
+    let opened =
+        CollectionPlan::decode_with_account(envelope, Admission::Open, CollectionPlan::decode)
+            .map_err(|e| e.to_string())?;
     let required = Links::required_units(&opened);
-    registry(opened.plan(), &required, Registry::Origin)
+    let registry_kind = Registry::Origin {
+        projected: opened.projected_order().is_some(),
+        account: opened.account_partition().is_some(),
+    };
+    registry(opened.plan(), &required, registry_kind)
 }
 
 #[derive(Clone, Copy)]
 enum Registry {
     Ordinary,
-    Origin,
+    Origin { projected: bool, account: bool },
 }
 
 fn registry(
@@ -339,12 +345,24 @@ fn emit_registry(
             "void *exact_links_create(void);\nvoid *exact_links_create_deferred(void);\n",
             "import UIKit\nfunc appLinks(_ openAtCreation: Bool = true) -> UnsafeMutableRawPointer {\n    let links = (openAtCreation ? exact_links_create() : exact_links_create_deferred())!\n",
         ),
-        Registry::Origin => (
+        Registry::Origin { .. } => (
             "void *exact_origin_links_create(void);\n",
             "import UIKit\n@_cdecl(\"exact_apple_origin_product_links\")\nfunc appOriginLinks() -> UnsafeMutableRawPointer {\n    let links = exact_origin_links_create()!\n",
         ),
     };
     let (mut header, mut swift) = (header.to_owned(), swift.to_owned());
+    if let Registry::Origin { projected, account } = registry {
+        for (used, name) in [
+            (projected, "projected"),
+            (account && !projected, "account"),
+            (account && projected, "account_projected"),
+        ] {
+            if used {
+                header += &format!("void exact_origin_links_{name}(void *);\n");
+                swift += &format!("    exact_origin_links_{name}(links)\n");
+            }
+        }
+    }
     let mut receipts = false;
     // Every core row selects receipts; a list row installs row pairs, so it is selected last.
     let list_row = |name: &&&str| matches!(**name, "lists" | "list_seek");
@@ -355,7 +373,9 @@ fn emit_registry(
         };
         receipts |= PRESENTERS[index];
         let prefix = match (registry, *name) {
-            (Registry::Origin, "lists" | "list_seek" | "requests") => "exact_origin_links",
+            (Registry::Origin { .. }, "lists" | "list_seek" | "requests" | "requests_account") => {
+                "exact_origin_links"
+            }
             _ => "exact_links",
         };
         header += &format!("void {prefix}_{name}(void *);\n");
@@ -379,6 +399,9 @@ fn emit_registry(
     }
     Ok((header, swift))
 }
+#[cfg(test)]
+#[path = "selection_account_tests.rs"]
+mod account_tests;
 #[cfg(test)]
 #[path = "selection_tests.rs"]
 mod tests;

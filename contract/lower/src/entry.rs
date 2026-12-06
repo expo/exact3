@@ -91,13 +91,18 @@ fn lower_for_port(
             span: checked.expanded.root.span,
         }]);
     }
-    let (mut asset_errors, mut asset_warnings) = asset_root
+    let (mut asset_errors, asset_warnings) = asset_root
         .filter(|_| !theme::retained::stops_at_retention())
         .map(|root| bundled::check(&checked.expanded.root.view, root))
         .unwrap_or_default();
     let mut text_styles = warnings::TextStyles::new();
     let selective = if compile_components && origin.is_none() {
-        crate::components::prepare(checked, warned.is_some().then_some(&mut asset_warnings))
+        crate::components::prepare(
+            checked,
+            capture != CaptureSites::Verification,
+            #[cfg(test)]
+            &mut crate::components::AdmissionWork::default(),
+        )
     } else {
         None
     };
@@ -186,6 +191,21 @@ fn lower_selected(
         return lower_all(checked, analysis, asset_root, capture, Profile::Web, None)
             .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites));
     };
+    lower_origin(checked, asset_root, capture, &mut origin)
+}
+
+/// Lower a collection target, finalizing an account plan before it is encoded.
+pub fn lower_with_collection_port_finalizing_account(
+    checked: &Checked<'_>,
+    analysis: &Analysis,
+    asset_root: Option<&Path>,
+    capture: CaptureSites,
+    finalize_account: &mut dyn FnMut(&mut Plan) -> Result<(), LowerError>,
+) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
+    let Some(mut origin) = Origin::new(checked.file)? else {
+        return lower_with_collection_port_captured(checked, analysis, asset_root, capture);
+    };
+    origin.finalize_account = Some(finalize_account);
     lower_origin(checked, asset_root, capture, &mut origin)
 }
 

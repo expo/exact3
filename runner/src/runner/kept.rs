@@ -32,6 +32,8 @@ pub(crate) const KEPT_TOTAL_BYTES: usize = 2 * MAX_KEPT_BYTES;
 /// Whether answers are kept, and the resources an answer too big to keep was said of, once each
 #[derive(Debug, Default)]
 pub(super) struct Keeping {
+    /// The answer boundary of each declared resource, fixed at admission.
+    pub(super) sources: Vec<exact_plan::ResourceSource>,
     pub(super) on: bool,
     pub(super) too_big: Vec<usize>,
     /// The resources said to be kept under an argument of this launch's own, once each
@@ -43,6 +45,81 @@ pub(super) struct Keeping {
     /// Whether a module source declared `kept` keeps its answers (LLP
     /// 1133.015 D4): always, but in a private session.
     pub(super) modules: bool,
+}
+
+impl Keeping {
+    pub(super) fn with_sources(sources: Vec<exact_plan::ResourceSource>) -> Self {
+        Self {
+            sources,
+            ..Default::default()
+        }
+    }
+}
+
+/// Resource source classification needed at boot to exclude account-scoped kept entries.
+pub(super) fn boot_sources(
+    links: super::RunnerLinks,
+    program: &crate::Program,
+) -> Vec<exact_plan::ResourceSource> {
+    match links.requests {
+        Some(requests)
+            if !program.resources.is_empty() && program.needs_account_classification() =>
+        {
+            (requests.resource_sources)(program)
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Build the boot store and forget kept entries that cannot seed this launch.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn boot_store(
+    plan: &exact_plan::Plan,
+    sources: &[exact_plan::ResourceSource],
+    snapshot: Vec<(String, Vec<u8>)>,
+    private: bool,
+    carried: Option<&crate::Carried>,
+    same_logic: bool,
+    grants: &str,
+    grant_link: crate::grants::GrantsLink,
+) -> Store {
+    let names = || snapshot.iter().map(|(name, _)| name);
+    let obsolete_kept = match carried {
+        _ if private => all(names()),
+        None => [
+            obsolete(plan, names()),
+            account_scoped(plan, sources, names()),
+        ]
+        .concat(),
+        Some(_) => account_scoped(plan, sources, names()),
+    };
+    let mut store = Store::new_linked(grants, snapshot, grant_link);
+    for name in &obsolete_kept {
+        store.forget_kept(name);
+    }
+    if let Some(carried) = carried {
+        // Forget incompatible seeds, not just their first use: a pending
+        // replacement must not relabel an old answer on the next reload.
+        for (name, _) in &carried.store {
+            let Some(resource) = name.strip_prefix(Store::KEPT) else {
+                continue;
+            };
+            let compatible = same_logic
+                && plan.resources.iter().any(|r| {
+                    plan.str(r.name) == resource
+                        && carried
+                            .store_readers
+                            .iter()
+                            .any(|(n, s)| n == resource && s == plan.str(r.source))
+                });
+            let transient =
+                (plan.resources.iter()).any(|r| r.transient && plan.str(r.name) == resource);
+            if private || !compatible || transient {
+                store.forget_kept(name);
+            }
+        }
+    }
+    store
 }
 
 /// Whether resource `i` reads a module's live source declared `"kept":
@@ -67,7 +144,7 @@ pub(super) fn kept_module(plan: &exact_plan::Plan, i: usize) -> bool {
 /// nor a declared source's, which the launch asks at boot, as it never waits
 /// for the module (LLP 1162.001 D4).
 pub(super) fn waits_for_module(plan: &exact_plan::Plan, source: &str) -> bool {
-    !exact_plan::runner_owned_source(source) && plan.fetch_named(source).is_none()
+    !exact_plan::host_owned_source(source) && plan.fetch_named(source).is_none()
 }
 
 /// The kept entries in `names` that no resource of `plan` seeds. A cold
@@ -84,16 +161,45 @@ pub(super) fn obsolete<'n>(
     names
         .filter_map(|name| {
             let resource = name.strip_prefix(Store::KEPT)?;
-            (!(0..plan.resources.len()).any(|i| {
-                (kept_surface(plan, i)
-                    || kept_module(plan, i)
-                    || plan.resources[i].reader
-                        && waits_for_module(plan, plan.str(plan.resources[i].source)))
-                    && !plan.resources[i].transient
-                    && plan.str(plan.resources[i].name) == resource
-            }))
+            (!(0..plan.resources.len())
+                .any(|i| seeds(plan, i) && plan.str(plan.resources[i].name) == resource))
             .then(|| name.clone())
         })
+        .collect()
+}
+
+/// Whether a cold boot can seed resource `i` from its kept answer.
+fn seeds(plan: &exact_plan::Plan, i: usize) -> bool {
+    (kept_surface(plan, i)
+        || kept_module(plan, i)
+        || plan.resources[i].reader && waits_for_module(plan, plan.str(plan.resources[i].source)))
+        && !plan.resources[i].transient
+}
+
+/// The kept entries in `names` of an account-scoped resource of `plan` that
+/// a boot could seed ([`obsolete`] lists the others): `sources` is the
+/// admitted classification. Such an answer can be another account's at
+/// the next launch, so it is never kept and an entry kept before is
+/// forgotten.
+pub(super) fn account_scoped<'n>(
+    plan: &exact_plan::Plan,
+    sources: &[exact_plan::ResourceSource],
+    names: impl Iterator<Item = &'n String>,
+) -> Vec<String> {
+    if sources.is_empty() {
+        return Vec::new();
+    }
+    names
+        .filter(|name| {
+            name.strip_prefix(Store::KEPT).is_some_and(|resource| {
+                (sources.iter().enumerate()).any(|(i, source)| {
+                    source.account_scoped()
+                        && seeds(plan, i)
+                        && plan.str(plan.resources[i].name) == resource
+                })
+            })
+        })
+        .cloned()
         .collect()
 }
 
@@ -300,14 +406,21 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// Whether declared resource `i`'s answer belongs to the current account
+    /// by the admitted classification.
+    pub(super) fn account_row(&self, i: usize) -> bool {
+        (self.keeping.sources.get(i)).is_some_and(|source| source.account_scoped())
+    }
+
     /// The kept answer that may seed resource `i`'s first frame: its
     /// identifying arguments and value, when they still decode, count as
     /// many arguments as the call identifies and fit its shape; otherwise
     /// the refusal is noted for the journal.
     pub(super) fn kept_seed(&mut self, i: usize) -> Option<(Vec<Value>, Value)> {
         let row = self.resource_row(i).clone();
-        // @ref LLP 1156.005 D4 — boot forgot any entry kept before it was.
-        if row.transient {
+        // @ref LLP 1156.005 D4 — boot forgot any entry kept before it was,
+        // and an account-scoped row's.
+        if row.transient || self.account_row(i) {
             return None;
         }
         let name = self.plan.str(row.name);
@@ -443,6 +556,9 @@ impl<D: DataSource> Runner<D> {
             return;
         }
         self.answered_waiting(i, args, false);
+        if self.account_row(i) {
+            return;
+        }
         let surface = self.keeping.modules
             && kept_surface(&self.plan, i)
             && crate::surface_record::surface_name(&self.plan, self.resource_row(i))
@@ -675,7 +791,16 @@ impl<D: DataSource> Runner<D> {
         let unread = names.iter().filter(|name| self.store.kept(name).is_none());
         let forgotten = match crate::device::keeps_no_answers(self.data.grants()) {
             true => all(unread),
-            false => obsolete(&self.plan, unread),
+            false => {
+                let unread: Vec<_> = unread.collect();
+                let mut forgotten = obsolete(&self.plan, unread.iter().copied());
+                forgotten.extend(account_scoped(
+                    &self.plan,
+                    &self.keeping.sources,
+                    unread.into_iter(),
+                ));
+                forgotten
+            }
         };
         for name in &forgotten {
             self.store.forget_unread_kept(name);
@@ -716,7 +841,7 @@ impl<D: DataSource> Runner<D> {
         (0..self.resources.len())
             .filter(|&i| {
                 self.asks_on_store_change(i)
-                    && !exact_plan::runner_owned_source(self.plan.str(self.resource_row(i).source))
+                    && !exact_plan::host_owned_source(self.plan.str(self.resource_row(i).source))
             })
             .collect()
     }

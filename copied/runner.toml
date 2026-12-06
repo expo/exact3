@@ -112,7 +112,9 @@ gate = false
 reason = "The complete integration suite moves hourly: 16.5 to 18.4 s in edit samples, 28.269 s including the current rebuild under shared load. Request classification and surface-record behavior block alongside the recorded differential subset. Full library, app and locale suites run hourly; rebuilding the library test harness alone costs 8.884 to 11.475 s in edit samples."
 package = "exact-runner"
 paths = [
+    "apps/hello/app.contract",
     "contract/corpus/origin-collection-set.contract",
+    "contract/tests/fixtures/account/dependent.contract",
     "grants/tests/fixtures/grants.json",
     "host/web-js/conformance/heads-tabs.contract",
     "semantics/corpus/edge/body-reads-clock-derive.contract",
@@ -137,7 +139,11 @@ gate = true
 budget_ms = 2000
 measured_ms = 977
 # Processor readings_ms = [886, 770, 854, 910, 977]
+linux_measured_ms = 3254
+linux_processor_readings_ms = [3254, 3245, 3237, 3243, 3222]
 package = "exact-runner"
+linux_warm_wall_seconds = 27.11
+linux_result = "12 passed"
 reason = "Request classification, reply reclassification, typed surface records, refusal preservation, reload and input bounds block alongside the recorded differential subset. These integration harnesses reuse the normal runner library; 4.435 to 6.547 s per edit, 14.258 to 16.221 s for the whole gate in three shared-load samples. The full library harness and broader app and locale cases run hourly."
 
 [[copy.verification]]

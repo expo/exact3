@@ -158,3 +158,61 @@ component NotFound
         "routed build must have zero precommitHandler dependency"
     );
 }
+
+#[test]
+fn visit_owned_route_resources_and_typed_path_queries_publish_on_web() {
+    let app = r#"
+routes nav
+  notes "/" NotesList
+    note "/notes/:id: uint" ?edit: bool = false NoteDetail
+
+shape Note
+  id: number
+  title: string
+
+source oneNote(id: number) as shape Note
+  url "https://notes.example/notes/{id}"
+
+component App
+  view
+    main navigationKey=`${top(nav).id}`
+      outlet
+
+component NotesList
+  props
+    visitId: string
+  action openOne
+    nav = push(nav, path("note", 1, edit=true))
+  view
+    column navigationKey=visitId
+      button "Open" press=openOne testId="open-1"
+
+component NoteDetail
+  props
+    id: number
+    edit: bool
+    visitId: string
+  state draft = ""
+  resource detail = oneNote(id) as shape Note else empty()
+  action setDraft(v: string)
+    draft = v
+  action goBack
+    nav = back(nav)
+  view
+    column navigationKey=visitId
+      text detail.title testId="title"
+      text draft testId="draft"
+      text (edit ? "editing" : "viewing") testId="mode"
+      button "Type" press=setDraft("hi") testId="type"
+      button "Back" press=goBack testId="back"
+"#;
+    let (_tmp, html) = build_contract_source("visit_owned_res", app);
+    assert!(
+        html.contains("routeURL") && html.contains("resourceKey"),
+        "visit-owned route resource publishes compiled codec and keyed resource table"
+    );
+    assert!(
+        html.contains("encodeURIComponent"),
+        "typed path(...) query argument emits encodeURIComponent"
+    );
+}

@@ -22,8 +22,19 @@ pub struct SelectedRequests {
 }
 
 impl SelectedRequests {
+    /// The requests row's link, which classifies no account resource.
+    pub const ORDINARY: Self = Self::linked(&RequestLinks::ORDINARY);
+    /// The account requests row's link, selected for a plan whose resources
+    /// can read an account answer, an account send or a credentialed fetch.
+    pub const ACCOUNT: Self = Self::linked(&RequestLinks::LINKED);
+
     const fn linked(protocol: &'static RequestLinks) -> Self {
         Self { protocol }
+    }
+
+    /// Whether this link classifies account resources.
+    pub fn classifies_accounts(&self) -> bool {
+        self.protocol.classifies_accounts()
     }
 }
 

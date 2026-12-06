@@ -13,8 +13,8 @@ pub mod url;
 
 pub use codec::{web_entry_query, Query, Spelling, Wire};
 pub use declared::{
-    canonical, canonical_typed, canonical_with_fragment, match_route_names, undeclared, Declared,
-    DeclaredParam,
+    canonical, canonical_resolved, canonical_typed, canonical_with_fragment, match_route_names,
+    undeclared, Declared, DeclaredParam,
 };
 pub use model::*;
 pub use projection::*;

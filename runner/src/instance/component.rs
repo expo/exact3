@@ -208,3 +208,7 @@ fn derive(
         depth,
     )))
 }
+
+pub(crate) fn mounted_use(frames: &[Frame]) -> Option<ComponentUsesId> {
+    frames.iter().rev().find_map(|frame| Some(use_of(frame)?.0))
+}

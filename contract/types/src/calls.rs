@@ -158,6 +158,7 @@ pub(super) fn infer_call(
             _ => Ty::from_roster(f.returns()),
         })
     } else {
+        crate::account::other(name, span)?;
         Err(unknown_function(name, scope, shapes, span))
     }
 }

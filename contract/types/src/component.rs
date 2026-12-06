@@ -337,7 +337,10 @@ pub(crate) fn check_component(
                 })
                 .collect();
             let result = crate::each::answer(r, &ct.resources[i]);
-            sink.keep_unit(record_source(&mut ct, &r.source, params, result, r.span));
+            sink.keep_unit(
+                crate::account::resource(r, &result, shapes)
+                    .and_then(|()| record_source(&mut ct, &r.source, params, result, r.span)),
+            );
         }
         // @ref LLP 1048.003 D6 — a placeholder is a source call over values:
         // the build answers it once for every launch, so its arguments read
@@ -391,7 +394,10 @@ pub(crate) fn check_component(
                 .map(|arg| sink.keep(crate::source_argument(arg, &p.source, &values, shapes)))
                 .collect();
             let result = crate::each::answer(r, &ct.resources[i]);
-            sink.keep_unit(record_source(&mut ct, &p.source, params, result, p.span));
+            sink.keep_unit(
+                crate::account::other(&p.source, p.span)
+                    .and_then(|()| record_source(&mut ct, &p.source, params, result, p.span)),
+            );
         }
     }
     // A slot or parameter left `?` by a refusal above is not news.

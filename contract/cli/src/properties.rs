@@ -14,7 +14,7 @@ pub fn check_properties_path(
     path: &Path,
     properties: &[PropertyDecl],
 ) -> Result<(), Vec<CompileError>> {
-    let (file, expanded) = property_program(path)?;
+    let (file, expanded) = load_program(path)?;
     let errors: Vec<_> = contract_analyze::check_properties(&expanded.root, &file.fns, properties)
         .into_iter()
         .map(CompileError::from)
@@ -31,7 +31,7 @@ pub fn check_suggestions_path(
     path: &Path,
     properties: &[PropertyDecl],
 ) -> Result<Vec<contract_analyze::SuggestionCheck>, Vec<CompileError>> {
-    let (file, expanded) = property_program(path)?;
+    let (file, expanded) = load_program(path)?;
     Ok(contract_analyze::check_suggestions(
         &expanded, &file, properties,
     ))
@@ -41,11 +41,21 @@ pub fn check_suggestions_path(
 pub fn load_program(
     path: &Path,
 ) -> Result<(contract_syntax::File, contract_syntax::Expanded), Vec<CompileError>> {
-    property_program(path)
+    property_program(path, contract_syntax::expand)
+}
+
+/// Load a verification program without retaining expanded callers.
+pub fn load_program_for_verification(
+    path: &Path,
+) -> Result<(contract_syntax::File, contract_syntax::Expanded), Vec<CompileError>> {
+    property_program(path, contract_syntax::inline::expand_for_verification)
 }
 
 fn property_program(
     path: &Path,
+    expand: fn(
+        &contract_syntax::File,
+    ) -> Result<contract_syntax::Expanded, contract_syntax::SyntaxError>,
 ) -> Result<(contract_syntax::File, contract_syntax::Expanded), Vec<CompileError>> {
     // A relative path makes the `use` containment check compare a canonical
     // sibling against a relative root and refuse it as leaving the app directory
@@ -56,7 +66,7 @@ fn property_program(
     let root = path.parent().unwrap_or_else(|| Path::new("."));
     let (file, sources) = crate::sources::load(path, &src, root)?;
     contract_lower::check_collection_port(&file).map_err(|e| sources.resolve(e.into()))?;
-    let expanded = contract_syntax::expand(&file).map_err(|e| sources.resolve(e.into()))?;
+    let expanded = expand(&file).map_err(|e| sources.resolve(e.into()))?;
     Ok((file, expanded))
 }
 

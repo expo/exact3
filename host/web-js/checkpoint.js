@@ -41,7 +41,9 @@ export function answers(resources, types, sourceTypes) {
     }
     out.push(`[${JSON.stringify(r.name)},${JSON.stringify(r.source)},[${r.settled.map((a, k) => encode(a, params[k] ?? 's')).join(',')}],${encode(r.value, type)}]`);
   };
-  resources.forEach(({ r }, i) => r.each ? r.members().forEach(element => write(element, types[i][1])) : write(r, types[i]));
+  // Leave out an answer that can be one account's (emit.rs marks it `account`), a list's elements with it, as
+  // `Runner::document_checkpoint` does
+  resources.forEach(({ r }, i) => r.account || (r.each ? r.members().forEach(element => write(element, types[i][1])) : write(r, types[i])));
   return { answers: `[${out.join(',')}]`, open, readers };
 }
 
@@ -83,9 +85,10 @@ export function devSignal(name, initial, type, declared, router = false) {
  * (dev.mjs) takes each live one, and what the last reload carried for a panel not built since. */
 const Panels = globalThis.__exactDevPanels = { live: new Set(), used: new Set(), left: () => (dev()?.slots ?? []).filter(s => s[0].includes('@') && !Panels.used.has(s[0])) };
 
-/** A settled resource carried only for the same source, arguments and type. */
-export function devResource(name, source, args, initial, initialArgs, type, placeholder, declared, elseRow = false) {
-  const cp = dev(), kept = cp?.carryAnswers === false ? null : cp?.answers?.find(a => a[0] === name && a[1] === source && shape(a[4], declared));
+/** A settled resource carried only for the same source, arguments and type, and never one that can be one account's
+ * (`account`, emit.rs), whatever its arguments. */
+export function devResource(name, source, args, initial, initialArgs, type, placeholder, declared, elseRow = false, account = false) {
+  const cp = dev(), kept = account || cp?.carryAnswers === false ? null : cp?.answers?.find(a => a[0] === name && a[1] === source && shape(a[4], declared));
   const value = kept ? decode(kept[3]) : undefined;
   const carried = kept && (!type || conforms(value, type));
   const out = res(name, source, args, carried ? value : initial, carried ? decode(kept[2]) : initialArgs, type, placeholder, !!carried || elseRow);

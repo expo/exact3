@@ -3,7 +3,9 @@ use super::{refusal, CompileError};
 use contract_syntax::{Expr, File, Node};
 
 pub(super) fn check(file: &File, families: &[String]) -> Result<(), Vec<CompileError>> {
-    let (expanded, _) = contract_syntax::expand_checked(file, false);
+    let (expanded, _) = contract_syntax::inline::expand_checked_for_verification(file);
+    #[cfg(any(test, debug_assertions))]
+    assert_no_callers(&expanded);
     let mut errors = Vec::new();
     super::values::tree(&expanded.root.view, file, families, &mut errors);
     // Expansion errors belong to the ordinary compiler. Its surviving tree
@@ -19,6 +21,38 @@ pub(super) fn check(file: &File, families: &[String]) -> Result<(), Vec<CompileE
         Ok(())
     } else {
         Err(errors)
+    }
+}
+
+#[cfg(any(test, debug_assertions))]
+fn assert_no_callers(expanded: &contract_syntax::Expanded) {
+    let callers = expanded
+        .instances
+        .iter()
+        .filter(|instance| instance.span.is_some())
+        .count();
+    assert_eq!(
+        callers, 0,
+        "the widget paragraph expansion retains caller locations"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn seeded_widget_paragraph_expansion_with_callers_is_refused() {
+    for uses in [50, 400] {
+        let source = format!(
+            "component Widget\n  view\n    column\n{}component Badge\n  view\n    text \"Badge\"\n",
+            "      Badge()\n".repeat(uses)
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        assert!(check(&file, &[]).is_ok());
+        let (captured, errors) = contract_syntax::inline::expand_checked(&file, true);
+        assert!(errors.is_empty(), "{errors:?}");
+        let refusal = std::panic::catch_unwind(|| assert_no_callers(&captured)).unwrap_err();
+        let message = refusal.downcast_ref::<String>().unwrap();
+        assert!(message.contains("the widget paragraph expansion retains caller locations"));
+        assert!(message.contains(&format!("left: {uses}")), "{message}");
     }
 }
 

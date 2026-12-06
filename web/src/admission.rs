@@ -15,6 +15,44 @@ enum Source<'a> {
     Declaration(&'a str),
 }
 
+pub(crate) fn authored_account(manifest: &serde_json::Value) -> Result<(), Box<Diagnostic>> {
+    if let Some((message, fix)) = contract::Manifest::web_account_refusal(manifest) {
+        return Err(refusal(STATIC, message, fix).into());
+    }
+    Ok(())
+}
+
+pub(crate) fn compile_refusal(e: contract::CompileError, entry: &Path, app: &Path) -> Diagnostic {
+    let mut d = match e.id.as_str() {
+        "app-auth-required" => {
+            account_refusal(e.auth_required_construct().unwrap_or(&e.message), None)
+        }
+        _ => refusal(
+            crate::diagnostic::INPUT,
+            e.message.clone(),
+            "Repair the Contract source at the compiler's range",
+        ),
+    };
+    if e.id == "contract-module-target-unsupported" {
+        d.id = e.id;
+    }
+    let file = e.file.as_deref().unwrap_or(entry);
+    if let Ok(text) = std::fs::read_to_string(file) {
+        let start = text
+            .split_inclusive('\n')
+            .take(e.span.line.saturating_sub(1) as usize)
+            .map(str::len)
+            .sum::<usize>();
+        d.range = Some(exact_diag::Range::in_text(
+            file.strip_prefix(app).unwrap_or(file).to_string_lossy(),
+            &text,
+            start + e.span.col.saturating_sub(1) as usize,
+            start + e.span.end_col.saturating_sub(1) as usize,
+        ));
+    }
+    d
+}
+
 pub(crate) fn authored_data(manifest: &serde_json::Value) -> Result<(), Box<Diagnostic>> {
     if let Some(words) = manifest["data"].as_array() {
         for word in words.iter().filter_map(serde_json::Value::as_str) {
@@ -241,6 +279,36 @@ pub(crate) fn admit(
     } else {
         crate::url_inputs::admit(plan, map, app, snapshot)
     }
+}
+
+pub(crate) fn account_sources(
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+    app: &Path,
+) -> Result<(), Box<Diagnostic>> {
+    if let Some(name) = exact_runner::runner::account_source(plan) {
+        let range = plan
+            .resources
+            .iter()
+            .find(|r| plan.str(r.source) == name)
+            .and_then(|r| {
+                provenance::declared(map, plan.str(r.name), app)
+                    .ok()
+                    .flatten()
+            });
+        return Err(account_refusal(&format!("`{name}`"), range).into());
+    }
+    Ok(())
+}
+
+pub(crate) fn account_refusal(name: &str, range: Option<exact_diag::Range>) -> Diagnostic {
+    let mut diagnostic = refusal(
+        STATIC,
+        format!("{name}: account sign-in is not yet supported on the web target"),
+        "Remove the account declaration or build for a native host",
+    );
+    diagnostic.range = range;
+    diagnostic
 }
 
 pub(crate) fn admit_static(

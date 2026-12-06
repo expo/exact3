@@ -25,10 +25,10 @@ pub use runtime::GestureRuntime;
 pub use script::{GestureScript, ScriptAction};
 pub use types::{
     EdgeDistances, EdgeYield, GestureError, GestureEvent, GestureEventKind, GestureId,
-    GesturePayload, GestureSpec, PanAxes, PointerPhase, PointerSample, ProgramId, Relation,
-    ScrollAxes, ScrollDecision, ScrollPolicy, SequenceMode, TouchAction, MAX_COMBINATOR_DEPTH,
-    MAX_COMPANIONS, MAX_CONTACTS, MAX_DETENTS, MAX_HAPTIC_THRESHOLDS, MAX_RECOGNIZERS,
-    MAX_RELEASE_VELOCITY, MIN_PINCH_SPAN, MIN_RESISTANCE,
+    GesturePayload, GestureSpec, PanAxes, PlatformFeel, PointerPhase, PointerSample, ProgramId,
+    Relation, ScrollAxes, ScrollDecision, ScrollPolicy, SequenceMode, TouchAction,
+    MAX_COMBINATOR_DEPTH, MAX_COMPANIONS, MAX_CONTACTS, MAX_DETENTS, MAX_HAPTIC_THRESHOLDS,
+    MAX_RECOGNIZERS, MAX_RELEASE_VELOCITY, MIN_PINCH_SPAN, MIN_RESISTANCE,
 };
 
 /// A swipe's knee: displacement follows the finger up to here, and commits

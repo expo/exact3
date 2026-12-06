@@ -24,14 +24,14 @@ function routeMove(op,live,raw,d,arrival){
   /*tabs{*/
   /*select{*/if(op==='select'){const tab=routeTab(out.tabs,raw);if(!tab)throw Error('select needs a declared tab');if(out.tab===raw)tab[1]=tab[1].slice(0,1);out.tab=raw;return out;}/*}else{*//*}select*/
   /*back{*/if(op==='back'){out.stack=out.stack.slice(0,Math.max(1,out.stack.length-1));return out;}/*}else{*//*}back*/
-  /*}else{*//*}tabs*/d??=routeURL(raw);
-  /*tabs{*//*reset{*/if(op==='reset')out.tabs=[];/*}else{*//*}reset*//*}else{*//*reset{*/if(op==='reset')out.stack=[];/*}else{*//*}reset*//*}tabs*/
+  /*}else{*//*}tabs*//*modal{*/if(op==='dismiss'){let cut=Math.max(1,out.stack.length-1);for(let i=out.stack.length-1;i>0;i--){const pr=routeRows.find(r=>r.name===out.stack[i][1])?.presentation;if(pr==='sheet'||pr==='fullscreen'||(pr==='modalOnCompact'&&typeof matchMedia==='function'&&matchMedia('(max-width:599px)').matches)){cut=i;break;}}out.stack=out.stack.slice(0,cut);return out;}/*}else{*//*}modal*/d??=routeURL(raw);/*guards{*/if(typeof routeAdmit==='function')d=routeAdmit(d);/*}else{*//*}guards*/
+  /*tabs{*//*reset{*/if(op==='reset'){out.tabs=[];/*auth-fence{*/routeAuthGen=String(Number(routeAuthGen)+1);try{sessionStorage.setItem('exact:ag:'+scopeKey,routeAuthGen);}catch{}/*}else{*//*}auth-fence*/}/*}else{*//*}reset*//*}else{*//*reset{*/if(op==='reset'){out.stack=[];/*auth-fence{*/routeAuthGen=String(Number(routeAuthGen)+1);try{sessionStorage.setItem('exact:ag:'+scopeKey,routeAuthGen);}catch{}/*}else{*//*}auth-fence*/}/*}else{*//*}reset*//*}tabs*/
   /*tabs{*/if(!out.tabs.length)for(const row of routeRows.filter(r=>!r.notfound&&r.parent===null)){/*visit-params{*/const selected=d.row===row;/*}else{*/const url=d.row===row?d.url:routePathname(row);/*}visit-params*/out.tabs.push([row.name,[mint(row,/*visit-params{*/selected?d.url:routePathname(row),selected?d.params:null/*}else{*/url/*}visit-params*/,row.name,d.row===row?d.fragment||'':'')]]);}/*}else{*//*}tabs*/
   const stack=out.stack,found=op==='go'?stack.findLastIndex(e=>e[2]===d.url):-1;
   /*other-tabs{*/if(op==='go'&&found<0){let r=d.row;while(r.parent!==null)r=routeRows[r.parent];const own=r.name!==out.tab&&routeTab(out.tabs,r.name),tab=own?.[1]?.at(-1)?.[2]===d.url?own:out.tabs.find(t=>t[0]!==out.tab&&t[1].at(-1)?.[2]===d.url);if(tab){out.tab=tab[0];return out;}}/*}else{*//*}other-tabs*/
   if(op==='open'/*empty-stack{*/||!stack.length/*}else{*//*}empty-stack*//*reset{*/||op==='reset'/*}else{*//*}reset*/){
-    const chain=[d];
-    for(let row=/*fallback{*/d.row.notfound?/*}else{*//*}fallback*/
+    const chain=/*tab-contexts{*/d.ctx?[d,d.ctx]:/*}else{*//*}tab-contexts*/[d];
+    /*tab-contexts{*/if(!d.ctx)/*}else{*//*}tab-contexts*/for(let row=/*fallback{*/d.row.notfound?/*}else{*//*}fallback*/
       /*tabs{*//*fallback{*//*fallback.root*/:/*}else{*//*}fallback*/
       /*}else{*//*fallback{*/routeRoot:/*}else{*//*}fallback*//*}tabs*/routeRows[d.row.parent];row;row=routeRows[row.parent])
       chain.push(/*ancestor{*/routeAncestor(row,d.params)/*}else{*/{row,/*visit-params{*/params:Object.create(null),/*}else{*//*}visit-params*/url:routePathname(row)}/*}ancestor*/);
@@ -66,7 +66,7 @@ function routeMove(op,live,raw,d,arrival){
 /*tabs{*/let nav=routeShape({tabs:[],tab:'',next:0});/*}else{*/let nav={stack:[],next:0};/*}tabs*/
 let published,traversing,publishing=0/*native-pop{*/,entry,pending;const requests=new Map()/*}else{*//*}native-pop*/;
 let record,writing/*route-scroll{*/,foreign/*}else{*//*}route-scroll*//*continuation{*//*}else{*//*route-scroll{*/,fresh={}/*}else{*//*}route-scroll*//*}continuation*/;
-/*continuation{*/const regionDepart=new Map();/*}else{*//*}continuation*/const historyEntry=()=>navigation.currentEntry,current=()=>record??=readRecord();
+/*continuation{*/const regionDepart=new Map();/*}else{*//*}continuation*/typeof navigation<'u'||(globalThis.navigation={currentEntry:{key:'0',index:0,getState:()=>history.state},entries(){return[this.currentEntry]},updateCurrentEntry(o){history.replaceState(o.state,'')},addEventListener(t,f){t=='currententrychange'&&addEventListener('popstate',()=>f({navigationType:'traverse'}))},removeEventListener(){},traverseTo(){}});const historyEntry=()=>navigation.currentEntry,current=()=>record??=readRecord();
 function readRecord(){
   const state=/*continuation{*/!published&&regionState.depart?regionState.depart.state:(historyEntry().getState()||regionDepart.get(historyEntry().key))/*}else{*/historyEntry().getState()/*}continuation*/;
   if(!state)return /*continuation{*/{}/*}else{*//*route-scroll{*/state===void 0&&fresh||{}/*}else{*/{}/*}route-scroll*//*}continuation*/;
@@ -75,8 +75,9 @@ function readRecord(){
   const {scope,router,visitState,focus,focusVisit,focusFrame,scroll,kept,...host}=state;
   return host;
 }
+/*auth-fence{*/let routeAuthGen=(()=>{try{return sessionStorage.getItem('exact:ag:'+scopeKey)||'0';}catch{return '0';}})();/*}else{*//*}auth-fence*/
 function writeRecord(fields){
-  const old=published?record=readRecord():current(),state={/*startup{*/scope:routeScope,router:published,/*}else{*//*cold-continuation{*/scope:routeScope,/*}else{*//*}cold-continuation*//*}startup*/...old,...fields};
+  const old=published?record=readRecord():current(),state={/*startup{*/scope:routeScope,router:published,/*}else{*//*cold-continuation{*/scope:routeScope,/*}else{*//*}cold-continuation*//*}startup*/...old,...fields/*auth-fence{*/,authGen:routeAuthGen/*}else{*//*}auth-fence*/};
   /*owner-kept{*//*startup{*/state.kept??=keptCopy();/*}else{*//*}startup*//*}else{*//*}owner-kept*/
   /*owner-kept{*//*}else{*/delete state.kept;/*}owner-kept*/delete state.visitState;
   writing=true;
@@ -101,7 +102,7 @@ function stamp(url,push){
 /*startup{*/function routeOpen(){const start=current();routeScope=start.scope||scopeKey+crypto.randomUUID();/*}else{*//*}startup*/try{
   const d=routeURL(/*continuation{*/regionState.entry||location.pathname+location.search/*}else{*/routeAddress()/*}continuation*/,true),router=start.router;
   /*development{*/routeEntry={status:d.row.notfound?404:200,url:d.url};/*}else{*//*}development*/
-  if(router?.stack.at(-1)[2]===d.url)nav=/*tabs{*/routeShape(router)/*}else{*/router/*}tabs*/;
+  if(router?.stack.at(-1)[2]===d.url/*auth-fence{*/&&(start.authGen===undefined||start.authGen===routeAuthGen)/*}else{*//*}auth-fence*/)nav=/*tabs{*/routeShape(router)/*}else{*/router/*}tabs*/;
   /*redo{*/if(start.scope){
     const at=historyEntry().index;
     for(const entry of navigation.entries()){

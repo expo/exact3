@@ -187,6 +187,7 @@ pub(super) fn tree(
             .shapes
             .get()
             .is_some_and(|shapes| shapes.site(id).is_some())
+            || crate::list_window::pitch(plan, NodesId(id as u32)).is_some_and(|w| w.lazy)
         {
             continue;
         }

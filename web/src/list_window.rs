@@ -5,6 +5,9 @@ use exact_kernel::{Dimension, NodeType, PropId, RowValue, StyleId, StyleProps, S
 use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode, RegionKind, RegionsId, Value};
 use std::collections::BTreeMap;
 
+#[path = "list_window_lazy.rs"]
+mod lazy;
+
 #[derive(Clone, Copy)]
 pub(crate) struct Window {
     pub pitch: f64,
@@ -20,6 +23,10 @@ pub(crate) struct Window {
     fragment_children: bool,
     pub edge_margin: bool,
     margin: Option<EdgeMargin>,
+    pub lazy: bool,
+    pub recycle: bool,
+    pub item_only_key: bool,
+    pub row_root: usize,
 }
 
 impl Window {
@@ -51,6 +58,7 @@ impl Window {
                 self.edge_margin && mixed(|w| w.edge_margin),
                 ",windowMargin:true",
             ),
+            (self.recycle && mixed(|w| w.recycle), ",windowRecycle:true"),
         ] {
             if selected {
                 fields.push_str(property);
@@ -288,6 +296,17 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     };
     let edge_margin =
         end && fixed.is_none() || (start || end) && margin.is_none_or(EdgeMargin::nonzero);
+    let fragments = fragment_children || row_id(&row, 0);
+    let (lazy, recycle, item_only_key) = lazy::classify(
+        plan,
+        arm,
+        &row,
+        root,
+        region,
+        fragments,
+        patch_items,
+        &|p, pa, ar, d, f| descendants(p, pa, ar, d, &|n, dep| f(n, dep)),
+    );
     Some(Window {
         pitch,
         port,
@@ -297,13 +316,25 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
             || descendants(plan, parent, row.arm, 0, &|node, _| can_pin(plan, node)),
         start,
         scroll,
-        fragments: fragment_children || row_id(&row, 0),
+        fragments,
         patch_items,
         fragment_children,
         end,
         edge_margin,
         margin,
+        lazy,
+        recycle,
+        item_only_key,
+        row_root: root,
     })
+}
+
+pub(crate) fn lazy_parent(
+    plan: &Plan,
+    parent: Option<NodesId>,
+    has_outlet: bool,
+) -> Option<Window> {
+    lazy::lazy_parent(plan, parent, has_outlet)
 }
 
 fn descendants(
@@ -567,6 +598,9 @@ pub(crate) struct Selection {
     pub edge_margin: bool,
     pub margin: Option<EdgeMargin>,
     no_edge_margin: bool,
+    pub lazy: bool,
+    pub recycle: bool,
+    no_recycle: bool,
 }
 
 impl Selection {
@@ -604,6 +638,16 @@ impl Selection {
         self.fragment_children |= window.fragment_children;
         self.edge_margin |= window.edge_margin;
         self.no_edge_margin |= !window.edge_margin;
+        self.no_recycle |= !window.recycle;
+    }
+
+    pub(crate) fn include_lazy(&mut self, window: Window) {
+        self.lazy |= window.lazy;
+        self.recycle |= window.recycle;
+    }
+
+    pub(crate) fn estimated(self) -> bool {
+        self.estimated
     }
 
     pub(crate) fn enabled(self) -> bool {
@@ -611,6 +655,10 @@ impl Selection {
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Runtime flags mirror emission facts."
+)]
 pub(crate) fn runtime(
     development: bool,
     (record_scroll, keep_heights): (bool, bool),
@@ -619,6 +667,7 @@ pub(crate) fn runtime(
     baked: bool,
     retained: bool,
     intersection: bool,
+    (scoped, qualified_keys, scoped_ids): (bool, bool, bool),
 ) -> Result<String, String> {
     let counter = |body| if development { body } else { "" };
     let pins = |body| {
@@ -649,6 +698,14 @@ pub(crate) fn runtime(
     let mixed_pins = selection.pins && selection.unpinned;
     let mixed_margin = selection.edge_margin && selection.no_edge_margin;
     let mixed_items = selection.patch_items && selection.literal_items;
+    let mixed_recycle = selection.recycle && selection.no_recycle;
+    let lazy_parts = lazy::parts(
+        development,
+        selection,
+        mixed_items,
+        mixed_recycle,
+        (scoped, qualified_keys, scoped_ids),
+    )?;
     let remove_items = "if(changed[0]<before.length)for(const [i,slot]of state.slots)\n    if(!keys.has(slot.dataset.k.slice(2)))windowRemoveSlot(state,i,slot);";
     let patch_items = concat!(
         "if(changed[0]<before.length&&state.slots.size)windowPatchBand(state,rows,keys);\n",
@@ -804,11 +861,20 @@ pub(crate) fn runtime(
                 "offsetAt:i=>i*pitch,rowAt:y=>Math.max(0,Math.floor(y/pitch)),"
             } else { "" }),
             ("item-selection", if mixed_items { "patchItems:row.windowPatch," } else { "" }),
+            ("recycle-selection", lazy_parts.recycle_selection),
+            ("close-scopes", &lazy_parts.close_scopes),
+            ("discover-open", lazy_parts.discover_open),
+            ("discover-close", lazy_parts.discover_close),
+            ("slot-scope-drop", lazy_parts.slot_scope_drop),
+            ("clear-stub", lazy_parts.clear_stub),
+            ("leave-slot", &lazy_parts.leave_slot),
+            ("pool-init", ""),
+            ("enter-slot", &lazy_parts.enter_slot),
+            ("pool-drain", lazy_parts.pool_drain),
+            ("drop-node-scope", lazy_parts.drop_node_scope),
             ("mounted-items", &mounted_items),
-            ("item-runtime", if selection.patch_items { include_str!("list-window-patch.js") } else { "" }),
-            ("slot-item", if mixed_items {
-                "...(state.patchItems?{windowItem:row}:{children:[row]})"
-            } else if selection.patch_items { "windowItem:row" } else { "children:[row]" }),
+            ("item-runtime", &lazy_parts.patch_runtime),
+            ("slot-item", &lazy_parts.slot_item),
             // Resize delivery can move existing slots. Band membership and rail size wait for the frame.
             (
                 "resize",
@@ -1024,6 +1090,7 @@ pub(crate) fn runtime(
             source.push_str(runtime);
         }
     }
+    source.push_str(&lazy_parts.lazy_runtime);
     if record_scroll {
         let anchor = crate::routes::select_template(
             include_str!("list-window-anchor.js"),
@@ -1262,6 +1329,7 @@ mod tests {
             false,
             false,
             false,
+            (false, false, false),
         )
         .unwrap()
     }

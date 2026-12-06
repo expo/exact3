@@ -1,5 +1,5 @@
 use super::*;
-use crate::{exact_apple_origin_start, OriginRegistry};
+use crate::{exact_apple_origin_start, OriginProduct, OriginRegistry};
 use exact_apple_session::identifiers::exact_identifier_cursor_free;
 use exact_engine_api::{Measurement, Metrics, Revision, StyledPlatform};
 use exact_origin_start::Progress;
@@ -10,7 +10,7 @@ extern "C" fn exact_apple_origin_product_links() -> *mut c_void {
     let mut links = OriginRegistry::core();
     links.select_lists();
     links.linked.1 = exact_apple_session::accessibility::ACCESSIBLE_RECEIPTS;
-    links.into_raw()
+    OriginProduct::new(links).into_raw()
 }
 
 struct Measure;

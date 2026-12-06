@@ -59,6 +59,8 @@ impl DevelopmentSites {
                 end: range[1],
             },
             tokens: Vec::new(),
+            contract_revision: None,
+            instance: None,
         })
     }
 }

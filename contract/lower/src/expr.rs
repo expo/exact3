@@ -229,7 +229,7 @@ fn emit(
                 asm.load_local(i as u16);
                 t.clone()
             }
-            Some((Ref::Prop(i), t)) => match l.components.active_props.iter().nth(i as usize) {
+            Some((Ref::Prop(i), t)) => match l.components.active_props.get(i as usize).copied().flatten() {
                 Some(id) => {
                     asm.load_derive(id);
                     t.clone()

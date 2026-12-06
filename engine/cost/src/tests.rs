@@ -684,7 +684,7 @@ fn refused_plan(family: &str) -> Vec<u8> {
     let base = base.replace("color=\"note.ink\"", "color=\"black\"");
     let base = base.replacen("  view\n", "  state divisor = 1\n  derive checked = 1 / divisor\n  action refuse\n    divisor = 0\n  view\n", 1);
     let marker = if family == "notes" {
-        "      for e in stack"
+        "      outlet"
     } else {
         "      for item in list"
     };

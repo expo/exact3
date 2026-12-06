@@ -1,7 +1,7 @@
 //! Checked source edits (LLP 1172.020 E3, LLP 1172.025 A2a).
 use crate::authored::{test_ids, Sources};
 use contract_syntax::{Attr, Expr, File, Node, Span, TypeExpr, VisitSpans};
-use exact_session_host::selection::Place;
+use exact_session_host::selection::{Place, SourceIdentity};
 use exact_session_host::StyleChange;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -10,6 +10,9 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
 };
+#[path = "edit_component.rs"]
+mod component;
+use component::{Calls, Compiled, IdSlots};
 
 /// Why an edit is refused, each as its own finding.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +21,8 @@ pub enum Refusal {
     Type(String),
     /// The target is missing, ambiguous or uses an expression.
     Target(String),
+    /// A target refusal with the authored use that supplied it.
+    TargetAt(String, exact_diag::Range),
     /// The edited app would not compile.
     Compile(String),
     /// The current spelling, or the insertion point when the property is absent.
@@ -28,15 +33,16 @@ impl Refusal {
     pub fn message(&self) -> &str {
         let (Refusal::Type(m)
         | Refusal::Target(m)
+        | Refusal::TargetAt(m, _)
         | Refusal::Compile(m)
         | Refusal::Expectation(m, _)) = self;
         m
     }
 
-    pub(crate) fn diagnostic(&self) -> exact_diag::Diagnostic {
+    pub fn diagnostic(&self) -> exact_diag::Diagnostic {
         use exact_diag::{ids, Applicability, Diagnostic, Fix};
         let id = match self {
-            Self::Target(_) => ids::SESSION_NO_TARGET,
+            Self::Target(_) | Self::TargetAt(..) => ids::SESSION_NO_TARGET,
             Self::Expectation(..) => ids::SESSION_EXPECTATION,
             _ => ids::SESSION_REFUSED,
         };
@@ -47,7 +53,7 @@ impl Refusal {
                 Applicability::None,
                 ["exact", "explain", id.name],
             ));
-        if let Self::Expectation(_, range) = self {
+        if let Self::Expectation(_, range) | Self::TargetAt(_, range) = self {
             diagnostic.range = Some(range.clone());
         }
         diagnostic
@@ -89,6 +95,10 @@ pub(crate) fn held(
 pub(crate) struct SelectedSite {
     pub place: Place,
     pub revision: String,
+    pub component: Option<(usize, exact_plan::ComponentUsesId)>,
+    pub call: Option<SourceIdentity>,
+    /// The held selection as revalidated against the sources this edit reads.
+    pub held: Option<(exact_session_host::selection::Identity, Option<String>)>,
 }
 
 pub(crate) fn selected_site(
@@ -108,13 +118,13 @@ pub(crate) fn selected_site(
         .verify(&selected.source_revision, &place.file)
         .map_err(refused)?;
     if let Some(identity) = identity {
-        let expected = sources.resolve(identity).map_err(|stale| {
-            refused(format!(
-                "selection.stale: {} changed from {} to {}; select a mounted declaration",
-                stale.file, stale.from_revision, stale.to_revision
-            ))
-        })?;
-        if place != expected || selected.node.keys.as_ref() != Some(&identity.keys) {
+        let expected = sources
+            .resolve(identity)
+            .map_err(|stale| refused(stale.message()))?;
+        if place != expected
+            || selected.node.keys.as_ref() != Some(&identity.keys)
+            || selected.node.use_id != identity.use_id
+        {
             return Err(refused(
                 "The host returned a node outside the held authored identity; reopen the host and select again".into(),
             ));
@@ -123,6 +133,37 @@ pub(crate) fn selected_site(
     let revision = sources
         .file_revision(&place.file)
         .ok_or_else(|| no_selection("The selected declaration has no source"))?;
+    let component = site.instance.as_ref().map(|call| {
+        (
+            selected.node.site as usize,
+            exact_plan::ComponentUsesId(call.use_id),
+        )
+    });
+    if selected.node.use_id != component.map(|(_, id)| id.0) {
+        return Err(no_selection("The selected component use changed"));
+    }
+    let call = match (identity, site.instance.as_ref()) {
+        (Some(identity), _) => identity.call.clone(),
+        (None, Some(instance)) => {
+            let file = instance
+                .file
+                .clone()
+                .ok_or_else(|| no_selection("The selected caller has no source"))?;
+            let revision = sources
+                .file_revision(&file)
+                .ok_or_else(|| no_selection("The selected caller has no source"))?;
+            Some(SourceIdentity {
+                place: Place {
+                    file,
+                    start: instance.source.start,
+                    end: instance.source.end,
+                },
+                revision: revision.into(),
+                slice: None,
+            })
+        }
+        (None, None) => None,
+    };
     let label = selected.node.test_id.unwrap_or_else(|| {
         format!(
             "node {}",
@@ -134,6 +175,9 @@ pub(crate) fn selected_site(
         SelectedSite {
             place,
             revision: revision.into(),
+            component,
+            call,
+            held: None,
         },
     ))
 }
@@ -147,8 +191,11 @@ pub struct Edit {
     pub diff: Vec<String>,
     pub at: Span,
     cut: Range<usize>,
+    pub(crate) argument_replacement: Option<String>,
+    pub(crate) declaration: Option<Place>,
     entry: PathBuf,
     overlays: Vec<(PathBuf, String)>,
+    sources: Sources,
 }
 
 pub(crate) struct StyleTarget<'a> {
@@ -156,6 +203,8 @@ pub(crate) struct StyleTarget<'a> {
     pub place: Option<&'a Place>,
     pub expect: Option<&'a str>,
     pub revision: Option<&'a str>,
+    pub component: Option<(usize, exact_plan::ComponentUsesId)>,
+    pub call: Option<&'a SourceIdentity>,
 }
 
 impl<'a> From<&'a str> for StyleTarget<'a> {
@@ -165,6 +214,8 @@ impl<'a> From<&'a str> for StyleTarget<'a> {
             place: None,
             expect: None,
             revision: None,
+            component: None,
+            call: None,
         }
     }
 }
@@ -278,7 +329,7 @@ pub fn apply<'a>(
     targets.read(Path::new("app.contract"), &file, test_id);
     // The recorded edit already passed source-graph and compiler admission.
     targets.computed.clear();
-    let target = targets.only(test_id)?;
+    let target = targets.only(test_id, |path| path.display().to_string())?;
     apply_to(
         text,
         file,
@@ -308,6 +359,8 @@ struct Target {
     path: PathBuf,
     head: Span,
     at: Span,
+    component: Option<(usize, exact_plan::ComponentUsesId)>,
+    argument: Option<(String, Span)>,
 }
 
 #[derive(Default)]
@@ -323,6 +376,8 @@ impl Targets {
                 path: path.into(),
                 head: span,
                 at: attr.span,
+                component: None,
+                argument: None,
             };
             match &attr.value {
                 Expr::Str(value, _) if value == id => self.literal.push(target()),
@@ -333,11 +388,11 @@ impl Targets {
         }
     }
 
-    fn only(self, id: &str) -> Result<Target, Refusal> {
+    fn only(self, id: &str, name: impl Fn(&Path) -> String) -> Result<Target, Refusal> {
         let locations = |sites: &[Target]| {
             sites
                 .iter()
-                .map(|site| format!("{}:{}", site.path.display(), site.at))
+                .map(|site| format!("{}:{}", name(&site.path), site.at))
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -372,250 +427,6 @@ fn may_name(value: &Expr, id: &str) -> bool {
 }
 
 type SourceFiles<'a> = BTreeMap<PathBuf, (&'a str, File)>;
-
-struct Compiled<'a> {
-    plan: &'a exact_plan::Plan,
-    map: &'a contract::SourceMap,
-}
-
-impl Compiled<'_> {
-    fn nodes_at<'a>(
-        &'a self,
-        path: &'a Path,
-        head: Span,
-    ) -> impl Iterator<Item = (usize, exact_plan::NodesRow)> + 'a {
-        self.plan
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(move |(index, _)| {
-                self.map.node(*index).is_some_and(|(file, (span, _))| {
-                    file == path && (span.line, span.col) == (head.line, head.col)
-                })
-            })
-    }
-
-    fn excludes_id(&self, path: &Path, head: Span, id: &str, slots: &IdSlots) -> bool {
-        use exact_plan::BindingKind;
-        let mut nodes = self.nodes_at(path, head).peekable();
-        nodes.peek().is_some()
-            && nodes.all(|(_, node)| {
-                node.bindings
-                    .iter()
-                    .map(|row| self.plan.binding(row))
-                    .any(|row| {
-                        row.kind == BindingKind::Prop
-                            && row.id == exact_kernel::PropId::TestId as u16
-                            && self.id_excludes(row.expr, id, slots)
-                    })
-            })
-    }
-
-    fn instructions(
-        &self,
-        expr: exact_plan::Code,
-    ) -> impl Iterator<Item = Result<exact_runner::vm::Instruction, exact_runner::vm::Trap>> + '_
-    {
-        exact_runner::vm::instructions(self.plan.read_code(self.plan.code(expr)).0)
-    }
-
-    fn value_instruction(&self, expr: exact_plan::Code) -> Option<exact_runner::vm::Instruction> {
-        let mut ops = self.instructions(expr);
-        match (ops.next(), ops.next(), ops.next()) {
-            (Some(Ok(value)), Some(Ok(end)), None) if end.op == exact_plan::Opcode::Return => {
-                Some(value)
-            }
-            _ => None,
-        }
-    }
-
-    fn id_excludes(&self, expr: exact_plan::Code, id: &str, slots: &IdSlots) -> bool {
-        use exact_plan::{Opcode, StrId};
-        if let Some(value) = self.value_instruction(expr) {
-            return match value.op {
-                Opcode::Str => self.plan.str(StrId(value.args[0] as u32)) != id,
-                Opcode::LoadSlot => slots
-                    .0
-                    .get(&(value.args[0] as u32))
-                    .is_some_and(|texts| !texts.iter().any(|text| text == id)),
-                _ => false,
-            };
-        }
-        self.constant_id(expr)
-            .is_some_and(|value| value.text() != id)
-    }
-
-    fn constant_id(&self, expr: exact_plan::Code) -> Option<exact_plan::Value> {
-        use exact_plan::Opcode;
-        use exact_runner::vm::{self, Env};
-        if !self.instructions(expr).all(|result| {
-            result.is_ok_and(|op| matches!(op.op, Opcode::Str | Opcode::Concat | Opcode::Return))
-        }) {
-            return None;
-        }
-        let env = Env {
-            demand: None,
-            plan: self.plan,
-            strings: &vm::intern(self.plan),
-            router: None,
-            lists: None,
-            format: None,
-            geometry: None,
-            slots: &[],
-            derives: &[],
-            resources: [].as_slice().into(),
-            params: &[],
-            frames: &[],
-            now_ms: 0.0,
-            pending_resources: [].as_slice().into(),
-            current_resources: [].as_slice().into(),
-            failed_resources: [].as_slice().into(),
-            failed_why: [].as_slice().into(),
-            pending_mutations: &[],
-            failed_mutations: &[],
-            store_dependent_derives: &[],
-            store_dependent_resources: [].as_slice().into(),
-        };
-        let code = self.plan.read_code(self.plan.code(expr)).0;
-        let value = vm::eval(code, &env, &[]).ok()?.value;
-        value.is_str().then_some(value)
-    }
-
-    fn literal(
-        &self,
-        path: &Path,
-        head: Span,
-        attr: &Attr,
-        rows: &[exact_kernel::StyleId],
-    ) -> bool {
-        use exact_plan::{BindingKind, Opcode, StrId};
-        let Ok(origins) =
-            serde_json::from_str::<serde_json::Value>(&self.map.json(&self.plan.encode()))
-        else {
-            return false;
-        };
-        let mut found = false;
-        for (index, node) in self.nodes_at(path, head) {
-            let mut written = false;
-            for binding in node.bindings.iter().map(|id| self.plan.binding(id)) {
-                if binding.kind != BindingKind::Style || !binding.written {
-                    continue;
-                }
-                let Some(row) = exact_kernel::StyleId::from_bit(binding.id.into()) else {
-                    continue;
-                };
-                if !rows.contains(&row) {
-                    continue;
-                }
-                let authored_here = origins["nodes"][index]["bindings"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|origin| {
-                        origin["row"] == row.name()
-                            && origin["attr"] == attr.name
-                            && origin["at"]["line"] == attr.span.line
-                            && origin["at"]["col"] == attr.span.col
-                    });
-                if !authored_here {
-                    return false;
-                }
-                written = true;
-                let Some(value) = self.value_instruction(binding.expr) else {
-                    return false;
-                };
-                match value.op {
-                    Opcode::Number => {}
-                    Opcode::Str => {
-                        let text = self.plan.str(StrId(value.args[0] as u32));
-                        if self.reads_style_name(text, row) {
-                            return false;
-                        }
-                    }
-                    _ => return false,
-                }
-            }
-            if !written {
-                return false;
-            }
-            found = true;
-        }
-        // An omitted or uninstantiated binding has no lowered literal to edit.
-        found && matches!(attr.value, Expr::Str(..) | Expr::Number(..))
-    }
-
-    fn reads_style_name(&self, text: &str, row: exact_kernel::StyleId) -> bool {
-        use exact_kernel::style::{roles, scale, theme};
-        let colors = theme::admits(theme::Kind::Color, row);
-        let mentions = |name: &str| contract::forma_uses::names(text, name);
-        self.plan.theme.iter().any(|token| {
-            theme::Kind::of(token.kind).is_some_and(|kind| theme::admits(kind, row))
-                && (mentions(self.plan.str(token.name))
-                    || (self.plan.str(token.role) != "" && mentions(self.plan.str(token.role))))
-        }) || ((theme::admits(theme::Kind::Length, row)
-            || matches!(
-                row.codec(),
-                exact_kernel::StyleCodec::BoxShadow | exact_kernel::StyleCodec::TextShadow
-            ))
-            && !scale::named_in(text).is_empty())
-            || (colors
-                && (roles::role(text).is_some()
-                    || text
-                        .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ','))
-                        .any(|word| roles::role(word).is_some())))
-    }
-}
-
-/// The compiler identifies which state is read and which slots actions write.
-/// The declared enum survives in the source mapped to that slot.
-struct IdSlots(BTreeMap<u32, Vec<String>>);
-
-impl IdSlots {
-    fn new(compiled: &Compiled<'_>, files: &SourceFiles<'_>) -> Self {
-        let writes: BTreeSet<_> = compiled
-            .plan
-            .writes
-            .iter()
-            .map(|write| write.slot)
-            .collect();
-        let mut domains = BTreeMap::new();
-        for (i, slot) in compiled.plan.slots.iter().enumerate() {
-            if slot.late || slot.persist {
-                continue;
-            }
-            let Some((path, at)) = compiled.map.declared(compiled.plan.str(slot.name)) else {
-                continue;
-            };
-            let Some((_, source)) = files.get(path) else {
-                continue;
-            };
-            let state = source
-                .components
-                .iter()
-                .chain(&source.members)
-                .flat_map(|component| &component.states)
-                .find(|state| (state.span.line, state.span.col) == (at.line, at.col));
-            let domain = match state.map(|state| &state.expr) {
-                Some(Expr::Typed(_, TypeExpr::Enum(values, _), _)) => values.clone(),
-                Some(_) if !writes.contains(&exact_plan::SlotsId(i as u32)) => {
-                    let Some(value) = compiled
-                        .value_instruction(slot.init)
-                        .filter(|value| value.op == exact_plan::Opcode::Str)
-                    else {
-                        continue;
-                    };
-                    vec![compiled
-                        .plan
-                        .str(exact_plan::StrId(value.args[0] as u32))
-                        .to_owned()]
-                }
-                _ => continue,
-            };
-            domains.insert(i as u32, domain);
-        }
-        Self(domains)
-    }
-}
 
 fn apply_to(
     text: &str,
@@ -665,21 +476,24 @@ fn apply_to(
                 )));
             }
 
+            let (start, last) = file.names.expression(&attr.value).ok_or_else(|| {
+                Refusal::Target(format!(
+                    "Cannot locate the literal for `{property}`. Edit it in Contract."
+                ))
+            })?;
+            let spelling = byte_range(text, start, last);
             if let Some((file, expected)) = expectation {
-                let start = attr.value.span();
-                let spelling = byte_range(text, start, start);
                 if text[spelling.clone()] != *expected {
                     return Err(expectation_refusal(file, text, spelling));
                 }
             }
             if let Some(value) = literal {
-                let at = attr.value.span();
-                if end.line != at.line {
+                if last.line != start.line {
                     return Err(Refusal::Target(format!(
                         "`{test_id}` writes `{property}` across lines. Edit its literal in Contract."
                     )));
                 }
-                (at, byte_range(text, at, at), value.to_owned())
+                (start, spelling, value.to_owned())
             } else {
                 let cut = removal_range(text, byte_range(text, attr.span, end));
                 (attr.span, cut, String::new())
@@ -818,6 +632,7 @@ fn element_attrs(nodes: &mut [Node], head: Span) -> Option<&mut Vec<Attr>> {
         if node.span() == head {
             return match node {
                 Node::Element { attrs, .. } => Some(attrs),
+                Node::Use { args, .. } => Some(args),
                 _ => None,
             };
         }
@@ -854,7 +669,7 @@ fn same_except_property(
     property: &str,
     literal: Option<&str>,
 ) -> bool {
-    fn remove(file: &mut File, head: Span, property: &str) -> Option<Span> {
+    fn remove(file: &mut File, head: Span, property: &str) -> Option<(Span, Span)> {
         let attrs = file
             .components
             .iter_mut()
@@ -863,7 +678,8 @@ fn same_except_property(
         let index = attrs
             .iter()
             .position(|attr| attr.written && attr.name == property)?;
-        Some(attrs.remove(index).value.span())
+        let attr = attrs.remove(index);
+        file.names.expression(&attr.value)
     }
 
     let Ok(mut after) = contract_syntax::parse(text) else {
@@ -871,7 +687,8 @@ fn same_except_property(
     };
     match (literal, remove(&mut after, head, property)) {
         (None, None) => {}
-        (Some(value), Some(span)) if text.get(byte_range(text, span, span)) == Some(value) => {}
+        (Some(value), Some((first, last)))
+            if text.get(byte_range(text, first, last)) == Some(value) => {}
         _ => return false,
     }
     if remove(before, head, property).is_none() && literal.is_none() {
@@ -979,6 +796,8 @@ pub fn locate_at<'a>(
         place: Some(place),
         expect: None,
         revision: None,
+        component: None,
+        call: None,
     };
     locate_in_with(app, target, property, value, overlays, None)
 }
@@ -996,7 +815,10 @@ fn locate_in_with<'a>(
         place,
         expect,
         revision,
+        component,
+        call,
     } = selection;
+    let value = value.into();
     let app = app
         .canonicalize()
         .map_err(|e| Refusal::Compile(format!("{}: {e}", app.display())))?;
@@ -1027,20 +849,23 @@ fn locate_in_with<'a>(
     let mut targets = Targets::default();
     let mut selected = None;
     for (name, path, before) in graph.contracts() {
-        let display = path.strip_prefix(&app).unwrap_or(path);
-        let before = before
-            .ok_or_else(|| Refusal::Compile(format!("{} is not UTF-8", display.display())))?;
-        let file = parse(before)
-            .map_err(|e| Refusal::Compile(format!("{}: {}", display.display(), e.message())))?;
+        let before = before.ok_or_else(|| Refusal::Compile(format!("{name} is not UTF-8")))?;
+        let file =
+            parse(before).map_err(|e| Refusal::Compile(format!("{name}: {}", e.message())))?;
         if let Some(place) = place {
             if place.file == name {
                 selected = declaration_at(before, &file, place).map(|head| (path.to_owned(), head));
             }
         } else {
-            targets.read(display, &file, test_id);
+            targets.read(path, &file, test_id);
         }
         files.insert(path.to_owned(), (before, file));
     }
+    let public_name = |path: &Path| {
+        graph
+            .name_at(path)
+            .expect("an authored source has a public name")
+    };
     let compile_before = || {
         let texts = files
             .iter()
@@ -1050,30 +875,133 @@ fn locate_in_with<'a>(
             .map_err(compile_error)
     };
     let mut before_build = None;
-    if !targets.computed.is_empty() && targets.literal.len() <= 1 {
+    let calls = std::cell::OnceCell::new();
+    let calls = || calls.get_or_init(|| Calls::new(&files, || {}));
+    if component.is_none() && !targets.computed.is_empty() && targets.literal.len() <= 1 {
         before_build = Some(compile_before()?);
         let (plan, map) = before_build.as_ref().unwrap();
         let compiled = Compiled { plan, map };
         let slots = IdSlots::new(&compiled, &files);
-        targets.computed.retain(|target| {
-            !compiled.excludes_id(&app.join(&target.path), target.head, test_id, &slots)
-        });
+        targets
+            .computed
+            .retain(|target| !compiled.excludes_id(&target.path, target.head, test_id, &slots));
+        compiled.component_targets(calls(), &files, test_id, &slots, &mut targets);
+        if targets.literal.len() <= 1 {
+            if let Some(target) = targets
+                .computed
+                .iter()
+                .find(|target| target.component.is_some())
+            {
+                let text = files[&target.path].0;
+                let (argument, end) = target.argument.as_ref().map_or_else(
+                    || ("the component's computed testId".to_owned(), target.head),
+                    |(name, end)| (format!("computed component argument `{name}`"), *end),
+                );
+                let range = byte_range(text, target.head, end);
+                return Err(Refusal::TargetAt(
+                    format!("testId {test_id:?} could come from {argument}. Edit the argument in Contract or give this use a unique literal test id."),
+                    exact_diag::Range::in_text(public_name(&target.path), text, range.start, range.end),
+                ));
+            }
+        }
     }
-    let (path, head) = if let Some(place) = place {
-        selected.ok_or_else(|| {
-            Refusal::Target(format!(
+    let explicit = place
+        .is_none()
+        .then(|| targets.only(test_id, |path| public_name(path).to_owned()))
+        .transpose()?;
+    if let Some(component) = component.or_else(|| explicit.as_ref()?.component) {
+        if before_build.is_none() {
+            before_build = Some(compile_before()?);
+        }
+        let (plan, map) = before_build.as_ref().expect("compiled target has a map");
+        if let Some(call) = call {
+            let same_caller = map
+                .component_use(component.1)
+                .is_some_and(|(path, (head, end))| {
+                    graph.name_at(path) == Some(call.place.file.as_str())
+                        && graph.file_revision(&call.place.file) == Some(call.revision.as_str())
+                        && files.get(path).is_some_and(|(text, _)| {
+                            byte_range(text, head, end)
+                                == (call.place.start as usize..call.place.end as usize)
+                        })
+                });
+            if !same_caller {
+                return Err(Refusal::Target(
+                    "The selected caller changed. Select the mounted node again.".into(),
+                ));
+            }
+        }
+        // Node numbers follow every file of the graph: a node added elsewhere renumbers
+        // the held one onto a sibling with the same caller.
+        let same_node = place.is_none_or(|place| {
+            map.node(component.0).is_some_and(|(path, (head, end))| {
+                graph.name_at(path) == Some(place.file.as_str())
+                    && files.get(path).is_some_and(|(text, _)| {
+                        byte_range(text, head, end) == (place.start as usize..place.end as usize)
+                    })
+            })
+        });
+        if !same_node {
+            return Err(Refusal::Target(
+                "The selected declaration changed. Select the mounted node again.".into(),
+            ));
+        }
+        let compiled = Compiled { plan, map };
+        if let Some((path, after, diff, at, cut)) = compiled.argument_edit(
+            &graph,
+            &files,
+            calls(),
+            component,
+            property,
+            value.clone(),
+            expect,
+        )? {
+            let before = files[&path].0.to_owned();
+            let argument_replacement =
+                Some(after[cut.start..after.len() - (before.len() - cut.end)].into());
+            return Ok(Edit {
+                path,
+                before,
+                after,
+                diff,
+                at,
+                cut,
+                entry,
+                overlays,
+                argument_replacement,
+                declaration: None,
+                sources: graph,
+            });
+        }
+        selected = map.node(component.0).and_then(|(path, (head, _))| {
+            let (_, file) = files.get(path)?;
+            element_at(file, head.line as usize, head.col as usize)
+                .map(|local| (path.to_owned(), local))
+        });
+        if selected.is_none() {
+            return Err(Refusal::Target(
+                "The shared node has no authored declaration. Reopen the app before editing."
+                    .into(),
+            ));
+        }
+    }
+    let (path, head) = if let Some(declaration) = selected {
+        declaration
+    } else if let Some(place) = place {
+        return Err(Refusal::Target(format!(
             "The selected range {}:{}..{} has no authored element. Select the mounted node again.",
             place.file, place.start, place.end
-        ))
-        })?
+        )));
     } else {
-        let target = targets.only(test_id)?;
-        (app.join(target.path), target.head)
+        let target = explicit
+            .as_ref()
+            .expect("an edit has an explicit or held target");
+        (target.path.clone(), target.head)
     };
     if !path.starts_with(&app) {
         return Err(Refusal::Target(format!(
             "testId {test_id:?} is declared outside this app at {}:{head}. Edit it in its owning app.",
-            path.display()
+            public_name(&path)
         )));
     }
     let (_, file) = files.get(&path).expect("located source is in the graph");
@@ -1089,20 +1017,24 @@ fn locate_in_with<'a>(
         .as_ref()
         .map(|(plan, map)| Compiled { plan, map });
     let (before, file) = files.remove(&path).expect("located source is in the graph");
-    let file_name = path
-        .strip_prefix(&app)
-        .expect("an edit stays in the app")
-        .to_string_lossy();
+    let file_name = public_name(&path);
+    let end = file.names.extents.get(&head).copied().unwrap_or(head);
+    let extent = byte_range(before, head, end);
     let (after, diff, at, cut) = apply_to(
         before,
         file,
         head,
         test_id,
         property,
-        value.into(),
+        value,
         compiled.as_ref().map(|compiled| (compiled, path.as_path())),
-        expect.map(|spelling| (file_name.as_ref(), spelling)),
+        expect.map(|spelling| (file_name, spelling)),
     )?;
+    let declaration = Some(Place {
+        file: file_name.into(),
+        start: extent.start as u32,
+        end: extent.end as u32,
+    });
     Ok(Edit {
         path,
         before: before.to_owned(),
@@ -1110,8 +1042,11 @@ fn locate_in_with<'a>(
         diff,
         at,
         cut,
+        argument_replacement: None,
+        declaration,
         entry,
         overlays,
+        sources: graph,
     })
 }
 
@@ -1120,6 +1055,10 @@ fn declaration_at(text: &str, file: &File, place: &Place) -> Option<Span> {
     let prefix = text.get(..start)?;
     let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
     let col = start - line_start(text, start) + 1;
+    element_at(file, line, col)
+}
+
+fn element_at(file: &File, line: usize, col: usize) -> Option<Span> {
     nodes(file).find_map(|node| {
         let span = node.span();
         (matches!(node, Node::Element { .. })
@@ -1158,6 +1097,30 @@ pub(crate) fn replay_at(
 impl Edit {
     pub(crate) fn relative<'a>(&self, path: &'a Path) -> Option<&'a Path> {
         path.strip_prefix(self.entry.parent().unwrap()).ok()
+    }
+
+    pub(crate) fn compile_range(
+        &self,
+        error: &contract::CompileError,
+    ) -> Option<exact_diag::Range> {
+        let file = error.file.as_deref()?;
+        let name = self.sources.name_at(file)?;
+        let text = if file == self.path {
+            &self.after
+        } else {
+            self.sources.text(name)?
+        };
+        let span = error.span;
+        if span.line == 0 || span.col == 0 || span.end_col == 0 {
+            return None;
+        }
+        let [start, end] = crate::authored::Shift::range(text, span);
+        Some(exact_diag::Range::in_text(
+            name,
+            text,
+            start as usize,
+            end as usize,
+        ))
     }
 
     pub(crate) fn place(&self) -> crate::api::EditPlace {
@@ -1254,11 +1217,17 @@ pub fn compile_refusal(error: contract::CompileError, app: &Path, host: Option<&
         "contract-use-unreadable" | "contract-unreadable" => {
             // An import has its range at the `use`; the read diagnostic names the target.
             let (prefix, reason) = message.rsplit_once(": ").unwrap_or(("", message));
+            let target = error
+                .related
+                .iter()
+                .find_map(|related| related.file.as_deref());
             let path = prefix
                 .rsplit_once(": /")
                 .map_or(prefix, |(_, path)| &prefix[prefix.len() - path.len() - 1..]);
             let path = Path::new(path);
-            if path.is_absolute() {
+            if let Some(target) = target {
+                Some((target, reason))
+            } else if path.is_absolute() {
                 Some((path, reason))
             } else {
                 error.file.as_deref().map(|path| (path, message.as_str()))

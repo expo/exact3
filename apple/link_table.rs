@@ -4,7 +4,9 @@ macro_rules! apple_links {
         $links.$field$(.filter(|link| link.$requires()))?.is_some()
     };
     ($emit:ident) => { $emit! {
-        requests => requests [request], transport => transport [request],
+        requests => requests [request],
+        requests_account => requests [request if classifies_accounts],
+        transport => transport [request],
         router => router [core],
         lists => lists [core],
         list_seek => lists [core if has_seek],

@@ -17,6 +17,8 @@ pub enum CaptureSites {
     Mapped,
     /// Keep mapped sites and omitted style rows.
     WithOmissions,
+    /// Keep mapped sites without omissions or component caller spans.
+    Verification,
     /// Keep mapped sites and omissions and capture attribute arms for their reader.
     Selection,
     /// Keep mapped sites and checked argument types for standalone web drawers.
@@ -47,6 +49,7 @@ impl From<bool> for CaptureSites {
 #[derive(Debug, Clone)]
 pub struct Sites {
     pub(crate) capture_omissions: bool,
+    pub(crate) capture_uses: bool,
     /// Checked argument types keyed by the plan's surface row index.
     pub surface_signatures: Option<std::collections::BTreeMap<u32, Vec<crate::SurfaceType>>>,
     /// Declaration choices, compiled separately from the release plan.
@@ -64,6 +67,8 @@ pub struct Sites {
     pub extents: std::collections::BTreeMap<Span, Span>,
     /// Every component instantiation, the root first (`Expanded::instances`).
     pub instances: Vec<Instance>,
+    /// The authored extent of each compiled use, in plan use order.
+    pub component_uses: Vec<(Span, Span)>,
     /// The declaring instance of each plan region.
     pub regions: Vec<u32>,
     /// Each plan region's `if`, `for` or `match` declaration: its first token and its last.
@@ -94,6 +99,8 @@ pub struct NodeSite {
     pub end: Span,
     /// The instantiation it was expanded in (`Sites::instances`).
     pub instance: u32,
+    /// The shared definition a node belongs to, when it was compiled once.
+    pub component_def: Option<exact_plan::ComponentDefsId>,
     /// The plan node it is placed under (its parent in the plan's tree), none for a root: the walk a page makes
     /// up from a selection, a slot's host on it (stage 15 D3).
     pub parent: Option<u32>,
@@ -210,6 +217,11 @@ impl Origin {
 }
 
 impl Sites {
+    /// Whether this compile captures development caller locations.
+    pub fn captures_callers(&self) -> bool {
+        self.capture_uses
+    }
+
     pub(crate) fn region(&mut self, tag: u32, span: Span, active: Option<u32>) {
         self.regions
             .push(self.region_tags.get(&tag).copied().or(active).unwrap_or(0));
@@ -246,6 +258,7 @@ impl Sites {
                     | CaptureSites::Selection
                     | CaptureSites::Publication { omissions: true }
             ),
+            capture_uses: capture != CaptureSites::Verification,
             surface_signatures: matches!(capture, CaptureSites::Publication { .. })
                 .then(Default::default),
             selections: Vec::new(),
@@ -257,6 +270,7 @@ impl Sites {
             authored_attribute_entries: 0,
             extents: file.names.extents.clone(),
             instances: ex.instances.clone(),
+            component_uses: Vec::new(),
             regions: Vec::new(),
             region_spans: Vec::new(),
             region_tags: ex.region_instances.clone(),
@@ -316,6 +330,7 @@ pub(crate) fn node_site(
         span,
         end: span,
         instance,
+        component_def: None,
         parent,
         rows: style_rows(bindings, origins),
         omitted: Vec::new(),

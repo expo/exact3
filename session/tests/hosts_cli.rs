@@ -17,6 +17,67 @@ use std::time::Duration;
 use support::walk::{self, asked, passes, refused, req, run, walk, Wrong};
 use support::{Scratch, Seed};
 
+#[test]
+fn interim_lookup_checks_the_mounted_contract_revision_after_a_disk_edit() {
+    use exact_session::authored::Sources;
+    use exact_session_host::SourcePosition;
+
+    let scratch = Scratch::new("mounted-revision");
+    let app = scratch.0.join("source");
+    let host_dir = scratch.0.join("host");
+    std::fs::create_dir(&app).unwrap();
+    let source = "component App\n  view\n    text \"Mounted\" testId=\"target\"\n";
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let mut host = Interim::launch(&app, &host_dir).unwrap();
+    host.send(Record::Open("/".into())).result.unwrap();
+    let copy = host_dir.join("app");
+    let read = || Sources::read(&copy).unwrap();
+    let mounted = read();
+    std::fs::write(
+        copy.join("app.contract"),
+        format!("// Unpublished\n{source}"),
+    )
+    .unwrap();
+    let disk = read();
+    let inspected = host.send(Record::PublishedSite("target".into())).result;
+    assert!(
+        matches!(&inspected, Ok(Answered::PublishedSite { source_revision, .. })
+        if source_revision == mounted.revision()),
+        "{inspected:?}"
+    );
+    for (published, unpublished) in [
+        (
+            mounted.publication_contract_revision().unwrap(),
+            disk.publication_contract_revision().unwrap(),
+        ),
+        (mounted.revision().into(), disk.revision().into()),
+    ] {
+        assert_ne!(published, unpublished);
+        let lookup = |source_revision| Record::MountedAt {
+            place: SourcePosition {
+                file: "app.contract".into(),
+                line: 3,
+                col: None,
+            },
+            sites: vec![],
+            source_revision,
+        };
+        let accepted = host.send(lookup(published));
+        let refused = host.send(lookup(unpublished));
+        host.send(Record::Revisions).result.unwrap();
+        let Ok(Answered::Located(Some(found))) = accepted.result else {
+            panic!("{:?}", accepted.result);
+        };
+        assert_eq!(found.position[0], 3);
+        assert_eq!(found.nodes.len(), 1);
+        assert_eq!(found.nodes[0].test_id.as_deref(), Some("target"));
+        let refusal = refused.result.unwrap_err();
+        assert!(refusal.message.contains("reopen the app"), "{refusal:?}");
+        assert_eq!(accepted.at, refused.at);
+    }
+    host.send(Record::Close).result.unwrap();
+}
+
 /// A mutation of the interim host's answers.
 #[derive(Clone, Copy, PartialEq)]
 enum Mutation {
@@ -150,6 +211,112 @@ fn held(
         support::proxy(&front, &dir, seed);
     }
     (app, dir)
+}
+
+#[test]
+fn web_named_interim_lookup_uses_the_mounted_shared_sites() {
+    let scratch = Scratch::new("lookup-interim");
+    let app = &scratch.0;
+    std::fs::write(
+        app.join("app.contract"),
+        r#"use Badge from "./badge.contract"
+component App
+  view
+    column
+      Badge(id="a")
+      Badge(id="b")
+      text "Tail" testId="tail"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("badge.contract"),
+        "component Badge\n  props\n    id: string\n  view\n    text id testId=id\n",
+    )
+    .unwrap();
+    let dir = exact_session::default_dir(app).unwrap();
+    let source = app.clone();
+    let make = move || exact_session::interim(&source);
+    let hosts = Hosts::default().with("web", named(app, "web", &[], None));
+    assert!(matches!(
+        exact_session::start_with(&dir, make, hosts),
+        Ok(exact_session::Started::New(_))
+    ));
+    assert_eq!(
+        support::exact(app, &["open", "web", "/"]).unwrap()["verdict"],
+        "pass"
+    );
+    let lookup = support::exact(app, &["lookup", "web", "badge.contract:5"]);
+    let malformed = support::exact(app, &["lookup", "web", "badge.contract"]);
+    assert_eq!(support::exact(app, &["close"]).unwrap()["verdict"], "pass");
+    let lookup = lookup.unwrap();
+    assert_eq!(lookup["verdict"], "pass", "{lookup}");
+    let result = &lookup["result"];
+    let malformed = malformed.unwrap();
+    assert_eq!(
+        malformed["findings"][0]["id"], "session.no-target",
+        "{malformed}"
+    );
+    assert_eq!(malformed["result"]["checkpoint"], result["checkpoint"]);
+    let sites = result["sites"].as_array().unwrap();
+    assert_eq!(sites.len(), 1, "{lookup}");
+    let nodes = result["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 2, "{lookup}");
+    for (node, id) in nodes.iter().zip(["a", "b"]) {
+        assert_eq!(node["test_id"], id, "{lookup}");
+        assert_eq!(node["site"], sites[0], "{lookup}");
+    }
+}
+
+#[test]
+fn ios_lookup_sends_the_position_instead_of_sites_from_the_edited_file() {
+    let scratch = Scratch::new("lookup-ios-mounted");
+    let app = &scratch.0;
+    let entry = app.join("app.contract");
+    let element = "text \"Original\" testId=\"original\"";
+    let original = format!("component App\n  view\n    column\n      {element}\n");
+    std::fs::write(&entry, &original).unwrap();
+    let dir = exact_session::default_dir(app).unwrap();
+    let source = app.clone();
+    let make = move || exact_session::interim(&source);
+    let hosts = Hosts::default().with("ios", named(app, "ios", &[], None));
+    assert!(matches!(
+        exact_session::start_with(&dir, make, hosts),
+        Ok(exact_session::Started::New(_))
+    ));
+    assert_eq!(
+        support::exact(app, &["open", "ios", "/"]).unwrap()["verdict"],
+        "pass"
+    );
+    let changed = original.replace(
+        element,
+        &format!("text \"New sibling\" testId=\"new\"\n      {element}"),
+    );
+    std::fs::write(entry, changed).unwrap();
+    let original_position = support::exact(app, &["lookup", "ios", "app.contract:4:7"]).unwrap();
+    let edited_position = support::exact(app, &["lookup", "ios", "app.contract:5:7"]).unwrap();
+    assert_eq!(support::exact(app, &["close"]).unwrap()["verdict"], "pass");
+    assert_eq!(original_position["verdict"], "pass", "{original_position}");
+    let result = &original_position["result"];
+    let start = original.find(element).unwrap();
+    assert_eq!(result["declaration"]["start"], start, "{original_position}");
+    assert_eq!(
+        result["declaration"]["end"],
+        start + element.len(),
+        "{original_position}"
+    );
+    assert_eq!(
+        result["nodes"][0]["test_id"], "original",
+        "{original_position}"
+    );
+    assert_eq!(
+        edited_position["findings"][0]["id"], "session.no-target",
+        "{edited_position}"
+    );
+    assert_eq!(
+        edited_position["result"]["checkpoint"],
+        result["checkpoint"]
+    );
 }
 
 /// A client of the interim host's own session, under the copy of the app it runs: it reads
@@ -327,6 +494,154 @@ fn two(app: &Path, mutation: Option<Mutation>) -> Hosts {
     Hosts::default()
         .with("web", web)
         .with("ios", named(app, "ios", &["inspect"], mutation))
+}
+
+#[test]
+fn ios_line_lookup_refuses_a_column_from_another_source_revision() {
+    let scratch = Scratch::new("ios-line-revision");
+    let app = &scratch.0;
+    let original =
+        "component App\n  view\n    column\n      text \"Original\" testId=\"original\"\n      text \"Sibling\"\n";
+    std::fs::write(app.join("app.contract"), original).unwrap();
+    open_lookup_carrier(app);
+    let lookup = |position| support::exact(app, &["lookup", "ios", position]).unwrap();
+    let mounted = lookup("app.contract:4");
+    assert_eq!(mounted["result"]["declaration"]["col"], 7, "{mounted}");
+    std::fs::write(
+        app.join("app.contract"),
+        original.replacen("      text", "// text", 1),
+    )
+    .unwrap();
+    let stale = lookup("app.contract:4");
+    let explicit = lookup("app.contract:4:7");
+    assert_eq!(explicit["result"], {
+        let mut result = mounted["result"].clone();
+        result["subject"] = json!("app.contract:4:7");
+        result
+    });
+    assert_eq!(stale["findings"][0]["id"], "session.refused", "{stale}");
+    assert!(stale["findings"].to_string().contains("reopen"), "{stale}");
+    assert_eq!(
+        stale["result"]["checkpoint"],
+        mounted["result"]["checkpoint"]
+    );
+    assert_eq!(support::exact(app, &["close"]).unwrap()["verdict"], "pass");
+}
+
+#[test]
+fn ios_line_lookup_of_a_deleted_line_refuses_the_stale_source() {
+    let scratch = Scratch::new("ios-deleted-line");
+    let app = &scratch.0;
+    let original =
+        "component App\n  view\n    column\n      text \"Original\" testId=\"original\"\n      text \"Sibling\"\n";
+    std::fs::write(app.join("app.contract"), original).unwrap();
+    open_lookup_carrier(app);
+    let lookup = |position| support::exact(app, &["lookup", "ios", position]).unwrap();
+    let mounted = lookup("app.contract:5");
+    assert_eq!(mounted["result"]["declaration"]["col"], 7, "{mounted}");
+    let deleted = original.replace("      text \"Sibling\"\n", "");
+    assert_eq!(deleted.lines().count(), 4);
+    std::fs::write(app.join("app.contract"), deleted).unwrap();
+    let stale = lookup("app.contract:5");
+    assert_eq!(stale["findings"][0]["id"], "session.refused", "{stale}");
+    assert!(stale["findings"].to_string().contains("reopen"), "{stale}");
+    assert_eq!(
+        stale["result"]["checkpoint"],
+        mounted["result"]["checkpoint"]
+    );
+    assert_eq!(support::exact(app, &["close"]).unwrap()["verdict"], "pass");
+}
+
+#[test]
+fn ios_lookup_reports_its_carriers_checkpoint_when_an_import_is_unreadable() {
+    let scratch = Scratch::new("ios-lookup-checkpoint");
+    let app = &scratch.0;
+    std::fs::write(
+        app.join("app.contract"),
+        "use Badge from \"./badge.contract\"\ncomponent App\n  view\n    Badge()\n",
+    )
+    .unwrap();
+    let badge = app.join("badge.contract");
+    std::fs::write(&badge, "component Badge\n  view\n    text \"Badge\"\n").unwrap();
+    open_lookup_carrier(app);
+    let lookup = || support::exact(app, &["lookup", "ios", "badge.contract:3"]).unwrap();
+    let mounted = lookup();
+    assert_eq!(mounted["verdict"], "pass", "{mounted}");
+    let hostless = Client::connect(&exact_session::default_dir(app).unwrap()).unwrap();
+    hostless.call(Op::Url).unwrap();
+    assert_ne!(mounted["result"]["checkpoint"], hostless.checkpoint());
+    std::fs::write(badge, [0xff]).unwrap();
+    let unreadable = lookup();
+    assert_eq!(
+        unreadable["findings"][0]["id"], "session.refused",
+        "{unreadable}"
+    );
+    assert!(
+        unreadable["findings"]
+            .to_string()
+            .contains("badge.contract"),
+        "{unreadable}"
+    );
+    assert_eq!(
+        unreadable["result"]["checkpoint"],
+        mounted["result"]["checkpoint"]
+    );
+    assert_eq!(support::exact(app, &["close"]).unwrap()["verdict"], "pass");
+}
+
+#[test]
+fn ios_inspect_never_joins_a_mounted_use_to_a_reordered_wrapper() {
+    let scratch = Scratch::new("ios-inspect-wrapper");
+    let app = &scratch.0;
+    let entry = app.join("app.contract");
+    let original = "use WrapA from \"./a.contract\"\nuse WrapB from \"./b.contract\"\ncomponent App\n  view\n    column\n      WrapA()\n      WrapB()\n";
+    std::fs::write(&entry, original).unwrap();
+    for (wrapper, id) in [("WrapA", "a"), ("WrapB", "b")] {
+        std::fs::write(
+            app.join(format!("{id}.contract")),
+            format!("use Badge from \"./badge.contract\"\ncomponent {wrapper}\n  view\n    Badge(id=\"{id}\")\n"),
+        ).unwrap();
+    }
+    std::fs::write(
+        app.join("badge.contract"),
+        "component Badge\n  props\n    id: string\n  view\n    text id testId=id\n",
+    )
+    .unwrap();
+    open_lookup_carrier(app);
+    let inspect = || support::exact(app, &["inspect", "ios", "a"]).unwrap();
+    let mounted = inspect();
+    assert_eq!(
+        mounted["result"]["instance"]["file"], "a.contract",
+        "{mounted}"
+    );
+    std::fs::write(
+        &entry,
+        original.replace(
+            "      WrapA()\n      WrapB()",
+            "      WrapB()\n      WrapA()",
+        ),
+    )
+    .unwrap();
+    let stale = inspect();
+    assert_eq!(stale["findings"][0]["id"], "session.refused", "{stale}");
+    assert!(stale["findings"].to_string().contains("reopen"), "{stale}");
+    assert_eq!(
+        stale["result"]["checkpoint"],
+        mounted["result"]["checkpoint"]
+    );
+    assert_eq!(support::exact(app, &["close"]).unwrap()["verdict"], "pass");
+}
+
+fn open_lookup_carrier(app: &Path) {
+    let dir = exact_session::default_dir(app).unwrap();
+    let source = app.to_owned();
+    let hosts = Hosts::default().with("ios", named(app, "ios", &[], None));
+    assert!(matches!(
+        exact_session::start_with(&dir, move || exact_session::interim(&source), hosts),
+        Ok(exact_session::Started::New(_))
+    ));
+    let opened = support::exact(app, &["open", "ios", "/"]).unwrap();
+    assert_eq!(opened["verdict"], "pass", "{opened}");
 }
 
 #[test]

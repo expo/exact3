@@ -15,6 +15,7 @@ pub(super) fn declared_rows<'a>(
             name: plan.str(r.name),
             pattern: plan.str(r.pattern),
             parent: r.parent.map(|p| p.0 as usize),
+            tab: r.tab,
             notfound: r.notfound,
         })
         .collect();
@@ -49,11 +50,15 @@ pub(crate) fn location_params(plan: &exact_plan::Plan) -> Vec<Vec<exact_location
         .collect()
 }
 
+const MAIN_ONLY: &[exact_location::Place<'static>] = &[exact_location::Place::Main];
+const MAIN_AND_CONTEXT: &[exact_location::Place<'static>] =
+    &[exact_location::Place::Main, exact_location::Place::Context];
+
 pub(crate) fn location_rows<'a>(
     plan: &'a exact_plan::Plan,
     params: &'a [Vec<exact_location::Param<'a>>],
 ) -> Vec<exact_location::Route<'a>> {
-    use exact_location::{Place, Presentation, Route};
+    use exact_location::{Presentation, Route};
     plan.routes
         .iter()
         .zip(params)
@@ -62,7 +67,7 @@ pub(crate) fn location_rows<'a>(
             name: plan.str(r.name),
             pattern: plan.str(r.pattern),
             params,
-            places: &[Place::Main],
+            places: if r.tab { MAIN_AND_CONTEXT } else { MAIN_ONLY },
             contexts: &[],
             default_context: None,
             outlets: &[],

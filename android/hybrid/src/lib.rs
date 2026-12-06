@@ -221,6 +221,16 @@ pub fn launch_urls(plan_bytes: &[u8], url: &str) -> Vec<String> {
     out
 }
 
+const MASK_GEOM: u8 = 1 << 0;
+const MASK_PAINT: u8 = 1 << 1;
+const MASK_TEXT_STYLE: u8 = 1 << 2;
+const MASK_CLIP: u8 = 1 << 3;
+const MASK_SCROLL: u8 = 1 << 4;
+const MASK_CHILDREN: u8 = 1 << 5;
+const MASK_TEXT_STR: u8 = 1 << 6;
+const MASK_META_STR: u8 = 1 << 7;
+const MASK_ALL: u8 = 0xFF;
+
 /// One owner-thread Android session holding the engine, loader, and retained scene snapshot.
 pub struct Session {
     imaged: Imaged,
@@ -229,10 +239,19 @@ pub struct Session {
     snapshot: Snapshot,
     roots: Vec<u32>,
     prev_inert: BTreeSet<u32>,
+    prev_quiet: HashMap<u32, (u32, u32)>,
+    sent_nodes: HashMap<u32, u32>,
+    sent_children: HashMap<u32, Vec<u32>>,
     delta_buf: Vec<u8>,
+    dark: bool,
+    pending_theme_refresh: bool,
     error: String,
     #[cfg(test)]
     seed_drop_quiet_interval: bool,
+    #[cfg(test)]
+    seed_ignore_dark: bool,
+    #[cfg(test)]
+    seed_force_full_delta: bool,
 }
 
 impl Session {
@@ -270,10 +289,19 @@ impl Session {
             snapshot: Snapshot::default(),
             roots: Vec::new(),
             prev_inert: BTreeSet::new(),
+            prev_quiet: HashMap::new(),
+            sent_nodes: HashMap::with_capacity(512),
+            sent_children: HashMap::with_capacity(256),
             delta_buf: Vec::with_capacity(16 * 1024),
+            dark: false,
+            pending_theme_refresh: false,
             error: String::new(),
             #[cfg(test)]
             seed_drop_quiet_interval: false,
+            #[cfg(test)]
+            seed_ignore_dark: false,
+            #[cfg(test)]
+            seed_force_full_delta: false,
         };
         out.pump_loader(0);
         Ok(out)
@@ -289,6 +317,23 @@ impl Session {
 
     pub fn roots(&self) -> &[u32] {
         &self.roots
+    }
+
+    /// Update the active colour scheme (`true` = dark, `false` = light).
+    /// Returns `true` when the colour scheme changed.
+    pub fn set_dark(&mut self, dark: bool) -> bool {
+        #[cfg(test)]
+        if self.seed_ignore_dark {
+            return false;
+        }
+        if self.dark == dark {
+            return false;
+        }
+        self.dark = dark;
+        if !self.roots.is_empty() {
+            self.pending_theme_refresh = true;
+        }
+        true
     }
 
     fn pump_loader(&mut self, now_ms: u64) {
@@ -442,7 +487,15 @@ impl Session {
     pub fn take_delta(&mut self) -> Option<&[u8]> {
         let rev = match self.imaged.take_revision() {
             Ok(Some(rev)) => rev,
-            Ok(None) => return None,
+            Ok(None) => {
+                if self.pending_theme_refresh && !self.roots.is_empty() {
+                    self.pending_theme_refresh = false;
+                    let hdr = self.snapshot.header;
+                    self.encode_whole_from_snapshot(hdr.revision, hdr.generation);
+                    return Some(&self.delta_buf);
+                }
+                return None;
+            }
             Err(err) => {
                 self.error = err;
                 return None;
@@ -464,18 +517,48 @@ impl Session {
         );
         let _ = self.imaged.acknowledge(ack);
         let renewed = self.imaged.engine.take_renewed_views();
-        self.encode_delta(&rev, &renewed);
+        let force_whole = self.pending_theme_refresh;
+        self.pending_theme_refresh = false;
+        self.encode_delta(&rev, &renewed, force_whole);
         Some(&self.delta_buf)
     }
 
-    fn encode_delta(&mut self, rev: &Revision, renewed: &[u32]) {
-        let whole = rev.header.whole != 0;
+    fn encode_whole_from_snapshot(&mut self, revision: u64, generation: u32) {
+        self.sent_nodes.clear();
+        self.sent_children.clear();
+        let mut node_ids: Vec<(u32, u8)> = Vec::new();
+        let mut seen: BTreeSet<u32> = BTreeSet::new();
+        let mut stack: Vec<u32> = self.roots.iter().rev().copied().collect();
+        while let Some(id) = stack.pop() {
+            if seen.insert(id) {
+                node_ids.push((id, MASK_ALL));
+                if let Some(item) = self.snapshot.item(id) {
+                    for &c in item.children.iter().rev() {
+                        stack.push(c);
+                    }
+                }
+            }
+        }
+        self.encode_nodes(revision, generation, true, &[], &[], &node_ids);
+    }
+
+    fn encode_delta(&mut self, rev: &Revision, renewed: &[u32], force_whole: bool) {
+        let whole = rev.header.whole != 0 || force_whole;
         let removed: Vec<u32> = rev
             .removals
             .iter()
             .filter(|r| r.table == Table::Node as u32)
             .map(|r| r.key as u32)
             .collect();
+        if whole {
+            self.sent_nodes.clear();
+            self.sent_children.clear();
+        } else {
+            for &id in &removed {
+                self.sent_nodes.remove(&id);
+                self.sent_children.remove(&id);
+            }
+        }
 
         // Track inert entry roots whose covered state flipped so hidden routes never paint through.
         let mut now_inert = BTreeSet::new();
@@ -484,68 +567,134 @@ impl Session {
                 now_inert.insert(entry.node);
             }
         }
-        let mut extra_ids: BTreeSet<u32> = BTreeSet::new();
+        let mut masks: HashMap<u32, u8> = HashMap::with_capacity(rev.nodes.len() + 16);
+        let mut order: Vec<u32> = Vec::with_capacity(rev.nodes.len() + 16);
+        let mut add_mask = |id: u32, bit: u8| {
+            let entry = masks.entry(id).or_insert_with(|| {
+                order.push(id);
+                0
+            });
+            *entry |= bit;
+        };
+
         if !whole {
             for &id in self.prev_inert.symmetric_difference(&now_inert) {
                 if self.snapshot.item(id).is_some() {
-                    extra_ids.insert(id);
+                    add_mask(id, MASK_GEOM);
                 }
             }
             for &id in renewed {
                 if self.snapshot.item(id).is_some() {
-                    extra_ids.insert(id);
+                    add_mask(id, MASK_ALL);
                 }
             }
-            // Refresh scroll containers' extents and quiet intervals after list/content updates.
+            // Only re-encode scrollables whose descendants changed, after removals, or when quiet
+            // intervals shifted; avoids walking unchanged subtrees on unrelated single-node edits.
+            let mut touched_scrolls: BTreeSet<u32> = BTreeSet::new();
+            if removed.is_empty() {
+                for n in &rev.nodes {
+                    let mut cur = n.node;
+                    for _ in 0..64 {
+                        if let Some(item) = self.snapshot.item(cur) {
+                            if item.node.flags & flag::SCROLLS != 0 {
+                                touched_scrolls.insert(cur);
+                            }
+                        }
+                        let Some(p) = self.snapshot.parent(cur) else {
+                            break;
+                        };
+                        if p == 0 {
+                            break;
+                        }
+                        cur = p;
+                    }
+                }
+            }
             for id in self.imaged.engine.scrollable() {
                 if self.snapshot.item(id).is_some() {
-                    extra_ids.insert(id);
+                    let q = self
+                        .quiet_interval(id)
+                        .unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
+                    let qbits = (q.0.to_bits(), q.1.to_bits());
+                    let quiet_changed = self.prev_quiet.insert(id, qbits) != Some(qbits);
+                    if !removed.is_empty() || quiet_changed || touched_scrolls.contains(&id) {
+                        add_mask(id, MASK_SCROLL);
+                    }
                 }
             }
-            // Include nodes touched only by side-table upserts (e.g. text/paint/image changes).
-            for row in &rev.images {
-                if self.snapshot.item(row.node).is_some() {
-                    extra_ids.insert(row.node);
-                }
-            }
-            for row in &rev.imagery {
-                if self.snapshot.item(row.node).is_some() {
-                    extra_ids.insert(row.node);
-                }
-            }
-            for row in &rev.texts {
-                if self.snapshot.item(row.node).is_some() {
-                    extra_ids.insert(row.node);
+            for n in &rev.nodes {
+                if self.snapshot.item(n.node).is_some() {
+                    add_mask(n.node, MASK_GEOM | MASK_CHILDREN);
                 }
             }
             for row in &rev.paints {
                 if self.snapshot.item(row.node).is_some() {
-                    extra_ids.insert(row.node);
+                    add_mask(row.node, MASK_PAINT);
                 }
             }
             for row in &rev.colours {
                 if self.snapshot.item(row.node).is_some() {
-                    extra_ids.insert(row.node);
+                    add_mask(row.node, MASK_TEXT_STYLE);
                 }
             }
             for row in &rev.fonts {
                 if self.snapshot.item(row.node).is_some() {
-                    extra_ids.insert(row.node);
-                }
-            }
-            for row in &rev.labels {
-                if self.snapshot.item(row.node).is_some() {
-                    extra_ids.insert(row.node);
-                }
-            }
-            for row in &rev.clips {
-                if self.snapshot.item(row.node).is_some() {
-                    extra_ids.insert(row.node);
+                    add_mask(row.node, MASK_TEXT_STYLE);
                 }
             }
             for row in &rev.headings {
                 if self.snapshot.item(row.node).is_some() {
-                    extra_ids.insert(row.node);
+                    add_mask(row.node, MASK_TEXT_STYLE);
+                }
+            }
+            for row in &rev.images {
+                if self.snapshot.item(row.node).is_some() {
+                    add_mask(row.node, MASK_TEXT_STYLE);
+                }
+            }
+            for row in &rev.clips {
+                if self.snapshot.item(row.node).is_some() {
+                    add_mask(row.node, MASK_CLIP);
+                }
+            }
+            for row in &rev.texts {
+                if self.snapshot.item(row.node).is_some() {
+                    add_mask(row.node, MASK_TEXT_STR);
+                }
+            }
+            for row in &rev.labels {
+                if self.snapshot.item(row.node).is_some() {
+                    add_mask(row.node, MASK_META_STR);
+                }
+            }
+            for row in &rev.imagery {
+                if self.snapshot.item(row.node).is_some() {
+                    add_mask(row.node, MASK_META_STR);
+                }
+            }
+            for r in &rev.removals {
+                let id = r.key as u32;
+                if self.snapshot.item(id).is_none() {
+                    continue;
+                }
+                let bit = match r.table {
+                    t if t == Table::Paint as u32 => MASK_PAINT,
+                    t if t == Table::TextColour as u32
+                        || t == Table::Font as u32
+                        || t == Table::Heading as u32
+                        || t == Table::ImageStyle as u32 =>
+                    {
+                        MASK_TEXT_STYLE
+                    }
+                    t if t == Table::ClipRect as u32 => MASK_CLIP,
+                    t if t == Table::Text as u32 => MASK_TEXT_STR,
+                    t if t == Table::Label as u32 || t == Table::ImageSource as u32 => {
+                        MASK_META_STR
+                    }
+                    _ => 0,
+                };
+                if bit != 0 {
+                    add_mask(id, bit);
                 }
             }
         }
@@ -555,13 +704,13 @@ impl Session {
         let root_count = (rev.header.roots as usize).min(rev.children.len());
         self.roots.extend_from_slice(&rev.children[..root_count]);
 
-        let mut node_ids: Vec<u32> = Vec::with_capacity(rev.nodes.len() + extra_ids.len());
-        let mut seen: BTreeSet<u32> = BTreeSet::new();
+        let mut node_entries: Vec<(u32, u8)> = Vec::with_capacity(order.len().max(rev.nodes.len()));
         if whole {
+            let mut seen: BTreeSet<u32> = BTreeSet::new();
             let mut stack: Vec<u32> = self.roots.iter().rev().copied().collect();
             while let Some(id) = stack.pop() {
                 if seen.insert(id) {
-                    node_ids.push(id);
+                    node_entries.push((id, MASK_ALL));
                     if let Some(item) = self.snapshot.item(id) {
                         for &c in item.children.iter().rev() {
                             stack.push(c);
@@ -570,22 +719,59 @@ impl Session {
                 }
             }
         } else {
-            for n in &rev.nodes {
-                if seen.insert(n.node) && self.snapshot.item(n.node).is_some() {
-                    node_ids.push(n.node);
+            #[cfg(test)]
+            let force_full = self.seed_force_full_delta;
+            #[cfg(not(test))]
+            let force_full = false;
+            for id in order {
+                let Some(item) = self.snapshot.item(id) else {
+                    continue;
+                };
+                let mut mask = masks.get(&id).copied().unwrap_or(0);
+                let is_new = self.sent_nodes.get(&id) != Some(&item.node.generation);
+                if force_full || is_new {
+                    mask = MASK_ALL;
+                } else {
+                    if mask & MASK_CHILDREN != 0
+                        && self.sent_children.get(&id).map(Vec::as_slice)
+                            == Some(item.children.as_slice())
+                    {
+                        mask &= !MASK_CHILDREN;
+                    }
+                    if item.node.flags & flag::SCROLLS != 0 {
+                        mask |= MASK_SCROLL;
+                    }
                 }
-            }
-            for id in extra_ids {
-                if seen.insert(id) {
-                    node_ids.push(id);
+                if mask != 0 {
+                    node_entries.push((id, mask));
                 }
             }
         }
 
+        self.encode_nodes(
+            rev.header.revision,
+            rev.header.generation,
+            whole,
+            &removed,
+            renewed,
+            &node_entries,
+        );
+    }
+
+    fn encode_nodes(
+        &mut self,
+        revision: u64,
+        generation: u32,
+        whole: bool,
+        removed: &[u32],
+        renewed: &[u32],
+        node_entries: &[(u32, u8)],
+    ) {
+        let dark = self.dark;
         let mut buf = std::mem::take(&mut self.delta_buf);
         buf.clear();
-        push_u64(&mut buf, rev.header.revision);
-        push_u32(&mut buf, rev.header.generation);
+        push_u64(&mut buf, revision);
+        push_u32(&mut buf, generation);
         buf.push(u8::from(whole));
 
         push_u32(&mut buf, self.roots.len() as u32);
@@ -594,7 +780,7 @@ impl Session {
         }
 
         push_u32(&mut buf, removed.len() as u32);
-        for &id in &removed {
+        for &id in removed {
             push_u32(&mut buf, id);
         }
 
@@ -603,189 +789,233 @@ impl Session {
             push_u32(&mut buf, id);
         }
 
-        push_u32(&mut buf, node_ids.len() as u32);
+        push_u32(&mut buf, node_entries.len() as u32);
         let kernel = self.imaged.engine.kernel();
-        for id in node_ids {
+        for &(id, mask) in node_entries {
             let Some(item) = self.snapshot.item(id) else {
                 continue;
             };
             let n = &item.node;
-            let role = self.snapshot.role(id).unwrap_or(Role::None) as u8;
-            let parent = self.snapshot.parent(id).unwrap_or(0);
+            self.sent_nodes.insert(id, n.generation);
+            if mask & MASK_CHILDREN != 0 {
+                self.sent_children.insert(id, item.children.clone());
+            }
 
             push_u32(&mut buf, id);
-            push_u32(&mut buf, n.generation);
-            buf.push(n.kind as u8);
-            buf.push(role);
-            push_u32(&mut buf, n.flags);
-            push_u32(&mut buf, parent);
-            push_f32(&mut buf, n.x);
-            push_f32(&mut buf, n.y);
-            push_f32(&mut buf, n.width);
-            push_f32(&mut buf, n.height);
+            buf.push(mask);
 
-            if let Some((p, _)) = self.snapshot.row::<Paint>(id) {
-                push_u32(&mut buf, rgba_to_argb(p.background_light));
-                push_f32(&mut buf, p.top);
-                push_f32(&mut buf, p.right);
-                push_f32(&mut buf, p.bottom);
-                push_f32(&mut buf, p.left);
-                push_u32(&mut buf, rgba_to_argb(p.top_light));
-                push_u32(&mut buf, rgba_to_argb(p.right_light));
-                push_u32(&mut buf, rgba_to_argb(p.bottom_light));
-                push_u32(&mut buf, rgba_to_argb(p.left_light));
-                push_f32(&mut buf, p.top_left_x);
-                push_f32(&mut buf, p.top_right_x);
-                push_f32(&mut buf, p.bottom_right_x);
-                push_f32(&mut buf, p.bottom_left_x);
-            } else {
-                push_u32(&mut buf, 0);
-                for _ in 0..4 {
-                    push_f32(&mut buf, 0.0);
-                }
-                for _ in 0..4 {
-                    push_u32(&mut buf, 0);
-                }
-                for _ in 0..4 {
-                    push_f32(&mut buf, 0.0);
-                }
+            if mask & MASK_GEOM != 0 {
+                let role = self.snapshot.role(id).unwrap_or(Role::None) as u8;
+                let parent = self.snapshot.parent(id).unwrap_or(0);
+                push_u32(&mut buf, n.generation);
+                buf.push(n.kind as u8);
+                buf.push(role);
+                push_u32(&mut buf, n.flags);
+                push_u32(&mut buf, parent);
+                push_f32(&mut buf, n.x);
+                push_f32(&mut buf, n.y);
+                push_f32(&mut buf, n.width);
+                push_f32(&mut buf, n.height);
+                buf.push(u8::from(self.snapshot.inert(id)));
             }
 
-            let mut text_color = self
-                .snapshot
-                .row::<TextColour>(id)
-                .map_or(0u32, |(c, _)| rgba_to_argb(c.light));
-            let mut font_size = self
-                .snapshot
-                .row::<Font>(id)
-                .map(|(f, _)| f.size)
-                .or_else(|| self.snapshot.row::<Heading>(id).map(|(h, _)| h.size))
-                .unwrap_or(0.0);
-            let mut font_weight: u16 = self
-                .snapshot
-                .row::<Heading>(id)
-                .map_or(400, |(h, _)| h.weight as u16);
-            let mut line_height = 0.0f32;
-            let mut text_align = 0u8;
-            let mut tabular_nums = 0u8;
-            let mut opacity = 1.0f32;
-            let mut object_fit = self
-                .snapshot
-                .row::<ImageStyle>(id)
-                .map_or(0u8, |(s, _)| s.fit.saturating_sub(1) as u8);
-            let mut test_id = "";
-            let mut image_url = self
-                .snapshot
-                .row::<ImageSource>(id)
-                .map_or("", |(_, s)| s.as_str());
-            let mut placeholder = "";
-
-            if let Some(kn) = kernel.and_then(|k| k.node(id)) {
-                let s = kn.style;
-                if font_size <= 0.0 && s.font_size > 0.0 {
-                    font_size = s.font_size;
-                }
-                if s.font_weight != 0 {
-                    font_weight = s.font_weight;
-                }
-                if let Some(lh) =
-                    s.line_height
-                        .resolve(if font_size > 0.0 { font_size } else { 14.0 })
-                {
-                    line_height = lh;
-                }
-                text_align = match s.text_align {
-                    TextAlign::Center => 1,
-                    TextAlign::Right | TextAlign::End => 2,
-                    _ => 0,
-                };
-                if u32::from(s.font_variant_numeric) & 1 != 0 {
-                    tabular_nums = 1;
-                }
-                if s.mask.has(StyleId::Opacity) {
-                    opacity = s.opacity;
-                }
-                object_fit = match s.object_fit {
-                    ObjectFit::Contain => 1,
-                    ObjectFit::Cover => 2,
-                    ObjectFit::None => 3,
-                    ObjectFit::ScaleDown => 4,
-                    ObjectFit::Fill => 0,
-                };
-                if text_color == 0 {
-                    if let ColorValue::Fixed(c) | ColorValue::LightDark(c, _) = kn.text_color() {
-                        text_color = rgba_to_argb(c.0);
+            if mask & MASK_PAINT != 0 {
+                if let Some((p, _)) = self.snapshot.row::<Paint>(id) {
+                    let bg = if dark {
+                        p.background_dark
+                    } else {
+                        p.background_light
+                    };
+                    let bt = if dark { p.top_dark } else { p.top_light };
+                    let br = if dark { p.right_dark } else { p.right_light };
+                    let bb = if dark { p.bottom_dark } else { p.bottom_light };
+                    let bl = if dark { p.left_dark } else { p.left_light };
+                    push_u32(&mut buf, rgba_to_argb(bg));
+                    push_f32(&mut buf, p.top);
+                    push_f32(&mut buf, p.right);
+                    push_f32(&mut buf, p.bottom);
+                    push_f32(&mut buf, p.left);
+                    push_u32(&mut buf, rgba_to_argb(bt));
+                    push_u32(&mut buf, rgba_to_argb(br));
+                    push_u32(&mut buf, rgba_to_argb(bb));
+                    push_u32(&mut buf, rgba_to_argb(bl));
+                    push_f32(&mut buf, p.top_left_x);
+                    push_f32(&mut buf, p.top_right_x);
+                    push_f32(&mut buf, p.bottom_right_x);
+                    push_f32(&mut buf, p.bottom_left_x);
+                } else {
+                    push_u32(&mut buf, 0);
+                    for _ in 0..4 {
+                        push_f32(&mut buf, 0.0);
+                    }
+                    for _ in 0..4 {
+                        push_u32(&mut buf, 0);
+                    }
+                    for _ in 0..4 {
+                        push_f32(&mut buf, 0.0);
                     }
                 }
-                if let Some(tid) = kn.props.str(PropId::TestId) {
-                    test_id = tid;
-                }
-                if let Some(src) = kn.props.str(PropId::ImageSource) {
-                    image_url = src;
-                }
-                if let Some(ph) = kn.props.str(PropId::Placeholder) {
-                    placeholder = ph;
-                }
-            }
-            if text_color == 0 && (n.kind == Kind::Text as u32 || n.kind == Kind::Field as u32) {
-                text_color = 0xFF0F172A;
             }
 
-            push_u32(&mut buf, text_color);
-            push_f32(&mut buf, font_size);
-            push_u16(&mut buf, font_weight);
-            push_f32(&mut buf, line_height);
-            buf.push(text_align);
-            buf.push(tabular_nums);
-            push_f32(&mut buf, opacity);
-            buf.push(object_fit);
-
-            if let Some((clip, _)) = self.snapshot.row::<ClipRect>(id) {
-                buf.push(1);
-                push_f32(&mut buf, clip.x);
-                push_f32(&mut buf, clip.y);
-                push_f32(&mut buf, clip.width);
-                push_f32(&mut buf, clip.height);
+            let kn = if mask & (MASK_TEXT_STYLE | MASK_META_STR) != 0 {
+                kernel.and_then(|k| k.node(id))
             } else {
-                buf.push(0);
-                for _ in 0..4 {
-                    push_f32(&mut buf, 0.0);
-                }
-            }
-
-            let (content_w, content_h, quiet_lo, quiet_hi) = if n.flags & flag::SCROLLS != 0 {
-                let (ew, eh) = scroll_extent(&self.snapshot, &item.children, 0.0, 0.0);
-                let (lo, hi) = self
-                    .quiet_interval(id)
-                    .unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
-                (ew.max(n.width), eh.max(n.height), lo, hi)
-            } else {
-                (0.0, 0.0, f32::INFINITY, f32::NEG_INFINITY)
+                None
             };
-            push_f32(&mut buf, content_w);
-            push_f32(&mut buf, content_h);
-            push_f32(&mut buf, quiet_lo);
-            push_f32(&mut buf, quiet_hi);
-            buf.push(u8::from(self.snapshot.inert(id)));
 
-            push_u32(&mut buf, item.children.len() as u32);
-            for &c in &item.children {
-                push_u32(&mut buf, c);
+            if mask & MASK_TEXT_STYLE != 0 {
+                let mut text_color = self.snapshot.row::<TextColour>(id).map_or(0u32, |(c, _)| {
+                    rgba_to_argb(if dark { c.dark } else { c.light })
+                });
+                let mut font_size = self
+                    .snapshot
+                    .row::<Font>(id)
+                    .map(|(f, _)| f.size)
+                    .or_else(|| self.snapshot.row::<Heading>(id).map(|(h, _)| h.size))
+                    .unwrap_or(0.0);
+                let mut font_weight: u16 = self
+                    .snapshot
+                    .row::<Heading>(id)
+                    .map_or(400, |(h, _)| h.weight as u16);
+                let mut line_height = 0.0f32;
+                let mut text_align = 0u8;
+                let mut tabular_nums = 0u8;
+                let mut opacity = 1.0f32;
+                let mut object_fit = self
+                    .snapshot
+                    .row::<ImageStyle>(id)
+                    .map_or(0u8, |(s, _)| s.fit.saturating_sub(1) as u8);
+
+                if let Some(kn) = kn {
+                    let s = kn.style;
+                    if font_size <= 0.0 && s.font_size > 0.0 {
+                        font_size = s.font_size;
+                    }
+                    if s.font_weight != 0 {
+                        font_weight = s.font_weight;
+                    }
+                    if let Some(lh) =
+                        s.line_height
+                            .resolve(if font_size > 0.0 { font_size } else { 14.0 })
+                    {
+                        line_height = lh;
+                    }
+                    text_align = match s.text_align {
+                        TextAlign::Center => 1,
+                        TextAlign::Right | TextAlign::End => 2,
+                        _ => 0,
+                    };
+                    if u32::from(s.font_variant_numeric) & 1 != 0 {
+                        tabular_nums = 1;
+                    }
+                    if s.mask.has(StyleId::Opacity) {
+                        opacity = s.opacity;
+                    }
+                    object_fit = match s.object_fit {
+                        ObjectFit::Contain => 1,
+                        ObjectFit::Cover => 2,
+                        ObjectFit::None => 3,
+                        ObjectFit::ScaleDown => 4,
+                        ObjectFit::Fill => 0,
+                    };
+                    if text_color == 0 {
+                        match kn.text_color() {
+                            ColorValue::Fixed(c) => text_color = rgba_to_argb(c.0),
+                            ColorValue::LightDark(l, d) => {
+                                text_color = rgba_to_argb(if dark { d.0 } else { l.0 });
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if text_color == 0 && (n.kind == Kind::Text as u32 || n.kind == Kind::Field as u32)
+                {
+                    text_color = if dark { 0xFFF8FAFC } else { 0xFF0F172A };
+                }
+
+                push_u32(&mut buf, text_color);
+                push_f32(&mut buf, font_size);
+                push_u16(&mut buf, font_weight);
+                push_f32(&mut buf, line_height);
+                buf.push(text_align);
+                buf.push(tabular_nums);
+                push_f32(&mut buf, opacity);
+                buf.push(object_fit);
             }
 
-            let text = self
-                .snapshot
-                .row::<Text>(id)
-                .map_or("", |(_, s)| s.as_str());
-            let label = self
-                .snapshot
-                .row::<Label>(id)
-                .map_or("", |(_, s)| s.as_str());
-            push_str(&mut buf, text);
-            push_str(&mut buf, label);
-            push_str(&mut buf, test_id);
-            push_str(&mut buf, image_url);
-            push_str(&mut buf, placeholder);
+            if mask & MASK_CLIP != 0 {
+                if let Some((clip, _)) = self.snapshot.row::<ClipRect>(id) {
+                    buf.push(1);
+                    push_f32(&mut buf, clip.x);
+                    push_f32(&mut buf, clip.y);
+                    push_f32(&mut buf, clip.width);
+                    push_f32(&mut buf, clip.height);
+                } else {
+                    buf.push(0);
+                    for _ in 0..4 {
+                        push_f32(&mut buf, 0.0);
+                    }
+                }
+            }
+
+            if mask & MASK_SCROLL != 0 {
+                let (content_w, content_h, quiet_lo, quiet_hi) = if n.flags & flag::SCROLLS != 0 {
+                    let (ew, eh) = scroll_extent(&self.snapshot, &item.children, 0.0, 0.0);
+                    let (lo, hi) = self
+                        .quiet_interval(id)
+                        .unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
+                    (ew.max(n.width), eh.max(n.height), lo, hi)
+                } else {
+                    (0.0, 0.0, f32::INFINITY, f32::NEG_INFINITY)
+                };
+                push_f32(&mut buf, content_w);
+                push_f32(&mut buf, content_h);
+                push_f32(&mut buf, quiet_lo);
+                push_f32(&mut buf, quiet_hi);
+            }
+
+            if mask & MASK_CHILDREN != 0 {
+                push_u32(&mut buf, item.children.len() as u32);
+                for &c in &item.children {
+                    push_u32(&mut buf, c);
+                }
+            }
+
+            if mask & MASK_TEXT_STR != 0 {
+                let text = self
+                    .snapshot
+                    .row::<Text>(id)
+                    .map_or("", |(_, s)| s.as_str());
+                push_str(&mut buf, text);
+            }
+
+            if mask & MASK_META_STR != 0 {
+                let label = self
+                    .snapshot
+                    .row::<Label>(id)
+                    .map_or("", |(_, s)| s.as_str());
+                let mut test_id = "";
+                let mut image_url = self
+                    .snapshot
+                    .row::<ImageSource>(id)
+                    .map_or("", |(_, s)| s.as_str());
+                let mut placeholder = "";
+                if let Some(kn) = kn {
+                    if let Some(tid) = kn.props.str(PropId::TestId) {
+                        test_id = tid;
+                    }
+                    if let Some(src) = kn.props.str(PropId::ImageSource) {
+                        image_url = src;
+                    }
+                    if let Some(ph) = kn.props.str(PropId::Placeholder) {
+                        placeholder = ph;
+                    }
+                }
+                push_str(&mut buf, label);
+                push_str(&mut buf, test_id);
+                push_str(&mut buf, image_url);
+                push_str(&mut buf, placeholder);
+            }
         }
         self.delta_buf = buf;
     }
@@ -916,5 +1146,94 @@ component App
         assert!(session.quiet_interval(list_id).is_some());
         session.seed_drop_quiet_interval = true;
         assert!(session.quiet_interval(list_id).is_none());
+    }
+
+    #[test]
+    fn dark_mode_switches_light_dark_paint_and_refuses_seeded_ignore() {
+        let src = r##"
+component App
+  view
+    column width="100%" height="100%" background-color="Canvas"
+      text "Theme" color="CanvasText"
+"##;
+        let plan = contract::compile(src).unwrap().encode();
+        let viewport = Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        };
+        let mut session =
+            Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+        let light_delta = session.take_delta().expect("initial light delta").to_vec();
+        assert_eq!(light_delta[12], 1);
+        assert!(session.set_dark(true), "dark toggle registers change");
+        let dark_delta = session
+            .take_delta()
+            .expect("dark theme refresh delta")
+            .to_vec();
+        assert_eq!(dark_delta[12], 1, "theme flip emits whole refresh delta");
+        assert_ne!(
+            light_delta, dark_delta,
+            "dark theme encodes distinct palette colors"
+        );
+        assert!(!session.set_dark(true), "same scheme is a no-op");
+        assert!(session.take_delta().is_none());
+
+        session.seed_ignore_dark = true;
+        assert!(
+            !session.set_dark(false),
+            "seeded dark ignore suppresses theme toggle"
+        );
+    }
+
+    #[test]
+    fn incremental_delta_omits_unchanged_fields_and_seeded_full_is_larger() {
+        let src = r##"
+component App
+  state count = 0
+  action inc
+    count = count + 1
+  view
+    column width="100%" height="100%" background-color="Canvas"
+      button press=inc testId="inc-btn"
+        text `Count: ${count}` color="CanvasText" testId="count-label"
+"##;
+        let plan = contract::compile(src).unwrap().encode();
+        let viewport = Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        };
+        let mut session =
+            Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+        let _ = session.take_delta().expect("initial whole");
+        fn find_pressable(snap: &Snapshot, id: u32) -> Option<(u32, u32)> {
+            let item = snap.item(id)?;
+            if item.node.flags & flag::PRESSABLE != 0 {
+                return Some((id, item.node.generation));
+            }
+            item.children.iter().find_map(|&c| find_pressable(snap, c))
+        }
+        let btn = session
+            .roots()
+            .iter()
+            .copied()
+            .find_map(|root| find_pressable(session.snapshot(), root))
+            .expect("pressable button");
+        let rev = session.snapshot().header.revision;
+        assert!(session.press(rev, btn.0, btn.1, 10));
+        let compact = session.take_delta().expect("compact delta").to_vec();
+        assert_eq!(compact[12], 0, "incremental delta");
+
+        session.seed_force_full_delta = true;
+        let rev2 = session.snapshot().header.revision;
+        assert!(session.press(rev2, btn.0, btn.1, 20));
+        let full = session.take_delta().expect("seeded full delta").to_vec();
+        assert!(
+            compact.len() < full.len(),
+            "compact bitmask delta ({}) must be smaller than seeded full delta ({})",
+            compact.len(),
+            full.len()
+        );
     }
 }

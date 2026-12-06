@@ -36,6 +36,10 @@ pub enum Why {
     Engine(String),
     /// The product's collection links and the plan disagree.
     Links,
+    /// An account origin requires a directory selected for the account.
+    AccountDirectory,
+    /// An executable account source requires an account partition.
+    AccountSource(String),
     /// The store or the writer refused the launch or the start's open.
     Store(Refused),
     /// Another declaration of the collection's shape wrote its rows.
@@ -92,6 +96,12 @@ impl StartRefused {
             Why::Links => {
                 exact_plan::collection::Error::ProductLinks { name: name.clone() }.to_string()
             }
+            Why::AccountDirectory => format!(
+                "the collection `{name}` requires an account-capable directory. Select a host with account support."
+            ),
+            Why::AccountSource(source) => format!(
+                "the collection `{name}` uses `{source}`. Declare `partition account keep-sealed` and select a host with account support."
+            ),
             Why::Store(why @ Refused::Partition(OriginRefusal::ProductLinks { .. })) => {
                 why.to_string()
             }
@@ -129,6 +139,8 @@ impl StartRefused {
             | Why::Catalog(_)
             | Why::Engine(_)
             | Why::Links
+            | Why::AccountDirectory
+            | Why::AccountSource(_)
             | Why::Descriptor
             | Why::OtherApp { .. }
             | Why::AccountKey

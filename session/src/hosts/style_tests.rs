@@ -401,10 +401,13 @@ impl StagedSelection {
                 end: text.trim_end().len() as u32,
             },
             tokens: vec![],
+            contract_revision: None,
+            instance: None,
         };
         Found {
             identity: sources.identity(Place::at(file.clone(), &site), vec![], None),
             node: exact_engine_api::Mounted {
+                use_id: None,
                 site: 1,
                 keys: Some(vec![]),
                 node: Some(0),
@@ -814,4 +817,445 @@ fn a_held_style_scrub_compiles_and_publishes_only_the_last_value() {
         }
         eprintln!("{count} queued values, {published} candidate compiles and publications, {:?}, barrier={barrier}", started.elapsed());
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn refused_web_candidate_does_not_expose_an_external_package_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let package = dir.path().join("package");
+    fs::create_dir_all(app.join("node_modules")).unwrap();
+    fs::create_dir(&package).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"badges","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(package.join("badges.forma"), "forma badges\n").unwrap();
+    std::os::unix::fs::symlink(&package, app.join("node_modules/badges")).unwrap();
+    let source = r#"use Badge from "badges"
+component App
+  view
+    column
+      Badge(id="a", w=1)
+      Badge(id="b", w=1)
+"#;
+    let badge = r#"component Badge
+  props
+    id: string
+    w: number
+  view
+    text id testId=id margin-top=w widows=w
+"#;
+    fs::write(app.join("app.contract"), source).unwrap();
+    fs::write(package.join("index.contract"), badge).unwrap();
+    let hosts = Hosts::default().carrier_with_in_place_style(
+        "web",
+        Arc::new(|app, _| {
+            Ok(Box::new(WrongReply {
+                about: About {
+                    host: "web".into(),
+                    design: exact_session_host::revision(app)?,
+                    platform: None,
+                    refuses: vec![],
+                },
+                holder: Holder::current("linked-package-refusal", app)?,
+            }))
+        }),
+    );
+    let mut running = Running::new(hosts, &app.join("hosts"), Some(&app), None);
+    running.get("web").unwrap();
+    let before = running.checkpoint("web");
+    let refused = diagnostic(
+        running
+            .edit_style(
+                "web",
+                Some("b".into()),
+                "margin-top".into(),
+                "0".into(),
+                None,
+                None,
+            )
+            .unwrap(),
+    );
+    assert!(
+        refused.message.contains("`widows` is a positive integer"),
+        "{refused:?}"
+    );
+    let range = refused.range.unwrap();
+    assert_eq!(range.file, "badges/index.contract");
+    assert_eq!(range.line, 6);
+    assert_eq!(running.checkpoint("web"), before);
+    assert_eq!(
+        fs::read_to_string(app.join("app.contract")).unwrap(),
+        source
+    );
+    assert_eq!(
+        fs::read_to_string(package.join("index.contract")).unwrap(),
+        badge
+    );
+}
+
+const BADGE: &str =
+    "component Badge\n  props\n    id: string\n    alpha: number\n  view\n    text id testId=id opacity=alpha\n";
+const CALLERS: &str = r#"use Badge from "./badge.contract"
+component App
+  view
+    column
+      Badge(id="a", alpha=0.5)
+      Badge(id="b", alpha=0.5)
+"#;
+
+/// The page an in-place carrier holds: its copy of `app.contract`, and what a reopen asked it
+/// to write.
+#[derive(Default)]
+struct Page {
+    text: String,
+    offered: Option<String>,
+    inverses: Vec<exact_session_host::SourceSplice>,
+    declarations: Vec<Place>,
+}
+
+/// An in-place carrier whose selection is the body of the second `Badge` use. Each read
+/// compiles the app as it is on disk, so the use id, the plan node and both source ranges
+/// are the compiler's.
+struct SharedInstance {
+    about: About,
+    holder: Holder,
+    app: PathBuf,
+    launched: String,
+    page: Arc<std::sync::Mutex<Page>>,
+}
+
+const AT: Revisions = Revisions {
+    applied: 1,
+    presented: 1,
+};
+
+fn style_set() -> Answer {
+    Answer {
+        at: AT,
+        result: Ok(Answered::StyleSet(exact_session_host::Applied::Kept)),
+    }
+}
+
+impl SharedInstance {
+    fn found(&self) -> exact_session_host::selection::Found {
+        let (_, map) = contract::compile_path_mapped(&self.app.join("app.contract")).unwrap();
+        let sources = crate::authored::Sources::read(&self.app).unwrap();
+        let source = |path: &Path, (head, end): (contract_syntax::Span, contract_syntax::Span)| {
+            let text = fs::read_to_string(path).unwrap();
+            let at = |line: u32, col: u32| {
+                let before = text.split_inclusive('\n').take(line as usize - 1);
+                before.map(str::len).sum::<usize>() + col as usize - 1
+            };
+            let (start, end) = (at(head.line, head.col), at(end.line, end.end_col));
+            let source = exact_engine_api::Source {
+                file: 0,
+                start: start as u32,
+                end: end as u32,
+            };
+            (source, text[start..end].to_owned())
+        };
+        let bodies: Vec<_> = (0..)
+            .map_while(|site| Some((site, map.node(site)?)))
+            .filter(|(_, (path, _))| path.ends_with("badge.contract"))
+            .map(|(site, (path, span))| (site, source(path, span).0))
+            .collect();
+        let [(node, body)] = bodies[..] else {
+            panic!("Badge must compile to one shared body: {bodies:?}")
+        };
+        let (use_id, call) = (0..)
+            .map_while(|id| Some((id, map.component_use(exact_plan::ComponentUsesId(id))?)))
+            .map(|(id, (path, span))| (id, source(path, span)))
+            .find(|(_, (_, text))| text.starts_with("Badge(id=\"b\""))
+            .map(|(id, (call, _))| (id, call))
+            .expect("the second Badge use");
+        let site = exact_engine_api::Site {
+            source: body,
+            tokens: vec![],
+            contract_revision: None,
+            instance: Some(exact_engine_api::ComponentUseSource {
+                use_id,
+                source: call.clone(),
+                file: Some("app.contract".into()),
+            }),
+        };
+        let file = "badge.contract".to_string();
+        let mut identity = sources
+            .identity(Place::at(file.clone(), &site), vec![], Some("b"))
+            .unwrap();
+        identity.use_id = Some(use_id);
+        identity.call = sources.caller(Place {
+            file: "app.contract".into(),
+            start: call.start,
+            end: call.end,
+        });
+        exact_session_host::selection::Found {
+            identity: Some(identity),
+            node: exact_engine_api::Mounted {
+                use_id: Some(use_id),
+                site: node as u64,
+                keys: Some(vec![]),
+                node: Some(3),
+                test_id: Some("b".into()),
+            },
+            file,
+            site,
+            source_revision: sources.revision().into(),
+        }
+    }
+}
+
+impl Host for SharedInstance {
+    fn about(&self) -> &About {
+        &self.about
+    }
+
+    fn send(&mut self, record: Record) -> Answer {
+        let result = match record {
+            Record::SelectNode(_) => Answered::SelectionRead(Ok(self.found())),
+            Record::Selected {
+                expected,
+                property: None,
+            } => {
+                let found = self.found();
+                assert!(expected.matches(&found.node));
+                Answered::Inspected {
+                    file: found.file,
+                    site: found.site,
+                }
+            }
+            Record::Open(url) => Answered::Opened(Ok(url)),
+            Record::Url => Answered::Url("/".into()),
+            Record::Requests => Answered::Requests(vec![]),
+            Record::Close => Answered::Closed,
+            other => panic!("unexpected {other:?}"),
+        };
+        Answer {
+            at: AT,
+            result: Ok(result),
+        }
+    }
+}
+
+impl InPlaceStyle for SharedInstance {
+    fn edit_holder(&self) -> &Holder {
+        &self.holder
+    }
+
+    fn send_style(&mut self, _: Record, checked: CheckedStyle<'_>) -> Answer {
+        let mut page = self.page.lock().unwrap();
+        assert!(checked.selected && (checked.claim)());
+        assert_eq!(
+            checked.before, page.text,
+            "the edit's preimage is the page's caller"
+        );
+        page.offered = Some(checked.after.to_owned());
+        style_set()
+    }
+
+    fn send_token(&mut self, _: Record, _: CheckedToken<'_>) -> Answer {
+        unreachable!("the fixture edits no design token")
+    }
+
+    fn send_inverse(&mut self, _: Record, splice: &exact_session_host::SourceSplice) -> Answer {
+        let mut page = self.page.lock().unwrap();
+        page.text = splice
+            .apply(&page.text)
+            .expect("the forward splice fits the page");
+        page.inverses.push(splice.clone());
+        style_set()
+    }
+
+    fn ready(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn decide_edit(&mut self, accept: bool) -> Result<Option<Revisions>, String> {
+        let mut page = self.page.lock().unwrap();
+        if let Some(after) = page.offered.take().filter(|_| accept) {
+            page.text = after;
+        }
+        self.about.design = exact_session_host::revision(&self.app)?;
+        Ok(None)
+    }
+
+    fn position(&mut self, _: bool) -> Result<Reopened, String> {
+        Ok(Reopened {
+            at: AT,
+            url: "/".into(),
+            work: vec![],
+        })
+    }
+
+    fn replay_checkpoint(&mut self, replay: &mut ReplayHost<'_>) -> Result<(), String> {
+        self.page.lock().unwrap().text = self.launched.clone();
+        replay(self)
+    }
+
+    fn replay_style_at(&mut self, _: Record, place: &Place) -> Answer {
+        self.page.lock().unwrap().declarations.push(place.clone());
+        style_set()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum HeldSeed {
+    None,
+    /// The selection keeps its pre-edit caller, as when a shift skipped other files.
+    Unshifted,
+    /// Reopen loses the argument mark and replays the style at the shared declaration.
+    DeclarationReplay,
+}
+
+/// Two held argument edits of the second `Badge` use, then a reopen of the last checkpoint.
+fn held_argument_edits(seed: HeldSeed) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().canonicalize().unwrap();
+    fs::write(app.join("app.contract"), CALLERS).unwrap();
+    fs::write(app.join("badge.contract"), BADGE).unwrap();
+    let page = Arc::new(std::sync::Mutex::new(Page::default()));
+    let carrier = page.clone();
+    let hosts = Hosts::default().carrier_with_in_place_style(
+        "web",
+        Arc::new(move |app, _| {
+            let launched = fs::read_to_string(app.join("app.contract")).unwrap();
+            carrier.lock().unwrap().text = launched.clone();
+            Ok(Box::new(SharedInstance {
+                about: About {
+                    host: "web".into(),
+                    design: exact_session_host::revision(app)?,
+                    platform: None,
+                    refuses: vec![],
+                },
+                holder: Holder::current("shared-instance", app)?,
+                app: app.to_path_buf(),
+                launched,
+                page: carrier.clone(),
+            }))
+        }),
+    );
+    let mut running = Running::new(hosts, &app.join("hosts"), Some(&app), None);
+    running.get("web").unwrap();
+    let target = exact_session_host::selection::Target::TestId("b".into());
+    let selected = running.selection("web", Query::Select(target)).unwrap();
+    assert!(
+        matches!(&selected, Said::Selection(Ok(Selection::Mounted(s))) if s.node.use_id.is_some()),
+        "{selected:?}"
+    );
+    let held = |running: &mut Running| {
+        let held = running.get("web").unwrap();
+        held.selection
+            .last()
+            .and_then(|(_, id)| id.clone())
+            .unwrap()
+    };
+    let edit = |running: &mut Running, was: &str, value: &str| {
+        let property = "opacity".into();
+        let said = running.edit_style("web", None, property, value.into(), Some(was), None);
+        match said.unwrap() {
+            Said::Edited {
+                place: Some(place), ..
+            } if place.file == "app.contract" => Ok(()),
+            Said::Host(reply) => {
+                let refused = serde_json::from_value::<Answer>(reply).unwrap().result;
+                Err(format!(
+                    "{was} -> {value} refused: {:?}",
+                    refused.unwrap_err().message
+                ))
+            }
+            other => Err(format!("{was} -> {value} answered {other:?}")),
+        }
+    };
+    let file = |name: &str| fs::read_to_string(app.join(name)).unwrap();
+    let before = held(&mut running);
+    edit(&mut running, "0.5", "0.75")?;
+    let caller =
+        |alpha: &str| CALLERS.replace("\"b\", alpha=0.5", &format!("\"b\", alpha={alpha}"));
+    assert_eq!(file("app.contract"), caller("0.75"));
+    // The edit lengthened the caller in app.contract; the selected body did not move.
+    let shifted = held(&mut running);
+    let (was, now) = (before.call.unwrap(), shifted.call.clone().unwrap());
+    assert_eq!(shifted.place, before.place);
+    assert_eq!(now.place.file, "app.contract");
+    assert_eq!(
+        (now.place.start, now.place.end),
+        (was.place.start, was.place.end + 1)
+    );
+    assert_ne!(now.revision, was.revision);
+    if seed == HeldSeed::Unshifted {
+        running.get("web").unwrap().selection.pop();
+    }
+    edit(&mut running, "0.75", "0.9")?;
+    assert_eq!(file("app.contract"), caller("0.9"));
+    assert_eq!(file("badge.contract"), BADGE);
+    let held = running.get("web").unwrap();
+    let forward: Vec<_> = held
+        .edits
+        .iter()
+        .map(|edit| edit.saved().splice.clone())
+        .collect();
+    if seed == HeldSeed::DeclarationReplay {
+        for edit in &mut held.edits {
+            edit.source = Some(super::super::undo::UndoEdit::Barrier);
+        }
+    }
+    let checkpoint = running.checkpoint("web");
+    let reopened = running.reopen("web", &checkpoint);
+    assert!(
+        matches!(&reopened, Ok(Said::Url(url)) if url == "/"),
+        "{reopened:?}"
+    );
+    let page = page.lock().unwrap();
+    if !page.declarations.is_empty() {
+        return Err(format!(
+            "reopen replayed the style at {:?}",
+            page.declarations
+        ));
+    }
+    let splice = |s: &exact_session_host::SourceSplice| {
+        (
+            s.file.clone(),
+            s.start,
+            s.was.clone(),
+            s.written.clone(),
+            s.after_sha256.clone(),
+        )
+    };
+    let sent: Vec<_> = page.inverses.iter().map(splice).collect();
+    assert_eq!(sent, forward.iter().map(splice).collect::<Vec<_>>());
+    assert_eq!(sent.len(), 2);
+    assert!(sent.iter().all(|(file, ..)| file == "app.contract"));
+    assert_eq!(page.text, caller("0.9"));
+    assert_eq!(running.checkpoint("web"), checkpoint);
+    assert_eq!(
+        (file("app.contract"), file("badge.contract")),
+        (caller("0.9"), BADGE.into())
+    );
+    Ok(())
+}
+
+#[test]
+fn two_held_argument_edits_shift_their_caller_and_reopen_replays_their_splices() {
+    held_argument_edits(HeldSeed::None).unwrap();
+}
+
+#[test]
+fn seeded_an_unshifted_caller_refuses_the_second_held_argument_edit() {
+    let refused = held_argument_edits(HeldSeed::Unshifted).unwrap_err();
+    assert!(
+        refused.starts_with("0.75 -> 0.9 refused: \"selection.use-changed"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn seeded_a_declaration_replay_of_an_argument_edit_is_refused() {
+    let refused = held_argument_edits(HeldSeed::DeclarationReplay).unwrap_err();
+    assert!(
+        refused.starts_with("reopen replayed the style at [Place { file: \"badge.contract\""),
+        "{refused}"
+    );
 }

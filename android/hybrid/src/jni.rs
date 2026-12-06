@@ -561,6 +561,20 @@ pub unsafe extern "C" fn Java_exact_android_Native_resize(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_setDark(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    dark: JBoolean,
+) -> JBoolean {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut Session);
+    u8::from(session.set_dark(dark != 0))
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_Native_lastError(
     env: JNIEnv,
     _class: JClass,

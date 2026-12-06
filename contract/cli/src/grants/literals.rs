@@ -16,6 +16,7 @@
 pub(super) struct Lit {
     pub text: String,
     pub joined: bool,
+    pub grant: bool,
 }
 
 /// Words after which a `/` begins a regex literal, not a division.
@@ -103,6 +104,80 @@ fn block_comment_end(s: &[char], mut i: usize, typescript: bool) -> Option<usize
     }
 }
 
+/// Rust's white space: Unicode `Pattern_White_Space`, which holds both directional marks and
+/// lacks the other spaces `char::is_whitespace` accepts.
+fn rust_white_space(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n'
+            | '\u{B}'
+            | '\u{C}'
+            | '\r'
+            | ' '
+            | '\u{85}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{2028}'
+            | '\u{2029}'
+    )
+}
+
+/// Past the Rust white space and comments from `i`: the index of the next token, or `None`
+/// when a block comment never closes.
+fn rust_token(s: &[char], mut i: usize) -> Option<usize> {
+    loop {
+        match (s.get(i), s.get(i + 1)) {
+            (Some('/'), Some('/')) => {
+                i = s[i..]
+                    .iter()
+                    .position(|&c| c == '\n')
+                    .map_or(s.len(), |end| i + end);
+            }
+            (Some('/'), Some('*')) => i = block_comment_end(s, i, false)?,
+            (Some(&c), _) if rust_white_space(c) => i += 1,
+            _ => return Some(i),
+        }
+    }
+}
+
+/// The Rust attribute whose body begins at `i` (past its `#[` or `#![`), as its tokens with
+/// white space and comments removed: `#![cfg /* note */ (test)]` reads `cfg(test)`. None when
+/// the attribute does not end.
+fn rust_attribute(s: &[char], mut i: usize) -> Option<String> {
+    let (mut text, mut depth) = (String::new(), 0usize);
+    loop {
+        let c = *s.get(i)?;
+        let next = s.get(i + 1).copied();
+        match c {
+            '/' if next == Some('/') => {
+                i = s[i..].iter().position(|&c| c == '\n').map(|end| i + end)?;
+            }
+            '/' if next == Some('*') => i = block_comment_end(s, i, false)?,
+            '"' => {
+                // A string's text is the attribute's, with its escapes.
+                let mut close = i + 1;
+                while *s.get(close)? != '"' {
+                    close += 1 + usize::from(s[close] == '\\');
+                }
+                text.extend(&s[i..=close]);
+                i = close + 1;
+            }
+            ']' if depth == 0 => return Some(text),
+            _ => {
+                match c {
+                    '[' => depth += 1,
+                    ']' => depth -= 1,
+                    _ => {}
+                }
+                if !rust_white_space(c) {
+                    text.push(c);
+                }
+                i += 1;
+            }
+        }
+    }
+}
+
 /// Whether the literal `text` that ends at index `j` is joined to more text:
 /// by the macro around it, or by what follows past white space and
 /// comments: `+`, or another literal on the same statement (TypeScript ends
@@ -117,7 +192,19 @@ fn joined(s: &[char], j: usize, typescript: bool, parens: &mut [Paren], text: &s
     if parens.iter().any(|p| p.joins == Join::All) {
         return true;
     }
-    let (mut j, mut broke_line) = (j, false);
+    let Some((at, broke_line)) = tail(s, j, typescript) else {
+        return true;
+    };
+    match s.get(at) {
+        Some('+') => true,
+        Some('"') => !(typescript && broke_line),
+        Some('\'' | '`') => typescript && !broke_line,
+        _ => false,
+    }
+}
+
+fn tail(s: &[char], mut j: usize, typescript: bool) -> Option<(usize, bool)> {
+    let mut broke_line = false;
     loop {
         while j < s.len() && s[j].is_whitespace() {
             broke_line |= line_terminator(s[j]);
@@ -134,14 +221,59 @@ fn joined(s: &[char], j: usize, typescript: bool, parens: &mut [Paren], text: &s
                     broke_line |= s[j..end].iter().copied().any(line_terminator);
                     j = end;
                 }
-                None => return true,
+                None => return None,
             },
-            (Some('+'), _) => return true,
-            (Some('"'), _) => return !(typescript && broke_line),
-            (Some('\'' | '`'), _) => return typescript && !broke_line,
-            _ => return false,
+            _ => return Some((j, broke_line)),
         }
     }
+}
+
+fn ends_grant(s: &[char], at: usize, typescript: bool) -> bool {
+    let Some((at, newline)) = tail(s, at, typescript) else {
+        return false;
+    };
+    if !typescript {
+        return s.get(at) == Some(&'}');
+    }
+    if matches!(s.get(at), None | Some(';')) {
+        return true;
+    }
+    if !newline {
+        return false;
+    }
+    // A following declaration ends the TypeScript initializer by automatic
+    // semicolon insertion. Punctuation could extend the initializer.
+    let keyword: String = s[at..]
+        .iter()
+        .copied()
+        .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+        .collect();
+    matches!(
+        keyword.as_str(),
+        "const" | "let" | "var" | "function" | "class" | "export" | "import" | "interface" | "type"
+    )
+}
+
+fn ts_grant_value(s: &[char], at: usize) -> Option<usize> {
+    let word = |at, word: &str| {
+        let end = at + word.len();
+        (s.get(at..end)?.iter().copied().eq(word.chars())
+            && !s
+                .get(end)
+                .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '$')))
+        .then_some(end)
+    };
+    let (at, _) = tail(s, word(at, "export")?, true)?;
+    let (at, _) = tail(s, word(at, "const")?, true)?;
+    let (mut at, _) = tail(s, word(at, "grants")?, true)?;
+    if s.get(at) == Some(&':') {
+        let (ty, _) = tail(s, at + 1, true)?;
+        (at, _) = tail(s, word(ty, "string")?, true)?;
+    }
+    if s.get(at) != Some(&'=') {
+        return None;
+    }
+    tail(s, at + 1, true).map(|(value, _)| value)
 }
 
 /// The string literals of `text`, TypeScript when `typescript` and Rust
@@ -165,6 +297,24 @@ pub(super) fn literals(text: &str, typescript: bool) -> Option<Vec<Lit>> {
     // (a prefix one cannot take a regex).
     let mut postfix = false;
     let mut i = 0;
+    let rust_grants = |at: usize| {
+        let Some(end) = s[..at].iter().rposition(|c| !c.is_whitespace()) else {
+            return false;
+        };
+        let start = s[..=end]
+            .iter()
+            .rposition(|&c| c == '\n')
+            .map_or(0, |i| i + 1);
+        let prefix: String = s[start..=end]
+            .iter()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        let signature = prefix.strip_prefix("pub").unwrap_or(&prefix);
+        matches!(
+            signature,
+            "fngrants(&self)->&str{" | "fngrants()->&'staticstr{"
+        )
+    };
     // A quoted literal from `i` (its quote) to past its close.
     let quoted = |i: &mut usize| -> Option<String> {
         let q = s[*i];
@@ -185,26 +335,43 @@ pub(super) fn literals(text: &str, typescript: bool) -> Option<Vec<Lit>> {
         Some(s[start..*i - 1].iter().collect())
     };
     // A template's text from `i` to its close or its next `${`; whether it closed.
-    let template = |i: &mut usize, lits: &mut Vec<Lit>, parens: &mut [Paren]| -> Option<bool> {
-        let start = *i;
-        while *i < n && s[*i] != '`' && !(s[*i] == '$' && s.get(*i + 1) == Some(&'{')) {
-            *i += if s[*i] == '\\' { 2 } else { 1 };
-        }
-        if *i >= n {
-            return None;
-        }
-        let text: String = s[start..*i].iter().collect();
-        if s[*i] == '`' {
-            *i += 1;
-            let joined = joined(&s, *i, typescript, parens, &text);
-            lits.push(Lit { text, joined });
-            Some(true)
-        } else {
-            *i += 2;
-            lits.push(Lit { text, joined: true });
-            Some(false)
-        }
-    };
+    let template =
+        |i: &mut usize, lits: &mut Vec<Lit>, parens: &mut [Paren], grant| -> Option<bool> {
+            let start = *i;
+            while *i < n && s[*i] != '`' && !(s[*i] == '$' && s.get(*i + 1) == Some(&'{')) {
+                *i += if s[*i] == '\\' { 2 } else { 1 };
+            }
+            if *i >= n {
+                return None;
+            }
+            let text: String = s[start..*i].iter().collect();
+            if s[*i] == '`' {
+                *i += 1;
+                let joined = joined(&s, *i, typescript, parens, &text);
+                let grant = grant && ends_grant(&s, *i, typescript);
+                lits.push(Lit {
+                    text,
+                    joined,
+                    grant,
+                });
+                Some(true)
+            } else {
+                *i += 2;
+                lits.push(Lit {
+                    text,
+                    joined: true,
+                    grant: false,
+                });
+                Some(false)
+            }
+        };
+    let mut depth = 0usize;
+    let mut grant_value = None;
+    // A Rust item under a `cfg` that names `test` (not `not(test)`) is not
+    // the provider a build links: the depth its body opened at while inside
+    // one (`usize::MAX` for a whole file), and whether such an attribute
+    // waits for its item's body.
+    let (mut test_item, mut test_attribute) = (None::<usize>, false);
     while i < n {
         let c = s[i];
         let next = s.get(i + 1).copied();
@@ -245,18 +412,71 @@ pub(super) fn literals(text: &str, typescript: bool) -> Option<Vec<Lit>> {
         {
             return None;
         }
+        if typescript
+            && c == 'e'
+            && depth == 0
+            && parens.is_empty()
+            && holes.is_empty()
+            && !i.checked_sub(1).is_some_and(|before| ident(s[before]))
+            && last != Some('.')
+        {
+            grant_value = ts_grant_value(&s, i).or(grant_value);
+        }
+        let ts_grant = grant_value == Some(i);
+        // An attribute's `#`, `!` and `[` may have white space and comments between them.
+        let bang = (!typescript && c == '#')
+            .then(|| rust_token(&s, i + 1))
+            .flatten();
+        let inner = bang.is_some_and(|b| s.get(b) == Some(&'!'));
+        let open = match bang {
+            Some(b) if inner => rust_token(&s, b + 1),
+            _ => bang,
+        };
+        if let Some(open) = open.filter(|&open| s.get(open) == Some(&'[')) {
+            let attribute = rust_attribute(&s, open + 1)?;
+            // Only the whole predicate `not(test)` is a production build's;
+            // any other `cfg(...)` or `cfg_attr(...)` naming `test` (except `cfg_attr(test, ...)`,
+            // which is a no-op in production builds) withholds its item's grants.
+            let test = (attribute.starts_with("cfg(")
+                || (attribute.starts_with("cfg_attr(")
+                    && !attribute.starts_with("cfg_attr(test,")))
+                && attribute.contains("test")
+                && attribute != "cfg(not(test))";
+            if !inner {
+                test_attribute |= test;
+            } else if test && test_item.is_none() {
+                // An inner attribute is its enclosing item's: the rest of
+                // the body it is in, or the whole file at its top.
+                test_item = Some(depth.checked_sub(1).unwrap_or(usize::MAX));
+            }
+        }
         match c {
             '"' => {
+                let grant = if typescript {
+                    ts_grant
+                } else {
+                    test_item.is_none() && rust_grants(i)
+                };
                 let text = quoted(&mut i)?;
+                let grant = grant && ends_grant(&s, i, typescript);
                 let joined = joined(&s, i, typescript, &mut parens, &text);
-                lits.push(Lit { text, joined });
+                lits.push(Lit {
+                    text,
+                    joined,
+                    grant,
+                });
                 (last, word) = (Some('"'), String::new());
                 continue;
             }
             '\'' if typescript => {
                 let text = quoted(&mut i)?;
+                let grant = ts_grant && ends_grant(&s, i, typescript);
                 let joined = joined(&s, i, typescript, &mut parens, &text);
-                lits.push(Lit { text, joined });
+                lits.push(Lit {
+                    text,
+                    joined,
+                    grant,
+                });
                 (last, word) = (Some('"'), String::new());
                 continue;
             }
@@ -286,31 +506,42 @@ pub(super) fn literals(text: &str, typescript: bool) -> Option<Vec<Lit>> {
             }
             '`' if typescript => {
                 i += 1;
-                if !template(&mut i, &mut lits, &mut parens)? {
+                if !template(&mut i, &mut lits, &mut parens, ts_grant)? {
                     holes.push(0);
                 }
                 (last, word) = (Some('"'), String::new());
                 continue;
             }
             '{' => {
+                if std::mem::take(&mut test_attribute) && test_item.is_none() {
+                    test_item = Some(depth);
+                }
+                depth += 1;
                 if let Some(depth) = holes.last_mut() {
                     *depth += 1;
                 }
             }
+            ';' if !typescript => test_attribute = false,
             '}' if holes.last() == Some(&0) => {
                 holes.pop();
                 i += 1;
-                if !template(&mut i, &mut lits, &mut parens)? {
+                if !template(&mut i, &mut lits, &mut parens, false)? {
                     holes.push(0);
                 }
                 (last, word) = (Some('"'), String::new());
                 continue;
             }
             '}' => {
+                depth = depth.saturating_sub(1);
+                if test_item == Some(depth) {
+                    test_item = None;
+                }
                 if let Some(depth) = holes.last_mut() {
                     *depth -= 1;
                 }
             }
+            '[' if typescript => depth += 1,
+            ']' if typescript => depth = depth.saturating_sub(1),
             _ => {}
         }
         if !c.is_whitespace() {
@@ -328,6 +559,68 @@ pub(super) fn literals(text: &str, typescript: bool) -> Option<Vec<Lit>> {
         i += 1;
     }
     holes.is_empty().then_some(lits)
+}
+
+/// Decode the selected static grant literal before handing it to the grant grammar.
+pub(super) fn decode_grant(text: &str, typescript: bool) -> Option<String> {
+    let mut chars = text.chars().peekable();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        out.push(match chars.next()? {
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            '0' if !typescript || !chars.peek().is_some_and(char::is_ascii_digit) => '\0',
+            'b' if typescript => '\u{8}',
+            'f' if typescript => '\u{c}',
+            'v' if typescript => '\u{b}',
+            'x' => {
+                let value = 16 * chars.next()?.to_digit(16)? + chars.next()?.to_digit(16)?;
+                if !typescript && value > 0x7f {
+                    return None;
+                }
+                char::from_u32(value)?
+            }
+            'u' if chars.next_if_eq(&'{').is_some() => {
+                let mut value = 0u32;
+                let mut digits = 0;
+                while let Some(c) = chars.next_if(|&c| c != '}') {
+                    if c != '_' || typescript {
+                        value = value.checked_mul(16)?.checked_add(c.to_digit(16)?)?;
+                        digits += 1;
+                    }
+                }
+                if chars.next() != Some('}') || digits == 0 || (!typescript && digits > 6) {
+                    return None;
+                }
+                char::from_u32(value)?
+            }
+            'u' if typescript => {
+                let mut value = 0;
+                for _ in 0..4 {
+                    value = 16 * value + chars.next()?.to_digit(16)?;
+                }
+                char::from_u32(value)?
+            }
+            c @ ('\r' | '\n') => {
+                if c == '\r' {
+                    chars.next_if_eq(&'\n');
+                }
+                if !typescript {
+                    while chars.next_if(|c| c.is_ascii_whitespace()).is_some() {}
+                }
+                continue;
+            }
+            c if typescript && line_terminator(c) => continue,
+            c if matches!(c, '\\' | '\'' | '"') || (typescript && !c.is_ascii_digit()) => c,
+            _ => return None,
+        });
+    }
+    Some(out)
 }
 
 /// The key (or target) each `<line> <key>` in `lits` names, for a line such
@@ -434,6 +727,77 @@ mod tests {
             read("const a = `x ${`y ${1}` + '/*'} z`;\nexport const grants = 'device.midi purpose.midi';", true),
             key("purpose.midi")
         );
+    }
+
+    /// The grant literals `source` holds, read as Rust.
+    fn rust_grants(source: &str) -> Vec<String> {
+        let lits = literals(source, false).unwrap();
+        lits.into_iter()
+            .filter(|l| l.grant)
+            .map(|l| l.text)
+            .collect()
+    }
+
+    #[test]
+    fn a_test_only_grants_function_is_no_grant() {
+        let grant = "fn grants() -> &'static str {\n    \"secret.keep k\"\n}\n";
+        assert_eq!(rust_grants(grant), ["secret.keep k"]);
+        for inactive in [
+            format!("#[cfg(test)]\n{grant}"),
+            format!("#[cfg(all(test, unix))]\npub {grant}"),
+            format!("#[cfg(test)]\nmod tests {{\n    {grant}}}\n"),
+            format!("#[cfg(test)]\nimpl Data {{\n    {grant}}}\n"),
+        ] {
+            assert!(rust_grants(&inactive).is_empty(), "{inactive}");
+            // The provider after a test item is still read.
+            assert_eq!(
+                rust_grants(&format!("{inactive}{grant}")),
+                ["secret.keep k"],
+                "{inactive}"
+            );
+        }
+        // An inner attribute is its module's: the rest of that body, or a
+        // whole file at its top.
+        let inner = format!("mod tests {{\n    #![cfg(test)]\n    {grant}}}\n");
+        assert!(rust_grants(&inner).is_empty(), "{inner}");
+        assert_eq!(rust_grants(&format!("{inner}{grant}")), ["secret.keep k"]);
+        let file = format!("#![cfg(test)]\n{grant}{grant}");
+        assert!(rust_grants(&file).is_empty(), "{file}");
+        // Comments between an attribute's tokens are white space, `]` in one included.
+        for commented in [
+            format!("#![cfg /* note */ (test)]\n{grant}"),
+            format!("#![cfg // note ]\n(test)]\n{grant}"),
+            format!("mod tests {{\n    #![cfg /* ] */ (test)]\n    {grant}}}\n"),
+            format!("#[cfg /* note */ (test)]\n{grant}"),
+            format!("#! /* note */ [cfg(test)]\n{grant}"),
+            format!("# /* note */ [cfg(test)]\n{grant}"),
+            format!("# /* note */ ! // note\n [cfg(test)]\n{grant}"),
+            format!("mod tests {{\n    #! /* /* nested */ */ [cfg(test)]\n    {grant}}}\n"),
+            // Rust's white space is Pattern_White_Space, both directional marks included.
+            format!("# /* note */\u{200E}[cfg(test)]\n{grant}"),
+            format!("#\u{200F}!\u{200E}/* note */\u{200F}[\u{200E}cfg\u{200F}(test)]\n{grant}"),
+            // A compound predicate that names `test` is withheld whatever it means.
+            format!("#[cfg(not(not(test)))]\n{grant}"),
+            format!("#[cfg(not(not(\u{200E}test)))]\n{grant}"),
+            format!("#[cfg(all(test, unix))]\n{grant}"),
+            format!("#[cfg_attr(not(test), cfg(test))]\n{grant}"),
+            format!("#[cfg_attr(unix, cfg(test))]\n{grant}"),
+        ] {
+            assert!(rust_grants(&commented).is_empty(), "{commented}");
+        }
+        for active in [
+            format!("#[cfg(not(test))]\n{grant}"),
+            format!("#[cfg_attr(test, cfg(test))]\n{grant}"),
+            format!("#[cfg(test)]\nuse std::fmt;\n{grant}"),
+            format!("#[inline]\n{grant}"),
+            format!("#![cfg(not(test))]\n{grant}"),
+            format!("#![allow(dead_code)]\n{grant}"),
+            format!("mod tests {{\n    #![allow(dead_code)]\n    {grant}}}\n"),
+            format!("#! /* note */ [cfg(not(test))]\n{grant}"),
+            format!("# /* note */ [inline]\n{grant}"),
+        ] {
+            assert_eq!(rust_grants(&active), ["secret.keep k"], "{active}");
+        }
     }
 
     #[test]

@@ -178,7 +178,16 @@ pub fn verify(
     carrying: Carrying,
     answers: Option<Box<dyn Answers>>,
 ) -> Result<Receipt, Refusal> {
-    let compiled = Compiled::new(&app.join("app.contract")).map_err(Refusal::NoApp)?;
+    let mut collection = false;
+    let compiled = Compiled::verification_with_refusal(&app.join("app.contract"), |error| {
+        collection = error.id == "lower-collection-port";
+        error.to_string()
+    });
+    let compiled = compiled.map_err(|error| match collection {
+        // The walk forks engines that run no collection writer.
+        true => Refusal::NoApp(format!("{error}: `exact verify` walks only apps without an origin collection; run this app's tests with `exact test`, whose sessions start its writer")),
+        false => Refusal::NoApp(error),
+    })?;
     let tests = authored::read(app).map_err(Refusal::NoApp)?;
     walked(app, &compiled, options, carrying, answers, tests).map_err(Refusal::Failed)
 }
@@ -242,7 +251,7 @@ fn walked(
         (true, Some(answers)) => World::new(Some(answers)),
         (true, None) => World::new(Some(Box::new(Process::start(carrying(app)?())?))),
     };
-    let program = contract::load_program(&app.join("app.contract")).ok();
+    let program = verification_program(app);
     let sym_ctx = program.as_ref().map(|(file, _)| {
         let has_collection = plan.sources.iter().any(|s| {
             let n = plan.str(s.name);
@@ -276,7 +285,14 @@ fn walked(
         }
     };
     let replay = |path: &[walk::Input], panics| {
-        replay::replay(app, carrying.clone(), (path, panics), (&router, &journal), options.seed)
+        replay::replay(
+            app,
+            carrying.clone(),
+            (path, panics),
+            (&router, &journal),
+            options.seed,
+            |_| Ok(()),
+        )
     };
     let urls = walk.urls.claim(&walk.walked, &replay, app, carrying.clone(), plan);
     let requests = walk.requests.claim(&walk, &replay, app, carrying.clone(), &context, calls);
@@ -415,6 +431,12 @@ fn walked(
     let name = app.canonicalize().map_err(|e| e.to_string())?;
     let name = name.file_name().map(|n| n.to_string_lossy().to_string());
     Receipt::with_properties(name.unwrap_or_default(), world, claims, props)
+}
+
+fn verification_program(app: &Path) -> Option<(contract_syntax::File, contract_syntax::Expanded)> {
+    let program = contract::load_program_for_verification(&app.join("app.contract")).ok()?;
+    debug_assert!(program.1.instances.iter().all(|instance| instance.span.is_none()));
+    Some(program)
 }
 
 fn collect_id_slots(file: &contract_syntax::File) -> BTreeMap<String, String> {

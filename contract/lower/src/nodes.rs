@@ -638,7 +638,7 @@ impl Lowerer<'_> {
                 );
             };
             // @ref LLP 1116.007 D3.1 — a symbol by another spelling is its role.
-            let role = (prop == exact_kernel::PropId::ImageSource)
+            let role = (values::prop_syntax(tag, prop) == values::PropSyntax::Symbol)
                 .then(|| crate::symbols::roles(first))
                 .flatten();
             let first = role.as_ref().unwrap_or(first);
@@ -1235,6 +1235,7 @@ impl Lowerer<'_> {
                 origins.as_deref().expect("site origins"),
                 look_sites,
             );
+            site.component_def = self.components.active_def;
             site.omitted = if look_omissions.is_empty() {
                 omitted_readers
             } else {

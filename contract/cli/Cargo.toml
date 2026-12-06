@@ -37,6 +37,8 @@ sha2 = "0.10"
 libc = "0.2"
 
 [dev-dependencies]
+# The account framing check counts the encoder's write-site work.
+exact-plan = { path = "../../plan", features = ["account-work"] }
 serde = { version = "1.0", features = ["derive"] }
 toml = "1"
 # A Rust source's crypto, baked (LLP 1069.005 D5).

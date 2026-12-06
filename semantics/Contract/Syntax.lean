@@ -214,6 +214,8 @@ structure RouteDecl where
   parent : Option Nat := .none
   tab : Bool := false
   notfound : Bool := false
+  identityQueries : List String := []
+  presentation : String := "push"
   deriving Repr, Inhabited
 
 /-- A whole program: the expanded root and the file's declarations. -/

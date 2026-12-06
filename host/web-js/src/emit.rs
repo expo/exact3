@@ -359,6 +359,18 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     let facts = crate::facts::reserved(plan, &mut body)?;
     let midi = timers::midi(&mut em, &mut body)?;
     let transport = timers::transport(&mut em, &mut body)?;
+    // An answer that can be one account's never enters the page's
+    // checkpoint (checkpoint.js `answers`) and is never seeded from one: its
+    // kept answers, a list's elements' too, leave before any resource is made.
+    let sources = plan.resource_sources();
+    let scoped = |i: usize| sources.get(i).is_some_and(|s| s.account_scoped());
+    for (i, r) in plan.resources.iter().enumerate() {
+        if scoped(i) {
+            let checkpoint = em.uses.rt("checkpoint");
+            let name = serde_json::to_string(plan.str(r.name)).unwrap();
+            let _ = write!(body, "{checkpoint}().kept?.delete({name});");
+        }
+    }
     for (i, r) in plan.resources.iter().enumerate() {
         let mut args = Vec::new();
         for (k, a) in r.args.iter().enumerate() {
@@ -377,6 +389,9 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         }
         if let Some(each) = each::resource(plan, i, &args, &top, &mut em.uses)? {
             body.push_str(&each);
+            if scoped(i) {
+                let _ = write!(body, "r_{i}.r.account=true;");
+            }
             continue;
         }
         // What it shows while it waits with nothing kept (LLP 1048.003 D6,
@@ -418,10 +433,12 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         // never asked again (each was a worker turn; the runner's
         // `is_placeholder_row`): it is settled, not a bake.
         let kept = if is_placeholder { ",1" } else { "" };
-        let carry = if dev_reload {
-            format!(",{}{kept}", type_json(plan, r.ty))
-        } else {
-            kept.to_string()
+        // A development reload carries no answer that can be one account's
+        // (checkpoint.js `devResource`): another account may have signed in.
+        let carry = match (dev_reload, scoped(i)) {
+            (true, true) => format!(",{},{},1", type_json(plan, r.ty), u8::from(is_placeholder)),
+            (true, false) => format!(",{}{kept}", type_json(plan, r.ty)),
+            (false, _) => kept.to_string(),
         };
         // Its last `context` arguments are its `with` context (LLP 1027.005
         // D6), which identify no upload it asks (uploads.js, LLP 1016.000 D10).
@@ -433,9 +450,13 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             serde_json::to_string(plan.str(r.source)).unwrap(),
             serde_json::to_string(&type_code(plan, r.ty)).unwrap()
         );
-        // The runner's own resource shows its facts, never a write (overlay.js)
-        if exact_plan::RUNNER_OWNED_SOURCES.contains(&plan.str(r.source)) {
+        // Host-owned resources show their facts without an optimistic overlay.
+        let source = plan.str(r.source);
+        if exact_plan::host_owned_source(source) {
             let _ = write!(body, "r_{i}.r.owned=true;");
+        }
+        if scoped(i) {
+            let _ = write!(body, "r_{i}.r.account=true;");
         }
     }
     for (i, m) in plan.mutations.iter().enumerate() {

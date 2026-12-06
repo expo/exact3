@@ -473,7 +473,7 @@ impl<D: DataSource> Runner<D> {
             }
             let target = self.send_target(m);
             let write = self.accept_write(target, source, sargs);
-            let early = !self.source_ready(source) && !exact_plan::runner_owned_source(source);
+            let early = !self.source_ready(source) && !exact_plan::host_owned_source(source);
             if early && !queue {
                 if let Err(e) = self.check_send_arguments(m, sargs) {
                     self.discard_later(&later);
@@ -1435,6 +1435,20 @@ impl<D: DataSource> Runner<D> {
     ) -> Option<T> {
         let (_, frames) = self.find(view)?;
         Some(read(&self.env(&[], &frames)))
+    }
+
+    /// The same committed frame together with its declaration and its compiled use.
+    pub fn read_at_site<T>(
+        &self,
+        view: exact_kernel::ViewId,
+        read: impl FnOnce(NodesId, Option<exact_plan::ComponentUsesId>, &Env<'_>) -> T,
+    ) -> Option<T> {
+        let (site, frames) = self.find(view)?;
+        let use_id = self
+            .links
+            .components
+            .and_then(|_| crate::instance::mounted_use(&frames));
+        Some(read(site, use_id, &self.env(&[], &frames)))
     }
 }
 

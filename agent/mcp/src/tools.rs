@@ -1,31 +1,29 @@
-//! Progressive-discovery MCP tool handlers (`describe`, `probe`, `dry_run`, `invoke`)
-//! and traversal-safe `P10` handoff URL materialization (LLP 1213.002 D1–D3).
+//! Progressive-discovery MCP tool dispatcher (`describe`, `probe`, `dry_run`, `invoke`, `query`)
+//! and shared value/URL helpers (LLP 1213.002, LLP 1216.000, LLP 1216.001).
 
 use exact_operation::form::Type;
 use exact_operation::{
-    authorize_and_evaluate, dry_run_authorized, probe_affordances, verify_receipt, Affordance,
-    Candidate, CommitReceipt, DelegationDenial, EffectClass, Evaluation, ProbeEntry, ReceiptCheck,
-    Value as OpValue, Verdict,
+    dry_run_authorized_with_nonce, probe_affordances_with_nonce, Affordance, Candidate,
+    CommitReceipt, DelegationDenial, EffectClass, Evaluation, ProbeEntry, Value as OpValue,
+    Verdict,
 };
 use serde_json::{json, Map, Value};
 
-use crate::{
-    ApprovalRequest, CommittedChange, McpSession, OperationHost, OwnedValue, RegisteredOperation,
-    MAX_PROBE_CANDIDATES,
-};
+use crate::query::describe_query;
+use crate::{McpSession, OperationHost, OwnedValue, RegisteredOperation, MAX_PROBE_CANDIDATES};
 
-const DEFAULT_DESCRIBE_BYTES: usize = 8_192;
-const MIN_DESCRIBE_BYTES: usize = 256;
-const MAX_DESCRIBE_BYTES: usize = 32_768;
+pub(crate) const DEFAULT_PAGE_BYTES: usize = 8_192;
+pub(crate) const MIN_PAGE_BYTES: usize = 256;
+pub(crate) const MAX_PAGE_BYTES: usize = 32_768;
 
-enum OwnedArg {
+pub(crate) enum OwnedArg {
     Text(String),
     Int(i64),
     Bool(bool),
 }
 
 impl OwnedArg {
-    fn as_op(&self) -> OpValue<'_> {
+    pub(crate) fn as_op(&self) -> OpValue<'_> {
         match self {
             Self::Text(s) => OpValue::Text(s.as_str()),
             Self::Int(n) => OpValue::Int(*n),
@@ -33,7 +31,15 @@ impl OwnedArg {
         }
     }
 
-    fn as_route_segment(&self) -> String {
+    pub(crate) fn to_owned_value(&self) -> OwnedValue {
+        match self {
+            Self::Text(s) => OwnedValue::Text(s.clone()),
+            Self::Int(n) => OwnedValue::Int(*n),
+            Self::Bool(b) => OwnedValue::Bool(*b),
+        }
+    }
+
+    pub(crate) fn as_route_segment(&self) -> String {
         match self {
             Self::Text(s) => s.clone(),
             Self::Int(n) => n.to_string(),
@@ -44,6 +50,28 @@ impl OwnedArg {
 
 impl<H: OperationHost> McpSession<H> {
     pub(crate) fn handle_tool_call(&mut self, params: &Value) -> Result<Value, (i32, String)> {
+        let tool_label = params
+            .as_object()
+            .and_then(|o| o.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("<invalid>");
+        if let Err(detail) = self.charge_call(tool_label, "tools/call") {
+            let payload = json!({
+                "ok": false,
+                "committed": false,
+                "tool": tool_label,
+                "denial": "session_budget_exceeded",
+                "detail": detail,
+            });
+            let text = serde_json::to_string(&payload)
+                .map_err(|e| (-32603, format!("serialize tool result: {e}")))?;
+            return Ok(json!({
+                "content": [{ "type": "text", "text": text }],
+                "structuredContent": payload,
+                "isError": true
+            }));
+        }
+
         let Some(obj) = params.as_object() else {
             return Err((-32602, "tools/call requires an object params".into()));
         };
@@ -52,9 +80,7 @@ impl<H: OperationHost> McpSession<H> {
         };
         let args = match obj.get("arguments") {
             Some(Value::Object(map)) => map,
-            None => {
-                return Err((-32602, "tools/call requires object `arguments`".into()));
-            }
+            None => return Err((-32602, "tools/call requires object `arguments`".into())),
             _ => return Err((-32602, "tools/call `arguments` must be an object".into())),
         };
 
@@ -63,6 +89,7 @@ impl<H: OperationHost> McpSession<H> {
             "probe" => self.tool_probe(args)?,
             "dry_run" => self.tool_dry_run(args)?,
             "invoke" => self.tool_invoke(args)?,
+            "query" => self.tool_query(args)?,
             _ => return Err((-32602, format!("unknown tool `{name}`"))),
         };
         let text = serde_json::to_string(&payload)
@@ -97,20 +124,7 @@ impl<H: OperationHost> McpSession<H> {
                 usize::try_from(raw).unwrap_or(usize::MAX)
             }
         };
-        let max_bytes = match args.get("max_bytes") {
-            None => DEFAULT_DESCRIBE_BYTES,
-            Some(v) => {
-                let raw = v.as_u64().ok_or_else(|| {
-                    (
-                        -32602,
-                        "describe `max_bytes` must be an integer".to_string(),
-                    )
-                })?;
-                usize::try_from(raw)
-                    .unwrap_or(MAX_DESCRIBE_BYTES)
-                    .clamp(MIN_DESCRIBE_BYTES, MAX_DESCRIBE_BYTES)
-            }
-        };
+        let max_bytes = parse_max_bytes(args.get("max_bytes"), "describe")?;
 
         match scope {
             "overview" => Ok((
@@ -123,6 +137,16 @@ impl<H: OperationHost> McpSession<H> {
                     "tools": self.manifest.tools.len(),
                     "operations": self.operations.len(),
                     "operation_names": self.operations.keys().collect::<Vec<_>>(),
+                    "queries": self.queries.len(),
+                    "query_names": self.queries.keys().collect::<Vec<_>>(),
+                    "resources": ["exact://manifest", "exact://routes", "exact://context"],
+                    "commit_epoch": self.commit_epoch,
+                    "session_budget": {
+                        "remaining_calls": self.budget.max_calls.saturating_sub(self.usage.calls),
+                        "remaining_commits": self.budget.max_commits.saturating_sub(self.usage.commits),
+                        "remaining_changed_rows": self.budget.max_total_changed_rows.saturating_sub(self.usage.changed_rows),
+                        "remaining_changed_fields": self.budget.max_total_changed_fields.saturating_sub(self.usage.changed_fields),
+                    },
                 }),
                 false,
             )),
@@ -187,6 +211,22 @@ impl<H: OperationHost> McpSession<H> {
                     )),
                 }
             }
+            "queries" => {
+                if let Some(target) = name {
+                    return match self.queries.get(target) {
+                        Some(q) => Ok((
+                            json!({ "scope": "queries", "item": describe_query(q) }),
+                            false,
+                        )),
+                        None => Ok((
+                            json!({ "ok": false, "error": "unknown_query", "name": target }),
+                            true,
+                        )),
+                    };
+                }
+                let items: Vec<Value> = self.queries.values().map(describe_query).collect();
+                Ok(paginate_items("queries", &items, offset, max_bytes))
+            }
             _ => Err((-32602, format!("unknown describe scope `{scope}`"))),
         }
     }
@@ -245,6 +285,7 @@ impl<H: OperationHost> McpSession<H> {
         let mut denied_audits: Vec<(String, String)> = Vec::new();
         {
             let policy = self.policy.as_policy();
+            let nonce = Some(self.commit_epoch);
             let forms: Vec<Option<exact_operation::form::Form<'_>>> = parsed
                 .iter()
                 .map(|item| match item {
@@ -281,10 +322,11 @@ impl<H: OperationHost> McpSession<H> {
                     id: 0,
                     affordance: Affordance::Fault,
                 }; 1];
-                let count = match probe_affordances(
+                let count = match probe_affordances_with_nonce(
                     &candidate,
                     &snapshot,
                     Some(&policy),
+                    nonce,
                     &mut eval,
                     &mut probe_out,
                 ) {
@@ -321,7 +363,7 @@ impl<H: OperationHost> McpSession<H> {
                         }));
                     }
                     Affordance::Denied(denial) => {
-                        let (code, detail) = denial_json(denial);
+                        let (code, detail) = denial_json(denial, Some(op), self.commit_epoch);
                         denied_audits.push(((*op_name).to_string(), code.to_string()));
                         results.push(json!({
                             "operation": *op_name,
@@ -399,10 +441,13 @@ impl<H: OperationHost> McpSession<H> {
         let outcome = {
             let snapshot = self.host.snapshot();
             let policy = self.policy.as_policy();
+            let nonce = Some(self.commit_epoch);
             let form = op.form.form();
             let op_values: Vec<OpValue<'_>> = owned.iter().map(OwnedArg::as_op).collect();
             let mut eval = Evaluation::new();
-            match dry_run_authorized(&form, &op_values, &snapshot, &policy, &mut eval) {
+            match dry_run_authorized_with_nonce(
+                &form, &op_values, &snapshot, &policy, nonce, &mut eval,
+            ) {
                 Err(err) => Err(err.to_string()),
                 Ok(Err(denial)) => Ok(Err(denial)),
                 Ok(Ok(dry)) => {
@@ -415,11 +460,23 @@ impl<H: OperationHost> McpSession<H> {
                                 .map(|(field, before, after)| {
                                     let field_name =
                                         self.field_names.get(&(change.collection, field));
+                                    let redacted = self.is_redacted(change.collection, field);
+                                    let before_json = match before {
+                                        None => Value::Null,
+                                        Some(_) if redacted => Value::String("[redacted]".into()),
+                                        Some(val) => op_value_json(val),
+                                    };
+                                    let after_json = if redacted {
+                                        Value::String("[redacted]".into())
+                                    } else {
+                                        op_value_json(after)
+                                    };
                                     json!({
                                         "field": field,
                                         "field_name": field_name,
-                                        "before": before.map(op_value_json),
-                                        "after": op_value_json(after),
+                                        "before": before_json,
+                                        "after": after_json,
+                                        "redacted": redacted,
                                     })
                                 })
                                 .collect();
@@ -447,7 +504,8 @@ impl<H: OperationHost> McpSession<H> {
                 true,
             )),
             Ok(Err(denial)) => {
-                let (code, detail) = denial_json(denial);
+                let op = self.operations.get(op_name);
+                let (code, detail) = denial_json(denial, op, self.commit_epoch);
                 self.record_audit(op_name, "dry_run", code, false, None, 0, 0, 0, None);
                 Ok((
                     json!({
@@ -480,405 +538,21 @@ impl<H: OperationHost> McpSession<H> {
             }
         }
     }
+}
 
-    fn tool_invoke(&mut self, args: &Map<String, Value>) -> Result<(Value, bool), (i32, String)> {
-        reject_unknown_keys(args, &["operation", "args", "receipt"])?;
-        let Some(op_name) = args.get("operation").and_then(Value::as_str) else {
-            return Err((-32602, "invoke requires string `operation`".into()));
-        };
-        let Some(op_args) = args.get("args").and_then(Value::as_object) else {
-            return Err((-32602, "invoke requires object `args`".into()));
-        };
-        let receipt = match args.get("receipt") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(hex)) => match CommitReceipt::from_hex(hex) {
-                Some(parsed) => Some(parsed),
-                None => {
-                    self.record_audit(
-                        op_name,
-                        "invoke",
-                        "invalid_receipt",
-                        false,
-                        None,
-                        0,
-                        0,
-                        0,
-                        None,
-                    );
-                    return Ok((
-                        json!({
-                            "ok": false,
-                            "committed": false,
-                            "error": "invalid_receipt",
-                            "message": "receipt must be a 64-character hexadecimal SHA-256 digest"
-                        }),
-                        true,
-                    ));
-                }
-            },
-            Some(_) => {
-                return Err((
+pub(crate) fn parse_max_bytes(raw: Option<&Value>, tool: &str) -> Result<usize, (i32, String)> {
+    match raw {
+        None => Ok(DEFAULT_PAGE_BYTES),
+        Some(v) => {
+            let n = v.as_u64().ok_or_else(|| {
+                (
                     -32602,
-                    "invoke `receipt` must be a 64-character hex string".into(),
-                ))
-            }
-        };
-
-        if let Some(r) = receipt {
-            if self.is_receipt_consumed(r) {
-                let hex = hex_string(r);
-                self.record_audit(
-                    op_name,
-                    "invoke",
-                    "receipt_replayed",
-                    false,
-                    Some(hex),
-                    0,
-                    0,
-                    0,
-                    None,
-                );
-                return Ok((
-                    json!({
-                        "ok": false,
-                        "committed": false,
-                        "operation": op_name,
-                        "denial": "receipt_replayed",
-                    }),
-                    true,
-                ));
-            }
-        }
-
-        let (owned, handoff) = match self.operations.get(op_name) {
-            None => {
-                return Ok((
-                    json!({
-                        "ok": false,
-                        "committed": false,
-                        "error": "unknown_operation",
-                        "operation": op_name
-                    }),
-                    true,
-                ));
-            }
-            Some(op) => match decode_args(op, op_args) {
-                Ok(v) => {
-                    let url = materialize_handoff_url(op, &v);
-                    (v, url)
-                }
-                Err(msg) => {
-                    self.record_audit(
-                        op_name,
-                        "invoke",
-                        "invalid_arguments",
-                        false,
-                        receipt.map(hex_string),
-                        0,
-                        0,
-                        0,
-                        None,
-                    );
-                    return Ok((
-                        json!({
-                            "ok": false,
-                            "committed": false,
-                            "error": "invalid_arguments",
-                            "operation": op_name,
-                            "message": msg
-                        }),
-                        true,
-                    ));
-                }
-            },
-        };
-
-        // Evaluate under DelegationPolicy and capture owned net changes before releasing snapshot.
-        let eval_result = {
-            let op = self.operations.get(op_name).expect("checked above");
-            let form = op.form.form();
-            let op_values: Vec<OpValue<'_>> = owned.iter().map(OwnedArg::as_op).collect();
-            let snapshot = self.host.snapshot();
-            let policy = self.policy.as_policy();
-            let mut eval = Evaluation::new();
-            match authorize_and_evaluate(&form, &op_values, &snapshot, &policy, receipt, &mut eval)
-            {
-                Err(err) => Err(err.to_string()),
-                Ok(Err(denial)) => Ok(Err((denial, eval.reads().count()))),
-                Ok(Ok(dry)) => {
-                    let refusal = match dry.verdict {
-                        Verdict::Refused(code) => Some(refusal_name(op, code)),
-                        _ => None,
-                    };
-                    let read_count = eval.reads().count();
-                    let committed_changes: Vec<CommittedChange> = eval
-                        .changes()
-                        .map(|change| CommittedChange {
-                            collection: change.collection,
-                            key: change.key.iter().copied().map(to_owned_value).collect(),
-                            fields: change
-                                .fields()
-                                .map(|(f, v)| (f, to_owned_value(v)))
-                                .collect(),
-                        })
-                        .collect();
-                    Ok(Ok((dry, refusal, read_count, committed_changes)))
-                }
-            }
-        };
-
-        match eval_result {
-            Err(msg) => {
-                self.record_audit(op_name, "invoke", "read_error", false, None, 0, 0, 0, None);
-                Ok((
-                    json!({
-                        "ok": false,
-                        "committed": false,
-                        "operation": op_name,
-                        "error": "read_error",
-                        "message": msg
-                    }),
-                    true,
-                ))
-            }
-            Ok(Err((denial, read_count))) => {
-                let (code, detail) = denial_json(denial);
-                self.record_audit(
-                    op_name,
-                    "invoke",
-                    code,
-                    false,
-                    receipt.map(hex_string),
-                    read_count,
-                    0,
-                    0,
-                    None,
-                );
-                Ok((
-                    json!({
-                        "ok": false,
-                        "committed": false,
-                        "operation": op_name,
-                        "denial": code,
-                        "detail": detail,
-                    }),
-                    true,
-                ))
-            }
-            Ok(Ok((dry, refusal, read_count, committed_changes))) => {
-                let hex = hex_string(dry.receipt);
-                match dry.verdict {
-                    Verdict::Changed => {
-                        let req = ApprovalRequest {
-                            delegate_id: &self.delegate_id,
-                            operation: op_name,
-                            receipt: dry.receipt,
-                            changed_rows: dry.changed_rows,
-                            changed_fields: dry.changed_fields,
-                        };
-                        if let Err(reason) = self.host.approve(&req) {
-                            self.record_audit(
-                                op_name,
-                                "invoke",
-                                "approval_denied",
-                                false,
-                                Some(hex),
-                                read_count,
-                                dry.changed_rows,
-                                dry.changed_fields,
-                                handoff,
-                            );
-                            return Ok((
-                                json!({
-                                    "ok": false,
-                                    "committed": false,
-                                    "operation": op_name,
-                                    "denial": "approval_denied",
-                                    "message": reason,
-                                }),
-                                true,
-                            ));
-                        }
-                        // Re-verify receipt on a fresh snapshot after blocking approval to close TOCTOU.
-                        let post_approval = {
-                            let op = self.operations.get(op_name).expect("checked above");
-                            let form = op.form.form();
-                            let op_values: Vec<OpValue<'_>> =
-                                owned.iter().map(OwnedArg::as_op).collect();
-                            let snapshot = self.host.snapshot();
-                            let mut recheck = Evaluation::new();
-                            verify_receipt(&form, &op_values, &snapshot, dry.receipt, &mut recheck)
-                                .map_err(|e| e.to_string())
-                        };
-                        match post_approval {
-                            Err(msg) => {
-                                self.record_audit(
-                                    op_name,
-                                    "invoke",
-                                    "read_error",
-                                    false,
-                                    Some(hex),
-                                    read_count,
-                                    0,
-                                    0,
-                                    None,
-                                );
-                                return Ok((
-                                    json!({
-                                        "ok": false,
-                                        "committed": false,
-                                        "operation": op_name,
-                                        "error": "read_error",
-                                        "message": msg,
-                                    }),
-                                    true,
-                                ));
-                            }
-                            Ok(ReceiptCheck::Drifted {
-                                actual_verdict,
-                                actual_changed_rows,
-                                actual_changed_fields,
-                            }) => {
-                                let (code, detail) =
-                                    denial_json(DelegationDenial::ReceiptDrifted {
-                                        actual_verdict,
-                                        actual_changed_rows,
-                                        actual_changed_fields,
-                                    });
-                                self.record_audit(
-                                    op_name,
-                                    "invoke",
-                                    code,
-                                    false,
-                                    Some(hex),
-                                    read_count,
-                                    0,
-                                    0,
-                                    None,
-                                );
-                                return Ok((
-                                    json!({
-                                        "ok": false,
-                                        "committed": false,
-                                        "operation": op_name,
-                                        "denial": code,
-                                        "detail": detail,
-                                    }),
-                                    true,
-                                ));
-                            }
-                            Ok(ReceiptCheck::Valid(_)) => {}
-                        }
-                        if let Err(err) = self.host.commit(op_name, &committed_changes) {
-                            self.record_audit(
-                                op_name,
-                                "invoke",
-                                "commit_error",
-                                false,
-                                Some(hex),
-                                read_count,
-                                dry.changed_rows,
-                                dry.changed_fields,
-                                handoff,
-                            );
-                            return Ok((
-                                json!({
-                                    "ok": false,
-                                    "committed": false,
-                                    "operation": op_name,
-                                    "error": "commit_error",
-                                    "message": err,
-                                }),
-                                true,
-                            ));
-                        }
-                        self.mark_receipt_consumed(dry.receipt);
-                        self.commit_epoch += 1;
-                        self.record_audit(
-                            op_name,
-                            "invoke",
-                            "committed",
-                            true,
-                            Some(hex.clone()),
-                            read_count,
-                            dry.changed_rows,
-                            dry.changed_fields,
-                            handoff.clone(),
-                        );
-                        Ok((
-                            json!({
-                                "ok": true,
-                                "effect": effect_str(dry.effect),
-                                "committed": true,
-                                "operation": op_name,
-                                "receipt": hex,
-                                "changed_rows": dry.changed_rows,
-                                "changed_fields": dry.changed_fields,
-                                "handoff_url": handoff,
-                            }),
-                            false,
-                        ))
-                    }
-                    Verdict::Unchanged => {
-                        let outcome = if dry.effect == EffectClass::ReadOnly {
-                            "read_only"
-                        } else {
-                            "unchanged"
-                        };
-                        self.record_audit(
-                            op_name,
-                            "invoke",
-                            outcome,
-                            false,
-                            Some(hex.clone()),
-                            read_count,
-                            0,
-                            0,
-                            handoff.clone(),
-                        );
-                        let mut body = Map::new();
-                        body.insert("ok".into(), Value::Bool(true));
-                        body.insert(
-                            "effect".into(),
-                            Value::String(effect_str(dry.effect).into()),
-                        );
-                        body.insert("committed".into(), Value::Bool(false));
-                        if dry.effect == EffectClass::Mutating {
-                            body.insert("unchanged".into(), Value::Bool(true));
-                        }
-                        body.insert("operation".into(), Value::String(op_name.into()));
-                        body.insert("receipt".into(), Value::String(hex));
-                        body.insert(
-                            "handoff_url".into(),
-                            handoff.map_or(Value::Null, Value::String),
-                        );
-                        Ok((Value::Object(body), false))
-                    }
-                    other => {
-                        self.record_audit(
-                            op_name,
-                            "invoke",
-                            verdict_str(other),
-                            false,
-                            Some(hex.clone()),
-                            read_count,
-                            0,
-                            0,
-                            None,
-                        );
-                        Ok((
-                            json!({
-                                "ok": false,
-                                "committed": false,
-                                "operation": op_name,
-                                "verdict": verdict_str(other),
-                                "refusal_code": refusal,
-                            }),
-                            true,
-                        ))
-                    }
-                }
-            }
+                    format!("{tool} `max_bytes` must be a non-negative integer"),
+                )
+            })?;
+            Ok(usize::try_from(n)
+                .unwrap_or(MAX_PAGE_BYTES)
+                .clamp(MIN_PAGE_BYTES, MAX_PAGE_BYTES))
         }
     }
 }
@@ -888,12 +562,7 @@ fn describe_operation(op: &RegisteredOperation) -> Value {
     let fp = form.footprint();
     let mut properties = Map::new();
     for (name, ty) in op.param_names.iter().zip(form.params()) {
-        let ty_str = match ty {
-            Type::Text => "string",
-            Type::Int => "integer",
-            Type::Bool => "boolean",
-        };
-        properties.insert(name.clone(), json!({ "type": ty_str }));
+        properties.insert(name.clone(), json!({ "type": type_str(ty) }));
     }
     json!({
         "name": op.name,
@@ -912,17 +581,21 @@ fn describe_operation(op: &RegisteredOperation) -> Value {
     })
 }
 
+pub(crate) fn type_str(ty: Type) -> &'static str {
+    match ty {
+        Type::Text => "string",
+        Type::Int => "integer",
+        Type::Bool => "boolean",
+    }
+}
+
 fn paginate_items(scope: &str, items: &[Value], offset: usize, max_bytes: usize) -> (Value, bool) {
     let total = items.len();
     let start = offset.min(total);
     let mut page: Vec<Value> = Vec::new();
     for item in &items[start..] {
         page.push(item.clone());
-        let next_offset = if start + page.len() < total {
-            Some(start + page.len())
-        } else {
-            None
-        };
+        let next_offset = (start + page.len() < total).then_some(start + page.len());
         let candidate = json!({
             "scope": scope,
             "total": total,
@@ -966,7 +639,7 @@ fn paginate_items(scope: &str, items: &[Value], offset: usize, max_bytes: usize)
     )
 }
 
-fn decode_args(
+pub(crate) fn decode_args(
     op: &RegisteredOperation,
     args: &Map<String, Value>,
 ) -> Result<Vec<OwnedArg>, String> {
@@ -980,26 +653,32 @@ fn decode_args(
         let Some(value) = args.get(name) else {
             return Err(format!("missing required parameter `{name}`"));
         };
-        let decoded = match ty {
-            Type::Text => match value.as_str() {
-                Some(s) => OwnedArg::Text(s.to_string()),
-                None => return Err(format!("parameter `{name}` must be a string")),
-            },
-            Type::Int => match value.as_i64() {
-                Some(n) => OwnedArg::Int(n),
-                None => return Err(format!("parameter `{name}` must be a 64-bit integer")),
-            },
-            Type::Bool => match value.as_bool() {
-                Some(b) => OwnedArg::Bool(b),
-                None => return Err(format!("parameter `{name}` must be a boolean")),
-            },
-        };
-        out.push(decoded);
+        out.push(decode_scalar(name, ty, value)?);
     }
     Ok(out)
 }
 
-fn materialize_handoff_url(op: &RegisteredOperation, args: &[OwnedArg]) -> Option<String> {
+pub(crate) fn decode_scalar(name: &str, ty: Type, value: &Value) -> Result<OwnedArg, String> {
+    match ty {
+        Type::Text => value
+            .as_str()
+            .map(|s| OwnedArg::Text(s.to_string()))
+            .ok_or_else(|| format!("parameter `{name}` must be a string")),
+        Type::Int => value
+            .as_i64()
+            .map(OwnedArg::Int)
+            .ok_or_else(|| format!("parameter `{name}` must be a 64-bit integer")),
+        Type::Bool => value
+            .as_bool()
+            .map(OwnedArg::Bool)
+            .ok_or_else(|| format!("parameter `{name}` must be a boolean")),
+    }
+}
+
+pub(crate) fn materialize_handoff_url(
+    op: &RegisteredOperation,
+    args: &[OwnedArg],
+) -> Option<String> {
     let template = op.handoff_route.as_deref()?;
     let mut out = String::with_capacity(template.len() + 16);
     for (idx, seg) in template.split('/').enumerate() {
@@ -1037,7 +716,10 @@ fn percent_encode_segment(raw: &str, out: &mut String) {
     }
 }
 
-fn reject_unknown_keys(map: &Map<String, Value>, allowed: &[&str]) -> Result<(), (i32, String)> {
+pub(crate) fn reject_unknown_keys(
+    map: &Map<String, Value>,
+    allowed: &[&str],
+) -> Result<(), (i32, String)> {
     for key in map.keys() {
         if !allowed.contains(&key.as_str()) {
             return Err((-32602, format!("unknown argument `{key}`")));
@@ -1046,14 +728,14 @@ fn reject_unknown_keys(map: &Map<String, Value>, allowed: &[&str]) -> Result<(),
     Ok(())
 }
 
-fn effect_str(effect: EffectClass) -> &'static str {
+pub(crate) fn effect_str(effect: EffectClass) -> &'static str {
     match effect {
         EffectClass::ReadOnly => "read_only",
         EffectClass::Mutating => "mutating",
     }
 }
 
-fn verdict_str(verdict: Verdict) -> &'static str {
+pub(crate) fn verdict_str(verdict: Verdict) -> &'static str {
     match verdict {
         Verdict::Changed => "changed",
         Verdict::Unchanged => "unchanged",
@@ -1065,14 +747,14 @@ fn verdict_str(verdict: Verdict) -> &'static str {
     }
 }
 
-fn refusal_name(op: &RegisteredOperation, code: u8) -> String {
+pub(crate) fn refusal_name(op: &RegisteredOperation, code: u8) -> String {
     op.refusal_codes
         .get(usize::from(code))
         .cloned()
         .unwrap_or_else(|| format!("CODE_{code}"))
 }
 
-fn op_value_json(v: OpValue<'_>) -> Value {
+pub(crate) fn op_value_json(v: OpValue<'_>) -> Value {
     match v {
         OpValue::Text(s) => Value::String(s.to_string()),
         OpValue::Int(n) => json!(n),
@@ -1080,7 +762,15 @@ fn op_value_json(v: OpValue<'_>) -> Value {
     }
 }
 
-fn to_owned_value(v: OpValue<'_>) -> OwnedValue {
+pub(crate) fn owned_value_json(v: &OwnedValue) -> Value {
+    match v {
+        OwnedValue::Text(s) => Value::String(s.clone()),
+        OwnedValue::Int(n) => json!(*n),
+        OwnedValue::Bool(b) => Value::Bool(*b),
+    }
+}
+
+pub(crate) fn to_owned_value(v: OpValue<'_>) -> OwnedValue {
     match v {
         OpValue::Text(s) => OwnedValue::Text(s.to_string()),
         OpValue::Int(n) => OwnedValue::Int(n),
@@ -1088,14 +778,44 @@ fn to_owned_value(v: OpValue<'_>) -> OwnedValue {
     }
 }
 
-fn hex_string(receipt: CommitReceipt) -> String {
+pub(crate) fn hex_string(receipt: CommitReceipt) -> String {
     let bytes = receipt.to_hex();
     core::str::from_utf8(&bytes)
         .expect("hex is ASCII")
         .to_string()
 }
 
-fn denial_json(denial: DelegationDenial) -> (&'static str, Value) {
+pub(crate) fn drift_detail(
+    actual_verdict: Verdict,
+    actual_changed_rows: usize,
+    actual_changed_fields: usize,
+    op: Option<&RegisteredOperation>,
+    commit_epoch: u64,
+) -> Value {
+    let actual_refusal_code = match (actual_verdict, op) {
+        (Verdict::Refused(code), Some(registered)) => Some(refusal_name(registered, code)),
+        (Verdict::Refused(code), None) => Some(format!("CODE_{code}")),
+        _ => None,
+    };
+    let next_action = match actual_verdict {
+        Verdict::Refused(_) | Verdict::Arguments => "adjust_args",
+        _ => "re_run_dry_run",
+    };
+    json!({
+        "actual_verdict": verdict_str(actual_verdict),
+        "actual_refusal_code": actual_refusal_code,
+        "actual_changed_rows": actual_changed_rows,
+        "actual_changed_fields": actual_changed_fields,
+        "commit_epoch": commit_epoch,
+        "next_action": next_action,
+    })
+}
+
+pub(crate) fn denial_json(
+    denial: DelegationDenial,
+    op: Option<&RegisteredOperation>,
+    commit_epoch: u64,
+) -> (&'static str, Value) {
     match denial {
         DelegationDenial::WriteNotPermitted => ("write_not_permitted", json!({})),
         DelegationDenial::ReceiptRequired => ("receipt_required", json!({})),
@@ -1105,11 +825,13 @@ fn denial_json(denial: DelegationDenial) -> (&'static str, Value) {
             actual_changed_fields,
         } => (
             "receipt_drifted",
-            json!({
-                "actual_verdict": verdict_str(actual_verdict),
-                "actual_changed_rows": actual_changed_rows,
-                "actual_changed_fields": actual_changed_fields,
-            }),
+            drift_detail(
+                actual_verdict,
+                actual_changed_rows,
+                actual_changed_fields,
+                op,
+                commit_epoch,
+            ),
         ),
         DelegationDenial::CollectionNotAllowed { collection } => (
             "collection_not_allowed",

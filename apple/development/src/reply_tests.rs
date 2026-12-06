@@ -110,6 +110,97 @@ impl Resident {
     }
 }
 
+#[test]
+fn mounted_position_lookup_uses_the_installed_publication() {
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("exact-apple-mounted-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let dir = Scratch(dir);
+    let entry = dir.0.join("app.contract");
+    let original =
+        "component App\n  view\n    column\n      text \"Original\" testId=\"original\"\n";
+    std::fs::write(&entry, original).unwrap();
+    let boot = || {
+        let compiled = Compiled::new(&entry).unwrap();
+        let engine = exact_apple_images::captured::both::E::compiled(&compiled, SESSION).unwrap();
+        Session::prepared::<true>(engine).unwrap()
+    };
+    let mut mounted = boot();
+    let revision = |session: &mut Session| {
+        let engine = &session.engine().unwrap().engine;
+        engine
+            .development_locations()
+            .unwrap()
+            .0
+            .contract_revision()
+            .unwrap()
+            .to_owned()
+    };
+    let old_revision = revision(&mut mounted);
+    let changed = original.replace(
+        "      text \"Original\"",
+        "      text \"Inserted\" testId=\"inserted\"\n      text \"Original\"",
+    );
+    assert_ne!(original, changed);
+    std::fs::write(&entry, changed).unwrap();
+    let mut rebuilt = boot();
+    let new_revision = revision(&mut rebuilt);
+    assert_ne!(old_revision, new_revision);
+    let mut resident = Resident::default();
+    for (original, line, expected) in [
+        (true, 4, "original"),
+        (false, 4, "inserted"),
+        (false, 5, "original"),
+    ] {
+        let session = if original { &mut mounted } else { &mut rebuilt };
+        let request = Record::MountedAt {
+            place: exact_session_host::SourcePosition {
+                file: "app.contract".into(),
+                line,
+                col: Some(7),
+            },
+            sites: vec![],
+            source_revision: if original {
+                old_revision.clone()
+            } else {
+                new_revision.clone()
+            },
+        };
+        let Answered::Located(Some(located)) = resident.request(session, request) else {
+            panic!("the Apple carrier must resolve the mounted position");
+        };
+        assert_eq!(located.file, "app.contract");
+        assert_eq!(located.position[..2], [line, 7]);
+        assert_eq!(located.nodes.len(), 1);
+        assert_eq!(located.sites, [located.nodes[0].site]);
+        assert_eq!(located.nodes[0].test_id.as_deref(), Some(expected));
+    }
+    let before = turns(&mut mounted);
+    resident.start(
+        &mut mounted,
+        Record::MountedAt {
+            place: exact_session_host::SourcePosition {
+                file: "app.contract".into(),
+                line: 4,
+                col: Some(7),
+            },
+            sites: vec![],
+            source_revision: new_revision,
+        },
+    );
+    let refused = resident.end(&mut mounted).unwrap_err();
+    assert!(
+        refused.contains("source differs") && refused.contains("reopen"),
+        "{refused}"
+    );
+    assert_eq!(turns(&mut mounted), before);
+}
+
 fn delivery(capability: &CapabilityInfo, text: &str) -> Record {
     Record::Reply {
         capability: capability.clone(),

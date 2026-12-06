@@ -1,6 +1,6 @@
 //! Source snapshots and the declaration a selection follows (LLP 1172.020 E7).
 use contract_syntax::{Attr, Expr, Node, Span};
-use exact_session_host::selection::{Identity, Place, StaleSelection};
+use exact_session_host::selection::{Identity, Place, SourceIdentity, StaleSelection};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -12,15 +12,16 @@ pub fn design_path(app: &Path) -> Option<PathBuf> {
     contract::design_path(&app.join("app.contract"))
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Sources {
     root: PathBuf,
     design: Option<String>,
     files: BTreeMap<String, File>,
     revision: String,
+    contract_revision: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct File {
     path: PathBuf,
     text: Option<Arc<str>>,
@@ -40,7 +41,20 @@ impl File {
 impl Sources {
     pub fn read(app: &Path) -> Result<Self, String> {
         let root = app.canonicalize().map_err(|e| e.to_string())?;
-        let mut sources = Self::read_in(&root, &[], |_| true, |error| error.to_string())?;
+        let mut sources = Self::read_in(
+            &root,
+            &[],
+            |_| true,
+            |error, sources| {
+                public_error(error, &root, |path| {
+                    let (index, source) = sources
+                        .iter()
+                        .enumerate()
+                        .find(|(_, source)| source.path == path)?;
+                    graph_name(index, source, &root).ok()
+                })
+            },
+        )?;
         if let Some(path) = design_path(&root) {
             sources.design = Some(
                 sources
@@ -62,54 +76,53 @@ impl Sources {
         overlays: &[(PathBuf, String)],
         refuse: impl Fn(contract::CompileError) -> String,
     ) -> Result<Self, String> {
-        Self::read_in(root, overlays, is_contract, refuse)
+        Self::read_in(root, overlays, is_contract, |error, _| refuse(error))
     }
 
     fn read_in(
         root: &Path,
         overlays: &[(PathBuf, String)],
         includes: impl Fn(&Path) -> bool,
-        refuse: impl Fn(contract::CompileError) -> String,
+        refuse: impl Fn(contract::CompileError, &[contract::Source]) -> String,
     ) -> Result<Self, String> {
         let graph = contract::with_contract_texts(overlays.to_vec(), || {
             contract::source_graph(&root.join("app.contract"))
         });
         if let Some(error) = graph.errors.into_iter().next() {
-            return Err(refuse(error));
+            return Err(refuse(error, &graph.sources));
         }
         let mut files: BTreeMap<String, File> = BTreeMap::new();
-        for (index, source) in graph.sources.into_iter().enumerate() {
-            let path = source.path;
+        for (index, source) in graph.sources.iter().enumerate() {
+            let path = &source.path;
             if matches!(
                 source.origin,
                 contract::Origin::Builtin | contract::Origin::Pinned(_)
-            ) || !includes(&path)
+            ) || !includes(path)
             {
                 continue;
             }
-            let name = if index == 0 {
-                "app.contract".into()
+            let name = graph_name(index, source, root)?;
+            let file = if let Some((_, text)) = overlays.iter().find(|(file, _)| file == path) {
+                File::new(path.clone(), text.as_bytes())
             } else {
-                source_name(&path, &source.origin, root)?
-            };
-            let file = if let Some((_, text)) = overlays.iter().find(|(file, _)| *file == path) {
-                File::new(path, text.as_bytes())
-            } else {
-                let bytes = std::fs::read(&path).map_err(|error| {
-                    if is_contract(&path) {
-                        refuse(contract::CompileError {
-                            pass: "use",
-                            id: "contract-unreadable".into(),
-                            message: error.to_string(),
-                            span: Span::default(),
-                            file: Some(path.as_path().into()),
-                            related: Box::new([]),
-                        })
+                let bytes = std::fs::read(path).map_err(|error| {
+                    if is_contract(path) {
+                        refuse(
+                            contract::CompileError {
+                                pass: "use",
+                                id: "contract-unreadable".into(),
+                                message: error.to_string(),
+                                span: Span::default(),
+                                file: Some(path.as_path().into()),
+                                related: Box::new([]),
+                            },
+                            &graph.sources,
+                        )
                     } else {
                         format!("{name}: {error}; restore this source before reopening")
                     }
                 })?;
-                File::new(path, &bytes)
+                File::new(path.clone(), &bytes)
             };
             if let Some(previous) = files.get(&name) {
                 if previous.path != file.path {
@@ -120,12 +133,12 @@ impl Sources {
             }
             files.insert(name, file);
         }
-        let revision = Self::graph_revision(&files);
         Ok(Self {
             root: root.into(),
             design: None,
+            revision: Self::graph_revision(&files, false),
+            contract_revision: Self::graph_revision(&files, true),
             files,
-            revision,
         })
     }
 
@@ -146,6 +159,12 @@ impl Sources {
         self.files
             .iter()
             .find_map(|(name, file)| (file.path == path).then_some(name.as_str()))
+    }
+
+    pub(crate) fn public_error(&self, error: contract::CompileError) -> String {
+        public_error(error, &self.root, |path| {
+            self.name_at(path).map(str::to_owned)
+        })
     }
 
     pub fn root(&self) -> &Path {
@@ -174,7 +193,7 @@ impl Sources {
             .collect()
     }
 
-    fn graph_revision(files: &BTreeMap<String, File>) -> String {
+    fn graph_revision(files: &BTreeMap<String, File>, contract_only: bool) -> String {
         let bytes = |name| {
             files
                 .get(name)
@@ -182,10 +201,16 @@ impl Sources {
                 .unwrap_or("")
                 .as_bytes()
         };
-        let base = exact_session_host::revision_of(bytes("app.forma"), bytes("app.contract"));
-        let additional = files
-            .iter()
-            .filter(|(name, _)| !matches!(name.as_str(), "app.forma" | "app.contract"));
+        let design = if contract_only {
+            &[][..]
+        } else {
+            bytes("app.forma")
+        };
+        let base = exact_session_host::revision_of(design, bytes("app.contract"));
+        let additional = files.iter().filter(|(name, file)| {
+            !matches!(name.as_str(), "app.forma" | "app.contract")
+                && (!contract_only || is_contract(&file.path))
+        });
         let mut graph = additional.peekable();
         if graph.peek().is_none() {
             return base;
@@ -202,6 +227,23 @@ impl Sources {
         &self.revision
     }
 
+    pub fn publication_contract_revision(&self) -> Result<String, String> {
+        let texts = self
+            .contracts()
+            .map(|(name, _, text)| {
+                text.map(|text| (name, text))
+                    .ok_or_else(|| format!("{name} is not UTF-8; repair the source"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(contract::contract_revision_label(
+            &contract::contract_revision(texts),
+        ))
+    }
+
+    pub(crate) fn contract_revision(&self) -> &str {
+        &self.contract_revision
+    }
+
     pub fn accept(&mut self, name: &str, text: &str) {
         let name = if name == "app.forma" {
             self.design.as_deref().unwrap_or(name)
@@ -214,7 +256,8 @@ impl Sources {
             .map_or_else(|| self.root.join(name), |file| file.path.clone());
         self.files
             .insert(name.into(), File::new(path, text.as_bytes()));
-        self.revision = Self::graph_revision(&self.files);
+        self.revision = Self::graph_revision(&self.files, false);
+        self.contract_revision = Self::graph_revision(&self.files, true);
     }
 
     /// Check the held inputs. The staged writer checks the file it will replace.
@@ -279,13 +322,74 @@ impl Sources {
         });
         Some(Identity {
             place,
+            use_id: None,
+            call: None,
+            enclosing: None,
             revision,
             keys,
             anchor,
         })
     }
 
+    pub(crate) fn caller(&self, place: Place) -> Option<SourceIdentity> {
+        let revision = self.file_revision(&place.file)?.into();
+        let slice = self.unique_slice(&place).map(str::to_owned);
+        Some(SourceIdentity {
+            place,
+            revision,
+            slice,
+        })
+    }
+
+    fn unique_slice(&self, place: &Place) -> Option<&str> {
+        let slice = self.slice(place).filter(|slice| !slice.is_empty())?;
+        let text = self.text(&place.file)?;
+        let parsed = contract_syntax::parse(text).ok()?;
+        let lines: Vec<_> = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(index, _)| index + 1))
+            .collect();
+        let offset = |line: u32, col: u32| lines[line as usize - 1] + col as usize - 1;
+        let mut matching = parsed
+            .components
+            .iter()
+            .chain(&parsed.members)
+            .flat_map(|component| Node::walk(&component.view))
+            .filter_map(|node| {
+                let Node::Use { span, .. } = node else {
+                    return None;
+                };
+                let end = parsed.names.extents.get(span).unwrap_or(span);
+                let start = offset(span.line, span.col);
+                let range = start..offset(end.line, end.end_col);
+                (text.get(range) == Some(slice)).then_some(start)
+            });
+        (matching.next() == Some(place.start as usize) && matching.next().is_none())
+            .then_some(slice)
+    }
+
+    pub(crate) fn slice(&self, place: &Place) -> Option<&str> {
+        self.text(&place.file)?
+            .get(place.start as usize..place.end as usize)
+    }
+
     pub fn resolve(&self, identity: &Identity) -> Result<Place, StaleSelection> {
+        if let Some(call) = &identity.call {
+            let revision = self.file_revision(&call.place.file).unwrap_or("missing");
+            if revision != call.revision
+                && !call
+                    .slice
+                    .as_deref()
+                    .is_some_and(|saved| self.unique_slice(&call.place) == Some(saved))
+            {
+                return Err(StaleSelection::use_changed(
+                    &call.place,
+                    &call.revision,
+                    revision,
+                ));
+            }
+        } else if identity.use_id.is_some() {
+            return Err(StaleSelection::new(identity, "caller identity unavailable"));
+        }
         let revision = self
             .file_revision(&identity.place.file)
             .unwrap_or("missing");
@@ -354,6 +458,39 @@ pub(crate) fn test_ids(file: &contract_syntax::File) -> impl Iterator<Item = (Sp
 }
 
 /// Match the compiler's public identity for reached package files.
+fn graph_name(index: usize, source: &contract::Source, root: &Path) -> Result<String, String> {
+    if index == 0 {
+        return Ok("app.contract".into());
+    }
+    source_name(&source.path, &source.origin, root)
+}
+
+fn public_error(
+    mut error: contract::CompileError,
+    app: &Path,
+    name: impl Fn(&Path) -> Option<String>,
+) -> String {
+    if let Some(path) = error.file.take() {
+        let public = name(&path).or_else(|| {
+            // A missing design has no row in the source graph.
+            (error.id == "forma-unreadable")
+                .then(|| source_name(&path, &contract::Origin::App, app).ok())
+                .flatten()
+        });
+        if path.is_absolute() {
+            error.message = error.message.replace(
+                path.to_string_lossy().as_ref(),
+                public.as_deref().unwrap_or("the source file"),
+            );
+        }
+        error.file = public.map(PathBuf::from).map(PathBuf::into_boxed_path);
+    }
+    for related in &mut error.related {
+        related.file = related.file.as_deref().and_then(&name).map(PathBuf::from);
+    }
+    error.to_string()
+}
+
 fn source_name(path: &Path, origin: &contract::Origin, app: &Path) -> Result<String, String> {
     let package = match origin {
         contract::Origin::Package { root, .. } => Some(root.as_path()),
@@ -401,6 +538,8 @@ pub struct Shift {
     start: u32,
     end: u32,
     delta: i64,
+    graph: Option<(String, String)>,
+    held: Option<(Identity, Option<String>)>,
 }
 
 impl Shift {
@@ -413,44 +552,97 @@ impl Shift {
 
     pub fn new(file: &str, before: &str, after: &str, [start, end]: [u32; 2]) -> Self {
         let revision = |text: &str| exact_session_host::revision_of(&[], text.as_bytes());
+        let delta = after.len() as i64 - before.len() as i64;
         Self {
             file: file.into(),
             before: revision(before),
             after: revision(after),
             start,
             end,
-            delta: after.len() as i64 - before.len() as i64,
+            delta,
+            graph: None,
+            held: None,
+        }
+    }
+
+    pub(crate) fn with_graph(mut self, graph: Option<(String, String)>) -> Self {
+        self.graph = graph;
+        self
+    }
+
+    /// The selection this edit was made through, as proved at the edit's sources.
+    pub(crate) fn with_held(mut self, held: Option<(Identity, Option<String>)>) -> Self {
+        self.held = held;
+        self
+    }
+
+    pub(crate) fn held(&self) -> Option<&(Identity, Option<String>)> {
+        self.held.as_ref()
+    }
+
+    pub(crate) fn advance_graph<'a>(&'a self, revision: &'a str) -> &'a str {
+        match &self.graph {
+            Some((before, after)) if before == revision => after,
+            _ => revision,
         }
     }
 
     pub fn apply(&self, identity: &mut Identity) -> Result<(), StaleSelection> {
-        self.move_place(identity, &self.before, &self.after, self.end, self.delta)
+        self.shift(identity, false)
     }
 
     pub fn revert(&self, identity: &mut Identity) -> Result<(), StaleSelection> {
-        self.move_place(
-            identity,
-            &self.after,
-            &self.before,
-            (i64::from(self.end) + self.delta) as u32,
-            -self.delta,
-        )
+        self.shift(identity, true)
+    }
+
+    fn shift(&self, identity: &mut Identity, reverse: bool) -> Result<(), StaleSelection> {
+        self.move_place(&mut identity.place, &mut identity.revision, None, reverse)?;
+        if let Some(call) = &mut identity.call {
+            self.move_place(
+                &mut call.place,
+                &mut call.revision,
+                Some(&mut call.slice),
+                reverse,
+            )?;
+        }
+        for call in identity.enclosing.iter_mut().flatten() {
+            self.move_place(
+                &mut call.place,
+                &mut call.revision,
+                Some(&mut call.slice),
+                reverse,
+            )?;
+        }
+        Ok(())
     }
 
     fn move_place(
         &self,
-        identity: &mut Identity,
-        before: &str,
-        after: &str,
-        end: u32,
-        delta: i64,
+        place: &mut Place,
+        revision: &mut String,
+        caller: Option<&mut Option<String>>,
+        reverse: bool,
     ) -> Result<(), StaleSelection> {
-        let place = &mut identity.place;
-        if place.file != self.file || identity.revision != before {
+        let (before, after, end, delta) = if reverse {
+            (
+                &self.after,
+                &self.before,
+                (i64::from(self.end) + self.delta) as u32,
+                -self.delta,
+            )
+        } else {
+            (&self.before, &self.after, self.end, self.delta)
+        };
+        if place.file != self.file || revision != before {
             return Ok(());
         }
         if self.start < end && self.start <= place.start && place.end <= end {
-            return Err(StaleSelection::new(identity, after));
+            return Err(StaleSelection::at(place, revision, after));
+        }
+        if let Some(slice) = caller {
+            // An accepted edit proves the displaced extent in its result. It can also
+            // create a second occurrence, so it cannot carry the old uniqueness proof.
+            *slice = None;
         }
         if place.start >= end {
             place.start = (i64::from(place.start) + delta) as u32;
@@ -458,7 +650,7 @@ impl Shift {
         if place.end >= end {
             place.end = (i64::from(place.end) + delta) as u32;
         }
-        identity.revision = after.into();
+        *revision = after.into();
         Ok(())
     }
 }

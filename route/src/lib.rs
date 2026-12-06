@@ -30,6 +30,8 @@ use alloc::vec::Vec;
 use core::fmt;
 use serde::{Deserialize, Serialize};
 
+/// Re-exported pure location table, typed schema, and static redirect primitives (`LLP 1212` D1).
+pub use exact_location as loc;
 pub use location::{
     canonical, encode_uri_component, fragment_id, fragment_of, location_of, protocol_location_of,
     search_param,
@@ -40,8 +42,8 @@ pub use project::{
 #[cfg(debug_assertions)]
 pub use router::TableWork;
 pub use router::{
-    back, depth, go, open, params, push, replace, replace_entity, reset, root, select, stack, top,
-    CheckedTable,
+    back, depth, dismiss, dismiss_group, go, open, params, push, replace, replace_entity, reset,
+    root, select, stack, top, CheckedTable,
 };
 pub use table::{encode_route_segment, PatternIndex};
 

@@ -1,9 +1,14 @@
 //! The development side table joins the session's inspected node to its compiler site.
 use super::*;
 use exact_engine_api::Site;
+use exact_session_host::{Located, SourcePosition};
 
 fn failure(why: impl Into<String>) -> Diagnostic {
     explained(ids::SESSION_REFUSED, why)
+}
+
+fn ios(host: Option<&str>) -> bool {
+    host.and_then(|host| host.split('#').next()) == Some("ios")
 }
 
 pub(super) fn site(
@@ -61,7 +66,7 @@ pub fn provenance(request: &Request) -> Outcome {
     run(request, |r, client| {
         let subject = selection::subject(r, client)?;
         subject.check_source(&r.cwd)?;
-        let (nodes, table) = development(r)?;
+        let (nodes, table) = development(r, None)?;
         let mut parts = subject.address.rsplitn(3, ':');
         let parsed = (|| {
             Some((
@@ -101,66 +106,164 @@ pub fn provenance(request: &Request) -> Outcome {
 
 /// The count of the app's plan nodes and its development side table, compiled from the source
 /// as it is now.
-fn development(r: &Request) -> Result<(usize, contract::DevelopmentTable), Diagnostic> {
-    let (plan, map) = contract::compile_path_mapped(&r.cwd.join("app.contract"))
-        .map_err(|e| failure(e.to_string()))?;
+fn development(
+    r: &Request,
+    sources: Option<&crate::authored::Sources>,
+) -> Result<(usize, contract::DevelopmentTable), Diagnostic> {
+    let entry = sources
+        .map_or(r.cwd.as_path(), |sources| sources.root())
+        .join("app.contract");
+    let (plan, map) = if r.host == Some("web") {
+        contract::compile_path_mapped_with_omissions(&entry, true)
+    } else {
+        contract::compile_path_mapped(&entry)
+    }
+    .map_err(|error| {
+        failure(match sources {
+            Some(sources) => sources.public_error(error),
+            None => error.to_string(),
+        })
+    })?;
     let bytes = plan.encode();
     let table = map.development_table(&bytes, &r.cwd).map_err(failure)?;
     let table = contract::SourceMap::read_development_table(&table, &bytes).map_err(failure)?;
     Ok((plan.nodes.len(), table))
 }
 
-/// `file:line:col`, or `file:line` at the line's first character that is not blank.
-fn position(r: &Request, place: &str) -> Option<(String, u32, u32)> {
-    let mut parts = place.rsplitn(3, ':');
-    let (last, middle) = (parts.next()?.parse::<u32>().ok()?, parts.next()?);
-    if let (Ok(line), Some(file)) = (middle.parse::<u32>(), parts.next()) {
-        return Some((file.into(), line, last));
-    }
-    let text = std::fs::read_to_string(r.cwd.join(middle)).ok()?;
-    let line = text.lines().nth((last as usize).checked_sub(1)?)?;
-    let col = line.len() - line.trim_start().len() + 1;
-    Some((middle.into(), last, col as u32))
+/// Parse an authored position, leaving omitted columns for the carrier's source.
+fn position(place: &str) -> Option<SourcePosition> {
+    let (prefix, last) = place.rsplit_once(':')?;
+    let last = last.parse().ok()?;
+    let explicit = prefix
+        .rsplit_once(':')
+        .and_then(|(file, line)| Some((file, line.parse().ok()?)));
+    let (file, line, col) = explicit.map_or((prefix, last, None), |(file, line)| {
+        (file, line, Some(last))
+    });
+    (!file.is_empty()).then(|| SourcePosition {
+        file: file.into(),
+        line,
+        col,
+    })
 }
 
-/// Every node of the current scene that the declaration at a source place made (LLP 1172.025
-/// A4): the inverse of `inspect`. The place selects the smallest declarations containing it,
-/// as `provenance` does; each of their plan sites answers every node mounted from it, a list
-/// row's with the row keys it is under. A place that is no declaration is refused by name; a
-/// declaration with nothing mounted now answers no nodes and says so.
+fn web_lookup(
+    r: &Request,
+    client: &Client,
+    mut at: SourcePosition,
+) -> Result<Option<Located>, Diagnostic> {
+    let revision = || crate::authored::Sources::read(&r.cwd).map_err(failure);
+    let local = (|| {
+        let sources = revision()?;
+        let col = at
+            .resolve_column(|file| sources.text(file))
+            .ok_or_else(|| {
+                explained(
+                    ids::SESSION_NO_TARGET,
+                    "give a position in the page's authored source",
+                )
+            })?;
+        let texts = sources
+            .contracts()
+            .filter_map(|(_, path, text)| Some((path.to_owned(), text?.to_owned())))
+            .collect();
+        let (_, table) = contract::with_contract_texts(texts, || {
+            let compile = || development(r, Some(&sources));
+            match sources.app_design().map_err(failure)? {
+                Some((path, text)) => contract::with_design_text(path, text.to_owned(), compile),
+                None => compile(),
+            }
+        })?;
+        if sources.revision() != revision()?.revision() {
+            return Err(failure(
+                "the app's source changed during lookup; reopen the page and retry",
+            ));
+        }
+        Ok((col, table, sources))
+    })();
+    let (col, table, sources) = local.or_else(|refused| {
+        on(client, "web", Record::Revisions)?;
+        Err(refused)
+    })?;
+    let declared = table.nodes_at(&at.file, at.line, col);
+    let sites: Vec<_> = declared.iter().map(|(site, _)| *site).collect();
+    let mounted = Record::MountedAt {
+        place: at,
+        sites: sites.clone(),
+        source_revision: sources.revision().into(),
+    };
+    match on(client, "web", mounted)? {
+        Hosted::Located(located) => Ok(located),
+        Hosted::Mounted(nodes) => Ok(declared.first().map(|(_, at)| Located {
+            file: at.path.clone(),
+            range: at.range,
+            position: at.position,
+            sites,
+            nodes,
+        })),
+        other => Err(super::other(other)),
+    }
+}
+
+/// Every mounted node made by the smallest declaration containing a source place
+/// (LLP 1172.025 A4). A declaration can have no mounted nodes.
 pub fn lookup(request: &Request) -> Outcome {
     run(request, |r, client| {
-        let (_, table) = development(r)?;
         let subject = target(r);
         let no = |why: String| explained(ids::SESSION_NO_TARGET, why);
-        let parsed = position(r, subject);
-        let declared = (parsed.as_ref()).map_or(vec![], |(f, l, c)| table.nodes_at(f, *l, *c));
-        let sites: Vec<u64> = declared.iter().map(|(site, _)| *site).collect();
-        // Asked even for no site, so that a refusal states the checkpoint of the host aimed at.
-        let nodes = match r.host {
-            Some(host) => match on(client, host, Record::Mounted(sites.clone()))? {
-                Hosted::Mounted(nodes) => nodes,
-                other => return Err(super::other(other)),
-            },
-            None => ask(
-                client,
-                Op::Mounted(sites.clone()),
-                pick!(Answer::Mounted, m => m),
-            )?,
-        };
-        let (file, line, col) = parsed.ok_or_else(|| {
-            no(format!(
-                "`{subject}` is no source place; give file:line:col or file:line"
-            ))
-        })?;
-        let Some((_, at)) = declared.first() else {
+        let Some(mut at) = position(subject) else {
+            if let Some(host) = r.host {
+                on(client, host, Record::Revisions)?;
+            }
             return Err(no(format!(
-                "{file}:{line}:{col} is no declaration that makes a node; choose a place inside a view's element"
+                "`{subject}` is no source place; give file:line:col or file:line"
             )));
         };
-        let declaration = place(&at.path, at.range, at.position);
-        let [line, col, end_line, end_col] = at.position;
-        let mut text = format!("{}:{line}:{col}-{end_line}:{end_col}", at.path);
+        let absent = || {
+            no(format!(
+                "`{subject}` is no declaration that makes a node; choose a place inside a view's element"
+            ))
+        };
+        let located = match r.host {
+            Some("web") => web_lookup(r, client, at)?,
+            Some(host) => {
+                let source_revision = if ios(Some(host)) && at.col.is_none() {
+                    let local = (|| {
+                        let sources = crate::authored::Sources::read(&r.cwd).map_err(failure)?;
+                        // A line the local source lacks is still sent with its revision: the
+                        // carrier refuses a stale source before it says nothing is there.
+                        at.resolve_column(|file| sources.text(file));
+                        sources.publication_contract_revision().map_err(failure)
+                    })();
+                    local.or_else(|refused| {
+                        on(client, host, Record::Revisions)?;
+                        Err(refused)
+                    })?
+                } else {
+                    String::new()
+                };
+                let mounted = Record::MountedAt {
+                    place: at,
+                    sites: Vec::new(),
+                    source_revision,
+                };
+                match on(client, host, mounted)? {
+                    Hosted::Located(located) => located,
+                    other => return Err(super::other(other)),
+                }
+            }
+            None => ask(client, Op::MountedAt(at), pick!(Answer::Located, m => m))?,
+        };
+        let Located {
+            file,
+            range,
+            position,
+            sites,
+            nodes,
+        } = located.ok_or_else(absent)?;
+        let declaration = place(&file, range, position);
+        let [line, col, end_line, end_col] = position;
+        let mut text = format!("{file}:{line}:{col}-{end_line}:{end_col}");
         if nodes.is_empty() {
             text += " is a declaration with no node mounted now\n";
         }
@@ -188,20 +291,71 @@ pub(super) fn inspection(
     file: &str,
     site: &Site,
     subject: &selection::Subject,
-) -> Result<(Value, Vec<Value>), Diagnostic> {
-    let (plan, map) = contract::compile_path_mapped(&r.cwd.join("app.contract"))
-        .map_err(|e| failure(e.to_string()))?;
+    sources: &crate::authored::Sources,
+) -> Result<(Value, Vec<Value>, Option<Value>), Diagnostic> {
+    let verify = ios(r.host) && site.instance.is_some();
+    let changed = || {
+        failure(format!(
+            "{file}: the source differs from the mounted publication; reopen the app"
+        ))
+    };
+    if verify {
+        let local = sources.publication_contract_revision().map_err(failure)?;
+        if site.contract_revision.as_deref() != Some(&local) {
+            return Err(changed());
+        }
+    }
+    let (plan, map) = contract::compile_path_mapped(&sources.root().join("app.contract"))
+        .map_err(|error| failure(sources.public_error(error)))?;
     let bytes = plan.encode();
     let table = map.development_table(&bytes, &r.cwd).map_err(failure)?;
     let rows: Value =
         serde_json::from_str(&map.json(&bytes)).map_err(|e| internal(&e.to_string()))?;
     let table =
         contract::SourceMap::read_development_table(&table, &plan.encode()).map_err(failure)?;
+    // A same-length source edit keeps every extent: only the digest tells the two apart.
+    if (verify || site.contract_revision.is_some())
+        && table.contract_revision() != site.contract_revision.as_deref()
+    {
+        return Err(changed());
+    }
+    let caller = site
+        .instance
+        .as_ref()
+        .map(|instance| {
+            let id = exact_plan::ComponentUsesId(instance.use_id);
+            let at = table
+                .component_use(id)
+                .filter(|at| {
+                    let file = instance.file.as_deref();
+                    at.range == [instance.source.start, instance.source.end]
+                        && if verify {
+                            file == Some(&at.path)
+                        } else {
+                            file.is_none_or(|file| file == at.path)
+                        }
+                })
+                .ok_or_else(|| {
+                    failure(
+                        "the component use differs from the inspected publication; reopen the app",
+                    )
+                })?;
+            let def = plan
+                .component_uses
+                .get(id.0 as usize)
+                .ok_or_else(changed)?
+                .def;
+            Ok::<_, Diagnostic>((def, place(&at.path, at.range, at.position)))
+        })
+        .transpose()?;
+    let definition = caller.as_ref().map(|(def, _)| *def);
     let (id, at) = (0..plan.nodes.len())
         .find_map(|id| {
             let at = table.get(0, id as u64)?;
-            (at.path == file && at.range == [site.source.start, site.source.end])
-                .then_some((id, at))
+            (at.path == file
+                && at.range == [site.source.start, site.source.end]
+                && definition.is_none_or(|def| map.node_component(id) == Some(def)))
+            .then_some((id, at))
         })
         .ok_or_else(|| {
             failure("the source differs from the inspected publication; reopen the app")
@@ -271,15 +425,19 @@ pub(super) fn inspection(
             None => {
                 let mut at = binding["at"].clone();
                 if let Some(file) = at["file"].as_str() {
-                    let public = Path::new(file).strip_prefix(&r.cwd).map_err(|_| {
-                        failure("the style is outside the app; inspect its package design")
+                    let public = sources.name_at(Path::new(file)).ok_or_else(|| {
+                        failure("the style has no public source name; inspect its package design")
                     })?;
-                    at["file"] = json!(public.to_string_lossy());
+                    at["file"] = json!(public);
                 }
                 json!({"kind":if binding["origin"] == "own" {"literal"} else {"rule"},"place":at})
             }
         };
         styles.push(json!({"property":property,"value":value,"origin":origin}));
     }
-    Ok((place(file, at.range, at.position), styles))
+    Ok((
+        place(file, at.range, at.position),
+        styles,
+        caller.map(|(_, at)| at),
+    ))
 }

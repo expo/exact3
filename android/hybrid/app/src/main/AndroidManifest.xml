@@ -13,6 +13,7 @@
         <activity
             android:name="exact.android.ExactActivity"
             android:exported="true"
+            android:windowSoftInputMode="stateHidden|adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -143,6 +143,37 @@ fn first_use(file: &File, device: &Device) -> Option<(Span, String)> {
         })
 }
 
+fn read_literals(path: &Path) -> Option<Vec<literals::Lit>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    literals::literals(&text, path.extension().is_some_and(|e| e == "ts"))
+}
+
+/// Kept secret names declared as literal data-module grants.
+pub(crate) fn kept_names(root: &Path) -> Vec<String> {
+    let entry = root.join("app.ts");
+    let (entry, typescript) = if entry.is_file() {
+        (entry, true)
+    } else if root.join("data/Cargo.toml").is_file() {
+        (root.join("data/src/lib.rs"), false)
+    } else {
+        return Vec::new();
+    };
+    let allowed = read_literals(&entry)
+        .into_iter()
+        .flatten()
+        .filter(|lit| lit.grant && !lit.joined)
+        .collect::<Vec<_>>();
+    let [literal] = allowed.as_slice() else {
+        return Vec::new();
+    };
+    let Some(text) = literals::decode_grant(&literal.text, typescript) else {
+        return Vec::new();
+    };
+    exact_runner::grants::parse(&text)
+        .map(|grants| grants.secrets().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
 /// The warnings for `file` in the app at `root`.
 pub(crate) fn check(file: &File, root: &Path, strings: Option<&Strings>) -> Vec<CompileError> {
     if !root.join("app.json").is_file() {
@@ -168,16 +199,14 @@ pub(crate) fn check(file: &File, root: &Path, strings: Option<&Strings>) -> Vec<
     }
     // Every file's string literals, or none when one cannot be read with
     // certainty: then a grant may be in it, and nothing is said.
-    let Some(lits) = files.iter().try_fold(Vec::new(), |mut all, path| {
-        let text = std::fs::read_to_string(path).ok()?;
-        all.extend(literals::literals(
-            &text,
-            path.extension().is_some_and(|e| e == "ts"),
-        )?);
-        Some(all)
-    }) else {
+    let Some(lits) = files
+        .iter()
+        .map(|path| read_literals(path))
+        .collect::<Option<Vec<_>>>()
+    else {
         return Vec::new();
     };
+    let lits: Vec<_> = lits.into_iter().flatten().collect();
     let typescript = root.join("app.ts").is_file();
     let base = strings.map_or("en", |s| s.base.as_str());
     let warn = |span, message| CompileError {
@@ -338,34 +367,25 @@ fn module_uses(file: &File) -> Vec<(Vec<String>, Span, String)> {
         if grants.is_empty() || seen.contains(&(m.extension.as_str(), grants.clone())) {
             continue;
         }
-        fn sends(stmts: &[Stmt], name: &str) -> Option<Span> {
-            stmts.iter().find_map(|s| match s {
-                Stmt::Send { source, span, .. } if source == name => Some(*span),
-                // A send that answers nothing is a statement (LLP 1133.004 D5).
-                Stmt::Command { name: n, span, .. } if n == name => Some(*span),
-                Stmt::If {
-                    then, otherwise, ..
-                } => sends(then, name).or_else(|| sends(otherwise, name)),
-                Stmt::Match { some, none, .. } => {
-                    sends(&some.1, name).or_else(|| sends(none, name))
-                }
-                Stmt::Call { body, .. } => sends(body, name),
-                _ => None,
-            })
-        }
-        let used = (file.components.iter())
-            .flat_map(|c| &c.resources)
-            .find(|r| r.source == m.name)
-            .map(|r| r.span)
-            .or_else(|| {
-                (file.components.iter())
-                    .flat_map(|c| &c.actions)
-                    .find_map(|a| sends(&a.body, &m.name))
-            });
+        let used = source_use(file, &m.name, true);
         if let Some(span) = used {
             seen.push((&m.extension, grants.clone()));
             out.push((grants, span, format!("`{}`", m.declared)));
         }
     }
     out
+}
+
+pub(crate) fn source_use(file: &File, name: &str, commands: bool) -> Option<Span> {
+    file.components
+        .iter()
+        .flat_map(|c| &c.resources)
+        .find(|r| r.source == name)
+        .map(|r| r.span)
+        .or_else(|| {
+            file.components
+                .iter()
+                .flat_map(|c| &c.actions)
+                .find_map(|a| contract_lower::send_using(&a.body, name, commands))
+        })
 }

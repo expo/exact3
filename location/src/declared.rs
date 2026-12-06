@@ -12,7 +12,28 @@ pub struct Declared<'a> {
     pub pattern: &'a str,
     /// The index of the parent row.
     pub parent: Option<usize>,
+    pub tab: bool,
     pub notfound: bool,
+}
+
+const MAIN_ONLY: &[Place<'static>] = &[Place::Main];
+const MAIN_AND_CONTEXT: &[Place<'static>] = &[Place::Main, Place::Context];
+
+fn ancestor_tab<'a>(
+    rows: &[Declared<'a>],
+    start: usize,
+    tab_contexts: &[&'a str],
+) -> Option<&'a str> {
+    let mut current = rows.get(start)?.parent;
+    for _ in 0..rows.len() {
+        let idx = current?;
+        let row = rows.get(idx)?;
+        if row.tab && tab_contexts.contains(&row.name) {
+            return Some(row.name);
+        }
+        current = row.parent;
+    }
+    tab_contexts.first().copied()
 }
 
 /// One typed parameter declaration attached to a declared route row (`LLP 1209` D1).
@@ -73,21 +94,45 @@ fn with_table_typed<T>(
             out
         })
         .collect();
-    let routes: Vec<_> = rows
+    let tab_contexts: Vec<&str> = rows
         .iter()
         .zip(&param_defs)
-        .filter(|(r, _)| !r.notfound)
-        .map(|(r, params)| Route {
-            name: r.name,
-            pattern: r.pattern,
-            params,
-            places: &[Place::Main],
-            contexts: &[],
-            default_context: None,
-            outlets: &[],
-            // A parent index past the rows names no row, which the table refuses.
-            parent: r.parent.map(|p| rows.get(p).map_or("", |r| r.name)),
-            presentation: Presentation::Column,
+        .filter(|(r, ps)| !r.notfound && r.tab && !ps.iter().any(|p| p.required))
+        .map(|(r, _)| r.name)
+        .collect();
+    let has_tab_contexts = tab_contexts.len() >= 2;
+    let routes: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .zip(&param_defs)
+        .filter(|((_, r), _)| !r.notfound)
+        .map(|((idx, r), params)| {
+            let is_context_tab = has_tab_contexts && r.tab && tab_contexts.contains(&r.name);
+            let allows_context = has_tab_contexts && !r.tab;
+            Route {
+                name: r.name,
+                pattern: r.pattern,
+                params,
+                places: if is_context_tab {
+                    MAIN_AND_CONTEXT
+                } else {
+                    MAIN_ONLY
+                },
+                contexts: if allows_context {
+                    tab_contexts.as_slice()
+                } else {
+                    &[]
+                },
+                default_context: if allows_context {
+                    ancestor_tab(rows, idx, &tab_contexts)
+                } else {
+                    None
+                },
+                outlets: &[],
+                // A parent index past the rows names no row, which the table refuses.
+                parent: r.parent.map(|p| rows.get(p).map_or("", |r| r.name)),
+                presentation: Presentation::Column,
+            }
         })
         .collect();
     let table = Routes::new(&routes)?;
@@ -103,13 +148,14 @@ fn with_table<T>(
     with_table_typed(rows, params, queries, &[], f)
 }
 
-/// Canonicalize `raw` against a declared route table supporting typed parameter schemas
-/// and optional `#fragment` preservation (`LLP 1209` D1).
-pub fn canonical_typed(
+/// Resolve static redirects and canonicalize `raw` against a declared route table with typed
+/// parameter schemas, E5 tab contexts, and optional `#fragment` preservation (`LLP 1212` D1).
+pub fn canonical_resolved(
     rows: &[Declared<'_>],
     params: &[&str],
     queries: &[&str],
     typed_params: &[DeclaredParam<'_>],
+    redirects: &[Redirect<'_>],
     allow_fragment: bool,
     raw: Option<&str>,
 ) -> Result<String, Refusal> {
@@ -119,9 +165,36 @@ pub fn canonical_typed(
         queries,
         typed_params,
         |table, param_defs, routes| {
+            let redirect_table = if redirects.is_empty() {
+                None
+            } else {
+                Some(RedirectTable::new(table, redirects)?)
+            };
             let Some(url) = raw else {
                 return Ok(String::new());
             };
+            if !allow_fragment && url.contains('#') {
+                return Err(crate::model::refuse(
+                    Reason::Syntax,
+                    "fragment",
+                    "use an origin-relative path without a fragment or backslash",
+                ));
+            }
+            if let Some(rt) = &redirect_table {
+                match rt.resolve(url) {
+                    Ok(resolved) => {
+                        return if allow_fragment {
+                            Ok(resolved.url)
+                        } else {
+                            table.url(&resolved.location)
+                        };
+                    }
+                    Err(error) if error.reason == Reason::UnknownRoute => {
+                        // Fall through to notfound handling below.
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
             let open = |t: &Routes<'_>, u: &str| {
                 if allow_fragment {
                     t.open_with_fragment(u)
@@ -142,15 +215,19 @@ pub fn canonical_typed(
                     let Some(i) = rows.iter().position(|r| r.notfound) else {
                         return Err(error);
                     };
-                    let Some(first) = routes.first() else {
+                    let Some(_first) = routes.first() else {
                         return Err(undeclared());
                     };
                     let fallback = [Route {
                         name: "notfound",
                         pattern: "/",
                         params: &param_defs[i],
+                        places: MAIN_ONLY,
+                        contexts: &[],
+                        default_context: None,
+                        outlets: &[],
                         parent: None,
-                        ..first.clone()
+                        presentation: Presentation::Column,
                     }];
                     let (base, frag) = if allow_fragment {
                         match url.split_once('#') {
@@ -177,6 +254,27 @@ pub fn canonical_typed(
                 Err(error) => Err(error),
             }
         },
+    )
+}
+
+/// Canonicalize `raw` against a declared route table supporting typed parameter schemas
+/// and optional `#fragment` preservation (`LLP 1209` D1).
+pub fn canonical_typed(
+    rows: &[Declared<'_>],
+    params: &[&str],
+    queries: &[&str],
+    typed_params: &[DeclaredParam<'_>],
+    allow_fragment: bool,
+    raw: Option<&str>,
+) -> Result<String, Refusal> {
+    canonical_resolved(
+        rows,
+        params,
+        queries,
+        typed_params,
+        &[],
+        allow_fragment,
+        raw,
     )
 }
 

@@ -606,15 +606,12 @@ impl OriginState {
 
     /// Install the checked product's projected-order entries before its first read.
     #[inline]
-    pub fn with_projected_order(mut self, links: Option<&'static ProjectedOrderLinks>) -> Self {
-        self.projected = links.map(|links| {
-            let (field, descending) = self
-                .declaration
-                .projected_order()
-                .expect("product links match the admitted declaration");
-            let index = field.0 as usize - (self.declaration.key.0 as usize - self.key_index);
-            (Order { index, descending }, links)
-        });
+    pub fn with_projected_order(
+        mut self,
+        selection: Option<(usize, bool, &'static ProjectedOrderLinks)>,
+    ) -> Self {
+        self.projected =
+            selection.map(|(index, descending, links)| (Order { index, descending }, links));
         self
     }
 

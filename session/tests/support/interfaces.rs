@@ -21,8 +21,8 @@ pub const NOTES: App = App {
     target: "not-found",
     token_target: "not-found-title",
     token: "note.ink",
-    declaration: "column navigationKey=`${e.id}` position=\"absolute\" inset=0 gap=8 testId=\"not-found\"",
-    inner: "          column navigationKey=`${e.id}` position=\"absolute\" inset=0 gap=8 testId=\"not-found\"",
+    declaration: "column position=\"absolute\" inset=0 gap=8 testId=\"not-found\"",
+    inner: "    column position=\"absolute\" inset=0 gap=8 testId=\"not-found\"",
 };
 
 #[path = "walk-fixtures.rs"]

@@ -182,7 +182,7 @@ fn run(
     let make = move || match built {
         Built::Host(build) => build(&bytes, crate::SESSION),
         Built::Development => {
-            let compiled = Compiled::new(&path)?;
+            let compiled = Compiled::for_verification(&path)?;
             if compiled.plan().encode() != bytes {
                 return Err("the app changed during verification".into());
             }

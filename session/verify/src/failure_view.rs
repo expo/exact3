@@ -1,4 +1,5 @@
 //! Observe a failure load through the runner's committed frames.
+use contract::resolved_use::{ResolvedNode, UseViews};
 use exact_engine_interim::{Answering, Interim};
 use exact_kernel::PropId;
 use exact_plan::{BindingKind, Code, Opcode, Plan, RegionKind};
@@ -34,28 +35,31 @@ impl Target {
     }
 }
 
-struct Observer {
+struct Observer<'a, 'p> {
+    node: &'a ResolvedNode<'a, 'p>,
     target: Target,
     hit: Cell<bool>,
     depth: Cell<u8>,
     remaining: Cell<u32>,
 }
 
-impl Demand for Observer {
+impl Demand for Observer<'_, '_> {
     fn derive(&self, index: u32, env: &Env<'_>, pc: usize) -> Result<Outcome, Trap> {
         let depth = self.depth.get();
         if depth == 64 {
             return Err(Trap::CallDepth { pc });
         }
         let row = env.plan.derives.get(index as usize).ok_or(Trap::Malformed { pc })?;
-        let frames = env
-            .plan
-            .owner_frames(env.frames, row.owner, |f| f.region)
-            .ok_or(Trap::BadScope { pc, depth: 0 })?;
+        let (code, frames) = if let Some((_, code)) = self.node.argument(index) {
+            (code, self.node.caller_frames(env.frames))
+        } else {
+            (row.body, env.plan.owner_frames(env.frames, row.owner, |f| f.region))
+        };
+        let frames = frames.ok_or(Trap::BadScope { pc, depth: 0 })?;
         let remaining = self.remaining.get().checked_sub(1).ok_or(Trap::CallLimit { pc })?;
         self.remaining.set(remaining);
         self.depth.set(depth + 1);
-        let result = vm::eval(env.plan.code(row.body), &Env { frames, ..*env }, &[]);
+        let result = vm::eval(env.plan.code(code), &Env { frames, ..*env }, &[]);
         self.depth.set(depth);
         let mut outcome = result?;
         if !row.unsettled {
@@ -87,12 +91,13 @@ pub fn failure_read<S: Answering>(
 ) -> Result<bool, String> {
     let shown = schema.read(engine)?;
     engine.read_development(|runner, plan, _| {
+        let views = UseViews::new(plan);
         for node in shown.visible() {
-            let Some((site, _)) = runner.site_of(node) else { continue };
-            let row = plan.node(site);
             let observed = runner
-                .read_at(node, |env| -> Result<bool, String> {
+                .read_at_site(node, |site, use_id, env| -> Result<bool, String> {
+                    let Some(view) = views.resolve(site, use_id) else { return Ok(false) };
                     let observer = Observer {
+                        node: &view,
                         target,
                         hit: Cell::new(false),
                         depth: Cell::new(0),
@@ -110,7 +115,7 @@ pub fn failure_read<S: Answering>(
                             Err(_) => Ok(false),
                         }
                     };
-                    for binding in row.bindings.iter().map(|id| plan.binding(id)) {
+                    for binding in view.bindings() {
                         if binding.kind == BindingKind::Prop && binding.id == PropId::TestId as u16
                         {
                             continue;
@@ -119,9 +124,8 @@ pub fn failure_read<S: Answering>(
                             return Ok(true);
                         }
                     }
-                    let mut arm = row.arm;
-                    while let Some(id) = arm {
-                        let region = plan.region(plan.arm(id).region);
+                    for arm in view.arms().iter().rev() {
+                        let region = plan.region(plan.arm(arm.id).region);
                         let Some(frames) = plan.owner_frames(env.frames, region.arm, |f| f.region)
                         else {
                             break;
@@ -129,7 +133,6 @@ pub fn failure_read<S: Answering>(
                         if read(region.subject, &Env { frames, ..env })? {
                             return Ok(true);
                         }
-                        arm = region.arm;
                     }
                     Ok(false)
                 })
@@ -143,7 +146,7 @@ pub fn failure_read<S: Answering>(
 }
 
 /// A literal test ID under the positive arm of a declared failure guard.
-pub fn witness(plan: &Plan, target: Target) -> Option<&str> {
+pub fn witness(plan: &Plan, target: Target) -> Option<String> {
     let positive = |code: Code| {
         let mut reader = exact_plan::bytes::Reader::new(plan.code(code));
         let first = vm::decode(&mut reader).ok()?;
@@ -154,35 +157,20 @@ pub fn witness(plan: &Plan, target: Target) -> Option<&str> {
             && reader.is_empty();
         exact.then_some(())
     };
-    plan.nodes.iter().find_map(|node| {
-        let id = node
-            .bindings
+    UseViews::new(plan).nodes().find_map(|node| {
+        let id = node.test_id()?;
+        node.arms()
             .iter()
-            .map(|id| plan.binding(id))
-            .find(|b| b.kind == BindingKind::Prop && b.id == PropId::TestId as u16)?;
-        let mut reader = exact_plan::bytes::Reader::new(plan.code(id.expr));
-        let text = vm::decode(&mut reader).ok()?;
-        let last = vm::decode(&mut reader).ok()?;
-        if text.op != Opcode::Str || last.op != Opcode::Return || !reader.is_empty() {
-            return None;
-        }
-        let (mut parent, mut arm) = (node.parent, node.arm);
-        loop {
-            if let Some(id) = arm {
-                let region = plan.region(plan.arm(id).region);
-                if region.kind == RegionKind::When
-                    && region.arms.iter().next() == Some(id)
-                    && positive(region.subject).is_some()
-                {
-                    return Some(plan.str(exact_plan::StrId(text.args[0] as u32)));
-                }
-                (parent, arm) = (region.parent, region.arm);
-            } else if let Some(id) = parent {
-                let p = plan.node(id);
-                (parent, arm) = (p.parent, p.arm);
-            } else {
-                return None;
-            }
-        }
+            .any(|arm| {
+                let region = plan.region(plan.arm(arm.id).region);
+                region.kind == RegionKind::When
+                    && region.arms.iter().next() == Some(arm.id)
+                    && (positive(region.subject).is_some()
+                        || (arm.use_id.is_some()
+                            && node
+                                .argument_alias_in(region.subject, region.arm)
+                                .is_some_and(|(_, code)| positive(code).is_some())))
+            })
+            .then_some(id)
     })
 }

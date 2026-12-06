@@ -135,6 +135,20 @@ try { compiler = webCompiler(); } catch (error) { rustMissing(error); }
 const cargo = spawnSync(compiler.cmd, [...compiler.pre, 'js', input, '-o', gen, '--app', appDir, ...(production ? [] : ['--sites']), ...(devReload ? ['--dev-reload'] : [])], { cwd: root, stdio: checkOnly ? ['ignore', 'ignore', 'pipe'] : 'inherit', encoding: 'utf8', env: { ...compiler.env, EXACT_JS_GPU_SURFACES: (gpuSurfaces ?? []).join(',') } });
 if (cargo.status !== 0) { if (checkOnly) process.stderr.write(cargo.stderr ?? ''); process.exit(cargo.status ?? 1); }
 compiler.done();
+// A production root carries a bake's origin files (below). The bake's update streams (`.exact/` but
+// its auth pages) are refused before anything is published, whatever the plan read: their blobs are
+// opaque and may hold the plan of any earlier bake, with that account's answers, which this build
+// cannot verify. The envelope's plan card is restated from the compiler's plan when it cleared the
+// bake's account answers.
+const bake = production && opt('--plan') ? dirname(resolve(opt('--plan'))) : null;
+const packagedPlan = bake && readFileSync(resolve(gen, 'app.plan'));
+const replanned = !!bake && !packagedPlan.equals(readFileSync(resolve(opt('--plan'))));
+const streams = bake && existsSync(resolve(bake, '.exact')) ? readdirSync(resolve(bake, '.exact')).filter(name => name !== 'auth') : [];
+if (streams.length) {
+  rmSync(out, { recursive: true, force: true });
+  console.error(`error [web-plan-update-streams]: ${opt('--plan')}'s bake holds update streams (.exact/${streams.join(', .exact/')}) whose plans the web build cannot verify free of an account's answers; publish the app's update streams apart from this root, from a plan without account answers, or build without --production`);
+  process.exit(1);
+}
 const leaves = [['markdown', buildMarkdown, 'markdown.wasm'], ['motion', buildMotion, 'motion.wasm'], ['editor', buildEditor, 'markup-editor.wasm'], ['flow', buildFlow, 'textflow.wasm']]
   .filter(([flag]) => existsSync(resolve(gen, `${flag}.flag`)));
 if (!checkOnly || prerequisitesOnly) {
@@ -292,7 +306,7 @@ writeFileSync(resolve(gen, 'main.js'), [
   `  globalThis.exact = Object.assign(globalThis.exact ?? {}, { ready: true, journal, clock, views: Views, viewId, After${production ? '' : ', advance, commit, data, state, inflight, heldAsks, heldReplies, resources: Resources, mutations: Mutations, writes: writeRecords'} });`,
   // A development page counts its work and samples its frames (LLP 1079); the agent adapter, only when the agent drives it.
   // The served plan's digest, which a development page's `perf` names (LLP 1079 D2).
-  ...(production ? [] : [`  globalThis.exact.plan = ${JSON.stringify(createHash('sha256').update(readFileSync(opt('--plan') ? resolve(opt('--plan')) : resolve(gen, 'app.plan'))).digest('hex'))};`, "  globalThis.exact.goTo = goTo;", "  develop(globalThis.exact).catch(console.error);", "  if (clock.agent) globalThis.exact.ready = import('./agent.js').then(m => m.install(globalThis.exact));"]),
+  ...(production ? [] : [`  globalThis.exact.plan = ${JSON.stringify(createHash('sha256').update(readFileSync(resolve(gen, 'app.plan'))).digest('hex'))};`, "  globalThis.exact.goTo = goTo;", "  develop(globalThis.exact).catch(console.error);", "  if (clock.agent) globalThis.exact.ready = import('./agent.js').then(m => m.install(globalThis.exact));"]),
   "  booted?.();",
   "};",
   // The declared fonts are the stylesheet's `font-display: optional` faces (src/faces.rs): a face first needed while it
@@ -625,7 +639,6 @@ if (production && !opt('--plan')) {
   const links = ['<link rel="manifest" href="./manifest.json">', ...webThemeColors(manifest)];
   writeFileSync(resolve(out, 'index.html'), readFileSync(resolve(out, 'index.html'), 'utf8').replace(/(<meta name="viewport"[^>]*>\n)/, `$1${links.map(l => l + '\n').join('')}`));
 } else if (production) {
-  const bake = dirname(resolve(opt('--plan')));
   const links = readFileSync(resolve(bake, 'index.html'), 'utf8').match(/^<(?:link rel="(?:alternate|manifest)"|meta name="theme-color")[^>]*>$/gm) ?? [];
   writeFileSync(resolve(out, 'index.html'), readFileSync(resolve(out, 'index.html'), 'utf8').replace(/(<meta name="viewport"[^>]*>\n)/, `$1${links.map(l => l + '\n').join('')}`)); // its `<html lang>` is already the manifest's, as the bake's is
   for (const f of ['exact.json', 'assets.json', 'manifest.json', 'robots.txt', 'sitemap.xml', '.well-known', '.exact', 'rust', 'plans', 'activities']) if (existsSync(resolve(bake, f))) cpSync(resolve(bake, f), resolve(out, f), { recursive: true });
@@ -641,8 +654,9 @@ if (production && !opt('--plan')) {
       cpSync(resolve(bake, name), resolve(out, 'module', name));
       card.url = `./module/${name}`;
     }
-    writeFileSync(resolve(out, 'exact.json'), JSON.stringify(envelope) + '\n');
   }
+  if (envelope && replanned) envelope.plan = { ...envelope.plan, sha256: createHash('sha256').update(packagedPlan).digest('hex'), bytes: packagedPlan.length };
+  if (envelope && (envelope.module || replanned)) writeFileSync(resolve(out, 'exact.json'), JSON.stringify(envelope) + '\n');
 }
 // The web's auth callback page (host/web/build.mjs does the same for the wasm target).
 if (auth) {
@@ -735,8 +749,9 @@ if (files || moduleStorage || extensionFiles || pageModules || storageGrants) {
   const roots = seeds.flatMap(seed => literalModuleURLs(readFileSync(seed, 'utf8'))).map(specifier => specifier.replace(/^\.\//, ''));
   await copyLazyModules(roots);
 }
-// The plan beside the pages: a render server (either renderer) reads it.
-cpSync(opt('--plan') ? resolve(opt('--plan')) : resolve(gen, 'app.plan'), resolve(out, 'app.plan'));
+// The plan beside the pages: a render server (either renderer) reads it. It is the compiler's, never `--plan`'s
+// input, whose baked account answers the compiler cleared.
+cpSync(resolve(gen, 'app.plan'), resolve(out, 'app.plan'));
 writeFileSync(resolve(out, 'app.version.json'), JSON.stringify(version) + '\n');
 // A development build's source map for that plan, for the agent driver only
 // (LLP 1012.001.000 D6): never in a production build, never a stale one.

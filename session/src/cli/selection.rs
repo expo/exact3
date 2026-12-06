@@ -29,10 +29,7 @@ pub(super) fn describe(selection: &Selection) -> String {
             )
         }
         Selection::Absent { reason } => unavailable(*reason).into(),
-        Selection::Stale(stale) => format!(
-            "selection.stale: {} changed from {} to {}; select a mounted declaration",
-            stale.file, stale.from_revision, stale.to_revision,
-        ),
+        Selection::Stale(stale) => stale.message(),
     }
 }
 
@@ -234,4 +231,59 @@ fn answer(client: &Client, selection: Selection) -> Outcome {
         json!({"checkpoint":client.checkpoint(),"selection":selection}),
         text,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A same-length edit between the inspection's source read and its own compile keeps
+    /// every extent: only the mounted digest tells the two revisions apart.
+    #[test]
+    fn hostless_inspection_refuses_a_same_length_edit_after_its_source_read() {
+        let app = tempfile::tempdir().unwrap();
+        let session = tempfile::tempdir().unwrap();
+        let source = "component App\n  view\n    column\n      Badge(id=\"a\")\n      Badge(id=\"b\")\ncomponent Badge\n  props\n    id: string\n  view\n    column gap=8 testId=id\n      text id\n";
+        std::fs::write(app.path().join("app.contract"), source).unwrap();
+        let hosts = crate::Hosts::default();
+        let started = crate::start_app(session.path(), app.path(), hosts, crate::built_carrier());
+        let crate::Started::New(handle) = started.unwrap() else {
+            panic!("a fresh directory starts a session");
+        };
+        let client = Client::connect(session.path()).unwrap();
+        client.call(crate::api::Op::Open("/".into())).unwrap();
+        let request = Request {
+            verb: "inspect",
+            host: None,
+            target: Some("a".into()),
+            flags: Default::default(),
+            args: Default::default(),
+            argv: vec![],
+            cwd: app.path().canonicalize().unwrap(),
+        };
+        let inspect = |edited: Option<&str>| {
+            let subject = subject(&request, &client)?;
+            let (file, site, sources) = super::super::lookup::site(&request, &client, &subject)?;
+            assert!(site.contract_revision.is_some());
+            if let Some(edited) = edited {
+                std::fs::write(app.path().join("app.contract"), edited).unwrap();
+            }
+            let sources = sources.expect("a named hostless read snapshots its sources");
+            super::super::lookup::inspection(&request, &client, &file, &site, &subject, &sources)
+        };
+        let (_, styles, _) = inspect(None).unwrap();
+        assert_eq!(styles[0]["property"], "row_gap");
+        let edited = source.replace("gap=8", "top=8");
+        assert_eq!(edited.len(), source.len());
+        let refused = inspect(Some(&edited)).unwrap_err();
+        assert!(
+            refused
+                .message
+                .contains("differs from the mounted publication"),
+            "{}",
+            refused.message
+        );
+        client.call(crate::api::Op::Close).unwrap();
+        handle.join();
+    }
 }

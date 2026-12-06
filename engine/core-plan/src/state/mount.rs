@@ -87,6 +87,12 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
             .executable
             .insert(i as u32, lower(p.code(row.body))?.into());
     }
+    for g in &p.route_guards {
+        let steps = lower(p.code(g.predicate))?;
+        state
+            .route_guards
+            .push((g.route.0 as usize, steps, g.redirect_to.0 as usize));
+    }
     for (i, row) in p.slots.iter().enumerate() {
         if row.owner.is_some() {
             state.graph.slots.push(Source {
@@ -111,6 +117,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
             .source(core, value)
             .map_err(|e| format!("{e:?}"))?;
     }
+    enforce_boot_route_guards::<DATA>(p, &mut state);
     if DATA {
         data::sources(&mut state, core, mutations)?;
     }

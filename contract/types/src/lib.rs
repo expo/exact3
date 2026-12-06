@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+mod account;
 mod actions;
 mod activities;
 pub use activities::option_type as activity_option_type;
@@ -228,8 +229,16 @@ type TaggedEnumVariant = (String, Vec<(String, Ty)>);
 pub struct Shapes {
     /// Checked app route table, when declared. @ref LLP 1038 D2/D3.
     pub routes: Option<exact_route::Table>,
+    /// Declared router slot name (`routes <slot>`), when declared.
+    pub route_slot: Option<String>,
+    /// Components bound directly to declarative routes (`LLP 1212` D2).
+    pub route_components: std::collections::BTreeSet<String>,
     /// Declared typed path parameters `(route_name, param_name) -> kind` (`LLP 1209` D2).
     pub route_param_kinds: BTreeMap<(String, String), contract_syntax::RouteParamKindAst>,
+    /// Declared typed query parameters `(route_name, query_name) -> kind` (`LLP 1212` D2).
+    pub route_query_kinds: BTreeMap<(String, String), contract_syntax::RouteParamKindAst>,
+    /// Declared tab root route names (`LLP 1212` E5).
+    pub route_tabs: std::collections::BTreeSet<String>,
     /// Shape name → fields in order.
     pub map: BTreeMap<String, Vec<(String, Ty)>>,
     /// Declared payload-bearing `enum`s: name → variants `(variant, [(field, ty)])`.
@@ -514,10 +523,9 @@ pub(crate) fn record_source(
     result: Ty,
     span: Span,
 ) -> Result<(), TypeError> {
-    // The runner fills each reader's own shape for the sources it answers, so
-    // their uses are not one signature; the plan's source table still names
-    // them (LLP 1030 D7), with the first reader's row.
-    if exact_plan::runner_owned_source(source) {
+    // Runner sources and the host account reader each fill their reader's shape.
+    // The source table names the source with the first reader's signature.
+    if source == "exactAccount" || exact_plan::runner_owned_source(source) {
         ct.sources
             .entry(source.to_string())
             .or_insert((params, result));
@@ -624,6 +632,17 @@ impl Types {
                 Ref::Action(i as u32),
                 Ty::Action(ct.actions[i].clone()),
             ));
+        }
+        if self.shapes.route_components.contains(&c.name) {
+            if let Some(slot) = &self.shapes.route_slot {
+                if !names.iter().any(|(n, _, _)| n == slot) {
+                    names.push((
+                        slot.clone(),
+                        Ref::Slot(u32::MAX),
+                        Ty::Record("Router".into()),
+                    ));
+                }
+            }
         }
         let mut scope = Scope {
             component: Arc::from(c.name.as_str()),
@@ -1214,7 +1233,7 @@ pub fn check_declarations(
 /// Check a file: shared declarations, then every component. The first
 /// refusal, as [`check_all`] orders them.
 pub fn check(file: &File, style_attr: fn(&str) -> bool) -> Result<Checked<'_>, TypeError> {
-    check_with_sites(file, false, style_attr, None).map_err(|mut all| all.swap_remove(0))
+    check_with_sites(file, (false, true), style_attr, None).map_err(|mut all| all.swap_remove(0))
 }
 
 /// Check a file and report every independent refusal (at most
@@ -1227,12 +1246,21 @@ pub fn check_all(
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> Result<Checked<'_>, Vec<TypeError>> {
-    check_with_sites(file, mapped, style_attr, strings)
+    check_with_sites(file, (mapped, true), style_attr, strings)
+}
+
+/// Check with declaration provenance and ownership identities, omitting caller spans.
+pub fn check_all_for_verification(
+    file: &File,
+    style_attr: fn(&str) -> bool,
+    strings: Option<Arc<strings::Strings>>,
+) -> Result<Checked<'_>, Vec<TypeError>> {
+    check_with_sites(file, (true, false), style_attr, strings)
 }
 
 fn check_with_sites(
     file: &File,
-    capture_sites: bool,
+    (capture_sites, capture_callers): (bool, bool),
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> Result<Checked<'_>, Vec<TypeError>> {
@@ -1244,6 +1272,7 @@ fn check_with_sites(
         }]);
     }
     let mut shapes = check_declarations(file, strings).map_err(|e| vec![e])?;
+    account::partition(file).map_err(|e| vec![e])?;
     shapes.style_attr = Some(style_attr);
     // A call naming both a host command and an action in its component's
     // scope, refused before anything expands (LLP 1089 D1).
@@ -1298,7 +1327,11 @@ fn check_with_sites(
     // child's own declarations, lifted in — what lowering will lower.
     // A use that cannot be expanded is refused and left out; the rest of the
     // root is still checked, what it lacked reading as `?`.
-    let (mut expanded, refused) = contract_syntax::expand_checked(&called, capture_sites);
+    let (mut expanded, refused) = if capture_callers {
+        contract_syntax::expand_checked(&called, capture_sites)
+    } else {
+        contract_syntax::inline::expand_checked_for_verification(&called)
+    };
     for e in refused {
         sink.push(TypeError {
             id: e.id,
@@ -1342,19 +1375,23 @@ fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
     // must not open N requests, and only the root has a clock — but it may
     // read the device's facts, which open none (`DEVICE_FACTS`).
     for c in file.components.iter().skip(1) {
+        let is_route_comp = types.shapes.route_components.contains(&c.name);
         let data = c
             .resources
             .iter()
             .any(|r| !contract_syntax::inline::reads_device(r));
-        if data || !c.mutations.is_empty() || !c.tasks.is_empty() {
-            let span = c
-                .resources
-                .iter()
-                .find(|r| !contract_syntax::inline::reads_device(r))
-                .map(|r| r.span)
-                .or(c.mutations.first().map(|m| m.span))
-                .or(c.tasks.first().map(|t| t.span))
-                .unwrap_or(c.span);
+        if (!is_route_comp && data) || !c.mutations.is_empty() || !c.tasks.is_empty() {
+            let span = if !is_route_comp {
+                c.resources
+                    .iter()
+                    .find(|r| !contract_syntax::inline::reads_device(r))
+                    .map(|r| r.span)
+            } else {
+                None
+            }
+            .or(c.mutations.first().map(|m| m.span))
+            .or(c.tasks.first().map(|t| t.span))
+            .unwrap_or(c.span);
             sink.push(TypeError {
                 id: "type-child-resource",
                 // The rule and the root lead: a root written
@@ -1362,6 +1399,56 @@ fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
                 message: tasks::child_owns(&file.components[0].name, c),
                 span,
             });
+        } else if is_route_comp && data {
+            let state_names: std::collections::BTreeSet<&str> =
+                c.states.iter().map(|s| s.name.as_str()).collect();
+            let resolved_derives = contract_syntax::inline::resolved_derives(c).unwrap_or_default();
+            let state_derives: std::collections::BTreeSet<&str> = resolved_derives
+                .iter()
+                .filter(|(_, e)| {
+                    e.walk().any(
+                        |n| matches!(n, Expr::Ident(id, _) if state_names.contains(id.as_str())),
+                    )
+                })
+                .map(|(d, _)| d.name.as_str())
+                .collect();
+            for r in c
+                .resources
+                .iter()
+                .filter(|r| !contract_syntax::inline::reads_device(r))
+            {
+                if r.keep {
+                    sink.push(TypeError {
+                        id: "type-route-resource-keep",
+                        message: format!(
+                            "route resource `{}` is visit-owned and cannot declare `keep`",
+                            r.name
+                        ),
+                        span: r.span,
+                    });
+                }
+                for expr in r.args.iter().chain(&r.gate) {
+                    if let Some(bad) = expr.walk().find_map(|n| match n {
+                        Expr::Ident(id, sp)
+                            if state_names.contains(id.as_str())
+                                || state_derives.contains(id.as_str()) =>
+                        {
+                            Some((id.as_str(), *sp))
+                        }
+                        _ => None,
+                    }) {
+                        sink.push(TypeError {
+                            id: "type-route-resource-state",
+                            message: format!(
+                                "route resource `{}` cannot read visit-local state `{}`: pass it as a route query parameter or root state",
+                                r.name, bad.0
+                            ),
+                            span: bad.1,
+                        });
+                        break;
+                    }
+                }
+            }
         }
     }
     for c in file.components.iter().skip(1) {

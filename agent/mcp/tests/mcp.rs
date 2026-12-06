@@ -10,7 +10,7 @@ use std::io::Cursor;
 use contract::agent_manifest::{agent_manifest, mcp_progressive_tools, AgentManifest};
 use exact_agent_mcp::{
     ApprovalRequest, CommittedChange, McpSession, OperationHost, OwnedDelegationPolicy, OwnedValue,
-    RegisterError, RegisteredOperation, AUDIT_CAP, MAX_FRAME_BYTES,
+    QueryPage, QueryRequest, RegisterError, RegisteredOperation, AUDIT_CAP, MAX_FRAME_BYTES,
 };
 use exact_operation::form::{Builder, Checked, Compare as Cmp, Fields, Instruction, Type};
 use exact_operation::{EffectCeiling, Held, Reads, Value as OpValue};
@@ -237,6 +237,10 @@ impl OperationHost for InMemoryHost {
         }
         Ok(())
     }
+
+    fn query(&self, _request: &QueryRequest<'_>) -> Result<QueryPage, String> {
+        Err("no queries configured on InMemoryHost".into())
+    }
 }
 
 impl InMemoryHost {
@@ -323,20 +327,20 @@ fn seeded_constant_tool_surface_and_bounded_describe() {
 
     init(&mut session);
 
-    // tools/list returns exactly the 4 single-source progressive tools.
+    // tools/list returns exactly the 5 single-source progressive tools.
     let list = rpc(
         &mut session,
         json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
     );
     assert_eq!(list["result"]["tools"], json!(mcp_progressive_tools()));
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 4);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 5);
 
     // resources/list and resources/read return MCP 2025-03-26 envelopes.
     let res_list = rpc(
         &mut session,
         json!({"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}),
     );
-    assert_eq!(res_list["result"]["resources"].as_array().unwrap().len(), 2);
+    assert_eq!(res_list["result"]["resources"].as_array().unwrap().len(), 3);
 
     let res_read = rpc(
         &mut session,
@@ -565,7 +569,7 @@ fn seeded_invoke_refuses_drifted_receipt_and_preserves_store() {
     assert_eq!(session.host().title("n1"), "Final");
     assert_eq!(session.host().commits, 1);
 
-    // Restore old state ("A -> B -> A") and attempt to replay receipt2.
+    // Restore old state ("A -> B -> A") and attempt to replay receipt2 -> rejected via commit_epoch nonce!
     session.host_mut().seed_note("n1", "ChangedByHuman", "open");
     let replayed = rpc(
         &mut session,
@@ -577,7 +581,11 @@ fn seeded_invoke_refuses_drifted_receipt_and_preserves_store() {
     assert_eq!(replayed["result"]["isError"], true);
     assert_eq!(
         replayed["result"]["structuredContent"]["denial"],
-        "receipt_replayed"
+        "receipt_drifted"
+    );
+    assert_eq!(
+        replayed["result"]["structuredContent"]["detail"]["commit_epoch"],
+        1
     );
     assert_eq!(session.host().commits, 1);
 

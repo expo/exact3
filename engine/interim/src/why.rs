@@ -3,17 +3,25 @@
 //! region that keeps it out. Read only, and only where the development source map is
 //! installed: a host's engine never calls it.
 use super::*;
+use contract::resolved_use::{EnclosingArm, ResolvedNode, UseViews};
 use exact_kernel::PropId;
-use exact_plan::{ArmsId, BindingKind, NodesId, Opcode, RegionKind, StrId};
+use exact_plan::{NodesId, Opcode, RegionKind};
 use exact_runner::instance::InstanceStep;
 use exact_runner::vm::instructions;
 use std::collections::BTreeSet;
+
+/// A presented mount and its nearest ancestor with a mount identity.
+pub type SelectionMount = (Mounted, Option<Node>);
 
 /// A region that keeps a declared node out of the scene now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Exclusion {
     /// The plan site of the node it excludes.
     pub site: u64,
+    /// The compiled use of the declaration, if it is shared.
+    pub use_id: Option<u32>,
+    /// Public source file and byte extent of that caller, when retained.
+    pub caller: Option<(String, std::ops::Range<u32>)>,
     /// The region, as the development table numbers it.
     pub region: u64,
     /// `condition` for an `if`, `list` for a `for`, `match` for a `match`.
@@ -28,107 +36,197 @@ pub struct Exclusion {
 impl<S: Answering> Interim<S> {
     /// Every node of the current scene, in tree order; none without the source map.
     pub fn scene(&self) -> Vec<Mounted> {
-        self.mounts(|_| true)
+        self.mounts::<false, _>(|_| true, |mount, _| mount)
+    }
+
+    /// The current scene's mounts in tree order with their mounted ancestry.
+    pub fn selection_scene(&self) -> Vec<SelectionMount> {
+        self.mounts::<true, _>(|_| true, |mount, parent| (mount, parent))
     }
 
     /// Every node of the current scene that one of the plan sites `sites` made, in tree
     /// order, each with the keys of the rows it is in; none without the source map.
     pub fn mounted(&self, sites: &[u64]) -> Vec<Mounted> {
-        self.mounts(|site| sites.contains(&site))
+        self.mounts::<false, _>(|site| sites.contains(&site), |mount, _| mount)
     }
 
-    fn mounts(&self, keep: impl Fn(u64) -> bool) -> Vec<Mounted> {
-        let keys = |steps: &[InstanceStep]| {
-            let rows = steps.iter().filter_map(|s| match s {
-                InstanceStep::Row { key, .. } => Some(json(key)),
-                InstanceStep::Arm { .. } => None,
+    /// The declarations and mounted nodes made by a public source position.
+    pub fn mounted_at(
+        &self,
+        file: &str,
+        line: u32,
+        col: u32,
+    ) -> Option<(contract::DevelopmentLocation, Vec<u64>, Vec<Mounted>)> {
+        let declared = self.map.as_ref()?.table()?.nodes_at(file, line, col);
+        let location = declared.first()?.1.clone();
+        let sites: Vec<_> = declared.into_iter().map(|(site, _)| site).collect();
+        let nodes = self.mounted(&sites);
+        Some((location, sites, nodes))
+    }
+
+    /// The plain mount identities for a plan without shared uses.
+    pub fn plain_mounts(&self) -> Option<Vec<(u64, Vec<String>)>> {
+        if !self.plan.component_uses.is_empty() {
+            return None;
+        }
+        let plain =
+            |_, _, site, steps: &[InstanceStep], _: Option<&str>, ()| Some((site, row_keys(steps)));
+        Some(self.plain_sites::<false, _>(plain))
+    }
+
+    fn mounts<const ANCESTRY: bool, T>(
+        &self,
+        keep: impl Fn(u64) -> bool,
+        read: impl Fn(Mounted, Option<Node>) -> T,
+    ) -> Vec<T> {
+        let project =
+            |node, parent, site, steps: &[InstanceStep], test_id: Option<&str>, use_id| {
+                keep(site).then(|| {
+                    read(
+                        Mounted {
+                            use_id,
+                            site,
+                            keys: Some(row_keys(steps)),
+                            node: Some(node),
+                            test_id: test_id.map(str::to_owned),
+                        },
+                        parent,
+                    )
+                })
+            };
+        if self.plan.component_uses.is_empty() {
+            return self.plain_sites::<ANCESTRY, _>(|node, parent, site, steps, id, ()| {
+                project(node, parent, site, steps, id, None)
             });
-            Some(rows.collect())
-        };
-        let shown = self.shown().into_iter().filter(|(_, site, ..)| keep(*site));
-        let mounted = |(node, site, steps, test_id): Shown| Mounted {
-            site,
-            keys: keys(&steps),
-            node: Some(node),
-            test_id,
-        };
-        shown.map(mounted).collect()
-    }
-
-    /// Each node of the kernel's tree in order: its number, plan site, instance path and
-    /// test id.
-    fn shown(&self) -> Vec<Shown> {
+        }
         let Some(runner) = self.runner.as_ref().filter(|_| self.map.is_some()) else {
             return vec![];
         };
-        // One traversal of the instance tree, so the walk is linear in the scene.
-        let mut sites = std::collections::HashMap::new();
-        for (view, site, steps) in runner.sites_all() {
-            sites.entry(view).or_insert((site, steps));
+        let sites = runner
+            .sites_with_uses()
+            .into_iter()
+            .map(|(site, id)| (site, id.map(|id| id.0)));
+        self.walk_sites::<ANCESTRY, _, _>(runner, sites, project)
+    }
+
+    fn plain_sites<const ANCESTRY: bool, T>(
+        &self,
+        project: impl FnMut(Node, Option<Node>, u64, &[InstanceStep], Option<&str>, ()) -> Option<T>,
+    ) -> Vec<T> {
+        let Some(runner) = self.runner.as_ref().filter(|_| self.map.is_some()) else {
+            return vec![];
+        };
+        self.walk_sites::<ANCESTRY, _, _>(
+            runner,
+            runner.sites_all().into_iter().map(|site| (site, ())),
+            project,
+        )
+    }
+
+    fn walk_sites<const ANCESTRY: bool, C, T>(
+        &self,
+        runner: &Runner<S>,
+        sites: impl Iterator<Item = ((Node, NodesId, Vec<InstanceStep>), C)>,
+        mut project: impl FnMut(Node, Option<Node>, u64, &[InstanceStep], Option<&str>, C) -> Option<T>,
+    ) -> Vec<T> {
+        #[cfg(debug_assertions)]
+        let visits = self.map.as_ref().and_then(|map| map.visits());
+        let mut by_view = std::collections::HashMap::new();
+        for ((view, site, steps), caller) in sites {
+            #[cfg(debug_assertions)]
+            if let Some(visits) = visits {
+                visits.set(visits.get() + 1);
+            }
+            by_view.entry(view).or_insert((site, steps, caller));
         }
         let kernel = runner.kernel();
         let (mut stack, mut out) = (kernel.roots(), vec![]);
         stack.reverse();
+        let mut parents = Vec::new();
+        if ANCESTRY {
+            parents.resize(stack.len(), None);
+        }
         while let Some(node) = stack.pop() {
+            let mut parent = if ANCESTRY {
+                parents
+                    .pop()
+                    .expect("each queued node carries its mounted parent")
+            } else {
+                None
+            };
+            #[cfg(debug_assertions)]
+            if let Some(visits) = visits {
+                visits.set(visits.get() + 1);
+            }
             let Some(shown) = kernel.node(node) else {
                 continue;
             };
-            stack.extend(shown.children().into_iter().rev());
-            if let Some((site, steps)) = sites.remove(&node) {
-                let test_id = shown.props.str(PropId::TestId).map(String::from);
-                out.push((node, u64::from(site.0), steps, test_id));
+            if let Some((site, steps, caller)) = by_view.remove(&node) {
+                let id = shown.props.str(PropId::TestId);
+                out.extend(project(node, parent, site.0.into(), &steps, id, caller));
+                parent = Some(node);
             }
+            let children = shown.children();
+            if ANCESTRY {
+                parents.resize(parents.len() + children.len(), parent);
+            }
+            stack.extend(children.into_iter().rev());
         }
         out
     }
 
+    /// Read and reset the work counted by development scene and site reads.
+    #[cfg(debug_assertions)]
+    pub fn take_development_visits(&self) -> usize {
+        self.map
+            .as_ref()
+            .and_then(|map| map.visits())
+            .map_or(0, |visits| visits.replace(0))
+    }
+
     /// The place of plan node `id` (kind 0) or plan region `id` (kind 2).
-    pub fn located(&mut self, kind: u8, id: u64) -> Option<Place> {
-        let at = match kind {
-            0 => build::At::Node(id as usize),
-            _ => build::At::Region(id as usize),
-        };
-        let source = self.map.as_ref()?.at(at, &mut self.at.files)?;
-        self.place(source)
+    pub fn located(&self, kind: u8, id: u64) -> Option<Place> {
+        let site = self.map.as_ref()?.table()?.get(kind, id)?;
+        let [line, col, ..] = site.position;
+        Some(Place {
+            file: site.path.clone(),
+            line,
+            col,
+        })
     }
 
     /// For each plan node whose test id is the literal `test_id`, the outermost region on
-    /// its path whose arm has no node in the scene now; none when the plan declares no such
-    /// node. A declared node whose every arm is in the scene has no exclusion.
+    /// its path whose arm is inactive; none when the plan declares no such node.
     pub fn excluded(&self, test_id: &str) -> Option<Vec<Exclusion>> {
+        let map = self.map.as_ref()?;
         let plan = &self.plan;
-        let declared = (0..plan.nodes.len() as u32).map(NodesId);
-        let declared: Vec<_> = declared
-            .filter(|n| literal(plan, *n) == Some(test_id))
+        let views = UseViews::new(plan);
+        let declared: Vec<_> = views
+            .nodes()
+            .filter(|n| n.test_id().as_deref() == Some(test_id))
             .collect();
-        if declared.is_empty() || self.map.is_none() {
+        if declared.is_empty() {
             return None;
         }
-        let mut live = BTreeSet::new();
-        for (_, _, steps, _) in self.shown() {
-            for step in steps {
-                live.insert(match step {
-                    InstanceStep::Row { region, .. } => (region.0, 0),
-                    InstanceStep::Arm { region, arm } => (region.0, arm.unwrap_or(usize::MAX)),
-                });
-            }
-        }
+        let live = self
+            .runner
+            .as_ref()
+            .map_or_else(Default::default, Runner::active_regions);
         let mut out = vec![];
+        let mut files = Vec::new();
         for node in declared {
-            let chain = arms(plan, node);
-            let mut lists = vec![];
-            for arm in chain {
+            let mut frame_reads = vec![];
+            for (depth, scope) in node.arms().iter().enumerate() {
+                let arm = scope.id;
                 let region = plan.arm(arm).region;
                 let r = plan.region(region);
                 let index = r.arms.iter().position(|a| a == arm).unwrap_or(0);
-                let (mut reads, item) = reads(plan, r.subject);
-                if item {
-                    reads.extend(lists.iter().cloned());
-                }
-                if r.kind == RegionKind::Each {
-                    lists.extend(reads.iter().cloned());
-                }
-                if live.contains(&(region.0, index)) {
+                let reads = reads(plan, &node, r.subject, &node.arms()[..depth], &frame_reads);
+                if live.contains(&(region, index, scope.use_id)) {
+                    frame_reads.push(match r.kind {
+                        RegionKind::Each | RegionKind::Match => reads,
+                        RegionKind::When => Vec::new(),
+                    });
                     continue;
                 }
                 let (kind, now) = match (r.kind, index) {
@@ -138,11 +236,16 @@ impl<S: Answering> Interim<S> {
                     (RegionKind::Match, 0) => ("match", "none"),
                     (RegionKind::Match, _) => ("match", "some"),
                 };
-                reads.sort();
-                reads.dedup();
-                let (site, region) = (u64::from(node.0), u64::from(region.0));
+                let (site, region) = (u64::from(node.node.0), u64::from(region.0));
+                let caller = node.use_id.and_then(|id| {
+                    let source = map.at(build::At::ComponentUse(id), &mut files)?;
+                    let file = files.get(source.file as usize)?.to_str()?;
+                    Some((file.to_owned(), source.start..source.end))
+                });
                 out.push(Exclusion {
                     site,
+                    use_id: node.use_id.map(|id| id.0),
+                    caller,
                     region,
                     kind,
                     now,
@@ -155,53 +258,32 @@ impl<S: Answering> Interim<S> {
     }
 }
 
-type Shown = (Node, u64, Vec<InstanceStep>, Option<String>);
-
-/// The arms on the path from the root to `node`, outermost first.
-fn arms(plan: &Plan, node: NodesId) -> Vec<ArmsId> {
-    let n = plan.node(node);
-    let (mut parent, mut arm, mut out) = (n.parent, n.arm, vec![]);
-    loop {
-        if let Some(a) = arm {
-            out.push(a);
-            let r = plan.region(plan.arm(a).region);
-            (parent, arm) = (r.parent, r.arm);
-        } else if let Some(p) = parent {
-            let n = plan.node(p);
-            (parent, arm) = (n.parent, n.arm);
-        } else {
-            break;
-        }
-    }
-    out.reverse();
-    out
+fn row_keys(steps: &[InstanceStep]) -> Vec<String> {
+    steps
+        .iter()
+        .filter_map(|step| match step {
+            InstanceStep::Row { key, .. } => Some(json(key)),
+            InstanceStep::Arm { .. } => None,
+        })
+        .collect()
 }
 
-/// The test id node `n` is bound to, when that binding is one string.
-fn literal(plan: &Plan, n: NodesId) -> Option<&str> {
-    plan.node(n).bindings.iter().find_map(|b| {
-        let b = plan.binding(b);
-        if b.kind != BindingKind::Prop || b.id != PropId::TestId as u16 {
-            return None;
-        }
-        let code = instructions(plan.read_code(plan.code(b.expr)).0).collect::<Result<Vec<_>, _>>();
-        match code.ok()?.as_slice() {
-            [v, r] if v.op == Opcode::Str && r.op == Opcode::Return => {
-                Some(plan.str(StrId(v.args[0] as u32)))
-            }
-            _ => None,
-        }
-    })
-}
-
-/// The state paths code reads, through the derives it reads, and whether it reads a list's
-/// item, index or bound value.
-fn reads(plan: &Plan, code: exact_plan::Code) -> (Vec<String>, bool) {
-    let (mut out, mut item, mut seen, mut todo) = (vec![], false, BTreeSet::new(), vec![code]);
-    while let Some(code) = todo.pop() {
-        let Ok(code) =
-            instructions(plan.read_code(plan.code(code)).0).collect::<Result<Vec<_>, _>>()
-        else {
+/// State paths read by a subject, including the sources of its lexical bindings.
+fn reads(
+    plan: &Plan,
+    node: &ResolvedNode<'_, '_>,
+    code: exact_plan::Code,
+    scopes: &[EnclosingArm],
+    frames: &[Vec<String>],
+) -> Vec<String> {
+    let caller_depth = scopes
+        .iter()
+        .take_while(|scope| scope.use_id.is_none())
+        .count();
+    let (mut out, mut seen, mut todo) =
+        (BTreeSet::new(), BTreeSet::new(), vec![(code, frames.len())]);
+    while let Some((code, depth)) = todo.pop() {
+        let Ok(code) = instructions(plan.code(code)).collect::<Result<Vec<_>, _>>() else {
             continue;
         };
         for i in code {
@@ -221,12 +303,23 @@ fn reads(plan: &Plan, code: exact_plan::Code) -> (Vec<String>, bool) {
                     out.extend(plan.mutations.get(at).map(|m| plan.str(m.name).to_string()))
                 }
                 Opcode::LoadDerive if seen.insert(at) => {
-                    todo.extend(plan.derives.get(at).map(|d| d.body))
+                    if let Some((_, code)) = node.argument(at as u32) {
+                        todo.push((code, caller_depth));
+                    } else if let Some(derive) = plan.derives.get(at) {
+                        let owner = scopes
+                            .iter()
+                            .position(|scope| Some(scope.id) == derive.owner);
+                        todo.push((derive.body, owner.map_or(0, |index| index + 1)));
+                    }
                 }
-                Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => item = true,
+                Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
+                    if let Some(frame) = depth.checked_sub(at + 1).and_then(|i| frames.get(i)) {
+                        out.extend(frame.iter().cloned());
+                    }
+                }
                 _ => {}
             }
         }
     }
-    (out, item)
+    out.into_iter().collect()
 }

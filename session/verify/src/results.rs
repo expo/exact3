@@ -367,7 +367,8 @@ impl Restart {
         carrying: Carrying,
         ctx: &walk::Context<'_>,
     ) -> Result<Option<String>, String> {
-        replay::with_session(app, carrying, None, |client| {
+        let mode = exact_session::test_driver::CompileMode::Verification;
+        replay::with_session(app, carrying, (None, mode), |client| {
             let call = |op| client.call(op).map_err(|r| r.message);
             call(Op::Outstanding)?;
             let start = client.checkpoint();

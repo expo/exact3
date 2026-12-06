@@ -296,6 +296,7 @@ fn enum_params_without_fragment_and_canonical_typed_work_end_to_end() {
         name: "search",
         pattern: "/search/:sort",
         parent: None,
+        tab: false,
         notfound: false,
     }];
     let typed = [
@@ -324,6 +325,20 @@ fn enum_params_without_fragment_and_canonical_typed_work_end_to_end() {
         .unwrap(),
         "/search/newest?page=3#results"
     );
+    // Leading zeros are refused consistently with the compiled web codec.
+    assert_eq!(
+        canonical_typed(
+            &declared,
+            &["sort"],
+            &[],
+            &typed,
+            true,
+            Some("/search/newest?page=01")
+        )
+        .unwrap_err()
+        .reason,
+        Reason::Type
+    );
     assert_eq!(
         canonical_typed(
             &declared,
@@ -332,6 +347,116 @@ fn enum_params_without_fragment_and_canonical_typed_work_end_to_end() {
             &typed,
             true,
             Some("/search/unknown?page=3")
+        )
+        .unwrap_err()
+        .reason,
+        Reason::Type
+    );
+}
+
+#[test]
+fn declared_tab_contexts_and_redirects_resolve_in_one_table() {
+    let rows = [
+        Declared {
+            name: "home",
+            pattern: "/",
+            parent: None,
+            tab: true,
+            notfound: false,
+        },
+        Declared {
+            name: "product",
+            pattern: "/product/:id",
+            parent: Some(0),
+            tab: false,
+            notfound: false,
+        },
+        Declared {
+            name: "search",
+            pattern: "/search",
+            parent: None,
+            tab: true,
+            notfound: false,
+        },
+    ];
+    let typed = [DeclaredParam {
+        route_index: 1,
+        name: "id",
+        kind: Kind::SafeUint,
+        required: true,
+    }];
+    let redirects = [Redirect {
+        from_pattern: "/p/:id",
+        to_route: "product",
+        param_map: &[("id", "id")],
+        status: 308,
+    }];
+    // Default context (`home` -> `/`) is elided; non-default context (`search`) is preserved.
+    assert_eq!(
+        canonical_resolved(
+            &rows,
+            &["id"],
+            &["q"],
+            &typed,
+            &redirects,
+            true,
+            Some("/product/42?_context=%2F")
+        )
+        .unwrap(),
+        "/product/42"
+    );
+    assert_eq!(
+        canonical_resolved(
+            &rows,
+            &["id"],
+            &["q"],
+            &typed,
+            &redirects,
+            true,
+            Some("/product/42?_context=%2Fsearch%3Fq%3Dchair#specs")
+        )
+        .unwrap(),
+        "/product/42?_context=%2Fsearch%3Fq%3Dchair#specs"
+    );
+    // Static redirect validates typed params and preserves context + fragment.
+    assert_eq!(
+        canonical_resolved(
+            &rows,
+            &["id"],
+            &["q"],
+            &typed,
+            &redirects,
+            true,
+            Some("/p/42?_context=%2Fsearch#top")
+        )
+        .unwrap(),
+        "/product/42?_context=%2Fsearch#top"
+    );
+    // Non-tab route cannot serve as `_context`.
+    assert_eq!(
+        canonical_resolved(
+            &rows,
+            &["id"],
+            &["q"],
+            &typed,
+            &redirects,
+            true,
+            Some("/product/42?_context=%2Fproduct%2F1")
+        )
+        .unwrap_err()
+        .reason,
+        Reason::Placement
+    );
+    // Redirect rejects invalid typed param and leading zeros.
+    assert_eq!(
+        canonical_resolved(
+            &rows,
+            &["id"],
+            &["q"],
+            &typed,
+            &redirects,
+            true,
+            Some("/p/01")
         )
         .unwrap_err()
         .reason,

@@ -45,7 +45,7 @@ thread_local! {
 }
 
 /// Package `band`'s `line` as the merged design numbers it.
-pub(crate) fn banded(band: usize, line: u32) -> u32 {
+pub fn banded(band: usize, line: u32) -> u32 {
     LINE + band as u32 * BAND + line
 }
 
@@ -218,7 +218,7 @@ pub(crate) fn merge(
 
 /// `message` with each `line N` in a package's band as its line in its
 /// file: a fold's message that names another line (a duplicate's first).
-pub(crate) fn unband(message: &str) -> String {
+pub fn unband(message: &str) -> String {
     let mut out = String::with_capacity(message.len());
     let mut rest = message;
     while let Some(at) = rest.find("line ") {

@@ -584,6 +584,11 @@ impl GestureArena {
                 require_scroll_failure: false,
                 block_scroll_intercept: overlaps,
             },
+            ScrollPolicy::HandoffScroll => ScrollDecision {
+                allow_simultaneous: overlaps,
+                require_scroll_failure: false,
+                block_scroll_intercept: false,
+            },
         };
         Some(decision)
     }
@@ -774,7 +779,7 @@ fn touch_action_for_spec(spec: &GestureSpec, scroll: ScrollPolicy) -> TouchActio
             }
             _ => TouchAction::NONE,
         },
-        ScrollPolicy::DirectionalLock => match spec {
+        ScrollPolicy::DirectionalLock | ScrollPolicy::HandoffScroll => match spec {
             GestureSpec::Pan {
                 axes: PanAxes::Horizontal,
                 ..

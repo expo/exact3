@@ -9,8 +9,8 @@ use contract_types::{Scope, StatusRef, Ty};
 use exact_plan::{
     asm::Asm,
     collection::{
-        encode_origin_order, CollectionPlan, Declaration, Operation, Paging, ServedPart, WriteSite,
-        ORIGIN, SERVED, SERVED_ORDER,
+        encode_origin_order, AccountPartition, CollectionPlan, Declaration, Operation, Paging,
+        ServedPart, WriteSite, ORIGIN, SERVED, SERVED_ORDER,
     },
     ActionsId, Code, FetchesId, FieldsId, Opcode, Plan, RegionsId, SlotsId, TypeKind, TypesId,
     Value,
@@ -19,7 +19,35 @@ use std::collections::{HashMap, HashSet};
 
 type Outcome = (SlotsId, SlotsId);
 
-pub(super) struct Origin {
+pub(super) type FinalizeAccount<'a> = dyn FnMut(&mut Plan) -> Result<(), LowerError> + 'a;
+
+pub(super) struct Origin<'a> {
+    pub(super) state: OriginState,
+    pub(super) finalize_account: Option<&'a mut FinalizeAccount<'a>>,
+}
+
+impl Origin<'_> {
+    pub(super) fn new(file: &File) -> Result<Option<Self>, LowerError> {
+        Ok(OriginState::new(file)?.map(|state| Self {
+            state,
+            finalize_account: None,
+        }))
+    }
+
+    pub(super) fn encode(
+        &mut self,
+        mut plan: Plan,
+    ) -> Result<(CollectionPlan, Vec<u8>), LowerError> {
+        if self.state.decl.partition.is_some() {
+            if let Some(finalize) = self.finalize_account.take() {
+                finalize(&mut plan)?;
+            }
+        }
+        self.state.encode(plan)
+    }
+}
+
+pub(super) struct OriginState {
     decl: CollectionDecl,
     paging: Option<Paging>,
     writes: HashMap<Span, CollectionWrite>,
@@ -41,8 +69,8 @@ pub(super) struct Origin {
     rescan_seed: bool,
 }
 
-impl Origin {
-    pub(super) fn new(file: &File) -> Result<Option<Self>, LowerError> {
+impl OriginState {
+    fn new(file: &File) -> Result<Option<Self>, LowerError> {
         if let Some((error, _)) = contract_types::collection_count_error(file.collections().iter())
         {
             return Err(LowerError {
@@ -132,7 +160,7 @@ impl Origin {
             pending,
             current,
             failure,
-            sites: std::mem::take(&mut self.sites),
+            sites: std::mem::take(&mut self.sites).into(),
             entities: std::mem::take(&mut self.entities),
             served,
         };
@@ -140,9 +168,14 @@ impl Origin {
         {
             self.work.encodes += 1;
         }
-        let encoded = match &self.paging {
-            Some(paging) => CollectionPlan::from_plan_paged(plan, declaration, paging),
-            None => CollectionPlan::from_plan(plan, declaration),
+        let encoded = match (self.decl.partition, &self.paging) {
+            (Some(_), _) => CollectionPlan::from_plan_account(
+                plan,
+                declaration,
+                &AccountPartition::keep_sealed(),
+            ),
+            (None, Some(paging)) => CollectionPlan::from_plan_paged(plan, declaration, paging),
+            (None, None) => CollectionPlan::from_plan(plan, declaration),
         };
         encoded.map_err(|error| LowerError {
             id: "lower-collection-plan",
@@ -312,7 +345,7 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    fn prepare_origin(&mut self, origin: &mut Origin) -> Result<(), LowerError> {
+    fn prepare_origin(&mut self, origin: &mut OriginState) -> Result<(), LowerError> {
         #[cfg(test)]
         {
             origin.work.declaration += 1;

@@ -363,7 +363,10 @@ fn wrap_paging(served: &[u8], kind: u8, pointer: &str, query: &str) -> Vec<u8> {
 fn the_paged_frame_is_declared_in_the_wire_table() {
     let mut table: serde_json::Value =
         serde_json::from_str(include_str!("../../../plan/tables/collection.json")).unwrap();
-    table.as_object_mut().unwrap().remove("origin_order");
+    table
+        .as_object_mut()
+        .unwrap()
+        .retain(|key, _| key != "origin_order" && !key.starts_with("account_origin_"));
     let digest = format_digest::digest(table.clone());
     assert_eq!(digest, SERVED_PAGED_DIGEST);
     let fields = table["served_paged_frame"]
