@@ -144,7 +144,8 @@ pub fn run(request: &Request) -> Outcome {
             return out;
         }
     }
-    if let Err(errors) = contract_lower::editor_grammar::check_source(&src, path.parent()) {
+    if let Err(errors) = contract::compile_path_source_all(&path, &src, false) {
+        let errors: Vec<_> = errors.iter().map(ToString::to_string).collect();
         let count = errors.len();
         let text = errors.join("\n");
         let mut out = Outcome::new(

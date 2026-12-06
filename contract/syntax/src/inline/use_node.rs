@@ -590,8 +590,17 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
                     keep: false,
                     span: r.span,
                 });
+                let shape = match &r.shape {
+                    TypeExpr::Named(name, _) if name == crate::INFERRED_SHAPE => ctx
+                        .file
+                        .sources
+                        .iter()
+                        .find(|source| source.name == r.source)
+                        .map_or(&r.shape, |source| &source.shape),
+                    shape => shape,
+                };
                 let fallback = super::routes::zero_expr_for_type(
-                    &r.shape,
+                    shape,
                     r.placeholder.as_ref(),
                     ctx.file,
                     r.span,
