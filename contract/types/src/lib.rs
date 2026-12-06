@@ -1434,61 +1434,12 @@ fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
     // expansion. Route components with visit-owned data resources (`LLP 1212`)
     // are checked against `keep` and visit-local state reads below.
     for c in file.components.iter().skip(1) {
-        let is_route_comp = types.shapes.route_components.contains(&c.name);
-        let data = c
-            .resources
-            .iter()
-            .any(|r| !contract_syntax::inline::reads_device(r));
-        if is_route_comp && data {
-            let state_names: std::collections::BTreeSet<&str> =
-                c.states.iter().map(|s| s.name.as_str()).collect();
-            let resolved_derives = contract_syntax::inline::resolved_derives(c).unwrap_or_default();
-            let state_derives: std::collections::BTreeSet<&str> = resolved_derives
+        if types.shapes.route_components.contains(&c.name)
+            && c.resources
                 .iter()
-                .filter(|(_, e)| {
-                    e.walk().any(
-                        |n| matches!(n, Expr::Ident(id, _) if state_names.contains(id.as_str())),
-                    )
-                })
-                .map(|(d, _)| d.name.as_str())
-                .collect();
-            for r in c
-                .resources
-                .iter()
-                .filter(|r| !contract_syntax::inline::reads_device(r))
-            {
-                if r.keep {
-                    sink.push(TypeError {
-                        id: "type-route-resource-keep",
-                        message: format!(
-                            "route resource `{}` is visit-owned and cannot declare `keep`",
-                            r.name
-                        ),
-                        span: r.span,
-                    });
-                }
-                for expr in r.args.iter().chain(&r.gate) {
-                    if let Some(bad) = expr.walk().find_map(|n| match n {
-                        Expr::Ident(id, sp)
-                            if state_names.contains(id.as_str())
-                                || state_derives.contains(id.as_str()) =>
-                        {
-                            Some((id.as_str(), *sp))
-                        }
-                        _ => None,
-                    }) {
-                        sink.push(TypeError {
-                            id: "type-route-resource-state",
-                            message: format!(
-                                "route resource `{}` cannot read visit-local state `{}`: pass it as a route query parameter or root state",
-                                r.name, bad.0
-                            ),
-                            span: bad.1,
-                        });
-                        break;
-                    }
-                }
-            }
+                .any(|r| !contract_syntax::inline::reads_device(r))
+        {
+            routes::check_route_component_resources(c, sink);
         }
     }
     for c in file.components.iter().skip(1) {

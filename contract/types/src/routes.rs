@@ -799,6 +799,60 @@ pub(super) fn pages_source(
     record_source(ct, source, params, list, field.span)
 }
 
+/// Check visit-owned data resources declared on a declarative route component (`LLP 1212`).
+pub(crate) fn check_route_component_resources(
+    c: &contract_syntax::Component,
+    sink: &mut crate::Sink,
+) {
+    let state_names: std::collections::BTreeSet<&str> =
+        c.states.iter().map(|s| s.name.as_str()).collect();
+    let resolved_derives = contract_syntax::inline::resolved_derives(c).unwrap_or_default();
+    let state_derives: std::collections::BTreeSet<&str> = resolved_derives
+        .iter()
+        .filter(|(_, e)| {
+            e.walk()
+                .any(|n| matches!(n, Expr::Ident(id, _) if state_names.contains(id.as_str())))
+        })
+        .map(|(d, _)| d.name.as_str())
+        .collect();
+    for r in c
+        .resources
+        .iter()
+        .filter(|r| !contract_syntax::inline::reads_device(r))
+    {
+        if r.keep {
+            sink.push(TypeError {
+                id: "type-route-resource-keep",
+                message: format!(
+                    "route resource `{}` is visit-owned and cannot declare `keep`",
+                    r.name
+                ),
+                span: r.span,
+            });
+        }
+        for expr in r.args.iter().chain(&r.gate) {
+            if let Some(bad) = expr.walk().find_map(|n| match n {
+                Expr::Ident(id, sp)
+                    if state_names.contains(id.as_str()) || state_derives.contains(id.as_str()) =>
+                {
+                    Some((id.as_str(), *sp))
+                }
+                _ => None,
+            }) {
+                sink.push(TypeError {
+                    id: "type-route-resource-state",
+                    message: format!(
+                        "route resource `{}` cannot read visit-local state `{}`: pass it as a route query parameter or root state",
+                        r.name, bad.0
+                    ),
+                    span: bad.1,
+                });
+                break;
+            }
+        }
+    }
+}
+
 /// Every query read in the app's executable expressions, before route selection.
 pub fn query_calls(file: &File) -> Vec<&Expr> {
     use contract_syntax::{Node, Stmt};
