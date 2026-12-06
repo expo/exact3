@@ -122,10 +122,11 @@ impl Intrinsic {
                 }
                 let s = ctx.tree.style(node);
                 if in_flow(s) {
-                    let item = match Item::new(node, parent, s, &self.c, ctx.tree.calc_table()) {
-                        Ok(item) => item,
-                        Err(error) => return error.into(),
-                    };
+                    let item =
+                        match Item::new(node, parent, s, &self.c, ctx.tree.calc_table(), false) {
+                            Ok(item) => item,
+                            Err(error) => return error.into(),
+                        };
                     let question = if self.c.main == 0 && item.minimum.is_none() {
                         item.content_question(s, &self.c, ctx, self.input.env, None)
                     } else {
@@ -173,7 +174,7 @@ impl Intrinsic {
             let FrameAnswer::Layout(id) = child_answer(ctx) else {
                 panic!("expected column measurement")
             };
-            max = dimensions(ctx.arena.get(id).size, self.c.writing)[0];
+            max = dimensions(ctx.arena.with(id, |f| f.size), self.c.writing)[0];
         }
         FrameStep::Finish(FrameAnswer::Intrinsic(MinMaxSizes {
             min_content: self.c.metrics.clamp(0, min),

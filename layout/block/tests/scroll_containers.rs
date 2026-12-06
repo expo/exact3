@@ -46,7 +46,7 @@ fn posted_gutters_leave_the_border_box_and_resize_the_scrollport() {
         job.start(root, space(500), solver).unwrap();
         let accepted = finish(&mut job, 1);
         let before = job.arena().get(accepted.root);
-        assert_eq!(before.scroll.unwrap().port, rect(3, 2, 135, 115));
+        assert_eq!(before.scroll.as_deref().unwrap().port, rect(3, 2, 135, 115));
 
         let guttered = BoxStyle {
             scrollbar_gutter: LayoutSides {
@@ -69,7 +69,7 @@ fn posted_gutters_leave_the_border_box_and_resize_the_scrollport() {
         job.start(root, space(500), solver).unwrap();
         let settled = finish(&mut job, 1);
         let after = job.arena().get(settled.root);
-        let scroll = after.scroll.unwrap();
+        let scroll = after.scroll.clone().unwrap();
         assert_eq!(after.size, before.size, "{display:?}");
         assert_eq!(after.border, before.border);
         assert_eq!(scroll.port, rect(5, 3, 122, 105), "{display:?}");
@@ -81,7 +81,7 @@ fn posted_gutters_leave_the_border_box_and_resize_the_scrollport() {
         assert_eq!([child.offset.x, child.offset.y], [px(12), px(8)]);
         assert!(settled.receipt.ops.iter().any(|op| matches!(
             op, ReceiptOp::Update { key: (node, 0), geometry }
-                if *node == root && geometry.scroll == Some(scroll)
+                if *node == root && geometry.scroll.as_deref() == Some(scroll.as_ref())
         )));
     }
 }
@@ -113,7 +113,7 @@ fn a_scroll_items_automatic_minimum_is_zero_and_clip_keeps_content_minimum() {
             let item = job.arena().get(parent.children.get(0).unwrap().fragment);
             assert_eq!(item.size.width, px(width), "{display:?} {overflow:?}");
             if overflow == Overflow::Hidden {
-                assert_eq!(item.scroll.unwrap().overflow.width, px(180));
+                assert_eq!(item.scroll.as_deref().unwrap().overflow.width, px(180));
                 assert_eq!(parent.overflow.width, px(80));
             } else {
                 assert!(item.scroll.is_none());
@@ -141,7 +141,7 @@ fn a_refused_update_leaves_the_accepted_scroll_geometry() {
         SolverRegistry::new(exact_layout_block::block_factory),
     );
     let accepted = run(&mut job, root, 70, 1);
-    let scroll = job.arena().get(accepted.root).scroll;
+    let scroll = job.arena().get(accepted.root).scroll.clone();
     assert_eq!(
         job.write(move |tree| {
             let mut style = tree.style(root).clone();
@@ -212,7 +212,10 @@ fn alignment_opens_no_start_side_and_farther_positioned_boxes_stay_unreachable()
         let placed = finish(&mut job, 1);
         let f = job.arena().get(placed.root);
         assert_eq!(f.children.get(0).unwrap().offset.x, px(child_x));
-        assert_eq!(f.scroll.unwrap().overflow, rect(extent_x, 0, 100, 50));
+        assert_eq!(
+            f.scroll.as_deref().unwrap().overflow,
+            rect(extent_x, 0, 100, 50)
+        );
     }
 }
 
@@ -253,7 +256,7 @@ fn a_positioned_box_before_block_start_cannot_extend_inline_scroll() {
             let f = job.arena().get(placed.root);
             assert_eq!(f.children.get(0).unwrap().offset.y, px(top as i32));
             assert_eq!(
-                f.scroll.unwrap().overflow,
+                f.scroll.as_deref().unwrap().overflow,
                 rect(0, 0, width, 70),
                 "{display:?} {top}"
             );
@@ -314,7 +317,7 @@ fn a_scrolling_grid_items_gutter_is_in_its_track_floor() {
             assert_eq!(child.node, item);
             let floor = px(gutter + 2 * padding);
             assert_eq!(child.size.width, floor, "{direction:?} {sizing:?} {gutter}");
-            assert_eq!(child.scroll.unwrap().port.width, px(2 * padding));
+            assert_eq!(child.scroll.as_deref().unwrap().port.width, px(2 * padding));
             // The first track is as wide as the item's border-box floor.
             let next = f.children.get(1).unwrap().offset.x;
             let track_end = if direction == Direction::Rtl {
@@ -436,7 +439,7 @@ fn empty_grid_tracks_extend_scrollable_overflow() {
             let mut job = session(tree);
             job.start(root, constraint, Solver::Grid).unwrap();
             let placed = finish(&mut job, 1);
-            let scroll = job.arena().get(placed.root).scroll.unwrap();
+            let scroll = *job.arena().get(placed.root).scroll.as_deref().unwrap();
             // End alignment overflows the start side, which stays unreachable
             // (the pinned browser's `scroll-content-alignment` controls). The
             // end padding follows the tracks on the end side only.
@@ -509,7 +512,7 @@ fn an_unreachable_in_flow_box_extends_neither_axis() {
                 let mut job = session(tree);
                 job.start(root, constraint, solver).unwrap();
                 let placed = finish(&mut job, 1);
-                let scroll = job.arena().get(placed.root).scroll.unwrap();
+                let scroll = *job.arena().get(placed.root).scroll.as_deref().unwrap();
                 assert_eq!(
                     (scroll.overflow.width, scroll.overflow.height),
                     (px(100), px(height)),
@@ -571,7 +574,7 @@ fn positioned_zero_area_boxes_only_contribute_their_nonempty_overflow() {
                     "{display:?} {position:?}"
                 );
                 assert_eq!(
-                    fragment.scroll.unwrap().overflow.height,
+                    fragment.scroll.as_deref().unwrap().overflow.height,
                     px(bottom),
                     "{display:?} {position:?} {width} {height} {has_descendant}"
                 );
@@ -609,7 +612,10 @@ fn a_short_line_scrolls_to_the_font_content_edge() {
         let root = job.arena().get(page.root);
         let child = job.arena().get(root.children.get(0).unwrap().fragment);
         assert_eq!(child.size.height, px(line_height));
-        assert_eq!(root.scroll.unwrap().overflow.height, px(expected));
+        assert_eq!(
+            root.scroll.as_deref().unwrap().overflow.height,
+            px(expected)
+        );
     }
 }
 
@@ -820,7 +826,10 @@ fn an_overlong_line_starts_at_the_logical_start_edge() {
                 assert_eq!(child.overflow.x, px(left));
                 assert_eq!(child.overflow.width, px(64));
                 if overflow == Overflow::Hidden {
-                    assert_eq!(child.scroll.unwrap().overflow, rect(left, 0, 64, 20));
+                    assert_eq!(
+                        child.scroll.as_deref().unwrap().overflow,
+                        rect(left, 0, 64, 20)
+                    );
                 }
             }
         }
@@ -867,7 +876,10 @@ fn flex_end_padding_follows_items_only_for_a_scroll_container() {
                 assert_eq!(f.children.get(0).unwrap().offset.y, px(y));
                 if overflow == Overflow::Hidden {
                     let start = if reverse { -80 } else { 0 };
-                    assert_eq!(f.scroll.unwrap().overflow, rect(0, start, 114, 92));
+                    assert_eq!(
+                        f.scroll.as_deref().unwrap().overflow,
+                        rect(0, start, 114, 92)
+                    );
                 } else {
                     let bounds = if reverse {
                         rect(0, -75, 114, 87)
@@ -1014,7 +1026,7 @@ fn block_overflow_keeps_zero_area_flow_only_for_scrolling_padding() {
                     (_, Direction::Rtl, _) => rect(-52, 0, 60, 30),
                 };
                 assert_eq!(f.overflow, expected, "{direction:?} {overflow:?} {height}");
-                if let Some(scroll) = f.scroll {
+                if let Some(scroll) = f.scroll.as_deref() {
                     assert_eq!(scroll.overflow, expected);
                 }
             }
@@ -1073,7 +1085,7 @@ fn a_scrolling_fragment_publishes_only_reachable_overflow() {
                 let f = job.arena().get(page.root);
                 assert_eq!(f.children.get(0).unwrap().offset.y, px(60));
                 assert_eq!(
-                    f.scroll.unwrap().overflow,
+                    f.scroll.as_deref().unwrap().overflow,
                     rect(0, 0, 50, 30),
                     "{display:?} {direction:?} {position:?}"
                 );
@@ -1142,7 +1154,7 @@ fn right_to_left_origin(seeded: bool) {
         let mut job = releases.job(1, 1, tree, registry);
         job.start(root, constraint, Solver::Block).unwrap();
         let placed = finish(&mut job, 1);
-        let scroll = job.arena().get(placed.root).scroll.unwrap();
+        let scroll = *job.arena().get(placed.root).scroll.as_deref().unwrap();
         let port = scroll.port.width;
         // The over-constrained child keeps its right edge at the content
         // box's and overflows to the left; the area's extent, its margins

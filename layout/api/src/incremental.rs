@@ -9,135 +9,13 @@ use alloc::collections::BinaryHeap;
 mod children;
 pub(crate) use children::Bookmarks;
 pub use children::{ChildAnswers, ChildResume, CompletedChildren, SavedChildren};
+mod observe;
+pub(crate) use observe::{parent_summary_eq, IntrinsicAnswer, ObservedAnswer, ObservedNode};
 mod revalidate;
 mod rollback;
 mod state;
 mod unfinished;
 pub(crate) use unfinished::{finished, in_turn};
-
-/// One question a parent solver asked a child during the parent's most recent run,
-/// together with the answer the parent observed. An intrinsic question is held apart:
-/// most boxes are asked none, and in place it would make every entry 64 bytes, not 24.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ObservedAnswer {
-    Layout {
-        space: SpaceId,
-        fragment: FragmentId,
-    },
-    Measure {
-        space: SpaceId,
-        fragment: FragmentId,
-    },
-    Intrinsic(Box<IntrinsicAnswer>),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct IntrinsicAnswer {
-    input: IntrinsicInput,
-    sizes: MinMaxSizes,
-}
-
-// A ceiling, read on a 64-bit target: a 32-bit one holds the pair in 16 bytes.
-const _: () = assert!(core::mem::size_of::<(Solver, ObservedAnswer)>() <= 24);
-
-impl ObservedAnswer {
-    fn retain(&self, arena: &FragmentArena) {
-        match *self {
-            Self::Layout { space, fragment } | Self::Measure { space, fragment } => {
-                arena.retain_space(space);
-                arena.retain(fragment);
-            }
-            Self::Intrinsic(_) => {}
-        }
-    }
-    fn release(&self, arena: &FragmentArena) {
-        match *self {
-            Self::Layout { space, fragment } | Self::Measure { space, fragment } => {
-                arena.release_space(space);
-                arena.release(fragment);
-            }
-            Self::Intrinsic(_) => {}
-        }
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct ObservedNode {
-    pub(crate) parent: Option<NodeKey>,
-    pub(crate) parent_epoch: Epoch,
-    pub(crate) parent_run: u64,
-    pub(crate) run_serial: u64,
-    pub(crate) ineligible: bool,
-    pub(crate) has_patched_descendant: bool,
-    /// What the parent asked at its epoch: first the `standing` questions of its
-    /// measuring frames, whose answers it holds across layout runs, then those of
-    /// its last layout run.
-    pub(crate) questions: Vec<(Solver, ObservedAnswer)>,
-    pub(crate) standing: usize,
-    /// A standing question went unrecorded, so the list never becomes complete.
-    pub(crate) lost: bool,
-    pub(crate) accepted: Option<FragmentId>,
-}
-
-impl ObservedNode {
-    fn clone_retaining(&self, arena: &FragmentArena) -> Self {
-        for (_, ans) in &self.questions {
-            ans.retain(arena);
-        }
-        if let Some(id) = self.accepted {
-            arena.retain(id);
-        }
-        Self {
-            parent: self.parent,
-            parent_epoch: self.parent_epoch,
-            parent_run: self.parent_run,
-            run_serial: self.run_serial,
-            ineligible: self.ineligible,
-            has_patched_descendant: self.has_patched_descendant,
-            questions: self.questions.clone(),
-            standing: self.standing,
-            lost: self.lost,
-            accepted: self.accepted,
-        }
-    }
-    pub(crate) fn clear_questions(&mut self, arena: &FragmentArena) {
-        self.end_run(arena);
-        for (_, ans) in self.questions.drain(..) {
-            ans.release(arena);
-        }
-        self.standing = 0;
-    }
-    /// Drop the questions of the parent's last layout run and keep the standing ones.
-    fn end_run(&mut self, arena: &FragmentArena) {
-        for (_, ans) in self.questions.drain(self.standing..) {
-            ans.release(arena);
-        }
-    }
-    pub(crate) fn release_all(&mut self, arena: &FragmentArena) {
-        self.clear_questions(arena);
-        if let Some(id) = self.accepted.take() {
-            arena.release(id);
-        }
-    }
-}
-
-/// Every fragment field a parent solver can observe from a child's layout or measure answer.
-pub(crate) fn parent_summary_eq(style: &BoxStyle, a: &Fragment, b: &Fragment) -> bool {
-    a.index == b.index
-        && a.size == b.size
-        && a.overflow_for_parent(style) == b.overflow_for_parent(style)
-        && a.baselines == b.baselines
-        && a.padding == b.padding
-        && a.border == b.border
-        && a.bfc_block_offset == b.bfc_block_offset
-        && a.self_collapsing == b.self_collapsing
-        && a.end_margin_strut == b.end_margin_strut
-        && a.exclusions_out == b.exclusions_out
-        && a.break_token == b.break_token
-        && a.out_of_flow == b.out_of_flow
-        && a.proof == b.proof
-        && a.provisional == b.provisional
-}
 
 /// Summary of one incremental revalidation pass.
 #[derive(Debug, Default)]
@@ -201,6 +79,11 @@ pub(crate) enum TxnUndo {
     Observed {
         key: NodeKey,
         old: Option<Box<ObservedNode>>,
+    },
+    ObservedHeader {
+        key: NodeKey,
+        parent_epoch: Epoch,
+        parent_run: u64,
     },
     AcceptedRoot {
         key: NodeKey,
@@ -647,11 +530,31 @@ impl LayoutJob {
             Some(Retiring::Held(root)) => self.state.arena.release(root),
             Some(_) if !report => (),
             Some(Retiring::Fragment(id)) => {
-                let fragment = self.state.arena.get(id);
-                self.state.txn.retired.push((fragment.node, fragment.index));
-                if !fragment.children.is_empty() {
-                    let children = Retiring::Children(fragment.children.released());
+                let mut inline_ids = [None; 4];
+                let mut inline_len = 0usize;
+                let (key, children) = self.state.arena.with(id, |fragment| {
+                    let children = if let Some(slice) = fragment.children.inline_slice() {
+                        for (dst, child) in inline_ids.iter_mut().zip(slice.iter()) {
+                            *dst = Some(child.fragment);
+                            inline_len += 1;
+                        }
+                        None
+                    } else {
+                        (!fragment.children.is_empty())
+                            .then(|| Retiring::Children(fragment.children.released()))
+                    };
+                    ((fragment.node, fragment.index), children)
+                });
+                self.state.txn.retired.push(key);
+                if let Some(children) = children {
                     self.state.txn.retiring.push(children);
+                } else {
+                    for frag in inline_ids[..inline_len].iter().flatten().copied() {
+                        let node = self.state.arena.with(frag, |f| f.node);
+                        let live = self.state.patched_live.get(&node).map(|&(live, _)| live);
+                        let next = Retiring::Fragment(live.unwrap_or(frag));
+                        self.state.txn.retiring.push(next);
+                    }
                 }
             }
             Some(Retiring::Children(mut children)) => {
@@ -662,7 +565,7 @@ impl LayoutJob {
                     self.state.txn.retiring.push(Retiring::Children(children));
                 }
                 for child in chunk.iter() {
-                    let node = self.state.arena.get(child.fragment).node;
+                    let node = self.state.arena.with(child.fragment, |f| f.node);
                     let live = self.state.patched_live.get(&node).map(|&(live, _)| live);
                     let next = Retiring::Fragment(live.unwrap_or(child.fragment));
                     self.state.txn.retiring.push(next);
@@ -753,6 +656,7 @@ impl LayoutJob {
             in_turn!(self, "txn_set_leaf");
         }
         self.state.bookmarks.remove(&self.state.arena, &key);
+        self.state.leaf_memos.remove(&key);
         self.ensure_txn_turn();
         if self.state.txn.active && (key.index as usize) < self.state.txn.initial_slots {
             let snapshot = Box::new(self.tree.snapshot_fields(key));
@@ -791,6 +695,7 @@ impl LayoutJob {
         }
         in_turn!(self, "txn_set_text");
         self.state.bookmarks.remove(&self.state.arena, &key);
+        self.state.leaf_memos.remove(&key);
         self.ensure_txn_turn();
         if self.state.txn.active {
             let snapshot = Box::new(self.tree.snapshot_fields(key));
@@ -929,6 +834,8 @@ impl LayoutJob {
             self.state.txn.removed_on_commit.push(key);
         } else {
             self.state.caches.remove(&key);
+            self.state.leaf_memos.remove(&key);
+            self.state.arena.clear_natural(&key);
             if let Some(mut obs) = observed {
                 obs.release_all(&self.state.arena);
             }
@@ -962,175 +869,6 @@ impl LayoutJob {
     }
 }
 
-impl<T: LayoutTree> LayoutJob<T> {
-    /// Record an answer observed by `caller` (or layout root when `None`) for `node`.
-    pub(crate) fn record_observation(
-        &mut self,
-        caller: Option<(NodeKey, Solver, Epoch, u64)>,
-        node: NodeKey,
-        solver: Solver,
-        kind: CacheInput,
-        answer: FrameAnswer,
-        node_run: Option<u64>,
-    ) {
-        if node.is_anonymous_text() {
-            return;
-        }
-        if let Some((parent, _, _, _)) = caller {
-            if parent == node {
-                return;
-            }
-        }
-        self.save_observed_for_txn(node);
-        let switched_serial = if node_run.is_none() {
-            if let FrameAnswer::Layout(frag) = answer {
-                let prev = self
-                    .state
-                    .caches
-                    .observation(&node)
-                    .and_then(|o| o.accepted);
-                if let Some(mark) = self
-                    .state
-                    .bookmarks
-                    .get(&node)
-                    .filter(|m| m.fragment == frag)
-                {
-                    Some(mark.serial)
-                } else if let Some(&(_, serial)) = self
-                    .state
-                    .txn
-                    .isolated
-                    .get(&node)
-                    .filter(|(id, _)| *id == frag)
-                {
-                    Some(serial)
-                } else if prev != Some(frag) {
-                    self.state.pass_serial = self.state.pass_serial.wrapping_add(1).max(1);
-                    Some(self.state.pass_serial)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        } else {
-            node_run
-        };
-        let arena = &self.state.arena;
-        let tree = &self.tree;
-        let obs = self
-            .state
-            .caches
-            .cache_for(&self.state.arena, node)
-            .observed
-            .get_or_insert_with(Box::default);
-        if let Some(serial) = switched_serial {
-            if matches!(kind, CacheInput::Box(CacheKind::Layout, _, _)) {
-                obs.run_serial = serial;
-            }
-        }
-        match caller {
-            None => {
-                obs.parent = None;
-                obs.parent_epoch = Epoch(0);
-                obs.parent_run = 0;
-                obs.clear_questions(arena);
-                obs.ineligible = false;
-                if let FrameAnswer::Layout(frag) = answer {
-                    arena.retain(frag);
-                    if let Some(old) = obs.accepted.replace(frag) {
-                        arena.release(old);
-                    }
-                }
-            }
-            Some((parent, parent_solver, parent_epoch, parent_run)) => {
-                if obs.parent != Some(parent) || obs.parent_epoch != parent_epoch {
-                    obs.clear_questions(arena);
-                    obs.parent = Some(parent);
-                    obs.parent_epoch = parent_epoch;
-                    obs.parent_run = parent_run;
-                    obs.ineligible = false;
-                    obs.lost = false;
-                } else if parent_run != 0 && obs.parent_run != parent_run {
-                    // Another layout run of the same parent at the same epoch. What its
-                    // measuring frames asked still stands: the answers they gave the
-                    // boxes above are held there, and a changed one moves them.
-                    obs.end_run(arena);
-                    obs.parent_run = parent_run;
-                    obs.ineligible = obs.lost;
-                }
-                let style = tree.style(node);
-                if parent_solver == Solver::Columns
-                    || matches!(style.display, Display::Inline | Display::Contents)
-                    || obs.questions.len() >= 6
-                {
-                    obs.ineligible = true;
-                }
-                let entry = match (kind, answer) {
-                    (CacheInput::Box(CacheKind::Layout, space, _), FrameAnswer::Layout(frag)) => {
-                        arena.retain(frag);
-                        if let Some(old) = obs.accepted.replace(frag) {
-                            arena.release(old);
-                        }
-                        ObservedAnswer::Layout {
-                            space,
-                            fragment: frag,
-                        }
-                    }
-                    (CacheInput::Box(CacheKind::Measure, space, _), FrameAnswer::Layout(frag)) => {
-                        ObservedAnswer::Measure {
-                            space,
-                            fragment: frag,
-                        }
-                    }
-                    (CacheInput::Intrinsic(input), FrameAnswer::Intrinsic(sizes)) => {
-                        ObservedAnswer::Intrinsic(Box::new(IntrinsicAnswer { input, sizes }))
-                    }
-                    _ => return,
-                };
-                let stands = parent_run == 0;
-                if obs.ineligible {
-                    obs.lost |= stands;
-                } else {
-                    let already = obs.questions.iter().position(|(s, a)| {
-                        *s == solver
-                            && match (a, &entry) {
-                                (
-                                    ObservedAnswer::Layout { space: a, .. },
-                                    ObservedAnswer::Layout { space: b, .. },
-                                ) => a == b,
-                                (
-                                    ObservedAnswer::Measure { space: a, .. },
-                                    ObservedAnswer::Measure { space: b, .. },
-                                ) => a == b,
-                                (ObservedAnswer::Intrinsic(a), ObservedAnswer::Intrinsic(b)) => {
-                                    a.input == b.input
-                                }
-                                _ => false,
-                            }
-                    });
-                    entry.retain(arena);
-                    let at = already.unwrap_or(obs.questions.len());
-                    if let Some(idx) = already {
-                        let old = core::mem::replace(&mut obs.questions[idx].1, entry);
-                        old.release(arena);
-                    } else {
-                        // A box is asked one question or two: the list holds no more
-                        // than it has.
-                        obs.questions.reserve_exact(1);
-                        obs.questions.push((solver, entry));
-                    }
-                    if stands && at >= obs.standing {
-                        let asked = obs.questions.remove(at);
-                        obs.questions.insert(obs.standing, asked);
-                        obs.standing += 1;
-                    }
-                }
-            }
-        }
-    }
-}
-
 impl LayoutJob {
     /// Run a single isolated question on `node` (preserving `space.layout_root`) without
     /// updating `self.state.accepted` or running `ReceiptDiffJob`.
@@ -1146,7 +884,12 @@ impl LayoutJob {
         let mut work = self.state.work();
         work.preserve_layout_root = true;
         work.record_observations = true;
-        self.ask(&mut work, Question { solver, node, kind })?;
+        let root_q = Question { solver, node, kind };
+        if self.state.bookmarks.get(&node).is_some() {
+            self.ask(&mut work, root_q, None)?;
+        } else {
+            work.pending_ask = Some(root_q);
+        }
         self.state.current = Some(work);
         slices
             .advance(|budget| {
@@ -1165,26 +908,40 @@ impl LayoutJob {
         counts: &mut RevalidationResult,
     ) -> Result<Option<FrameAnswer>, LayoutRefusal> {
         while budget.remaining > 0 {
-            let Some(mut w) = self.state.current.take() else {
+            let Some(w) = self.state.current.as_mut() else {
                 return Err(LayoutRefusal::UnsupportedSpace);
             };
+            if w.pending_ask.is_some() {
+                let mut w = self.state.current.take().unwrap();
+                let q = w.pending_ask.take().unwrap();
+                w.clear_answer(&self.state.arena);
+                if let Err(e) = self.ask(&mut w, q, Some(budget)) {
+                    self.state.retire(w);
+                    return Err(e);
+                }
+                if w.stack.is_empty() {
+                    let ans = w.answer.take().expect("isolated question answered")?;
+                    self.state.recycle_work(w);
+                    return Ok(Some(ans));
+                }
+                self.state.current = Some(w);
+                continue;
+            }
             if w.stack.is_empty() {
+                let mut w = self.state.current.take().unwrap();
                 let ans = w.answer.take().expect("isolated question answered")?;
-                w.release = None;
+                self.state.recycle_work(w);
                 return Ok(Some(ans));
             }
             // A frame that waits for what its box saved takes a charge for each part read.
-            let waits = w.resuming.get_mut().is_some();
-            if waits {
+            if w.resuming.get_mut().is_some() {
+                let mut w = self.state.current.take().unwrap();
                 budget.charge(1);
                 self.state.enter(&self.tree, &mut w);
-            }
-            self.state.current = Some(w);
-            if waits {
+                self.state.current = Some(w);
                 continue;
             }
             let next = self.state.step_frame(&self.tree, budget);
-            let mut w = self.state.current.take().unwrap();
             match next {
                 FrameStep::Continue => {}
                 FrameStep::Ask(q) => {
@@ -1195,42 +952,70 @@ impl LayoutJob {
                         counts.measured_leaf_questions +=
                             u32::from(self.tree.has_measured_leaf(q.node));
                     }
+                    let mut w = self.state.current.take().unwrap();
                     w.clear_answer(&self.state.arena);
-                    if let Err(e) = self.ask(&mut w, q) {
+                    if budget.remaining == 0 {
+                        w.pending_ask = Some(q);
+                        self.state.current = Some(w);
+                        return Ok(None);
+                    }
+                    if let Err(e) = self.ask(&mut w, q, Some(budget)) {
                         self.state.retire(w);
                         return Err(e);
                     }
+                    self.state.current = Some(w);
                 }
                 FrameStep::Refuse(error) => {
+                    let w = self.state.current.take().unwrap();
                     self.state.retire(w);
                     return Err(error);
                 }
                 FrameStep::Shape(_) => {
+                    let w = self.state.current.take().unwrap();
                     self.state.retire(w);
                     return Err(LayoutRefusal::UnlinkedSolver("shaping"));
                 }
                 FrameStep::Finish(mut answer) => {
+                    let mut w = self.state.current.take().unwrap();
                     w.clear_answer(&self.state.arena);
                     let frame = w.stack.pop().unwrap();
-                    let cache = self.state.caches.get_mut(&frame.node).unwrap();
+                    let cache = self.state.caches.cache_for(&self.state.arena, frame.node);
                     let mut provisional = frame.provisional;
+                    let mut proof = None;
                     match (answer, frame.input) {
                         (FrameAnswer::Layout(id), CacheInput::Box(kind, space, epoch)) => {
-                            let f = self.state.arena.get(id);
-                            assert_eq!(f.key, (space, epoch));
-                            provisional = f.provisional.or(provisional);
-                            let id = if provisional != f.provisional {
-                                let stamped = self.state.arena.insert(Fragment {
-                                    provisional,
-                                    ..(*f).clone()
-                                });
-                                self.state.arena.release(id);
-                                answer = FrameAnswer::Layout(stamped);
-                                stamped
+                            let id = if provisional.is_none() {
+                                let (f_proof, f_prov) = cache.store_finished(
+                                    frame.solver_id,
+                                    kind,
+                                    id,
+                                    space,
+                                    epoch,
+                                    false,
+                                );
+                                proof = Some(f_proof);
+                                provisional = f_prov;
+                                id
                             } else {
+                                let (f_proof, f_prov, updated) = Self::finish_provisional(
+                                    &self.state.arena,
+                                    cache,
+                                    frame.solver_id,
+                                    kind,
+                                    id,
+                                    space,
+                                    epoch,
+                                    provisional,
+                                    false,
+                                );
+                                proof = Some(f_proof);
+                                provisional = f_prov;
+                                answer = updated;
+                                let FrameAnswer::Layout(id) = updated else {
+                                    unreachable!()
+                                };
                                 id
                             };
-                            cache.store(frame.solver_id, kind, id);
                             frame.finished_children(
                                 &mut self.state.bookmarks,
                                 &self.state.arena,
@@ -1248,7 +1033,6 @@ impl LayoutJob {
                                     Some(frame.run_serial),
                                 );
                             }
-                            self.state.arena.release_space(space);
                         }
                         (FrameAnswer::Intrinsic(s), CacheInput::Intrinsic(k)) => {
                             if provisional.is_none() {
@@ -1270,10 +1054,18 @@ impl LayoutJob {
                     if let Some(parent) = w.stack.last_mut() {
                         parent.provisional = parent.provisional.max(provisional);
                     }
+                    if self.registry.is_default() {
+                        w.recycle_frame(frame.solver_id, frame.solver);
+                    }
+                    if w.stack.is_empty() {
+                        self.state.recycle_work(w);
+                        return Ok(Some(answer));
+                    }
                     w.answer = Some(Ok(answer));
+                    w.answer_proof = proof;
+                    self.state.current = Some(w);
                 }
             }
-            self.state.current = Some(w);
         }
         Ok(None)
     }
@@ -1311,6 +1103,7 @@ impl LayoutJob {
             node = obs.parent;
             if !obs.has_patched_descendant {
                 self.save_observed_for_txn(id);
+                self.state.any_patched_descendant = true;
                 self.state
                     .caches
                     .observation_mut(&id)

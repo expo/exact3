@@ -937,7 +937,7 @@ fn collect(
             leftward,
             upward,
             scroll: if seeds.current && tree.style(f.node).is_scroll_container() {
-                f.scroll
+                f.scroll.as_deref().copied()
             } else {
                 None
             },

@@ -184,7 +184,7 @@ impl crate::job::ActiveFrame {
 
 pub struct ChildAnswers<'a> {
     pub(crate) serial: u64,
-    pub(crate) caches: &'a crate::pages::Pages<Box<crate::NodeCache>>,
+    pub(crate) caches: &'a crate::pages::Pages<crate::NodeCache>,
 }
 impl StepContext<'_> {
     /// The layout the same run accepted from this child, if its inputs still
@@ -201,7 +201,7 @@ impl StepContext<'_> {
             return None;
         }
         let id = obs.accepted?;
-        (self.arena.get(id).key.1 == self.tree.epoch(child)).then_some(id)
+        (self.arena.with(id, |f| f.key.1) == self.tree.epoch(child)).then_some(id)
     }
 }
 
@@ -246,20 +246,20 @@ impl SavedChildren<'_> {
         let obs = self.state.caches.observation(&self.node)?;
         if obs.accepted != Some(mark.fragment)
             || obs.run_serial != mark.serial
-            || arena.get(mark.fragment).key.0 != self.space
+            || arena.with(mark.fragment, |f| f.key.0) != self.space
             || mark.first == usize::MAX
         {
             return None;
         }
         let len = self.tree.children(self.node).len();
         let first = mark.first.min(len);
-        let old = arena.get(mark.fragment);
+        let old_children = arena.with(mark.fragment, |old| old.children.clone());
         // With as many children as it had, a column is written over its kept list, and
         // otherwise after the children that stand before its first change.
-        let children = if len == old.children.len() {
-            old.children.clone()
+        let children = if len == old_children.len() {
+            old_children
         } else {
-            old.children.prefix(arena, first.min(old.children.len()))
+            old_children.prefix(arena, first.min(old_children.len()))
         };
         Some(Box::new(Saved {
             children,
@@ -273,10 +273,10 @@ impl SavedChildren<'_> {
     /// child the layout placed there.
     fn read_part(&self, saved: &mut Saved) -> Option<bool> {
         let state = self.state;
-        let old = state.arena.get(self.mark.fragment);
+        let old_children = state.arena.with(self.mark.fragment, |f| f.children.clone());
         let children = self.tree.children(self.node);
         let len = children.len();
-        let suffix = if len == old.children.len() {
+        let suffix = if len == old_children.len() {
             saved.end
         } else {
             len
@@ -294,9 +294,9 @@ impl SavedChildren<'_> {
             }
             let begun = core::mem::replace(&mut chunk, i / CHUNK_SIZE) != chunk;
             left = left.saturating_sub(if begun { 5 } else { 1 });
-            let placed = *old.children.get(i)?;
+            let placed = *old_children.get(i)?;
             let key = children[i];
-            if state.arena.get(placed.fragment).node != key {
+            if state.arena.with(placed.fragment, |f| f.node) != key {
                 return None;
             }
             let current = state.patched_live.get(&key).map(|p| p.0).or_else(|| {
@@ -425,7 +425,7 @@ impl LayoutJob {
             || (self.tree.epoch(parent) != obs.parent_epoch
                 && !(obs.parent_run != 0
                     && above.accepted.is_some_and(|id| {
-                        self.state.arena.get(id).key.1 == self.tree.epoch(parent)
+                        self.state.arena.with(id, |f| f.key.1) == self.tree.epoch(parent)
                     })))
             || above.run_serial != obs.parent_run
         {

@@ -768,15 +768,14 @@ fn intrinsic_growth_limit_work_follows_contributions() {
                     println!(
                         "grid limits, {n} items, {shape:?}, seed {seeded}, edit {edited}: {reading:?}"
                     );
-                    // Two scans (the two growth-limit stages) of each track
-                    // a contribution covers, over both axes: an item adds
-                    // one column and its rows, 2(n + s) in all.
-                    let tracks = match shape {
-                        Shape::Single => 2,
-                        Shape::Span => 1 + 2,
-                        Shape::Mixed => 1 + 8,
+                    // Single-track `auto` axes coalesce per track and skip `MinLimit` (only
+                    // `min-content` max or spanning items participate); spanning axes scan
+                    // both growth-limit stages.
+                    let visits = match shape {
+                        Shape::Single => 1 + n,
+                        Shape::Span => (1 + 2 * 2) * n,
+                        Shape::Mixed => 1 + 2 * 8 * n,
                     };
-                    let visits = 2 * tracks * n;
                     check_bound(&reading, visits..=visits, 200 + 192 * n, seeded);
                 }
                 let (_, unchanged) = measure(&mut job, root, Solver::Grid, 648, operation);
@@ -880,7 +879,7 @@ fn scroll_geometry_visits_two_rectangles_per_in_flow_box() {
                     }
                     let (id, reading) = measure(&mut job, root, solver, 200, operation);
                     let fragment = job.arena().get(id);
-                    assert_eq!(fragment.scroll.unwrap().overflow.width, px(200));
+                    assert_eq!(fragment.scroll.as_deref().unwrap().overflow.width, px(200));
                     // Placement can contribute a visual and a margin rectangle in a single step.
                     assert!(reading.peak_visits <= 2 * SLICE || seeded);
                     println!("{display:?} scroll {n}, seed {seeded}, edit {edited}: {reading:?}");
@@ -938,7 +937,7 @@ fn scroll_overflow_visits_each_emitted_line_once() {
                 let (id, reading) = measure(&mut job, root, Solver::Block, 80, operation);
                 let f = job.arena().get(id);
                 assert_eq!(line_summaries(job.arena(), &f).len(), n);
-                assert!(f.scroll.unwrap().overflow.height > px(8 * n as i32));
+                assert!(f.scroll.as_deref().unwrap().overflow.height > px(8 * n as i32));
                 let bound = n as u32;
                 println!("scroll lines {n}, edit {edit}, seed {seeded}: {reading:?}");
                 assert_eq!(reading.visits, if seeded { 2 * bound } else { bound });

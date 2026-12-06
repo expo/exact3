@@ -274,7 +274,7 @@ fn project(
         );
         // A scroll container's scrolling area is its published scrollable
         // overflow, as the corpus reads it (`engine::project`).
-        if let Some(s) = f.scroll {
+        if let Some(s) = f.scroll.as_deref() {
             let low = [s.overflow.x, s.overflow.y];
             // The browser scrolls in integer offsets from its integer
             // scroll origin. It snaps the extent separately, so the
@@ -284,7 +284,7 @@ fn project(
             let dy = browser_pixels(s.overflow.height.raw()) - browser_pixels(s.port.height.raw());
             intervals[index] = Some([x, y, x + dx, y + dy]);
         }
-        let extents = f.scroll.map_or([sx, sy], |scroll| {
+        let extents = f.scroll.as_deref().map_or([sx, sy], |scroll| {
             [scroll.overflow.width.raw(), scroll.overflow.height.raw()]
         });
         frames[index] = Some(Frame::new(

@@ -54,9 +54,10 @@ impl SolverFrame for ObserveMeasurement {
             });
             if parent_is_item_container {
                 let fragment = ctx.arena.get(id);
-                if let (Some(scroll), Some(index)) =
-                    (fragment.scroll, (ctx.node.index as usize).checked_sub(1))
-                {
+                if let (Some(scroll), Some(index)) = (
+                    fragment.scroll.as_deref().copied(),
+                    (ctx.node.index as usize).checked_sub(1),
+                ) {
                     let size = [fragment.size.width.raw(), fragment.size.height.raw()];
                     self.measured
                         .readings

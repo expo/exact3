@@ -147,6 +147,9 @@ impl<T: LayoutTree> LayoutJob<T> {
     fn begin_release(&mut self) {
         self.cancel();
         let state = &mut self.state;
+        if let Some(work) = state.spare_work.take() {
+            state.retire(work);
+        }
         state.bookmarks.clear(&state.arena);
         if let Some(root) = state.accepted.take() {
             state.arena.release(root);
@@ -182,6 +185,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                 || state.txn.dirty.pop().is_some()
                 || state.caches.pop().is_some()
                 || arena.retire_column_record()
+                || arena.retire_natural_flag()
                 || self.tree.retire_slot()
             {
                 continue;

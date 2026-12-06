@@ -83,8 +83,8 @@ fn editing_a_named_placement_matches_fresh_and_numeric_placement() {
         assert_eq!(cached, 0);
         #[cfg(debug_assertions)]
         {
-            // Two ordinary child questions per item in this fixed-track grid.
-            let within_bound = |questions| questions <= 2 * items;
+            // One child question per item in this fixed-column grid.
+            let within_bound = |questions| questions <= items;
             assert!(within_bound(cold) && within_bound(questions));
             assert_eq!(job.write(move |t| t.touch(root)), WriteDisposition::Applied);
             let (_, repeated) = layout(&mut job, root);

@@ -38,17 +38,27 @@ impl LayoutUnit {
     pub const fn sub(self, rhs: Self) -> Self {
         Self(self.0.saturating_sub(rhs.0))
     }
+    #[inline]
     pub fn from_f32(v: f32, r: Rounding) -> Result<Self, UnitDiagnostic> {
         Self::from_f64(f64::from(v), r)
     }
+    #[inline]
     pub fn from_f64(v: f64, r: Rounding) -> Result<Self, UnitDiagnostic> {
         let (unit, diagnostic) = Self::quantize(v, r)?;
         diagnostic.map_or(Ok(unit), Err)
     }
     /// Layout geometry clamps overflow while still refusing an undefined value.
+    #[inline]
     pub fn saturating_from_f64(v: f64, r: Rounding) -> Result<Self, UnitDiagnostic> {
+        if matches!(r, Rounding::Trunc) {
+            if v.is_nan() {
+                return Err(UnitDiagnostic::NanInput);
+            }
+            return Ok(Self((v * f64::from(SCALE)) as i32));
+        }
         Self::quantize(v, r).map(|(unit, _)| unit)
     }
+    #[inline]
     fn quantize(v: f64, r: Rounding) -> Result<(Self, Option<UnitDiagnostic>), UnitDiagnostic> {
         if v.is_nan() {
             return Err(UnitDiagnostic::NanInput);
@@ -68,7 +78,13 @@ impl LayoutUnit {
             Rounding::Ceil => libm::ceil(raw),
             Rounding::NearestAway => libm::round(raw),
         };
-        Ok(narrow(rounded as i128))
+        if rounded < f64::from(i32::MIN) {
+            Ok((Self::MIN, Some(UnitDiagnostic::Saturated)))
+        } else if rounded > f64::from(i32::MAX) {
+            Ok((Self::MAX, Some(UnitDiagnostic::Saturated)))
+        } else {
+            Ok((Self(rounded as i32), None))
+        }
     }
     pub fn to_f64(self) -> f64 {
         f64::from(self.0) / f64::from(SCALE)
@@ -102,8 +118,9 @@ impl LayoutSum {
     pub fn sub_unit(self, v: LayoutUnit) -> Self {
         Self(self.0.saturating_sub(i64::from(v.0)))
     }
+    #[inline]
     pub fn saturate_to_unit(self) -> LayoutUnit {
-        narrow(i128::from(self.0)).0
+        LayoutUnit(self.0.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
     }
 }
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

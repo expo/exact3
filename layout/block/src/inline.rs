@@ -333,17 +333,19 @@ impl Paragraph {
             let (w, h, base, min) = match ctx.child.unwrap().expect("completed atomic child answer")
             {
                 FrameAnswer::Layout(id) => {
-                    let a = ctx.arena.get(id);
+                    let (width, height, baselines) = ctx
+                        .arena
+                        .with(id, |a| (a.size.width, a.size.height, a.baselines));
                     f.hold(ctx, id);
                     self.fragments.insert(n, id);
-                    let h = a.size.height + m.top + m.bottom;
-                    let baseline = super::alignment_baseline(s.display, a.baselines);
+                    let h = height + m.top + m.bottom;
+                    let baseline = super::alignment_baseline(s.display, baselines);
                     let base = if s.overflow == [Overflow::Visible; 2] {
                         baseline.map_or(h, |v| m.top + v)
                     } else {
                         h
                     };
-                    (a.size.width, h, base, a.size.width)
+                    (width, h, base, width)
                 }
                 FrameAnswer::Intrinsic(s) => (s.max_content, Z, Z, s.min_content),
             };
@@ -695,16 +697,17 @@ impl Paragraph {
         }
         let p = self.prepared.as_ref().unwrap();
         let origin = translate(f.origin(), self.start);
-        if let Some(&rect) = f.rects.get(self.indexed) {
+        if let Some(&rect) = f.rects().get(self.indexed) {
             self.bands.add(rect);
             self.indexed += 1;
             return InlineStep::Work(FrameStep::Continue);
         }
         // A zero-width line's one interval is the float band's edge whichever
         // resolver is linked: a shape resolver has no interval of width zero.
+        let rects = f.rects();
         let bands = |top: U, bottom: U| match f.shape_bands {
             Some(policy) if p.settings.width > Z => {
-                policy(&f.rects, origin, top, bottom, p.settings.width)
+                policy(rects, origin, top, bottom, p.settings.width)
             }
             _ => self
                 .bands
@@ -716,9 +719,7 @@ impl Paragraph {
             .and_then(|held| held.downcast_ref::<Held>())
             .and_then(|held| held.balance)
             .filter(|_| {
-                !f.intrinsic()
-                    && self.styles[0].text_wrap == TextWrap::Balance
-                    && f.rects.is_empty()
+                !f.intrinsic() && self.styles[0].text_wrap == TextWrap::Balance && rects.is_empty()
             });
         let result = if let Some(policy) = policy {
             self.balanced.get_or_insert_with(Default::default).next(
@@ -727,7 +728,7 @@ impl Paragraph {
                 policy,
                 budget,
             )
-        } else if f.rects.is_empty() {
+        } else if rects.is_empty() {
             self.job.next(p, &mut self.shaper, None, budget)
         } else {
             // Inspect one band at a time. A word that fits no segment can start
@@ -785,7 +786,7 @@ impl Paragraph {
                         // says (CSS Text 3 §6.1). A right-to-left start is the
                         // right end of the line's own offer.
                         let inline_shift = if p.line_direction(&line) == Direction::Rtl {
-                            let offer = if f.rects.is_empty() {
+                            let offer = if rects.is_empty() {
                                 p.settings.width
                             } else {
                                 bands(line.block, line.block + line.height)

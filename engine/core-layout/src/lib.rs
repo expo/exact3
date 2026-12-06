@@ -1234,7 +1234,7 @@ impl CoreLayoutDriver {
             meta.participates = true;
             meta.size = geometry.size;
             meta.baseline = geometry.baselines.first.unwrap_or(geometry.size.height);
-            meta.scroll = scroll_bounds(geometry.scroll).map(Box::new);
+            meta.scroll = scroll_bounds(geometry.scroll.as_deref().copied()).map(Box::new);
             meta.first_baseline = meta.first_line.as_ref().map_or(0, |c| c.get());
         }
         if let Some((parent, offset)) = placement {

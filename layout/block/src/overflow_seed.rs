@@ -15,6 +15,8 @@ struct Duplicate {
 
 impl SolverFrame for Duplicate {
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
+        let held = budget.remaining.saturating_sub(1);
+        budget.remaining -= held;
         let step = self.frame.step(ctx, budget);
         // Publication takes the children; nothing is left to fold then.
         for at in self.folded..self.frame.flow.children.len() {
@@ -25,6 +27,7 @@ impl SolverFrame for Duplicate {
         self.folded = self.folded.max(self.frame.flow.children.len());
         budget.layout_work.scroll_rectangles +=
             core::mem::take(&mut self.frame.flow.unused_overflow_folds);
+        budget.remaining += held;
         step
     }
 }

@@ -207,35 +207,35 @@ impl World {
         }
         for (root, whole, receipt) in &result.receipts {
             for op in &receipt.ops {
-                match *op {
+                match op {
                     ReceiptOp::Insert { key, record } => {
-                        let kept = self.scene.get(&key).filter(|_| !whole && key.0 == *root);
+                        let kept = self.scene.get(key).filter(|_| !whole && key.0 == *root);
                         let placement = kept.map_or(record.placement, |old| old.placement);
                         let record = SceneRecord {
                             placement,
-                            ..record
+                            ..record.clone()
                         };
-                        self.scene.insert(key, record);
+                        self.scene.insert(*key, record);
                     }
                     ReceiptOp::Update { key, geometry } => {
-                        check(key);
-                        self.scene.get_mut(&key).expect("updated box").geometry = geometry;
+                        check(*key);
+                        self.scene.get_mut(key).expect("updated box").geometry = geometry.clone();
                     }
                     ReceiptOp::Replace {
                         key,
                         parent,
                         offset,
                     } if *whole || key.0 != *root => {
-                        let placement = &mut self.scene.get_mut(&key).expect("moved box").placement;
-                        placement.parent = parent;
-                        placement.offset = offset;
+                        let placement = &mut self.scene.get_mut(key).expect("moved box").placement;
+                        placement.parent = *parent;
+                        placement.offset = *offset;
                     }
                     ReceiptOp::Reorder { key, ordinal } if *whole || key.0 != *root => {
                         self.scene
-                            .get_mut(&key)
+                            .get_mut(key)
                             .expect("reordered")
                             .placement
-                            .ordinal = ordinal;
+                            .ordinal = *ordinal;
                     }
                     _ => {}
                 }

@@ -253,6 +253,7 @@ impl Observations {
         let [x, y, width, height, _, _] = edges;
         let scroll = fragment
             .scroll
+            .as_deref()
             .map_or_else(
                 || {
                     if raw {

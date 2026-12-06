@@ -293,9 +293,9 @@ fn compare_scene(w: &World, fresh: &World) -> Result<(), String> {
         let name = w.names.iter().position(|&n| n == Some(key))?;
         Some((fresh.live(name)?, index))
     };
-    for (&key, &record) in &w.scene {
+    for (&key, record) in &w.scene {
         let other = translate(key).ok_or_else(|| format!("retired box {key:?} in scene"))?;
-        let mut expected = record;
+        let mut expected = record.clone();
         if let Some(parent) = record.placement.parent {
             expected.placement.parent = Some(translate(parent).ok_or("retired parent")?);
         }
@@ -333,7 +333,7 @@ fn replay(seed: u64, kind: Kind, edits: &[Edit]) -> Result<Counts, (usize, Strin
         let scroll = |w: &World| {
             w.scene
                 .get(&(w.names[0].unwrap(), 0))
-                .and_then(|r| r.geometry.scroll)
+                .and_then(|r| r.geometry.scroll.clone())
         };
         let previous_scroll = scroll(&case.world);
         case.world.job.begin_txn();

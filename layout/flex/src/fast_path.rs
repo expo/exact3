@@ -30,31 +30,70 @@ const PADDING: [&str; 4] = [
     "padding-left",
 ];
 
+#[inline]
 fn indefinite(v: LengthValue, basis: Option<U>, calc: &CalcTable) -> bool {
-    basis.is_none() && v.reads_basis(calc)
+    basis.is_none() && !v.is_non_basis() && v.reads_basis(calc)
 }
+
+#[inline]
 fn percentages(
     s: &BoxStyle,
     basis: [Option<U>; 2],
     inline: Option<U>,
     calc: &CalcTable,
 ) -> Option<&'static str> {
+    let maybe_basis = (basis[0].is_none()
+        && !(s.size[0].is_non_basis()
+            && s.min_size[0].is_non_basis()
+            && s.max_size[0].is_non_basis()))
+        || (basis[1].is_none()
+            && !(s.size[1].is_non_basis()
+                && s.min_size[1].is_non_basis()
+                && s.max_size[1].is_non_basis()))
+        || (inline.is_none()
+            && !(s.margin[0].is_non_basis()
+                && s.margin[1].is_non_basis()
+                && s.margin[2].is_non_basis()
+                && s.margin[3].is_non_basis()
+                && s.padding[0].is_non_basis()
+                && s.padding[1].is_non_basis()
+                && s.padding[2].is_non_basis()
+                && s.padding[3].is_non_basis()));
+    if !maybe_basis {
+        return None;
+    }
+    percentages_slow(s, basis, inline, calc)
+}
+
+#[cold]
+#[inline(never)]
+fn percentages_slow(
+    s: &BoxStyle,
+    basis: [Option<U>; 2],
+    inline: Option<U>,
+    calc: &CalcTable,
+) -> Option<&'static str> {
     for (a, axis_basis) in basis.into_iter().enumerate() {
+        if axis_basis.is_some() {
+            continue;
+        }
         let p = physical(a, s.writing);
         for (v, name) in [
             (s.size[a], SIZE[p]),
             (s.min_size[a], MIN[p]),
             (s.max_size[a], MAX[p]),
         ] {
-            if indefinite(v, axis_basis, calc) {
+            if v.reads_basis(calc) {
                 return Some(name);
             }
         }
     }
-    for i in 0..4 {
-        for (v, name) in [(s.margin[i], MARGIN[i]), (s.padding[i], PADDING[i])] {
-            if indefinite(v, inline, calc) {
-                return Some(name);
+    if inline.is_none() {
+        for i in 0..4 {
+            for (v, name) in [(s.margin[i], MARGIN[i]), (s.padding[i], PADDING[i])] {
+                if v.reads_basis(calc) {
+                    return Some(name);
+                }
             }
         }
     }
@@ -93,6 +132,7 @@ impl Admission {
             grow_node: None,
         }
     }
+    #[inline]
     pub fn item(
         &mut self,
         node: NodeKey,
@@ -101,8 +141,8 @@ impl Admission {
         c: &Container,
         calc: &CalcTable,
     ) -> Result<(), UnitDiagnostic> {
-        self.grows += factor(s.flex_grow);
         if s.flex_grow > 0. {
+            self.grows += factor(s.flex_grow);
             self.grow_node = Some(node);
         }
         if self.exit.is_some() {
@@ -110,15 +150,63 @@ impl Admission {
         }
         let swapped = usize::from(vertical(s.writing) != vertical(c.writing));
         let a = c.main ^ swapped;
-        let p = physical(a, s.writing);
         let basis = c.item_basis();
+        let alignment = align(parent, s);
+        let auto_margin = s.margin[0] == LengthValue::Auto
+            || s.margin[1] == LengthValue::Auto
+            || s.margin[2] == LengthValue::Auto
+            || s.margin[3] == LengthValue::Auto;
+        let max_some = s.max_size[a] != LengthValue::Auto
+            && resolve_length(s.max_size[a], basis[c.main], calc)?.is_some();
+        let min_nonzero = !s.min_size[a].is_zero_px()
+            && resolve_length(s.min_size[a], basis[c.main], calc)? != Some(ZERO);
+        let stretch_indefinite = matches!(alignment, AlignItems::Stretch | AlignItems::Normal)
+            && s.size[1 - a] == LengthValue::Auto
+            && !c.definite[1 - c.main];
+        let property = if s.order != 0
+            || alignment == AlignItems::Baseline
+            || auto_margin
+            || s.aspect_ratio.is_some()
+            || indefinite(s.flex_basis, basis[c.main], calc)
+            || max_some
+            || min_nonzero
+            || stretch_indefinite
+        {
+            self.item_exit_property(s, c, a, alignment, basis, calc)?
+        } else {
+            percentages(s, [basis[swapped], basis[1 ^ swapped]], basis[0], calc)
+        };
+        if let Some(property) = property {
+            self.exit = Some(FastPathExitReason {
+                node: if property == "align-items" {
+                    self.parent
+                } else {
+                    node
+                },
+                property,
+            });
+        }
+        Ok(())
+    }
+    #[cold]
+    #[inline(never)]
+    fn item_exit_property(
+        &self,
+        s: &BoxStyle,
+        c: &Container,
+        a: usize,
+        alignment: AlignItems,
+        basis: [Option<U>; 2],
+        calc: &CalcTable,
+    ) -> Result<Option<&'static str>, UnitDiagnostic> {
+        let swapped = usize::from(vertical(s.writing) != vertical(c.writing));
+        let p = physical(a, s.writing);
         let align_prop = if s.align_self == AlignSelf::Auto {
             "align-items"
         } else {
             "align-self"
         };
-        let alignment = align(parent, s);
-        let property = if s.order != 0 {
+        Ok(if s.order != 0 {
             Some("order")
         } else if alignment == AlignItems::Baseline {
             Some(align_prop)
@@ -143,16 +231,7 @@ impl Admission {
             Some(align_prop)
         } else {
             None
-        };
-        self.exit = property.map(|property| FastPathExitReason {
-            node: if property == "align-items" {
-                self.parent
-            } else {
-                node
-            },
-            property,
-        });
-        Ok(())
+        })
     }
     pub fn finish(self, node: NodeKey) -> Option<FastPathExitReason> {
         self.exit.or_else(|| {
@@ -239,7 +318,7 @@ pub fn diagnose_fast_path_exit(
             if in_flow(item) {
                 admission.item(key, s, item, &c, calc)?;
                 if let Some(bases) = known.as_mut() {
-                    let metrics = Item::new(key, s, item, &c, calc)?;
+                    let metrics = Item::new(key, s, item, &c, calc, false)?;
                     if let Some(base) = metrics.base {
                         bases.add(key, base, item);
                         let gap = if count == 0 {

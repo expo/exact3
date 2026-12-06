@@ -821,7 +821,7 @@ impl Pieces<'_, '_> {
                 && frag.children.iter().any(|p| {
                     let item = self.ctx.arena.get(p.fragment);
                     self.ctx.tree.style(item.node).column_style().breaks[0] == ColumnBreak::Force
-                        && item.scroll.is_some_and(|s| {
+                        && item.scroll.as_deref().is_some_and(|s| {
                             top + p.offset.y + s.overflow.y + s.overflow.height > self.end
                         })
                 })

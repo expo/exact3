@@ -88,6 +88,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         Read,
         &[
             "get",
+            "with",
             "contains",
             "fragment_count",
             "release_queue",
@@ -96,6 +97,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "lines",
             "with_lines",
             "column_record",
+            "natural_flag",
         ],
     ),
     (
@@ -103,6 +105,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         Within,
         &[
             "insert",
+            "set_natural_flag",
             "retain",
             "release",
             "retire_values",

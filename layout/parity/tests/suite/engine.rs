@@ -1063,7 +1063,7 @@ fn layout(
                 }));
             }
             let scroller = scrollers.get(&f.node);
-            if let (Some(scroll), Some(&(_, border))) = (f.scroll, scroller) {
+            if let (Some(scroll), Some(&(_, border))) = (f.scroll.as_deref(), scroller) {
                 let (port, overflow) = (scroll.port, scroll.overflow);
                 frame.scroll = Some(Scroll {
                     extent: [overflow.width.to_f64(), overflow.height.to_f64()],

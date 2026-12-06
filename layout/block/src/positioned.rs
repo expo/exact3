@@ -237,7 +237,7 @@ impl PositionedBox {
                 let FrameAnswer::Layout(id) = ctx.child.unwrap().unwrap() else {
                     unreachable!("positioned layout returns a fragment")
                 };
-                let size = ctx.arena.get(id).size;
+                let size = ctx.arena.with(id, |f| f.size);
                 return PositionedStep::Place(
                     id,
                     LayoutPoint {

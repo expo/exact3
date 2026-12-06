@@ -65,6 +65,35 @@ pub(crate) struct BoxMetrics {
 }
 
 impl BoxMetrics {
+    #[cold]
+    #[inline(never)]
+    fn resolve_ratio(
+        s: &BoxStyle,
+        authored_edges: [U; 2],
+    ) -> Result<(Option<AspectRatio>, [U; 2]), UnitDiagnostic> {
+        Ok((
+            AspectRatio::preferred(s.aspect_ratio)?,
+            match s.ratio_box_sizing() {
+                BoxSizing::ContentBox => authored_edges,
+                BoxSizing::BorderBox => [ZERO; 2],
+            },
+        ))
+    }
+
+    #[inline]
+    fn border_axis(
+        value: LengthValue,
+        basis: Option<U>,
+        box_sizing: BoxSizing,
+        authored_edge: U,
+        edge: U,
+        calc: &CalcTable,
+    ) -> Result<Option<U>, UnitDiagnostic> {
+        Ok(resolve_length(value, basis, calc)?
+            .map(|n| box_sizing.border_size(n, authored_edge).max(edge)))
+    }
+
+    #[inline(never)]
     pub fn new(
         s: &BoxStyle,
         basis: [Option<U>; 2],
@@ -72,54 +101,83 @@ impl BoxMetrics {
         calc: &CalcTable,
         include_gutter: bool,
     ) -> Result<Self, UnitDiagnostic> {
-        let padding = resolve_lengths(s.padding, [inline_basis; 4], calc)?
-            .map(|p| p.unwrap_or(ZERO).max(ZERO));
+        let padding = resolve_nonneg_edges(&s.padding, inline_basis, calc)?;
         let padding_edge = if include_gutter {
             s.padding_edge_inset()
         } else {
             s.border
         };
-        let border = side_array(padding_edge);
-        let edges = [0, 1].map(|axis| {
-            let [a, b] = axis_sides(axis, s.writing);
-            padding[a] + padding[b] + border[a] + border[b]
-        });
+        let edges = if s.writing.mode == WritingMode::HorizontalTb {
+            [
+                padding[3] + padding[1] + padding_edge.left + padding_edge.right,
+                padding[0] + padding[2] + padding_edge.top + padding_edge.bottom,
+            ]
+        } else {
+            let border = side_array(padding_edge);
+            [0, 1].map(|axis| {
+                let [a, b] = axis_sides(axis, s.writing);
+                padding[a] + padding[b] + border[a] + border[b]
+            })
+        };
         let gutters = if include_gutter {
             [0, 1].map(|axis| s.gutter_extent(axis))
         } else {
             [ZERO; 2]
         };
-        let authored_edges = [0, 1].map(|axis| edges[axis] - gutters[axis]);
-        let border_size = |values| {
-            let [inline, block] = resolve_lengths(values, basis, calc)?;
-            let to_border = |axis: usize, length: U| {
-                s.box_sizing
-                    .border_size(length, authored_edges[axis])
-                    .max(edges[axis])
-            };
-            Ok([
-                inline.map(|n| to_border(0, n)),
-                block.map(|n| to_border(1, n)),
-            ])
+        let authored_edges = [edges[0] - gutters[0], edges[1] - gutters[1]];
+        let mut min = edges;
+        let mut size = [None; 2];
+        let mut max = [None; 2];
+        for a in 0..2 {
+            if s.min_size[a] != LengthValue::Auto && !s.min_size[a].is_zero_px() {
+                min[a] = Self::border_axis(
+                    s.min_size[a],
+                    basis[a],
+                    s.box_sizing,
+                    authored_edges[a],
+                    edges[a],
+                    calc,
+                )?
+                .unwrap_or(edges[a]);
+            }
+            if s.size[a] != LengthValue::Auto {
+                size[a] = Self::border_axis(
+                    s.size[a],
+                    basis[a],
+                    s.box_sizing,
+                    authored_edges[a],
+                    edges[a],
+                    calc,
+                )?;
+            }
+            if s.max_size[a] != LengthValue::Auto {
+                max[a] = Self::border_axis(
+                    s.max_size[a],
+                    basis[a],
+                    s.box_sizing,
+                    authored_edges[a],
+                    edges[a],
+                    calc,
+                )?;
+            }
+        }
+        let (ratio, ratio_edges) = if s.aspect_ratio.is_some() {
+            Self::resolve_ratio(s, authored_edges)?
+        } else {
+            (None, [ZERO; 2])
         };
-        let [min_inline, min_block] = border_size(s.min_size)?;
         Ok(Self {
             padding: outer(padding),
             border: padding_edge,
             edges,
-            ratio: AspectRatio::preferred(s.aspect_ratio)?,
-            ratio_edges: match s.ratio_box_sizing() {
-                BoxSizing::ContentBox => authored_edges,
-                BoxSizing::BorderBox => [ZERO; 2],
-            },
-            size: border_size(s.size)?,
-            min: [
-                min_inline.unwrap_or(edges[0]),
-                min_block.unwrap_or(edges[1]),
-            ],
-            max: border_size(s.max_size)?,
+            ratio,
+            ratio_edges,
+            size,
+            min,
+            max,
         })
     }
+    #[inline]
     pub fn clamp(&self, axis: usize, v: U) -> U {
         v.min(self.max[axis].unwrap_or(U::MAX)).max(self.min[axis])
     }
@@ -155,6 +213,7 @@ pub(crate) struct Container {
 }
 
 impl Container {
+    #[inline(never)]
     pub fn new(
         s: &BoxStyle,
         space: &ConstraintSpace,
@@ -316,5 +375,84 @@ pub(crate) fn solver(s: &BoxStyle) -> Solver {
         Display::Grid | Display::InlineGrid => Solver::Grid,
         Display::Table | Display::TableRow | Display::TableCell => Solver::Table,
         _ => Solver::Block,
+    }
+}
+
+pub(crate) enum SourceOrder {
+    Inline {
+        items: [NodeKey; 4],
+        len: u8,
+        head: u8,
+    },
+    Heap {
+        items: Vec<NodeKey>,
+        head: usize,
+    },
+}
+
+impl Default for SourceOrder {
+    fn default() -> Self {
+        Self::Inline {
+            items: [NodeKey::default(); 4],
+            len: 0,
+            head: 0,
+        }
+    }
+}
+
+impl SourceOrder {
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Inline { len, head, .. } => (*len - *head) as usize,
+            Self::Heap { items, head } => items.len() - *head,
+        }
+    }
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    #[inline]
+    pub(crate) fn push_back(&mut self, node: NodeKey, hint: usize) {
+        match self {
+            Self::Inline { items, len, head } => {
+                if (*len as usize) < items.len() {
+                    items[*len as usize] = node;
+                    *len += 1;
+                } else {
+                    let mut vec = Vec::with_capacity(hint.max(8));
+                    vec.extend_from_slice(&items[*head as usize..*len as usize]);
+                    vec.push(node);
+                    *self = Self::Heap {
+                        items: vec,
+                        head: 0,
+                    };
+                }
+            }
+            Self::Heap { items, .. } => items.push(node),
+        }
+    }
+    #[inline]
+    pub(crate) fn pop_front(&mut self) -> Option<NodeKey> {
+        match self {
+            Self::Inline { items, len, head } => {
+                if *head < *len {
+                    let node = items[*head as usize];
+                    *head += 1;
+                    Some(node)
+                } else {
+                    None
+                }
+            }
+            Self::Heap { items, head } => {
+                if *head < items.len() {
+                    let node = items[*head];
+                    *head += 1;
+                    Some(node)
+                } else {
+                    None
+                }
+            }
+        }
     }
 }

@@ -146,11 +146,11 @@ fn fit_content_asks_once_per_measurement_and_publication() {
     }
 
     // Child questions an item asks, a phase: an intrinsic column asks its
-    // contribution (one); row sizing asks the fit and the measurement (two);
-    // publication asks the fit and the layout (two).
+    // contribution (one); row sizing asks the fit and the layout (two), which
+    // publication reuses without repeating either question.
     for (column, per_item) in [
-        (GridTrackSize::Length(LengthValue::Px(32.)), 4),
-        (GridTrackSize::Auto, 5),
+        (GridTrackSize::Length(LengthValue::Px(32.)), 2),
+        (GridTrackSize::Auto, 3),
     ] {
         for n in [8, 64] {
             for seeded in [false, true] {

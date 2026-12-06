@@ -58,7 +58,7 @@ impl MeasuredBlockFrame {
     /// one, the pinned browser keeps in the content's run only the
     /// positioned box next to it.
     pub(crate) fn inline_follows(&mut self, ctx: &StepContext<'_>) -> Option<bool> {
-        let (parent, i) = *self.walk.last().unwrap_or(&(ctx.node, self.index));
+        let (parent, i) = *self.walk().last().unwrap_or(&(ctx.node, self.index));
         let contents = self.applies(BlockRule::InlineFollowsContents);
         let inside = self.applies(BlockRule::InlineInsideContents);
         let boxless = self.applies(BlockRule::ContentsMakesNoPlace);
@@ -93,7 +93,7 @@ impl MeasuredBlockFrame {
         if !answers {
             keeps = Some(Box::new(LookAhead {
                 entered: Vec::new(),
-                level: self.walk.len(),
+                level: self.walk().len(),
                 at: i + 1,
                 next_only: self.after_block && self.applies(BlockRule::LastPlaceOpensItsRun),
                 parent,
@@ -109,7 +109,7 @@ impl MeasuredBlockFrame {
         while scan.found.is_none() {
             let outer = match scan.level {
                 0 => ctx.node,
-                level => self.walk[level - 1].0,
+                level => self.walk()[level - 1].0,
             };
             let (node, at) = scan.entered.last().copied().unwrap_or((outer, scan.at));
             let Some(&c) = ctx.tree.children(node).get(at) else {
@@ -125,7 +125,7 @@ impl MeasuredBlockFrame {
                 scan.level -= 1;
                 scan.at = match scan.level {
                     0 => self.index,
-                    level => self.walk[level - 1].1,
+                    level => self.walk()[level - 1].1,
                 };
                 continue;
             };

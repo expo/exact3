@@ -1,16 +1,107 @@
-use crate::no_std_collections::{DefaultHasher, HashMap};
+use crate::no_std_collections::HashMap;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
+use crate::pages::Pages;
 use crate::types::*;
 use alloc::rc::Rc;
 use core::{
     borrow::Borrow,
-    hash::{Hash, Hasher},
+    hash::{BuildHasherDefault, Hash, Hasher},
 };
 use exact_layout_unit::*;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+/// Fast deterministic 64-bit mixer for interned layout values (zero crypto overhead).
+#[derive(Default)]
+struct FastHasher(u64);
+
+impl FastHasher {
+    const K: u64 = 0x517cc1b727220a95;
+
+    #[inline]
+    fn mix(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(Self::K);
+    }
+}
+
+impl Hasher for FastHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+        z ^ (z >> 31)
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            self.mix(u64::from_ne_bytes(chunk.try_into().unwrap()));
+        }
+        for &b in chunks.remainder() {
+            self.mix(u64::from(b));
+        }
+    }
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.mix(u64::from(i));
+    }
+    #[inline]
+    fn write_u16(&mut self, i: u16) {
+        self.mix(u64::from(i));
+    }
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.mix(u64::from(i));
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.mix(i);
+    }
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.mix(i as u64);
+    }
+    #[inline]
+    fn write_i32(&mut self, i: i32) {
+        self.mix(u64::from(i as u32));
+    }
+    #[inline]
+    fn write_i64(&mut self, i: i64) {
+        self.mix(i as u64);
+    }
+}
+
+#[derive(Default)]
+struct IdentityHasher(u64);
+
+impl Hasher for IdentityHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h = h.wrapping_mul(31).wrapping_add(u64::from(b));
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = i;
+    }
+}
+
+#[inline]
+pub(crate) fn fast_hash<T: Hash>(value: &T) -> u64 {
+    let mut hasher = FastHasher::default();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ConstraintSpace {
     pub available: [Available; 2],
     pub fixed: [Option<(LayoutUnit, Definite)>; 2],
@@ -30,9 +121,10 @@ pub struct ConstraintSpace {
     pub writing: Writing,
     pub env: EnvRevision,
 }
+
 impl ConstraintSpace {
     pub fn normalize(&self, deps: &SubtreeDeps) -> Self {
-        let mut key = self.clone();
+        let mut key = *self;
         for axis in 0..2 {
             if deps.percentage[axis] == 0 && deps.calc[axis] == 0 {
                 key.percent_basis[axis] = None
@@ -62,8 +154,8 @@ pub struct ExclusionSpace {
 /// as it grows and a release finds its key without reading the value again.
 pub(crate) struct Interner<T> {
     next: u32,
-    by_value: HashMap<Keyed<T>, u32>,
-    values: HashMap<u32, (Keyed<T>, usize)>,
+    by_value: HashMap<Keyed<T>, u32, BuildHasherDefault<IdentityHasher>>,
+    values: Pages<(Keyed<T>, usize)>,
 }
 /// A shared value and the hash of its contents.
 pub(crate) struct Keyed<T> {
@@ -134,16 +226,15 @@ impl<T> Default for Interner<T> {
     fn default() -> Self {
         Self {
             next: 0,
-            by_value: HashMap::new(),
-            values: HashMap::new(),
+            by_value: HashMap::with_hasher(BuildHasherDefault::default()),
+            values: Pages::default(),
         }
     }
 }
 impl<T: Eq + Hash> Interner<T> {
     pub fn intern(&mut self, value: T) -> u32 {
-        let mut hasher = DefaultHasher::new();
-        value.hash(&mut hasher);
-        self.intern_hashed(value, hasher.finish())
+        let hash = fast_hash(&value);
+        self.intern_hashed(value, hash)
     }
     /// Interns `value` under `hash`, which every value equal to it is
     /// offered under.
@@ -163,11 +254,15 @@ impl<T: Eq + Hash> Interner<T> {
         self.by_value.insert(key, id);
         id
     }
+    #[inline]
     pub fn get(&self, id: u32) -> Option<&T> {
         self.values.get(&id).map(|(key, _)| key.value.as_ref())
     }
-    pub fn retain(&mut self, id: u32) {
-        self.values.get_mut(&id).expect("unknown interned value").1 += 1
+    #[inline]
+    pub fn retain(&mut self, id: u32) -> &T {
+        let (key, refs) = self.values.get_mut(&id).expect("unknown interned value");
+        *refs += 1;
+        key.value.as_ref()
     }
     pub fn release(&mut self, id: u32) -> bool {
         let (_, refs) = self.values.get_mut(&id).expect("unknown interned value");
@@ -180,20 +275,139 @@ impl<T: Eq + Hash> Interner<T> {
         true
     }
 }
-#[derive(Default)]
-pub struct SpaceInterner(Interner<ConstraintSpace>);
+#[derive(Clone, Copy)]
+struct KeyedSpace {
+    hash: u64,
+    value: ConstraintSpace,
+}
+impl Hash for KeyedSpace {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.hash)
+    }
+}
+impl PartialEq for KeyedSpace {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.hash == other.hash && self.value == other.value
+    }
+}
+impl Eq for KeyedSpace {}
+
+const EMPTY_SPACE_SLOT: SpaceId = SpaceId(u32::MAX);
+
+pub struct SpaceInterner {
+    next: u32,
+    by_value: HashMap<KeyedSpace, u32, BuildHasherDefault<IdentityHasher>>,
+    values: Pages<(KeyedSpace, u32)>,
+    recent: [(u64, SpaceId); 8],
+}
+impl Default for SpaceInterner {
+    fn default() -> Self {
+        Self {
+            next: 0,
+            by_value: HashMap::with_hasher(BuildHasherDefault::default()),
+            values: Pages::default(),
+            recent: [(0, EMPTY_SPACE_SLOT); 8],
+        }
+    }
+}
 impl SpaceInterner {
+    #[inline]
+    pub fn lookup_hashed(&self, value: &ConstraintSpace, hash: u64) -> Option<SpaceId> {
+        let (h, id) = self.recent[(hash as usize) & 7];
+        if h == hash && id != EMPTY_SPACE_SLOT {
+            if let Some((key, _)) = self.values.get(&id.0) {
+                if key.value == *value {
+                    return Some(id);
+                }
+            }
+        }
+        let key = KeyedSpace {
+            hash,
+            value: *value,
+        };
+        self.by_value.get(&key).copied().map(SpaceId)
+    }
     pub fn intern(&mut self, value: &ConstraintSpace, deps: &SubtreeDeps) -> SpaceId {
-        SpaceId(self.0.intern(value.normalize(deps)))
+        let norm = value.normalize(deps);
+        let hash = fast_hash(&norm);
+        self.intern_hashed(norm, hash)
     }
+    #[inline]
+    pub fn intern_hashed(&mut self, value: ConstraintSpace, hash: u64) -> SpaceId {
+        let slot = (hash as usize) & 7;
+        let (h, id) = self.recent[slot];
+        if h == hash && id != EMPTY_SPACE_SLOT {
+            if let Some((key, refs)) = self.values.get_mut(&id.0) {
+                if key.value == value {
+                    *refs += 1;
+                    return id;
+                }
+            }
+        }
+        self.intern_hashed_slow(value, hash, slot)
+    }
+    #[cold]
+    #[inline(never)]
+    fn intern_hashed_slow(&mut self, value: ConstraintSpace, hash: u64, slot: usize) -> SpaceId {
+        let key = KeyedSpace { hash, value };
+        if let Some(&id) = self.by_value.get(&key) {
+            self.values.get_mut(&id).expect("unknown space").1 += 1;
+            let sid = SpaceId(id);
+            self.recent[slot] = (hash, sid);
+            return sid;
+        }
+        let id = self.next;
+        self.next = id.checked_add(1).expect("interner exhausted");
+        self.values.insert_fresh(id, (key, 1));
+        self.by_value.insert(key, id);
+        let sid = SpaceId(id);
+        self.recent[slot] = (hash, sid);
+        sid
+    }
+    #[inline]
     pub fn get(&self, id: SpaceId) -> Option<&ConstraintSpace> {
-        self.0.get(id.0)
+        self.values.get(&id.0).map(|(key, _)| &key.value)
     }
-    pub fn retain(&mut self, id: SpaceId) {
-        self.0.retain(id.0)
+    #[inline]
+    pub fn retain(&mut self, id: SpaceId) -> &ConstraintSpace {
+        let (key, refs) = self.values.get_mut(&id.0).expect("unknown space");
+        *refs += 1;
+        &key.value
     }
+    #[inline]
     pub fn release(&mut self, id: SpaceId) -> bool {
-        self.0.release(id.0)
+        let (_, refs) = self.values.get_mut(&id.0).expect("unknown space");
+        *refs -= 1;
+        if *refs > 0 {
+            return false;
+        }
+        let (key, _) = self.values.remove(&id.0).unwrap();
+        let slot = (key.hash as usize) & 7;
+        if self.recent[slot].1 == id {
+            self.recent[slot] = (0, EMPTY_SPACE_SLOT);
+        }
+        self.by_value.remove(&key);
+        true
+    }
+    #[inline]
+    pub fn release_edges(
+        &mut self,
+        id: SpaceId,
+    ) -> (Option<ExclusionSpaceId>, Option<BreakTokenId>) {
+        let (key, refs) = self.values.get_mut(&id.0).expect("unknown space");
+        let edges = (key.value.exclusions, key.value.incoming_break);
+        *refs -= 1;
+        if *refs == 0 {
+            let (key, _) = self.values.remove(&id.0).unwrap();
+            let slot = (key.hash as usize) & 7;
+            if self.recent[slot].1 == id {
+                self.recent[slot] = (0, EMPTY_SPACE_SLOT);
+            }
+            self.by_value.remove(&key);
+        }
+        edges
     }
 }
 #[derive(Default)]
@@ -206,7 +420,7 @@ impl ExclusionSpaceInterner {
         self.0.get(id.0)
     }
     pub fn retain(&mut self, id: ExclusionSpaceId) {
-        self.0.retain(id.0)
+        self.0.retain(id.0);
     }
     pub fn release(&mut self, id: ExclusionSpaceId) -> bool {
         self.0.release(id.0)

@@ -5,8 +5,8 @@ use crate::no_std_prelude::*;
 
 impl MeasuredBlockFrame {
     pub(super) fn position_step(&mut self, ctx: &StepContext<'_>) -> FrameStep {
-        if self.position.is_none() {
-            let Some(e) = self.pending_oof.pop_front() else {
+        if self.extras().position.is_none() {
+            let Some(e) = self.extras().pending_oof.pop_front() else {
                 self.phase = Phase::Publish;
                 return FrameStep::Continue;
             };
@@ -19,7 +19,7 @@ impl MeasuredBlockFrame {
             // Column contents are a cut of the flow: the columns solver,
             // which knows the container's size, positions what they hold.
             if !contains || self.column_content() {
-                self.exported.push(e);
+                self.extras().exported.push(e);
                 return FrameStep::Continue;
             }
             let b = style.padding_edge_inset();
@@ -37,17 +37,16 @@ impl MeasuredBlockFrame {
             match PositionedBox::new(e, solver(child), cb, self.space.env, ctx.tree) {
                 #[cfg(debug_assertions)]
                 Ok(position) if !self.applies(BlockRule::StaticPositionInContainingBlock) => {
-                    self.position = Some(position.resolving_in_the_exporter())
+                    self.extras().position = Some(Box::new(position.resolving_in_the_exporter()))
                 }
-                Ok(position) => self.position = Some(position),
+                Ok(position) => self.extras().position = Some(Box::new(position)),
                 Err(error) => return error.into(),
             }
         }
-        match self.position.as_mut().unwrap().step(ctx) {
+        match self.extras().position.as_mut().unwrap().step(ctx) {
             PositionedStep::Ask(question) => FrameStep::Ask(question),
             PositionedStep::Place(id, offset) => {
-                self.position = None;
-                self.hold(ctx, id);
+                self.extras().position = None;
                 self.place(ctx, id, offset);
                 FrameStep::Continue
             }

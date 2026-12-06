@@ -845,6 +845,13 @@ grow = [
   [111, "Classify every collapsible byte in one vectorized pass, and drop emptied leading dense page chunks, each with its check."],
   [144, "Undo a reparent across parents in two steps, hold at most 64 dense page chunks and free the slots of each emptied one in its removal, and hand a finished receipt's directory to the arena, each with its check."],
   [210, "Compact SparseIndex nodes in O(1) on removal so drained demoted chunks release storage, and preserve exact_core_no_std support."],
+  [780, "Speed up space interning, cache lookup, flex single-pass layout, block frames, grid dense placement, and unchanged-sibling observation updates."],
+  [640, "Inline measured leaf evaluation, optimize dense page lookups and length resolution, shrink block and flex frames with bounded step loops, simplify grid single-track sizing, and support multi-question unchanged siblings in transactions."],
+  [1038, "Add inline-4 child chunk storage, per-work solver frame pooling, arena borrow fast paths, single-pass grid reuse, single-track sizing coalescing, O(1) natural grid-in-flex checks, empty BFC block fast path, and budgeted natural layout checks."],
+  [873, "Inline arena fragments, single-slot intrinsics, direct space interner cache, cold receipt batching, straight-line flex phase stepping with outlined cold phases, bitwise edge length resolution, and retained child-list transfer."],
+  [2535, "Memoize host leaf measurements, reuse flex natural sizes and sole flexible items, outline cold solver paths, inline small child lists with direct cold receipts, and add a synchronous cold inline flex fast path."],
+  [1507, "Pack child lists, box scroll geometry, cache natural-size predicates, reuse work frame pools and inline single-charge asks, add cold inline block and absolute flex fast paths, and preserve grid scroll measurement and single-track clamping."],
+  [-2650, "Dispatch children through their registered solvers and remove the duplicated cold block and flex implementations and their private shortcuts."],
 ]
 
 [[piece]]
