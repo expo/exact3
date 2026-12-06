@@ -124,7 +124,7 @@ fn display_only(c: &Component, classes: bool) -> bool {
             BODY_TAGS.contains(&tag.as_str())
                 && attrs
                     .iter()
-                    .all(|a| !placed(a) && (classes || a.name != "class"))
+                    .all(|a| !placed(a) && (classes || !crate::class::is_style_or_class_attr(a)))
         }
         Node::Use { .. } | Node::Children { .. } => false,
         _ => true,
@@ -375,21 +375,42 @@ fn bundled_family(
     family_tokens: &BTreeMap<String, Vec<String>>,
     attrs: &[Attr],
 ) -> bool {
-    let class = if attrs.iter().any(|attr| attr.name == "font-family") {
-        None
-    } else {
-        let style = |name: &str| {
-            file.styles
-                .iter()
-                .rfind(|style| style.name == name)
-                .map(|style| style.attrs.as_slice())
-        };
-        match crate::class::rows(attrs, &style, &[]) {
-            Ok(class) => class,
-            Err(_) => return true,
+    let mut extra: Vec<Attr> = Vec::new();
+    if !attrs.iter().any(|attr| attr.name == "font-family") {
+        let mut queue: Vec<&str> = Vec::new();
+        for a in attrs
+            .iter()
+            .filter(|a| crate::class::is_style_or_class_attr(a))
+        {
+            crate::class::style_ref_names(&a.value, &mut queue);
         }
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        let mut i = 0;
+        while i < queue.len() {
+            let name = queue[i];
+            i += 1;
+            if !seen.insert(name) {
+                continue;
+            }
+            if let Some(style) = file.styles.iter().rfind(|s| s.name == name) {
+                for sa in &style.attrs {
+                    if crate::class::is_style_ref_attr(sa) {
+                        crate::class::style_ref_names(&sa.value, &mut queue);
+                    } else if sa.name == "font-family" {
+                        if !style.params.is_empty() {
+                            return true;
+                        }
+                        extra.push(sa.clone());
+                    }
+                }
+            }
+        }
+    }
+    let attrs = if extra.is_empty() {
+        attrs
+    } else {
+        extra.as_slice()
     };
-    let attrs = class.as_ref().map_or(attrs, |(_, rows)| rows.as_slice());
     if attrs
         .iter()
         .find(|attr| attr.name == "font-family")

@@ -758,6 +758,8 @@ pub fn nonnegative_row(style: crate::StyleId) -> bool {
             | PaddingRight
             | PaddingBottom
             | PaddingLeft
+            | PaddingInlineStart
+            | PaddingInlineEnd
             | FlexGrow
             | FlexShrink
             | RowGap

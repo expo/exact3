@@ -3,6 +3,7 @@ use "./product.contract" as Product
 use "./shapes.contract" as Shapes
 use "./helpers.contract" as Helpers
 use "./operations.contract" as Ops
+use "./styles.contract" as Styles
 
 routes nav
   tab home "/" HomeRoute
@@ -237,29 +238,15 @@ app App
       navigationBack="back",
       navigate=follow,
       testId="app",
-      width="100%",
-      height="100%",
-      display="flex",
-      flex-direction="column",
-      background-color="#FFFFFF",
-      color="#1C1B19",
+      style=Styles.appRoot,
     )
-      column(flex=1, min-height=0, position="relative")
+      column(style=Styles.flexFill, position="relative")
         outlet
       row(
         role="tablist",
-        appearance="none",
         testId="tabs",
+        style=Styles.tabBar,
         display=(hideTabs ? "none" : "flex"),
-        position="absolute",
-        left=0,
-        right=0,
-        bottom=0,
-        padding-bottom="env(safe-area-inset-bottom)",
-        background-color="#FFFFFF",
-        border-top-width=1,
-        border-top-style="solid",
-        border-top-color="#E6E1D9",
       )
         button(
           role="tab",
@@ -268,18 +255,10 @@ app App
           press=pick("home"),
           testId="tab-home",
           aria-label="Home",
-          appearance="none",
-          flex=1,
-          height=49,
-          display="flex",
-          flex-direction="column",
-          align-items="center",
-          justify-content="center",
-          gap=2,
-          color=(nav.tab == "home" ? "#1C1B19" : "#6E6A63"),
+          style=Styles.tabButton(nav.tab == "home"),
         )
           Parts.Icon(name="home", size=24, stroke=1.75)
-          text("Home", font-size=11, font-weight=(nav.tab == "home" ? 600 : 500))
+          text("Home", style=Styles.tabLabel(nav.tab == "home"))
         button(
           role="tab",
           aria-controls="panel-search",
@@ -287,18 +266,10 @@ app App
           press=pick("search"),
           testId="tab-search",
           aria-label="Search",
-          appearance="none",
-          flex=1,
-          height=49,
-          display="flex",
-          flex-direction="column",
-          align-items="center",
-          justify-content="center",
-          gap=2,
-          color=(nav.tab == "search" ? "#1C1B19" : "#6E6A63"),
+          style=Styles.tabButton(nav.tab == "search"),
         )
           Parts.Icon(name="search", size=24, stroke=1.75)
-          text("Search", font-size=11, font-weight=(nav.tab == "search" ? 600 : 500))
+          text("Search", style=Styles.tabLabel(nav.tab == "search"))
         button(
           role="tab",
           aria-controls="panel-cart",
@@ -306,38 +277,14 @@ app App
           press=pick("cart"),
           testId="tab-cart",
           aria-label="Cart",
-          appearance="none",
-          flex=1,
-          height=49,
-          display="flex",
-          flex-direction="column",
-          align-items="center",
-          justify-content="center",
-          gap=2,
+          style=Styles.tabButton(nav.tab == "cart"),
           position="relative",
-          color=(nav.tab == "cart" ? "#1C1B19" : "#6E6A63"),
         )
           Parts.Icon(name="cart", size=24, stroke=1.75)
-          text("Cart", font-size=11, font-weight=(nav.tab == "cart" ? 600 : 500))
+          text("Cart", style=Styles.tabLabel(nav.tab == "cart"))
           if cart.totalQuantity > 0
-            view(
-              position="absolute",
-              top=4,
-              left="calc(50% + 6px)",
-              min-width=18,
-              height=18,
-              padding-left=5,
-              padding-right=5,
-              box-sizing="border-box",
-              border-radius=999,
-              background-color="#B4361E",
-              display="flex",
-              align-items="center",
-              justify-content="center",
-              testId="cart-badge",
-              aria-label=`${cart.totalQuantity}`,
-            )
-              text(`${cart.totalQuantity}`, font-size=11, font-weight=700, color="#FFFFFF")
+            view(style=Styles.cartBadge, testId="cart-badge", aria-label=`${cart.totalQuantity}`)
+              text(`${cart.totalQuantity}`, font="var(--type.tab)", font-weight=700, style=Styles.textOnDark)
       dialog(id="cart-alert", role="alertdialog", aria-label="Couldn’t update cart")
         text(alertText)
         button(commandfor="cart-alert", command="close")
@@ -356,100 +303,71 @@ component HomeRoute(visitId: string)
       navigationKey=visitId,
       navigationBar="none",
       navigationScroll=`content-${visitId}`,
-      position="absolute",
-      inset=0,
-      display="flex",
-      flex-direction="column",
-      background-color="#FFFFFF",
-      padding-bottom="calc(49px + env(safe-area-inset-bottom))",
+      style=Styles.routeScreen,
     )
       if home.loaded
-        scroll(id=`content-${visitId}`, testId="home-scroll", flex=1, min-height=0)
+        scroll(id=`content-${visitId}`, testId="home-scroll", style=Styles.flexFill)
           column(padding-top="env(safe-area-inset-top)", padding-bottom=24)
-            row(height=44, padding-left=16, padding-right=16, align-items="center")
-              text("Alder & Spindle", font-size=22, font-weight=700, letter-spacing=-0.4)
-            scroll(overflow-x="auto", overflow-y="hidden")
-              row(gap=8, padding-top=8, padding-bottom=12, padding-left=16, padding-right=16)
+            row(style=Styles.pageHeader)
+              text("Alder & Spindle", style=Styles.brandTitle)
+            scroll(style=Styles.hScroll)
+              row(gap=8, padding-top=8, padding-bottom=12, padding-inline="var(--space.page)")
                 for { id, handle, title }, i in home.collections key=id
                   button(
                     press=openCollection(handle),
                     testId=`collection-chip-${i}`,
                     aria-label=title,
-                    appearance="none",
-                    flex-shrink=0,
-                    height=36,
-                    padding-left=14,
-                    padding-right=14,
-                    border-radius=999,
-                    background-color="#F4F1EC",
-                    display="flex",
-                    align-items="center",
+                    style=Styles.collectionChip,
                   )
-                    text(title, font-size=14, font-weight=500, white-space="nowrap", color="#1C1B19")
+                    text(title, font="var(--type.caption)", white-space="nowrap", color="var(--ink)")
             for { id, handle, title, banner } in home.collections.slice(0, 1) key=id
               button(
                 press=openCollection(handle),
                 testId="featured-collection",
                 aria-label=title,
-                appearance="none",
-                margin-top=4,
-                margin-left=16,
-                margin-right=16,
-                height=240,
-                border-radius=12,
-                overflow="hidden",
-                position="relative",
-                background-color="#F4F1EC",
-                display="block",
-                text-align="start",
+                style=Styles.featuredHero,
               )
                 image(banner, width="100%", height="100%", object-fit="cover", alt="")
-                column(position="absolute", left=0, right=0, bottom=0, padding=16, gap=2, background-color="rgba(28, 27, 25, 0.72)")
-                  text("FEATURED COLLECTION", font-size=12, font-weight=600, letter-spacing=0.6, color="#FFFFFF")
-                  text(title, font-size=20, font-weight=700, color="#FFFFFF")
-                  text("Shop now", font-size=14, color="#FFFFFF")
-            row(padding-top=28, padding-bottom=12, padding-left=16, padding-right=16)
-              h2("Collections", font-size=17, font-weight=700)
-            scroll(overflow-x="auto", overflow-y="hidden")
-              row(gap=12, padding-left=16, padding-right=16, align-items="flex-start")
+                column(style=Styles.heroOverlay)
+                  text("FEATURED COLLECTION", font-size=12, font-weight=600, letter-spacing=0.6, style=Styles.textOnDark)
+                  text(title, font-size=20, font-weight=700, style=Styles.textOnDark)
+                  text("Shop now", font="var(--type.caption)", font-weight=400, style=Styles.textOnDark)
+            row(style=Styles.sectionHeader)
+              h2("Collections", style=Styles.sectionHeading)
+            scroll(style=Styles.hScroll)
+              row(gap=12, padding-inline="var(--space.page)", align-items="flex-start")
                 for { id, handle, title, image: img }, i in home.collections key=id
                   button(
                     press=openCollection(handle),
                     testId=`collection-card-${i}`,
                     aria-label=title,
-                    appearance="none",
-                    flex-shrink=0,
-                    width=140,
-                    display="flex",
-                    flex-direction="column",
-                    gap=8,
-                    text-align="start",
+                    style=Styles.collectionCardButton,
                   )
-                    image(img, width=140, height=175, object-fit="cover", border-radius=8, background-color="#F4F1EC", alt="")
-                    text(title, font-size=14, font-weight=600, line-height="18px", color="#1C1B19")
-            row(padding-top=28, padding-bottom=12, padding-left=16, padding-right=16)
-              h2("Best sellers", font-size=17, font-weight=700)
-            view(display="grid", grid-template-columns="minmax(0, 1fr) minmax(0, 1fr)", column-gap=12, row-gap=20, padding-left=16, padding-right=16)
+                    image(img, style=Styles.collectionImage, alt="")
+                    text(title, font="var(--type.caption)", font-weight=600, color="var(--ink)")
+            row(style=Styles.sectionHeader)
+              h2("Best sellers", style=Styles.sectionHeading)
+            view(style=Styles.bestGrid)
               for p in home.best key=p.id
                 Parts.ProductCard(card=p, testId=`best-seller-${p.index}`, open=openProduct)
       else if homeFailed
-        column(flex=1, min-height=0, padding-top="env(safe-area-inset-top)")
-          row(height=44, padding-left=16, padding-right=16, align-items="center")
-            text("Alder & Spindle", font-size=22, font-weight=700, letter-spacing=-0.4)
+        column(style=Styles.safeTop)
+          row(style=Styles.pageHeader)
+            text("Alder & Spindle", style=Styles.brandTitle)
           Parts.ErrorState(retry=retryHome)
       else
-        column(flex=1, min-height=0, padding-top="env(safe-area-inset-top)", overflow="hidden", testId="home-loading")
-          row(height=44, padding-left=16, padding-right=16, align-items="center")
-            text("Alder & Spindle", font-size=22, font-weight=700, letter-spacing=-0.4)
-          row(gap=8, padding-top=8, padding-bottom=12, padding-left=16, padding-right=16)
+        column(style=Styles.safeTop, overflow="hidden", testId="home-loading")
+          row(style=Styles.pageHeader)
+            text("Alder & Spindle", style=Styles.brandTitle)
+          row(gap=8, padding-top=8, padding-bottom=12, padding-inline="var(--space.page)")
             Parts.Skeleton(width=52, height=36, radius=999)
             Parts.Skeleton(width=110, height=36, radius=999)
             Parts.Skeleton(width=96, height=36, radius=999)
             Parts.Skeleton(width=80, height=36, radius=999)
-          view(margin-top=4, margin-left=16, margin-right=16, height=240, border-radius=12, background-color="#EDE9E3")
-          row(padding-top=28, padding-bottom=12, padding-left=16)
+          view(margin-top=4, margin-inline="var(--space.page)", height=240, border-radius="var(--radius.card)", style=Styles.skeletonSurface)
+          row(padding-top=28, padding-bottom=12, padding-inline-start="var(--space.page)")
             Parts.Skeleton(width=120, height=18, radius=4)
-          row(gap=12, padding-left=16)
+          row(gap=12, padding-inline-start="var(--space.page)")
             Parts.Skeleton(width=140, height=175, radius=8)
             Parts.Skeleton(width=140, height=175, radius=8)
             Parts.Skeleton(width=140, height=175, radius=8)
@@ -476,73 +394,40 @@ component CollectionRoute(handle: string, visitId: string)
       navigationKey=visitId,
       navigationBar="none",
       navigationScroll=`content-${visitId}`,
-      position="absolute",
-      inset=0,
-      display="flex",
-      flex-direction="column",
-      background-color="#FFFFFF",
-      padding-bottom="calc(49px + env(safe-area-inset-bottom))",
+      style=Styles.routeScreen,
     )
-      column(flex=1, min-height=0, padding-top="env(safe-area-inset-top)")
-        row(height=44, padding-left=8, padding-right=8, align-items="center")
-          button(
-            id="back",
-            press=goBack,
-            testId="back",
-            aria-label="Back",
-            appearance="none",
-            width=44,
-            height=44,
-            display="flex",
-            align-items="center",
-            justify-content="center",
-            color="#1C1B19",
-          )
+      column(style=Styles.safeTop)
+        row(style=Styles.navBar)
+          button(id="back", press=goBack, testId="back", aria-label="Back", style=Styles.navBackButton)
             Parts.BackIcon(size=24)
-          h1(
-            (collReady ? coll.title : collectionTitle(home.collections, handle)),
-            flex=1,
-            min-width=0,
-            text-align="center",
-            font-size=17,
-            font-weight=600,
-            white-space="nowrap",
-            overflow="hidden",
-            text-overflow="ellipsis",
-          )
+          h1((collReady ? coll.title : collectionTitle(home.collections, handle)), style=Styles.navTitle)
           view(width=44, height=44)
         if collReady && coll.description != ""
-          text(coll.description, padding-top=4, padding-left=16, padding-right=16, font-size=14, line-height="20px", color="#6E6A63")
-        scroll(overflow-x="auto", overflow-y="hidden", flex-shrink=0)
-          row(gap=8, padding=12, padding-left=16, padding-right=16, role="radiogroup", aria-label="Sort", appearance="none")
+          text(coll.description, padding-top=4, padding-inline="var(--space.page)", style=Styles.textCaptionMuted)
+        scroll(style=Styles.hScroll, flex-shrink=0)
+          row(gap=8, padding-block=12, padding-inline="var(--space.page)", role="radiogroup", aria-label="Sort", appearance="none")
             for { id, label } in sortChips() key=id
               button(
                 role="radio",
                 aria-checked=(sort == id),
                 press=pickSort(id),
                 testId=`sort-${id}`,
-                appearance="none",
-                flex-shrink=0,
-                height=32,
-                padding-left=12,
-                padding-right=12,
-                border-radius=999,
-                border-width=1,
-                border-style="solid",
-                border-color=(sort == id ? "#1C1B19" : "#E6E1D9"),
-                background-color=(sort == id ? "#1C1B19" : "#FFFFFF"),
-                display="flex",
-                align-items="center",
+                style=Styles.sortChip(sort == id),
               )
-                text(label, font-size=13, font-weight=(sort == id ? 600 : 500), white-space="nowrap", color=(sort == id ? "#FFFFFF" : "#1C1B19"))
+                text(
+                  label,
+                  font="var(--type.micro)",
+                  font-weight=(sort == id ? 600 : 500),
+                  white-space="nowrap",
+                  color=(sort == id ? "var(--surface)" : "var(--ink)"),
+                )
         if collReady
           list(
             id=`content-${visitId}`,
             virtualized=true,
             listStyle="none",
             testId="product-grid",
-            flex=1,
-            min-height=0,
+            style=Styles.flexFill,
             reachend=moreCollection,
             reach-margin="100%",
             estimated-item-height=330,
@@ -550,43 +435,31 @@ component CollectionRoute(handle: string, visitId: string)
             for r in coll.rows.concat(collBusy ? [Shapes.CardRow(key="loading", kind="loading", cards=[])] : collAnyFailed ? [Shapes.CardRow(key="error", kind="error", cards=[])] : []) key=r.key
               column
                 if r.kind == "cards"
-                  row(gap=12, padding-left=16, padding-right=16, padding-bottom=20, align-items="flex-start")
+                  row(gap=12, padding-inline="var(--space.page)", padding-bottom=20, align-items="flex-start")
                     for p in r.cards key=p.id
-                      column(flex=1, min-width=0)
+                      column(style=Styles.flexRowItem)
                         Parts.ProductCard(card=p, testId=`product-card-${p.index}`, open=openProduct)
                     if r.cards.length == 1
-                      view(flex=1, min-width=0)
+                      view(style=Styles.flexRowItem)
                 else if r.kind == "loading"
-                  row(justify-content="center", padding=16)
+                  row(justify-content="center", padding="var(--space.page)")
                     Parts.Spinner()
                 else
-                  column(align-items="center", gap=8, padding=16)
-                    text("Couldn’t load products", font-size=15, font-weight=600)
-                    button(
-                      press=retryCollection,
-                      testId="error-retry",
-                      appearance="none",
-                      height=40,
-                      padding-left=20,
-                      padding-right=20,
-                      border-radius=12,
-                      border-width=1,
-                      border-style="solid",
-                      border-color="#1C1B19",
-                      background-color="#FFFFFF",
-                    )
-                      text("Retry", font-size=15, font-weight=600, color="#1C1B19")
+                  column(align-items="center", gap=8, padding="var(--space.page)")
+                    text("Couldn’t load products", font="var(--type.body)", font-weight=600)
+                    button(press=retryCollection, testId="error-retry", style=Styles.secondaryButton)
+                      text("Retry", font="var(--type.body)", font-weight=600, color="var(--ink)")
         else if collFailed
           Parts.ErrorState(retry=retryCollection)
         else
-          column(flex=1, min-height=0, overflow="hidden", padding-left=16, padding-right=16, gap=20)
+          column(style=Styles.flexFill, overflow="hidden", padding-inline="var(--space.page)", gap=20)
             for i in [0, 1, 2] key=i
               row(gap=12)
-                column(flex=1, min-width=0, gap=8)
-                  view(aspect-ratio="3 / 4", border-radius=8, background-color="#EDE9E3")
+                column(style=Styles.flexRowItem, gap=8)
+                  view(style=Styles.skeletonCard)
                   Parts.Skeleton(width=120, height=14, radius=4)
-                column(flex=1, min-width=0, gap=8)
-                  view(aspect-ratio="3 / 4", border-radius=8, background-color="#EDE9E3")
+                column(style=Styles.flexRowItem, gap=8)
+                  view(style=Styles.skeletonCard)
                   Parts.Skeleton(width=120, height=14, radius=4)
 
 component ProductRoute(handle: string, visitId: string)
@@ -606,57 +479,23 @@ component ProductRoute(handle: string, visitId: string)
       navigationKey=visitId,
       navigationBar="none",
       navigationScroll=`content-${visitId}`,
-      position="absolute",
-      inset=0,
-      display="flex",
-      flex-direction="column",
-      background-color="#FFFFFF",
-      padding-bottom="0px",
+      style=Styles.routeScreenFull,
     )
       if detail.status == "ok"
         Product.ProductScreen(detail=detail, scrollId=`content-${visitId}`, busy=cartBusy, add=add, open=openProduct, back=goBack)
       else if !(productRaw is Pending)
-        column(flex=1, min-height=0, padding-top="env(safe-area-inset-top)")
-          row(height=44, padding-left=8, align-items="center")
-            button(
-              id="back",
-              press=goBack,
-              testId="back",
-              aria-label="Back",
-              appearance="none",
-              width=44,
-              height=44,
-              display="flex",
-              align-items="center",
-              justify-content="center",
-              color="#1C1B19",
-            )
+        column(style=Styles.safeTop)
+          row(style=Styles.navBar)
+            button(id="back", press=goBack, testId="back", aria-label="Back", style=Styles.navBackButton)
               Parts.BackIcon(size=24)
           Parts.ErrorState(retry=retryProduct)
       else
-        column(flex=1, min-height=0, overflow="hidden")
-          view(width="100%", aspect-ratio="3 / 4", background-color="#EDE9E3")
-          column(padding=16, gap=10)
+        column(style=Styles.flexFill, overflow="hidden")
+          view(width="100%", aspect-ratio="3 / 4", style=Styles.skeletonSurface)
+          column(padding="var(--space.page)", gap=10)
             Parts.Skeleton(width=240, height=24, radius=4)
             Parts.Skeleton(width=90, height=20, radius=4)
-          button(
-            id="back",
-            press=goBack,
-            testId="back",
-            aria-label="Back",
-            appearance="none",
-            position="absolute",
-            top="env(safe-area-inset-top)",
-            left=12,
-            width=40,
-            height=40,
-            border-radius=999,
-            background-color="#FFFFFF",
-            display="flex",
-            align-items="center",
-            justify-content="center",
-            color="#1C1B19",
-          )
+          button(id="back", press=goBack, testId="back", aria-label="Back", style=Styles.floatingBack)
             Parts.BackIcon(size=22)
 
 component SearchRoute(visitId: string)
@@ -677,16 +516,11 @@ component SearchRoute(visitId: string)
       navigationKey=visitId,
       navigationBar="none",
       navigationScroll=`content-${visitId}`,
-      position="absolute",
-      inset=0,
-      display="flex",
-      flex-direction="column",
-      background-color="#FFFFFF",
-      padding-bottom="calc(49px + env(safe-area-inset-bottom))",
+      style=Styles.routeScreen,
     )
-      column(flex=1, min-height=0, padding-top="env(safe-area-inset-top)")
-        view(padding-top=4, padding-left=16, padding-right=16, padding-bottom=12)
-          row(height=44, border-radius=12, background-color="#F4F1EC", align-items="center", gap=8, padding-left=12, padding-right=12, color="#6E6A63")
+      column(style=Styles.safeTop)
+        view(padding-top=4, padding-inline="var(--space.page)", padding-bottom=12)
+          row(style=Styles.searchBar)
             Parts.Icon(name="search", size=20, stroke=1.75)
             input(
               type="search",
@@ -698,35 +532,18 @@ component SearchRoute(visitId: string)
               enterkeyhint="search",
               autocapitalize="none",
               autocomplete="off",
-              appearance="none",
-              flex=1,
-              min-width=0,
-              border="none",
-              background-color="transparent",
-              font-size=16,
-              color="#1C1B19",
+              style=Styles.searchInput,
             )
         if query.trim() == ""
-          text(
-            "Search products by name.",
-            padding-top=48,
-            padding-bottom=48,
-            padding-left=32,
-            padding-right=32,
-            text-align="center",
-            font-size=15,
-            line-height="22px",
-            color="#6E6A63",
-          )
+          text("Search products by name.", padding-block=48, padding-inline=32, text-align="center", style=Styles.textMuted)
         else if searchReady
-          text(`${found.total} ${found.total == 1 ? "result" : "results"}`, padding-top=4, padding-bottom=8, padding-left=16, padding-right=16, font-size=13, color="#6E6A63", testId="search-count")
+          text(`${found.total} ${found.total == 1 ? "result" : "results"}`, padding-top=4, padding-bottom=8, padding-inline="var(--space.page)", style=Styles.textMicroMuted, testId="search-count")
           list(
             id=`content-${visitId}`,
             virtualized=true,
             listStyle="none",
             testId="search-results",
-            flex=1,
-            min-height=0,
+            style=Styles.flexFill,
             reachend=moreSearch,
             reach-margin="100%",
             estimated-item-height=101,
@@ -738,44 +555,23 @@ component SearchRoute(visitId: string)
                     press=openProduct(r.card.handle),
                     testId=`search-result-${r.card.index}`,
                     aria-label=r.card.title,
-                    appearance="none",
-                    display="flex",
-                    flex-direction="row",
-                    gap=12,
-                    align-items="center",
-                    padding-top=8,
-                    padding-bottom=8,
-                    padding-left=16,
-                    padding-right=16,
-                    text-align="start",
+                    style=Styles.searchRow,
                   )
-                    image(r.card.image, width=64, height=85, object-fit="cover", border-radius=8, background-color="#F4F1EC", flex-shrink=0, alt="")
-                    column(flex=1, min-width=0, gap=4)
-                      text(r.card.title, font-size=15, line-height="20px", color="#1C1B19")
+                    image(r.card.image, style=Styles.searchThumb, alt="")
+                    column(style=Styles.flexRowItem, gap=4)
+                      text(r.card.title, font="var(--type.body)", color="var(--ink)")
                       row(gap=6, align-items="baseline")
-                        text(r.card.price, font-size=15, font-weight=700, color=(r.card.compare != "" ? "#B4361E" : "#1C1B19"))
+                        text(r.card.price, style=Styles.textPrice(r.card.compare != ""))
                         if r.card.compare != ""
-                          text(r.card.compare, font-size=13, color="#6E6A63", text-decoration-line="line-through")
+                          text(r.card.compare, style=Styles.textCompare)
                 else if r.kind == "loading"
-                  row(justify-content="center", padding=16)
+                  row(justify-content="center", padding="var(--space.page)")
                     Parts.Spinner()
                 else
-                  column(align-items="center", gap=8, padding=16)
-                    text("Couldn’t load products", font-size=15, font-weight=600)
-                    button(
-                      press=retrySearch,
-                      testId="error-retry",
-                      appearance="none",
-                      height=40,
-                      padding-left=20,
-                      padding-right=20,
-                      border-radius=12,
-                      border-width=1,
-                      border-style="solid",
-                      border-color="#1C1B19",
-                      background-color="#FFFFFF",
-                    )
-                      text("Retry", font-size=15, font-weight=600, color="#1C1B19")
+                  column(align-items="center", gap=8, padding="var(--space.page)")
+                    text("Couldn’t load products", font="var(--type.body)", font-weight=600)
+                    button(press=retrySearch, testId="error-retry", style=Styles.secondaryButton)
+                      text("Retry", font="var(--type.body)", font-weight=600, color="var(--ink)")
         else if searchFailed
           Parts.ErrorState(retry=retrySearch)
         else
@@ -792,90 +588,51 @@ component CartRoute(visitId: string)
       navigationKey=visitId,
       navigationBar="none",
       navigationScroll=`content-${visitId}`,
-      position="absolute",
-      inset=0,
-      display="flex",
-      flex-direction="column",
-      background-color="#FFFFFF",
-      padding-bottom="calc(49px + env(safe-area-inset-bottom))",
+      style=Styles.routeScreen,
     )
-      column(flex=1, min-height=0, padding-top="env(safe-area-inset-top)")
-        row(height=44, padding-left=16, padding-right=16, align-items="center")
-          h1("Cart", font-size=22, font-weight=700)
+      column(style=Styles.safeTop)
+        row(style=Styles.pageHeader)
+          h1("Cart", style=Styles.brandTitle)
         if cart.lines.length == 0
-          column(flex=1, align-items="center", justify-content="center", gap=12, padding-left=32, padding-right=32, text-align="center", testId="cart-empty")
-            view(color="#6E6A63")
+          column(style=Styles.emptyState, testId="cart-empty")
+            view(color="var(--ink.muted)")
               Parts.Icon(name="cart", size=48, stroke=1.25)
-            text("Your cart is empty", font-size=17, font-weight=700)
-            text("Items you add will appear here.", font-size=15, line-height="22px", color="#6E6A63")
-            button(
-              press=shop,
-              testId="start-shopping",
-              appearance="none",
-              margin-top=8,
-              height=48,
-              padding-left=24,
-              padding-right=24,
-              border-radius=12,
-              background-color="#1C1B19",
-              display="flex",
-              align-items="center",
-            )
-              text("Start shopping", font-size=16, font-weight=600, color="#FFFFFF")
+            text("Your cart is empty", style=Styles.sectionHeading)
+            text("Items you add will appear here.", style=Styles.textMuted)
+            button(press=shop, testId="start-shopping", style=Styles.emptyCta)
+              text("Start shopping", style=Styles.textCtaLight)
         else
-          scroll(id=`content-${visitId}`, flex=1, min-height=0)
-            column(padding-left=16, padding-right=16)
+          scroll(id=`content-${visitId}`, style=Styles.flexFill)
+            column(padding-inline="var(--space.page)")
               for l in cart.lines key=l.id
-                row(testId=`cart-line-${l.index}`, gap=12, padding-top=16, padding-bottom=16, border-bottom-width=1, border-bottom-style="solid", border-bottom-color="#E6E1D9")
-                  image(l.image, width=80, height=107, object-fit="cover", border-radius=8, background-color="#F4F1EC", flex-shrink=0, alt="")
-                  column(flex=1, min-width=0, gap=4)
-                    text(l.title, font-size=15, line-height="20px", font-weight=600)
+                row(testId=`cart-line-${l.index}`, style=Styles.cartLine)
+                  image(l.image, style=Styles.cartThumb, alt="")
+                  column(style=Styles.flexRowItem, gap=4)
+                    text(l.title, font="var(--type.body)", font-weight=600)
                     if l.variant != ""
-                      text(l.variant, font-size=13, color="#6E6A63")
+                      text(l.variant, style=Styles.textMicroMuted)
                     row(margin-top="auto", align-items="center", justify-content="space-between")
-                      row(align-items="center", border-width=1, border-style="solid", border-color="#E6E1D9", border-radius=12, height=36, box-sizing="border-box")
+                      row(style=Styles.stepperBox)
                         button(
                           press=setQuantity(l.id, l.quantity - 1),
                           testId=`qty-dec-${l.index}`,
                           aria-label="Decrease quantity",
-                          appearance="none",
-                          width=36,
-                          height=34,
-                          display="flex",
-                          align-items="center",
-                          justify-content="center",
-                          color="#1C1B19",
+                          style=Styles.stepperBtn,
                         )
                           Parts.Icon(name="minus", size=16, stroke=2)
-                        text(`${l.quantity}`, min-width=24, text-align="center", font-size=15, font-weight=600, font-variant-numeric="tabular-nums", testId=`qty-${l.index}`)
+                        text(`${l.quantity}`, min-width=24, text-align="center", font="var(--type.body)", font-weight=600, font-variant-numeric="tabular-nums", testId=`qty-${l.index}`)
                         button(
                           press=setQuantity(l.id, l.quantity + 1),
                           testId=`qty-inc-${l.index}`,
                           aria-label="Increase quantity",
-                          appearance="none",
-                          width=36,
-                          height=34,
-                          display="flex",
-                          align-items="center",
-                          justify-content="center",
-                          color="#1C1B19",
+                          style=Styles.stepperBtn,
                         )
                           Parts.Icon(name="plus", size=16, stroke=2)
-                      text(l.total, font-size=15, font-weight=700, testId=`line-total-${l.index}`)
-          column(padding=16, gap=12, border-top-width=1, border-top-style="solid", border-top-color="#E6E1D9", background-color="#FFFFFF")
+                      text(l.total, font="var(--type.body)", font-weight=700, testId=`line-total-${l.index}`)
+          column(style=Styles.stickyFooter)
             row(justify-content="space-between", align-items="baseline")
-              text("Subtotal", font-size=15)
-              text(cart.subtotal, font-size=17, font-weight=700, testId="cart-subtotal")
-            text("Taxes and shipping are calculated at checkout.", font-size=13, color="#6E6A63")
-            link(
-              href=cart.checkoutUrl,
-              testId="checkout",
-              appearance="none",
-              height=52,
-              border-radius=12,
-              background-color="#1C1B19",
-              display="flex",
-              align-items="center",
-              justify-content="center",
-            )
-              text("Check out", font-size=16, font-weight=600, color="#FFFFFF")
+              text("Subtotal", font="var(--type.body)")
+              text(cart.subtotal, style=Styles.sectionHeading, testId="cart-subtotal")
+            text("Taxes and shipping are calculated at checkout.", style=Styles.textMicroMuted)
+            link(href=cart.checkoutUrl, testId="checkout", style=Styles.primaryButton)
+              text("Check out", style=Styles.textCtaLight)

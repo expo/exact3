@@ -54,7 +54,12 @@ fn rows(tag: &str, attrs: &[Attr], styles: &[StyleDecl]) -> Option<Vec<Attr>> {
     Some(
         class
             .into_iter()
-            .chain(attrs.iter().filter(|a| a.name != "class").cloned())
+            .chain(
+                attrs
+                    .iter()
+                    .filter(|a| !crate::class::is_style_or_class_attr(a))
+                    .cloned(),
+            )
             .collect(),
     )
 }
@@ -380,15 +385,21 @@ impl StaticStyle {
                 }
             }
         }
-        if [PaddingTop, PaddingRight, PaddingBottom, PaddingLeft]
-            .into_iter()
-            .any(|id| {
-                // A negative padding lays out as zero, as `zero_insets` admits.
-                self.dimension(id).is_some_and(
-                    |d| !matches!(d, Dimension::Points(v) | Dimension::Percent(v) if v <= 0.0),
-                )
-            })
-        {
+        if [
+            PaddingTop,
+            PaddingRight,
+            PaddingBottom,
+            PaddingLeft,
+            PaddingInlineStart,
+            PaddingInlineEnd,
+        ]
+        .into_iter()
+        .any(|id| {
+            // A negative padding lays out as zero, as `zero_insets` admits.
+            self.dimension(id).is_some_and(
+                |d| !matches!(d, Dimension::Points(v) | Dimension::Percent(v) if v <= 0.0),
+            )
+        }) {
             out.push("needs zero effective padding; write `padding=0`".into());
         }
         for ((width, style), effective) in [

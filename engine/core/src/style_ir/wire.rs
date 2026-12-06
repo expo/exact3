@@ -60,6 +60,7 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
             u32::from_le_bytes(bytes(input)?),
         ]),
         16 => V::Em(u32::from_le_bytes(bytes(input)?)),
+        23 => V::Rem(u32::from_le_bytes(bytes(input)?)),
         17 => V::Points(u32::from_le_bytes(bytes(input)?)),
         20 => V::GridColumns(u32::from_le_bytes(bytes(input)?)),
         21 => V::Integer(u32::from_le_bytes(bytes(input)?)),
@@ -158,8 +159,12 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
             out.extend_from_slice(&light.to_le_bytes());
             out.extend_from_slice(&dark.to_le_bytes());
         }
-        V::Em(bits) | V::Points(bits) => {
-            out.push(if matches!(value, V::Em(_)) { 16 } else { 17 });
+        V::Em(bits) | V::Rem(bits) | V::Points(bits) => {
+            out.push(match value {
+                V::Em(_) => 16,
+                V::Rem(_) => 23,
+                _ => 17,
+            });
             out.extend_from_slice(&bits.to_le_bytes());
         }
         V::Inset(inset) => {

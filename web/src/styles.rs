@@ -319,7 +319,9 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::Width | S::Height | S::MinWidth | S::MinHeight | S::MaxWidth | S::MaxHeight | S::FlexBasis | S::Top
         | S::Right | S::Bottom | S::Left | S::InsetBlockStart | S::InsetBlockEnd | S::InsetInlineStart | S::InsetInlineEnd
         | S::PaddingTop | S::PaddingRight | S::PaddingBottom | S::PaddingLeft
-        | S::MarginTop | S::MarginRight | S::MarginBottom | S::MarginLeft | S::BorderRadiusTopLeft
+        | S::PaddingInlineStart | S::PaddingInlineEnd
+        | S::MarginTop | S::MarginRight | S::MarginBottom | S::MarginLeft
+        | S::MarginInlineStart | S::MarginInlineEnd | S::BorderRadiusTopLeft
         | S::BorderRadiusTopRight | S::BorderRadiusBottomRight | S::BorderRadiusBottomLeft => Print(Length),
         S::LineHeight => Print(LineHeight),
         S::FontVariantNumeric => Print(Bits),
@@ -413,7 +415,7 @@ pub(crate) const fn css_name(id: StyleId) -> &'static str {
         let (name, from, target) = &STYLE_NAMES[at];
         let css = matches!(from.as_bytes(), [b'c', b's', b's', b' ', ..]);
         if let AttrTarget::Styles([row]) = target {
-            if css && *row as u8 == id as u8 {
+            if css && *row as u16 == id as u16 {
                 return name;
             }
         }

@@ -517,10 +517,10 @@ fn section(
         }
     }
     if cardless {
-        if let Some(c) = own.iter().find(|a| a.name == "class") {
+        if let Some(c) = own.iter().find(|a| crate::class::is_style_or_class_attr(a)) {
             return err(
                 "lower-grouped-list",
-                "a section without its card takes no `class`: a class's background would show through",
+                "a section without its card takes no `style`/`class`: a style's background would show through",
                 c.span,
             );
         }

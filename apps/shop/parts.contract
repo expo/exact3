@@ -1,19 +1,10 @@
 use "exact/svg"
 use { Card } from "./shapes.contract"
+use "./styles.contract" as Styles
 
 component Icon(name: string, size: number, stroke: number = 1.75)
   view
-    svg(
-      width=size,
-      height=size,
-      viewBox="0 0 24 24",
-      fill="none",
-      stroke="currentColor",
-      stroke-width=stroke,
-      stroke-linecap="round",
-      stroke-linejoin="round",
-      flex-shrink=0,
-    )
+    svg(width=size, height=size, viewBox="0 0 24 24", stroke-width=stroke, style=Styles.iconSvg)
       if name == "home"
         path(d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z")
       else if name == "search"
@@ -33,22 +24,12 @@ component Icon(name: string, size: number, stroke: number = 1.75)
 
 component BackIcon(size: number)
   view
-    svg(
-      width=size,
-      height=size,
-      viewBox="0 0 24 24",
-      fill="none",
-      stroke="currentColor",
-      stroke-width=1.75,
-      stroke-linecap="round",
-      stroke-linejoin="round",
-      flex-shrink=0,
-    )
+    svg(width=size, height=size, viewBox="0 0 24 24", stroke-width=1.75, style=Styles.iconSvg)
       path(d="m15 5-7 7 7 7")
 
 component Skeleton(width: number, height: number, radius: number)
   view
-    view(width, height, border-radius=radius, background-color="#EDE9E3", flex-shrink=0)
+    view(width, height, border-radius=radius, style=Styles.skeletonSurface)
 
 component Spinner
   view
@@ -57,95 +38,32 @@ component Spinner
 component Price(price: string, compare: string = "", size: number = 15)
   view
     row(gap=6, align-items="baseline")
-      text(price, font-size=size, font-weight=700, color=(compare != "" ? "#B4361E" : "#1C1B19"))
+      text(price, style=Styles.textPrice(compare != "", size))
       if compare != ""
-        text(compare, font-size=13, color="#6E6A63", text-decoration-line="line-through")
+        text(compare, style=Styles.textCompare)
 
 component ProductCard(card: Card, testId: string, open: action)
   view
     let { handle, title, image: img, price, compare } = card
-    button(
-      press=open(handle),
-      testId,
-      aria-label=title,
-      appearance="none",
-      width="100%",
-      display="flex",
-      flex-direction="column",
-      gap=8,
-      text-align="start",
-      color="#1C1B19",
-    )
-      image(
-        img,
-        width="100%",
-        aspect-ratio="3 / 4",
-        object-fit="cover",
-        border-radius=8,
-        background-color="#F4F1EC",
-        alt="",
-      )
-      text(title, font-size=14, line-height="18px", line-clamp=2, overflow="hidden")
+    button(press=open(handle), testId, aria-label=title, style=Styles.productCardButton)
+      image(img, style=Styles.cardImage, alt="")
+      text(title, style=Styles.cardTitle)
       Price(price=price, compare=compare)
 
 component MiniCard(card: Card, testId: string, open: action)
   view
     let { handle, title, image: img, price, compare } = card
-    button(
-      press=open(handle),
-      testId,
-      aria-label=title,
-      appearance="none",
-      flex-shrink=0,
-      width=140,
-      display="flex",
-      flex-direction="column",
-      gap=6,
-      text-align="start",
-      color="#1C1B19",
-    )
-      image(
-        img,
-        width=140,
-        height=187,
-        object-fit="cover",
-        border-radius=8,
-        background-color="#F4F1EC",
-        alt="",
-      )
-      text(title, font-size=14, line-height="18px", line-clamp=2, overflow="hidden")
+    button(press=open(handle), testId, aria-label=title, style=Styles.miniCardButton)
+      image(img, style=Styles.miniImage, alt="")
+      text(title, style=Styles.cardTitle)
       Price(price=price, compare=compare, size=14)
 
 component ErrorState(retry: action)
   view
-    column(
-      flex=1,
-      align-items="center",
-      justify-content="center",
-      gap=12,
-      padding-left=32,
-      padding-right=32,
-      text-align="center",
-      testId="error-state",
-    )
-      view(color="#6E6A63")
+    column(style=Styles.emptyState, testId="error-state")
+      view(color="var(--ink.muted)")
         Icon(name="alert", size=48, stroke=1.25)
-      text("Couldn’t load products", font-size=17, font-weight=700)
-      text("Check your connection and try again.", font-size=15, line-height="22px", color="#6E6A63")
-      button(
-        press=retry,
-        testId="error-retry",
-        appearance="none",
-        margin-top=8,
-        height=48,
-        padding-left=24,
-        padding-right=24,
-        border-radius=12,
-        border-width=1,
-        border-style="solid",
-        border-color="#1C1B19",
-        background-color="#FFFFFF",
-        display="flex",
-        align-items="center",
-      )
-        text("Retry", font-size=16, font-weight=600, color="#1C1B19")
+      text("Couldn’t load products", style=Styles.sectionHeading)
+      text("Check your connection and try again.", style=Styles.textMuted)
+      button(press=retry, testId="error-retry", style=Styles.retryCta)
+        text("Retry", style=Styles.textCtaDark)

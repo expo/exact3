@@ -131,11 +131,16 @@ impl Lowerer<'_> {
             .map(|a| a.span)
             .collect();
         if capture_omissions && !self.omitted_styles.is_empty() {
-            if let Some(Expr::Ident(name, _)) =
-                attrs.iter().find(|a| a.name == "class").map(|a| &a.value)
+            let mut style_names = Vec::new();
+            for a in attrs
+                .iter()
+                .filter(|a| crate::class::is_style_or_class_attr(a))
             {
+                crate::class::style_ref_names(&a.value, &mut style_names);
+            }
+            let mut shared_omissions = Vec::new();
+            for name in style_names {
                 if let Some(rows) = self.omitted_styles.get(name) {
-                    let mut shared_omissions = Vec::new();
                     for a in rows {
                         if a.written
                             && !attrs.iter().any(|o| o.name == a.name)
@@ -144,12 +149,12 @@ impl Lowerer<'_> {
                             shared_omissions.extend(omitted_style_rows(a));
                         }
                     }
-                    if !shared_omissions.is_empty() {
-                        // The table visits shared rows before the element's own rows, which win.
-                        shared_omissions.append(&mut omitted_readers);
-                        omitted_readers = shared_omissions;
-                    }
                 }
+            }
+            if !shared_omissions.is_empty() {
+                // The table visits shared rows before the element's own rows, which win.
+                shared_omissions.append(&mut omitted_readers);
+                omitted_readers = shared_omissions;
             }
         }
         let button = self.button_appearance(
@@ -547,13 +552,26 @@ impl Lowerer<'_> {
             &class_choices,
         )?;
         let expanded = states.as_ref().map_or(expanded, |s| s.attrs.as_slice());
-        if let Some(error) = crate::lint::inset_conflict(expanded) {
+        if let Some(error) = crate::lint::inset_conflict(expanded)
+            .or_else(|| crate::lint::padding_conflict(expanded))
+            .or_else(|| crate::lint::margin_conflict(expanded))
+        {
             return Err(error);
         }
         let mut bindings: Vec<BindingsRow> = Vec::new();
         let mut handlers: Vec<(EventKind, exact_plan::ActionsId, Vec<Code>)> = Vec::new();
         let mut surface: Option<exact_plan::SurfacesId> = None;
+        let is_container_button = tag == "button"
+            && button.as_ref().is_some_and(|b| !b.native)
+            && (children.iter().any(|c| {
+                !matches!(c, Node::Element { tag, .. } if matches!(tag.as_str(), "text" | "image"))
+            }) || expanded.iter().any(|a| a.name == "display"));
         for (style, value) in t.fixed_styles {
+            let value = if is_container_button && *style == StyleId::TextAlign {
+                "start"
+            } else {
+                *value
+            };
             bindings.push(style_row(*style, self.fixed(true, value), IMPLIED));
         }
         for (prop, value) in t.fixed_props {
@@ -1245,7 +1263,9 @@ impl Lowerer<'_> {
                     origins.as_deref().expect("site origins"),
                     &competing,
                     &look_rows,
-                    attrs.iter().find(|attr| attr.name == "class"),
+                    attrs
+                        .iter()
+                        .find(|attr| crate::class::is_style_or_class_attr(attr)),
                     &self.styles,
                 );
             }
@@ -1324,10 +1344,9 @@ impl Lowerer<'_> {
             popover_child: expanded.iter().any(|a| a.name == "popover"),
             bounded: scroll_bounds::bounded_column(tag, expanded, self.parent_bounded_column),
             stacks: scroll_bounds::stacks(tag, t.fixed_styles, expanded),
-            horizontal_flex: if attrs
-                .iter()
-                .any(|a| a.name == "class" && !matches!(a.value, Expr::Ident(..)))
-            {
+            horizontal_flex: if attrs.iter().any(|a| {
+                crate::class::is_style_or_class_attr(a) && !matches!(a.value, Expr::Ident(..))
+            }) {
                 None
             } else {
                 warnings::horizontal_flex(t.fixed_styles, expanded)

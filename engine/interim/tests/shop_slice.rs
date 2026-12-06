@@ -74,7 +74,11 @@ fn seeded_empty_grid_fails_the_collection_restoration() {
     for file in std::fs::read_dir(shop()).unwrap() {
         let file = file.unwrap();
         let path = file.path();
-        if path.extension().is_some_and(|ext| ext == "contract") || file.file_name() == "app.json" {
+        if path
+            .extension()
+            .is_some_and(|ext| ext == "contract" || ext == "forma")
+            || file.file_name() == "app.json"
+        {
             std::fs::copy(path, app.path().join(file.file_name())).unwrap();
         }
     }

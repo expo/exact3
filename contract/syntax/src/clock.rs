@@ -34,12 +34,11 @@ pub fn resolve_clock_timelines_in(
     names: &HashMap<String, String>,
 ) -> Result<(), SyntaxError> {
     for style in &mut file.styles {
-        attrs(names, &HashSet::new(), &mut style.attrs)?;
-        if let Some(a) = style
-            .attrs
-            .iter()
-            .find(|a| matches!(a.value, Expr::Ident(..)))
-        {
+        let param_locals: HashSet<String> = style.params.iter().map(|p| p.name.clone()).collect();
+        attrs(names, &param_locals, &mut style.attrs)?;
+        if let Some(a) = style.attrs.iter().find(|a| {
+            is_timeline(a) && matches!(&a.value, Expr::Ident(n, _) if !param_locals.contains(n))
+        }) {
             let Expr::Ident(name, _) = &a.value else {
                 unreachable!()
             };

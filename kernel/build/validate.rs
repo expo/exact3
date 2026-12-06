@@ -8,7 +8,9 @@ fn validate(schema: &Schema) {
         assert!(
             role.starts_with(|c: char| c.is_ascii_lowercase())
                 && role != "sf"
-                && role.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'),
+                && role
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'),
             "schema: invalid symbol role"
         );
         assert!(roles.insert(role), "schema: duplicate symbol role {role}");
@@ -117,7 +119,9 @@ fn validate(schema: &Schema) {
             "schema: enum `{name}` default is not a member"
         );
         assert!(
-            def.refused.iter().all(|v| def.values.contains(v) && *v != def.default),
+            def.refused
+                .iter()
+                .all(|v| def.values.contains(v) && *v != def.default),
             "schema: enum `{name}` refuses a value it lacks, or its default"
         );
     }
@@ -171,7 +175,7 @@ fn validate(schema: &Schema) {
         }
     }
     assert!(
-        schema.styles.len() <= 64 * 4,
+        schema.styles.len() <= 64 * 5,
         "schema: more style rows than the mask can carry"
     );
     for row in &schema.styles {
@@ -268,20 +272,44 @@ fn write_validate_domain(w: &mut String, schema: &Schema) {
 /// part's state where it names one; a parameter `accent-color` or a colour
 /// role; each host a fidelity, `: why` after it; one row a pair.
 fn validate_controls(schema: &Schema) {
-    const CONTROLS: [&str; 10] = ["switch", "checkbox", "radio", "range", "progress", "spinner", "select", "button-prominent", "field", "textarea"];
+    const CONTROLS: [&str; 10] = [
+        "switch",
+        "checkbox",
+        "radio",
+        "range",
+        "progress",
+        "spinner",
+        "select",
+        "button-prominent",
+        "field",
+        "textarea",
+    ];
     const STATES: [&str; 5] = ["active", "hover", "focus-visible", "disabled", "checked"];
     let mut seen = BTreeSet::new();
     for [control, parameter, hosts @ ..] in &schema.controls {
-        let (name, state) = control.split_once(':').map_or((control.as_str(), None), |(n, s)| (n, Some(s)));
-        assert!(CONTROLS.contains(&name), "schema: controls: unknown control {control}");
-        assert!(state.is_none_or(|s| STATES.contains(&s)), "schema: controls: {control}: unknown state");
+        let (name, state) = control
+            .split_once(':')
+            .map_or((control.as_str(), None), |(n, s)| (n, Some(s)));
+        assert!(
+            CONTROLS.contains(&name),
+            "schema: controls: unknown control {control}"
+        );
+        assert!(
+            state.is_none_or(|s| STATES.contains(&s)),
+            "schema: controls: {control}: unknown state"
+        );
         assert!(
             parameter == "accent-color" || schema.colors.iter().any(|row| row[0] == *parameter),
             "schema: controls: {control}: {parameter} is neither accent-color nor a colour role"
         );
-        assert!(seen.insert((control, parameter)), "schema: controls: {control} {parameter} twice");
+        assert!(
+            seen.insert((control, parameter)),
+            "schema: controls: {control} {parameter} twice"
+        );
         for cell in hosts {
-            let (fidelity, why) = cell.split_once(": ").map_or((cell.as_str(), None), |(f, w)| (f, Some(w)));
+            let (fidelity, why) = cell
+                .split_once(": ")
+                .map_or((cell.as_str(), None), |(f, w)| (f, Some(w)));
             // `exact` needs no why; the others say what the platform does.
             assert!(
                 ["exact", "best-effort", "none"].contains(&fidelity)
@@ -313,9 +341,16 @@ fn validate_style_hosts(schema: &Schema) {
         let mut seen = BTreeSet::new();
         for entry in &row.hosts {
             let field = &row.field;
-            assert!(HOSTS.contains(&entry.host.as_str()), "schema: styles: {field}: hosts: unknown host {}", entry.host);
             assert!(
-                entry.on.as_deref().is_none_or(|on| on == "box" || on == "svg"),
+                HOSTS.contains(&entry.host.as_str()),
+                "schema: styles: {field}: hosts: unknown host {}",
+                entry.host
+            );
+            assert!(
+                entry
+                    .on
+                    .as_deref()
+                    .is_none_or(|on| on == "box" || on == "svg"),
                 "schema: styles: {field}: hosts: `on` is box or svg"
             );
             assert!(
@@ -323,7 +358,11 @@ fn validate_style_hosts(schema: &Schema) {
                 "schema: styles: {field}: hosts: `{}` is neither none nor best-effort",
                 entry.fidelity
             );
-            assert!(!entry.why.trim().is_empty(), "schema: styles: {field}: hosts: {} says no why", entry.host);
+            assert!(
+                !entry.why.trim().is_empty(),
+                "schema: styles: {field}: hosts: {} says no why",
+                entry.host
+            );
             assert!(
                 seen.insert((entry.host.as_str(), entry.on.as_deref())),
                 "schema: styles: {field}: hosts: {} twice",

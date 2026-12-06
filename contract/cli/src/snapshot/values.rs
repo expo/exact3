@@ -226,18 +226,33 @@ pub(crate) fn attribute(a: &Attr, errors: &mut Vec<CompileError>, live: bool) {
 /// Each named class alternative, with the node's own attributes winning as in
 /// lowering. Cross-row checks must see a complete alternative, not their union.
 pub(super) fn variants<'a>(file: &'a File, attrs: &'a [Attr]) -> Vec<Vec<&'a Attr>> {
-    let class = attrs.iter().find(|a| a.name == "class");
-    let names = match class.map(|a| &a.value) {
-        Some(Expr::Ident(n, _)) => vec![n],
-        Some(Expr::Ternary(_, a, b, _)) => [a, b]
-            .into_iter()
-            .filter_map(|e| match &**e {
-                Expr::Ident(n, _) => Some(n),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
+    fn collect<'a>(e: &'a Expr, out: &mut Vec<&'a str>) {
+        match e {
+            Expr::Ident(n, _) | Expr::Call(n, _, _) => out.push(n.as_str()),
+            Expr::List(items, _) => {
+                for i in items {
+                    collect(i, out);
+                }
+            }
+            Expr::Ternary(_, a, b, _) => {
+                collect(a, out);
+                collect(b, out);
+            }
+            Expr::EnumMatch { arms, .. } => {
+                for arm in arms {
+                    collect(&arm.body, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let class = attrs
+        .iter()
+        .find(|a| a.name == "class" || (a.name == "style" && !matches!(a.value, Expr::Str(..))));
+    let mut names = Vec::new();
+    if let Some(a) = class {
+        collect(&a.value, &mut names);
+    }
     if names.is_empty() {
         return vec![attrs.iter().collect()];
     }
@@ -246,7 +261,7 @@ pub(super) fn variants<'a>(file: &'a File, attrs: &'a [Attr]) -> Vec<Vec<&'a Att
         .map(|name| {
             file.styles
                 .iter()
-                .filter(|s| &s.name == name)
+                .filter(|s| s.name == name)
                 .flat_map(|s| &s.attrs)
                 .filter(|a| !attrs.iter().any(|own| own.name == a.name))
                 .chain(attrs)

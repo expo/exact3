@@ -73,6 +73,8 @@ fn holds(group: &str, id: StyleId) -> bool {
                 | PaddingRight
                 | PaddingBottom
                 | PaddingLeft
+                | PaddingInlineStart
+                | PaddingInlineEnd
                 | RowGap
                 | ColumnGap
                 | AlignItems
@@ -170,16 +172,29 @@ fn element_spans(nodes: &[Node], out: &mut Vec<Span>) {
 fn classes(attrs: &[Attr]) -> Vec<(&str, Span)> {
     fn names<'e>(e: &'e Expr, out: &mut Vec<(&'e str, Span)>) {
         match e {
-            Expr::Ident(name, span) => out.push((name, *span)),
+            Expr::Ident(name, span) | Expr::Call(name, _, span) => out.push((name, *span)),
+            Expr::List(items, _) => {
+                for item in items {
+                    names(item, out);
+                }
+            }
             Expr::Ternary(_, yes, no, _) => {
                 names(yes, out);
                 names(no, out);
+            }
+            Expr::EnumMatch { arms, .. } => {
+                for arm in arms {
+                    names(&arm.body, out);
+                }
             }
             _ => {}
         }
     }
     let mut out = Vec::new();
-    if let Some(c) = attrs.iter().find(|a| a.name == "class") {
+    for c in attrs
+        .iter()
+        .filter(|a| crate::class::is_style_or_class_attr(a))
+    {
         names(&c.value, &mut out);
     }
     // A style both sides name is one.
@@ -780,7 +795,7 @@ fn walk_conditions(nodes: &[Node], bound: &mut Vec<String>, out: &mut Vec<String
         if let Node::Element { attrs, .. } = n {
             for a in attrs
                 .iter()
-                .filter(|a| a.name == "class" || !rows_of(a).is_empty())
+                .filter(|a| crate::class::is_style_or_class_attr(a) || !rows_of(a).is_empty())
             {
                 reads(&a.value, bound, false, out);
             }

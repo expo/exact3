@@ -404,29 +404,16 @@ fn a_runner_source_called_as_a_function_says_to_declare_it() {
 }
 
 #[test]
-fn an_unsupported_logical_box_property_names_the_available_longhands() {
-    for (attr, says) in [
-        (
-            "padding-block=8",
-            "`padding-block` is not admitted: write `padding-top` and `padding-bottom`",
-        ),
-        (
-            "margin-inline-start=4",
-            "`margin-inline-start` is not admitted: write `margin-left` in a left-to-right flow",
-        ),
-        (
-            "inset-block=0",
-            "`inset-block` is not admitted: write `inset-block-start` and `inset-block-end`",
-        ),
-        (
-            "inset-inline=0",
-            "`inset-inline` is not admitted: write `inset-inline-start` and `inset-inline-end`",
-        ),
+fn logical_box_properties_compile() {
+    for attr in [
+        "padding-block=8",
+        "padding-inline=12",
+        "margin-inline-start=4",
+        "inset-block=0",
+        "inset-inline=0",
     ] {
         let src = format!("component App\n  view\n    column {attr}\n      text \"a\"\n");
-        let error = contract::compile(&src).unwrap_err();
-        assert_eq!(error.id, "lower-unknown-attr", "{error}");
-        assert!(error.message.ends_with(says), "{error}");
+        contract::compile(&src).unwrap_or_else(|e| panic!("{attr}: {e}"));
     }
 }
 

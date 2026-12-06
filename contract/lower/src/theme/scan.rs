@@ -155,7 +155,12 @@ fn grouped_list(file: &File, tag: &str, attrs: &[Attr]) -> bool {
         .map(|(_, rows)| rows)
         .unwrap_or_default()
         .into_iter()
-        .chain(attrs.iter().filter(|a| a.name != "class").cloned())
+        .chain(
+            attrs
+                .iter()
+                .filter(|a| !crate::class::is_style_or_class_attr(a))
+                .cloned(),
+        )
         .collect();
     matches!(crate::grouped::style(tag, &expanded), Ok(Some(_)))
 }
@@ -172,19 +177,16 @@ fn order(nodes: &[Node], out: &mut std::collections::HashMap<usize, usize>) {
     }
 }
 
-/// The styles an element's `class=` names: one, or a choice's two.
+/// The styles an element's `class=` or `style=` names (recursively).
 fn class_names(attrs: &[Attr]) -> Vec<&str> {
-    match attrs.iter().find(|a| a.name == "class").map(|c| &c.value) {
-        Some(Expr::Ident(name, _)) => vec![name.as_str()],
-        Some(Expr::Ternary(_, yes, no, _)) => [&**yes, &**no]
-            .into_iter()
-            .filter_map(|e| match e {
-                Expr::Ident(name, _) => Some(name.as_str()),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
+    let mut out = Vec::new();
+    for a in attrs
+        .iter()
+        .filter(|a| crate::class::is_style_or_class_attr(a))
+    {
+        crate::class::style_ref_names(&a.value, &mut out);
     }
+    out
 }
 
 /// Whether `grouped::style` refuses `tag`, its class's rows with its own.
@@ -202,7 +204,12 @@ fn grouped_refused(file: &File, tag: &str, attrs: &[Attr]) -> bool {
         .map(|(_, rows)| rows)
         .unwrap_or_default()
         .into_iter()
-        .chain(attrs.iter().filter(|a| a.name != "class").cloned())
+        .chain(
+            attrs
+                .iter()
+                .filter(|a| !crate::class::is_style_or_class_attr(a))
+                .cloned(),
+        )
         .collect();
     crate::grouped::style(tag, &expanded).is_err()
 }
@@ -252,7 +259,12 @@ fn prepared(
         Some((_, rows)) => {
             joined = rows
                 .into_iter()
-                .chain(attrs.iter().filter(|a| a.name != "class").cloned())
+                .chain(
+                    attrs
+                        .iter()
+                        .filter(|a| !crate::class::is_style_or_class_attr(a))
+                        .cloned(),
+                )
                 .collect();
             rejoined =
                 crate::svg::coerce_lengths(tag, in_svg, &joined).unwrap_or_else(|| joined.clone());
@@ -528,7 +540,7 @@ impl Read {
                     // in its words.
                     let plain_class = a
                         .iter()
-                        .find(|r| r.name == "class")
+                        .find(|r| crate::class::is_style_or_class_attr(r))
                         .is_some_and(|c| matches!(c.value, Expr::Ident(..)));
                     let class_left = left
                         || here.is_none()
@@ -554,7 +566,10 @@ impl Read {
                         let joined: Vec<Attr> = rows.iter().chain(own).cloned().collect();
                         let plain: Vec<Attr> = rows
                             .iter()
-                            .chain(a.iter().filter(|a| a.name != "class"))
+                            .chain(
+                                a.iter()
+                                    .filter(|a| !crate::class::is_style_or_class_attr(a)),
+                            )
                             .cloned()
                             .collect();
                         matches!(crate::box_transform::lower(tag, in_svg, &joined), Ok(None))

@@ -999,47 +999,121 @@ fn rename_nodes(
         .collect()
 }
 
-// Style and surface names are syntax; only their conditions and arguments are values.
-enum AttrValue<'a> {
-    ClassChoice(&'a Expr, &'a Expr, &'a Expr, crate::Span),
-    SurfaceCall(&'a str, &'a [Expr], crate::Span),
-    Syntax,
-    Value(&'a Expr),
+// Style and surface names are syntax; only their conditions, match subjects/guards,
+// and call arguments are values (`LLP 1217.003` S2).
+fn is_style_ref(a: &Attr) -> bool {
+    a.name == "class" || (a.name == "style" && !matches!(a.value, Expr::Str(..)))
 }
 
-fn attr_value(a: &Attr) -> AttrValue<'_> {
-    match (a.name.as_str(), &a.value) {
-        ("class", Expr::Ternary(cond, yes, no, span)) => {
-            AttrValue::ClassChoice(cond, yes, no, *span)
+fn collect_style_ref_values<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+    match e {
+        Expr::None(_) | Expr::Ident(..) | Expr::Member(..) => {}
+        Expr::Call(_, args, _) => out.extend(args.iter()),
+        Expr::List(items, _) => {
+            for item in items {
+                collect_style_ref_values(item, out);
+            }
         }
-        ("surface", Expr::Call(name, args, span)) => AttrValue::SurfaceCall(name, args, *span),
-        ("class" | "surface", _) => AttrValue::Syntax,
-        (_, e) => AttrValue::Value(e),
+        Expr::Ternary(cond, yes, no, _) => {
+            out.push(cond);
+            collect_style_ref_values(yes, out);
+            collect_style_ref_values(no, out);
+        }
+        Expr::Match {
+            subject,
+            some,
+            none,
+            ..
+        } => {
+            out.push(subject);
+            collect_style_ref_values(some, out);
+            collect_style_ref_values(none, out);
+        }
+        Expr::EnumMatch { subject, arms, .. } => {
+            out.push(subject);
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    out.push(guard);
+                }
+                collect_style_ref_values(&arm.body, out);
+            }
+        }
+        other => out.push(other),
     }
 }
 
-/// Expressions read by an attribute, excluding syntax such as class names.
-pub fn attribute_values(a: &Attr) -> &[Expr] {
-    match attr_value(a) {
-        AttrValue::ClassChoice(value, ..) | AttrValue::Value(value) => std::slice::from_ref(value),
-        AttrValue::SurfaceCall(_, args, _) => args,
-        AttrValue::Syntax => &[],
+fn map_style_ref(e: &Expr, f: &mut impl FnMut(&Expr) -> Expr) -> Expr {
+    match e {
+        Expr::None(_) | Expr::Ident(..) | Expr::Member(..) => e.clone(),
+        Expr::Call(name, args, span) => {
+            Expr::Call(name.clone(), args.iter().map(|a| f(a)).collect(), *span)
+        }
+        Expr::List(items, span) => {
+            Expr::List(items.iter().map(|i| map_style_ref(i, f)).collect(), *span)
+        }
+        Expr::Ternary(cond, yes, no, span) => Expr::Ternary(
+            Box::new(f(cond)),
+            Box::new(map_style_ref(yes, f)),
+            Box::new(map_style_ref(no, f)),
+            *span,
+        ),
+        Expr::Match {
+            subject,
+            var,
+            some,
+            none,
+            span,
+        } => Expr::Match {
+            subject: Box::new(f(subject)),
+            var: var.clone(),
+            some: Box::new(map_style_ref(some, f)),
+            none: Box::new(map_style_ref(none, f)),
+            span: *span,
+        },
+        Expr::EnumMatch {
+            subject,
+            arms,
+            span,
+        } => Expr::EnumMatch {
+            subject: Box::new(f(subject)),
+            arms: arms
+                .iter()
+                .map(|arm| crate::ast::EnumMatchArm {
+                    guard: arm.guard.as_ref().map(|g| f(g)),
+                    body: map_style_ref(&arm.body, f),
+                    ..arm.clone()
+                })
+                .collect(),
+            span: *span,
+        },
+        other => f(other),
+    }
+}
+
+/// Expressions read by an attribute, excluding syntax such as style and surface names.
+pub fn attribute_values(a: &Attr) -> Vec<&Expr> {
+    if is_style_ref(a) {
+        let mut out = Vec::new();
+        collect_style_ref_values(&a.value, &mut out);
+        return out;
+    }
+    match (a.name.as_str(), &a.value) {
+        ("surface", Expr::Call(_, args, _)) => args.iter().collect(),
+        ("surface", _) => Vec::new(),
+        (_, e) => vec![e],
     }
 }
 
 fn map_attr_value(a: &Attr, mut f: impl FnMut(&Expr) -> Expr) -> Expr {
-    match attr_value(a) {
-        AttrValue::ClassChoice(cond, yes, no, span) => Expr::Ternary(
-            Box::new(f(cond)),
-            Box::new(yes.clone()),
-            Box::new(no.clone()),
-            span,
-        ),
-        AttrValue::SurfaceCall(name, args, span) => {
-            Expr::Call(name.into(), args.iter().map(f).collect(), span)
+    if is_style_ref(a) {
+        return map_style_ref(&a.value, &mut f);
+    }
+    match (a.name.as_str(), &a.value) {
+        ("surface", Expr::Call(name, args, span)) => {
+            Expr::Call(name.clone(), args.iter().map(f).collect(), *span)
         }
-        AttrValue::Syntax => a.value.clone(),
-        AttrValue::Value(e) => f(e),
+        ("surface", _) => a.value.clone(),
+        (_, e) => f(e),
     }
 }
 

@@ -40,23 +40,26 @@ pub(crate) fn declare_and_check(file: &File, shapes: &mut Shapes) -> Result<(), 
         shapes.style_params.insert(s.name.clone(), params);
     }
     for s in &file.styles {
-        if s.params.is_empty() {
-            continue;
-        }
-        let params = &shapes.style_params[&s.name];
         let mut scope = Scope::default();
-        scope.push(
-            s.params
-                .iter()
-                .enumerate()
-                .map(|(i, p)| (p.name.clone(), Ref::Local(i as u32), params[i].1.clone()))
-                .collect(),
-        );
+        if !s.params.is_empty() {
+            let params = &shapes.style_params[&s.name];
+            scope.push(
+                s.params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| (p.name.clone(), Ref::Local(i as u32), params[i].1.clone()))
+                    .collect(),
+            );
+        }
         for a in &s.attrs {
-            if a.name == "glassGroup" {
-                infer(&a.value, &scope, shapes)?;
-            } else {
-                checks::check_style_expr(&a.value, &scope, shapes)?;
+            if a.name == "style" && !matches!(a.value, Expr::Str(..)) {
+                check_ref(&a.value, &scope, shapes)?;
+            } else if !s.params.is_empty() {
+                if a.name == "glassGroup" {
+                    infer(&a.value, &scope, shapes)?;
+                } else {
+                    checks::check_style_expr(&a.value, &scope, shapes)?;
+                }
             }
         }
     }
@@ -87,6 +90,18 @@ pub(crate) fn check_ref(expr: &Expr, scope: &Scope, shapes: &Shapes) -> Result<(
             check_ref(yes, scope, shapes)?;
             check_ref(no, scope, shapes)
         }
+        Expr::EnumMatch {
+            subject,
+            arms,
+            span,
+        } => super::tagged_enums::check_match_arms(
+            subject,
+            arms,
+            *span,
+            scope,
+            shapes,
+            |body, inner| check_ref(body, inner, shapes),
+        ),
         _ => err(
             "type-style-ref",
             "`style=` composes declared styles: `style=Name`, `style=Name(args)`, `style=[base, cond ? on : none]`",

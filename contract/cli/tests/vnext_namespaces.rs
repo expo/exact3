@@ -583,7 +583,7 @@ app Demo
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// W1 Seed 7: `apps/shop` compiles cleanly with 5 namespace imports, 0 unused-import
+/// W1 Seed 7: `apps/shop` compiles cleanly with 6 namespace imports, 0 unused-import
 /// warnings, and exact `apps/hello` 442 B Plan ratchet preserved (`P9`).
 #[test]
 fn seeded_shop_plan_identity() {
@@ -592,8 +592,8 @@ fn seeded_shop_plan_identity() {
     let use_lines: Vec<&str> = src.lines().take_while(|l| l.starts_with("use ")).collect();
     assert_eq!(
         use_lines.len(),
-        5,
-        "apps/shop/app.contract should open with 5 namespace imports, got {use_lines:?}"
+        6,
+        "apps/shop/app.contract should open with 6 namespace imports, got {use_lines:?}"
     );
     let (res, warnings) = contract::compile_path_all_with_warnings(&root, false);
     let (plan, _) = res.expect("apps/shop must compile cleanly with namespace imports");

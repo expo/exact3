@@ -205,15 +205,22 @@ fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>>
                         }
                     }
                 }
-                for class in a.iter().filter(|a| a.name == "class") {
-                    if let Expr::Ternary(cond, _, _, _) = &class.value {
-                        expression(cond, file, 0, &mut errors);
+                for class in a
+                    .iter()
+                    .filter(|a| a.name == "class" || (a.name == "style" && !matches!(a.value, Expr::Str(..))))
+                {
+                    for val in contract_syntax::inline::attribute_values(class) {
+                        expression(val, file, 0, &mut errors);
                     }
                 }
-                for e in positional
-                    .iter()
-                    .chain(a.iter().filter(|a| a.name != "class").map(|a| &a.value))
-                {
+                for e in positional.iter().chain(
+                    a.iter()
+                        .filter(|a| {
+                            a.name != "class"
+                                && !(a.name == "style" && !matches!(a.value, Expr::Str(..)))
+                        })
+                        .map(|a| &a.value),
+                ) {
                     expression(e, file, 0, &mut errors);
                 }
             }
@@ -283,26 +290,32 @@ fn referenced_styles(file: &File) -> (HashSet<String>, Vec<CompileError>) {
             let Node::Element { attrs, .. } = node else {
                 return;
             };
-            for attr in attrs.iter().filter(|a| a.name == "class") {
-                match &attr.value {
-                    Expr::Ident(name, _) => {
-                        styles.insert(name.clone());
-                    }
-                    Expr::Ternary(_, yes, no, _) => match (&**yes, &**no) {
-                        (Expr::Ident(a, _), Expr::Ident(b, _)) => {
-                            styles.extend([a.clone(), b.clone()]);
+            for attr in attrs.iter().filter(|a| {
+                a.name == "class" || (a.name == "style" && !matches!(a.value, Expr::Str(..)))
+            }) {
+                fn collect_style_names(e: &Expr, out: &mut HashSet<String>) -> bool {
+                    match e {
+                        Expr::None(_) => true,
+                        Expr::Ident(name, _) | Expr::Call(name, _, _) => {
+                            out.insert(name.clone());
+                            true
                         }
-                        _ => errors.push(refusal(
-                            "snapshot-class",
-                            "choose named styles with `class=(condition ? A : B)`",
-                            attr.span,
-                        )),
-                    },
-                    _ => errors.push(refusal(
+                        Expr::List(items, _) => items.iter().all(|i| collect_style_names(i, out)),
+                        Expr::Ternary(_, yes, no, _) => {
+                            collect_style_names(yes, out) && collect_style_names(no, out)
+                        }
+                        Expr::EnumMatch { arms, .. } => {
+                            arms.iter().all(|a| collect_style_names(&a.body, out))
+                        }
+                        _ => false,
+                    }
+                }
+                if !collect_style_names(&attr.value, &mut styles) {
+                    errors.push(refusal(
                         "snapshot-class",
-                        "write a style name or `class=(condition ? A : B)`",
+                        "write a style name, `style=[...]`, or `style=(condition ? A : B)`",
                         attr.span,
-                    )),
+                    ));
                 }
             }
         });

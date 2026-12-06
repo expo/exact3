@@ -18,10 +18,14 @@ fn knob(id: StyleId) -> bool {
             | PaddingRight
             | PaddingBottom
             | PaddingLeft
+            | PaddingInlineStart
+            | PaddingInlineEnd
             | MarginTop
             | MarginRight
             | MarginBottom
             | MarginLeft
+            | MarginInlineStart
+            | MarginInlineEnd
             | RowGap
             | ColumnGap
             | BorderRadiusTopLeft

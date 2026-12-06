@@ -1,0 +1,25 @@
+forma shop
+
+theme
+  surface = #FFFFFF  scheme=fixed
+  surface.soft = #F4F1EC  scheme=fixed
+  surface.skeleton = #EDE9E3  scheme=fixed
+  surface.scrim = #1C1B19B8  scheme=fixed
+  ink = #1C1B19  scheme=fixed
+  ink.body = #3D3A35  scheme=fixed
+  ink.muted = #6E6A63  scheme=fixed
+  ink.dot = #1C1B1940  scheme=fixed
+  line = #E6E1D9  scheme=fixed
+  accent = #B4361E  scheme=fixed
+  space.page = 16px
+  space.gutter = 12px
+  radius.media = 8px
+  radius.card = 12px
+  radius.pill = 999px
+  border.hairline = 1px
+  type.title = 700 1.375rem/1.25
+  type.section = 700 1.0625rem/1.3
+  type.body = 400 0.9375rem/1.45
+  type.caption = 500 0.875rem/1.3
+  type.micro = 600 0.8125rem/1.3
+  type.tab = 500 0.6875rem/1.2

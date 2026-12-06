@@ -403,7 +403,7 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
     }
     for style in styles {
         r.scope.rename(Kind::Style, &mut style.name, style.span)?;
-        let saved = r.locals.len();
+        let mut pnames = Vec::with_capacity(style.params.len());
         for p in &mut style.params {
             if let Some(ty) = &mut p.ty {
                 r.ty(ty)?;
@@ -411,11 +411,11 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
             if let Some(def) = &mut p.default {
                 r.expr(def)?;
             }
-            r.scope.check_binder_shadow(&p.name, p.span);
-            r.locals.push(p.name.clone());
+            pnames.push((p.name.clone(), p.span));
         }
+        let mark = r.bind_spanned(pnames);
         r.attrs(&mut style.attrs)?;
-        r.locals.truncate(saved);
+        r.unbind(mark);
     }
     for decoration in decorations {
         r.scope
@@ -1093,7 +1093,16 @@ impl Rewriter<'_> {
                 self.expr(value)
             }
             Expr::Call(name, args, span) => {
-                self.scope.rename(Kind::Style, name, *span)?;
+                if let Some((ns, member)) = self.scope.split_qualified(name) {
+                    if let Some(to) =
+                        self.scope
+                            .resolve_qualified(Kind::Style, ns, member, *span)?
+                    {
+                        *name = to.to_owned();
+                    }
+                } else {
+                    self.scope.rename(Kind::Style, name, *span)?;
+                }
                 self.exprs(args)
             }
             Expr::List(items, _) => {

@@ -748,18 +748,35 @@ fn unsaid_side(style: &StyleProps, id: StyleId) -> Option<&'static str> {
         ),
         _ => return None,
     };
-    let other = match id {
-        StyleId::PaddingLeft => StyleId::PaddingRight,
-        StyleId::PaddingRight => StyleId::PaddingLeft,
-        StyleId::MarginLeft => StyleId::MarginRight,
-        _ => StyleId::MarginLeft,
+    let (other, logical_pair) = match id {
+        StyleId::PaddingLeft => (
+            StyleId::PaddingRight,
+            [StyleId::PaddingInlineStart, StyleId::PaddingInlineEnd],
+        ),
+        StyleId::PaddingRight => (
+            StyleId::PaddingLeft,
+            [StyleId::PaddingInlineStart, StyleId::PaddingInlineEnd],
+        ),
+        StyleId::MarginLeft => (
+            StyleId::MarginRight,
+            [StyleId::MarginInlineStart, StyleId::MarginInlineEnd],
+        ),
+        _ => (
+            StyleId::MarginLeft,
+            [StyleId::MarginInlineStart, StyleId::MarginInlineEnd],
+        ),
     };
-    (!style.written.has(id) && !style.written.has(other) && pair.iter().all(|d| d.directionless()))
-        .then_some(logical)
+    (!style.written.has(id)
+        && !style.written.has(other)
+        && !style.written.has(logical_pair[0])
+        && !style.written.has(logical_pair[1])
+        && pair.iter().all(|d| d.directionless()))
+    .then_some(logical)
 }
 
 fn property(out: &mut String, id: StyleId) {
-    static NAMES: [std::sync::OnceLock<String>; 256] = [const { std::sync::OnceLock::new() }; 256];
+    static NAMES: [std::sync::OnceLock<String>; StyleId::COUNT] =
+        [const { std::sync::OnceLock::new() }; StyleId::COUNT];
     out.push_str(NAMES[id as usize].get_or_init(|| {
         let mut name = String::new();
         spell_property(&mut name, id);

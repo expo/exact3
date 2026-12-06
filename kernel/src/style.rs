@@ -1295,17 +1295,20 @@ impl StyleProps {
         };
         // Under a terminal's space rule, each in whole cells on its axis.
         let (down, across) = (cells::ROW, cells::COLUMN);
+        let [(_, m_top), (_, m_right), (_, m_bottom), (_, m_left)] = self.margin_rows(|| direction);
         s.margin = taffy::geometry::Rect {
-            top: self.margin_top.spaced(env, down).to_lpa(env),
-            right: self.margin_right.spaced(env, across).to_lpa(env),
-            bottom: self.margin_bottom.spaced(env, down).to_lpa(env),
-            left: self.margin_left.spaced(env, across).to_lpa(env),
+            top: m_top.spaced(env, down).to_lpa(env),
+            right: m_right.spaced(env, across).to_lpa(env),
+            bottom: m_bottom.spaced(env, down).to_lpa(env),
+            left: m_left.spaced(env, across).to_lpa(env),
         };
+        let [(_, p_top), (_, p_right), (_, p_bottom), (_, p_left)] =
+            self.padding_rows(|| direction);
         s.padding = taffy::geometry::Rect {
-            top: self.padding_top.spaced(env, down).floor_lp(env, 0.0),
-            right: self.padding_right.spaced(env, across).floor_lp(env, 0.0),
-            bottom: self.padding_bottom.spaced(env, down).floor_lp(env, 0.0),
-            left: self.padding_left.spaced(env, across).floor_lp(env, 0.0),
+            top: p_top.spaced(env, down).floor_lp(env, 0.0),
+            right: p_right.spaced(env, across).floor_lp(env, 0.0),
+            bottom: p_bottom.spaced(env, down).floor_lp(env, 0.0),
+            left: p_left.spaced(env, across).floor_lp(env, 0.0),
         };
         let [top, right, bottom, left] = self.border_widths_in(env);
         s.border = taffy::geometry::Rect {

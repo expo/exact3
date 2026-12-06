@@ -204,9 +204,29 @@ pub(crate) fn infer_match(
     scope: &Scope,
     shapes: &Shapes,
 ) -> Result<Ty, TypeError> {
+    let mut result = Ty::Unknown;
+    check_match_arms(subject, arms, span, scope, shapes, |body, inner| {
+        let arm_ty = infer(body, inner, shapes)?;
+        result = result
+            .unify(&arm_ty)
+            .ok_or_else(|| disagree(e, &result, &arm_ty))?;
+        Ok(())
+    })?;
+    Ok(result)
+}
+
+/// Shared exhaustive enum-match arm validation for value `match` and composable `style=` refs.
+pub(crate) fn check_match_arms(
+    subject: &Expr,
+    arms: &[EnumMatchArm],
+    span: Span,
+    scope: &Scope,
+    shapes: &Shapes,
+    mut check_body: impl FnMut(&Expr, &Scope) -> Result<(), TypeError>,
+) -> Result<(), TypeError> {
     let ts = infer(subject, scope, shapes)?;
     if ts == Ty::Unknown {
-        return Ok(Ty::Unknown);
+        return Ok(());
     }
     let Ty::TaggedEnum(enum_name) = ts else {
         return err(
@@ -224,7 +244,6 @@ pub(crate) fn infer_match(
     };
     let mut covered: BTreeSet<&str> = BTreeSet::new();
     let mut wildcard_covered = false;
-    let mut result = Ty::Unknown;
     for arm in arms {
         if wildcard_covered {
             return err(
@@ -246,10 +265,7 @@ pub(crate) fn infer_match(
             } else {
                 wildcard_covered = true;
             }
-            let arm_ty = infer(&arm.body, scope, shapes)?;
-            result = result
-                .unify(&arm_ty)
-                .ok_or_else(|| disagree(e, &result, &arm_ty))?;
+            check_body(&arm.body, scope)?;
             continue;
         }
         let check_variant = |q: Option<&str>, v: &str| -> Result<&[(String, Ty)], TypeError> {
@@ -337,10 +353,7 @@ pub(crate) fn infer_match(
                 );
             }
         }
-        let arm_ty = infer(&arm.body, &inner, shapes)?;
-        result = result
-            .unify(&arm_ty)
-            .ok_or_else(|| disagree(e, &result, &arm_ty))?;
+        check_body(&arm.body, &inner)?;
     }
     if !wildcard_covered {
         let missing: Vec<String> = variants
@@ -359,7 +372,7 @@ pub(crate) fn infer_match(
             );
         }
     }
-    Ok(result)
+    Ok(())
 }
 
 impl Shapes {

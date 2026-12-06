@@ -378,22 +378,17 @@ impl<'a> Authored<'a> {
         // A same-name class binding is removed by class expansion before it
         // reaches the deduplicator. Check the two possible class sources.
         if class.is_some_and(|class| {
-            let binds = |value: &Expr| {
-                let Expr::Ident(name, _) = value else {
-                    return false;
-                };
-                styles.get(name).is_some_and(|attrs| {
+            let mut names = Vec::new();
+            crate::class::style_ref_names(&class.value, &mut names);
+            names.iter().any(|name| {
+                styles.get(*name).is_some_and(|attrs| {
                     attrs.iter().any(|a| {
                         crate::anatomy::rows_of(a)
                             .iter()
                             .any(|row| rows.contains(row))
                     })
                 })
-            };
-            match &class.value {
-                Expr::Ternary(_, yes, no, _) => binds(yes) || binds(no),
-                value => binds(value),
-            }
+            })
         }) {
             return None;
         }

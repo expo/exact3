@@ -62,7 +62,8 @@ pub(super) fn card(attrs: &[Attr], authored: &[Attr]) -> Vec<Attr> {
                         a.name.as_str(),
                         "checked" | "aria-checked" | "aria-selected" | "aria-pressed"
                     ));
-            (moves_to_card(a) || predicate || a.name == "class").then(|| a.clone())
+            (moves_to_card(a) || predicate || crate::class::is_style_or_class_attr(a))
+                .then(|| a.clone())
         })
         .collect()
 }

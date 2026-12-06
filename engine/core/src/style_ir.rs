@@ -79,7 +79,39 @@ impl StylePropId {
     pub const OPACITY: Self = Self(64);
     pub const SCROLL_SNAP_TYPE: Self = Self(65);
     pub const SCROLL_SNAP_ALIGN: Self = Self(66);
-    const LAST: Self = Self::SCROLL_SNAP_ALIGN;
+    pub const PAD_INLINE_START: Self = Self(67);
+    pub const PAD_INLINE_END: Self = Self(68);
+    pub const MARGIN_INLINE_START: Self = Self(69);
+    pub const MARGIN_INLINE_END: Self = Self(70);
+    pub const INSET_INLINE_START: Self = Self(71);
+    pub const INSET_INLINE_END: Self = Self(72);
+    pub const INSET_BLOCK_START: Self = Self(73);
+    pub const INSET_BLOCK_END: Self = Self(74);
+    const LAST: Self = Self::INSET_BLOCK_END;
+    pub fn logical_padding_side(self) -> Option<bool> {
+        match self {
+            Self::PAD_INLINE_START => Some(true),
+            Self::PAD_INLINE_END => Some(false),
+            _ => None,
+        }
+    }
+    pub fn logical_margin_side(self) -> Option<bool> {
+        match self {
+            Self::MARGIN_INLINE_START => Some(true),
+            Self::MARGIN_INLINE_END => Some(false),
+            _ => None,
+        }
+    }
+    /// Logical inset side: 0=inline-start, 1=inline-end, 2=block-start, 3=block-end.
+    pub fn logical_inset_side(self) -> Option<u8> {
+        match self {
+            Self::INSET_INLINE_START => Some(0),
+            Self::INSET_INLINE_END => Some(1),
+            Self::INSET_BLOCK_START => Some(2),
+            Self::INSET_BLOCK_END => Some(3),
+            _ => None,
+        }
+    }
     pub fn margin_side(self) -> Option<usize> {
         self.0
             .checked_sub(Self::MARGIN_TOP.0)
@@ -136,6 +168,9 @@ impl StylePropId {
         self.limit().is_some()
             || self.padding_side().is_some()
             || self.margin_side().is_some()
+            || self.logical_padding_side().is_some()
+            || self.logical_margin_side().is_some()
+            || self.logical_inset_side().is_some()
             || matches!(
                 self,
                 Self::WIDTH
@@ -152,9 +187,25 @@ impl StylePropId {
     }
     fn accepts(self, v: StyleValue) -> bool {
         use StyleValue::*;
+        if let Rem(bits) = v {
+            let n = f32::from_bits(bits);
+            if self == Self::FONT_SIZE {
+                return n.is_finite() && n >= 0.;
+            }
+            let signed = self.margin_side().is_some()
+                || self.logical_margin_side().is_some()
+                || self.logical_inset_side().is_some()
+                || matches!(
+                    self,
+                    Self::TOP | Self::RIGHT | Self::BOTTOM | Self::LEFT | Self::LETTER_SPACING
+                );
+            return self.font_relative_length() && n.is_finite() && (n >= 0. || signed);
+        }
         if let Em(bits) | Points(bits) = v {
             let n = f32::from_bits(bits);
             let signed = self.margin_side().is_some()
+                || self.logical_margin_side().is_some()
+                || self.logical_inset_side().is_some()
                 || matches!(
                     self,
                     Self::TOP | Self::RIGHT | Self::BOTTOM | Self::LEFT | Self::LETTER_SPACING
@@ -169,6 +220,9 @@ impl StylePropId {
             return inset.edge < 4
                 && (self.padding_side().is_some()
                     || self.margin_side().is_some()
+                    || self.logical_padding_side().is_some()
+                    || self.logical_margin_side().is_some()
+                    || self.logical_inset_side().is_some()
                     || self.limit().is_some()
                     || matches!(
                         self,
@@ -208,11 +262,17 @@ impl StylePropId {
             | Self::RIGHT
             | Self::BOTTOM
             | Self::LEFT
+            | Self::INSET_INLINE_START
+            | Self::INSET_INLINE_END
+            | Self::INSET_BLOCK_START
+            | Self::INSET_BLOCK_END
             | Self::FLEX_BASIS
             | Self::MARGIN_TOP
             | Self::MARGIN_RIGHT
             | Self::MARGIN_BOTTOM
-            | Self::MARGIN_LEFT => matches!(v, Length(_) | Percent(_) | Auto | Calc(_)),
+            | Self::MARGIN_LEFT
+            | Self::MARGIN_INLINE_START
+            | Self::MARGIN_INLINE_END => matches!(v, Length(_) | Percent(_) | Auto | Calc(_)),
             Self::WIDTH
             | Self::HEIGHT
             | Self::MIN_WIDTH
@@ -228,6 +288,8 @@ impl StylePropId {
             | Self::PAD_RIGHT
             | Self::PAD_BOTTOM
             | Self::PAD_LEFT
+            | Self::PAD_INLINE_START
+            | Self::PAD_INLINE_END
             | Self::BORDER
             | Self::FONT_SIZE => {
                 matches!(v, Length(_) | Percent(_) | Calc(_))
@@ -329,6 +391,7 @@ pub enum StyleValue {
     Integer(u32),
     Inset(InsetLength),
     Em(u32),
+    Rem(u32),
     Points(u32),
 }
 impl StyleValue {
@@ -700,10 +763,23 @@ impl StyleSite {
                     } else {
                         style.written |= 1 << i;
                     }
+                } else if i < 80 && !matches!(op, StyleOperand::Implied(_)) {
+                    style.written_hi |= 1u16 << (i - 64);
                 }
                 if let StyleValue::Em(bits) = v {
                     relative.try_reserve(1)?;
                     relative.push((prop, bits));
+                    continue;
+                }
+                if let StyleValue::Rem(bits) = v {
+                    style.named = true;
+                    if prop == StylePropId::FONT_SIZE {
+                        style.inherits &= !2;
+                        style.set_font_points(body.points() * f32::from_bits(bits))?;
+                    } else {
+                        let resolved = range::em_length(body.points(), f32::from_bits(bits))?;
+                        style.apply(prop, StyleValue::Points(resolved.to_bits()), 0.)?;
+                    }
                     continue;
                 }
                 let v = if let StyleValue::Inset(inset) = v {
@@ -716,6 +792,8 @@ impl StyleSite {
                         .checked_add(inset.adjustment)
                         .ok_or(CoreFault::IntegerOverflow)?;
                     let signed = prop.margin_side().is_some()
+                        || prop.logical_margin_side().is_some()
+                        || prop.logical_inset_side().is_some()
                         || matches!(
                             prop,
                             StylePropId::TOP
@@ -1013,6 +1091,7 @@ pub struct ComputedStyle {
     pub(crate) grow_bits: u32,
     pub flex_basis: StyleValue,
     written: u64,
+    written_hi: u16,
     pub(crate) inherits: u16,
     /// Whether the size starts from a named style, which is read at the session's body:
     /// the box depends on the body wherever it is mounted.
@@ -1057,6 +1136,7 @@ impl Default for ComputedStyle {
             text: Default::default(),
             appearance: 0,
             written: 0,
+            written_hi: 0,
             inherits: 4095,
             named: false,
             inset_hidden: false,
@@ -1124,7 +1204,13 @@ impl ComputedStyle {
         f32::from_bits(self.grow_bits)
     }
     pub fn written(&self, property: StylePropId) -> bool {
-        (1..=64).contains(&property.0) && self.written & (1 << (property.0 - 1)) != 0
+        if (1..=64).contains(&property.0) {
+            self.written & (1 << (property.0 - 1)) != 0
+        } else if (65..=80).contains(&property.0) {
+            self.written_hi & (1u16 << (property.0 - 65)) != 0
+        } else {
+            false
+        }
     }
     pub(crate) fn try_copy(&self) -> Result<Self, CoreFault> {
         Ok(Self {
@@ -1267,166 +1353,10 @@ impl ComputedStyle {
                 0
             })
     }
-    /// Geometry declarations used by both the admission proof and the retained style.
-    pub(crate) fn apply_box(&mut self, p: StylePropId, v: StyleValue) -> bool {
-        use StylePropId as P;
-        if let Some((group, axis)) = p.limit() {
-            self.limits[group][axis] = v;
-            return true;
-        }
-        if let Some(side) = p.padding_side() {
-            self.padding[side] = v;
-            return true;
-        }
-        if let Some(side) = p.margin_side() {
-            self.margin[side] = v;
-            return true;
-        }
-        if let (Some(side), StyleValue::Keyword(k)) = (p.border_style_side(), v) {
-            self.border_style[side] = k as u8;
-            return true;
-        }
-        if let (Some(side), StyleValue::Factor(bits)) = (p.border_width_side(), v) {
-            self.border_width[side] = bits;
-            return true;
-        }
-        match (p, v) {
-            (P::BOX_SIZING, StyleValue::Keyword(k)) => self.border_box = k == 1,
-            (P::POSITION, StyleValue::Keyword(k)) => {
-                self.position = k as u8;
-                self.relative = k != 0;
-            }
-            (P::SHRINK, StyleValue::Factor(bits)) => self.shrink_bits = bits,
-            (P::FLEX_GROW, StyleValue::Factor(bits)) => self.grow_bits = bits,
-            (P::FLEX_BASIS, v) => self.flex_basis = v,
-            (P::WIDTH, v) => self.width = v,
-            (P::HEIGHT, v) => self.height = v,
-            (P::PADDING, v) => self.padding = [v; 4],
-            (P::GAP, v) => self.gap = [v; 2],
-            (P::ROW_GAP, v) => self.gap[0] = v,
-            (P::COLUMN_GAP, v) => self.gap[1] = v,
-            (P::JUSTIFY, StyleValue::Keyword(k)) => self.justify = k,
-            (P::OVERFLOW_X | P::OVERFLOW_Y, StyleValue::Keyword(k)) => {
-                self.overflow[usize::from(p == P::OVERFLOW_Y)] = k
-            }
-            (P::ALIGN_SELF, StyleValue::Keyword(k)) => self.align_self = k,
-            (P::ALIGN_CONTENT, StyleValue::Keyword(k)) => self.align_content = k,
-            (P::BORDER, v) => self.border = v,
-            (P::DISPLAY, StyleValue::Display(d)) => self.display = d,
-            (P::FLEX_DIRECTION, StyleValue::FlexDirection(d)) => self.flex_direction = d,
-            (P::WRAP, StyleValue::Keyword(k)) => self.wrap = k,
-            (P::ALIGN, StyleValue::Align(a)) => self.align = a,
-            _ => return false,
-        }
-        true
-    }
-    pub(crate) fn apply(
-        &mut self,
-        p: StylePropId,
-        v: StyleValue,
-        parent_font: f32,
-    ) -> Result<(), CoreFault> {
-        use StylePropId as P;
-        if self.apply_box(p, v) {
-            return Ok(());
-        }
-        match (p, v) {
-            (P::COLOR, _) => {
-                self.text.presence |= 2;
-                self.inherits &= !1;
-            }
-            (P::TEXT_ALIGN, _) => self.inherits &= !16,
-            (P::WEIGHT, _) => self.inherits &= !32,
-            (P::FONT_SIZE, StyleValue::Length(_)) => self.inherits &= !2,
-            (P::DIRECTION, _) => self.inherits &= !4,
-            _ => {}
-        }
-        match (p, v) {
-            (P::TOP | P::RIGHT | P::BOTTOM | P::LEFT, value) => {
-                if matches!(value, StyleValue::Length(i32::MIN)) {
-                    return Err(MalformedStyle);
-                }
-                self.insets[usize::from(p.0 - P::TOP.0)] = value;
-            }
-            (P::COLOR, StyleValue::Color(c)) => {
-                self.color = c;
-                self.dark = 0;
-                self.text.presence &= !(16 | 32);
-            }
-            (P::COLOR, StyleValue::ColorRole(role)) => {
-                self.color = role.into();
-                self.dark = 0;
-                self.text.presence = (self.text.presence & !32) | 16;
-            }
-            (P::COLOR, StyleValue::ColorPair([light, dark])) => {
-                self.color = light;
-                self.dark = dark;
-                self.text.presence = (self.text.presence & !16) | 32;
-            }
-            (P::TEXT_ALIGN, StyleValue::Keyword(k)) => self.text.alignment = k as u8,
-            (P::FONT_STYLE, StyleValue::Keyword(k)) => {
-                self.text.face.slant = k as u8;
-                self.inherits &= !(1 << 7);
-            }
-            (P::FONT_VARIANT_NUMERIC, StyleValue::Keyword(k)) => {
-                self.text.face.numeric = k as u8;
-                self.inherits &= !(1 << 8);
-            }
-            (P::FONT_FAMILY, StyleValue::Keyword(k)) => {
-                self.text.face.family = k;
-                self.inherits &= !(1 << 9);
-            }
-            (P::LINE_HEIGHT, v) => {
-                self.text.start.set_leading(v)?;
-                self.inherits &= !64;
-            }
-            (P::WEIGHT, StyleValue::Keyword(k)) => {
-                self.text.weight = k;
-                self.text.start.weight_said = true;
-                self.text.start.weight = k;
-                self.text.presence |= 8;
-            }
-            (P::APPEARANCE, StyleValue::Keyword(k)) => self.appearance = k as u8,
-            (P::LETTER_SPACING, StyleValue::Points(bits)) => {
-                self.set_extension(p, StyleValue::Factor(bits))?;
-            }
-            (
-                P::GRID_COLUMNS
-                | P::LETTER_SPACING
-                | P::LINE_CLAMP
-                | P::WHITE_SPACE
-                | P::TEXT_OVERFLOW
-                | P::TEXT_DECORATION
-                | P::POINTER_EVENTS
-                | P::SCROLL_SNAP_TYPE
-                | P::SCROLL_SNAP_ALIGN,
-                v,
-            ) => self.set_extension(p, v)?,
-            // Resolve the share against the parent's binary32 size before rounding
-            // the result to layout units.
-            (P::FONT_SIZE, StyleValue::Length(n)) => self.set_font(f64::from(n) / 64.)?,
-            (P::FONT_SIZE, StyleValue::Percent(basis_points)) => {
-                self.set_font(font_share(parent_font, basis_points).max(0.))?
-            }
-            (P::FONT_SIZE, StyleValue::Calc(c)) => {
-                let points = f64::from(c.length) / 64. + font_share(parent_font, c.basis_points);
-                self.set_font(points.max(0.))?
-            }
-            (P::DIRECTION, StyleValue::Direction(d)) => {
-                self.text.presence |= 4;
-                self.direction = d;
-            }
-            (P::OPACITY, StyleValue::Factor(bits)) => {
-                let v = f32::from_bits(bits).clamp(0.0, 1.0);
-                self.opacity_u8 = (v * 255.0 + 0.5) as u8;
-            }
-            _ => return Err(MalformedStyle),
-        }
-        Ok(())
-    }
 }
 
 pub mod admitted;
+mod apply;
 pub mod literal;
 pub mod named;
 pub mod range;

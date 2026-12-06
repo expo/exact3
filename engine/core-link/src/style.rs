@@ -94,6 +94,16 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
     }
     if id == K::BoxShadow {
         use super::paint::{ShadowColour, ShadowLayer, ShadowList};
+        let resolved;
+        let value = if let Some(shadow) = value
+            .as_str()
+            .and_then(|name| (super::THEME.value)(plan, name, 3))
+        {
+            resolved = Value::str(shadow);
+            &resolved
+        } else {
+            value
+        };
         let mut patch = StyleProps::default();
         exact_runner::bridge::set_binding_style(&mut patch, binding, value, plan).ok()?;
         if !patch.mask.has(id) {
@@ -156,16 +166,22 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
         return None;
     }
     let resolved;
-    let value = if id == K::TextColor {
-        if let Some(ink) = value
-            .as_str()
-            .and_then(|name| (super::THEME.colour)(plan, name))
-        {
-            resolved = Value::str(ink);
-            &resolved
-        } else {
-            value
+    let theme_resolved = value.as_str().and_then(|name| match id {
+        K::TextColor | K::PlaceholderColor => (super::THEME.value)(plan, name, 0),
+        K::FontFamily => (super::THEME.value)(plan, name, 6),
+        K::FontWeight => (super::THEME.value)(plan, name, 2),
+        K::LineHeight => {
+            (super::THEME.value)(plan, name, 2).or_else(|| (super::THEME.value)(plan, name, 1))
         }
+        K::FontSize | K::LetterSpacing => (super::THEME.value)(plan, name, 1),
+        _ if box_property.is_some() => {
+            (super::THEME.value)(plan, name, 1).or_else(|| (super::THEME.value)(plan, name, 2))
+        }
+        _ => None,
+    });
+    let value = if let Some(tok) = theme_resolved {
+        resolved = Value::str(tok);
+        &resolved
     } else {
         value
     };
@@ -240,6 +256,7 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
         },
         K::LetterSpacing => match patch.relative.get(id) {
             Some((Unit::Em, n)) => StyleValue::Em(n.to_bits()),
+            Some((Unit::Rem, n)) if n.is_finite() => StyleValue::Rem(n.to_bits()),
             Some(_) => return None,
             None => StyleValue::Factor(patch.letter_spacing.to_bits()),
         },
@@ -266,6 +283,7 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
         },
         K::FontSize => match patch.relative.get(id) {
             Some((Unit::Em, n)) if n >= 0. && n.is_finite() => StyleValue::Factor(n.to_bits()),
+            Some((Unit::Rem, n)) if n >= 0. && n.is_finite() => StyleValue::Rem(n.to_bits()),
             Some((Unit::TextStyle(i), 1.)) => StyleValue::NamedFont(u16::from(i)),
             Some(_) => return None,
             None => {

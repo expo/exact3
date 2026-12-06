@@ -1234,12 +1234,23 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
     // Mark authored size and padding so neutral.css can remove the platform
     // minimum on that axis; CSS minimums otherwise outrank the author's size
     if node.node_type == NodeType::Control && node.props.str(PropId::Type) == Some("button") {
-        use StyleId::{Height, PaddingBottom, PaddingLeft, PaddingRight, PaddingTop, Width};
+        use StyleId::{
+            Height, PaddingBottom, PaddingInlineEnd, PaddingInlineStart, PaddingLeft, PaddingRight,
+            PaddingTop, Width,
+        };
         let written = |ids: &[StyleId]| ids.iter().any(|id| node.style.written.has(*id));
         let said: Vec<&str> = [
             (written(&[Width]), "width"),
             (written(&[Height]), "height"),
-            (written(&[PaddingLeft, PaddingRight]), "padding-inline"),
+            (
+                written(&[
+                    PaddingLeft,
+                    PaddingRight,
+                    PaddingInlineStart,
+                    PaddingInlineEnd,
+                ]),
+                "padding-inline",
+            ),
             (written(&[PaddingTop, PaddingBottom]), "padding-block"),
         ]
         .into_iter()

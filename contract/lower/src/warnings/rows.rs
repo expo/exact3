@@ -360,7 +360,8 @@ impl<'c> Held<'c> {
             } => {
                 !PLAIN.contains(&tag.as_str())
                     || attrs.iter().any(|a| {
-                        holding_attr(&a.name) || a.name == "class" && self.class_holds(&a.value)
+                        holding_attr(&a.name)
+                            || crate::class::is_style_or_class_attr(a) && self.class_holds(&a.value)
                     })
                     || self.holds(children)
             }
@@ -372,12 +373,14 @@ impl<'c> Held<'c> {
         })
     }
 
-    /// `class=Name` or `class=(cond ? A : B)` naming a style that holds.
+    /// `class=` or `style=` naming a style that holds.
     fn class_holds(&self, value: &Expr) -> bool {
-        match value {
-            Expr::Ident(name, _) => self.styles.contains(name.as_str()),
-            Expr::Ternary(_, a, b, _) => self.class_holds(a) || self.class_holds(b),
-            _ => !self.styles.is_empty(),
+        let mut names = Vec::new();
+        crate::class::style_ref_names(value, &mut names);
+        if names.is_empty() {
+            !self.styles.is_empty()
+        } else {
+            names.iter().any(|name| self.styles.contains(*name))
         }
     }
 

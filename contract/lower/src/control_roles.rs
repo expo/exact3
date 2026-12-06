@@ -360,9 +360,15 @@ impl<'a> Rows<'a> {
 
     pub(crate) fn of(attrs: &'a [Attr], styles: &'a [StyleDecl]) -> Rows<'a> {
         let mut branches: Vec<Vec<&'a Attr>> = vec![Vec::new()];
-        for a in attrs.iter().filter(|a| a.name == "class") {
+        for a in attrs
+            .iter()
+            .filter(|a| crate::class::is_style_or_class_attr(a))
+        {
             let mut names = Vec::new();
-            alternatives(&a.value, &mut names);
+            crate::class::style_ref_names(&a.value, &mut names);
+            if names.is_empty() {
+                alternatives(&a.value, &mut names);
+            }
             let given = |n: &&'a str| -> Vec<&'a Attr> {
                 n.split_whitespace()
                     .flat_map(|n| styles.iter().filter(move |s| s.name == n))

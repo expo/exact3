@@ -148,13 +148,16 @@ fn tint<'a>(attrs: &'a [Attr], styles: &'a [StyleDecl]) -> Option<&'a Attr> {
         attrs
             .iter()
             .rev()
-            .filter(|a| a.name == "class")
-            .find_map(|class| match &class.value {
-                Expr::Ident(name, _) => styles
-                    .iter()
-                    .find(|s| &s.name == name)
-                    .and_then(|s| named(&s.attrs)),
-                _ => None,
+            .filter(|a| crate::class::is_style_or_class_attr(a))
+            .find_map(|class| {
+                let mut names = Vec::new();
+                crate::class::style_ref_names(&class.value, &mut names);
+                names.into_iter().rev().find_map(|name| {
+                    styles
+                        .iter()
+                        .find(|s| s.name == name)
+                        .and_then(|s| named(&s.attrs))
+                })
             })
     })
 }
@@ -169,9 +172,18 @@ pub(super) fn tinted(name: &str) -> bool {
 fn coloured(attrs: &[Attr], styles: &[StyleDecl], state: &str) -> bool {
     let name = format!("{state}color");
     attrs.iter().any(|a| a.name == name)
-        || attrs.iter().filter(|a| a.name == "class").any(|class| {
-            matches!(&class.value, Expr::Ident(class, _) if styles.iter().any(|s| &s.name == class && s.attrs.iter().any(|a| a.name == name)))
-        })
+        || attrs
+            .iter()
+            .filter(|a| crate::class::is_style_or_class_attr(a))
+            .any(|class| {
+                let mut names = Vec::new();
+                crate::class::style_ref_names(&class.value, &mut names);
+                names.iter().any(|sname| {
+                    styles
+                        .iter()
+                        .any(|s| s.name == *sname && s.attrs.iter().any(|a| a.name == name))
+                })
+            })
 }
 
 /// The warning for an `image` whose source is `source` and whose attributes

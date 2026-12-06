@@ -628,6 +628,8 @@ const NATIVE_ROWS: &[StyleId] = &[
     StyleId::PaddingRight,
     StyleId::PaddingBottom,
     StyleId::PaddingLeft,
+    StyleId::PaddingInlineStart,
+    StyleId::PaddingInlineEnd,
     StyleId::PointerEvents,
     StyleId::Width,
     StyleId::Height,
@@ -639,6 +641,8 @@ const NATIVE_ROWS: &[StyleId] = &[
     StyleId::MarginRight,
     StyleId::MarginBottom,
     StyleId::MarginLeft,
+    StyleId::MarginInlineStart,
+    StyleId::MarginInlineEnd,
     StyleId::AlignSelf,
     StyleId::FlexGrow,
     StyleId::FlexShrink,
@@ -1091,7 +1095,11 @@ fn face_counts(
                 let attrs = omitted.as_deref().unwrap_or(attrs);
                 let class = lower.class_rows(attrs)?.map(|(_, rows)| rows).unwrap_or_default();
                 for a in class.iter().chain(attrs) {
-                    if matches!(a.name.as_str(), "class" | "testId") { continue; }
+                    if matches!(a.name.as_str(), "class" | "testId")
+                        || crate::class::is_style_ref_attr(a)
+                    {
+                        continue;
+                    }
                     let allowed = match crate::tags::attr(&a.name) {
                         Some(crate::tags::AttrTarget::Styles(rows)) => rows.iter().all(|r| {
                             if tag == "text" {

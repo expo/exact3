@@ -98,16 +98,26 @@ pub fn value_in(
             | P::RIGHT
             | P::TOP
             | P::BOTTOM
+            | P::INSET_INLINE_START
+            | P::INSET_INLINE_END
+            | P::INSET_BLOCK_START
+            | P::INSET_BLOCK_END
             | P::MARGIN_TOP
             | P::MARGIN_RIGHT
             | P::MARGIN_BOTTOM
             | P::MARGIN_LEFT
+            | P::MARGIN_INLINE_START
+            | P::MARGIN_INLINE_END
     ) {
         let n = match value {
             Literal::Number(n) => n,
             Literal::Str("auto") => return Some(V::Auto),
             Literal::Str(s) if s.ends_with('%') => {
                 return basis_points(s.strip_suffix('%')?).map(V::Percent);
+            }
+            Literal::Str(s) if s.ends_with("rem") => {
+                let r = s.strip_suffix("rem")?.parse::<f32>().ok()?;
+                return r.is_finite().then(|| V::Rem(r.to_bits()));
             }
             Literal::Str(s) => s.strip_suffix("px")?.parse().ok()?,
             Literal::Bool(_) => return None,
@@ -139,6 +149,10 @@ pub fn value_in(
         (P::FONT_SIZE, Literal::Str(s)) if s.trim_start().starts_with('-') => {
             names?.id(s).map(V::NamedFont)
         }
+        (P::FONT_SIZE, Literal::Str(s)) if s.ends_with("rem") => {
+            let factor = s.strip_suffix("rem")?.parse::<f32>().ok()?;
+            (factor >= 0. && factor.is_finite()).then(|| V::Rem(factor.to_bits()))
+        }
         (P::FONT_SIZE, Literal::Str(s)) if s.ends_with("em") => {
             let factor = s.strip_suffix("em")?.parse::<f32>().ok()?;
             (factor >= 0. && factor.is_finite()).then(|| V::Factor(factor.to_bits()))
@@ -169,6 +183,8 @@ pub fn value_in(
             | P::PAD_RIGHT
             | P::PAD_BOTTOM
             | P::PAD_LEFT
+            | P::PAD_INLINE_START
+            | P::PAD_INLINE_END
             | P::ROW_GAP
             | P::COLUMN_GAP
             | P::GAP
@@ -197,9 +213,32 @@ pub fn value_in(
             | P::PAD_TOP
             | P::PAD_RIGHT
             | P::PAD_BOTTOM
-            | P::PAD_LEFT,
+            | P::PAD_LEFT
+            | P::PAD_INLINE_START
+            | P::PAD_INLINE_END,
             Literal::Str(s),
         ) if s.ends_with('%') => basis_points(s.strip_suffix('%')?).map(V::Percent),
+        (
+            P::WIDTH
+            | P::HEIGHT
+            | P::MIN_WIDTH
+            | P::MIN_HEIGHT
+            | P::MAX_WIDTH
+            | P::MAX_HEIGHT
+            | P::FLEX_BASIS
+            | P::PAD_TOP
+            | P::PAD_RIGHT
+            | P::PAD_BOTTOM
+            | P::PAD_LEFT
+            | P::PAD_INLINE_START
+            | P::PAD_INLINE_END
+            | P::ROW_GAP
+            | P::COLUMN_GAP,
+            Literal::Str(s),
+        ) if s.ends_with("rem") => {
+            let r = s.strip_suffix("rem")?.parse::<f32>().ok()?;
+            (r >= 0. && r.is_finite()).then(|| V::Rem(r.to_bits()))
+        }
         (
             P::WIDTH
             | P::HEIGHT
@@ -214,6 +253,8 @@ pub fn value_in(
             | P::PAD_RIGHT
             | P::PAD_BOTTOM
             | P::PAD_LEFT
+            | P::PAD_INLINE_START
+            | P::PAD_INLINE_END
             | P::ROW_GAP
             | P::COLUMN_GAP
             | P::GAP

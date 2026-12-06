@@ -90,31 +90,6 @@ const ARIA: &[&str] = &[
     "aria-valuetext",
 ];
 
-/// The physical longhands for a CSS logical box property (such as `padding-block`),
-/// in a left-to-right, top-to-bottom flow.
-fn logical(name: &str) -> Option<String> {
-    if matches!(name, "inset-inline" | "inset-block") {
-        return Some(format!("`{name}-start` and `{name}-end`"));
-    }
-    let (base, rest) = ["padding", "margin"]
-        .into_iter()
-        .find_map(|b| name.strip_prefix(b).map(|r| (b, r)))?;
-    let side = |s: &str| format!("`{base}-{s}`");
-    Some(match rest {
-        "-block" => format!("{} and {}", side("top"), side("bottom")),
-        "-inline" => format!(
-            "{} and {} in a left-to-right flow",
-            side("left"),
-            side("right")
-        ),
-        "-block-start" => side("top"),
-        "-block-end" => side("bottom"),
-        "-inline-start" => format!("{} in a left-to-right flow", side("left")),
-        "-inline-end" => format!("{} in a left-to-right flow", side("right")),
-        _ => return None,
-    })
-}
-
 /// A physical and a logical declaration can address the same used edge.
 pub(crate) fn inset_conflict(attrs: &[Attr]) -> Option<LowerError> {
     for logical in attrs
@@ -125,10 +100,10 @@ pub(crate) fn inset_conflict(attrs: &[Attr]) -> Option<LowerError> {
             a.written
                 && matches!(
                     (logical.name.as_str(), a.name.as_str()),
-                    ("inset-block-start", "top" | "inset")
-                        | ("inset-block-end", "bottom" | "inset")
+                    ("inset-block" | "inset-block-start", "top" | "inset")
+                        | ("inset-block" | "inset-block-end", "bottom" | "inset")
                         | (
-                            "inset-inline-start" | "inset-inline-end",
+                            "inset-inline" | "inset-inline-start" | "inset-inline-end",
                             "left" | "right" | "inset"
                         )
                 )
@@ -144,13 +119,61 @@ pub(crate) fn inset_conflict(attrs: &[Attr]) -> Option<LowerError> {
     None
 }
 
+/// Mixing physical horizontal `padding`/`padding-left`/`padding-right` with logical `padding-inline*` is refused (LLP 1217.003 S1).
+pub(crate) fn padding_conflict(attrs: &[Attr]) -> Option<LowerError> {
+    for logical in attrs.iter().filter(|a| {
+        a.written
+            && matches!(
+                a.name.as_str(),
+                "padding-inline" | "padding-inline-start" | "padding-inline-end"
+            )
+    }) {
+        if let Some(physical) = attrs.iter().find(|a| {
+            a.written
+                && matches!(
+                    a.name.as_str(),
+                    "padding" | "padding-left" | "padding-right"
+                )
+        }) {
+            return Some(LowerError {
+                id: "lower-attr-value",
+                message: format!("`{}` and `{}` can set the same horizontal edge. Contract cannot order these declarations. Use logical `padding-inline*` for direction-dependent spacing, or physical `padding-left`/`padding-right` for fixed sides.", logical.name, physical.name),
+                span: logical.span,
+            });
+        }
+    }
+    None
+}
+
+/// Mixing physical horizontal `margin`/`margin-left`/`margin-right` with logical `margin-inline*` is refused (LLP 1217.003 S1).
+pub(crate) fn margin_conflict(attrs: &[Attr]) -> Option<LowerError> {
+    for logical in attrs.iter().filter(|a| {
+        a.written
+            && matches!(
+                a.name.as_str(),
+                "margin-inline" | "margin-inline-start" | "margin-inline-end"
+            )
+    }) {
+        if let Some(physical) = attrs.iter().find(|a| {
+            a.written && matches!(a.name.as_str(), "margin" | "margin-left" | "margin-right")
+        }) {
+            return Some(LowerError {
+                id: "lower-attr-value",
+                message: format!("`{}` and `{}` can set the same horizontal edge. Contract cannot order these declarations. Use logical `margin-inline*` for direction-dependent spacing, or physical `margin-left`/`margin-right` for fixed sides.", logical.name, physical.name),
+                span: logical.span,
+            });
+        }
+    }
+    None
+}
+
 /// What is written for a style name that has no one CSS name.
 pub(crate) fn react_native(name: &str) -> Option<&'static str> {
     Some(match name {
-        "paddingHorizontal" => "; `paddingHorizontal` is `padding-left` and `padding-right` here, or `padding=\"<vertical> <horizontal>\"`",
-        "paddingVertical" => "; `paddingVertical` is `padding-top` and `padding-bottom` here, or `padding=\"<vertical> <horizontal>\"`",
-        "marginHorizontal" => "; `marginHorizontal` is `margin-left` and `margin-right` here, or `margin=\"<vertical> <horizontal>\"`",
-        "marginVertical" => "; `marginVertical` is `margin-top` and `margin-bottom` here, or `margin=\"<vertical> <horizontal>\"`",
+        "paddingHorizontal" => "; `paddingHorizontal` is `padding-inline` here (or `padding-left` and `padding-right` for fixed physical sides)",
+        "paddingVertical" => "; `paddingVertical` is `padding-block` here (or `padding-top` and `padding-bottom`)",
+        "marginHorizontal" => "; `marginHorizontal` is `margin-inline` here (or `margin-left` and `margin-right` for fixed physical sides)",
+        "marginVertical" => "; `marginVertical` is `margin-block` here (or `margin-top` and `margin-bottom`)",
         "shadowColor" | "shadowOpacity" | "shadowRadius" | "shadowOffset" | "elevation" => {
             "; shadow is one `box-shadow=\"<x>px <y>px <2 × shadowRadius>px <shadowColor at shadowOpacity>\"` here"
         }
@@ -172,7 +195,7 @@ pub(crate) fn react_native(name: &str) -> Option<&'static str> {
 /// by importance and order, and Contract's attributes do not, so such a set
 /// gets the hint without a rewrite rather than one that means something else.
 fn style_hint(value: &contract_syntax::Expr) -> String {
-    let shared = "a look nodes share is a `style Name` block in the file, named with `class=Name`";
+    let shared = "a look nodes share is a `style Name` block in the file, named with `style=Name`";
     let contract_syntax::Expr::Str(text, _) = value else {
         return format!("; a node's look is its attributes (`padding=8 color=\"-exact-secondary-label\"`), and {shared}");
     };
@@ -229,7 +252,7 @@ fn style_hint(value: &contract_syntax::Expr) -> String {
             attrs.join(" ")
         )
     } else if !text.contains(':') && attribute_name(word) && !contract_syntax::is_reserved(word) {
-        format!("; write `class={word}`: {shared}, and a node's own look is its attributes")
+        format!("; write `style={word}`: {shared}, and a node's own look is its attributes")
     } else {
         format!("; {shared}, and a node's own look is its attributes")
     }
@@ -684,7 +707,7 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                         // Activity compilation consumes `slot` before lowering (LLP 1126.001 WP8).
                         // `delete=` is lowering's, a list row's swipe (`swipe_rows.rs`).
                         for a in attrs.iter().filter(|a| {
-                            a.name != "class"
+                            !crate::class::is_style_or_class_attr(a)
                                 && a.name != "delete"
                                 && a.name != "slot"
                                 && a.name != crate::row_look::ROW_LOOK
@@ -884,6 +907,6 @@ pub(crate) fn css_hint(name: &str) -> Option<String> {
              `text \"•\"` before the item's text in a row"
                 .into(),
         ),
-        _ => logical(name).map(|sides| format!("; CSS's logical `{name}` is not admitted: write {sides}")),
+        _ => None,
     }
 }

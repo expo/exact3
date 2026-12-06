@@ -104,12 +104,18 @@ pub struct Rewritten {
 /// argument that is one such `var()` as the name.
 pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
     let mut out = Rewritten::default();
+    let mut refused = None;
     for s in file
         .styles
         .iter_mut()
         .chain(&mut file.decorations)
         .chain(&mut file.atoms)
     {
+        for p in &mut s.params {
+            if let Some(def) = &mut p.default {
+                value(def, tokens, Mode::Whole, &mut out, &mut refused);
+            }
+        }
         rows(&mut s.attrs, tokens, &mut out);
     }
     for k in &mut file.keyframes {
@@ -119,7 +125,6 @@ pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
     }
     // A `fn`'s or a `derive`'s value that is one `var()` naming a token, through `?:` and `match`, is that token,
     // as a component's argument is: what reaches a row by a call (`background-color=typeColor(t)`) names it there.
-    let mut refused = None;
     for f in &mut file.fns {
         value(&mut f.body, tokens, Mode::Whole, &mut out, &mut refused);
     }
@@ -242,10 +247,55 @@ fn nodes(list: &mut [Node], tokens: &Tokens, out: &mut Rewritten) {
     }
 }
 
+fn style_ref_vars(e: &mut Expr, tokens: &Tokens, out: &mut Rewritten) {
+    let mut refused = None;
+    match e {
+        Expr::Call(_, args, _) => {
+            for arg in args {
+                value(arg, tokens, Mode::Whole, out, &mut refused);
+            }
+        }
+        Expr::List(items, _) => {
+            for item in items {
+                style_ref_vars(item, tokens, out);
+            }
+        }
+        Expr::Ternary(cond, yes, no, _) => {
+            value(cond, tokens, Mode::Whole, out, &mut refused);
+            style_ref_vars(yes, tokens, out);
+            style_ref_vars(no, tokens, out);
+        }
+        Expr::Match {
+            subject,
+            some,
+            none,
+            ..
+        } => {
+            value(subject, tokens, Mode::Whole, out, &mut refused);
+            style_ref_vars(some, tokens, out);
+            style_ref_vars(none, tokens, out);
+        }
+        Expr::EnumMatch { subject, arms, .. } => {
+            value(subject, tokens, Mode::Whole, out, &mut refused);
+            for arm in arms {
+                if let Some(g) = &mut arm.guard {
+                    value(g, tokens, Mode::Whole, out, &mut refused);
+                }
+                style_ref_vars(&mut arm.body, tokens, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// A list's style rows rewritten; one with a `var()` no token answers is
 /// refused and dropped.
 fn rows(list: &mut Vec<Attr>, tokens: &Tokens, out: &mut Rewritten) {
     list.retain_mut(|a| {
+        if crate::class::is_style_ref_attr(a) {
+            style_ref_vars(&mut a.value, tokens, out);
+            return true;
+        }
         if !tags::style(&a.name) {
             return true;
         }
@@ -340,6 +390,11 @@ fn value(e: &mut Expr, tokens: &Tokens, mode: Mode, out: &mut Rewritten, refused
         Expr::Match { some, none, .. } => {
             value(some, tokens, mode, out, refused);
             value(none, tokens, mode, out, refused);
+        }
+        Expr::EnumMatch { arms, .. } => {
+            for arm in arms {
+                value(&mut arm.body, tokens, mode, out, refused);
+            }
         }
         Expr::Let { value: v, body, .. } => {
             value(v, tokens, mode, out, refused);

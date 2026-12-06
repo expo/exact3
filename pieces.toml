@@ -83,6 +83,7 @@ grow = [
   [162, "Add E5 _context codec/session handling, static redirects in routes.json, standalone routeAdmit/routeGuardEnforce, auth-fence, Navigation API fallback, and cross-host difftests (LLP 1212 D4)."],
   [50, "Admit selected package web providers, classify web account refusals, and publish atomic stages in web builds (LLP 1172.008)."],
   [154, "Add Contract vNext expression opcodes, native mutation failure hooks, and parity tests (LLP 1217.000 D4/D5)."],
+  [2, "Emit canonical CSS logical inline padding and margin declarations and fix u16 StyleId lookup (LLP 1217.003 S1)."],
 ]
 
 [[piece]]
@@ -270,6 +271,7 @@ grow = [
   [295, "Admit light-dark literals, intrinsic virtualized list rows, and image nodes in core plans, add incremental stacking retention and scroll quiet-interval queries, and add the exact-core-link CLI."],
   [34, "Account for engine/core-link CLI binary source lines in engine piece ceiling."],
   [149, "Admit scroll-snap styles with native SnapPort/SnapArea projection and dynamic href LayoutKind::Link switching in engine/core."],
+  [98, "Admit logical inline/block box edges, Unit::Rem, and single-tuple Forma design tokens in engine/core-plan and engine/core-link (LLP 1217.003 S1/S3)."],
 ]
 
 [[piece]]

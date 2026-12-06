@@ -13,7 +13,16 @@ pub(super) fn parse(
 ) -> Option<PaintOp> {
     let mut patch = StyleProps::default();
     let resolved;
-    let v = if let Some(s) = v.as_str().and_then(|s| (super::super::THEME.colour)(p, s)) {
+    let kind = match f {
+        PaintField::Background | PaintField::Border(_) | PaintField::Tint => Some(0),
+        PaintField::Corner(_) => Some(1),
+        PaintField::Opacity | PaintField::ZIndex => Some(2),
+        _ => None,
+    };
+    let v = if let Some(s) = kind.and_then(|k| {
+        v.as_str()
+            .and_then(|name| (super::super::THEME.value)(p, name, k))
+    }) {
         resolved = Value::str(s);
         &resolved
     } else {

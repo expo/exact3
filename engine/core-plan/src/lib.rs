@@ -219,11 +219,17 @@ pub use exact_core_data::terminal_surface;
 #[derive(Clone, Copy)]
 pub struct ThemeLink {
     pub colour: for<'p> fn(&'p Plan, &str) -> Option<&'p str>,
+    pub value: for<'p> fn(&'p Plan, &str, u8) -> Option<&'p str>,
+    pub for_prop: for<'p> fn(&'p Plan, exact_core::style_ir::StylePropId, &str) -> Option<&'p str>,
+    pub admits: fn(&Plan, &exact_plan::ThemeRow) -> bool,
     pub rows: fn(&Plan, &mut [exact_core::keyed::tree::Node<exact_plan::Value>]),
     pub themed: fn(&Plan, exact_core::scene_delta::Field, exact_plan::Value) -> exact_plan::Value,
 }
 pub const THEME: ThemeLink = ThemeLink {
     colour: theme::colour,
+    value: theme::value,
+    for_prop: theme::for_prop,
+    admits: theme::admits_row,
     rows: theme::rows,
     themed: theme::themed,
 };
@@ -737,12 +743,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     // An entry that varies by app tuple, overrides a role or names a value the core
     // reads as no literal changes what every node shows; only fixed literals translate.
     if let (false, Some(theme)) = (p.theme.is_empty(), links.theme) {
-        let contextual = |r: &exact_plan::ThemeRow| {
-            r.slices.len != 0
-                || !p.str(r.role).is_empty()
-                || (theme.colour)(p, p.str(r.name)).is_none()
-        };
-        if !p.axes.is_empty() || p.theme.iter().any(contextual) {
+        if !p.axes.is_empty() || p.theme.iter().any(|r| !(theme.admits)(p, r)) {
             mapped("theme.contextual".into(), 1);
         }
     } else if !p.theme.is_empty() {

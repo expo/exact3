@@ -1342,6 +1342,29 @@ impl<'a> Resolver<'a> {
                 self.style_ref(yes);
                 self.style_ref(no);
             }
+            Expr::EnumMatch { subject, arms, .. } => {
+                self.expr(subject);
+                for arm in arms {
+                    if let Some(q) = &arm.qualifier {
+                        self.refer("enum", q, arm.span, None, None);
+                    }
+                    for (or_qual, _) in &arm.or_variants {
+                        if let Some(q) = or_qual {
+                            self.refer("enum", q, arm.span, None, None);
+                        }
+                    }
+                    for b in &arm.bindings {
+                        self.local("local", b, arm.span, Ty::Unknown);
+                    }
+                    if let Some(guard) = &arm.guard {
+                        self.expr(guard);
+                    }
+                    self.style_ref(&arm.body);
+                    for _ in &arm.bindings {
+                        self.pop_local();
+                    }
+                }
+            }
             other => self.expr(other),
         }
     }

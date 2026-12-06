@@ -1177,8 +1177,10 @@ fn clock_gates_bind_a_let_only_in_its_body() {
         let span = body.span();
         *gate = Some(Expr::Let {
             name: "elapsed".into(),
+            pat: None,
             value: Box::new(Expr::Ident(value.into(), span)),
             body: Box::new(body),
+            authored: false,
             span,
         });
         match contract_analyze::check(&checked) {
@@ -1336,8 +1338,10 @@ fn resource_clock_advice_tracks_let_values_in_their_scope() {
             clock,
             Expr::Let {
                 name: name.clone(),
+                pat: None,
                 value: Box::new(Expr::Number(0.0, span)),
                 body: Box::new(read),
+                authored: false,
                 span,
             },
             false,
@@ -1345,8 +1349,10 @@ fn resource_clock_advice_tracks_let_values_in_their_scope() {
     ] {
         file.components[0].resources[0].args = vec![Expr::Let {
             name: name.clone(),
+            pat: None,
             value: Box::new(value),
             body: Box::new(body),
+            authored: false,
             span,
         }];
         assert_eq!(

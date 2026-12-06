@@ -588,6 +588,7 @@ fn hidden(tag: &str, attrs: &[Attr]) -> bool {
         || ["popover", "hidden", "inert", "class"]
             .iter()
             .any(|n| attr(n).is_some())
+        || attrs.iter().any(crate::class::is_style_ref_attr)
         || attr("opacity").is_some_and(|a| !matches!(a.value, Expr::Number(n, _) if n >= 0.5))
         || HIDING.iter().any(|(name, values)| {
             attr(name).is_some_and(|a| match &a.value {

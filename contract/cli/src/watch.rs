@@ -170,26 +170,33 @@ fn remote_image(src: &Expr) -> bool {
 ///: B)`), checked as its own are: each alternative's, less the attributes the
 /// element writes itself, which win in lowering (`contract/lower/src/class.rs`).
 fn classes(file: &File, own: &[Attr], errors: &mut Vec<CompileError>) {
-    for a in own.iter().filter(|a| a.name == "class") {
-        let names = match &a.value {
-            Expr::Ident(name, _) => vec![name],
-            Expr::Ternary(_, yes, no, _) => match (&**yes, &**no) {
-                (Expr::Ident(x, _), Expr::Ident(y, _)) => vec![x, y],
-                _ => {
-                    errors.push(refusal("watch-class", "choose named styles with `class=(condition ? A : B)`, so the bake can check each".into(), a.span));
-                    continue;
-                }
-            },
-            _ => {
-                errors.push(refusal(
-                    "watch-class",
-                    "write a style name or `class=(condition ? A : B)`, so the bake can check each"
-                        .into(),
-                    a.span,
-                ));
-                continue;
+    fn collect<'a>(e: &'a Expr, out: &mut Vec<&'a String>) -> bool {
+        match e {
+            Expr::None(_) => true,
+            Expr::Ident(name, _) | Expr::Call(name, _, _) => {
+                out.push(name);
+                true
             }
-        };
+            Expr::List(items, _) => items.iter().all(|i| collect(i, out)),
+            Expr::Ternary(_, yes, no, _) => collect(yes, out) && collect(no, out),
+            Expr::EnumMatch { arms, .. } => arms.iter().all(|a| collect(&a.body, out)),
+            _ => false,
+        }
+    }
+    for a in own
+        .iter()
+        .filter(|a| a.name == "class" || (a.name == "style" && !matches!(a.value, Expr::Str(..))))
+    {
+        let mut names = Vec::new();
+        if !collect(&a.value, &mut names) {
+            errors.push(refusal(
+                "watch-class",
+                "write a style name, `style=[...]`, or `style=(condition ? A : B)`, so the bake can check each"
+                    .into(),
+                a.span,
+            ));
+            continue;
+        }
         for name in names {
             for style in file.styles.iter().filter(|s| &s.name == name) {
                 let rows = style

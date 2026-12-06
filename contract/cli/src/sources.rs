@@ -382,18 +382,27 @@ fn read_design_manifest(dir: &Path) -> Option<serde_json::Value> {
 fn design_path_from(root: &Path, manifest: Option<&serde_json::Value>) -> Option<PathBuf> {
     let dir = root.parent()?;
     let named = manifest.and_then(|app| app.get("forma")?.as_str().map(|p| dir.join(p)));
+    let exists_or_staged = |path: &Path| {
+        path.is_file()
+            || DESIGN_TEXT.with(|texts| {
+                texts
+                    .borrow()
+                    .text
+                    .as_ref()
+                    .is_some_and(|(p, _)| *p == design_key(path))
+            })
+    };
     named.or_else(|| {
+        if let Some(stem) = root.file_stem().and_then(|s| s.to_str()) {
+            if stem != "app" {
+                let sibling = dir.join(format!("{stem}.forma"));
+                if exists_or_staged(&sibling) {
+                    return Some(sibling);
+                }
+            }
+        }
         let beside = dir.join("app.forma");
-        (root.file_name()? == "app.contract"
-            && (beside.is_file()
-                || DESIGN_TEXT.with(|texts| {
-                    texts
-                        .borrow()
-                        .text
-                        .as_ref()
-                        .is_some_and(|(path, _)| *path == design_key(&beside))
-                })))
-        .then_some(beside)
+        exists_or_staged(&beside).then_some(beside)
     })
 }
 

@@ -85,16 +85,23 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
             **some = component(some, name, index)?;
             **none = component(none, name, index)?;
         }
+        Expr::EnumMatch { arms, .. } => {
+            for arm in arms {
+                arm.body = component(&arm.body, name, index)?;
+            }
+        }
         Expr::Let { body, .. } => **body = component(body, name, index)?,
         Expr::Str(text, span) => {
             if name == "text-decoration" { out = Expr::Str(decoration(text, *span)?, *span); }
             else {
                 let part = border(name, text, *span)?[index % 3].clone();
-                // A named width (`-exact-hairline`) stays its name: the kernel resolves it.
+                // A named width (`-exact-hairline`) or length token stays its name: the kernel resolves it.
                 out = if index.is_multiple_of(3) && exact_kernel::style::relative::named_length(&part).is_none() {
                     let pt = part.ends_with("pt");
-                    let value: f64 = part.strip_suffix("px").or_else(|| part.strip_suffix("pt")).unwrap_or(&part).parse().unwrap();
-                    Expr::Number(value * if pt { 4.0 / 3.0 } else { 1.0 }, *span)
+                    match part.strip_suffix("px").or_else(|| part.strip_suffix("pt")).unwrap_or(&part).parse::<f64>() {
+                        Ok(value) => Expr::Number(value * if pt { 4.0 / 3.0 } else { 1.0 }, *span),
+                        Err(_) => Expr::Str(part, *span),
+                    }
                 } else { Expr::Str(part, *span) };
             }
         }
@@ -240,8 +247,10 @@ fn border(name: &str, text: &str, span: Span) -> Result<[String; 3], LowerError>
             };
             return err("lower-css-shorthand", format!("CSS line style `{word}` in `{name}` is not implemented by native painters; supported styles are {supported}"), span);
         } else if matches!(lower.as_str(), "thin" | "medium" | "thick")
-            // @ref LLP 1115.000 D10.3 — one device pixel, by name.
+            // @ref LLP 1115.000 D10.3 — one device pixel, by name, or a Forma length token (`LLP 1217.003` S3).
             || exact_kernel::style::relative::named_length(word).is_some()
+            || exact_kernel::style::scale::is_base(word)
+            || crate::theme::measure_named(word) == Some(exact_forma::Kind::Length)
             || word
                 .strip_suffix("px")
                 .or_else(|| word.strip_suffix("pt"))
@@ -729,6 +738,13 @@ fn literals(e: &Expr) -> Option<Vec<(&str, Span)>> {
         Expr::Str(s, span) => Some(vec![(s.as_str(), *span)]),
         Expr::None(_) => Some(Vec::new()),
         Expr::Ternary(_, yes, no, _) => Some([literals(yes)?, literals(no)?].concat()),
+        Expr::EnumMatch { arms, .. } => {
+            let mut out = Vec::new();
+            for arm in arms {
+                out.extend(literals(&arm.body)?);
+            }
+            Some(out)
+        }
         Expr::Let { body, .. } => literals(body),
         _ => None,
     }
@@ -738,10 +754,16 @@ fn literals(e: &Expr) -> Option<Vec<(&str, Span)>> {
 /// value both rows': `gap` (row, column; CSS Box Alignment 3 §8.3),
 /// `overflow` (x, y; CSS Overflow 3 §3.1) and `overscroll-behavior` (x, y;
 /// CSS Overscroll Behavior 1 §2).
-pub(crate) const PAIRS: [[StyleId; 2]; 3] = [
+pub(crate) const PAIRS: [[StyleId; 2]; 9] = [
     [StyleId::RowGap, StyleId::ColumnGap],
     [StyleId::OverflowX, StyleId::OverflowY],
     [StyleId::OverscrollBehaviorX, StyleId::OverscrollBehaviorY],
+    [StyleId::PaddingInlineStart, StyleId::PaddingInlineEnd],
+    [StyleId::PaddingTop, StyleId::PaddingBottom],
+    [StyleId::MarginInlineStart, StyleId::MarginInlineEnd],
+    [StyleId::MarginTop, StyleId::MarginBottom],
+    [StyleId::InsetInlineStart, StyleId::InsetInlineEnd],
+    [StyleId::InsetBlockStart, StyleId::InsetBlockEnd],
 ];
 /// The longhands a shorthand's values go to, as an author writes them.
 pub(crate) fn longhands(name: &str) -> Vec<String> {
@@ -753,6 +775,11 @@ pub(crate) fn longhands(name: &str) -> Vec<String> {
         "inset" => sides.map(String::from).to_vec(),
         "gap" => vec!["row-gap".into(), "column-gap".into()],
         "overflow" | "overscroll-behavior" => vec![format!("{name}-x"), format!("{name}-y")],
+        "padding-inline" | "margin-inline" | "inset-inline" | "inset-block" => {
+            vec![format!("{name}-start"), format!("{name}-end")]
+        }
+        "padding-block" => vec!["padding-top".into(), "padding-bottom".into()],
+        "margin-block" => vec!["margin-top".into(), "margin-bottom".into()],
         n => match n.strip_prefix("border-") {
             Some(part) => sides.map(|s| format!("border-{s}-{part}")).to_vec(),
             None => sides.map(|s| format!("{n}-{s}")).to_vec(),
@@ -959,6 +986,12 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
                     let (count, order) = match name {
                         "border-radius" => ("one to four", "top-left, top-right, bottom-right, bottom-left; no `/` elliptical radii"),
                         "gap" => ("one or two", "row, column"),
+                        "padding-inline"
+                        | "padding-block"
+                        | "margin-inline"
+                        | "margin-block"
+                        | "inset-inline"
+                        | "inset-block" => ("one or two", "start, end"),
                         _ if rows == 2 => ("one or two", "x, y"),
                         _ => ("one to four", "top, right, bottom, left"),
                     };
@@ -984,6 +1017,13 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
             Expr::Ternary(_, yes, no, _) => widest(name, rows, yes)?.max(widest(name, rows, no)?),
             Expr::Match { some, none, .. } => {
                 widest(name, rows, some)?.max(widest(name, rows, none)?)
+            }
+            Expr::EnumMatch { arms, .. } => {
+                let mut m = 1usize;
+                for arm in arms {
+                    m = m.max(widest(name, rows, &arm.body)?);
+                }
+                m
             }
             Expr::Let { body, .. } => widest(name, rows, body)?,
             _ => 1,
@@ -1029,6 +1069,21 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
                 var: var.clone(),
                 some: Box::new(side(some, i)),
                 none: Box::new(side(none, i)),
+                span: *span,
+            },
+            Expr::EnumMatch {
+                subject,
+                arms,
+                span,
+            } => Expr::EnumMatch {
+                subject: subject.clone(),
+                arms: arms
+                    .iter()
+                    .map(|arm| contract_syntax::EnumMatchArm {
+                        body: side(&arm.body, i),
+                        ..arm.clone()
+                    })
+                    .collect(),
                 span: *span,
             },
             Expr::Let {

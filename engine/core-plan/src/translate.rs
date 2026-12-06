@@ -146,11 +146,12 @@ fn binding_in<const SELECT: u32>(
             let value = match v {
                 Value::Bool(b) => styles::Literal::Bool(b),
                 Value::Number(n) => styles::Literal::Number(n),
-                Value::Str(s) if id == StylePropId::COLOR => {
-                    let named = links.theme.and_then(|t| (t.colour)(plan, plan.str(s)));
+                Value::Str(s) => {
+                    let named = links
+                        .theme
+                        .and_then(|t| (t.for_prop)(plan, id, plan.str(s)));
                     styles::Literal::Str(named.unwrap_or(plan.str(s)))
                 }
-                Value::Str(s) => styles::Literal::Str(plan.str(s)),
             };
             if let Some(v) = styles::value_in(id, value, names) {
                 return Some(Binding::Style(id, v));
@@ -203,7 +204,7 @@ pub fn linked_literal(
 /// reads it, or a closed alternative of a computed one. A product whose plan has such a
 /// declaration links the named styles' reader, and no other product does.
 pub fn names_text_style(p: &Plan, b: &exact_plan::BindingsRow, links: crate::Links) -> bool {
-    let named = |v| matches!(v, StyleValue::NamedFont(_));
+    let named = |v| matches!(v, StyleValue::NamedFont(_) | StyleValue::Rem(_));
     if b.kind != exact_plan::BindingKind::Style {
         return false;
     }

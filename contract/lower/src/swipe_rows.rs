@@ -823,7 +823,10 @@ fn drawn(attrs: &[Attr], styles: &[StyleDecl]) -> Vec<Attr> {
             .map(|s| s.attrs.as_slice())
     };
     let class = crate::class::rows(attrs, &style, &[]).ok().flatten();
-    let own = attrs.iter().filter(|a| a.name != "class").cloned();
+    let own = attrs
+        .iter()
+        .filter(|a| !crate::class::is_style_or_class_attr(a))
+        .cloned();
     sheet
         .into_iter()
         .chain(class.map(|(_, rows)| rows).unwrap_or_default())

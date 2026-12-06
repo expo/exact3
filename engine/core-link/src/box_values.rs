@@ -6,6 +6,9 @@ pub(super) fn supports(p: P) -> bool {
     p.limit().is_some()
         || p.padding_side().is_some()
         || p.margin_side().is_some()
+        || p.logical_padding_side().is_some()
+        || p.logical_margin_side().is_some()
+        || p.logical_inset_side().is_some()
         || p.border_style_side().is_some()
         || p.border_width_side().is_some()
         || matches!(
@@ -54,10 +57,14 @@ pub(super) fn lower(
     original: &exact_plan::Value,
 ) -> Option<V> {
     if let Some((unit, n)) = patch.relative.get(k) {
-        return (unit == exact_kernel::style::relative::Unit::Em
-            && p.font_relative_length()
-            && n.is_finite())
-        .then(|| V::Em(n.to_bits()));
+        if !p.font_relative_length() || !n.is_finite() {
+            return None;
+        }
+        return match unit {
+            exact_kernel::style::relative::Unit::Em => Some(V::Em(n.to_bits())),
+            exact_kernel::style::relative::Unit::Rem => Some(V::Rem(n.to_bits())),
+            _ => None,
+        };
     }
     Some(match patch.get(k) {
         RowValue::Dimension(d) => match d {

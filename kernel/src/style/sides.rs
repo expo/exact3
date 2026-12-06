@@ -116,6 +116,68 @@ impl StyleProps {
         rows
     }
 
+    /// The used top, right, bottom and left padding rows in horizontal writing.
+    pub fn padding_rows(
+        &self,
+        direction: impl FnOnce() -> super::Direction,
+    ) -> [(StyleId, &Dimension); 4] {
+        use StyleId::*;
+        let mut rows = [
+            (PaddingTop, &self.padding_top),
+            (PaddingRight, &self.padding_right),
+            (PaddingBottom, &self.padding_bottom),
+            (PaddingLeft, &self.padding_left),
+        ];
+        let set = self.mask.union(self.written);
+        if !set.has(PaddingInlineStart) && !set.has(PaddingInlineEnd) {
+            return rows;
+        }
+        let (start, end) = if direction() == super::Direction::Rtl {
+            (1, 3)
+        } else {
+            (3, 1)
+        };
+        let mut logical = |side: usize, id, value| {
+            if self.written.has(id) || (self.mask.has(id) && !self.written.has(rows[side].0)) {
+                rows[side] = (id, value);
+            }
+        };
+        logical(start, PaddingInlineStart, &self.rare.padding_inline_start);
+        logical(end, PaddingInlineEnd, &self.rare.padding_inline_end);
+        rows
+    }
+
+    /// The used top, right, bottom and left margin rows in horizontal writing.
+    pub fn margin_rows(
+        &self,
+        direction: impl FnOnce() -> super::Direction,
+    ) -> [(StyleId, &Dimension); 4] {
+        use StyleId::*;
+        let mut rows = [
+            (MarginTop, &self.margin_top),
+            (MarginRight, &self.margin_right),
+            (MarginBottom, &self.margin_bottom),
+            (MarginLeft, &self.margin_left),
+        ];
+        let set = self.mask.union(self.written);
+        if !set.has(MarginInlineStart) && !set.has(MarginInlineEnd) {
+            return rows;
+        }
+        let (start, end) = if direction() == super::Direction::Rtl {
+            (1, 3)
+        } else {
+            (3, 1)
+        };
+        let mut logical = |side: usize, id, value| {
+            if self.written.has(id) || (self.mask.has(id) && !self.written.has(rows[side].0)) {
+                rows[side] = (id, value);
+            }
+        };
+        logical(start, MarginInlineStart, &self.rare.margin_inline_start);
+        logical(end, MarginInlineEnd, &self.rare.margin_inline_end);
+        rows
+    }
+
     pub(super) fn taffy_insets(
         &self,
         direction: super::Direction,
@@ -220,14 +282,18 @@ pub(crate) fn mirror_unsaid(style: &StyleProps, s: &mut taffy::style::Style) {
         StyleId::PaddingLeft,
         StyleId::PaddingRight,
         [&style.padding_left, &style.padding_right],
-    ) {
+    ) && !style.written.has(StyleId::PaddingInlineStart)
+        && !style.written.has(StyleId::PaddingInlineEnd)
+    {
         std::mem::swap(&mut s.padding.left, &mut s.padding.right);
     }
     if mirrors(
         StyleId::MarginLeft,
         StyleId::MarginRight,
         [&style.margin_left, &style.margin_right],
-    ) {
+    ) && !style.written.has(StyleId::MarginInlineStart)
+        && !style.written.has(StyleId::MarginInlineEnd)
+    {
         std::mem::swap(&mut s.margin.left, &mut s.margin.right);
     }
 }

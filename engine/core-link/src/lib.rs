@@ -716,7 +716,7 @@ fn style_entries(
             let mut decided = false;
             for &col in metric_cols {
                 if let Some(value) = style::metric(p, &b, &v, col) {
-                    named |= matches!(value, StyleValue::NamedFont(_));
+                    named |= matches!(value, StyleValue::NamedFont(_) | StyleValue::Rem(_));
                     let (guard, not) = (style_guard(&v)?, if b.written { "" } else { "!" });
                     metrics.insert(format!("({}, {col:?}) if {not}b.written && {guard} => Some(exact_core_plan::StyleValue::{value:?}),", b.id));
                     decided = true;

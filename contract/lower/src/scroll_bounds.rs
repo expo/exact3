@@ -101,10 +101,12 @@ pub(crate) fn insets_bound(attrs: &[Attr], include_inline: bool) -> bool {
     });
     positioned
         && (has("inset")
+            || has("inset-block")
             || (has("top") || has("inset-block-start"))
                 && (has("bottom") || has("inset-block-end"))
             || include_inline
                 && (has("left") && has("right")
+                    || has("inset-inline")
                     || has("inset-inline-start") && has("inset-inline-end")))
 }
 

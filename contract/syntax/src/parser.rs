@@ -38,6 +38,7 @@ mod sounds;
 mod source_decl;
 mod states;
 mod steps;
+mod style_step;
 mod theme;
 mod tool;
 mod view;
@@ -775,19 +776,7 @@ impl Parser<'_> {
         // A part's block (`::placeholder`) beside the rows (parts.rs).
         let owner = format!("style {name}");
         let mut attrs = Vec::new();
-        self.block(|p| {
-            if p.at_part() {
-                p.part(&format!("`{owner}`"), true, &mut attrs)
-            } else if p.at_state() {
-                p.state_part(&format!("`{owner}`"), true, &mut attrs)
-            } else if parameterized {
-                attrs.extend(p.style_expr_line(&owner)?);
-                Ok(())
-            } else {
-                attrs.extend(p.literal_line(&owner)?);
-                Ok(())
-            }
-        })?;
+        self.block(|p| p.style_block_line(&owner, parameterized, &mut attrs))?;
         unique_attrs(&attrs, &owner)?;
         Ok(StyleDecl {
             name,

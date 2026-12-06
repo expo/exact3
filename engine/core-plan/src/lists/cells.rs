@@ -35,22 +35,30 @@ fn defaults(p: &Plan, id: NodesId, column: StyleColumn) -> Vec<(P, Value)> {
     let written = |style| {
         bindings(p, id).any(|b| b.written && b.kind == BindingKind::Style && b.id == style as u16)
     };
+    let inline_pad = written(StyleId::PaddingInlineStart) || written(StyleId::PaddingInlineEnd);
     [
         (
             StyleId::PaddingLeft,
             P::PAD_LEFT,
             Value::Number(f64::from(inset)),
+            inline_pad,
         ),
         (
             StyleId::PaddingRight,
             P::PAD_RIGHT,
             Value::Number(f64::from(inset)),
+            inline_pad,
         ),
-        (StyleId::BoxSizing, P::BOX_SIZING, Value::str("border-box")),
+        (
+            StyleId::BoxSizing,
+            P::BOX_SIZING,
+            Value::str("border-box"),
+            false,
+        ),
     ]
     .into_iter()
-    .filter(|(style, _, _)| !written(*style))
-    .map(|(_, prop, v)| (prop, v))
+    .filter(|(style, _, _, skip)| !skip && !written(*style))
+    .map(|(_, prop, v, _)| (prop, v))
     .collect()
 }
 

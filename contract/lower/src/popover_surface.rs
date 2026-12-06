@@ -40,25 +40,38 @@ pub(crate) fn implied<'s>(
         return None;
     }
     let bare = |name: &str| !style(name).is_some_and(authored);
-    let value = match attrs.iter().find(|a| a.name == "class").map(|a| &a.value) {
+    let value = match attrs
+        .iter()
+        .find(|a| crate::class::is_style_or_class_attr(a))
+        .map(|a| &a.value)
+    {
         Some(Expr::Ident(name, _)) => Expr::Bool(bare(name), span),
         Some(Expr::Ternary(cond, yes, no, _)) => {
-            let (Expr::Ident(yes, _), Expr::Ident(no, _)) = (&**yes, &**no) else {
-                unreachable!("class rows checked before default surface")
-            };
-            let (yes, no) = (bare(yes), bare(no));
-            if yes == no {
-                Expr::Bool(yes, span)
+            if let (Expr::Ident(yes, _), Expr::Ident(no, _)) = (&**yes, &**no) {
+                let (yes, no) = (bare(yes), bare(no));
+                if yes == no {
+                    Expr::Bool(yes, span)
+                } else {
+                    Expr::Ternary(
+                        cond.clone(),
+                        Box::new(Expr::Bool(yes, span)),
+                        Box::new(Expr::Bool(no, span)),
+                        span,
+                    )
+                }
             } else {
-                Expr::Ternary(
-                    cond.clone(),
-                    Box::new(Expr::Bool(yes, span)),
-                    Box::new(Expr::Bool(no, span)),
-                    span,
-                )
+                let mut names = Vec::new();
+                crate::class::style_ref_names(yes, &mut names);
+                crate::class::style_ref_names(no, &mut names);
+                Expr::Bool(names.iter().all(|n| bare(n)), span)
             }
         }
-        _ => Expr::Bool(true, span),
+        Some(other) => {
+            let mut names = Vec::new();
+            crate::class::style_ref_names(other, &mut names);
+            Expr::Bool(names.iter().all(|n| bare(n)), span)
+        }
+        None => Expr::Bool(true, span),
     };
     (!matches!(value, Expr::Bool(false, _))).then(|| Attr {
         name: "defaultSurface".into(),

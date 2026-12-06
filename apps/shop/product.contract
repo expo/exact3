@@ -1,23 +1,9 @@
 use { BackIcon, MiniCard, Price } from "./parts.contract"
 use { ProductDetail, Variant } from "./shapes.contract"
+use "./styles.contract" as Styles
 
 fn valueOf(v: Variant, name: string): string = v.options.filter(o => o.name == name).first()?.value ?? ""
 fn noVariant(): Variant = Variant(id="", title="", available=false, options=[], price="", compare="")
-
-style optionChip(active: bool)
-  min-width = 56
-  height = 44
-  padding-left = 16
-  padding-right = 16
-  box-sizing = "border-box"
-  border-radius = 12
-  border-style = "solid"
-  border-width = active ? 2 : 1
-  border-color = active ? "#1C1B19" : "#E6E1D9"
-  background-color = "#FFFFFF"
-  display = "flex"
-  align-items = "center"
-  justify-content = "center"
 
 component ProductScreen(
   detail: ProductDetail,
@@ -42,14 +28,13 @@ component ProductScreen(
       add(selected.id)
 
   view
-    column(flex=1, min-height=0, position="relative")
-      scroll(id=scrollId, flex=1, min-height=0)
+    column(style=Styles.flexFill, position="relative")
+      scroll(id=scrollId, style=Styles.flexFill)
         column(padding-bottom=24)
-          view(width="100%", aspect-ratio="3 / 4", position="relative", background-color="#F4F1EC")
+          view(style=Styles.carouselWrap)
             scroll(
               testId="product-carousel",
-              overflow-x="auto",
-              overflow-y="hidden",
+              style=Styles.hScroll,
               scroll-snap-type="x mandatory",
               scroll=paged,
               position="absolute",
@@ -67,46 +52,30 @@ component ProductScreen(
                     alt=`${detail.title}, image ${i + 1} of ${detail.images.length}`,
                   )
             if detail.images.length > 1
-              row(
-                position="absolute",
-                left=0,
-                right=0,
-                bottom=12,
-                justify-content="center",
-                gap=4,
-                pointer-events="none",
-              )
+              row(style=Styles.carouselDots)
                 for img, i in detail.images key=img
-                  view(width=24, height=24, display="flex", align-items="center", justify-content="center")
-                    view(
-                      width=8,
-                      height=8,
-                      border-radius=999,
-                      background-color=(i == page ? "#1C1B19" : "rgba(28, 27, 25, 0.25)"),
-                    )
-          column(padding-top=20, padding-left=16, padding-right=16, gap=6)
-            h1(detail.title, font-size=22, line-height="28px", font-weight=700, testId="product-title")
+                  view(style=Styles.dotCell)
+                    view(style=Styles.dot(i == page))
+          column(padding-top=20, padding-inline="var(--space.page)", gap=6)
+            h1(detail.title, font="var(--type.title)", testId="product-title")
             row(gap=6, align-items="baseline")
               text(
                 selected.price,
-                font-size=20,
-                font-weight=700,
-                color=(selected.compare != "" ? "#B4361E" : "#1C1B19"),
+                style=Styles.textPrice(selected.compare != "", 20),
                 testId="product-price",
               )
               if selected.compare != ""
                 text(
                   selected.compare,
+                  style=Styles.textCompare,
                   font-size=15,
-                  color="#6E6A63",
-                  text-decoration-line="line-through",
                   testId="product-compare",
                 )
           for o in detail.options key=o.name
-            column(padding-top=24, padding-left=16, padding-right=16)
+            column(padding-top=24, padding-inline="var(--space.page)")
               row(padding-bottom=12, gap=4)
-                text(`${o.name}:`, font-size=15, font-weight=600)
-                text(valueOf(selected, o.name), font-size=15, color="#6E6A63", testId=`option-label-${o.name}`)
+                text(`${o.name}:`, font="var(--type.body)", font-weight=600)
+                text(valueOf(selected, o.name), style=Styles.textMuted, testId=`option-label-${o.name}`)
               row(gap=8, flex-wrap="wrap")
                 for v in o.values key=v
                   let active = valueOf(selected, o.name) == v
@@ -116,72 +85,38 @@ component ProductScreen(
                     aria-label=`${o.name} ${v}`,
                     aria-pressed=active,
                     appearance="none",
-                    style=[optionChip(active)],
+                    style=Styles.optionChip(active),
                   )
                     text(
                       v,
-                      font-size=15,
+                      font="var(--type.body)",
                       font-weight=(active ? 600 : 500),
-                      color="#1C1B19",
+                      color="var(--ink)",
                       white-space="nowrap",
                     )
-          column(padding-top=24, padding-left=16, padding-right=16, gap=8)
-            h2("Description", font-size=15, font-weight=600)
-            text(detail.description, font-size=15, line-height="22px", color="#3D3A35")
+          column(padding-top=24, padding-inline="var(--space.page)", gap=8)
+            h2("Description", font="var(--type.body)", font-weight=600)
+            text(detail.description, style=Styles.textBody)
           if detail.recs.length > 0
             column(padding-top=32)
               h2(
                 "You may also like",
-                font-size=17,
-                font-weight=700,
-                padding-left=16,
-                padding-right=16,
+                style=Styles.sectionHeading,
+                padding-inline="var(--space.page)",
                 padding-bottom=12,
               )
-              scroll(overflow-x="auto", overflow-y="hidden")
-                row(gap=12, padding-left=16, padding-right=16, align-items="flex-start")
+              scroll(style=Styles.hScroll)
+                row(gap=12, padding-inline="var(--space.page)", align-items="flex-start")
                   for r in detail.recs key=r.id
                     MiniCard(card=r, testId=`recommendation-${r.index}`, open=open)
-      button(
-        id="back",
-        press=back,
-        testId="back",
-        aria-label="Back",
-        appearance="none",
-        position="absolute",
-        top="env(safe-area-inset-top)",
-        left=12,
-        width=40,
-        height=40,
-        border-radius=999,
-        background-color="#FFFFFF",
-        display="flex",
-        align-items="center",
-        justify-content="center",
-        color="#1C1B19",
-      )
+      button(id="back", press=back, testId="back", aria-label="Back", style=Styles.floatingBack)
         BackIcon(size=22)
-      column(
-        padding-top=12,
-        padding-left=16,
-        padding-right=16,
-        padding-bottom="calc(12px + env(safe-area-inset-bottom))",
-        background-color="#FFFFFF",
-        border-top-width=1,
-        border-top-style="solid",
-        border-top-color="#E6E1D9",
-      )
+      column(style=Styles.productFooter)
         button(
           press=addSelected,
           disabled=(busy || selected.id == ""),
           testId="add-to-cart",
-          appearance="none",
-          height=52,
-          border-radius=12,
-          background-color="#1C1B19",
+          style=Styles.primaryButton,
           opacity=(busy ? 0.6 : 1),
-          display="flex",
-          align-items="center",
-          justify-content="center",
         )
-          text(`Add to cart · ${selected.price}`, font-size=16, font-weight=600, color="#FFFFFF")
+          text(`Add to cart · ${selected.price}`, style=Styles.textCtaLight)

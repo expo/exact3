@@ -381,6 +381,29 @@ pub fn compile(src: &str) -> Result<Plan, CompileError> {
     }
     compile_file(file, None)
 }
+
+/// Compile one source text alongside an in-memory `app.forma` design text (`LLP 1217.003` S3).
+pub fn compile_with_design(src: &str, forma_src: &str) -> Result<Plan, CompileError> {
+    let mut file = contract_syntax::parse(src)?;
+    contract_syntax::resolve_clock_timelines(&mut file)?;
+    params(&mut file)?;
+    let design = contract_syntax::DesignSource {
+        path: "app.forma".to_owned(),
+        home: "app.forma".to_owned(),
+        text: forma_src.to_owned(),
+        source_id: 1,
+        bindable: false,
+        package: None,
+        root: None,
+    };
+    let tokens = contract_lower::var_tokens::Tokens::of(Some(forma_src), &[], file.theme.as_ref());
+    let found = contract_lower::var_tokens::rewrite(&mut file, &tokens);
+    if let Some(e) = found.refused.into_iter().next() {
+        return Err(e.into());
+    }
+    file.design = Some(design);
+    compile_file(file, None)
+}
 /// [`compile`] with full inline component expansion for targets not yet reading `component_defs`.
 pub fn compile_inline(src: &str) -> Result<Plan, CompileError> {
     let mut file = contract_syntax::parse(src)?;

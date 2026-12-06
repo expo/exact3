@@ -37,13 +37,20 @@ fn container(tag: &str) -> bool {
 /// style the file declares, which the walk cannot see through.
 pub(super) fn rows<'a>(attrs: &'a [Attr], styles: &'a [StyleDecl]) -> Option<Vec<&'a Attr>> {
     let mut all: Vec<&Attr> = Vec::new();
-    for class in attrs.iter().filter(|a| a.name == "class") {
+    for class in attrs
+        .iter()
+        .filter(|a| crate::class::is_style_or_class_attr(a))
+    {
         let Expr::Ident(name, _) = &class.value else {
             return None;
         };
         all.extend(&styles.iter().find(|s| &s.name == name)?.attrs);
     }
-    all.extend(attrs.iter().filter(|a| a.name != "class"));
+    all.extend(
+        attrs
+            .iter()
+            .filter(|a| !crate::class::is_style_or_class_attr(a)),
+    );
     Some(all)
 }
 
@@ -528,8 +535,12 @@ fn text_widths(
                 }
                 let resolved = rows(attrs, styles);
                 let known_class = resolved.is_some();
-                let all = resolved
-                    .unwrap_or_else(|| attrs.iter().filter(|a| a.name != "class").collect());
+                let all = resolved.unwrap_or_else(|| {
+                    attrs
+                        .iter()
+                        .filter(|a| !crate::class::is_style_or_class_attr(a))
+                        .collect()
+                });
                 let effective = lowered.get(&(*span, *instance, tag.clone()));
                 let layout: Vec<_> = match effective {
                     Some(Some(style)) => style.layout.iter().collect(),

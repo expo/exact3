@@ -15,11 +15,49 @@ pub(crate) fn is_style_ref_attr(a: &Attr) -> bool {
     a.name == "style" && !matches!(a.value, Expr::Str(..))
 }
 
+/// Whether `a` is either legacy `class=` or composable `style=`.
+pub(crate) fn is_style_or_class_attr(a: &Attr) -> bool {
+    a.name == "class" || is_style_ref_attr(a)
+}
+
+/// Collect every style declaration name referenced anywhere inside a `class=` or `style=` expression.
+pub(crate) fn style_ref_names<'a>(expr: &'a Expr, out: &mut Vec<&'a str>) {
+    match expr {
+        Expr::Ident(name, _) | Expr::Call(name, _, _) => {
+            if !out.contains(&name.as_str()) {
+                out.push(name.as_str());
+            }
+        }
+        Expr::List(items, _) => {
+            for item in items {
+                style_ref_names(item, out);
+            }
+        }
+        Expr::Ternary(_, yes, no, _) => {
+            style_ref_names(yes, out);
+            style_ref_names(no, out);
+        }
+        Expr::Match { some, none, .. } => {
+            style_ref_names(some, out);
+            style_ref_names(none, out);
+        }
+        Expr::EnumMatch { arms, .. } => {
+            for arm in arms {
+                style_ref_names(&arm.body, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 impl Lowerer<'_> {
     /// Register every `style` declaration (including parameterized `style Name(params)`).
     pub(crate) fn declare_styles(&mut self, file: &File) {
         for s in &file.styles {
             for a in &s.attrs {
+                if is_style_ref_attr(a) {
+                    continue;
+                }
                 let target = if a.name == states::PRESS_OPACITY_TO {
                     None
                 } else {
@@ -126,27 +164,47 @@ impl Lowerer<'_> {
         &self,
         attrs: &[Attr],
         unwritten: &[(StyleId, Expr)],
-        choices: Option<&mut BTreeMap<String, crate::selection::Choice>>,
+        mut choices: Option<&mut BTreeMap<String, crate::selection::Choice>>,
     ) -> Result<Option<(String, Vec<Attr>)>, LowerError> {
         let style_ref = attrs.iter().find(|a| is_style_ref_attr(a));
         let class_res = rows_mapped(
             attrs,
             &|name| self.styles.get(name).map(Vec::as_slice),
             unwritten,
-            choices,
+            choices.as_deref_mut(),
         )?;
         let Some(style_attr) = style_ref else {
             return Ok(class_res);
         };
         let (mut label, base) = class_res.unwrap_or_else(|| (String::new(), Vec::new()));
-        let own = |name: &str| {
-            attrs
-                .iter()
-                .any(|a| a.name == name && a.name != "class" && !is_style_ref_attr(a))
-        };
+        let own_attrs: Vec<&Attr> = attrs
+            .iter()
+            .filter(|a| !is_style_or_class_attr(a))
+            .collect();
         let mut names = Vec::new();
-        let composed = self.apply_style_expr(base, &style_attr.value, unwritten, &mut names)?;
-        let filtered: Vec<Attr> = composed.into_iter().filter(|a| !own(&a.name)).collect();
+        let mut stack = Vec::new();
+        let composed = self.apply_style_expr(
+            base,
+            &style_attr.value,
+            unwritten,
+            &mut names,
+            &mut stack,
+            choices.as_deref_mut(),
+        )?;
+        // Pair shorthands/longhands row-by-row against element own attrs (`LLP 1217.003` S2)
+        // so e.g. `style=[base]` (`padding-inline=16`) + `padding-inline-start=24` splits
+        // `padding-inline` into start/end and keeps `padding-inline-end=16`.
+        let both: Vec<&Attr> = composed.iter().chain(own_attrs.iter().copied()).collect();
+        let expanded_composed = by_row(&composed, &both, unwritten);
+        let expanded_own = by_row(
+            &own_attrs.iter().map(|a| (*a).clone()).collect::<Vec<_>>(),
+            &both,
+            unwritten,
+        );
+        let filtered: Vec<Attr> = expanded_composed
+            .into_iter()
+            .filter(|a| !expanded_own.iter().any(|o| o.name == a.name))
+            .collect();
         if !names.is_empty() {
             if !label.is_empty() {
                 label.push('+');
@@ -162,30 +220,71 @@ impl Lowerer<'_> {
         expr: &Expr,
         unwritten: &[(StyleId, Expr)],
         names: &mut Vec<String>,
+        stack: &mut Vec<String>,
+        mut choices: Option<&mut BTreeMap<String, crate::selection::Choice>>,
     ) -> Result<Vec<Attr>, LowerError> {
         match expr {
             Expr::None(_) => Ok(base),
             Expr::Ident(name, span) => {
                 names.push(name.clone());
-                let top = self.instantiate_style(name, &[], *span)?;
+                let top = self.instantiate_style(name, &[], *span, unwritten, stack)?;
                 Ok(overlay_rows(base, top, unwritten))
             }
             Expr::Call(name, args, span) => {
                 names.push(name.clone());
-                let top = self.instantiate_style(name, args, *span)?;
+                let top = self.instantiate_style(name, args, *span, unwritten, stack)?;
                 Ok(overlay_rows(base, top, unwritten))
             }
             Expr::List(items, _) => {
                 let mut acc = base;
                 for item in items {
-                    acc = self.apply_style_expr(acc, item, unwritten, names)?;
+                    acc = self.apply_style_expr(
+                        acc,
+                        item,
+                        unwritten,
+                        names,
+                        stack,
+                        choices.as_deref_mut(),
+                    )?;
                 }
                 Ok(acc)
             }
             Expr::Ternary(cond, yes, no, span) => {
-                let left = self.apply_style_expr(base.clone(), yes, unwritten, names)?;
-                let right = self.apply_style_expr(base, no, unwritten, names)?;
-                merge_branch_rows(cond, &left, &right, unwritten, *span)
+                let left = self.apply_style_expr(
+                    base.clone(),
+                    yes,
+                    unwritten,
+                    names,
+                    stack,
+                    choices.as_deref_mut(),
+                )?;
+                let right = self.apply_style_expr(
+                    base,
+                    no,
+                    unwritten,
+                    names,
+                    stack,
+                    choices.as_deref_mut(),
+                )?;
+                merge_branch_rows(cond, &left, &right, unwritten, *span, choices)
+            }
+            Expr::EnumMatch {
+                subject,
+                arms,
+                span,
+            } => {
+                let mut arm_rows: Vec<Vec<Attr>> = Vec::with_capacity(arms.len());
+                for arm in arms {
+                    arm_rows.push(self.apply_style_expr(
+                        base.clone(),
+                        &arm.body,
+                        unwritten,
+                        names,
+                        stack,
+                        None,
+                    )?);
+                }
+                merge_enum_match_rows(subject, arms, &arm_rows, unwritten, *span)
             }
             _ => err(
                 "lower-style-ref",
@@ -200,7 +299,21 @@ impl Lowerer<'_> {
         name: &str,
         args: &[Expr],
         span: Span,
+        unwritten: &[(StyleId, Expr)],
+        stack: &mut Vec<String>,
     ) -> Result<Vec<Attr>, LowerError> {
+        if stack.iter().any(|s| s == name) || stack.len() >= 8 {
+            let chain = if stack.iter().any(|s| s == name) {
+                format!("{} -> {name}", stack.join(" -> "))
+            } else {
+                format!("depth > 8 ({} -> {name})", stack.join(" -> "))
+            };
+            return err(
+                "lower-style-cycle",
+                format!("`style {name}` composes itself cyclically or exceeds depth 8 ({chain})"),
+                span,
+            );
+        }
         let Some(rows) = self.styles.get(name) else {
             return err(
                 "lower-unknown-class",
@@ -208,31 +321,56 @@ impl Lowerer<'_> {
                 span,
             );
         };
-        let Some(params) = self.style_params.get(name) else {
-            return Ok(rows.clone());
-        };
         let mut map: BTreeMap<&str, Expr> = BTreeMap::new();
-        for (i, p) in params.iter().enumerate() {
-            let val = if let Some(arg) = args.get(i) {
-                arg.clone()
-            } else if let Some(def) = &p.default {
-                def.clone()
-            } else {
-                return err(
-                    "lower-style-arity",
-                    format!("`style {name}` requires argument `{}`", p.name),
-                    span,
-                );
-            };
-            map.insert(p.name.as_str(), val);
+        if let Some(params) = self.style_params.get(name) {
+            for (i, p) in params.iter().enumerate() {
+                let val = if let Some(arg) = args.get(i) {
+                    arg.clone()
+                } else if let Some(def) = &p.default {
+                    def.clone()
+                } else {
+                    return err(
+                        "lower-style-arity",
+                        format!("`style {name}` requires argument `{}`", p.name),
+                        span,
+                    );
+                };
+                map.insert(p.name.as_str(), val);
+            }
         }
-        Ok(rows
-            .iter()
-            .map(|a| Attr {
-                value: subst_style_expr(&a.value, &map),
-                ..a.clone()
-            })
-            .collect())
+        stack.push(name.to_owned());
+        let res = (|| -> Result<Vec<Attr>, LowerError> {
+            let mut base_rows = Vec::new();
+            let mut own_rows = Vec::with_capacity(rows.len());
+            for a in rows {
+                if is_style_ref_attr(a) {
+                    let base_expr = if map.is_empty() {
+                        a.value.clone()
+                    } else {
+                        subst_style_ref_expr(&a.value, &map)
+                    };
+                    let mut nested_names = Vec::new();
+                    base_rows = self.apply_style_expr(
+                        base_rows,
+                        &base_expr,
+                        unwritten,
+                        &mut nested_names,
+                        stack,
+                        None,
+                    )?;
+                } else if map.is_empty() {
+                    own_rows.push(a.clone());
+                } else {
+                    own_rows.push(Attr {
+                        value: subst_style_expr(&a.value, &map),
+                        ..a.clone()
+                    });
+                }
+            }
+            Ok(overlay_rows(base_rows, own_rows, unwritten))
+        })();
+        stack.pop();
+        res
     }
 }
 
@@ -265,6 +403,7 @@ fn merge_branch_rows(
     right: &[Attr],
     unwritten: &[(StyleId, Expr)],
     span: Span,
+    mut choices: Option<&mut BTreeMap<String, crate::selection::Choice>>,
 ) -> Result<Vec<Attr>, LowerError> {
     let both: Vec<&Attr> = left.iter().chain(right).collect();
     let sa = by_row(left, &both, unwritten);
@@ -292,6 +431,23 @@ fn merge_branch_rows(
                 s.span,
             );
         }
+        if let Some(choices) = &mut choices {
+            let choice = |side: &[Attr], value: &Expr| match side.iter().rfind(|r| r.name == s.name)
+            {
+                Some(row) => crate::selection::Choice::row(value, row.span),
+                None => crate::selection::Choice::unwritten(s.span),
+            };
+            choices.insert(
+                s.name.clone(),
+                crate::selection::Choice::choose(
+                    cond.clone(),
+                    choice(&sa, &va),
+                    choice(&sb, &vb),
+                    None,
+                    Some(span),
+                )?,
+            );
+        }
         let value = if expr_same_literal(&va, &vb) {
             va
         } else {
@@ -314,6 +470,118 @@ fn expr_same_literal(a: &Expr, b: &Expr) -> bool {
         (Expr::Bool(x, _), Expr::Bool(y, _)) => x == y,
         (Expr::None(_), Expr::None(_)) => true,
         _ => false,
+    }
+}
+
+fn merge_enum_match_rows(
+    subject: &Expr,
+    arms: &[contract_syntax::EnumMatchArm],
+    arm_rows: &[Vec<Attr>],
+    unwritten: &[(StyleId, Expr)],
+    span: Span,
+) -> Result<Vec<Attr>, LowerError> {
+    let all: Vec<&Attr> = arm_rows.iter().flat_map(|r| r.iter()).collect();
+    let normalized: Vec<Vec<Attr>> = arm_rows
+        .iter()
+        .map(|r| by_row(r, &all, unwritten))
+        .collect();
+    let mut rows: Vec<Attr> = Vec::new();
+    for s in normalized.iter().flat_map(|r| r.iter()) {
+        if rows.iter().any(|r| r.name == s.name) {
+            continue;
+        }
+        let values: Vec<Expr> = normalized
+            .iter()
+            .map(|arm_set| {
+                arm_set.iter().rfind(|r| r.name == s.name).map_or_else(
+                    || absent(s, unwritten, span).unwrap_or(Expr::None(span)),
+                    |r| r.value.clone(),
+                )
+            })
+            .collect();
+        let styleable = matches!(
+            crate::tags::attr(&s.name),
+            Some(crate::tags::AttrTarget::Prop(p)) if p.styleable()
+        );
+        if styleable && values.iter().any(|v| matches!(v, Expr::None(_))) {
+            return err(
+                "lower-style-prop",
+                format!(
+                    "conditional `style`: `{}` is set on one match arm and not another; set it on all arms or none",
+                    s.name
+                ),
+                s.span,
+            );
+        }
+        let value = if values.windows(2).all(|w| expr_same_literal(&w[0], &w[1])) {
+            values.into_iter().next().unwrap_or(Expr::None(span))
+        } else {
+            Expr::EnumMatch {
+                subject: Box::new(subject.clone()),
+                arms: arms
+                    .iter()
+                    .zip(values)
+                    .map(|(arm, body)| contract_syntax::EnumMatchArm {
+                        body,
+                        ..arm.clone()
+                    })
+                    .collect(),
+                span,
+            }
+        };
+        let written = s.written && !crate::states::metric_in(&value);
+        rows.push(Attr {
+            value,
+            written,
+            ..s.clone()
+        });
+    }
+    Ok(rows)
+}
+
+/// Style-ref-aware parameter substitution for a leading `style=...` line inside a parameterized
+/// `style` declaration: never substitutes parameter values over style declaration names.
+fn subst_style_ref_expr(e: &Expr, map: &BTreeMap<&str, Expr>) -> Expr {
+    match e {
+        Expr::None(_) | Expr::Ident(..) | Expr::Member(..) => e.clone(),
+        Expr::Call(name, args, sp) => Expr::Call(
+            name.clone(),
+            args.iter().map(|a| subst_style_expr(a, map)).collect(),
+            *sp,
+        ),
+        Expr::List(items, sp) => Expr::List(
+            items.iter().map(|x| subst_style_ref_expr(x, map)).collect(),
+            *sp,
+        ),
+        Expr::Ternary(c, y, n, sp) => Expr::Ternary(
+            Box::new(subst_style_expr(c, map)),
+            Box::new(subst_style_ref_expr(y, map)),
+            Box::new(subst_style_ref_expr(n, map)),
+            *sp,
+        ),
+        Expr::EnumMatch {
+            subject,
+            arms,
+            span,
+        } => Expr::EnumMatch {
+            subject: Box::new(subst_style_expr(subject, map)),
+            arms: arms
+                .iter()
+                .map(|arm| {
+                    let mut inner = map.clone();
+                    for b in &arm.bindings {
+                        inner.remove(b.as_str());
+                    }
+                    contract_syntax::EnumMatchArm {
+                        guard: arm.guard.as_ref().map(|g| subst_style_expr(g, &inner)),
+                        body: subst_style_ref_expr(&arm.body, &inner),
+                        ..arm.clone()
+                    }
+                })
+                .collect(),
+            span: *span,
+        },
+        other => subst_style_expr(other, map),
     }
 }
 
@@ -395,6 +663,45 @@ fn subst_style_expr(e: &Expr, map: &BTreeMap<&str, Expr>) -> Expr {
                 var: var.clone(),
                 some: Box::new(subst_style_expr(some, &inner)),
                 none: Box::new(subst_style_expr(none, map)),
+                span: *span,
+            }
+        }
+        Expr::EnumMatch {
+            subject,
+            arms,
+            span,
+        } => Expr::EnumMatch {
+            subject: Box::new(subst_style_expr(subject, map)),
+            arms: arms
+                .iter()
+                .map(|arm| {
+                    let mut inner = map.clone();
+                    for b in &arm.bindings {
+                        inner.remove(b.as_str());
+                    }
+                    contract_syntax::EnumMatchArm {
+                        guard: arm.guard.as_ref().map(|g| subst_style_expr(g, &inner)),
+                        body: subst_style_expr(&arm.body, &inner),
+                        ..arm.clone()
+                    }
+                })
+                .collect(),
+            span: *span,
+        },
+        Expr::Arrow {
+            params,
+            param_pats,
+            body,
+            span,
+        } => {
+            let mut inner = map.clone();
+            for p in params {
+                inner.remove(p.as_str());
+            }
+            Expr::Arrow {
+                params: params.clone(),
+                param_pats: param_pats.clone(),
+                body: Box::new(subst_style_expr(body, &inner)),
                 span: *span,
             }
         }

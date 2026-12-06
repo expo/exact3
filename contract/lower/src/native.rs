@@ -61,7 +61,7 @@ pub(crate) fn tag(name: &str) -> Option<Tag> {
 /// element's dataset, as a custom element's is (LLP 1075.003 §3.3).
 pub(crate) fn leftover(tag: &str, a: &Attr) -> bool {
     is_module_tag(tag)
-        && a.name != "class"
+        && !crate::class::is_style_or_class_attr(a)
         && a.name != "gesture"
         && crate::dataset::word(&a.name).is_none()
         && (tags::attr(&a.name).is_none() || crate::svg::svg_only_prop(&a.name))
@@ -75,7 +75,7 @@ pub(crate) fn leftover(tag: &str, a: &Attr) -> bool {
 /// box's style. A renamed spelling is refused whatever is declared.
 pub(crate) fn declared(tag: &str, a: &Attr) -> bool {
     is_module_tag(tag)
-        && a.name != "class"
+        && !crate::class::is_style_or_class_attr(a)
         && a.name != "gesture"
         && crate::dataset::word(&a.name).is_none()
         && tags::renamed(&a.name).is_none()
