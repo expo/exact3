@@ -230,8 +230,9 @@ impl Cx<'_, '_> {
                     // A mutation's slot may be assigned (`session = none`);
                     // its type is `option<T>` and is never inferred from here.
                     if let Some(mi) = self.names.mutations.get(target.as_str()).copied() {
-                        let t = infer(expr, scope, shapes)?;
                         let mt = Ty::Option(Box::new(self.ct.mutations[mi].clone()));
+                        super::records::hint_record_lit(&mt, expr, shapes);
+                        let t = infer(expr, scope, shapes)?;
                         if !super::enums::accepts_write(&mt, expr, &t, scope, shapes) {
                             return err(
                                 "type-assign",
@@ -247,6 +248,7 @@ impl Cx<'_, '_> {
                         *span,
                     );
                 };
+                super::records::hint_record_lit(&self.ct.slots[si], expr, shapes);
                 let t = infer(expr, scope, shapes)?;
                 let slot = &self.ct.slots[si];
                 if super::enums::contains(slot)

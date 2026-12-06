@@ -1597,6 +1597,22 @@
         "idx:resources"
       ],
       "_comment": "@ref LLP 1161.001 D1: `current(x)`: once the resource settled, whether the value it shows answers its current call arguments: not its placeholder, and not an answer kept from other call arguments (`with` values aside)."
+    },
+    {
+      "name": "Fold",
+      "operands": [
+        "u32"
+      ],
+      "vnext_extension": true,
+      "_comment": "@ref LLP 1216.000 D5: pops init then list; runs inline callback body up to operand offset once per item with (acc, item, index) bound as the next three locals; pushes final accumulator."
+    },
+    {
+      "name": "ParseJson",
+      "operands": [
+        "idx:types"
+      ],
+      "vnext_extension": true,
+      "_comment": "@ref LLP 1216.000 D5: pops a JSON string, validates and decodes against closed type operand; pushes some(value) or none."
     }
   ],
   "_stdlib": "The enumerated roster (LLP 1004 D2/D4): every callable an expression may name, with its parameter types and return type (`any` = one of number, string, bool, list). The compiler checks calls against this table; the runner's VM implements each entry once; entries are added by fixture, never by speculation. LLP 1038 D3: Router and Entry name reserved record shapes; list<Router>, list<Entry>, and list<string> are typed lists.",
@@ -2008,6 +2024,20 @@
       "params": ["Entry"],
       "returns": "string",
       "_comment": "@ref LLP 1153 D5: the entry's fragment, what its location had after `#` with the fragment percent-encode set applied, `\"\"` when none. It is no part of the screen's identity; a host scrolls to the element it names once the route's content has arrived."
+    },
+    {
+      "name": "pow",
+      "params": ["number", "number"],
+      "returns": "number",
+      "vnext_extension": true,
+      "_comment": "@ref LLP 1216.000 D5: JavaScript Math.pow(base, exp) with IEEE-754 parity across Rust VM, JS, and Lean."
+    },
+    {
+      "name": "sqrt",
+      "params": ["number"],
+      "returns": "number",
+      "vnext_extension": true,
+      "_comment": "@ref LLP 1216.000 D5: JavaScript Math.sqrt(x) with IEEE-754 parity across Rust VM, JS, and Lean."
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",

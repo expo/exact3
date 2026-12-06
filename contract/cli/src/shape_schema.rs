@@ -129,7 +129,17 @@ fn of(
         TypeExpr::Enum(members, _) => json!({ "type": "string", "enum": members }),
         TypeExpr::Id(_, contract_syntax::IdCarrier::String, _) => json!({ "type": "string" }),
         TypeExpr::Id(_, contract_syntax::IdCarrier::Number, _) => json!({ "type": "number" }),
-        TypeExpr::List(item, _) => json!({ "type": "array", "items": of(item, shapes, path)? }),
+        TypeExpr::List(item, _) | TypeExpr::Set(item, _) => {
+            json!({ "type": "array", "items": of(item, shapes, path)? })
+        }
+        TypeExpr::Map(k, v, _) => json!({
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": { "key": of(k, shapes, path)?, "value": of(v, shapes, path)? },
+                "required": ["key", "value"]
+            }
+        }),
         TypeExpr::BoundedList(item, maximum, _) => {
             json!({ "type": "array", "items": of(item, shapes, path)?, "maxItems": maximum.get() })
         }

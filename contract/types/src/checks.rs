@@ -129,8 +129,11 @@ pub(super) fn can_unify(a: &Ty, b: &Ty) -> bool {
         ) if x == y => true,
         (Ty::Enum(a), Ty::Enum(b)) => b.iter().all(|value| a.contains(value)),
         (Ty::Unknown, _) | (_, Ty::Unknown) => true,
-        (Ty::Option(a), Ty::Option(b)) | (Ty::List(a), Ty::List(b) | Ty::BoundedList(b, _)) => {
-            can_unify(a, b)
+        (Ty::Option(a), Ty::Option(b))
+        | (Ty::List(a), Ty::List(b) | Ty::BoundedList(b, _))
+        | (Ty::Set(a), Ty::Set(b)) => can_unify(a, b),
+        (Ty::Map(ak, av), Ty::Map(bk, bv)) | (Ty::MapEntry(ak, av), Ty::MapEntry(bk, bv)) => {
+            can_unify(ak, bk) && can_unify(av, bv)
         }
         // Directional `T -> T?` lifting (`LLP 1216.000` F4); never unwraps `T? -> T`.
         (Ty::Option(a), b) if !matches!(b, Ty::Option(_)) => can_unify(a, b),
@@ -310,7 +313,9 @@ pub(super) fn check_shape_cycles(file: &File, shapes: &Shapes) -> Result<(), Typ
             let mut leaf = &field.ty;
             while let TypeExpr::Option(inner, _)
             | TypeExpr::List(inner, _)
-            | TypeExpr::BoundedList(inner, _, _) = leaf
+            | TypeExpr::BoundedList(inner, _, _)
+            | TypeExpr::Set(inner, _)
+            | TypeExpr::Map(_, inner, _) = leaf
             {
                 leaf = inner;
             }
@@ -1314,6 +1319,9 @@ fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError>
             ),
         };
     }
+    if a.name == "style" && !matches!(a.value, Expr::Str(..)) {
+        return super::styles::check_ref(&a.value, scope, shapes);
+    }
     if shapes.style_attr.is_some_and(|style| style(&a.name)) {
         return style_value(&a.value, scope, shapes).map(|_| ());
     }
@@ -1337,12 +1345,15 @@ fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError>
 /// an expression reaches first; a name that is only a `fn`, or another
 /// component's action, is refused as a handler's, not typed as the fn or
 /// left to the roster's refusal. `None` leaves the value to `infer`.
-fn handler_action(
+pub(super) fn handler_action(
     attr: &str,
     value: &Expr,
     scope: &Scope,
     shapes: &Shapes,
 ) -> Option<Result<(), TypeError>> {
+    if let Some(res) = super::styles::check_conditional_handler(attr, value, scope, shapes) {
+        return Some(res);
+    }
     let (name, args, span) = match value {
         Expr::Ident(n, span) => (n, &[][..], *span),
         Expr::Call(n, args, span) => (n, args.as_slice(), *span),
@@ -1433,6 +1444,10 @@ fn spacing_tree(e: &Expr) -> bool {
 /// Arms that disagree otherwise are refused as
 /// any expression's are. A `let` around the choice (a shared derive's or
 /// prop's) leaves its arms the value's.
+pub(super) fn check_style_expr(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
+    style_value(e, scope, shapes).map(|_| ())
+}
+
 fn style_value(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError> {
     if matches!(e, Expr::None(_)) {
         return Ok(Ty::Unknown);

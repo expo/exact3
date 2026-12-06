@@ -7,7 +7,10 @@ pub(super) fn declared_in(file: &File) -> bool {
     fn bounded(ty: &TypeExpr) -> bool {
         match ty {
             TypeExpr::BoundedList(..) => true,
-            TypeExpr::List(inner, _) | TypeExpr::Option(inner, _) => bounded(inner),
+            TypeExpr::List(inner, _) | TypeExpr::Option(inner, _) | TypeExpr::Set(inner, _) => {
+                bounded(inner)
+            }
+            TypeExpr::Map(k, v, _) => bounded(k) || bounded(v),
             _ => false,
         }
     }

@@ -1285,6 +1285,21 @@ impl<R: ReadLog> Host<Value> for Run<'_, '_, R> {
         self.extents.remember(&v, e);
         v
     }
+
+    fn parse_json(&mut self, ty: u64, text: Value, pc: usize) -> Result<Value, Trap> {
+        let Some(s) = text.as_str() else {
+            return Err(Trap::TypeMismatch {
+                pc,
+                op: Opcode::ParseJson,
+            });
+        };
+        let ty = exact_plan::TypesId(ty as u32);
+        let Some(val) = crate::surface_record::parse_json_value(self.env.plan, ty, s) else {
+            return Ok(Value::NONE);
+        };
+        let _ = self.extents.of(&val, pc)?;
+        self.some(val, pc)
+    }
 }
 
 #[cfg(test)]

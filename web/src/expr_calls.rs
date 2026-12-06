@@ -31,7 +31,8 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
         Open | Push | Replace | Back | Select | Go | Reset | SharedFiles | PerformanceNow
         | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth
         | Params | SearchParam | Trim | First | At | FormatDate | StartsWith | EndsWith
-        | ParseNumber | Ceil | Round | CalendarDiff | FormatDay | Sin | Cos | Fragment => Total,
+        | ParseNumber | Ceil | Round | CalendarDiff | FormatDay | Sin | Cos | Fragment | Pow
+        | Sqrt => Total,
     }
 }
 

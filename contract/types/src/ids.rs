@@ -31,6 +31,9 @@ pub(crate) fn fmt_ty(ty: &Ty, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Resu
         Ty::Option(t) => write!(f, "option<{t}>"),
         Ty::List(t) => write!(f, "{t}[]"),
         Ty::BoundedList(t, max) => write!(f, "{t}[{max}]"),
+        Ty::Map(k, v) => write!(f, "Map<{k}, {v}>"),
+        Ty::Set(t) => write!(f, "Set<{t}>"),
+        Ty::MapEntry(k, v) => write!(f, "Entry<{k}, {v}>"),
         Ty::Record(n) => write!(f, "{n}"),
         Ty::Action(ps) => write!(
             f,
@@ -74,6 +77,14 @@ pub(crate) fn unify_ty(a: &Ty, b: &Ty) -> Option<Ty> {
             .map(|t| Ty::BoundedList(Box::new(t), (*n).max(*m))),
         (Ty::List(a), Ty::List(b) | Ty::BoundedList(b, _))
         | (Ty::BoundedList(a, _), Ty::List(b)) => a.unify(b).map(|t| Ty::List(Box::new(t))),
+        (Ty::Map(ak, av), Ty::Map(bk, bv)) => {
+            Some(Ty::Map(Box::new(ak.unify(bk)?), Box::new(av.unify(bv)?)))
+        }
+        (Ty::Set(a), Ty::Set(b)) => a.unify(b).map(|t| Ty::Set(Box::new(t))),
+        (Ty::MapEntry(ak, av), Ty::MapEntry(bk, bv)) => Some(Ty::MapEntry(
+            Box::new(ak.unify(bk)?),
+            Box::new(av.unify(bv)?),
+        )),
         (Ty::Action(a), Ty::Action(b)) if a.is_empty() => Some(Ty::Action(b.clone())),
         (Ty::Action(a), Ty::Action(b)) if b.is_empty() => Some(Ty::Action(a.clone())),
         (Ty::Action(a), Ty::Action(b)) if a.len() == b.len() => a

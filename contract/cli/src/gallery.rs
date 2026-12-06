@@ -1147,6 +1147,8 @@ fn placeholder(
         },
         TypeExpr::Option(..) => "none".into(),
         TypeExpr::List(..) | TypeExpr::BoundedList(..) => "[]".into(),
+        TypeExpr::Map(..) => "Map.empty()".into(),
+        TypeExpr::Set(..) => "Set.empty()".into(),
         TypeExpr::Named(t, _) => match t.as_str() {
             "string" => literal(name),
             "number" => "0".into(),

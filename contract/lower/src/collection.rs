@@ -182,30 +182,39 @@ impl Lowerer<'_> {
         }
         self.collection_inset(&own, row, scope)?;
         self.collection_flow(attrs, Some(row))?;
-        let [Node::Each { body, .. }] = children else {
+        let has_each = children.iter().any(|c| matches!(c, Node::Each { .. }));
+        let has_reorder = attrs.iter().any(|a| a.name == "reorderdrop");
+        if !has_each || (has_reorder && !matches!(children, [Node::Each { .. }])) {
             return err(
                 "lower-collection-template",
-                "a virtualized list holds exactly one direct `for` and nothing beside it; a header, footer, loading or streaming row is a row of that `for`'s collection, appended by a derive (docs/recipes/long-lists.md)",
-                span,
-            );
-        };
-        self.check_nested(body, false)?;
-        let [Node::Element { tag, attrs, .. }] = body.as_slice() else {
-            return err("lower-collection-template", "a `for` in a virtualized list needs exactly one element flow root (wrap conditional or multiple roots in column)", span);
-        };
-        if tag == "dialog" {
-            return err(
-                "lower-collection-flow",
-                "a virtual row root must participate in normal flow",
+                "a virtualized list needs at least one direct `for` (and `reorderdrop` requires a single direct `for`)",
                 span,
             );
         }
-        // An unknown class is the node's own refusal; here it has no rows.
-        let mut expanded = attrs.clone();
-        if let Some((_, rows)) = self.class_rows(attrs).ok().flatten() {
-            expanded.extend(rows);
+        for child in children {
+            let Node::Each { body, .. } = child else {
+                self.check_nested(std::slice::from_ref(child), false)?;
+                continue;
+            };
+            self.check_nested(body, false)?;
+            let [Node::Element { tag, attrs, .. }] = body.as_slice() else {
+                return err("lower-collection-template", "a `for` in a virtualized list needs exactly one element flow root (wrap conditional or multiple roots in column)", span);
+            };
+            if tag == "dialog" {
+                return err(
+                    "lower-collection-flow",
+                    "a virtual row root must participate in normal flow",
+                    span,
+                );
+            }
+            // An unknown class is the node's own refusal; here it has no rows.
+            let mut expanded = attrs.clone();
+            if let Some((_, rows)) = self.class_rows(attrs).ok().flatten() {
+                expanded.extend(rows);
+            }
+            self.collection_flow(&expanded, None)?;
         }
-        self.collection_flow(&expanded, None)
+        Ok(())
     }
 
     /// `reorderGroup` (@ref LLP 1094 D1): lists that share one exchange rows,

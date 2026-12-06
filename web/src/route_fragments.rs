@@ -189,7 +189,8 @@ fn fragment_sources(
                 )
             }
             O::Map => (1, Some(FragmentSources::raw(true))),
-            O::Field | O::Some | O::Unwrap | O::Filter => (1, None),
+            O::Fold => (2, Some(FragmentSources::raw(true))),
+            O::Field | O::Some | O::Unwrap | O::Filter | O::ParseJson => (1, None),
             O::Neg | O::Not => (1, Some(FragmentSources::default())),
             O::Concat => (2, None),
             O::Add

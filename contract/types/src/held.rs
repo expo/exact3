@@ -23,7 +23,9 @@ impl Shapes {
             }
             TypeExpr::Option(inner, _)
             | TypeExpr::List(inner, _)
-            | TypeExpr::BoundedList(inner, _, _) => self.action_in(inner),
+            | TypeExpr::BoundedList(inner, _, _)
+            | TypeExpr::Set(inner, _) => self.action_in(inner),
+            TypeExpr::Map(k, v, _) => self.action_in(k).or_else(|| self.action_in(v)),
             TypeExpr::Enum(..) | TypeExpr::Id(..) => None,
         }
     }

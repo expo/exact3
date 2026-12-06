@@ -477,6 +477,7 @@ fn bounded_range_writes(plan: &Plan, action: Code, slot: u64) -> bool {
                     | Opcode::JumpIfNone
                     | Opcode::Map
                     | Opcode::Filter
+                    | Opcode::Fold
             )
         }) && ops
             .iter()

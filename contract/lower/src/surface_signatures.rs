@@ -60,10 +60,13 @@ impl SurfaceType {
             Ty::Bool => Self::Bool,
             Ty::Unit => Self::Unit,
             Ty::Option(_) => Self::Option,
-            Ty::List(item) | Ty::BoundedList(item, _) if matches!(position, Position::Argument) => {
+            Ty::List(item) | Ty::BoundedList(item, _) | Ty::Set(item)
+                if matches!(position, Position::Argument) =>
+            {
                 Self::List(Box::new(Self::checked(item, shapes, Position::Item)))
             }
-            Ty::List(_) | Ty::BoundedList(..) => Self::NestedList,
+            Ty::List(_) | Ty::BoundedList(..) | Ty::Set(_) | Ty::Map(..) => Self::NestedList,
+            Ty::MapEntry(..) => Self::NestedRecord,
             Ty::Record(_) if matches!(position, Position::Field) => Self::NestedRecord,
             Ty::Record(name) => Self::Record(
                 shapes.map[name]

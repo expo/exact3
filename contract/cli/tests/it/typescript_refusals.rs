@@ -145,18 +145,6 @@ fn each_refused_form_names_an_edit_that_compiles() {
             "xs",
         ),
         (
-            "users.find(u => u.id == \"1\")",
-            "syntax-method-call",
-            "`first(xs.filter(x => …))`",
-            "first(users.filter(u => u.id == \"1\"))",
-        ),
-        (
-            "xs.some(x => x > 1)",
-            "syntax-method-call",
-            "`xs.map(x => …).includes(true)`",
-            "xs.map(x => x > 1).includes(true)",
-        ),
-        (
             "[...xs, 3]",
             "syntax-refused-idiom",
             "`xs.concat([x])`",

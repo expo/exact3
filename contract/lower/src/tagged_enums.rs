@@ -92,8 +92,14 @@ fn emit_zero(l: &mut Lowerer<'_>, asm: &mut Asm, ty: &Ty) -> Result<(), LowerErr
         Ty::Option(_) => {
             asm.simple(Opcode::None);
         }
-        Ty::List(_) | Ty::BoundedList(_, _) => {
+        Ty::List(_) | Ty::BoundedList(_, _) | Ty::Map(..) | Ty::Set(_) => {
             asm.list(0);
+        }
+        Ty::MapEntry(k, v) => {
+            emit_zero(l, asm, k)?;
+            emit_zero(l, asm, v)?;
+            let id = l.ty_id(ty)?;
+            asm.record(id);
         }
         Ty::Record(name) => {
             let fields = l.types.shapes.map.get(name).cloned().unwrap_or_default();

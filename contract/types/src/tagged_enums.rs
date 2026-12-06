@@ -47,7 +47,9 @@ fn check_cycles(file: &File, shapes: &Shapes) -> Result<(), TypeError> {
         let mut cur = ty;
         while let TypeExpr::Option(inner, _)
         | TypeExpr::List(inner, _)
-        | TypeExpr::BoundedList(inner, _, _) = cur
+        | TypeExpr::BoundedList(inner, _, _)
+        | TypeExpr::Set(inner, _)
+        | TypeExpr::Map(_, inner, _) = cur
         {
             cur = inner;
         }

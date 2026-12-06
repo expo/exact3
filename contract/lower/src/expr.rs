@@ -270,6 +270,20 @@ fn emit(
                 return Ok(Ty::String);
             }
             let t = compile(l, asm, obj, scope, locals)?;
+            if matches!(&t, Ty::Map(..) | Ty::Set(_)) && field == "size" {
+                asm.call(Stdlib::Length);
+                return Ok(Ty::Number);
+            }
+            if let Ty::MapEntry(k, v) = &t {
+                if field == "key" {
+                    asm.field(0);
+                    return Ok((**k).clone());
+                }
+                if field == "value" {
+                    asm.field(1);
+                    return Ok((**v).clone());
+                }
+            }
             let Some((index, ty)) = l.types.shapes.member(&t, field) else {
                 let Ty::Record(shape) = t else {
                     return err("lower-not-a-record", format!("`{t}` has no fields"), *span);
@@ -517,6 +531,34 @@ fn compile_call(
             }
         };
         return Ok(Ty::Bool);
+    }
+    if name == contract_syntax::RECORD_LIT_CALL {
+        let Some(shape) = l.types.shapes.resolved_record(span) else {
+            return err(
+                "lower-record-literal",
+                "record literal could not be resolved to a declared shape",
+                span,
+            );
+        };
+        return record(l, asm, &shape, args, scope, locals);
+    }
+    if name == contract_syntax::REDUCE_CALL {
+        return crate::vnext_ops::compile_reduce(l, asm, args, span, scope, locals);
+    }
+    if name == contract_syntax::PARSE_JSON_CALL {
+        return crate::vnext_ops::compile_parse_json(l, asm, args, span, scope, locals);
+    }
+    if matches!(
+        name,
+        contract_syntax::MAP_EMPTY_CALL
+            | contract_syntax::SET_EMPTY_CALL
+            | contract_syntax::MAP_FROM_CALL
+            | contract_syntax::SET_FROM_CALL
+    ) {
+        return crate::vnext_ops::compile_coll_ctor(l, asm, name, args, span, scope, locals);
+    }
+    if let Some(method) = name.strip_prefix(contract_syntax::COLL_METHOD_PREFIX) {
+        return crate::vnext_ops::compile_coll_method(l, asm, method, args, span, scope, locals);
     }
     if contract_types::records::is_record_call(name, &l.types.shapes) {
         return record(l, asm, name, args, scope, locals);
@@ -857,11 +899,23 @@ fn record(
                 asm.field(field_operand(i, field, at)?);
             }
             (None, None) => {
-                return err(
-                    "lower-record-field",
-                    format!("`{shape}(…)` has no `{field}`"),
-                    args.first().map(Expr::span).unwrap_or_default(),
-                )
+                if let Some(def) = l
+                    .types
+                    .shapes
+                    .shape_defaults
+                    .get(shape)
+                    .and_then(|m| m.get(field))
+                    .cloned()
+                {
+                    let have = compile(l, asm, &def, &Scope::default(), locals)?;
+                    crate::tagged_enums::coerce_id(asm, &have, want_ty);
+                } else {
+                    return err(
+                        "lower-record-field",
+                        format!("`{shape}(…)` has no `{field}`"),
+                        args.first().map(Expr::span).unwrap_or_default(),
+                    );
+                }
             }
         }
     }

@@ -370,6 +370,50 @@ impl Pass<'_> {
                     };
                     self.list(subject.size, output, subject.input)
                 }
+                Opcode::Fold => {
+                    self.note_iteration(scope, pc);
+                    let init = work.stack.pop()?;
+                    let subject = work.stack.pop()?;
+                    let item = self.element(subject);
+                    let index = Value::measured(subject.size, Form::Nonnegative, subject.input);
+                    let callback_end = a as usize;
+                    if callback_end > end {
+                        return None;
+                    }
+                    if depth >= 64 {
+                        self.analysis_limit = Some(Input::AnalysisCallbackLimit);
+                        return None;
+                    }
+                    if work.locals.len() > MAX_SNAPSHOT - 3 {
+                        self.analysis_limit = Some(Input::AnalysisSnapshotLimit);
+                        return None;
+                    }
+                    self.graph.count(work.locals.len());
+                    let mut locals = work.locals.clone();
+                    locals.extend([init, item, index]);
+                    let inner = self.block(
+                        reader,
+                        callback_end,
+                        scope,
+                        State {
+                            stack: Vec::new(),
+                            locals,
+                            steps: ZERO,
+                        },
+                        depth + 1,
+                        reads_scope,
+                    )?;
+                    let per_item = self.graph.pair(Op::Sum, ONE, inner.steps);
+                    let length = self.graph.charge(subject.size, Remedy::List);
+                    let charge = self.callback_steps(length, per_item);
+                    work.steps = self.graph.pair(Op::Sum, work.steps, charge);
+                    self.join(init, inner.value)
+                }
+                Opcode::ParseJson => {
+                    let text = work.stack.pop()?;
+                    let parsed = self.opaque(text.input);
+                    self.option(parsed)
+                }
                 Opcode::Number => self.number(ins.number),
                 Opcode::Str => self.text(StrId(a)),
                 Opcode::Bool | Opcode::None | Opcode::Unit => self.other(),
@@ -745,6 +789,7 @@ impl Pass<'_> {
                 None => Value::measured(first.size, Form::Number, input),
             },
             Sin | Cos => Value::measured(ONE, Form::Number, input),
+            Pow | Sqrt => self.unknown_call(Form::Number, args, input),
             Trim => Value::measured(first.size, Form::Text, input),
             Stack | Top | Open | Push | Replace | Back | Select | Go | Reset | Depth => {
                 self.opaque(Input::Route)

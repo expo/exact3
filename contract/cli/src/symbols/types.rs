@@ -82,7 +82,12 @@ impl Table for Checked<'_> {
             Ty::Bool => Node::Bool,
             Ty::Unit => Node::Unit,
             Ty::Option(t) => Node::Option((**t).clone()),
-            Ty::List(t) => Node::List((**t).clone()),
+            Ty::List(t) | Ty::Set(t) => Node::List((**t).clone()),
+            Ty::Map(k, v) => Node::List(Ty::MapEntry(k.clone(), v.clone())),
+            Ty::MapEntry(k, v) => Node::Record(
+                "__MapEntry",
+                vec![("key", (**k).clone()), ("value", (**v).clone())],
+            ),
             Ty::Record(name) => {
                 let (name, fields) = self.shapes.map.get_key_value(name)?;
                 Node::Record(

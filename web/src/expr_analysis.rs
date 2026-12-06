@@ -79,7 +79,7 @@ pub(super) fn reused(ops: &[exact_runner::vm::Instruction], id: usize) -> bool {
             Opcode::BindLocal => depth += 1,
             Opcode::DropLocal if depth == 0 => break,
             Opcode::DropLocal => depth -= 1,
-            Opcode::Map | Opcode::Filter => callbacks.push(i.args[0] as usize),
+            Opcode::Map | Opcode::Filter | Opcode::Fold => callbacks.push(i.args[0] as usize),
             Opcode::LoadLocal if i.args[0] as usize == id => {
                 reads += 1;
                 if reads > 1 || !callbacks.is_empty() {

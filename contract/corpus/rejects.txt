@@ -1283,11 +1283,11 @@ component A
     text xs.map((a, a) => a).join(",")
 ---
 == syntax-method-call
-# A method Contract does not have: `reduce` is computed in the data source.
+# A mutating JS method Contract does not have: `forEach` has no value.
 component A
   resource xs = xs() as shape number[]
   view
-    text xs.reduce(x => x * 2).toString()
+    text xs.forEach(x => x * 2).toString()
 ---
 == syntax-method-form
 # LLP 1116.015 D2: a roster function is called on its value, `s.trim()`.
@@ -1376,11 +1376,11 @@ component A
     text xs.map(x => Row(label=x)).join("")
 ---
 == type-refused-idiom
-# `reduce`, `find`, `sort`, `slice`, `toFixed`…: refused, with what to do instead.
+# Mutating JS idioms like `sort` are refused with what to do instead.
 component A
   resource xs = xs() as shape number[]
   view
-    text reduce(xs, (a, x) => a + x, 0).toString()
+    text sort(xs, (a, b) => a - b).length.toString()
 ---
 == type-geometry-outside-action
 # LLP 1051.000 D2: a derive that read layout would feed layout back into the tree it lays out.

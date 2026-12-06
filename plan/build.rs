@@ -460,7 +460,9 @@ fn main() {
         .join(", ");
     let digest = format_digest::base_digest(value.clone());
     let extended_digest = format_digest::extended_digest(value.clone());
-    let components_digest = format_digest::digest(value);
+    let components_digest = format_digest::components_digest(value.clone());
+    let vnext_digest = format_digest::vnext_digest(value.clone());
+    let vnext_components_digest = format_digest::digest(value);
 
     let mut w = String::new();
     let _ = writeln!(
@@ -490,6 +492,22 @@ fn main() {
     let _ = writeln!(
         w,
         "pub const COMPONENTS_FORMAT_DIGEST: u64 = {components_digest:#018x};"
+    );
+    let _ = writeln!(
+        w,
+        "/// Compatibility digest including vNext opcodes/stdlib (`LLP 1216.000`)."
+    );
+    let _ = writeln!(
+        w,
+        "pub const VNEXT_FORMAT_DIGEST: u64 = {vnext_digest:#018x};"
+    );
+    let _ = writeln!(
+        w,
+        "/// Compatibility digest including both compiled-component and vNext extensions."
+    );
+    let _ = writeln!(
+        w,
+        "pub const VNEXT_COMPONENTS_FORMAT_DIGEST: u64 = {vnext_components_digest:#018x};"
     );
     let _ = writeln!(w, "/// The format version the digest was computed under.");
     let _ = writeln!(
@@ -912,7 +930,23 @@ fn main() {
     }
     let _ = writeln!(w, " }}");
 
-    let _ = writeln!(w, "    fn format_digest(&self) -> u64 {{ if {self_components} {{ COMPONENTS_FORMAT_DIGEST }} else if !self.{extension}.is_empty() {{ EXTENDED_FORMAT_DIGEST }} else {{ FORMAT_DIGEST }} }}");
+    let _ = writeln!(w, "    fn uses_vnext(&self) -> bool {{ let mut has = false; self.each_code_ref(|c| {{ if has || c.len == 0 {{ return; }} let bytes = self.code(c); let mut r = Reader::new(bytes); while !r.is_empty() {{ let Ok(b) = r.u8() else {{ break; }}; let Some(op) = Opcode::from_wire(b) else {{ break; }}; if matches!(op, Opcode::Fold | Opcode::ParseJson) {{ has = true; break; }} for operand in op.operands() {{ match operand {{ Operand::U8 => {{ let _ = r.u8(); }} Operand::U16 => {{ let _ = r.u16(); }} Operand::U32 | Operand::Str | Operand::Idx(_) => {{ let _ = r.u32(); }} Operand::F64 => {{ let _ = r.f64(); }} Operand::Enum(name) => {{ if let Ok(v) = r.u8() {{ if *name == \"Stdlib\" && matches!(Stdlib::from_wire(v), Some(Stdlib::Pow | Stdlib::Sqrt)) {{ has = true; break; }} }} }} }} }} }} }}); has }}");
+    let _ = writeln!(w, "    fn each_code_ref(&self, mut f: impl FnMut(Code)) {{");
+    for t in &schema.tables {
+        for fl in t
+            .fields
+            .iter()
+            .filter(|fl| matches!(parse_codec(&fl.codec), Codec::Code))
+        {
+            let _ = write!(
+                w,
+                " for r in self.{}.iter() {{ f(r.{}); }}",
+                t.name, fl.name
+            );
+        }
+    }
+    let _ = writeln!(w, " }}");
+    let _ = writeln!(w, "    fn format_digest(&self) -> u64 {{ let vnext = self.uses_vnext(); if {self_components} {{ if vnext {{ VNEXT_COMPONENTS_FORMAT_DIGEST }} else {{ COMPONENTS_FORMAT_DIGEST }} }} else if vnext {{ VNEXT_FORMAT_DIGEST }} else if !self.{extension}.is_empty() {{ EXTENDED_FORMAT_DIGEST }} else {{ FORMAT_DIGEST }} }}");
 
     // encode
     let _ = writeln!(w, "    /// Canonical encoding: header, pools, then every table in declaration order with fixed-width fields. Deterministic for equal plans.");
@@ -944,13 +978,13 @@ fn main() {
     );
     for t in &schema.tables {
         if t.omit_empty_tail {
-            let _ = writeln!(w, "        if !self.{}.is_empty() || !self.{extension}.is_empty() || {self_components} {{", t.name);
+            let _ = writeln!(w, "        if !self.{}.is_empty() || !self.{extension}.is_empty() || {self_components} || self.uses_vnext() {{", t.name);
         } else if t.component_extension {
             let _ = writeln!(w, "        if {self_components} {{");
         } else if t.format_extension {
             let _ = writeln!(
                 w,
-                "        if !self.{extension}.is_empty() || {self_components} {{"
+                "        if !self.{extension}.is_empty() || {self_components} || self.uses_vnext() {{"
             );
         }
         let _ = writeln!(w, "        w.u32(self.{}.len() as u32);", t.name);
@@ -1194,7 +1228,7 @@ fn main() {
         "        if r.bytes(4)? != MAGIC {{ return Err(PlanError::BadMagic); }}"
     );
     let _ = writeln!(w, "        let version = r.u32()?; if version != FORMAT_VERSION {{ return Err(PlanError::UnsupportedVersion(version)); }}");
-    let _ = writeln!(w, "        let digest = r.u64()?; let extended = digest == EXTENDED_FORMAT_DIGEST; let components = digest == COMPONENTS_FORMAT_DIGEST; if !extended && !components && digest != FORMAT_DIGEST {{ return Err(PlanError::FormatDigestMismatch {{ expected: FORMAT_DIGEST, actual: digest }}); }}");
+    let _ = writeln!(w, "        let digest = r.u64()?; let extended = digest == EXTENDED_FORMAT_DIGEST; let vnext = digest == VNEXT_FORMAT_DIGEST; let components = digest == COMPONENTS_FORMAT_DIGEST || digest == VNEXT_COMPONENTS_FORMAT_DIGEST; if !extended && !vnext && !components && digest != FORMAT_DIGEST {{ return Err(PlanError::FormatDigestMismatch {{ expected: FORMAT_DIGEST, actual: digest }}); }}");
     let _ = writeln!(
         w,
         "        let kernel_schema_digest = r.u64()?; let compiler_identity = r.u64()?;"
@@ -1243,9 +1277,9 @@ fn main() {
         let row = row_width(t);
         let lent = LENT_TABLES.contains(&t.name.as_str());
         let count = if t.omit_empty_tail {
-            "if extended || components { s.count() } else if s.position() == bytes.len() { 0 } else { let n = s.count(); if n == 0 { s.fail(PlanError::TrailingBytes(4), 0) } else { n } }"
+            "if extended || vnext || components { s.count() } else if s.position() == bytes.len() { 0 } else { let n = s.count(); if n == 0 { s.fail(PlanError::TrailingBytes(4), 0) } else { n } }"
         } else if t.format_extension && !t.component_extension {
-            "if extended || components { s.count() } else { 0 }"
+            "if extended || vnext || components { s.count() } else { 0 }"
         } else {
             "s.count()"
         };
@@ -1408,7 +1442,7 @@ fn main() {
         "                Operand::U8 => {{ r.u8().map_err(|_| CodeError::Truncated {{ pc }})?; }}"
     );
     let _ = writeln!(w, "                Operand::U16 => {{ r.u16().map_err(|_| CodeError::Truncated {{ pc }})?; }}");
-    let _ = writeln!(w, "                Operand::U32 => {{ let v = r.u32().map_err(|_| CodeError::Truncated {{ pc }})?; if matches!(op, Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map | Opcode::Filter) {{ jumps.push((pc, v)); }} if matches!(op, Opcode::Map | Opcode::Filter) {{ bodies.push((pc, v as usize)); }} }}");
+    let _ = writeln!(w, "                Operand::U32 => {{ let v = r.u32().map_err(|_| CodeError::Truncated {{ pc }})?; if matches!(op, Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map | Opcode::Filter | Opcode::Fold) {{ jumps.push((pc, v)); }} if matches!(op, Opcode::Map | Opcode::Filter | Opcode::Fold) {{ bodies.push((pc, v as usize)); }} }}");
     let _ = writeln!(w, "                Operand::F64 => {{ let v = r.f64().map_err(|_| CodeError::Truncated {{ pc }})?; if !v.is_finite() {{ return Err(CodeError::NonFinite {{ pc }}); }} }}");
     let _ = writeln!(w, "                Operand::Str => {{ let v = r.u32().map_err(|_| CodeError::Truncated {{ pc }})?; if v as usize >= self.strings.len() {{ return Err(CodeError::BadIndex {{ pc, table: \"strings\", index: v }}); }} }}");
     let _ = writeln!(w, "                Operand::Enum(name) => {{ let v = r.u8().map_err(|_| CodeError::Truncated {{ pc }})?; let ok = match *name {{");

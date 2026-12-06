@@ -248,7 +248,14 @@ impl Parser<'_> {
                         self.bracket_depth = self.bracket_depth.saturating_sub(1);
                         let args = args?;
                         self.built(below.max(self.last), span)?;
-                        e = Expr::Call(format!("{ns_name}.{field}"), args, span);
+                        let head = match (ns_name.as_str(), field.as_str()) {
+                            ("Map", "empty") => crate::MAP_EMPTY_CALL.to_string(),
+                            ("Map", "from") => crate::MAP_FROM_CALL.to_string(),
+                            ("Set", "empty") => crate::SET_EMPTY_CALL.to_string(),
+                            ("Set", "from") => crate::SET_FROM_CALL.to_string(),
+                            _ => format!("{ns_name}.{field}"),
+                        };
+                        e = Expr::Call(head, args, span);
                         self.record_expression(start, &mut e);
                         continue;
                     }
@@ -258,16 +265,25 @@ impl Parser<'_> {
                 && next.line == span.line
                 && next.col == span.col + field.chars().count() as u32
             {
-                // @ref LLP 1116.015 D2 — a roster function whose first argument is
-                // its subject is called on it: `s.trim()` is `trim(s)`.
-                if crate::idioms::is_method(&field) {
+                // @ref LLP 1116.015 D2 / LLP 1216.000 D2/D5 — method calls on values.
+                if crate::idioms::is_method(&field) || Self::is_vnext_method(&field) {
                     let below = self.last;
                     self.next();
-                    let mut args = vec![e];
-                    args.extend(self.call_args()?);
+                    self.bracket_depth += 1;
+                    let call_args = self.call_args();
+                    self.bracket_depth = self.bracket_depth.saturating_sub(1);
+                    let call_args = call_args?;
                     self.built(below.max(self.last), span)?;
-                    self.methods.push((field.clone(), span, self.in_block));
-                    e = Expr::Call(field, args, span);
+                    if let Some(desugared) =
+                        self.desugar_method_call(e.clone(), &field, call_args.clone(), span)
+                    {
+                        e = desugared;
+                    } else {
+                        let mut args = vec![e];
+                        args.extend(call_args);
+                        self.methods.push((field.clone(), span, self.in_block));
+                        e = Expr::Call(field, args, span);
+                    }
                     self.record_expression(start, &mut e);
                     continue;
                 }
@@ -343,6 +359,7 @@ impl Parser<'_> {
                 self.bracket_depth = self.bracket_depth.saturating_sub(1);
                 res
             }
+            TokenKind::Punct("{") => self.record_literal_expression(span),
             TokenKind::Ident(w) => self.primary_ident(w, span),
             other => Err(expected_expression(&other, span)),
         }
@@ -398,6 +415,7 @@ impl Parser<'_> {
             "none" => Ok(Expr::None(span)),
             "some" => self.some_expression(span),
             "parseId" if self.at_punct("<") => self.parse_id_expr(span),
+            "parseJson" if self.at_punct("<") => self.parse_json_expr(span),
             "match" => self.match_expression(span),
             // A contextual keyword (`state`, `key`, `refresh`) reads as the
             // name it is here; a reserved one is never a value (LLP 1088 D5).
@@ -490,7 +508,7 @@ impl Parser<'_> {
             ));
         }
         self.built(self.last, span)?;
-        Ok(Expr::Call(name, args, span))
+        Ok(self.desugar_math_call(&name, args, span))
     }
 
     /// Whether an arrow function starts here: `x =>`, `() =>`, `(x) =>` or

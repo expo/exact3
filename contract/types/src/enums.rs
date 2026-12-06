@@ -5,7 +5,8 @@ use contract_syntax::Expr;
 pub(super) fn contains(ty: &Ty) -> bool {
     match ty {
         Ty::Enum(_) => true,
-        Ty::Option(t) | Ty::List(t) | Ty::BoundedList(t, _) => contains(t),
+        Ty::Option(t) | Ty::List(t) | Ty::BoundedList(t, _) | Ty::Set(t) => contains(t),
+        Ty::Map(k, v) | Ty::MapEntry(k, v) => contains(k) || contains(v),
         Ty::Action(params) => params.iter().any(contains),
         _ => false,
     }

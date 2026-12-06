@@ -363,14 +363,24 @@ impl Parser<'_> {
                 && next.line == fspan.line
                 && next.col == fspan.col + field.chars().count() as u32
             {
-                if crate::idioms::is_method(&field) {
+                if crate::idioms::is_method(&field) || Self::is_vnext_method(&field) {
                     let below = self.last;
                     self.next();
-                    let mut args = vec![chain];
-                    args.extend(self.call_args()?);
+                    self.bracket_depth += 1;
+                    let call_args = self.call_args();
+                    self.bracket_depth = self.bracket_depth.saturating_sub(1);
+                    let call_args = call_args?;
                     self.built(below.max(self.last), fspan)?;
-                    self.methods.push((field.clone(), fspan, self.in_block));
-                    chain = Expr::Call(field, args, fspan);
+                    if let Some(desugared) =
+                        self.desugar_method_call(chain.clone(), &field, call_args.clone(), fspan)
+                    {
+                        chain = desugared;
+                    } else {
+                        let mut args = vec![chain];
+                        args.extend(call_args);
+                        self.methods.push((field.clone(), fspan, self.in_block));
+                        chain = Expr::Call(field, args, fspan);
+                    }
                     continue;
                 }
                 return Err(SyntaxError {
@@ -481,6 +491,10 @@ impl Parser<'_> {
                 self.newline()?;
                 continue;
             }
+            if self.at_ident("let") && matches!(self.peek2(), TokenKind::Ident(_)) {
+                self.view_let_binding(&mut out, true)?;
+                break;
+            }
             self.node(&mut out)?;
         }
         if !saw_item {
@@ -491,6 +505,61 @@ impl Parser<'_> {
             });
         }
         Ok(out)
+    }
+
+    /// Parse a pure `let name = expr` binding inside a view block, lowered to a single-evaluation
+    /// `Node::Match(some(expr))` wrapping the remaining siblings (`LLP 1216.000` D5 §1).
+    #[inline(never)]
+    pub(super) fn view_let_binding(&mut self, out: &mut Vec<Node>, allow_empty: bool) -> R<()> {
+        let lspan = self.next().span;
+        let var = self.named_ident(lspan)?;
+        let ty = if self.eat_punct(":") {
+            Some(self.type_expr()?)
+        } else {
+            None
+        };
+        self.expect_punct("=")?;
+        let mut value = self.expr()?;
+        if let Some(ty) = ty {
+            value = Expr::Typed(Box::new(value), ty, lspan);
+        }
+        self.line_end()?;
+        let rest = if allow_empty {
+            self.view_rest_allow_empty()?
+        } else {
+            self.view_rest()?
+        };
+        self.record_extent(lspan);
+        out.push(Node::Match {
+            tag: 0,
+            subject: Expr::Some(Box::new(value), lspan),
+            some: (var, rest),
+            none: Vec::new(),
+            span: lspan,
+        });
+        Ok(())
+    }
+
+    fn view_rest_allow_empty(&mut self) -> R<Vec<Node>> {
+        let mut rest = Vec::new();
+        while self.block_more() {
+            if self.at_ident("empty")
+                && matches!(
+                    self.peek2(),
+                    TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof
+                )
+            {
+                self.next();
+                self.newline()?;
+                continue;
+            }
+            if self.at_ident("let") && matches!(self.peek2(), TokenKind::Ident(_)) {
+                self.view_let_binding(&mut rest, true)?;
+                break;
+            }
+            self.node(&mut rest)?;
+        }
+        Ok(rest)
     }
 
     pub(super) fn stmt_block(&mut self, action: Span) -> R<Vec<Stmt>> {
@@ -618,5 +687,251 @@ impl Parser<'_> {
         })();
         self.bracket_depth = self.bracket_depth.saturating_sub(1);
         res
+    }
+
+    /// Whether `field` is a bounded collection method added in Contract vNext (`LLP 1216.000` D2/D5).
+    pub(super) fn is_vnext_method(field: &str) -> bool {
+        matches!(
+            field,
+            "first"
+                | "sum"
+                | "sortBy"
+                | "toSorted"
+                | "toReversed"
+                | "find"
+                | "findIndex"
+                | "some"
+                | "every"
+                | "flatMap"
+                | "reduce"
+                | "get"
+                | "set"
+                | "has"
+                | "delete"
+                | "keys"
+                | "values"
+                | "entries"
+                | "add"
+        )
+    }
+
+    /// Lower vNext bounded collection methods onto existing Plan stdlib/opcodes for
+    /// 100% `P11` Rust/Web/Lean parity and 0 B `P9` cost on unused apps.
+    pub(super) fn desugar_method_call(
+        &mut self,
+        recv: Expr,
+        field: &str,
+        args: Vec<Expr>,
+        span: Span,
+    ) -> Option<Expr> {
+        match field {
+            "first" if args.is_empty() => Some(Expr::Call("first".into(), vec![recv], span)),
+            "sum" if args.is_empty() => Some(Expr::Call("sum".into(), vec![recv], span)),
+            "sortBy" | "toSorted" if matches!(args.len(), 1 | 2) => {
+                let mut all = vec![recv];
+                all.extend(args);
+                Some(Expr::Call("sortBy".into(), all, span))
+            }
+            "toReversed" if args.is_empty() => {
+                let idx_var = self.fresh("rev_i");
+                let cb = Expr::Arrow {
+                    params: vec!["_".into(), idx_var.clone()],
+                    body: Box::new(Expr::Ident(idx_var, span)),
+                    span,
+                };
+                Some(Expr::Call(
+                    "sortBy".into(),
+                    vec![recv, cb, Expr::Str("desc".into(), span)],
+                    span,
+                ))
+            }
+            "find" if args.len() == 1 => {
+                let cb = args.into_iter().next().unwrap();
+                let filtered = Expr::Call("filter".into(), vec![recv, cb], span);
+                Some(Expr::Call("first".into(), vec![filtered], span))
+            }
+            "findIndex" if args.len() == 1 => {
+                let cb = args.into_iter().next().unwrap();
+                let mapped = Expr::Call("map".into(), vec![recv, cb], span);
+                Some(Expr::Call(
+                    "indexOf".into(),
+                    vec![mapped, Expr::Bool(true, span)],
+                    span,
+                ))
+            }
+            "some" if args.len() == 1 => {
+                let cb = args.into_iter().next().unwrap();
+                let mapped = Expr::Call("map".into(), vec![recv, cb], span);
+                Some(Expr::Call(
+                    "includes".into(),
+                    vec![mapped, Expr::Bool(true, span)],
+                    span,
+                ))
+            }
+            "every" if args.len() == 1 => {
+                let cb = args.into_iter().next().unwrap();
+                let mapped = Expr::Call("map".into(), vec![recv, cb], span);
+                let has_false = Expr::Call(
+                    "includes".into(),
+                    vec![mapped, Expr::Bool(false, span)],
+                    span,
+                );
+                Some(Expr::Unary(UnOp::Not, Box::new(has_false), span))
+            }
+            "flatMap" if args.len() == 1 => {
+                let cb = args.into_iter().next().unwrap();
+                let mapped = Expr::Call("map".into(), vec![recv, cb], span);
+                Some(Expr::Call("flat".into(), vec![mapped], span))
+            }
+            "reduce" => {
+                let mut all = Vec::with_capacity(1 + args.len());
+                all.push(recv);
+                all.extend(args);
+                Some(Expr::Call(crate::REDUCE_CALL.into(), all, span))
+            }
+            "get" | "set" | "has" | "delete" | "keys" | "values" | "entries" | "add" => {
+                let mut all = Vec::with_capacity(1 + args.len());
+                all.push(recv);
+                all.extend(args);
+                Some(Expr::Call(
+                    format!("{}{field}", crate::COLL_METHOD_PREFIX),
+                    all,
+                    span,
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// Lower pure zero-opcode math helpers `abs(x)` and `clamp(x, lo, hi)` (`LLP 1216.000` D5).
+    pub(super) fn desugar_math_call(&mut self, name: &str, args: Vec<Expr>, span: Span) -> Expr {
+        match name {
+            "abs" if args.len() == 1 => {
+                let x = args.into_iter().next().unwrap();
+                let var = self.fresh("abs");
+                let neg = Expr::Binary(
+                    BinOp::Lt,
+                    Box::new(Expr::Ident(var.clone(), span)),
+                    Box::new(Expr::Number(0.0, span)),
+                    span,
+                );
+                let then = Expr::Unary(UnOp::Neg, Box::new(Expr::Ident(var.clone(), span)), span);
+                let otherwise = Expr::Binary(
+                    BinOp::Add,
+                    Box::new(Expr::Ident(var.clone(), span)),
+                    Box::new(Expr::Number(0.0, span)),
+                    span,
+                );
+                Expr::Let {
+                    name: var,
+                    value: Box::new(x),
+                    body: Box::new(Expr::Ternary(
+                        Box::new(neg),
+                        Box::new(then),
+                        Box::new(otherwise),
+                        span,
+                    )),
+                    span,
+                }
+            }
+            "clamp" if args.len() == 3 => {
+                let mut it = args.into_iter();
+                let x = it.next().unwrap();
+                let lo = it.next().unwrap();
+                let hi = it.next().unwrap();
+                let low_clamped = Expr::Call("max".into(), vec![x, lo], span);
+                Expr::Call("min".into(), vec![low_clamped, hi], span)
+            }
+            "reduce" => Expr::Call(crate::REDUCE_CALL.into(), args, span),
+            _ => Expr::Call(name.to_string(), args, span),
+        }
+    }
+
+    /// Parse `parseJson<T>(text)` (`LLP 1216.000` D5 §1), carrying `T` in a phantom typed argument.
+    #[inline(never)]
+    pub(super) fn parse_json_expr(&mut self, span: Span) -> R<Expr> {
+        self.expect_punct("<")?;
+        let ty = self.type_expr()?;
+        self.expect_punct(">")?;
+        self.expect_punct("(")?;
+        self.bracket_depth += 1;
+        let args = self.call_args();
+        self.bracket_depth = self.bracket_depth.saturating_sub(1);
+        let mut args = args?;
+        let carrier = Expr::Typed(
+            Box::new(Expr::None(span)),
+            TypeExpr::Option(Box::new(ty), span),
+            span,
+        );
+        args.push(carrier);
+        Ok(Expr::Call(crate::PARSE_JSON_CALL.into(), args, span))
+    }
+
+    /// Parse a shape-inferred record literal `{ field: expr, shorthand, }` (`LLP 1216.000` D5 §2).
+    pub(super) fn record_literal_expression(&mut self, span: Span) -> R<Expr> {
+        self.bracket_depth += 1;
+        let res = (|| {
+            let mut fields = Vec::new();
+            let mut deepest = 0usize;
+            while !self.at_punct("}") && !matches!(self.peek_kind(), TokenKind::Eof) {
+                let start = self.pos;
+                let (name, fspan) = self.field_name()?;
+                let value = if self.eat_punct(":") {
+                    self.expr()?
+                } else if self.at_punct(",") || self.at_punct("}") {
+                    let mut id = Expr::Ident(name.clone(), fspan);
+                    self.record_expression(start, &mut id);
+                    id
+                } else {
+                    self.expect_punct(":")?;
+                    self.expr()?
+                };
+                deepest = deepest.max(self.last);
+                let mut named = Expr::NamedArg(name, Box::new(value), fspan);
+                self.record_expression(start, &mut named);
+                fields.push(named);
+                if !self.eat_punct(",") {
+                    break;
+                }
+            }
+            self.expect_punct("}")?;
+            self.built(deepest, span)?;
+            Ok(Expr::Call(crate::RECORD_LIT_CALL.into(), fields, span))
+        })();
+        self.bracket_depth = self.bracket_depth.saturating_sub(1);
+        res
+    }
+
+    /// Parse a style row inside a parameterized `style Name(params)` block, allowing expressions
+    /// (`LLP 1216.000` D5 §3).
+    pub(super) fn style_expr_line(&mut self, owner: &str) -> R<Vec<Attr>> {
+        let mut attrs = Vec::new();
+        while !matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
+            let (aname, aspan) = match (self.peek_kind().clone(), self.peek2().clone()) {
+                (TokenKind::Ident(n), TokenKind::Punct("=")) => (n, self.next().span),
+                (other, _) => {
+                    return self.err(
+                        "syntax-expected-attr",
+                        format!(
+                            "expected `attr = expr` in `{owner}`, found {}",
+                            describe(&other)
+                        ),
+                    )
+                }
+            };
+            self.next();
+            self.unquoted_percent(&aname)?;
+            let value = self.attr_value()?;
+            self.unquoted_unit(&aname, &value)?;
+            self.record_extent(aspan);
+            attrs.push(Attr {
+                name: aname,
+                value,
+                span: aspan,
+                written: true,
+            });
+        }
+        self.newline()?;
+        Ok(attrs)
     }
 }

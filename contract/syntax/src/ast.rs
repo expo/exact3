@@ -435,7 +435,9 @@ impl UseName {
 pub struct StyleDecl {
     /// The name.
     pub name: String,
-    /// The rows, as attributes with literal values.
+    /// Optional parameters (`style optionChip(active: bool)`, `LLP 1216.000` D5 §3).
+    pub params: Vec<Param>,
+    /// The rows, as attributes (literal for unparameterized styles, expressions when parameterized).
     pub attrs: Vec<Attr>,
     /// Where.
     pub span: Span,
@@ -522,6 +524,8 @@ pub struct Field {
     pub name: String,
     /// Type.
     pub ty: TypeExpr,
+    /// Optional default expression (`LLP 1216.000` D5 §2).
+    pub default: Option<Expr>,
     /// Where.
     pub span: Span,
 }
@@ -540,13 +544,21 @@ pub enum TypeExpr {
     List(Box<TypeExpr>, Span),
     /// `T[N]`, a list of at most `N` items.
     BoundedList(Box<TypeExpr>, std::num::NonZeroU32, Span),
+    /// Deterministic insertion-order finite map `Map<K, V>` (`LLP 1216.000` D5 §1).
+    Map(Box<TypeExpr>, Box<TypeExpr>, Span),
+    /// Deterministic insertion-order finite set `Set<T>` (`LLP 1216.000` D5 §1).
+    Set(Box<TypeExpr>, Span),
 }
 impl TypeExpr {
     /// Whether this type carries a finite string vocabulary.
     pub fn contains_enum(&self) -> bool {
         match self {
             Self::Enum(..) => true,
-            Self::Option(t, _) | Self::List(t, _) | Self::BoundedList(t, _, _) => t.contains_enum(),
+            Self::Option(t, _)
+            | Self::List(t, _)
+            | Self::BoundedList(t, _, _)
+            | Self::Set(t, _) => t.contains_enum(),
+            Self::Map(k, v, _) => k.contains_enum() || v.contains_enum(),
             Self::Named(..) | Self::Id(..) => false,
         }
     }
@@ -558,7 +570,9 @@ impl TypeExpr {
             | TypeExpr::Named(_, s)
             | TypeExpr::Option(_, s)
             | TypeExpr::List(_, s)
-            | TypeExpr::BoundedList(_, _, s) => *s,
+            | TypeExpr::BoundedList(_, _, s)
+            | TypeExpr::Map(_, _, s)
+            | TypeExpr::Set(_, s) => *s,
         }
     }
 }

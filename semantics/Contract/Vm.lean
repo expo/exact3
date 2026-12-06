@@ -66,6 +66,8 @@ inductive Instr where
   | nativeProps (n : Nat)
   | map (off : Nat)
   | filter (off : Nat)
+  | fold (off : Nat)
+  | parseJson (ty : Nat)
   /-- `failure(x)` (LLP 1109 D3): `none`, or `some` of why it failed. -/
   | failureResource (r : Nat)
   | failedMutation (m : Nat)
@@ -155,6 +157,8 @@ what the runs so far kept; `base` the locals depth at the opcode; `caller`
 the operand stack it set aside. -/
 structure Callback where
   filter : Bool
+  fold : Bool := false
+  acc : Option Value := none
   start : Nat
   stop : Nat
   cur : Value
@@ -444,6 +448,27 @@ def exec (size : Nat) (env : Env) (i : Instr) (m : Machine) : Out :=
                  start := m.pc + 1, stop, cur := x, idx := 0, rest, out := [],
                  base := m.locals.length, caller := s } :: m.cbs })
     | _ => .error (.typeMismatch (match i with | .filter _ => "Filter" | _ => "Map"))
+  | .fold off =>
+    let stop := m.pc + 1 + off
+    if stop > size then .error .badJump else do
+    let (init, listVal, s) ← pop2 m.stack
+    match listVal with
+    | .list [] => do
+      let t ← jumpTo size m.cbs stop
+      .ok (.run { m with pc := t, stack := init :: s })
+    | .list (x :: rest) =>
+      .ok (.run { m with
+        pc := m.pc + 1, stack := [],
+        locals := m.locals ++ [init, x, .num (F64.ofNat 0)],
+        cbs := { filter := false, fold := true, acc := Option.some init,
+                 start := m.pc + 1, stop, cur := x, idx := 0, rest, out := [],
+                 base := m.locals.length, caller := s } :: m.cbs })
+    | _ => .error (.typeMismatch "Fold")
+  | .parseJson _ =>
+    let (v, _) ← pop1 m.stack
+    match v with
+    | .str _ => .error (.unsupported "ParseJson")
+    | _ => .error (.typeMismatch "ParseJson")
   | .add | .sub | .mul | .div | .rem | .lt | .le | .gt | .ge | .eq | .ne | .concat => do
     let (b, a, s) ← pop2 m.stack
     let v ← binary i a b
@@ -455,7 +480,17 @@ run the next item or push the list. -/
 def bodyEnd (c : Callback) (cbs : List Callback) (m : Machine) : Out :=
   match m.stack with
   | [v] =>
-    if m.locals.length ≠ c.base + 2 then .error .malformed else do
+    let arity := if c.fold then 3 else 2
+    if m.locals.length ≠ c.base + arity then .error .malformed else do
+    let locals := m.locals.take c.base
+    if c.fold then
+      match c.rest with
+      | x :: rest =>
+        .ok (.run { m with pc := c.start, stack := [],
+                           locals := locals ++ [v, x, .num (F64.ofNat (c.idx + 1))],
+                           cbs := { c with cur := x, idx := c.idx + 1, rest, acc := Option.some v } :: cbs })
+      | [] => .ok (.run { m with pc := c.stop, stack := v :: c.caller, locals, cbs })
+    else
     let kept ← if c.filter then
         match v with
         | .bool true => pure [c.cur]
@@ -463,7 +498,6 @@ def bodyEnd (c : Callback) (cbs : List Callback) (m : Machine) : Out :=
         | _ => .error (.typeMismatch "Filter")
       else pure [v]
     let out := c.out ++ kept
-    let locals := m.locals.take c.base
     match c.rest with
     | x :: rest =>
       .ok (.run { m with pc := c.start, stack := [],
@@ -640,6 +674,8 @@ def decode (pool : Pool) (bs : ByteArray) : Except String Code := do
       | "NativeProps" => pure (.nativeProps a0)
       | "Map" => do pure (.map (← off a0))
       | "Filter" => do pure (.filter (← off a0))
+      | "Fold" => do pure (.fold (← off a0))
+      | "ParseJson" => pure (.parseJson a0)
       | op => .error s!"opcode {op} at {pc}"
     out := out.push i
   if out.back? != Option.some .ret then .error "the body does not end with Return"
@@ -669,6 +705,7 @@ def Instr.text : Instr → String
   | .pendingResource r => s!"PendingResource {r}" | .pendingMutation m => s!"PendingMutation {m}"
   | .failedResource r => s!"FailedResource {r}" | .nativeProps n => s!"NativeProps {n}"
   | .map o => s!"Map +{o}" | .filter o => s!"Filter +{o}"
+  | .fold o => s!"Fold +{o}" | .parseJson t => s!"ParseJson {t}"
   | .failureResource r => s!"FailureResource {r}"
   | .failedMutation m => s!"FailedMutation {m}"
   | .failureMutation m => s!"FailureMutation {m}"

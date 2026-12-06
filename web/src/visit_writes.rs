@@ -508,7 +508,8 @@ impl Graph {
                 } else if callbacks.last().is_some_and(|&(end, _, _)| end == op.pc) {
                     let (_, list, kind) = callbacks.pop().unwrap();
                     let body = pop(&mut stack)?;
-                    locals.truncate(locals.len().checked_sub(2).ok_or_else(shape)?);
+                    let bound = if kind == Fold { 3 } else { 2 };
+                    locals.truncate(locals.len().checked_sub(bound).ok_or_else(shape)?);
                     stack.push(if !self.carried {
                         self.value([list, body])
                     } else if kind == Filter {
@@ -706,6 +707,15 @@ impl Graph {
                     locals.extend([list, if self.carried { self.clean } else { list }]);
                     continue;
                 }
+                Fold => {
+                    let init = pop(&mut stack)?;
+                    let list = pop(&mut stack)?;
+                    let joined = self.value([init, list]);
+                    callbacks.push((id, joined, op.op));
+                    locals.extend([init, list, if self.carried { self.clean } else { list }]);
+                    continue;
+                }
+                ParseJson => 1,
             };
             let start = stack.len().checked_sub(arity).ok_or_else(shape)?;
             let value = if carries {

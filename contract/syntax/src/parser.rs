@@ -725,10 +725,12 @@ impl Parser<'_> {
         })
     }
 
-    /// `style Name` then lines of `attr=literal` (LLP 1017 P6).
+    /// `style Name[(params)]` then lines of `attr=value` (LLP 1017 P6, LLP 1216.000 D5 §3).
     fn style(&mut self) -> R<StyleDecl> {
         let span = self.expect_word("style")?;
         let name = self.named_ident(span)?;
+        let params = self.parse_component_header_params()?;
+        let parameterized = !params.is_empty();
         self.newline()?;
         // A part's block (`::placeholder`) beside the rows (parts.rs).
         let owner = format!("style {name}");
@@ -738,13 +740,21 @@ impl Parser<'_> {
                 p.part(&format!("`{owner}`"), true, &mut attrs)
             } else if p.at_state() {
                 p.state_part(&format!("`{owner}`"), true, &mut attrs)
+            } else if parameterized {
+                attrs.extend(p.style_expr_line(&owner)?);
+                Ok(())
             } else {
                 attrs.extend(p.literal_line(&owner)?);
                 Ok(())
             }
         })?;
         unique_attrs(&attrs, &owner)?;
-        Ok(StyleDecl { name, attrs, span })
+        Ok(StyleDecl {
+            name,
+            params,
+            attrs,
+            span,
+        })
     }
 
     /// One line of `attr=literal` pairs, through its newline: a `style`'s
@@ -810,8 +820,18 @@ impl Parser<'_> {
             let (name, span) = p.field_name()?;
             p.expect_punct(":")?;
             let ty = p.type_expr()?;
+            let default = if p.eat_punct("=") {
+                Some(p.expr()?)
+            } else {
+                None
+            };
             p.newline()?;
-            Ok(Field { name, ty, span })
+            Ok(Field {
+                name,
+                ty,
+                default,
+                span,
+            })
         })?;
         for (index, field) in fields.iter().enumerate() {
             if let Some(first) = fields[..index]
@@ -885,6 +905,18 @@ impl Parser<'_> {
                     span,
                 });
                 TypeExpr::List(Box::new(inner), span)
+            }
+            "Map" if self.eat_punct("<") => {
+                let k = self.type_expr()?;
+                self.expect_punct(",")?;
+                let v = self.type_expr()?;
+                self.expect_punct(">")?;
+                TypeExpr::Map(Box::new(k), Box::new(v), span)
+            }
+            "Set" if self.eat_punct("<") => {
+                let inner = self.type_expr()?;
+                self.expect_punct(">")?;
+                TypeExpr::Set(Box::new(inner), span)
             }
             _ if name.starts_with(|c: char| c.is_ascii_uppercase()) && self.eat_punct(".") => {
                 let (member, _) = self.ident()?;
@@ -1041,8 +1073,16 @@ impl Parser<'_> {
         if self.at_ident("let") && matches!(self.peek2(), TokenKind::Ident(_)) {
             self.next();
             let (name, span) = self.ident()?;
+            let ty = if self.eat_punct(":") {
+                Some(self.type_expr()?)
+            } else {
+                None
+            };
             self.expect_punct("=")?;
-            let expr = self.expr()?;
+            let mut expr = self.expr()?;
+            if let Some(ty) = ty {
+                expr = Expr::Typed(Box::new(expr), ty, span);
+            }
             self.line_end()?;
             return Ok(Stmt::Let { name, expr, span });
         }

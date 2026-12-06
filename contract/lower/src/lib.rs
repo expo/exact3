@@ -29,6 +29,7 @@ mod buttons;
 mod cells;
 mod class;
 mod collection;
+mod collection_sections;
 mod components;
 pub use collection::check_collection_port;
 mod color_profile;
@@ -113,6 +114,7 @@ mod tools;
 mod type_tokens;
 mod values;
 pub mod var_tokens;
+mod vnext_ops;
 pub mod warning_rank;
 pub use shorthands::style_values;
 pub mod vocab;
@@ -261,7 +263,9 @@ pub(crate) struct Lowerer<'a> {
     pub actions: Vec<exact_plan::ActionsId>,
     /// The file's `style` declarations, by name (LLP 1017 P6).
     pub styles: BTreeMap<String, Vec<Attr>>,
+    pub style_params: BTreeMap<String, Vec<contract_syntax::Param>>,
     omitted_styles: BTreeMap<String, Vec<Attr>>,
+    synth_handlers: u32,
     /// Literal decoration rows and the aliases visible to each source file.
     pub decorations: BTreeMap<String, serde_json::Value>,
     pub decoration_scopes: BTreeMap<u32, Vec<(String, String)>>,
@@ -431,7 +435,9 @@ fn lower_with_sites(
         source_secrets: BTreeMap::new(),
         actions: Vec::new(),
         styles: BTreeMap::new(),
+        style_params: BTreeMap::new(),
         omitted_styles: BTreeMap::new(),
+        synth_handlers: 0,
         decorations: BTreeMap::new(),
         decoration_scopes: file.decoration_scopes.clone(),
         atoms: BTreeMap::new(),
@@ -557,75 +563,7 @@ fn lower_body<'a>(
     }
     l.declare_decorations(file)?;
     l.declare_atoms(file)?;
-    // Styles: rows only, literal only (the parser holds the second), by name.
-    for s in &file.styles {
-        for a in &s.attrs {
-            // A state part's row is checked as the row it is; `:active`
-            // targets resolve directly, and which rows a state takes is the
-            // fold's (`states`, LLP 1121 D8).
-            let target = if a.name == states::PRESS_OPACITY_TO {
-                None
-            } else {
-                tags::attr_valued(&a.name, &a.value).or_else(|| {
-                    contract_syntax::state::state_of(&a.name)
-                        .filter(|(_, row)| *row != states::PRESS_OPACITY_TO)
-                        .and_then(|(_, row)| tags::attr_valued(row, &a.value))
-                })
-            };
-            let hidden_press_opacity = contract_syntax::state::state_of(&a.name)
-                .map_or(a.name.as_str(), |(_, row)| row)
-                == states::PRESS_OPACITY_TO;
-            match target {
-                Some(tags::AttrTarget::Styles(_) | tags::AttrTarget::Flex | tags::AttrTarget::Shorthand) => {}
-                Some(tags::AttrTarget::Prop(p)) if p.styleable() => {} // LLP 1069.011 D12, 1081 Q3
-                // A list's projection, chosen when the view compiles from its class's rows
-                // with its own; `grouped::style` keeps it to a `list` after the expansion.
-                Some(tags::AttrTarget::Prop(exact_kernel::PropId::ListStyle)) => {}
-                Some(_) => l.errors.push(LowerError {
-                    id: "lower-style-attr",
-                    message: format!(
-                        "`{}` cannot be in `style {}`: a style holds style rows and styleable props (`backgroundMaterial`, `glassGroup`, `buttonStyle`, a list's `listStyle`) only — no `testId`, no handlers, no other props",
-                        a.name, s.name
-                    ),
-                    span: a.span,
-                }),
-                None => {
-                    let hint = hidden_press_opacity
-                        .then(|| "; the press's opacity is `opacity` in an `:active` part (LLP 1121 D8)".to_string())
-                        .or_else(|| fields::placeholder_hint(&a.name))
-                        .or_else(|| lint::css_hint(&a.name))
-                        .or_else(|| tags::renamed(&a.name).map(|n| {
-                            if n.starts_with(":active ") { lint::active_migration_hint(&a.name, n) }
-                            else { format!("; `{}` is spelled `{n}` here", a.name) }
-                        }))
-                        .or_else(|| tags::similar_attr(&a.name, true).map(|n| format!("; did you mean `{n}`?")))
-                        .unwrap_or_default();
-                    l.errors.push(LowerError {
-                        id: "lower-unknown-attr",
-                        message: format!("`style {}` has no attribute `{}`{hint}", s.name, a.name),
-                        span: a.span,
-                    });
-                }
-            }
-        }
-        let capture = l
-            .sites
-            .as_ref()
-            .is_some_and(|sites| sites.capture_omissions);
-        let (kept, omitted) = l.partition_inherited(&s.attrs, capture);
-        if omitted.is_empty() {
-            l.omitted_styles.remove(&s.name);
-        } else {
-            l.omitted_styles.insert(s.name.clone(), omitted);
-        }
-        if l.styles.insert(s.name.clone(), kept).is_some() {
-            l.errors.push(LowerError {
-                id: "lower-style-duplicate",
-                message: format!("`style {}` is declared twice", s.name),
-                span: s.span,
-            });
-        }
-    }
+    l.declare_styles(file);
     // Each component's parts and the rows its classes bring them (LLP 1139 D2).
     l.check_anatomy(file);
     let refused = l.declare_keyframes(file);
@@ -914,6 +852,20 @@ impl<'a> Lowerer<'a> {
                 self.b
                     .list_with_maximum(e, t.list_maximum().and_then(std::num::NonZeroU32::new))
             }
+            Ty::Set(inner) => {
+                let e = self.ty_id(inner)?;
+                self.b.list(e)
+            }
+            Ty::Map(k, v) => {
+                let entry = self.ty_id(&Ty::MapEntry(k.clone(), v.clone()))?;
+                self.b.list(entry)
+            }
+            Ty::MapEntry(k, v) => {
+                let kt = self.ty_id(k)?;
+                let vt = self.ty_id(v)?;
+                let name = format!("__MapEntry_{}_{}", kt.0, vt.0);
+                self.b.record(&name, &[("key", kt), ("value", vt)])
+            }
             Ty::Record(name) => {
                 if let Some(id) = self.ty_ids.get(name) {
                     return Ok(*id);
@@ -939,7 +891,7 @@ impl<'a> Lowerer<'a> {
         })
     }
     /// A tag's fixed row value as a constant body, built once per compile.
-    fn fixed(&mut self, style: bool, value: &'static str) -> Code {
+    pub(crate) fn fixed(&mut self, style: bool, value: &'static str) -> Code {
         if let Some(code) = self.fixed.get(&(style, value)) {
             return *code;
         }
@@ -1018,14 +970,25 @@ impl<'a> Lowerer<'a> {
                 let group = parent_tag == Some("dl") && tables::is_div(step.tag);
                 let in_dl_group = std::mem::replace(&mut self.in_dl_group, group);
                 let route_entry_var = self.route_entry_var.take();
-                let lowered = self.nodes(
-                    step.children.as_ref(),
-                    Some(step.id),
-                    arm,
-                    scope,
-                    locals,
-                    Some(step.tag),
-                );
+                let lowered = if step.virtualized_sections {
+                    self.lower_virtualized_sections(
+                        step.children.as_ref(),
+                        step.id,
+                        arm,
+                        scope,
+                        locals,
+                        step.tag,
+                    )
+                } else {
+                    self.nodes(
+                        step.children.as_ref(),
+                        Some(step.id),
+                        arm,
+                        scope,
+                        locals,
+                        Some(step.tag),
+                    )
+                };
                 self.route_entry_var = route_entry_var;
                 self.site_parent = site_parent;
                 self.in_dl_group = in_dl_group;

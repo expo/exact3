@@ -206,7 +206,9 @@ pub fn ty(t: &Ty) -> String {
         Ty::Bool => ".bool".into(),
         Ty::Unit => ".unit".into(),
         Ty::Option(t) => format!("(.option {})", ty(t)),
-        Ty::List(t) => format!("(.list {})", ty(t)),
+        Ty::List(t) | Ty::Set(t) => format!("(.list {})", ty(t)),
+        Ty::Map(k, v) => format!("(.list {})", ty(&Ty::MapEntry(k.clone(), v.clone()))),
+        Ty::MapEntry(..) => "(.record \"__MapEntry\")".into(),
         Ty::Record(s) | Ty::TaggedEnum(s) => format!("(.record {})", string(s)),
         Ty::BoundedList(..) | Ty::Action(_) | Ty::Unknown => ".unknown".into(),
     }
@@ -225,7 +227,12 @@ fn lean_zero(t: &Ty, shapes: &contract_types::Shapes) -> String {
         ),
         Ty::Bool => "(.bool false)".into(),
         Ty::Option(_) => ".none".into(),
-        Ty::List(_) | Ty::BoundedList(_, _) => "(.list [])".into(),
+        Ty::List(_) | Ty::BoundedList(_, _) | Ty::Map(..) | Ty::Set(_) => "(.list [])".into(),
+        Ty::MapEntry(k, v) => format!(
+            "(.record \"__MapEntry\" .none [(\"key\", {}), (\"value\", {})])",
+            lean_zero(k, shapes),
+            lean_zero(v, shapes)
+        ),
         Ty::Record(name) => {
             let fields: Vec<String> = shapes
                 .map

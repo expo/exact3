@@ -142,12 +142,12 @@ structs! {
     PlatformWords { platform, package, words }
     UseDecl { names, namespace, path, span }
     UseName { name, alias, span }
-    StyleDecl { name, attrs, span }
+    StyleDecl { name, params, attrs, span }
     ShapeDecl { name, fields, span }
     EnumDecl { name, variants, span }
     VariantDecl { name, fields, span }
     EnumMatchArm { qualifier, variant, or_variants, wildcard, guard, bindings, body, span }
-    Field { name, ty, span }
+    Field { name, ty, default, span }
     Component { name, props, injects, provides, slot, states, persist, derives, resources,
         mutations, actions, tools, requires, properties, tasks, sequences, view, params, anatomy, members, span }
     RequiresClause { expr, span }
@@ -252,8 +252,14 @@ impl VisitSpans for TypeExpr {
             Self::Enum(_, span) | Self::Id(_, _, span) | Self::Named(_, span) => visit(span),
             Self::Option(inner, span)
             | Self::List(inner, span)
-            | Self::BoundedList(inner, _, span) => {
+            | Self::BoundedList(inner, _, span)
+            | Self::Set(inner, span) => {
                 inner.visit_spans(visit);
+                visit(span);
+            }
+            Self::Map(k, v, span) => {
+                k.visit_spans(visit);
+                v.visit_spans(visit);
                 visit(span);
             }
         }

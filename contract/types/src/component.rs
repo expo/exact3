@@ -557,6 +557,21 @@ fn expression_call(c: &Component, name: &str) -> Option<Span> {
         .or_else(|| in_nodes(&c.view, name))
 }
 
+/// Collect concrete `(action_name, bound_args)` arms from a handler attribute,
+/// traversing conditional handlers `cond ? actA : actB` and skipping `none`.
+fn collect_handler_arms<'a>(expr: &'a Expr, out: &mut Vec<(&'a str, &'a [Expr])>) {
+    match expr {
+        Expr::Ident(n, _) => out.push((n, &[])),
+        Expr::Call(n, args, _) => out.push((n, args)),
+        Expr::Ternary(_, yes, no, _) => {
+            collect_handler_arms(yes, out);
+            collect_handler_arms(no, out);
+        }
+        Expr::None(_) => {}
+        _ => {}
+    }
+}
+
 /// The attributes whose value is a handler: an action named, or called
 /// with its leading arguments (lowering's `AttrTarget::Handler`).
 pub(crate) fn handler_attr(name: &str) -> bool {
@@ -736,53 +751,51 @@ fn refine_params_from_view(
                     });
                 for a in attrs {
                     if handler_attr(&a.name) {
-                        let (name, args): (&str, &[Expr]) = match &a.value {
-                            Expr::Ident(n, _) => (n, &[]),
-                            Expr::Call(n, args, _) => (n, args),
-                            _ => continue,
-                        };
-                        if let Some(ai) = names.actions.get(name).copied() {
-                            for (i, arg) in args.iter().enumerate() {
-                                if i < ct.actions[ai].len() {
-                                    let t = infer(arg, scope, shapes)?;
-                                    let constrained = ct.actions[ai][i].contains_enum()
-                                        || (c.actions[ai].params[i].ty.is_some()
-                                            && ct.actions[ai][i].contains_list_maximum());
-                                    if constrained
-                                        && !checks::accepts_expr(
-                                            &ct.actions[ai][i],
-                                            arg,
-                                            &t,
-                                            scope,
-                                            shapes,
-                                        )
-                                    {
-                                        return err(
-                                            "type-argument",
-                                            format!(
-                                                "`{name}` expects `{}`, given `{t}`",
-                                                ct.actions[ai][i]
-                                            ),
-                                            arg.span(),
-                                        );
-                                    }
-                                    if constrained {
-                                        continue;
-                                    }
-                                    if let Some(u) = ct.actions[ai][i].unify(&t) {
-                                        ct.actions[ai][i] = u;
+                        let mut arms = Vec::new();
+                        collect_handler_arms(&a.value, &mut arms);
+                        for (name, args) in arms {
+                            if let Some(ai) = names.actions.get(name).copied() {
+                                for (i, arg) in args.iter().enumerate() {
+                                    if i < ct.actions[ai].len() {
+                                        let t = infer(arg, scope, shapes)?;
+                                        let constrained = ct.actions[ai][i].contains_enum()
+                                            || (c.actions[ai].params[i].ty.is_some()
+                                                && ct.actions[ai][i].contains_list_maximum());
+                                        if constrained
+                                            && !checks::accepts_expr(
+                                                &ct.actions[ai][i],
+                                                arg,
+                                                &t,
+                                                scope,
+                                                shapes,
+                                            )
+                                        {
+                                            return err(
+                                                "type-argument",
+                                                format!(
+                                                    "`{name}` expects `{}`, given `{t}`",
+                                                    ct.actions[ai][i]
+                                                ),
+                                                arg.span(),
+                                            );
+                                        }
+                                        if constrained {
+                                            continue;
+                                        }
+                                        if let Some(u) = ct.actions[ai][i].unify(&t) {
+                                            ct.actions[ai][i] = u;
+                                        }
                                     }
                                 }
-                            }
-                            // A parameter left to this handler to type has
-                            // nothing to type it: said here, at the `type`,
-                            // not as a parameter nothing calls.
-                            if bound_type
-                                && matches!(a.name.as_str(), "change" | "input")
-                                && args.len() < ct.actions[ai].len()
-                                && ct.actions[ai].last().is_some_and(|t| !t.is_complete())
-                            {
-                                return err(
+                                // A parameter left to this handler to type has
+                                // nothing to type it: said here, at the `type`,
+                                // not as a parameter nothing calls.
+                                if bound_type
+                                    && matches!(a.name.as_str(), "change" | "input")
+                                    && args.len() < ct.actions[ai].len()
+                                    && ct.actions[ai].last().is_some_and(|t| !t.is_complete())
+                                {
+                                    return err(
                                     "type-cannot-infer",
                                     format!(
                                         "cannot infer what `{}=` carries to `{name}`: this `input`'s `type` is neither a literal nor a choice between text fields' (`shown ? \"text\" : \"password\"`)",
@@ -793,115 +806,120 @@ fn refine_params_from_view(
                                         .find(|t| t.name == "type")
                                         .map_or(a.span, |t| t.span),
                                 );
-                            }
-                            // Event payloads: change/input/key/message are
-                            // strings (a checkbox's are bools); hover is
-                            // whether the pointer is over.
-                            let event = contract_syntax::typed_event(&a.name, payload_control);
-                            let mut payload = match a.name.as_str() {
-                                "navigate" if event == "framenavigate" => vec![],
-                                "change" | "input" if bound_type => vec![],
-                                "change" | "input" if checkbox => vec![Ty::Bool],
-                                "change" | "input" if range => vec![Ty::Number],
-                                "change" | "input" if file => {
-                                    vec![Ty::List(Box::new(Ty::Record("Picked".into())))]
                                 }
-                                "change"
-                                | "input"
-                                | "keydown"
-                                | "key"
-                                | "keycapture"
-                                | "keyup"
-                                | "message"
-                                | "navigate"
-                                | "error"
-                                | "pictureinpictureerror" => {
-                                    vec![Ty::String]
+                                // Event payloads: change/input/key/message are
+                                // strings (a checkbox's are bools); hover is
+                                // whether the pointer is over.
+                                let event = contract_syntax::typed_event(&a.name, payload_control);
+                                let mut payload = match a.name.as_str() {
+                                    "navigate" if event == "framenavigate" => vec![],
+                                    "change" | "input" if bound_type => vec![],
+                                    "change" | "input" if checkbox => vec![Ty::Bool],
+                                    "change" | "input" if range => vec![Ty::Number],
+                                    "change" | "input" if file => {
+                                        vec![Ty::List(Box::new(Ty::Record("Picked".into())))]
+                                    }
+                                    "change"
+                                    | "input"
+                                    | "keydown"
+                                    | "key"
+                                    | "keycapture"
+                                    | "keyup"
+                                    | "message"
+                                    | "navigate"
+                                    | "error"
+                                    | "pictureinpictureerror" => {
+                                        vec![Ty::String]
+                                    }
+                                    "timeupdate" | "durationchange" => vec![Ty::Number],
+                                    "hover" | "fullscreenchange" => vec![Ty::Bool],
+                                    "select" if field => vec![Ty::Record("InputEvent".into())],
+                                    "select" => vec![Ty::Record("MarkdownSelection".into())],
+                                    // A drag's numbers and a drop's keys, as
+                                    // analysis's `handler_arity` counts them
+                                    // (LLP 1057 §1.1).
+                                    "scroll" | "pan" | "panrelease" | "heightrelease"
+                                    | "resize" => {
+                                        vec![Ty::Number, Ty::Number]
+                                    }
+                                    "transformgeometry" => vec![Ty::Number; 4],
+                                    "transformrelease" => vec![Ty::Number; 6],
+                                    "reorderdrop" => {
+                                        vec![Ty::String, Ty::Option(Box::new(Ty::String))]
+                                    }
+                                    _ => vec![],
+                                };
+                                // Then the event's record, when the action
+                                // declares one more parameter (`event_record`)
+                                // of its type or none: another type there is an
+                                // argument left unbound, analysis's arity
+                                // refusal (`handler_accepts`).
+                                if let Some(record) = crate::event_record(event) {
+                                    let n = args.len() + payload.len() + 1;
+                                    let fits = ct.actions[ai].len() == n
+                                        && match &ct.actions[ai][n - 1] {
+                                            Ty::Unknown => true,
+                                            Ty::Record(r) => r == record,
+                                            _ => false,
+                                        };
+                                    if fits {
+                                        payload.push(Ty::Record(record.into()));
+                                    }
                                 }
-                                "timeupdate" | "durationchange" => vec![Ty::Number],
-                                "hover" | "fullscreenchange" => vec![Ty::Bool],
-                                "select" if field => vec![Ty::Record("InputEvent".into())],
-                                "select" => vec![Ty::Record("MarkdownSelection".into())],
-                                // A drag's numbers and a drop's keys, as
-                                // analysis's `handler_arity` counts them
-                                // (LLP 1057 §1.1).
-                                "scroll" | "pan" | "panrelease" | "heightrelease" | "resize" => {
-                                    vec![Ty::Number, Ty::Number]
-                                }
-                                "transformgeometry" => vec![Ty::Number; 4],
-                                "transformrelease" => vec![Ty::Number; 6],
-                                "reorderdrop" => vec![Ty::String, Ty::Option(Box::new(Ty::String))],
-                                _ => vec![],
-                            };
-                            // Then the event's record, when the action
-                            // declares one more parameter (`event_record`)
-                            // of its type or none: another type there is an
-                            // argument left unbound, analysis's arity
-                            // refusal (`handler_accepts`).
-                            if let Some(record) = crate::event_record(event) {
-                                let n = args.len() + payload.len() + 1;
-                                let fits = ct.actions[ai].len() == n
-                                    && match &ct.actions[ai][n - 1] {
-                                        Ty::Unknown => true,
-                                        Ty::Record(r) => r == record,
-                                        _ => false,
-                                    };
-                                if fits {
-                                    payload.push(Ty::Record(record.into()));
-                                }
-                            }
-                            // The payload types the last parameters. When
-                            // their count is off, it may land on the wrong
-                            // ones (a `reorderdrop` action's third, not a
-                            // `ReorderEvent`): a clash there is no type
-                            // mistake but analysis's arity refusal, which
-                            // spells what fits. This stage says it for an
-                            // action the miscount leaves untyped
-                            // (`check_component`), as analysis never runs
-                            // then. A bound `type` leaves the payload
-                            // unknown, its count too.
-                            let counted = args.len() + payload.len() == ct.actions[ai].len();
-                            let unknown = payload.is_empty()
-                                && bound_type
-                                && matches!(a.name.as_str(), "change" | "input");
-                            if !counted && !unknown && !miscounted.iter().any(|(i, _)| *i == ai) {
-                                let params: Vec<(String, Ty)> = (c.actions[ai].params.iter())
-                                    .map(|p| p.name.clone())
-                                    .zip(ct.actions[ai].iter().cloned())
-                                    .collect();
-                                let arg_types: Vec<Option<Ty>> =
-                                    args.iter().map(|x| infer(x, scope, shapes).ok()).collect();
-                                let message = crate::handler_arity_message(
-                                    &a.name,
-                                    payload_control,
-                                    name,
-                                    args,
-                                    &params,
-                                    &arg_types,
-                                );
-                                let (id, span) = ("analyze-handler-arity", a.span);
-                                miscounted.push((ai, TypeError { id, message, span }));
-                            }
-                            let start = ct.actions[ai].len().saturating_sub(payload.len());
-                            for (offset, ty) in payload.into_iter().enumerate() {
-                                let last = start + offset;
-                                if args.len() < ct.actions[ai].len() && last < ct.actions[ai].len()
+                                // The payload types the last parameters. When
+                                // their count is off, it may land on the wrong
+                                // ones (a `reorderdrop` action's third, not a
+                                // `ReorderEvent`): a clash there is no type
+                                // mistake but analysis's arity refusal, which
+                                // spells what fits. This stage says it for an
+                                // action the miscount leaves untyped
+                                // (`check_component`), as analysis never runs
+                                // then. A bound `type` leaves the payload
+                                // unknown, its count too.
+                                let counted = args.len() + payload.len() == ct.actions[ai].len();
+                                let unknown = payload.is_empty()
+                                    && bound_type
+                                    && matches!(a.name.as_str(), "change" | "input");
+                                if !counted && !unknown && !miscounted.iter().any(|(i, _)| *i == ai)
                                 {
-                                    let declared = ct.actions[ai][last].clone();
-                                    let bounded = c.actions[ai].params[last].ty.is_some()
-                                        && declared.contains_list_maximum();
-                                    let Some(unified) = declared.unify(&ty).filter(|_| {
-                                        !(declared.contains_enum() || bounded)
-                                            || checks::can_unify(&declared, &ty)
-                                    }) else {
-                                        if !counted {
-                                            continue;
-                                        }
-                                        // LLP 1116.018: a repair that only
-                                        // retyped the parameter dropped the
-                                        // guard on a radio's deselection.
-                                        let param = &c.actions[ai].params[last].name;
-                                        let keep = match (&ty, &declared) {
+                                    let params: Vec<(String, Ty)> = (c.actions[ai].params.iter())
+                                        .map(|p| p.name.clone())
+                                        .zip(ct.actions[ai].iter().cloned())
+                                        .collect();
+                                    let arg_types: Vec<Option<Ty>> =
+                                        args.iter().map(|x| infer(x, scope, shapes).ok()).collect();
+                                    let message = crate::handler_arity_message(
+                                        &a.name,
+                                        payload_control,
+                                        name,
+                                        args,
+                                        &params,
+                                        &arg_types,
+                                    );
+                                    let (id, span) = ("analyze-handler-arity", a.span);
+                                    miscounted.push((ai, TypeError { id, message, span }));
+                                }
+                                let start = ct.actions[ai].len().saturating_sub(payload.len());
+                                for (offset, ty) in payload.into_iter().enumerate() {
+                                    let last = start + offset;
+                                    if args.len() < ct.actions[ai].len()
+                                        && last < ct.actions[ai].len()
+                                    {
+                                        let declared = ct.actions[ai][last].clone();
+                                        let bounded = c.actions[ai].params[last].ty.is_some()
+                                            && declared.contains_list_maximum();
+                                        let Some(unified) = declared.unify(&ty).filter(|_| {
+                                            !(declared.contains_enum() || bounded)
+                                                || checks::can_unify(&declared, &ty)
+                                        }) else {
+                                            if !counted {
+                                                continue;
+                                            }
+                                            // LLP 1116.018: a repair that only
+                                            // retyped the parameter dropped the
+                                            // guard on a radio's deselection.
+                                            let param = &c.actions[ai].params[last].name;
+                                            let keep = match (&ty, &declared) {
                                             (Ty::String, Ty::Number) => format!(
                                                 ", and read the number with `match parseNumber({param})`"
                                             ),
@@ -916,7 +934,7 @@ fn refine_params_from_view(
                                             ),
                                             _ => String::new(),
                                         };
-                                        return err(
+                                            return err(
                                             "type-handler-payload",
                                             format!(
                                                 "declare `{param}: {ty}` in `{}`{keep}: `{}=` passes its captured arguments, then its payload, a `{ty}`, which lands on `{param}`, declared `{declared}`",
@@ -924,8 +942,10 @@ fn refine_params_from_view(
                                             ),
                                             a.span,
                                         );
-                                    };
-                                    ct.actions[ai][last] = if bounded { declared } else { unified };
+                                        };
+                                        ct.actions[ai][last] =
+                                            if bounded { declared } else { unified };
+                                    }
                                 }
                             }
                         }
@@ -1057,6 +1077,7 @@ pub(crate) fn state_type(s: &Binding, scope: &Scope, shapes: &Shapes) -> Result<
         return infer(&s.expr, scope, shapes).map(without_inferred_maxima);
     };
     let declared = shapes.resolve_value(declared, &format!("state `{}`", s.name))?;
+    super::records::hint_record_lit(&declared, value, shapes);
     let t = infer(value, scope, shapes)?;
     super::fits(&declared, &t, value, scope, shapes).ok_or_else(|| TypeError {
         id: "type-state-initializer",

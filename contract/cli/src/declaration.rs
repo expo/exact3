@@ -216,6 +216,7 @@ fn keyed_fields(shape: &str, keys: &Map<String, Value>, span: Span) -> Result<Ve
             Ok(Field {
                 name: key.clone(),
                 ty: TypeExpr::Option(Box::new(type_expr(ty, span)?), span),
+                default: None,
                 span,
             })
         })
@@ -248,6 +249,7 @@ fn fields(map: &Map<String, Value>, span: Span) -> Result<Vec<Field>, String> {
             Ok(Field {
                 name: name.clone(),
                 ty: type_expr(ty, span)?,
+                default: None,
                 span,
             })
         })
@@ -520,6 +522,7 @@ fn member_decl(
         options: vec![Field {
             name: member.to_owned(),
             ty: type_expr(&options, span)?,
+            default: None,
             span,
         }],
         words: Vec::new(),

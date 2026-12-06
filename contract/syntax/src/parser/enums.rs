@@ -32,6 +32,7 @@ impl Parser<'_> {
                     fields.push(Field {
                         name: fname,
                         ty,
+                        default: None,
                         span: fspan,
                     });
                     if !p.eat_punct(",") {

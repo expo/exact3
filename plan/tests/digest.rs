@@ -30,8 +30,16 @@ fn prose_edits_at_every_depth_preserve_the_generated_digest() {
         exact_plan::EXTENDED_FORMAT_DIGEST
     );
     assert_eq!(
-        format_digest::digest(value),
+        format_digest::components_digest(value.clone()),
         exact_plan::COMPONENTS_FORMAT_DIGEST
+    );
+    assert_eq!(
+        format_digest::vnext_digest(value.clone()),
+        exact_plan::VNEXT_FORMAT_DIGEST
+    );
+    assert_eq!(
+        format_digest::digest(value),
+        exact_plan::VNEXT_COMPONENTS_FORMAT_DIGEST
     );
 }
 

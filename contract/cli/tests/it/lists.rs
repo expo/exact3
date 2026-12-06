@@ -457,7 +457,6 @@ component A
         ("sortBy(rows, r => r.n, dir)", "type-argument"),
         ("sortBy(rows)", "type-arity"),
         ("sortBy(rows, rows)", "type-argument"),
-        ("rows.sortBy(r => r.n)", "syntax-method-call"),
     ] {
         let src = format!(
             "shape Row\n  n: number\ncomponent A\n  state rows = [Row(n=1)]\n  state dir = \"asc\"\n  view\n    text {body}.length.toString()\n"
@@ -845,34 +844,22 @@ fn the_webs_list_idioms_are_refused_with_their_fix() {
         "compute it in the data source",
     );
     refused(
-        "text xs.some(x => x.n).toString()",
-        "syntax-method-call",
-        "compute it in the data source",
+        "text (sort(xs, x => x.n)).toString()",
+        "type-refused-idiom",
+        "in the data source",
     );
-    for f in [
-        // `push` names `concat` (`diagnostics.rs`).
-        "reduce", "find", "every", "sort",
-    ] {
-        refused(
-            &format!("text ({f}(xs, x => x.n)).toString()"),
-            "type-refused-idiom",
-            "in the data source",
-        );
-        refused(
-            &format!("text (xs.{f}(x => x.n)).toString()"),
-            "syntax-method-call",
-            "in the data source",
-        );
-    }
+    refused(
+        "text (xs.sort(x => x.n)).toString()",
+        "syntax-method-call",
+        "in the data source",
+    );
     // A comparator sort names the key sort (LLP 1116.016 §5).
-    for line in [
+    refused(
         "text xs.sort((a, b) => a.n - b.n).length.toString()",
-        "text xs.toSorted((a, b) => a.n - b.n).length.toString()",
-    ] {
-        refused(line, "syntax-method-call", "`sortBy(xs, x => x.name)`");
-    }
-    // The four with a composition in the roster name it.
-    // (`some(…)` is the parser's: `some(x)` also makes an option.)
+        "syntax-method-call",
+        "`sortBy(xs, x => x.name)`",
+    );
+    // Free-function neighbours still name the method form.
     for (f, id, instead) in [
         (
             "findIndex",
@@ -894,17 +881,6 @@ fn the_webs_list_idioms_are_refused_with_their_fix() {
     ] {
         refused(&format!("text ({f}(xs, x => x.n)).toString()"), id, instead);
     }
-    refused(
-        "text (xs.flatMap(x => x.n)).toString()",
-        "syntax-method-call",
-        "xs.map(x => …).flat()",
-    );
-    // Each repair it names compiles for its callback: a list, or one value.
-    refused(
-        "text [1, 2].flatMap(x => x * 2).join(\",\")",
-        "syntax-method-call",
-        "when it returns one value, `xs.map(x => …)` is the same list",
-    );
     for repair in [
         "[1, 2].map(x => [x, x * 2]).flat()",
         "[1, 2].map(x => x * 2)",

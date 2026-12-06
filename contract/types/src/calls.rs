@@ -38,6 +38,27 @@ pub(super) fn infer_call(
     if let Some(t) = failure::check(name, args, span, scope, shapes) {
         return t;
     }
+    if name == contract_syntax::RECORD_LIT_CALL {
+        return records::infer_record_lit(args, span, scope, shapes);
+    }
+    if name == contract_syntax::REDUCE_CALL {
+        return super::vnext_ops::infer_reduce(args, span, scope, shapes);
+    }
+    if name == contract_syntax::PARSE_JSON_CALL {
+        return super::vnext_ops::infer_parse_json(args, span, scope, shapes);
+    }
+    if matches!(
+        name,
+        contract_syntax::MAP_EMPTY_CALL
+            | contract_syntax::SET_EMPTY_CALL
+            | contract_syntax::MAP_FROM_CALL
+            | contract_syntax::SET_FROM_CALL
+    ) {
+        return super::vnext_ops::infer_coll_ctor(name, args, span, scope, shapes);
+    }
+    if let Some(method) = name.strip_prefix(contract_syntax::COLL_METHOD_PREFIX) {
+        return super::vnext_ops::infer_coll_method(method, args, span, scope, shapes);
+    }
     if records::is_record_call(name, shapes) {
         return records::infer_record(name, args, span, scope, shapes);
     }
@@ -51,6 +72,7 @@ pub(super) fn infer_call(
             );
         }
         for (i, (arg, want)) in args.iter().zip(params).enumerate() {
+            records::hint_record_lit(want, arg, shapes);
             let t = infer(arg, scope, shapes)?;
             if !checks::accepts_expr(want, arg, &t, scope, shapes) {
                 let hint = ids::mismatch_hint(want, &t);

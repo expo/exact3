@@ -53,10 +53,12 @@ pub mod records;
 pub mod routes;
 mod selection;
 mod shadows;
+mod styles;
 mod surface_arguments;
 use surface_arguments::SurfaceArguments;
 mod tagged_enums;
 mod tasks;
+mod vnext_ops;
 pub use bounds::MAX_TYPE_DEPTH;
 pub use payload::{handler_arity_message, handler_parameters, handler_signature};
 pub use selection::event_record;
@@ -98,6 +100,12 @@ pub enum Ty {
     List(Box<Ty>),
     /// A list with a statically known maximum.
     BoundedList(Box<Ty>, u32),
+    /// Deterministic insertion-order finite map `Map<K, V>`.
+    Map(Box<Ty>, Box<Ty>),
+    /// Deterministic insertion-order finite set `Set<T>`.
+    Set(Box<Ty>),
+    /// One entry of `Map.entries()`, with `.key` and `.value` fields.
+    MapEntry(Box<Ty>, Box<Ty>),
     /// A shape, by name.
     Record(String),
     /// An action reference with its parameter types.
@@ -126,7 +134,8 @@ impl Ty {
     pub fn is_complete(&self) -> bool {
         match self {
             Ty::Unknown => false,
-            Ty::Option(t) | Ty::List(t) | Ty::BoundedList(t, _) => t.is_complete(),
+            Ty::Option(t) | Ty::List(t) | Ty::BoundedList(t, _) | Ty::Set(t) => t.is_complete(),
+            Ty::Map(k, v) | Ty::MapEntry(k, v) => k.is_complete() && v.is_complete(),
             Ty::Action(ps) => ps.iter().all(Ty::is_complete),
             _ => true,
         }
@@ -232,6 +241,12 @@ pub struct Shapes {
     pub route_param_kinds: BTreeMap<(String, String), contract_syntax::RouteParamKindAst>,
     /// Shape name → fields in order.
     pub map: BTreeMap<String, Vec<(String, Ty)>>,
+    /// Shape name → field name → default expression (`LLP 1216.000` D5 §2).
+    pub shape_defaults: BTreeMap<String, BTreeMap<String, Expr>>,
+    /// Span → resolved shape name for shape-inferred `{ ... }` record literals.
+    pub(crate) resolved_records: Arc<std::sync::Mutex<BTreeMap<Span, String>>>,
+    /// Declared `style` parameter signatures: name → `(param_name, ty, has_default)`.
+    pub style_params: BTreeMap<String, Vec<(String, Ty, bool)>>,
     /// Declared payload-bearing `enum`s: name → variants `(variant, [(field, ty)])`.
     pub tagged_enums: BTreeMap<String, Vec<TaggedEnumVariant>>,
     /// The shapes the app declares, which `Shape(field=…)` builds
@@ -317,6 +332,29 @@ impl Shapes {
             TypeExpr::BoundedList(inner, maximum, _) => {
                 Ty::BoundedList(Box::new(self.resolve_unbounded(inner)?), maximum.get())
             }
+            TypeExpr::Map(k, v, span) => {
+                let kt = self.resolve_unbounded(k)?;
+                if !vnext_ops::is_scalar_key(&kt) {
+                    return err(
+                        "type-map-key",
+                        format!("`Map<K, V>` key must be a scalar type (string, number, bool, enum, or Id), given `{kt}`"),
+                        *span,
+                    );
+                }
+                let vt = self.resolve_unbounded(v)?;
+                Ty::Map(Box::new(kt), Box::new(vt))
+            }
+            TypeExpr::Set(inner, span) => {
+                let et = self.resolve_unbounded(inner)?;
+                if !vnext_ops::is_scalar_key(&et) {
+                    return err(
+                        "type-set-element",
+                        format!("`Set<T>` element must be a scalar type (string, number, bool, enum, or Id), given `{et}`"),
+                        *span,
+                    );
+                }
+                Ty::Set(Box::new(et))
+            }
         })
     }
 
@@ -328,6 +366,15 @@ impl Shapes {
             .enumerate()
             .find(|(_, (n, _))| n == name)
             .map(|(i, (_, ty))| (i, ty))
+    }
+
+    /// The declared shape a `{ ... }` record literal at `span` resolved to.
+    pub fn resolved_record(&self, span: Span) -> Option<String> {
+        self.resolved_records
+            .lock()
+            .expect("resolved records lock")
+            .get(&span)
+            .cloned()
     }
 }
 
@@ -840,6 +887,9 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                     Some((_, ft)) => ft.clone(),
                     None => return Err(shapes.unknown_field(shape, field, *span)),
                 },
+                Ty::Map(..) | Ty::Set(..) if field == "size" => Ty::Number,
+                Ty::MapEntry(k, _) if field == "key" => (**k).clone(),
+                Ty::MapEntry(_, v) if field == "value" => (**v).clone(),
                 other => {
                     // `xs.length`, `xs.map`: the web's properties and methods.
                     let fix = match field.as_str() {
@@ -1001,6 +1051,9 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             infer(body, &inner, shapes)?
         }
         Expr::Typed(value, ty, span) => {
+            if let Ok(want) = shapes.resolve(ty) {
+                records::hint_record_lit(&want, value, shapes);
+            }
             let t = infer(value, scope, shapes)?;
             ascribe(&t, value, ty, shapes, *span, scope)?
         }
@@ -1141,6 +1194,31 @@ pub fn check_declarations(
     for decl in &file.enums {
         shapes.bounded(&Ty::TaggedEnum(decl.name.clone()), decl.span)?;
     }
+    for s in &file.shapes {
+        for f in &s.fields {
+            if let Some(def) = &f.default {
+                let (_, want) = shapes.field(&s.name, &f.name).expect("field resolved");
+                let want = want.clone();
+                records::hint_record_lit(&want, def, &shapes);
+                let have = infer(def, &Scope::default(), &shapes)?;
+                if !checks::accepts_expr(&want, def, &have, &Scope::default(), &shapes) {
+                    return err(
+                        "type-shape-default",
+                        format!(
+                            "default for field `{}` of shape `{}` expects `{want}`, given `{have}`",
+                            f.name, s.name
+                        ),
+                        def.span(),
+                    );
+                }
+                shapes
+                    .shape_defaults
+                    .entry(s.name.clone())
+                    .or_default()
+                    .insert(f.name.clone(), def.clone());
+            }
+        }
+    }
     shapes.collections = collections::declare(file, &shapes)?;
     shapes.refused = collections::unheld_fields(file, &shapes);
     // `fn`s (LLP 1017 P5): signatures first, then each body in a scope of
@@ -1198,6 +1276,7 @@ pub fn check_declarations(
                 .map(|(i, p)| (p.name.clone(), Ref::Local(i as u32), params[i].clone()))
                 .collect(),
         );
+        records::hint_record_lit(ret, &f.body, &shapes);
         let t = infer(&f.body, &scope, &shapes)?;
         if !checks::accepts_expr(ret, &f.body, &t, &scope, &shapes) {
             return err(
@@ -1208,6 +1287,7 @@ pub fn check_declarations(
         }
     }
     checks::check_function_cycles(file)?;
+    styles::declare_and_check(file, &mut shapes)?;
     Ok(shapes)
 }
 

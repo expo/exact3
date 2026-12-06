@@ -110,6 +110,77 @@ fn decode_with(
     shaped(plan, ty, json.as_ref(), "record", 0)
 }
 
+/// Strictly parse and validate a JSON string against closed type `ty` (`LLP 1216.000` D5).
+/// Returns `None` on malformed JSON, type mismatch, unknown enum variant, or missing required field.
+pub(crate) fn parse_json_value(plan: &Plan, ty: TypesId, text: &str) -> Option<Value> {
+    if text.len() > MAX_BYTES {
+        return None;
+    }
+    let mut reader = Reader { text, at: 0 };
+    let json = reader.value(0).ok()?;
+    reader.space();
+    if reader.at != text.len() {
+        return None;
+    }
+    decode_strict(plan, ty, Some(&json), 0)
+}
+
+fn decode_strict(plan: &Plan, ty: TypesId, json: Option<&Json>, depth: usize) -> Option<Value> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
+    let row = plan.type_(ty);
+    match (row.kind, json) {
+        (TypeKind::Number, Some(Json::Scalar(Value::Number(n)))) if n.is_finite() => {
+            Some(Value::Number(*n))
+        }
+        (TypeKind::Bool, Some(Json::Scalar(Value::Bool(b)))) => Some(Value::Bool(*b)),
+        (TypeKind::String, Some(Json::Scalar(v @ exact_plan::str_value!()))) => {
+            let s = v.as_str()?;
+            if row.fields.len > 0 {
+                let valid = row.fields.iter().any(|f| plan.str(plan.field(f).name) == s);
+                if !valid {
+                    return None;
+                }
+            }
+            Some(v.clone())
+        }
+        (TypeKind::Unit, Some(Json::Null)) => Some(Value::Unit),
+        (TypeKind::Option, None | Some(Json::Null)) => Some(Value::NONE),
+        (TypeKind::Option, Some(v)) => Some(Value::some(decode_strict(
+            plan,
+            row.elem?,
+            Some(v),
+            depth + 1,
+        )?)),
+        (TypeKind::List, Some(Json::Array(items))) => {
+            if plan.list_length_violation(ty, items.len()).is_some() {
+                return None;
+            }
+            let elem = row.elem?;
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(decode_strict(plan, elem, Some(item), depth + 1)?);
+            }
+            Some(Value::list(out))
+        }
+        (TypeKind::Record, Some(Json::Object(fields))) => {
+            let mut out = Vec::with_capacity(row.fields.len as usize);
+            for f in row.fields.iter() {
+                let field = plan.field(f);
+                let name = plan.str(field.name);
+                let val = fields.get(name);
+                if val.is_none() && plan.type_(field.ty).kind != TypeKind::Option {
+                    return None;
+                }
+                out.push(decode_strict(plan, field.ty, val, depth + 1)?);
+            }
+            Some(Value::record(out))
+        }
+        _ => None,
+    }
+}
+
 fn shaped(
     plan: &Plan,
     ty: TypesId,

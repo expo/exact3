@@ -694,20 +694,17 @@ fn check_handler(
     view: &View<'_>,
 ) -> Result<(), AnalyzeError> {
     let (name, args) = match value {
+        Expr::None(_) => return Ok(()),
+        Expr::Ternary(_, yes, no, _) => {
+            check_handler(attr, yes, scope, span, control, view)?;
+            return check_handler(attr, no, scope, span, control, view);
+        }
         Expr::Ident(n, _) => (n.as_str(), &[][..]),
         Expr::Call(n, args, _) => (n.as_str(), args.as_slice()),
-        // A handler chosen by a condition is one action that chooses (LLP 1156.002 D8).
-        Expr::Ternary(..) => {
-            return err(
-                "analyze-handler-shape",
-                format!("`{attr}=` needs an action name or `action(args)`, not a condition: write one action that chooses, `action pick {{ if cond {{ a() }} else {{ b() }} }}`, and `{attr}=pick`"),
-                span,
-            )
-        }
         _ => {
             return err(
                 "analyze-handler-shape",
-                format!("`{attr}=` needs an action name or `action(args)`"),
+                format!("`{attr}=` needs an action name, `action(args)`, or `cond ? actA : actB`"),
                 span,
             )
         }

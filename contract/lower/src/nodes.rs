@@ -30,6 +30,7 @@ pub(super) struct ElementStep<'n> {
     /// D8's `lower-state-target`): 1 a cell list's, 3 a grouped list's
     /// (its sections' group's); 0 none.
     pub(super) rows: u8,
+    pub(super) virtualized_sections: bool,
 }
 
 impl Lowerer<'_> {
@@ -109,15 +110,14 @@ impl Lowerer<'_> {
                     .map(|e| (exact_kernel::StyleId::TextColor, e)),
             )
             .collect();
-        let styles = |name: &str| self.styles.get(name).map(Vec::as_slice);
         let mut class_choices = std::collections::BTreeMap::new();
-        let (class_label, mut expanded) = crate::class::rows_mapped(
-            attrs,
-            &styles,
-            &unwritten,
-            self.sites.is_some().then_some(&mut class_choices),
-        )?
-        .unzip();
+        let (class_label, mut expanded) = self
+            .expand_style_rows(
+                attrs,
+                &unwritten,
+                self.sites.is_some().then_some(&mut class_choices),
+            )?
+            .unzip();
         if let (Some(rows), Some(card)) = (&mut expanded, shadow_part) {
             grouped::shadow::class_rows(rows, card);
         }
@@ -179,7 +179,12 @@ impl Lowerer<'_> {
         let expanded = match &mut expanded {
             Some(rows) => {
                 rows.splice(0..0, sheet.iter().cloned());
-                rows.extend(attrs.iter().filter(|a| a.name != "class").cloned());
+                rows.extend(
+                    attrs
+                        .iter()
+                        .filter(|a| a.name != "class" && !crate::class::is_style_ref_attr(a))
+                        .cloned(),
+                );
                 rows.as_slice()
             }
             None if !sheet.is_empty() => {
@@ -664,7 +669,10 @@ impl Lowerer<'_> {
         // the authored list: `expanded` is rewritten above (an
         // animation shorthand and its longhands compose), so a
         // position in it does not say whose an attribute is.
-        let own: Vec<&Attr> = attrs.iter().filter(|a| a.name != "class").collect();
+        let own: Vec<&Attr> = attrs
+            .iter()
+            .filter(|a| a.name != "class" && !crate::class::is_style_ref_attr(a))
+            .collect();
         let refused: Vec<&str> = own
             .iter()
             .filter(|a| native::refused(tag, a).is_some())
@@ -1279,6 +1287,8 @@ impl Lowerer<'_> {
         } else {
             std::borrow::Cow::Borrowed(authored_children.as_slice())
         };
+        let virtualized_sections =
+            crate::collection_sections::needs_section_synthesis(tag, expanded, children.as_ref());
         Ok(ElementStep {
             id,
             children,
@@ -1317,6 +1327,7 @@ impl Lowerer<'_> {
             } else {
                 0
             },
+            virtualized_sections,
         })
     }
 }

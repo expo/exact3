@@ -67,7 +67,7 @@ use crate::bytes::{Reader, Writer, MAX_COUNT};
 use crate::{
     ActionsId, BindingKind, Code, FetchesId, FieldsId, Opcode, Operand, Plan, PlanError,
     RegionKind, RegionsId, SlotsId, Stdlib, StrId, TypeKind, TypesId, EXTENDED_FORMAT_DIGEST,
-    FORMAT_DIGEST, FORMAT_VERSION,
+    FORMAT_DIGEST, FORMAT_VERSION, VNEXT_FORMAT_DIGEST,
 };
 use alloc::{
     borrow::ToOwned,
@@ -776,7 +776,7 @@ impl Declaration {
                 let offset = site.statement_offset as usize;
                 while code.position() < offset {
                     let (op, target) = instruction(&mut code, &mut 0).ok_or_else(statement)?;
-                    if matches!(op, Opcode::Map | Opcode::Filter) {
+                    if matches!(op, Opcode::Map | Opcode::Filter | Opcode::Fold) {
                         callback_end = callback_end.max(target.unwrap_or(0) as usize);
                     }
                 }
@@ -1030,6 +1030,7 @@ fn instruction(reader: &mut Reader<'_>, visits: &mut u32) -> Option<(Opcode, Opt
                         | Opcode::JumpIfNone
                         | Opcode::Map
                         | Opcode::Filter
+                        | Opcode::Fold
                 ) =>
             {
                 target = Some(reader.u32().ok()?);
@@ -1155,7 +1156,10 @@ impl<'a> Body<'a> {
             return Err(PlanError::UnsupportedVersion(version));
         }
         let digest = reader.u64()?;
-        if digest != FORMAT_DIGEST && digest != EXTENDED_FORMAT_DIGEST {
+        if digest != FORMAT_DIGEST
+            && digest != EXTENDED_FORMAT_DIGEST
+            && digest != VNEXT_FORMAT_DIGEST
+        {
             return Err(PlanError::FormatDigestMismatch {
                 expected: FORMAT_DIGEST,
                 actual: digest,

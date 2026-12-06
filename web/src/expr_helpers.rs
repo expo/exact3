@@ -29,10 +29,11 @@ pub(crate) enum Helper {
     CheckedList,
     Finite,
     Data,
+    ParseJson,
 }
 
 impl Helper {
-    pub(crate) const ALL: [Self; 16] = [
+    pub(crate) const ALL: [Self; 17] = [
         Self::Equal,
         Self::Slice,
         Self::Number,
@@ -49,6 +50,7 @@ impl Helper {
         Self::CheckedList,
         Self::Finite,
         Self::Data,
+        Self::ParseJson,
     ];
 
     pub(crate) fn require(self, plan: &Plan) {
@@ -94,6 +96,74 @@ impl Helper {
             ),
             Self::Finite => include_str!("finite.js"),
             Self::Data => include_str!("dataset.js"),
+            Self::ParseJson => concat!(
+                "const $bad={},$parseJson=(t,s)=>{let v;try{v=JSON.parse(t)}catch{return null}",
+                "const ok=(x,d,p)=>{if(p>32)return $bad;",
+                "if(d==='n')return typeof x==='number'&&isFinite(x)?x:$bad;",
+                "if(d==='b')return typeof x==='boolean'?x:$bad;",
+                "if(d==='s')return typeof x==='string'?x:$bad;",
+                "if(d==='u')return x===null?undefined:$bad;",
+                "if(d[0]==='e')return typeof x==='string'&&d.indexOf(x,1)>0?x:$bad;",
+                "if(d[0]==='o')return x===null?null:ok(x,d[1],p+1);",
+                "if(d[0]==='l'){if(!Array.isArray(x)||(d[2]&&x.length>d[2]))return $bad;const o=[];for(const i of x){const r=ok(i,d[1],p+1);if(r===$bad)return $bad;o.push(r)}return o}",
+                "if(d[0]==='r'){if(!x||typeof x!=='object'||Array.isArray(x))return $bad;const o=[];for(let i=1;i<d.length;i++){const [k,fs]=d[i];const has=Object.prototype.hasOwnProperty.call(x,k);if(!has){if(Array.isArray(fs)&&fs[0]==='o'){o.push(null);continue}return $bad}const r=ok(x[k],fs,p+1);if(r===$bad)return $bad;o.push(r)}return o}",
+                "return $bad};const r=ok(v,s,0);return r===$bad?null:r};"
+            ),
+        }
+    }
+}
+
+/// Encode a closed Plan type as a compact JS schema descriptor for `$parseJson`.
+pub(crate) fn json_schema(plan: &Plan, ty: exact_plan::TypesId, depth: usize) -> String {
+    if depth > 32 {
+        return "'u'".into();
+    }
+    let row = plan.type_(ty);
+    match row.kind {
+        exact_plan::TypeKind::Number => "'n'".into(),
+        exact_plan::TypeKind::Bool => "'b'".into(),
+        exact_plan::TypeKind::Unit => "'u'".into(),
+        exact_plan::TypeKind::String => {
+            if row.fields.len > 0 {
+                let variants: Vec<String> = row
+                    .fields
+                    .iter()
+                    .map(|f| crate::resource::quote(plan.str(plan.field(f).name)))
+                    .collect();
+                format!("['e',{}]", variants.join(","))
+            } else {
+                "'s'".into()
+            }
+        }
+        exact_plan::TypeKind::Option => {
+            let elem = row
+                .elem
+                .map(|e| json_schema(plan, e, depth + 1))
+                .unwrap_or_else(|| "'u'".into());
+            format!("['o',{elem}]")
+        }
+        exact_plan::TypeKind::List => {
+            let elem = row
+                .elem
+                .map(|e| json_schema(plan, e, depth + 1))
+                .unwrap_or_else(|| "'u'".into());
+            let max = plan.list_maximum(ty).map_or(0, std::num::NonZeroU32::get);
+            format!("['l',{elem},{max}]")
+        }
+        exact_plan::TypeKind::Record => {
+            let fields: Vec<String> = row
+                .fields
+                .iter()
+                .map(|f| {
+                    let field = plan.field(f);
+                    format!(
+                        "[{},{}]",
+                        crate::resource::quote(plan.str(field.name)),
+                        json_schema(plan, field.ty, depth + 1)
+                    )
+                })
+                .collect();
+            format!("['r',{}]", fields.join(","))
         }
     }
 }
@@ -111,15 +181,15 @@ pub(crate) fn function_helper(f: Stdlib) -> Option<Helper> {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Helpers(u16);
+pub(crate) struct Helpers(u32);
 
 impl Helpers {
     pub(crate) fn with(self, helper: Helper) -> Self {
-        Self(self.0 | 1 << helper as u8)
+        Self(self.0 | 1u32 << helper as u8)
     }
 
     fn has(self, helper: Helper) -> bool {
-        self.0 & (1 << helper as u8) != 0
+        self.0 & (1u32 << helper as u8) != 0
     }
 
     pub(crate) fn union(self, other: Self) -> Self {

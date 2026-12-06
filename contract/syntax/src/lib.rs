@@ -66,6 +66,32 @@ pub use spans::VisitSpans;
 pub use test_steps::{CallFailure, FetchFailure};
 pub use walk::{Binds, Walk};
 
+/// Synthetic call head emitted for shape-inferred record literals `{ k: v, … }`
+/// (`LLP 1216.000` D5 §2); resolved to a declared shape during type checking.
+pub const RECORD_LIT_CALL: &str = "@record";
+
+/// Synthetic call head for bounded `list.reduce(init, (acc, x[, i]) => …)` (`LLP 1216.000` D5 §1).
+pub const REDUCE_CALL: &str = "@reduce";
+
+/// Synthetic call head for closed-schema `parseJson<T>(text)` (`LLP 1216.000` D5 §1).
+pub const PARSE_JSON_CALL: &str = "@parseJson";
+
+/// Synthetic call head for `Map.empty()`.
+pub const MAP_EMPTY_CALL: &str = "@mapEmpty";
+
+/// Synthetic call head for `Set.empty()`.
+pub const SET_EMPTY_CALL: &str = "@setEmpty";
+
+/// Synthetic call head for `Map.from(entries)`.
+pub const MAP_FROM_CALL: &str = "@mapFrom";
+
+/// Synthetic call head for `Set.from(items)`.
+pub const SET_FROM_CALL: &str = "@setFrom";
+
+/// Prefix for Map/Set method calls (`@coll.get`, `@coll.set`, `@coll.has`, `@coll.delete`,
+/// `@coll.keys`, `@coll.values`, `@coll.entries`, `@coll.add`).
+pub const COLL_METHOD_PREFIX: &str = "@coll.";
+
 /// A token range in one source file. Lines and byte columns are 1-based.
 /// Expression extents describe nodes in the parsed file.
 /// The expression occurrence carried by a rewritten span is unspecified.
@@ -326,6 +352,8 @@ impl std::fmt::Display for TypeExpr {
             TypeExpr::Option(t, _) => write!(f, "option<{t}>"),
             TypeExpr::List(t, _) => write!(f, "{t}[]"),
             TypeExpr::BoundedList(t, max, _) => write!(f, "{t}[{max}]"),
+            TypeExpr::Map(k, v, _) => write!(f, "Map<{k}, {v}>"),
+            TypeExpr::Set(t, _) => write!(f, "Set<{t}>"),
         }
     }
 }

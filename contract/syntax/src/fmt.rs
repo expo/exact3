@@ -457,8 +457,16 @@ impl<'a> Layout<'a> {
                     3
                 }
             }
-            TypeExpr::Option(inner, _) => {
+            TypeExpr::Option(inner, _) | TypeExpr::Set(inner, _) => {
                 let end = self.ty(inner);
+                self.type_angles.insert(self.tokens[start + 1].span);
+                self.type_angles.insert(self.tokens[end].span);
+                end + 1
+            }
+            TypeExpr::Map(k, v, _) => {
+                let mid = self.ty(k);
+                let _ = mid;
+                let end = self.ty(v);
                 self.type_angles.insert(self.tokens[start + 1].span);
                 self.type_angles.insert(self.tokens[end].span);
                 end + 1

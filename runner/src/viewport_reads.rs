@@ -217,6 +217,7 @@ impl Reads {
                         | Opcode::JumpIfNone
                         | Opcode::Map
                         | Opcode::Filter
+                        | Opcode::Fold
                 )
             })
             .map(|i| i.args[0] as usize)

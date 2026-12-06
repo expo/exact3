@@ -25,11 +25,15 @@ impl Parser<'_> {
         }
     }
 
-    fn view_rest(&mut self) -> R<Vec<Node>> {
+    pub(super) fn view_rest(&mut self) -> R<Vec<Node>> {
         let mut out = Vec::new();
         // Push into the destination directly to keep a large Node result off
         // each recursive frame.
         while self.block_more() {
+            if self.at_ident("let") && matches!(self.peek2(), TokenKind::Ident(_)) {
+                self.view_let_binding(&mut out, false)?;
+                break;
+            }
             self.node(&mut out)?;
         }
         Ok(out)

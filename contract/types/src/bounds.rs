@@ -20,9 +20,11 @@ impl Shapes {
     /// shape not yet measured counts 1, the least it can be.
     pub fn depth(&self, t: &Ty) -> u32 {
         match t {
-            Ty::Option(inner) | Ty::List(inner) | Ty::BoundedList(inner, _) => {
+            Ty::Option(inner) | Ty::List(inner) | Ty::BoundedList(inner, _) | Ty::Set(inner) => {
                 1 + self.depth(inner)
             }
+            Ty::Map(k, v) => 2 + self.depth(k).max(self.depth(v)),
+            Ty::MapEntry(k, v) => 1 + self.depth(k).max(self.depth(v)),
             Ty::Record(name) | Ty::TaggedEnum(name) => self.depths.get(name).copied().unwrap_or(1),
             _ => 0,
         }
@@ -36,9 +38,21 @@ impl Shapes {
         /// The shape `t` holds, with the options and lists around it.
         fn leaf(mut t: &Ty) -> (u32, Option<&str>) {
             let mut wrappers = 0;
-            while let Ty::Option(inner) | Ty::List(inner) | Ty::BoundedList(inner, _) = t {
+            while let Ty::Option(inner)
+            | Ty::List(inner)
+            | Ty::BoundedList(inner, _)
+            | Ty::Set(inner) = t
+            {
                 wrappers += 1;
                 t = inner;
+            }
+            if let Ty::Map(_, v) = t {
+                let (w, s) = leaf(v);
+                return (wrappers + 2 + w, s);
+            }
+            if let Ty::MapEntry(_, v) = t {
+                let (w, s) = leaf(v);
+                return (wrappers + 1 + w, s);
             }
             match t {
                 Ty::Record(name) | Ty::TaggedEnum(name) => (wrappers, Some(name)),

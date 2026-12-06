@@ -264,11 +264,16 @@ impl Asm {
         self.jump_like(Opcode::JumpIfNone, label)
     }
 
-    /// Pop a list and run the callback body that follows, up to `end`, once
-    /// per item (LLP 1017.003 D5): `Map` or `Filter`.
+    /// Parse a JSON string against a closed type (`LLP 1216.000` D5).
+    pub fn parse_json(&mut self, ty: TypesId) -> &mut Self {
+        self.op(Opcode::ParseJson, &[Arg::Idx(ty.0)])
+    }
+
+    /// Pop a list (and initial accumulator for `Fold`) and run the callback body
+    /// that follows, up to `end`, once per item (LLP 1017.003 D5, LLP 1216.000 D5).
     pub fn each_item(&mut self, op: Opcode, end: Label) -> &mut Self {
         assert!(
-            matches!(op, Opcode::Map | Opcode::Filter),
+            matches!(op, Opcode::Map | Opcode::Filter | Opcode::Fold),
             "{op:?} has no body"
         );
         self.jump_like(op, end)

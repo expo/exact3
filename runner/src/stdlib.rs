@@ -301,6 +301,21 @@ fn call_value(
         }
         Stdlib::Max => Value::Number(js_max(num(0)?, num(1)?)),
         Stdlib::Min => Value::Number(js_min(num(0)?, num(1)?)),
+        // @ref LLP 1216.000 D5 — JS Math.pow / Math.sqrt IEEE-754 parity.
+        Stdlib::Pow => {
+            let (a, b) = (num(0)?, num(1)?);
+            let out = if b.is_nan() {
+                f64::NAN
+            } else if b == 0.0 {
+                1.0
+            } else if a.abs() == 1.0 && b.is_infinite() {
+                f64::NAN
+            } else {
+                a.powf(b)
+            };
+            Value::Number(out)
+        }
+        Stdlib::Sqrt => Value::Number(num(0)?.sqrt()),
         Stdlib::T => unreachable!("interpolation is bounded by call"),
         Stdlib::Slice | Stdlib::ReplaceAll | Stdlib::ToLowerCase | Stdlib::ToUpperCase => {
             unreachable!("strings are bounded by call")

@@ -290,18 +290,27 @@ pub trait Host<V> {
     fn kept(&mut self, e: Self::Extent, v: &V, pc: usize) -> Result<Self::Extent, Trap>;
     /// The list a callback built, of size `e`.
     fn collected(&mut self, out: Vec<V>, e: Self::Extent) -> V;
+    /// Parse a JSON string strictly against closed type `ty`, returning `some(val)` or `none`.
+    fn parse_json(&mut self, ty: u64, text: V, pc: usize) -> Result<V, Trap>;
 }
 
-/// A `Map` or `Filter` in progress (LLP 1017.003 D5): its callback body is
-/// `start..end`, run once per item with the item and its index bound as
-/// locals `locals` and `locals + 1`, on an operand stack of its own (the
-/// caller's is kept in `caller`), so a body can neither read nor drop what
-/// its caller left, nor drop a local it did not bind.
+/// Which callback loop an active [`Callback`] is executing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallbackKind {
+    /// `Map`: collect each body result.
+    Map,
+    /// `Filter`: keep each item whose body leaves `true`.
+    Filter,
+    /// `Fold`: thread accumulator `(acc, item, index)` across items (`LLP 1216.000` D5).
+    Fold,
+}
+
+/// A `Map`, `Filter`, or `Fold` in progress (LLP 1017.003 D5, LLP 1216.000 D5).
 pub struct Callback<V, E> {
     /// The opcode's offset.
     pub pc: usize,
-    /// `Filter`, not `Map`.
-    pub filter: bool,
+    /// Which callback kind is running.
+    pub kind: CallbackKind,
     /// The body's first instruction.
     pub start: usize,
     /// Where the body ends.
@@ -312,8 +321,10 @@ pub struct Callback<V, E> {
     pub len: usize,
     /// The item being run.
     pub next: usize,
-    /// What the runs so far kept.
+    /// What the runs so far kept (`Map` / `Filter`).
     pub out: Vec<V>,
+    /// Current accumulator (`Fold` only).
+    pub acc: Option<V>,
     /// `out`'s size.
     pub extent: E,
     /// The locals depth at the opcode.
@@ -405,52 +416,66 @@ fn item<V: Val>(list: &V, next: usize, pc: usize) -> Result<V, Trap> {
     }
 }
 
-/// Bind the callback's item `next` and its index, counting the run.
+/// Bind the callback's locals for item `next`, counting the run.
 fn begin<V: Val, H: Host<V>>(
     host: &mut H,
-    c: &Callback<V, H::Extent>,
+    c: &mut Callback<V, H::Extent>,
     locals: &mut Vec<V>,
 ) -> Result<(), Trap> {
     host.steps(1, c.pc)?;
     let x = item(&c.list, c.next, c.pc)?;
+    if c.kind == CallbackKind::Fold {
+        let acc = c.acc.take().ok_or(Trap::Malformed { pc: c.pc })?;
+        locals.push(acc);
+    }
     locals.push(x);
     locals.push(V::index(c.next));
     Ok(())
 }
 
 /// The innermost callback's body (callback `k`, the last) ends: collect
-/// what the run left, then run the next item or push the list. The callback
-/// is updated where it is (it is a large value to move once per item) and
-/// popped only when its list is done.
+/// what the run left, then run the next item or push the result.
 fn body_end<V: Val, H: Host<V>>(
     host: &mut H,
     m: &mut Machine<V, H::Extent>,
     k: usize,
 ) -> Result<(), Trap> {
     let pc = m.callbacks[k].end;
+    let bound = if m.callbacks[k].kind == CallbackKind::Fold {
+        3
+    } else {
+        2
+    };
     // One value left, every local it bound dropped.
-    if m.stack.len() != 1 || m.locals.len() != m.callbacks[k].locals + 2 {
+    if m.stack.len() != 1 || m.locals.len() != m.callbacks[k].locals + bound {
         return Err(Trap::Malformed { pc });
     }
     let v = pop(&mut m.stack, pc)?;
     let c = &mut m.callbacks[k];
-    let kept = if c.filter {
-        match v.kind() {
-            Kind::Bool(true) => Some(item(&c.list, c.next, c.pc)?),
-            Kind::Bool(false) => None,
-            _ => {
-                return Err(Trap::TypeMismatch {
-                    pc: c.pc,
-                    op: Opcode::Filter,
-                })
+    match c.kind {
+        CallbackKind::Fold => {
+            c.acc = Some(v);
+        }
+        CallbackKind::Filter => {
+            let kept = match v.kind() {
+                Kind::Bool(true) => Some(item(&c.list, c.next, c.pc)?),
+                Kind::Bool(false) => None,
+                _ => {
+                    return Err(Trap::TypeMismatch {
+                        pc: c.pc,
+                        op: Opcode::Filter,
+                    })
+                }
+            };
+            if let Some(v) = kept {
+                c.extent = host.kept(c.extent, &v, c.pc)?;
+                c.out.push(v);
             }
         }
-    } else {
-        Some(v)
-    };
-    if let Some(v) = kept {
-        c.extent = host.kept(c.extent, &v, c.pc)?;
-        c.out.push(v);
+        CallbackKind::Map => {
+            c.extent = host.kept(c.extent, &v, c.pc)?;
+            c.out.push(v);
+        }
     }
     m.locals.truncate(c.locals);
     c.next += 1;
@@ -463,11 +488,11 @@ fn body_end<V: Val, H: Host<V>>(
         return Err(Trap::Malformed { pc });
     };
     m.stack = c.caller;
-    // A filter that kept every item is that list, shared.
-    let v = if c.filter && c.out.len() == c.len {
-        c.list
-    } else {
-        host.collected(c.out, c.extent)
+    let v = match c.kind {
+        CallbackKind::Fold => c.acc.ok_or(Trap::Malformed { pc })?,
+        // A filter that kept every item is that list, shared.
+        CallbackKind::Filter if c.out.len() == c.len => c.list,
+        _ => host.collected(c.out, c.extent),
     };
     m.stack.push(v);
     Ok(())
@@ -690,8 +715,8 @@ pub fn exec<V: Val, H: Host<V>>(
             m.stack.truncate(at);
             m.stack.push(v);
         }
-        // @ref LLP 1017.003 D5 — a callback body follows inline, to `end`.
-        Opcode::Map | Opcode::Filter => {
+        // @ref LLP 1017.003 D5 / LLP 1216.000 D5 — a callback body follows inline, to `end`.
+        Opcode::Map | Opcode::Filter | Opcode::Fold => {
             let start = m.pos;
             if a0 < start as u64 || a0 > host.code_len() as u64 {
                 return Err(Trap::BadJump {
@@ -700,6 +725,11 @@ pub fn exec<V: Val, H: Host<V>>(
                 });
             }
             let end = a0 as usize;
+            let init = if matches!(op, Opcode::Fold) {
+                Some(pop(&mut m.stack, pc)?)
+            } else {
+                None
+            };
             let list = pop(&mut m.stack, pc)?;
             let len = match list.kind() {
                 Kind::List(items) => items.len(),
@@ -707,21 +737,27 @@ pub fn exec<V: Val, H: Host<V>>(
             };
             if len == 0 {
                 m.pos = jump_to(host.code_len(), &m.callbacks, a0, pc)?;
-                m.stack.push(list);
+                m.stack.push(init.unwrap_or(list));
                 return Ok(None);
             }
             let caller = core::mem::take(&mut m.stack);
-            let filter = matches!(op, Opcode::Filter);
-            let c = Callback {
+            let kind = match op {
+                Opcode::Map => CallbackKind::Map,
+                Opcode::Filter => CallbackKind::Filter,
+                Opcode::Fold => CallbackKind::Fold,
+                _ => unreachable!(),
+            };
+            let mut c = Callback {
                 pc,
-                filter,
+                kind,
                 start,
                 end,
-                out: if filter {
-                    Vec::new()
-                } else {
+                out: if kind == CallbackKind::Map {
                     Vec::with_capacity(len)
+                } else {
+                    Vec::new()
                 },
+                acc: init,
                 extent: host.extent(),
                 list,
                 len,
@@ -729,8 +765,13 @@ pub fn exec<V: Val, H: Host<V>>(
                 locals: m.locals.len(),
                 caller,
             };
-            begin(host, &c, &mut m.locals)?;
+            begin(host, &mut c, &mut m.locals)?;
             m.callbacks.push(c);
+        }
+        Opcode::ParseJson => {
+            let text = pop(&mut m.stack, pc)?;
+            let v = host.parse_json(a0, text, pc)?;
+            m.stack.push(v);
         }
         Opcode::StoreSlot => {
             if !host.may_write(a0) {

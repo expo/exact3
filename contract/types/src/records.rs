@@ -138,6 +138,7 @@ pub(crate) fn infer_fields(
             );
         }
         given.push(name);
+        hint_record_lit(want, value, shapes);
         let t = infer(value, scope, shapes)?;
         if !checks::accepts_expr(want, value, &t, scope, shapes) {
             return err(
@@ -148,10 +149,15 @@ pub(crate) fn infer_fields(
         }
     }
     if base.is_none() && !matches!(mode, Fields::Set(_)) {
+        let defaults = shapes.shape_defaults.get(shape);
         let missing: Vec<&str> = fields
             .iter()
             .map(|(f, _)| f.as_str())
-            .filter(|f| Some(*f) != generated_key && !given.contains(f))
+            .filter(|f| {
+                Some(*f) != generated_key
+                    && !given.contains(f)
+                    && !defaults.is_some_and(|d| d.contains_key(*f))
+            })
             .collect();
         if !missing.is_empty() {
             let fields = missing
@@ -172,6 +178,133 @@ pub(crate) fn infer_fields(
         }
     }
     Ok(Ty::Record(shape.to_owned()))
+}
+
+/// Seed a contextual expected shape onto `{ ... }` record literals before inference
+/// (`LLP 1216.000` D5 §2), recursively through `some(...)`, list literals, and conditionals.
+pub(crate) fn hint_record_lit(want: &Ty, expr: &Expr, shapes: &Shapes) {
+    match (want, expr) {
+        (Ty::Option(inner), Expr::Some(e, _)) => hint_record_lit(inner, e, shapes),
+        (Ty::Option(inner), e) => hint_record_lit(inner, e, shapes),
+        (Ty::List(inner) | Ty::BoundedList(inner, _), Expr::List(items, _)) => {
+            for item in items {
+                hint_record_lit(inner, item, shapes);
+            }
+        }
+        (want, Expr::Ternary(_, yes, no, _)) => {
+            hint_record_lit(want, yes, shapes);
+            hint_record_lit(want, no, shapes);
+        }
+        (want, Expr::Let { body, .. }) => hint_record_lit(want, body, shapes),
+        (want, Expr::Match { some, none, .. }) => {
+            hint_record_lit(want, some, shapes);
+            hint_record_lit(want, none, shapes);
+        }
+        (want, Expr::EnumMatch { arms, .. }) => {
+            for arm in arms {
+                hint_record_lit(want, &arm.body, shapes);
+            }
+        }
+        (Ty::Record(shape), Expr::Call(name, args, span))
+            if name == contract_syntax::RECORD_LIT_CALL
+                && (shapes.declared.contains(shape)
+                    || COMPILER_RECORDS.contains(&shape.as_str())) =>
+        {
+            if shape_matches_fields(shape, args, shapes) {
+                shapes
+                    .resolved_records
+                    .lock()
+                    .expect("resolved records lock")
+                    .insert(*span, shape.clone());
+            }
+        }
+        _ => {}
+    }
+}
+
+fn shape_matches_fields(shape: &str, args: &[Expr], shapes: &Shapes) -> bool {
+    let Some(fields) = shapes.map.get(shape) else {
+        return false;
+    };
+    let defaults = shapes.shape_defaults.get(shape);
+    let mut given: Vec<&str> = Vec::new();
+    for arg in args {
+        let Expr::NamedArg(name, _, _) = arg else {
+            return false;
+        };
+        if !fields.iter().any(|(f, _)| f == name) || given.contains(&name.as_str()) {
+            return false;
+        }
+        given.push(name);
+    }
+    fields
+        .iter()
+        .all(|(f, _)| given.contains(&f.as_str()) || defaults.is_some_and(|d| d.contains_key(f)))
+}
+
+/// Type a shape-inferred record literal `{ field: expr, shorthand }` (`LLP 1216.000` D5 §2).
+pub(crate) fn infer_record_lit(
+    args: &[Expr],
+    span: Span,
+    scope: &Scope,
+    shapes: &Shapes,
+) -> Result<Ty, TypeError> {
+    if let Some(hint) = shapes.resolved_record(span) {
+        return infer_record(&hint, args, span, scope, shapes);
+    }
+    let candidates: Vec<&str> = shapes
+        .declared
+        .iter()
+        .map(String::as_str)
+        .filter(|s| shape_matches_fields(s, args, shapes))
+        .collect();
+    let chosen = match candidates.as_slice() {
+        [] => {
+            let names: Vec<&str> = args
+                .iter()
+                .filter_map(|a| match a {
+                    Expr::NamedArg(n, _, _) => Some(n.as_str()),
+                    _ => None,
+                })
+                .collect();
+            return err(
+                "type-record-literal",
+                format!(
+                    "no declared shape matches record literal fields {{{}}}; declare a matching `shape` or construct `Shape(field=…)` explicitly",
+                    names.join(", ")
+                ),
+                span,
+            );
+        }
+        [only] => *only,
+        many => {
+            let typed: Vec<&str> = many
+                .iter()
+                .copied()
+                .filter(|s| infer_record(s, args, span, scope, shapes).is_ok())
+                .collect();
+            match typed.as_slice() {
+                [only] => *only,
+                _ => {
+                    let list = many.join(", ");
+                    return err(
+                        "type-record-ambiguous",
+                        format!(
+                            "record literal matches multiple shapes ({list}); annotate its target type or write `Shape(field=…)`"
+                        ),
+                        span,
+                    );
+                }
+            }
+        }
+    };
+    let ty = infer_record(chosen, args, span, scope, shapes)?;
+    shapes
+        .resolved_records
+        .lock()
+        .expect("resolved records lock")
+        .insert(span, chosen.to_string());
+    Ok(ty)
 }
 
 /// A mismatch between differently named shapes with identical fields must explain that

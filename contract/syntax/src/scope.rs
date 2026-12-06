@@ -323,7 +323,18 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
     }
     for style in styles {
         r.scope.rename(Kind::Style, &mut style.name, style.span)?;
+        let saved = r.locals.len();
+        for p in &mut style.params {
+            if let Some(ty) = &mut p.ty {
+                r.ty(ty)?;
+            }
+            if let Some(def) = &mut p.default {
+                r.expr(def)?;
+            }
+            r.locals.push(p.name.clone());
+        }
         r.attrs(&mut style.attrs)?;
+        r.locals.truncate(saved);
     }
     for decoration in decorations {
         r.scope
@@ -650,7 +661,12 @@ impl Rewriter<'_> {
             }
             TypeExpr::Option(inner, _)
             | TypeExpr::List(inner, _)
-            | TypeExpr::BoundedList(inner, _, _) => self.ty(inner),
+            | TypeExpr::BoundedList(inner, _, _)
+            | TypeExpr::Set(inner, _) => self.ty(inner),
+            TypeExpr::Map(k, v, _) => {
+                self.ty(k)?;
+                self.ty(v)
+            }
         }
     }
 
@@ -796,6 +812,10 @@ impl Rewriter<'_> {
         for a in attrs {
             match a.name.as_str() {
                 "class" => self.class(&mut a.value)?,
+                "style" if !matches!(a.value, Expr::Str(..)) => {
+                    self.style_expr(&mut a.value)?;
+                    continue;
+                }
                 "animation" | "-exact-exit-animation" => self.animation(&mut a.value, true)?,
                 "animation-name" | "animationName" => self.animation(&mut a.value, false)?,
                 "animation-timeline" | "animationTimeline" => self.timeline(&mut a.value)?,
@@ -823,6 +843,30 @@ impl Rewriter<'_> {
                 self.class(no)
             }
             _ => Ok(()),
+        }
+    }
+
+    /// Composable `style=[base, active ? on : none, optionChip(active)]` (`LLP 1216.000` D5 §3).
+    fn style_expr(&mut self, value: &mut Expr) -> R {
+        match value {
+            Expr::None(_) => Ok(()),
+            Expr::Ident(name, span) => self.scope.rename(Kind::Style, name, *span),
+            Expr::Call(name, args, span) => {
+                self.scope.rename(Kind::Style, name, *span)?;
+                self.exprs(args)
+            }
+            Expr::List(items, _) => {
+                for item in items {
+                    self.style_expr(item)?;
+                }
+                Ok(())
+            }
+            Expr::Ternary(cond, yes, no, _) => {
+                self.expr(cond)?;
+                self.style_expr(yes)?;
+                self.style_expr(no)
+            }
+            other => self.expr(other),
         }
     }
 
@@ -1059,6 +1103,7 @@ impl Rewriter<'_> {
                 // inject of the name is the innermost binding.
                 let intrinsic = routing
                     || name == "formatId"
+                    || name.starts_with('@')
                     || STATUS_CALLS.contains(&name.as_str())
                     || (name == "t" && !declared && !self.callable_t());
                 if !intrinsic && (declared || !(self.local(name) || roster)) {

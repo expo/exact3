@@ -178,6 +178,7 @@ pub(crate) fn with_text_styles(
     scroll_bound::scroll_grows(&root.view, &checked.file.styles, &mut out);
     container::flex_on_block(&root.view, &checked.file.styles, &mut out);
     width::text_px_width(&root.view, &checked.file.styles, lowered, &mut out);
+    border_width_without_style(&root.view, &checked.file.styles, &mut out);
     svg::use_foreign_object(&root.view, &mut out);
     out.extend(
         contract_analyze::warnings(checked)
@@ -1229,5 +1230,94 @@ fn one_scheme(
             ),
             span: first.span,
         });
+    }
+}
+
+/// Warn when a non-zero `border-width` (or side width) is authored without `border-style` or
+/// `border` shorthand, since CSS's initial `border-style` is `none` (`LLP 1216.000` D5 §7).
+fn border_width_without_style(nodes: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
+    fn collect_style_names<'a>(e: &'a Expr, out: &mut Vec<&'a str>) {
+        match e {
+            Expr::Ident(n, _) | Expr::Call(n, _, _) => out.push(n.as_str()),
+            Expr::List(items, _) => items.iter().for_each(|x| collect_style_names(x, out)),
+            Expr::Ternary(_, y, n, _) => {
+                collect_style_names(y, out);
+                collect_style_names(n, out);
+            }
+            _ => {}
+        }
+    }
+    let style_map: BTreeMap<&str, &[Attr]> = styles
+        .iter()
+        .map(|s| (s.name.as_str(), s.attrs.as_slice()))
+        .collect();
+    let mut seen = BTreeSet::new();
+    for node in Node::walk(nodes) {
+        let Node::Element {
+            tag, attrs, span, ..
+        } = node
+        else {
+            continue;
+        };
+        if matches!(
+            tag.as_str(),
+            "input" | "textarea" | "button" | "select" | "hr" | "table" | "td" | "th" | "dialog"
+        ) || !seen.insert((span.source_id, span.line, span.col))
+        {
+            continue;
+        }
+        let mut names = Vec::new();
+        for a in attrs {
+            if a.name == "class" || crate::class::is_style_ref_attr(a) {
+                collect_style_names(&a.value, &mut names);
+            }
+        }
+        let all: Vec<&Attr> = attrs
+            .iter()
+            .chain(
+                names
+                    .iter()
+                    .filter_map(|n| style_map.get(n).copied())
+                    .flatten(),
+            )
+            .collect();
+        let has_style = all.iter().any(|a| {
+            matches!(
+                a.name.as_str(),
+                "border"
+                    | "border-style"
+                    | "border-top"
+                    | "border-right"
+                    | "border-bottom"
+                    | "border-left"
+                    | "border-top-style"
+                    | "border-right-style"
+                    | "border-bottom-style"
+                    | "border-left-style"
+            )
+        });
+        if has_style {
+            continue;
+        }
+        if let Some(bw) = all.iter().find(|a| {
+            matches!(
+                a.name.as_str(),
+                "border-width"
+                    | "border-top-width"
+                    | "border-right-width"
+                    | "border-bottom-width"
+                    | "border-left-width"
+            ) && !matches!(a.value, Expr::Number(n, _) if n == 0.0)
+                && !matches!(&a.value, Expr::Str(s, _) if s.trim() == "0" || s.trim() == "0px")
+        }) {
+            out.push(LowerError {
+                id: "warn-border-width-no-style",
+                message: format!(
+                    "`{}` without `border-style` draws no border because CSS's initial `border-style` is `none`; add `border-style=\"solid\"` or use `border=\"1px solid <color>\"`",
+                    bw.name
+                ),
+                span: bw.span,
+            });
+        }
     }
 }

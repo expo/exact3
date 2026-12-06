@@ -703,7 +703,12 @@ impl<'a> Resolver<'a> {
             TypeExpr::Enum(..) | TypeExpr::Id(..) => {}
             TypeExpr::List(inner, _)
             | TypeExpr::Option(inner, _)
-            | TypeExpr::BoundedList(inner, _, _) => self.ty(inner),
+            | TypeExpr::BoundedList(inner, _, _)
+            | TypeExpr::Set(inner, _) => self.ty(inner),
+            TypeExpr::Map(k, v, _) => {
+                self.ty(k);
+                self.ty(v);
+            }
         }
     }
     fn infer(&self, expr: &Expr) -> Ty {

@@ -88,6 +88,8 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         O::Call => Lowered("by the function's own disposition"),
         O::Map => Lowered("{0}.map((x,i)=>body)"),
         O::Filter => Lowered("{0}.filter((x,i)=>body)"),
+        O::Fold => Lowered("{0}.reduce((acc,x,i)=>body,{1})"),
+        O::ParseJson => Lowered("$parseJson({0},schema)"),
         O::PendingResource => Lowered("resources[i].pending"),
         O::FailedResource => Lowered("resources[i].failed"),
         O::FailureResource => Lowered("resources[i].failure"),
@@ -113,6 +115,8 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::Round => Lowered("Math.round({0})"),
         F::Max => Lowered("Math.max({0},{1})"),
         F::Min => Lowered("Math.min({0},{1})"),
+        F::Pow => Lowered("Math.pow({0},{1})"),
+        F::Sqrt => Lowered("Math.sqrt({0})"),
         F::Includes => Lowered("{0}.includes({1})"),
         F::IndexOf => Lowered("{0}.indexOf({1})"),
         F::StartsWith => Lowered("{0}.startsWith({1})"),
@@ -636,7 +640,7 @@ fn lower_checked(
     }
     let mut joins: Vec<Join> = vec![];
     // Open callbacks remember the caller's stack and the start of their statements.
-    let mut callbacks: Vec<(usize, Vec<Entry>, String, bool, usize)> = vec![];
+    let mut callbacks: Vec<(usize, Vec<Entry>, String, Option<String>, bool, usize)> = vec![];
     let (reached, joined) = (slots(plan), crate::routes::joined(plan));
     let transactional = scope.turns || transactional(plan);
     let pop = |s: &mut Vec<Entry>| s.pop().ok_or("resource expression stack".to_string());
@@ -747,27 +751,47 @@ fn lower_checked(
                     ));
                 }
             } else if callbacks.last().is_some_and(|c| c.0 == i.pc) {
-                let (_, caller, list, filter, start) = callbacks.pop().unwrap();
+                let (_, caller, list, fold_init, filter, start) = callbacks.pop().unwrap();
                 let body = pop(&mut stack)?;
-                let at = locals.len() - 2;
+                let bound = if fold_init.is_some() { 3 } else { 2 };
+                let at = locals.len() - bound;
                 if !stack.is_empty() {
                     return Err("callback result".into());
                 }
                 locals.truncate(at);
                 stack = caller;
-                let method = if filter { "filter" } else { "map" };
-                let result = if statements.len() == start {
-                    format!("{list}.{method}((a{at},a{})=>{})", at + 1, body.js)
+                let result = if let Some(init) = fold_init {
+                    if statements.len() == start {
+                        format!(
+                            "{list}.reduce((a{at},a{},a{})=>{},{init})",
+                            at + 1,
+                            at + 2,
+                            body.js
+                        )
+                    } else {
+                        let effects = statements.split_off(start);
+                        let result = format!("callback{}", i.pc);
+                        statements.push_str(&format!(
+                            "var {result}={list}.reduce((a{at},a{},a{})=>{{{effects}return {};}},{init});",
+                            at + 1, at + 2, body.js
+                        ));
+                        result
+                    }
                 } else {
-                    let effects = statements.split_off(start);
-                    let result = format!("callback{}", i.pc);
-                    // An effectful callback runs once even if its result is discarded.
-                    statements.push_str(&format!(
-                        "var {result}={list}.{method}((a{at},a{})=>{{{effects}return {};}});",
-                        at + 1,
-                        body.js
-                    ));
-                    result
+                    let method = if filter { "filter" } else { "map" };
+                    if statements.len() == start {
+                        format!("{list}.{method}((a{at},a{})=>{})", at + 1, body.js)
+                    } else {
+                        let effects = statements.split_off(start);
+                        let result = format!("callback{}", i.pc);
+                        // An effectful callback runs once even if its result is discarded.
+                        statements.push_str(&format!(
+                            "var {result}={list}.{method}((a{at},a{})=>{{{effects}return {};}});",
+                            at + 1,
+                            body.js
+                        ));
+                        result
+                    }
                 };
                 stack.push(entry(result, false));
             } else {
@@ -913,19 +937,39 @@ fn lower_checked(
                     });
                     None
                 }
-                Opcode::Map | Opcode::Filter => {
+                Opcode::Map | Opcode::Filter | Opcode::Fold => {
+                    let fold_init = (i.op == Opcode::Fold)
+                        .then(|| pop(&mut stack))
+                        .transpose()?
+                        .map(|e| e.js);
                     let (list, at) = (pop(&mut stack)?.js, locals.len());
-                    locals.push(entry(format!("a{at}"), false));
-                    locals.push(entry(format!("a{}", at + 1), true));
+                    if fold_init.is_some() {
+                        locals.push(entry(format!("a{at}"), false));
+                        locals.push(entry(format!("a{}", at + 1), false));
+                        locals.push(entry(format!("a{}", at + 2), true));
+                    } else {
+                        locals.push(entry(format!("a{at}"), false));
+                        locals.push(entry(format!("a{}", at + 1), true));
+                    }
                     let filter = i.op == Opcode::Filter;
                     callbacks.push((
                         id as usize,
                         std::mem::take(&mut stack),
                         list,
+                        fold_init,
                         filter,
                         statements.len(),
                     ));
                     None
+                }
+                Opcode::ParseJson => {
+                    let text = pop(&mut stack)?;
+                    Helper::ParseJson.require(plan);
+                    let schema = helpers::json_schema(plan, TypesId(id), 0);
+                    Some(Entry {
+                        option: true,
+                        ..entry(format!("$parseJson({},{schema})", text.js), false)
+                    })
                 }
                 Opcode::LoadSlot if plan.router.is_some_and(|r| r.0 == id) => {
                     Some(entry("nav".into(), false))

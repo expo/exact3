@@ -220,6 +220,7 @@ pub(crate) fn records(m: &ModuleDecl) -> Vec<ShapeDecl> {
         fields.push(Field {
             name: w.platform.clone(),
             ty: TypeExpr::Option(Box::new(TypeExpr::Named(shape.clone(), m.span)), m.span),
+            default: None,
             span: m.span,
         });
         out.push(ShapeDecl {
@@ -1007,7 +1008,7 @@ pub(crate) fn written(t: &TypeExpr) -> String {
         TypeExpr::Id(..) => t.to_string(),
         TypeExpr::Option(t, _) => format!("option<{}>", written(t)),
         TypeExpr::List(t, _) => format!("{}[]", written(t)),
-        TypeExpr::BoundedList(..) => t.to_string(),
+        TypeExpr::BoundedList(..) | TypeExpr::Map(..) | TypeExpr::Set(..) => t.to_string(),
     }
 }
 

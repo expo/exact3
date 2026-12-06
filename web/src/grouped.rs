@@ -162,7 +162,12 @@ fn specialize(
             body.extend(&bytes[..bytes.len() - 1]);
         } else if matches!(
             op.op,
-            Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map | Opcode::Filter
+            Opcode::Jump
+                | Opcode::JumpIfFalse
+                | Opcode::JumpIfNone
+                | Opcode::Map
+                | Opcode::Filter
+                | Opcode::Fold
         ) {
             asm.op(
                 op.op,

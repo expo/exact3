@@ -6,18 +6,11 @@ fn refused(src: &str) -> contract::CompileError {
 }
 
 #[test]
-fn a_conditional_handler_is_told_to_be_one_action_that_chooses() {
-    let e = refused(
+fn a_conditional_handler_compiles_as_a_branching_dispatch() {
+    let plan = contract::compile(
         "component App\n  state searching = false\n  action close\n    searching = false\n  action closeSearch\n    searching = false\n  view\n    button \"Done\" press=(searching ? closeSearch : close)\n",
     );
-    assert_eq!(e.id, "analyze-handler-shape");
-    assert!(
-        e.message
-            .contains("not a condition: write one action that chooses"),
-        "{}",
-        e.message
-    );
-    assert!(e.message.contains("`press=pick`"), "{}", e.message);
+    assert!(plan.is_ok(), "{plan:?}");
 }
 
 #[test]

@@ -31,7 +31,8 @@ pub fn zero(ty: &Ty, shapes: &Shapes) -> Option<Value> {
         Ty::Bool => Value::Bool(false),
         Ty::Unit => Value::Unit,
         Ty::Option(_) => Value::Option(None),
-        Ty::List(_) | Ty::BoundedList(_, _) => Value::list(Vec::new()),
+        Ty::List(_) | Ty::BoundedList(_, _) | Ty::Map(..) | Ty::Set(_) => Value::list(Vec::new()),
+        Ty::MapEntry(k, v) => Value::record(vec![zero(k, shapes)?, zero(v, shapes)?]),
         Ty::Record(name) => Value::record(
             shapes
                 .map

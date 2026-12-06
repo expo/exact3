@@ -891,6 +891,24 @@ fn preview(v: &Value, ty: &TypeExpr, file: &File, depth: usize) -> Result<Expr, 
             ty.clone(),
             span,
         ),
+        TypeExpr::Map(..) => Expr::Typed(
+            Box::new(Expr::Call(
+                contract_syntax::MAP_EMPTY_CALL.into(),
+                Vec::new(),
+                span,
+            )),
+            ty.clone(),
+            span,
+        ),
+        TypeExpr::Set(..) => Expr::Typed(
+            Box::new(Expr::Call(
+                contract_syntax::SET_EMPTY_CALL.into(),
+                Vec::new(),
+                span,
+            )),
+            ty.clone(),
+            span,
+        ),
     })
 }
 
