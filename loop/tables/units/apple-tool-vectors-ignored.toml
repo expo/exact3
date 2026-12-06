@@ -8,7 +8,7 @@ platform = "macos"
 
 package = "exact-apple-vectors"
 
-paths = ["apple", "scene", "engine/interim/src/vector_access.rs", "engine/interim/src/images.rs", "vector", "apps/apple-vectors", "trials/vectors", "tools/browser", "web", "package.json", "bun.lock"]
+paths = ["apple", "scene", "engine/interim/src/vector_access.rs", "engine/interim/src/images.rs", "vector", "apps/apple-vectors", "trials/vectors", "tools/browser", "web", "package.json", "bun.lock", "toolchain/device"]
 
 requires = ["command -v xcrun", "command -v bun", "bun apple/tool/tests/vectors/runtime.mjs"]
 

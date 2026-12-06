@@ -9,11 +9,33 @@ use exact_op::Outcome;
 use std::time::Instant;
 
 const USAGE: &str =
-    "exact-apple-tool <prebuild|build> <simulator|device> [development] [reference] [core|core-seed], test simulator, stage device core <directory>, or launch device core <core-identifier> <core-seed-identifier>";
+    "exact-apple-tool <prebuild|build> <simulator|device> [development] [reference] [core|core-seed], prebuild host, test host, test simulator, stage device core <directory>, or launch device core <core-identifier> <core-seed-identifier>";
 
 fn operation(args: &[String]) -> Result<Outcome> {
     if let Some(command) = Command::of(args) {
         return command.run(args);
+    }
+    if args == ["prebuild", "host"] {
+        build::prebuild_host()?;
+        return Ok(Outcome::new(
+            serde_json::json!({"prebuilt": true}),
+            "The optimized host inputs are prebuilt.",
+        ));
+    }
+    if args == ["test", "host"] {
+        let inputs = build::prebuild_host()?;
+        let status = std::process::Command::new(&inputs.check)
+            .arg(&inputs.session)
+            .arg(&inputs.development)
+            .status()
+            .map_err(|e| format!("run {}: {e}; rerun prebuild host", inputs.check.display()))?;
+        if !status.success() {
+            return Err(format!("input-check refused the optimized host inputs ({status})").into());
+        }
+        return Ok(Outcome::new(
+            serde_json::json!({"checked": true}),
+            "The optimized host inputs pass input-check.",
+        ));
     }
     let simulator = match args.get(1).map(String::as_str) {
         Some("simulator") => true,

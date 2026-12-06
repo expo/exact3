@@ -70,6 +70,23 @@ pub(super) fn row(k: K, s: &ComputedStyle) -> Option<RowValue<'static>> {
         }
         K::FontFamily => RowValue::Number(s.text.face.family.into()),
         K::FontVariantNumeric => RowValue::Number(s.text.face.numeric.into()),
+        K::PointerEvents => RowValue::Enum(if s.interactive() == Some(false) {
+            "none"
+        } else {
+            "auto"
+        }),
+        K::LetterSpacing => RowValue::Number(f64::from(f32::from_bits(s.typography().spacing))),
+        K::LineClamp => RowValue::Number(s.typography().clamp.into()),
+        K::WhiteSpace => {
+            RowValue::Enum(exact_kernel::WhiteSpace::from_wire(s.typography().whitespace)?.name())
+        }
+        K::TextOverflow => {
+            RowValue::Enum(exact_kernel::TextOverflow::from_wire(s.typography().overflow)?.name())
+        }
+        K::TextDecorationLine => RowValue::Enum(
+            exact_kernel::TextDecorationLine::from_wire(s.typography().decoration)?.name(),
+        ),
+
         K::LineHeight => {
             use exact_core::style_ir::named::LeadingKind::*;
             let start = s.text.start;

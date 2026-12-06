@@ -325,6 +325,48 @@ fn next_writer_refuses_before_publishing_the_reserved_native_epoch() {
 }
 
 #[test]
+fn full_initialization_batch_cannot_publish_the_next_epoch() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("p");
+    let host = host();
+    host.close(host.create(&path, 0, OLD).unwrap()).unwrap();
+    let before = files(root.path());
+    host.medium.borrow_mut().free = Some(0);
+    let mut admitted = false;
+    assert_eq!(
+        host.open_next_when(&path, &mut |store| {
+            assert_eq!(store.read(b"layout"), Ok(None));
+            admitted = true;
+            OpenDecision::Commit(
+                Batch::new([exact_store_api::Operation::Put(
+                    b"layout".to_vec(),
+                    vec![0; 1_100_000],
+                )])
+                .unwrap(),
+            )
+        })
+        .err(),
+        Some(Refusal::Full),
+    );
+    assert!(admitted);
+    assert_eq!(files(root.path()), before);
+    host.medium.borrow_mut().free = None;
+    let store = host.open(&path, OLD).unwrap();
+    assert_eq!(store.get(b"layout"), Ok(None));
+    host.close(store).unwrap();
+    let (store, next) = host
+        .open_next_when(&path, &mut |_| {
+            OpenDecision::Commit(
+                Batch::new([exact_store_api::Operation::Put(b"layout".to_vec(), vec![2])]).unwrap(),
+            )
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(next, OLD + 1);
+    assert_eq!(store.get(b"layout"), Ok(Some(vec![2])));
+}
+
+#[test]
 fn next_writer_keeps_the_lease_at_the_first_root_read() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("p");
@@ -544,4 +586,688 @@ fn successive_read_only_starts_fence_the_old_writer_and_reserve_the_first_floor(
             })
         );
     }
+}
+
+#[test]
+fn acknowledged_nested_creation_survives_a_cut_at_each_ancestor_link() {
+    let temp = tempfile::tempdir().unwrap();
+    let existing = temp.path();
+    let path = existing.join("a/b/partition");
+    let base = Base::take(existing.to_owned());
+    let host = host();
+    let (mut store, epoch) = host
+        .open_next_when(&path, &mut |_| exact_store_api::OpenDecision::Accept)
+        .unwrap()
+        .unwrap();
+    exact_store_conformance::next::write_row(&mut store);
+    host.close(store).unwrap();
+    let operations = take(&host);
+    let parents = [
+        existing.to_owned(),
+        existing.join("a"),
+        existing.join("a/b"),
+    ];
+    for parent in &parents {
+        assert!(
+            operations
+                .iter()
+                .any(|op| matches!(op, NativeOp::Directory(dir) if dir == parent)),
+            "new directory entry was not synced into {parent:?}"
+        );
+    }
+
+    let check = |omit: Option<&Path>| {
+        let mut cut = base.model();
+        for operation in &operations {
+            if !matches!(operation, NativeOp::Directory(dir) if Some(dir.as_path()) == omit) {
+                cut.step(operation);
+            }
+        }
+        let mut images = 0;
+        let mut missing = false;
+        cut.images(existing, |image| {
+            images += 1;
+            if !image.contains_key("a/b/partition/") {
+                missing = true;
+            } else {
+                let recovered = materialize(&image);
+                let store = host
+                    .open(&recovered.path().join("a/b/partition"), epoch)
+                    .unwrap();
+                exact_store_conformance::next::read_row(&store);
+            }
+        });
+        assert!(images > 0);
+        println!(
+            "nested creation: {images} cut images, omitted sync {omit:?}, lost link {missing}"
+        );
+        missing
+    };
+    assert!(!check(None), "a completed open lost an ancestor link");
+    for parent in parents {
+        assert!(
+            check(Some(&parent)),
+            "omitting the sync of {parent:?} lost no link"
+        );
+    }
+}
+
+fn initialization() -> Batch {
+    let put = exact_store_api::Operation::Put(b"layout".to_vec(), vec![1, 2, 3]);
+    Batch::new([put]).unwrap()
+}
+
+/// No root in the image records epoch 0, whether a selector names it or not.
+fn no_epoch_zero_root(candidate: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
+    for (name, bytes) in candidate {
+        let Some(dir) = name.strip_suffix("/0") else {
+            continue;
+        };
+        let Ok(store) = u128::from_str_radix(dir.strip_suffix(".stage").unwrap_or(dir), 16) else {
+            continue;
+        };
+        if let Ok(slots) = read_slots(bytes, store) {
+            if slots.root.epoch == 0 {
+                return Err(format!("{name} records a root at epoch 0"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A cut of a fresh checked creation has no selector, and a checked open resumes it to
+/// the batch at epoch 1, or it selects the batch at epoch 1. Answers whether it was absent.
+fn judge_initialization(image: &BTreeMap<String, Vec<u8>>, returned: bool) -> Result<bool, String> {
+    let candidate = partition(image);
+    no_epoch_zero_root(&candidate)?;
+    let rows = vec![(b"layout".to_vec(), vec![1, 2, 3])];
+    let copy = materialize(image);
+    let path = copy.path().join("p");
+    let host = host();
+    let Some((selector, files)) = selected(&candidate) else {
+        if returned {
+            return Err("the returned creation has no selector".into());
+        }
+        let mut empty = 0;
+        let resumed = host.open_next_when(&path, &mut |store| {
+            empty += usize::from(store.read(b"layout") == Ok(None));
+            OpenDecision::Commit(initialization())
+        });
+        let Ok(Some((handle, 1))) = resumed else {
+            let epoch = resumed.map(|opened| opened.map(|(_, epoch)| epoch));
+            return Err(format!("creation cannot resume: {epoch:?}"));
+        };
+        if empty != 1 || all_rows(&handle).map_err(|error| error.to_string())? != rows {
+            return Err("the resumed creation did not apply its batch to an empty store".into());
+        }
+        return Ok(true);
+    };
+    let Outcome::Store(store) = read_native(7, &selector, &files) else {
+        return Err("published store is unreadable".into());
+    };
+    if store.epoch != 1 || store.rows != rows {
+        return Err(format!(
+            "published epoch {} with rows {:?}",
+            store.epoch, store.rows
+        ));
+    }
+    let handle = host.open(&path, 1).map_err(|error| error.to_string())?;
+    if all_rows(&handle).map_err(|error| error.to_string())? != rows {
+        return Err("writer reopened without the batch".into());
+    }
+    Ok(false)
+}
+
+/// `lost`: the operation that failed as a sync of this directory fails, its writeback lost.
+fn initialization_cuts(
+    base: &Base,
+    ops: &[NativeOp],
+    lost: Option<(usize, &Path)>,
+) -> Result<(usize, usize), String> {
+    let (mut model, mut seen) = (base.model(), BTreeSet::new());
+    let (mut checked, mut absent) = (0, 0);
+    for (cut, op) in ops.iter().map(Some).chain([None]).enumerate() {
+        let mut failure = None;
+        model.images(&base.root, |image| {
+            if failure.is_some() || !seen.insert((op.is_none(), digest(&image))) {
+                return;
+            }
+            checked += 1;
+            match judge_initialization(&image, op.is_none()) {
+                Ok(was) => absent += usize::from(was),
+                Err(error) => failure = Some(format!("cut {cut}: {error}")),
+            }
+        });
+        if let Some(failure) = failure {
+            return Err(failure);
+        }
+        match (op, lost) {
+            (Some(_), Some((at, dir))) if at == cut => model.lose_directory(dir),
+            (Some(op), _) => model.step(op),
+            (None, _) => {}
+        }
+    }
+    Ok((checked, absent))
+}
+
+#[test]
+fn fresh_initialization_batch_publishes_only_its_epoch_one_root() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("p");
+    let host = host();
+    let base = Base::take(root.path().to_owned());
+    let (handle, epoch) = host
+        .open_next_when(&path, &mut |_| OpenDecision::Commit(initialization()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(epoch, 1);
+    drop(handle);
+    let ops = take(&host);
+    let (checked, absent) = initialization_cuts(&base, &ops, None).unwrap();
+    assert!(checked > ops.len() / 2 && absent > 1 && absent < checked);
+    println!(
+        "checked creation: {} operations, {checked} distinct images, {absent} resumed",
+        ops.len()
+    );
+
+    // Seeded: the creation published at epoch 0 and installed the batch at epoch 1.
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("p");
+    let base = Base::take(root.path().to_owned());
+    drop(host.create(&path, 0, 0).unwrap());
+    let (handle, _) = host
+        .open_next_when(&path, &mut |_| OpenDecision::Commit(initialization()))
+        .unwrap()
+        .unwrap();
+    drop(handle);
+    let refused = initialization_cuts(&base, &take(&host), None)
+        .err()
+        .unwrap();
+    assert!(refused.contains("at epoch 0"), "{refused}");
+    println!("split checked creation: {refused}");
+}
+
+#[test]
+fn full_fresh_initialization_batch_leaves_no_selector_or_incarnation() {
+    let probe = tempfile::tempdir().unwrap();
+    let host = host();
+    host.medium.borrow_mut().free = Some(1 << 40);
+    let accepted = host.open_next_when(&probe.path().join("p"), &mut |_| OpenDecision::Accept);
+    drop(accepted.unwrap().unwrap());
+    let creation = (1 << 40) - host.medium.borrow().free.unwrap();
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("p");
+    host.medium.borrow_mut().free = Some(creation + UNIT as u64);
+    let mut admitted = 0;
+    let refused = host.open_next_when(&path, &mut |store| {
+        assert_eq!(store.read(b"layout"), Ok(None));
+        admitted += 1;
+        let put = exact_store_api::Operation::Put(b"layout".to_vec(), vec![0; 1_100_000]);
+        OpenDecision::Commit(Batch::new([put]).unwrap())
+    });
+    assert_eq!(refused.err(), Some(Refusal::Full));
+    assert_eq!(admitted, 1);
+    assert_eq!(
+        files(root.path()).into_keys().collect::<Vec<_>>(),
+        [path.clone()],
+        "a refused initialization left a selector or an incarnation"
+    );
+    host.medium.borrow_mut().free = None;
+    assert!(host.open(&path, 1).is_err());
+    let (handle, epoch) = host
+        .open_next_when(&path, &mut |_| OpenDecision::Commit(initialization()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(epoch, 1);
+    assert_eq!(handle.get(b"layout"), Ok(Some(vec![1, 2, 3])));
+}
+
+#[test]
+fn checked_open_rechecks_a_store_created_while_its_parent_was_absent() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("missing/support/p");
+    let (checked, competitor) = (host(), host());
+    let mut seen = Vec::new();
+    let (handle, epoch) = checked
+        .open_next_when(&path, &mut |store| {
+            seen.push(store.read(b"layout").unwrap());
+            if seen.len() > 1 {
+                return OpenDecision::Accept;
+            }
+            assert!(!path.parent().unwrap().exists());
+            let (owner, epoch) = competitor
+                .open_next_when(&path, &mut |_| OpenDecision::Commit(initialization()))
+                .unwrap()
+                .unwrap();
+            assert_eq!(epoch, 1);
+            competitor.close(owner).unwrap();
+            OpenDecision::Reject
+        })
+        .unwrap()
+        .expect("the competitor's store is admitted");
+    assert_eq!(seen, [None, Some(vec![1, 2, 3])]);
+    assert_eq!(epoch, 2);
+    assert_eq!(handle.get(b"layout"), Ok(Some(vec![1, 2, 3])));
+}
+
+/// A checked first creation whose selector cannot be published: the incarnation holds the
+/// batch under a root without `selected`, and no selector names it.
+fn stranded_creation(host: &NativeDirectory, path: &Path) -> PathBuf {
+    *host.fault.borrow_mut() = Some(Box::new(|op| match op {
+        NativeOp::Create(_, made) if made.ends_with("selector.stage") => Some(io::ErrorKind::Other),
+        _ => None,
+    }));
+    let refused = host.open_next_when(path, &mut |_| OpenDecision::Commit(initialization()));
+    assert!(matches!(refused, Err(Refusal::HostFailure(_))));
+    take(host);
+    let mut incarnations = fs::read_dir(path).unwrap().filter_map(|e| {
+        let e = e.unwrap();
+        incarnation_name(e.file_name().to_str()?).then(|| e.path())
+    });
+    let incarnation = incarnations.next().expect("the stranded incarnation");
+    assert!(incarnations.next().is_none() && incarnation.join("l2").exists());
+    incarnation
+}
+
+#[test]
+fn a_cut_while_resumption_removes_an_incarnation_leaves_it_resumable() {
+    for ending in [None, Some(Ending::Restart), Some(Ending::Failed)] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("p");
+        let host = host();
+        let incarnation = stranded_creation(&host, &path);
+        let base = Base::take(root.path().to_owned());
+        let mut ops = Vec::new();
+        let mut lost = None;
+        if let Some(ending) = ending {
+            let failed = end_after_the_last_log(&host, &incarnation, ending);
+            let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                host.open_next_when(&path, &mut |_| OpenDecision::Commit(initialization()))
+            }));
+            match ending {
+                Ending::Restart => assert!(ended.is_err()),
+                Ending::Failed => assert!(matches!(ended, Ok(Err(Refusal::HostFailure(_))))),
+            }
+            host.fault.borrow_mut().take();
+            ops = take(&host);
+            if ending == Ending::Failed {
+                let at = failed
+                    .get()
+                    .expect("the operation after the last log failed");
+                assert!(ops[at].changes());
+                lost = Some((at, incarnation.as_path()));
+            }
+            let logs = fs::read_dir(&incarnation).unwrap().filter(|e| {
+                let name = e.as_ref().unwrap().file_name();
+                name.to_string_lossy().starts_with('l')
+            });
+            assert_eq!(logs.count(), 0, "every log is unlinked");
+        }
+        let (handle, epoch) = host
+            .open_next_when(&path, &mut |_| OpenDecision::Commit(initialization()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(epoch, 1);
+        drop(handle);
+        ops.extend(take(&host));
+        let (checked, absent) = initialization_cuts(&base, &ops, lost).unwrap();
+        assert!(absent > 1, "{checked} {absent}");
+        println!(
+            "resumed creation, ended {ending:?}: {} operations, {checked} images, {absent} resumed",
+            ops.len()
+        );
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ending {
+    /// The process ends.
+    Restart,
+    /// The operation fails as a sync of the incarnation's directory does: its unlinks stay
+    /// in the cache, no longer marked for writeback.
+    Failed,
+}
+
+/// Ends the next removal at its first operation on the incarnation after its last log is
+/// unlinked. Answers the failed operation's index among those recorded from now.
+fn end_after_the_last_log(
+    host: &NativeDirectory,
+    incarnation: &Path,
+    ending: Ending,
+) -> Rc<std::cell::Cell<Option<usize>>> {
+    let logs = fs::read_dir(incarnation).unwrap().filter(|e| {
+        let name = e.as_ref().unwrap().file_name();
+        name.to_string_lossy().starts_with('l')
+    });
+    let (mut logs, mut at) = (logs.count(), 0);
+    assert!(logs > 0);
+    let failed = Rc::new(std::cell::Cell::new(None));
+    let (dir, answer) = (incarnation.to_owned(), failed.clone());
+    *host.fault.borrow_mut() = Some(Box::new(move |op| {
+        at += 1;
+        let inside = match op {
+            NativeOp::Directory(d) | NativeOp::Rmdir(d) => *d == dir,
+            NativeOp::Unlink(file) => file.parent() == Some(dir.as_path()),
+            _ => false,
+        };
+        if !inside || answer.get().is_some() {
+            return None;
+        }
+        if logs > 0 {
+            let NativeOp::Unlink(file) = op else {
+                return None;
+            };
+            logs -= usize::from(file.file_name().unwrap().to_string_lossy().starts_with('l'));
+            return None;
+        }
+        if ending == Ending::Restart {
+            panic!("restart");
+        }
+        answer.set(Some(at - 1));
+        Some(io::ErrorKind::Other)
+    }));
+    failed
+}
+
+/// A creation whose selector was lost after it completed: every unit of its slots file
+/// but its first root, which lacks `selected`, moved to another version. A reader of this
+/// version alone would find that older root and take the incarnation for unfinished.
+fn selected_then_lost(host: &NativeDirectory, path: &Path) -> PathBuf {
+    let (handle, _) = host
+        .open_next_when(path, &mut |_| OpenDecision::Commit(initialization()))
+        .unwrap()
+        .unwrap();
+    drop(handle);
+    let slots = host.active(path).unwrap().join("0");
+    fs::remove_file(path.join("selector")).unwrap();
+    let mut bytes = fs::read(&slots).unwrap();
+    let store = u128::from_str_radix(
+        &slots
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy(),
+        16,
+    );
+    let first = read_slots(&bytes, store.unwrap()).unwrap().roots[0].unwrap();
+    assert_eq!(first.flags & SELECTED, 0);
+    for unit in bytes.chunks_mut(UNIT).skip(1) {
+        let _ = change_header(unit, VERSION, VERSION + 1);
+    }
+    fs::write(&slots, bytes).unwrap();
+    slots.parent().unwrap().to_owned()
+}
+
+#[test]
+fn resumption_refuses_an_incarnation_of_another_version_and_removes_nothing() {
+    let (creations, mut deleted) = ([stranded_creation, selected_then_lost], 0);
+    for (case, leave) in creations.into_iter().enumerate() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("p");
+        let host = host();
+        let slots = leave(&host, &path).join("0");
+        if case == 0 {
+            let mut bytes = fs::read(&slots).unwrap();
+            let head = &mut bytes[HEADS * UNIT..(HEADS + 1) * UNIT];
+            change_header(head, VERSION, VERSION + 1).unwrap();
+            fs::write(&slots, bytes).unwrap();
+        }
+        let before = files(root.path());
+        let refused = host.open_next_when(&path, &mut |_| OpenDecision::Commit(initialization()));
+        deleted += usize::from(!slots.exists());
+        let version = u32::from(VERSION) + 1;
+        assert_eq!(
+            refused.err(),
+            Some(Refusal::UnsupportedFormat { version }),
+            "case {case}"
+        );
+        assert_eq!(files(root.path()), before, "case {case}");
+    }
+    assert_eq!(deleted, 0);
+}
+
+#[test]
+fn resumption_refuses_the_old_six_unit_slots_layout_and_removes_nothing() {
+    let mut removed = 0;
+    for written in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("p");
+        let host = host();
+        let incarnation = stranded_creation(&host, &path);
+        let shorten = |file: &Path, units: usize| {
+            let file = File::options().write(true).open(file).unwrap();
+            file.set_len((units * UNIT) as u64).unwrap();
+        };
+        let slots = incarnation.join("0");
+        shorten(&slots, SLOTS - 1);
+        if !written {
+            // A log with nothing past its first unit, as an unfinished creation leaves it.
+            shorten(&incarnation.join("l2"), 1);
+        }
+        let before = files(root.path());
+        let refused = host.open_next_when(&path, &mut |_| OpenDecision::Commit(initialization()));
+        removed += usize::from(!slots.exists());
+        let version = VERSION.into();
+        assert_eq!(
+            refused.err(),
+            Some(Refusal::UnsupportedFormat { version }),
+            "written {written}"
+        );
+        assert_eq!(files(root.path()), before, "written {written}");
+    }
+    assert_eq!(removed, 0);
+}
+
+/// The tree under `dir`, symlinks unfollowed: each name with its kind, link count and bytes.
+fn tree(dir: &Path) -> BTreeMap<PathBuf, (bool, u64, Vec<u8>)> {
+    let mut tree = BTreeMap::new();
+    for e in fs::read_dir(dir).unwrap() {
+        let path = e.unwrap().path();
+        let meta = fs::symlink_metadata(&path).unwrap();
+        if meta.is_dir() {
+            tree.extend(self::tree(&path));
+        } else {
+            let bytes = match meta.is_symlink() {
+                true => fs::read_link(&path)
+                    .unwrap()
+                    .into_os_string()
+                    .into_encoded_bytes(),
+                false => fs::read(&path).unwrap(),
+            };
+            tree.insert(path, (meta.is_symlink(), meta.nlink(), bytes));
+        }
+    }
+    tree
+}
+
+#[test]
+fn resumption_refuses_a_log_linked_to_another_file_and_changes_no_byte() {
+    // Seen to fail, each leg alone: without the judgment in `unfinished`, resumption removes
+    // the staged selector before the removal refuses; opening the log with `write(true)`
+    // alone in `remove_unfinished` empties `outside` through the symlink or second name.
+    for (symlink, judged) in [(true, true), (false, true), (true, false), (false, false)] {
+        let case = format!("symlink {symlink}, judged {judged}");
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("p");
+        let host = host();
+        let incarnation = stranded_creation(&host, &path);
+        let log = incarnation.join("l2");
+        let outside = root.path().join("outside");
+        let bytes: Vec<u8> = (0..3 * UNIT).map(|i| (i % 251) as u8 + 1).collect();
+        fs::write(&outside, &bytes).unwrap();
+        fs::remove_file(&log).unwrap();
+        match symlink {
+            true => std::os::unix::fs::symlink(&outside, &log).unwrap(),
+            false => fs::hard_link(&outside, &log).unwrap(),
+        }
+        let before = tree(root.path());
+        let refused = match judged {
+            true => host
+                .open_next_when(&path, &mut |_| OpenDecision::Commit(initialization()))
+                .err(),
+            false => remove_unfinished(&incarnation, &mut host.names())
+                .err()
+                .map(host_error),
+        };
+        let refused = format!("{refused:?}");
+        assert!(
+            refused.contains("not its own regular file"),
+            "{case}: {refused}"
+        );
+        assert_eq!(fs::read(&outside).unwrap(), bytes, "{case}");
+        assert_eq!(tree(root.path()), before, "{case}");
+    }
+}
+
+#[test]
+fn resumption_reads_no_more_of_a_slots_file_than_the_format_holds() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("p");
+    let host = host();
+    let slots = stranded_creation(&host, &path).join("0");
+    // Damaged and sparse: far longer than the seven units a slots file holds.
+    File::options()
+        .write(true)
+        .open(&slots)
+        .unwrap()
+        .set_len(256 << 20)
+        .unwrap();
+    let before = files(root.path());
+    NativeDirectory::take_work();
+    let refused = host.open_next_when(&path, &mut |_| OpenDecision::Commit(initialization()));
+    let read = NativeDirectory::take_work().by[2].read_bytes;
+    assert!(matches!(refused, Err(Refusal::CannotRecover(_))));
+    assert!(
+        read <= (SLOTS * UNIT) as u64,
+        "resumption read {read} bytes of slots"
+    );
+    assert_eq!(files(root.path()), before);
+}
+
+#[test]
+fn a_full_root_barrier_after_the_selector_is_of_unknown_outcome() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("p");
+    let host = host();
+    let mut named = false;
+    *host.fault.borrow_mut() = Some(Box::new(move |op| match op {
+        NativeOp::Rename(_, _, to) if to.ends_with("selector") => {
+            named = true;
+            None
+        }
+        NativeOp::Sync(_) if named => Some(io::ErrorKind::StorageFull),
+        _ => None,
+    }));
+    let refused = host.open_next_when(&path, &mut |_| OpenDecision::Commit(initialization()));
+    let Err(Refusal::HostFailure(reason)) = refused else {
+        panic!("a published creation answered {:?}", refused.map(|_| ()));
+    };
+    assert!(reason.contains("may be found on reopen"), "{reason}");
+    let mut seen = Vec::new();
+    let (handle, epoch) = host
+        .open_next_when(&path, &mut |store| {
+            seen.push(store.read(b"layout").unwrap());
+            OpenDecision::Accept
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!((seen, epoch), (vec![Some(vec![1, 2, 3])], 2));
+    assert_eq!(handle.get(b"layout"), Ok(Some(vec![1, 2, 3])));
+}
+
+#[test]
+fn a_checked_open_recovers_an_ancestor_whose_sync_and_rollback_failed() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (ancestor, staged) = (root.join("a"), root.join("a.stage"));
+    let child = ancestor.join("b");
+    let path = child.join("partition");
+    let base = Base::take(root.clone());
+    let host = host();
+    let (parent, made, unstaged) = (root.clone(), child.clone(), staged.clone());
+    host.names().inject_failures(2, move |op| match op {
+        NativeOp::Directory(dir) if *dir == parent => {
+            // Another process makes a child in the new ancestor before its parent's sync fails.
+            fs::create_dir(&made).unwrap();
+            Some(io::ErrorKind::Other)
+        }
+        NativeOp::Rename(_, _, to) if *to == unstaged => Some(io::ErrorKind::Other),
+        _ => None,
+    });
+    let failed = host.open_next_when(&path, &mut |_| OpenDecision::Accept);
+    assert!(matches!(failed, Err(Refusal::HostFailure(_))));
+    assert!(ancestor.join(publication::ANCESTOR_PENDING).is_file() && child.is_dir());
+    let interrupted = take(&host);
+    let (mut store, epoch) = host
+        .open_next_when(&path, &mut |_| OpenDecision::Accept)
+        .unwrap()
+        .unwrap();
+    write_row(&mut store);
+    host.close(store).unwrap();
+    let retry = take(&host);
+    let mut cut = base.model();
+    for op in &interrupted {
+        match op {
+            NativeOp::Directory(dir) if *dir == root => cut.step(&NativeOp::Mkdir(child.clone())),
+            NativeOp::Rename(_, from, to) if *from == ancestor && *to == staged => {}
+            op => cut.step(op),
+        }
+    }
+    // The failed sync promises nothing of the parent's entries, and leaves them unmarked.
+    cut.lose_directory(&root);
+    for op in &retry {
+        cut.step(op);
+    }
+    let (mut images, mut lost) = (0, 0);
+    cut.images(&root, |image| {
+        images += 1;
+        if !image.contains_key("a/b/partition/") {
+            lost += 1;
+            return;
+        }
+        let recovered = materialize(&image);
+        let store = host
+            .open(&recovered.path().join("a/b/partition"), epoch)
+            .unwrap();
+        exact_store_conformance::next::read_row(&store);
+    });
+    assert!(images > 0);
+    assert_eq!(
+        lost, 0,
+        "a cut after the acknowledged write lost an ancestor"
+    );
+}
+
+#[test]
+fn a_full_selector_stage_is_a_definite_refusal() {
+    let full = |host: &NativeDirectory| {
+        *host.fault.borrow_mut() = Some(Box::new(|op| match op {
+            NativeOp::Create(_, made) if made.ends_with("selector.stage") => {
+                Some(io::ErrorKind::StorageFull)
+            }
+            _ => None,
+        }));
+    };
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("p");
+    let host = host();
+    full(&host);
+    let refused = host.open_next_when(&path, &mut |_| OpenDecision::Commit(initialization()));
+    assert_eq!(refused.err(), Some(Refusal::Full));
+    assert!(
+        host.open(&path, 1).is_err(),
+        "a refused creation left a store"
+    );
+    // Destroy finds the old selector in place: its refusal is as definite.
+    let (handle, epoch) = host
+        .open_next_when(&path, &mut |_| OpenDecision::Commit(initialization()))
+        .unwrap()
+        .unwrap();
+    host.close(handle).unwrap();
+    full(&host);
+    assert_eq!(host.destroy(&path).err(), Some(Refusal::Full));
+    let store = host.open(&path, epoch).unwrap();
+    assert_eq!(store.get(b"layout"), Ok(Some(vec![1, 2, 3])));
 }

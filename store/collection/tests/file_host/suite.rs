@@ -1,8 +1,9 @@
 use crate::fixture::*;
 use exact_collection::Engine;
 use exact_collection_api::{ApplyReply, Coverage, Cut, DeltaEdit, Page, Span};
-use exact_store_api::StoreDirectory;
+use exact_store_api::{Batch, Durability, Range, Refusal, Space, Store, StoreDirectory, Value};
 use exact_store_file_host::{Directory, Handle};
+use std::path::Path;
 use std::time::Instant;
 
 // The generic checks in the acceptance suite live beside their original callers.
@@ -126,15 +127,56 @@ mod marks_law {
 fn apart_cases() {
     let roots = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
     let directory = Directory::default();
-    let open = |apart: bool| directory.open(roots[usize::from(apart)].path(), 1).unwrap();
+    let open = |apart: bool| open_store(&directory, roots[usize::from(apart)].path());
     let steps = crate::apart::compare(&open, &drop, crate::apart::Seed::None).unwrap();
     println!("files: {steps} steps, fields apart scan as inline");
 }
 
-fn with_store(run: impl FnOnce(&dyn Fn() -> Handle)) {
+fn with_store(run: impl FnOnce(&dyn Fn() -> StoreHandle)) {
     let root = tempfile::tempdir().unwrap();
     let directory = Directory::default();
-    run(&|| directory.open(root.path(), 1).unwrap());
+    run(&|| open_store(&directory, root.path()));
+}
+
+// The comparison models keep several engines on one debug test thread.
+struct StoreHandle(Box<Handle>);
+
+fn open_store(directory: &Directory, path: &Path) -> StoreHandle {
+    StoreHandle(Box::new(directory.open(path, 1).unwrap()))
+}
+
+impl Store for StoreHandle {
+    fn opened_durable(&self) -> bool {
+        self.0.opened_durable()
+    }
+
+    fn get(&self, key: &[u8]) -> Result<Option<Value>, Refusal> {
+        self.0.get(key)
+    }
+
+    fn get_many(&self, keys: &[&[u8]]) -> Result<Vec<Option<Value>>, Refusal> {
+        self.0.get_many(keys)
+    }
+
+    fn range(
+        &self,
+        range: Range<'_>,
+        visit: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<(), Refusal> {
+        self.0.range(range, visit)
+    }
+
+    fn commit(&mut self, batch: &Batch, durability: Durability) -> Result<(), Refusal> {
+        self.0.commit(batch, durability)
+    }
+
+    fn maintain(&mut self) -> Result<bool, Refusal> {
+        self.0.maintain()
+    }
+
+    fn space(&self) -> Result<Space, Refusal> {
+        self.0.space()
+    }
 }
 
 pub(super) fn acceptance() {

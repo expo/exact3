@@ -5,7 +5,7 @@
 use exact_core::{
     layout_seam::{
         Constraints, Grid, GridMeasure, LayoutDelta, LayoutDriver, LayoutFlush, LayoutKind,
-        LayoutRefusalKey, Measurement, Rect, TextSource,
+        LayoutRefusalKey, MeasureFont, Measurement, Rect, TextSource,
     },
     style_ir::*,
     CoreFault, CoreSession, CoreVerdict, RefusalCause, SlotId,
@@ -157,7 +157,13 @@ fn a_button_box_follows_its_parents_display() {
 /// otherwise, in a box of one size.
 struct Host;
 impl GridMeasure for Host {
-    fn measure(&self, text: &str, font: i32, width: i32) -> Result<Measurement, CoreFault> {
+    fn measure(
+        &self,
+        text: &str,
+        font: MeasureFont<'_>,
+        width: i32,
+    ) -> Result<Measurement, CoreFault> {
+        let font = font.size.units;
         Ok(Measurement {
             width: (font / 2).min(width),
             height: font,
@@ -365,6 +371,36 @@ fn a_grid_past_its_track_limit_is_refused_by_name() {
     assert_eq!(
         exact_core::layout_seam::GRID_TRACK_LIMIT,
         exact_layout_grid::MAX_GRID_TRACKS
+    );
+}
+
+/// A grid that declares a column template on a driver with no template resolver is
+/// refused as malformed, not laid out with no declared columns.
+#[test]
+fn a_grid_template_without_a_resolver_is_refused() {
+    let grid = |columns: Option<u32>| {
+        let mut s = session();
+        s.turn(|t| {
+            let space = Constraints::new(800 * 64, 600 * 64);
+            let mut rules = vec![(StylePropId::DISPLAY, StyleValue::Display(Display::Grid))];
+            rules
+                .extend(columns.map(|id| (StylePropId::GRID_COLUMNS, StyleValue::GridColumns(id))));
+            let grid = t.layout_node("", None, LayoutKind::Container, space, site(&rules))?;
+            let cell = site(&[(StylePropId::HEIGHT, px(1))]);
+            t.layout_node("", Some(grid), LayoutKind::Container, NONE, cell)?;
+            t.into_view(|q| q.layout(grid).map(|_| grid))
+        })
+    };
+    assert!(grid(None).is_ok());
+    assert!(
+        matches!(
+            grid(Some(1)),
+            Err(CoreVerdict::Refused(RefusalCause::Fault(
+                CoreFault::MalformedStyle
+            )))
+        ),
+        "{:?}",
+        grid(Some(1)).map(|_| ())
     );
 }
 

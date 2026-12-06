@@ -9,8 +9,8 @@ use std::num::NonZeroU32;
 mod collections;
 pub(crate) use collections::CollectionSyntax;
 pub use collections::{
-    CollectionDecl, CollectionFieldPath, CollectionOp, CollectionWrite, ServedForm, ServedFrom,
-    SourceForm, SourceWord, COMPOSITE_KEY,
+    CollectionDecl, CollectionFieldPath, CollectionForm, CollectionOp, CollectionPartition,
+    CollectionWrite, ServedFrom, SourceForm, SourceWord, COMPOSITE_KEY,
 };
 #[cfg(test)]
 mod extent_tests;
@@ -34,7 +34,8 @@ pub struct NameSpans {
 pub(crate) struct ExpressionRanges(pub(crate) HashMap<u32, Vec<(Span, Span)>>);
 
 impl NameSpans {
-    pub(crate) fn expression(&self, expr: &Expr) -> Option<(Span, Span)> {
+    /// The complete authored extent, including operators and parentheses.
+    pub fn expression(&self, expr: &Expr) -> Option<(Span, Span)> {
         let site = expr.site();
         let index = expr.expression_id()?.get() as usize - 1;
         self.expressions.0.get(&site.source_id)?.get(index).copied()

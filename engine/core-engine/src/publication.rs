@@ -15,11 +15,17 @@ use exact_scene::{ClipRect, Font, Item, Kind, Node, Tables, Text, TextColour, Te
 
 mod structure;
 
-pub(super) struct Sites<const SELECT: u16> {
+pub(super) struct Sites<const SELECT: u32> {
     authored: Vec<(Kind, Site)>,
     clips: Option<exact_core_plan::ClipUnit>,
     columns: Option<&'static exact_core_plan::ColumnLink>,
+    #[cfg(exact_native)]
+    native: Option<&'static exact_core_plan::native_tables::NativeTables>,
     pub roots: Vec<SlotId>,
+    pub stacking: bool,
+    /// Development only: stacking inputs written into, or copied by a clone of, a
+    /// retained map.
+    pub(super) stacking_written: crate::stacking::Written,
     plan: alloc::rc::Rc<Plan>,
     pub back_guards: bool,
     #[cfg(exact_native)]
@@ -36,6 +42,10 @@ pub(super) struct Sites<const SELECT: u16> {
     /// Seed: a structural revision rebuilds every child of each changed parent.
     #[cfg(test)]
     pub rebuild_siblings: bool,
+    /// Seed: a turn that checks the retained stacking inputs copies the whole map and
+    /// drops the copy, still publishing the map it held.
+    #[cfg(test)]
+    pub copy_stacking: bool,
     /// Seeds in the structural builder.
     #[cfg(test)]
     pub defects: Defects,
@@ -89,19 +99,23 @@ pub(super) fn properties(
     Ok(props)
 }
 
-impl<const SELECT: u16> Sites<SELECT> {
+impl<const SELECT: u32> Sites<SELECT> {
     pub fn new(
         shared: alloc::rc::Rc<Plan>,
         _uses: &exact_core_plan::Counts,
-        clips: Option<exact_core_plan::ClipUnit>,
-        regions: Option<exact_core_plan::RegionLinks>,
-        columns: Option<&'static exact_core_plan::ColumnLink>,
+        links: exact_core_plan::Links,
     ) -> Result<Self, String> {
         let plan = &*shared;
+        let stacking =
+            SELECT & exact_core_plan::PAINT_ORDER != 0 && exact_core_plan::needs_paint_order(_uses);
+        #[cfg(exact_core_no_std)]
+        if stacking {
+            return Err("paint order needs the kernel's stacking rules, which a product built without the standard library does not link; build the product with the standard library".into());
+        }
         let mut authored = Vec::new();
         let mut roots = Vec::new();
-        for id in exact_core_plan::mount_order(plan, regions) {
-            let s = Site::with_styles(plan, id, None, clips);
+        for id in exact_core_plan::mount_order(plan, links.regions) {
+            let s = Site::with_styles(plan, id, None, links.clips);
             if s.root {
                 roots.push(SlotId::initial(authored.len() as u32));
             }
@@ -122,10 +136,14 @@ impl<const SELECT: u16> Sites<SELECT> {
             "prop.navigationKey: regenerate the product links with its bar"
         );
         Ok(Self {
-            clips,
-            columns,
+            clips: links.clips,
+            columns: links.columns,
+            #[cfg(exact_native)]
+            native: links.native,
             authored,
             roots,
+            stacking,
+            stacking_written: Default::default(),
             plan: shared.clone(),
             back_guards: false,
             #[cfg(exact_native)]
@@ -147,6 +165,8 @@ impl<const SELECT: u16> Sites<SELECT> {
             refuse_after_row: false,
             #[cfg(test)]
             rebuild_siblings: false,
+            #[cfg(test)]
+            copy_stacking: false,
             #[cfg(test)]
             defects: Defects::default(),
         })
@@ -179,7 +199,11 @@ impl<const SELECT: u16> Sites<SELECT> {
             } else {
                 (ty == NodeType::Control).then_some(UNNAMED_CONTROL)
             };
-            exact_scene::kind_of(ty, control).ok_or(missing)?
+            exact_scene::kind_of(ty, control)
+                .or_else(|| {
+                    (plan.surface == "terminal" && ty == NodeType::Image).then_some(Kind::Box)
+                })
+                .ok_or(missing)?
         };
         #[cfg(exact_core_no_std)]
         let kind = {
@@ -220,10 +244,22 @@ impl<const SELECT: u16> Sites<SELECT> {
     pub(super) fn control(&self, site: Site) -> Option<&str> {
         site.control(&self.plan)
     }
+    /// Whether a row's site has a press handler, which an alert's close button reads.
+    #[cfg(exact_native)]
+    pub(super) fn pressed(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        host: &HostRow,
+    ) -> bool {
+        self.site(core, host.row.id)
+            .is_some_and(|(_, site)| site.press)
+    }
     pub(super) fn site(&self, core: &exact_core::CoreSession, id: SlotId) -> Option<(Kind, Site)> {
         self.authored.get(id.slot as usize).copied().or_else(|| {
             let declared = exact_plan::NodesId(core.declaration(id)?);
-            if SELECT & exact_core_plan::LISTS != 0 && declared.0 == exact_core_plan::lists::VIEW {
+            if const { SELECT & exact_core_plan::WINDOWS != 0 }
+                && declared.0 == exact_core_plan::lists::VIEW
+            {
                 return Some((
                     Kind::Box,
                     Site {
@@ -259,11 +295,16 @@ impl<const SELECT: u16> Sites<SELECT> {
         };
         let mut rows = exact_core::scene_names::PublishedRows::default();
         let mut keyed = Keyed::default();
+        let mut stacking = (const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking)
+            .then(crate::stacking::Stacking::default);
+        let mut stacking_inputs = crate::stacking::Retained::new(&self.stacking_written);
         tables.sides.entries.clone_from(&entries.rows);
         #[cfg(exact_native)]
         let mut navigation = self.navigation.then(crate::native::Navigation::default);
         #[cfg(exact_native)]
-        let mut dialogs = alloc::collections::BTreeMap::new();
+        let mut dialogs = crate::native::Dialogs::default();
+        #[cfg(exact_native)]
+        let native_links = self.native.copied();
         for record in numbers.walk(&reader, &self.roots, !entries.rows.is_empty()) {
             let host = record.map_err(fault)?;
             if KEYED {
@@ -286,7 +327,18 @@ impl<const SELECT: u16> Sites<SELECT> {
             }
             #[cfg(exact_native)]
             if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-                crate::native::dialog(&host, &mut dialogs)?;
+                dialogs.visit(&host, self.pressed(core, &host), native_links)?;
+            }
+            if SELECT & exact_core_plan::PAINT_ORDER != 0 {
+                if let Some(stacking) = &mut stacking {
+                    let (kind, site) =
+                        self.site(core, host.row.id).ok_or("missing mounted site")?;
+                    let inputs = Self::stacking_inputs(core, &host.row, kind, site);
+                    if crate::stacking::can_change(&self.plan, site) {
+                        stacking_inputs.insert(host.row.id, inputs);
+                    }
+                    stacking.visit(host.node, inputs);
+                }
             }
             tables.items.push(self.row(core, host, &mut tables.sides)?);
             core.table_work().count(|c| c.sites_projected += 1);
@@ -299,8 +351,13 @@ impl<const SELECT: u16> Sites<SELECT> {
             tree.publish(&reader, numbers, &mut tables.sides, &entries.pushed)?;
         }
         #[cfg(exact_native)]
-        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && !dialogs.is_empty() {
-            crate::native::dialog_parts(&mut tables, &dialogs);
+        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
+            dialogs.publish(&mut tables, native_links)?;
+        }
+        if SELECT & exact_core_plan::PAINT_ORDER != 0 {
+            if let Some(stacking) = stacking {
+                stacking.publish(&mut tables, core);
+            }
         }
         if tables.items.len() != reader.len() as usize {
             return Err("publish every core node in a rooted scene tree".into());
@@ -309,11 +366,62 @@ impl<const SELECT: u16> Sites<SELECT> {
             tables,
             rows,
             keyed,
+            stacking_inputs: (!stacking_inputs.is_empty())
+                .then(|| alloc::rc::Rc::new(stacking_inputs)),
             #[cfg(exact_native)]
             nav: navigation,
             #[cfg(exact_native)]
             dialogs,
         })
+    }
+
+    pub(super) fn keeps_stacking(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        last: &Projection,
+        updates: &[TextNode],
+    ) -> bool {
+        #[cfg(test)]
+        if self.copy_stacking {
+            drop(last.stacking_inputs.as_deref().cloned());
+        }
+        !(const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking)
+            || last.stacking_inputs.as_ref().is_none_or(|inputs| {
+                updates.iter().all(|row| {
+                    inputs.get(&row.id).is_none_or(|held| {
+                        self.site(core, row.id).is_some_and(|(kind, site)| {
+                            Self::stacking_inputs(core, row, kind, site) == *held
+                        })
+                    })
+                })
+            })
+    }
+
+    fn stacking_inputs(
+        core: &exact_core_plan::paint::Reader<'_>,
+        row: &TextNode,
+        kind: Kind,
+        site: Site,
+    ) -> crate::stacking::Inputs {
+        let button = SELECT & exact_core_plan::CARRIED != 0
+            && kind == Kind::Button
+            && site.node_type == NodeType::Control as u8
+            && crate::carried::button_policy(&row.properties);
+        crate::stacking::Inputs::read(core, row, site, button)
+    }
+
+    fn keep_paint_order(&self, node: u32, held: &exact_scene::Sides, new: &mut exact_scene::Sides) {
+        if const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking {
+            let key = u64::from(node);
+            match held.stacking.get(&key) {
+                Some(row) => {
+                    new.stacking.insert(key, row.clone());
+                }
+                None => {
+                    new.stacking.remove(&key);
+                }
+            }
+        }
     }
 
     /// The last projection with only the rows the pending delta updates in place rebuilt.
@@ -351,16 +459,11 @@ impl<const SELECT: u16> Sites<SELECT> {
             }
             #[cfg(exact_native)]
             if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-                match crate::native::dialog_entry(&host)? {
-                    Some(label) => {
-                        next.dialogs.insert(node, label);
-                    }
-                    None => {
-                        next.dialogs.remove(&node);
-                    }
-                }
+                let pressed = self.pressed(core, &host);
+                next.dialogs.visit(&host, pressed, self.native.copied())?;
             }
             next.tables.items[at] = self.row(core, host, &mut next.tables.sides)?;
+            self.keep_paint_order(node, &last.tables.sides, &mut next.tables.sides);
             core.table_work().count(|c| c.sites_projected += 1);
         }
         #[cfg(exact_native)]
@@ -369,7 +472,8 @@ impl<const SELECT: u16> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            crate::native::dialog_parts(&mut next.tables, &next.dialogs);
+            next.dialogs
+                .publish(&mut next.tables, self.native.copied())?;
         }
         Ok(next)
     }
@@ -390,6 +494,9 @@ impl<const SELECT: u16> Sites<SELECT> {
         frame: impl Fn(&exact_core::scene_delta::TextNode) -> [f32; 4],
         navigation: bool,
     ) -> Result<Option<Staged>, String> {
+        if !self.keeps_stacking(core, last, &updates) {
+            return Ok(None);
+        }
         let reader = core.reader();
         let (changes, origins) = last
             .rows
@@ -419,6 +526,7 @@ impl<const SELECT: u16> Sites<SELECT> {
             let mut fresh = exact_scene::Sides::default();
             let host = HostRow::update(node, row, stand_in).map_err(fault)?;
             let record = self.row(core, host, &mut fresh)?.node;
+            self.keep_paint_order(node, &last.tables.sides, &mut fresh);
             core.table_work().count(|c| {
                 c.sites_projected += 1;
                 c.entries_compared += 1;
@@ -478,6 +586,19 @@ impl<const SELECT: u16> Sites<SELECT> {
             kind
         };
         let (row, node) = (&host.row, host.node);
+        #[cfg(all(exact_native, exact_scene_admission))]
+        if kind == Kind::Head {
+            if !host.children.is_empty() {
+                return Err("a Head holds no children; move them out of the Head".into());
+            }
+            if let Some(title) = self.native.and_then(|rows| rows.title) {
+                title(&row.properties, node, sides)?;
+            }
+            return Ok(Item {
+                node: Node::new(node, host.generation, kind as u32, 0, 0., 0., 0., 0.),
+                children: Vec::new(),
+            });
+        }
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && row.properties.role().is_none() {
             if let Some(tokens) = row
                 .properties
@@ -489,7 +610,8 @@ impl<const SELECT: u16> Sites<SELECT> {
                 ));
             }
         }
-        let [x, y, width, height] = core.host_frame(row);
+        let frame = core.host_frame(row);
+        let [x, y, width, height] = frame;
         let extended = core.reader_extended(row.id);
         let paint = if SELECT & exact_core_plan::MOUNTED_STYLE != 0 {
             core.paint(site.declaration, row, [width, height])
@@ -500,7 +622,32 @@ impl<const SELECT: u16> Sites<SELECT> {
         {
             let mut site = site;
             site.placeholder_colour = paint.as_ref().and_then(|p| p.placeholder);
-            crate::native::field(sides, node, kind, site, site.control(&self.plan), row)?;
+            let linked = self.native.copied();
+            crate::native::field(
+                sides,
+                node,
+                kind,
+                site,
+                site.control(&self.plan),
+                row,
+                linked,
+            )?;
+            if let Some(tables) = linked {
+                if let Some(viewport) = tables.viewport {
+                    viewport(&row.properties, node, sides)?;
+                }
+                if let Some(effect) = tables.effect {
+                    let disabled = SELECT & exact_core_plan::CARRIED != 0
+                        && row.properties.flag(PropId::DisabledStyled as u16) == Some(true);
+                    effect(
+                        node,
+                        paint.as_ref().and_then(|p| p.opacity),
+                        extended.and_then(|e| e.interactive),
+                        disabled,
+                        sides,
+                    );
+                }
+            }
         }
         if let Some(style) = (SELECT & exact_core_plan::STYLED != 0)
             .then(|| core.computed_style(row.id))
@@ -546,7 +693,14 @@ impl<const SELECT: u16> Sites<SELECT> {
                 exact_scene::PaintOrder::new(node, rank, 0, policy.into()),
             );
         }
-        let flags = kind.flags();
+        // A text whose paragraph resolves to right-to-left under a direction its author
+        // wrote is flagged, as the current engine's walk flags it; a direction the compiler
+        // implied authors nothing.
+        let rtl = matches!(kind, Kind::Text | Kind::Field)
+            && row.layout.is_some_and(|l| {
+                l.text.directed() && l.direction == exact_core_plan::Direction::Rtl
+            });
+        let flags = kind.flags() | if rtl { exact_scene::flag::LAYOUTRTL } else { 0 };
         #[cfg(exact_native)]
         let flags = if self.field_policy && flags & exact_scene::flag::EDITABLE != 0 {
             flags | crate::submit::field_flags(&self.plan, site)
@@ -616,7 +770,7 @@ impl<const SELECT: u16> Sites<SELECT> {
         }
         let item = Node::new(
             node,
-            if SELECT & exact_core_plan::LISTS != 0 {
+            if const { SELECT & exact_core_plan::WINDOWS != 0 } {
                 core.list_generation(row.id).unwrap_or(host.generation)
             } else {
                 host.generation
@@ -703,19 +857,27 @@ impl<const SELECT: u16> Sites<SELECT> {
                     ..Default::default()
                 };
                 #[cfg(exact_typography)]
-                let style = TextStyle {
-                    direction: text.direction,
-                    slant: text.face.slant.into(),
-                    numeric: text.face.numeric.into(),
-                    whitespace: if site.node_type == NodeType::TextInput as u8 {
-                        exact_kernel::WhiteSpace::PreWrap as u32
-                    } else {
-                        0
-                    },
-                    baseline: text.baseline,
-                    line_height_set: text.has_line_height.into(),
-                    line_height: text.line_height,
-                    ..style
+                let style = {
+                    let typography = extended.map_or_else(Default::default, |row| row.typography);
+                    let whitespace = exact_kernel::WhiteSpace::from_wire(typography.whitespace)
+                        .ok_or("publish a valid white-space operand")?;
+                    TextStyle {
+                        direction: text.direction,
+                        clamp: typography.clamp,
+                        overflow: typography.overflow.into(),
+                        spacing: f32::from_bits(typography.spacing),
+                        decoration: extended.map_or(0, |row| row.decoration.into()),
+                        slant: text.face.slant.into(),
+                        numeric: text.face.numeric.into(),
+                        whitespace: field_white_space(
+                            site.node_type == NodeType::TextInput as u8,
+                            whitespace,
+                        ) as u32,
+                        baseline: text.baseline,
+                        line_height_set: text.has_line_height.into(),
+                        line_height: text.line_height,
+                        ..style
+                    }
                 };
                 side(sides, style);
             }
@@ -823,10 +985,11 @@ pub(super) struct Projection {
     pub(super) rows: exact_core::scene_names::PublishedRows,
     pub tables: Tables,
     pub keyed: Keyed,
+    pub(super) stacking_inputs: Option<alloc::rc::Rc<crate::stacking::Retained>>,
     #[cfg(exact_native)]
     pub nav: Option<crate::native::Navigation>,
     #[cfg(exact_native)]
-    pub dialogs: alloc::collections::BTreeMap<u32, Option<String>>,
+    pub dialogs: crate::native::Dialogs,
 }
 
 /// The rows a navigation entry is read from: each node with a back action, and each node
@@ -986,7 +1149,7 @@ fn remove_rows(sides: &mut exact_scene::Sides, node: u32) {
     exact_scene::each_side(&mut Remove(sides, u64::from(node)));
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,

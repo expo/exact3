@@ -756,7 +756,7 @@ fn seeded_creation_sends_seven_statements_and_looks_no_name_up() {
         let mut db = connect(&dir.join(STAGED[0]), RW | OpenFlags::SQLITE_OPEN_CREATE).unwrap();
         let [statements, lookups] = statement_counts(&mut db);
         prepare(&db);
-        create(db, dir, 1, |_| {}).unwrap();
+        create(db, dir, 1, None, |_| {}).unwrap();
         assert_eq!(store_version(&dir.join(FILE)), Ok(Some(FORMAT)));
         (
             statements.load(Ordering::Relaxed),

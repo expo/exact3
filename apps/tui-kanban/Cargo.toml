@@ -18,6 +18,8 @@ serde_json = "1"
 
 [build-dependencies]
 contract = { path = "../../contract/cli" }
+exact-core-link = { path = "../../engine/core-link" }
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
+exact-terminal = { path = "../../host/terminal", features = ["vt"] }

@@ -109,7 +109,7 @@ impl Options {
 
 /// A text measure between layout units must never change which row meets an
 /// edge. A definite height between the measured leaf and the row bounds it.
-fn text_sets_row_height(p: &Plan, arm: exact_plan::ArmsId) -> bool {
+fn text_sets_row_height(p: &Plan, port: NodesId) -> bool {
     let length = |v: Value| {
         let points = v
             .as_number()
@@ -127,12 +127,22 @@ fn text_sets_row_height(p: &Plan, arm: exact_plan::ArmsId) -> bool {
         })
     };
     p.nodes.iter().enumerate().any(|(i, n)| {
-        n.arm == Some(arm)
-            && [NodeType::Text, NodeType::TextInput, NodeType::Control]
-                .iter()
-                .any(|&ty| n.node_type == ty as u8)
-            && !core::iter::successors(Some(NodesId(i as u32)), |&id| p.node(id).parent)
-                .any(definite)
+        if ![NodeType::Text, NodeType::TextInput, NodeType::Control]
+            .iter()
+            .any(|&ty| n.node_type == ty as u8)
+        {
+            return false;
+        }
+        let mut bounded = false;
+        for id in core::iter::successors(Some(NodesId(i as u32)), |&id| {
+            crate::sites::enclosing(p, id)
+        }) {
+            if id == port {
+                return !bounded;
+            }
+            bounded |= definite(id);
+        }
+        false
     })
 }
 
@@ -319,7 +329,7 @@ fn row_geometry(p: &Plan, port: NodesId, window: bool, count: &mut impl FnMut(St
     }
 }
 
-pub(super) fn inspect(
+pub(super) fn inspect<const SELECT: u32>(
     p: &Plan,
     id: NodesId,
     links: crate::Links,
@@ -328,6 +338,10 @@ pub(super) fn inspect(
     let n = p.node(id);
     let list = n.node_type == NodeType::List as u8;
     let virtualized = list && enabled(p, id);
+    if virtualized && SELECT & links.property_mask & crate::WINDOWS == 0 {
+        count("list.window-unlinked".into(), 1);
+        return;
+    }
     for b in bindings(p, id) {
         let name = if option(&b, PropId::Virtualized) {
             "virtualized"
@@ -366,29 +380,37 @@ pub(super) fn inspect(
     if let Err(reason) = Options::read(p, id) {
         count(reason.into(), 1);
     }
-    let mut outer = p.regions.iter().filter(|r| r.arm.is_none());
-    let row = outer
+    let mut content = p.regions.iter().filter(|r| r.parent == Some(id));
+    let row = content
         .next()
-        .filter(|r| r.parent == Some(id) && r.kind == RegionKind::Each && r.arms.len == 1);
+        .filter(|r| r.kind == RegionKind::Each && r.arms.len == 1);
     if links.regions.is_none_or(|r| r.kept.is_none())
-        || n.arm.is_some()
         || row.is_none()
-        || outer.next().is_some()
+        || content.next().is_some()
         || p.nodes.iter().any(|c| c.parent == Some(id))
     {
-        count("list.window-template".into(), 1);
+        count("list.window-content".into(), 1);
     } else if let Some(arm) = row.and_then(|r| r.arms.iter().next()) {
         if p.nodes
             .iter()
             .filter(|n| n.arm == Some(arm) && n.parent.is_none())
             .count()
             != 1
-            || p.regions.iter().any(|r| r.arm == Some(arm))
+            || p.regions
+                .iter()
+                .any(|r| r.arm == Some(arm) && r.parent.is_none())
         {
-            count("list.row-regions".into(), 1);
-        } else if text_sets_row_height(p, arm) {
+            count("list.row-root".into(), 1);
+        } else if text_sets_row_height(p, id) {
             count("list.intrinsic-row-height".into(), 1);
         }
+    }
+    if core::iter::successors(crate::sites::enclosing(p, id), |&n| {
+        crate::sites::enclosing(p, n)
+    })
+    .any(|n| enabled(p, n))
+    {
+        count("list.nested-window".into(), 1);
     }
     for b in bindings(p, id) {
         if b.kind == BindingKind::Style
@@ -426,13 +448,18 @@ pub(super) fn inspect(
 
 pub(super) fn repair(missing: &crate::Counts, reason: &mut String) {
     for (key, repair) in [
+        ("list.window-unlinked", "Regenerate the product links with the virtual-window entry"),
         (
-            "list.window-template",
-            "Give the virtualized list one outer keyed loop as its only content. Place the list outside arms and move other outer regions to a separate plan",
+            "list.window-content",
+            "Give the virtualized list one keyed loop as its only content",
         ),
         (
-            "list.row-regions",
-            "Give each windowed row one stable flow root and move conditional regions outside it",
+            "list.row-root",
+            "Give each windowed row one flow root and put its conditional content inside it",
+        ),
+        (
+            "list.nested-window",
+            "Use an eager list inside a windowed row",
         ),
         (
             "list.intrinsic-row-height",

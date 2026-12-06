@@ -126,6 +126,14 @@ pub(crate) fn window_styles() -> Vec<(u16, String, Vec<exact_plan::Value>)> {
             } else if style["codec"] == "u16" {
                 values.push(V::Number(500.));
             }
+            match name {
+                "grid_template_columns" => {
+                    values.extend([V::str("1fr"), V::str("minmax(0, 1fr) 1fr")]);
+                }
+                "line_clamp" => values.extend([V::Number(1.), V::Number(2.)]),
+                "z_index" => values.extend([V::Number(-2.), V::Number(3.)]),
+                _ => {}
+            }
             (id, format!("style.{name}"), values)
         })
         .collect()
@@ -146,6 +154,7 @@ fn tags(kind: NodeType) -> &'static [&'static str] {
         ],
         "TextInput" => &["input aria-label=\"Name\""],
         "Image" => &["image \"/first.svg\" alt=\"Picture\""],
+        "Head" => &["head title=\"Document\""],
         _ => &[],
     }
 }
@@ -495,7 +504,7 @@ fn class(outcome: &generated::Outcome) -> usize {
 
 /// The matrix's cases on the default catalogue: equal, within the unit, and differing
 /// (each differing case a row of the work list).
-const MATRIX: (usize, usize, usize) = (9579, 66564, 3712);
+const MATRIX: (usize, usize, usize) = (10_251, 72_397, 4_058);
 
 #[test]
 fn every_admitted_property_on_every_node_kind_and_parent_matches_the_current_engine() {
@@ -624,8 +633,24 @@ fn every_admitted_property_on_every_node_kind_and_parent_matches_the_current_eng
     }
     let [exact, unit, differs, refused, uncompiled] = lists;
     println!("compiled list cases: {exact} exact, {unit} within a unit, {refused} refused, {differs} differing");
-    assert_eq!(exact + unit + refused, 12_510);
-    assert_eq!((differs, uncompiled), (0, 0));
+    let compiled_lists = exact + unit + refused + differs;
+    if compiled_lists != 13_810 || differs != 0 || uncompiled != 0 {
+        failures.push(format!(
+            "list: {compiled_lists} compiled cases (expected 13810), {differs} differing, {uncompiled} uncompiled"
+        ));
+    }
+    let expected_lists = if cfg!(exact_typography) {
+        Some([2_250, 7_522, 4_038])
+    } else if exact_core_plan::CATALOGUE.is_empty() {
+        Some([2_268, 7_504, 4_038])
+    } else {
+        None
+    };
+    if expected_lists.is_some_and(|expected| [exact, unit, refused] != expected) {
+        failures.push(format!(
+            "list: {exact} exact, {unit} within a unit and {refused} refused, expected {expected_lists:?}"
+        ));
+    }
     for ((field, _), counts) in &grid {
         if field == "style.box_shadow" {
             assert_eq!(&counts[..3], &[0; 3]);
@@ -641,7 +666,7 @@ fn every_admitted_property_on_every_node_kind_and_parent_matches_the_current_eng
             "{name}: parent shapes {mask:x} were equal on main and are refused now"
         ));
     }
-    // The counts LLP 1190 states for the default catalogue.
+    // These are the default counts in LLP 1190's container-geometry decision.
     let counts = (tally.equal, tally.unit, tally.differ.len());
     if exact_core_plan::CATALOGUE.is_empty() && counts != MATRIX {
         failures.push(format!(

@@ -9,6 +9,84 @@ use crate::vocab::no_std_prelude::*;
 /// and write fields and call public entries alone, so a product without the link compiles
 /// the rows as without them.
 impl Rows {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn turn_nested(
+        &self,
+        program: &Program<'_>,
+        p: &Plan,
+        turn: &mut Turn<'_>,
+        scope: &mut dyn Scope,
+        changed: &BTreeSet<usize>,
+        previous: &Instances<Value>,
+        writes: &LocalWrites<Value>,
+        id: &str,
+        patch: &mut Patch,
+    ) -> Result<bool, Failure> {
+        let kept = &self.kept[self.at[id]];
+        let mut whole = false;
+        for (k, n) in kept.nested.iter().enumerate() {
+            // Each nested region turns with the writes under it alone, and one that neither a
+            // write nor a change reaches stays as it is.
+            let writes: LocalWrites<Value> = writes
+                .iter()
+                .filter(|(addr, _)| {
+                    addr.strip_prefix(n.rows.path.as_str())
+                        .is_some_and(|t| t.starts_with(':'))
+                })
+                .map(|(addr, write)| (addr.clone(), write.clone()))
+                .collect();
+            if writes.is_empty() && !n.rows.reads_any(changed.iter()) {
+                continue;
+            }
+            let Some(parent) = n.parent else {
+                whole = true;
+                break;
+            };
+            // The windows before this nested region are charged first, while the windows
+            // its turn may close still hold their charges: a crossing there is decided by a
+            // whole render, which visits every window as the turn leaves it.
+            if let Some(hook) = program.hook {
+                if hook.borrow().before_kept(p, parent, scope, turn).is_err() {
+                    whole = true;
+                    break;
+                }
+            }
+            match exact_core_regions::template::within(&n.frames, scope, |scope| {
+                let enclosing = program.window_frames(&n.frames);
+                let program = Program {
+                    enclosing: &enclosing,
+                    ..*program
+                };
+                n.rows
+                    .turn(&program, p, turn, parent, scope, changed, previous, &writes)
+            })? {
+                Some(nested) => {
+                    #[cfg(test)]
+                    {
+                        patch.rendered += nested.rendered;
+                    }
+                    patch.nested.push((id.to_owned(), k, nested));
+                }
+                None => {
+                    whole = true;
+                    break;
+                }
+            }
+        }
+        if whole {
+            let mut kept_nested = Vec::new();
+            for entry in patch.nested.drain(..) {
+                if entry.0 == id {
+                    collect_dropped(&entry.2, &mut patch.dropped);
+                } else {
+                    kept_nested.push(entry);
+                }
+            }
+            patch.nested = kept_nested;
+        }
+        Ok(!whole)
+    }
+
     /// The occurrences' identities in order: the patch's order where it changes it.
     #[inline]
     pub(crate) fn identities<'a>(&'a self, patch: Option<&'a Patch>) -> Vec<&'a str> {
@@ -65,6 +143,13 @@ impl Rows {
             let (Some(index), Some(kept)) = (index, kept) else {
                 return Ok(false);
             };
+            if let Some(hook) = program.hook {
+                let mut bytes = kept.bytes;
+                for (_, k, nested) in patch.nested.iter().filter(|(owner, ..)| owner == id) {
+                    bytes = bytes - kept.nested[*k].rows.bytes + nested.bytes;
+                }
+                hook.borrow().release_outer(bytes);
+            }
             let keyed = Keyed {
                 identity: id.clone(),
                 key: kept.key.clone(),
@@ -77,9 +162,10 @@ impl Rows {
                 previous,
                 writes,
                 found: Vec::new(),
+                nest: self.nest,
             };
             let mut sole: exact_core_regions::template::Hook<'_> =
-                self.nest.then_some(&mut hook as _);
+                (self.nest || program.hook.is_some()).then_some(&mut hook as _);
             let rendered = (program.links.occurrence)(
                 program.program,
                 p,
@@ -132,18 +218,7 @@ impl Rows {
         }
         // A nested region's own turn is superseded by its occurrence's render.
         patch.nested.retain(|(id, ..)| !ids.contains(id));
-        let publish = program.publish;
-        place(
-            turn,
-            parent,
-            edits,
-            previous,
-            &mut fresh,
-            Value::text,
-            crate::held,
-            publish,
-        )
-        .map_err(Failure::Fault)?;
+        program.place(turn, parent, edits, previous, &mut fresh, &gone)?;
         let replaced: Vec<String> = ids.iter().map(|id| self.address(id)).collect();
         patch.live.patch(&replaced, &gone, fresh);
         patch.dropped.extend(gone);
@@ -299,13 +374,18 @@ impl Rows {
                     #[cfg(test)]
                     rendered: 0,
                     nested: Vec::new(),
+                    staged: Default::default(),
                 },
             };
-            let mut made = Ok(false);
-            exact_core_regions::template::within(&n.frames, scope, &mut |scope| {
-                made = n.rows.remake_at(
+            let made = exact_core_regions::template::within(&n.frames, scope, |scope| {
+                let enclosing = program.window_frames(&n.frames);
+                let program = Program {
+                    enclosing: &enclosing,
+                    ..*program
+                };
+                n.rows.remake_at(
                     &mut nested,
-                    program,
+                    &program,
                     p,
                     turn,
                     at,
@@ -313,12 +393,10 @@ impl Rows {
                     previous,
                     writes,
                     &sub_sites,
-                );
-                Ok(())
-            })
-            .map_err(Failure::Trap)?;
+                )
+            })?;
             patch.nested.push((id, k, nested));
-            if !made? {
+            if !made {
                 return Ok(false);
             }
         }

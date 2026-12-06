@@ -14,6 +14,11 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+/// Build-time generated product links for `apps/tui-kanban/terminal.contract`.
+pub mod terminal_links {
+    include!(concat!(env!("OUT_DIR"), "/terminal_links.rs"));
+}
+
 /// Path to `apps/tui-kanban/terminal.contract`.
 pub fn terminal_contract_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("terminal.contract")

@@ -3,7 +3,8 @@
 #![forbid(unsafe_code)]
 
 use exact_store_api::{
-    validate_key, Batch, Durability, Epoch, Range, Refusal, Space, Store, StoreDirectory, Value,
+    validate_key, Admission, Batch, Durability, EmptyStore, Epoch, OpenDecision, Range, Refusal,
+    Space, Store, StoreDirectory, Value,
 };
 use std::cell::{Ref, RefCell, RefMut};
 use std::collections::BTreeMap;
@@ -36,8 +37,25 @@ impl Directories {
         self
     }
 
-    fn open_at(&self, dir: &Path, requested: Option<Epoch>) -> Result<(Memory, Epoch), Refusal> {
-        let mut entries = self.entries.borrow_mut();
+    fn open_at(
+        &self,
+        dir: &Path,
+        requested: Option<Epoch>,
+        mut admit: Option<&mut Admission<'_>>,
+    ) -> Result<Option<(Memory, Epoch)>, Refusal> {
+        // The empty directory's admission runs with the registry released, so it may open
+        // other directories; a store a competitor made during it is admitted on its own.
+        let mut empty = None;
+        if let Some(check) = admit.as_mut().filter(|_| !self.holds(dir)) {
+            let decision = check(&EmptyStore);
+            if !self.holds(dir) {
+                if matches!(decision, OpenDecision::Reject) {
+                    return Ok(None);
+                }
+                empty = Some(decision);
+            }
+        }
+        let mut entries = write(&self.entries)?;
         let directory = entries.entry(dir.to_owned()).or_insert_with(|| {
             Rc::new(RefCell::new(Directory {
                 epoch: 0,
@@ -70,16 +88,37 @@ impl Directories {
                 (epoch, Some(lease))
             }
         };
-        state.epoch = epoch;
-        Ok((
-            Memory {
-                epoch,
-                directory: directory.clone(),
-                _lease: lease,
-                opened_durable: self.opened_durable,
-            },
+        let handle = Memory {
             epoch,
-        ))
+            directory: directory.clone(),
+            _lease: lease,
+            opened_durable: self.opened_durable,
+        };
+        drop(state);
+        drop(entries);
+        let decision = match (empty, admit) {
+            (Some(decision), _) => decision,
+            (None, Some(check)) => check(&handle),
+            (None, None) => OpenDecision::Accept,
+        };
+        let mut state = write(&handle.directory)?;
+        match decision {
+            OpenDecision::Reject => return Ok(None),
+            OpenDecision::Accept => {}
+            OpenDecision::Commit(batch) => state.apply(&batch),
+        }
+        state.epoch = epoch;
+        drop(state);
+        Ok(Some((handle, epoch)))
+    }
+}
+
+impl Directories {
+    /// Whether the registry holds `dir`; a registry borrowed by an open under way holds it.
+    fn holds(&self, dir: &Path) -> bool {
+        self.entries
+            .try_borrow()
+            .map_or(true, |entries| entries.contains_key(dir))
     }
 }
 
@@ -87,17 +126,27 @@ impl StoreDirectory for Directories {
     type Handle = Memory;
 
     fn open(&self, dir: &Path, epoch: Epoch) -> Result<Memory, Refusal> {
-        self.open_at(dir, Some(epoch)).map(|(store, _)| store)
+        self.open_at(dir, Some(epoch), None)
+            .map(|opened| opened.expect("an unchecked open cannot decline").0)
     }
 
     /// Refuses Busy while any handle in this registry holds the directory.
     fn open_next(&self, dir: &Path) -> Result<(Memory, Epoch), Refusal> {
-        self.open_at(dir, None)
+        self.open_at(dir, None, None)
+            .map(|opened| opened.expect("an unchecked open cannot decline"))
+    }
+
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut Admission<'_>,
+    ) -> Result<Option<(Memory, Epoch)>, Refusal> {
+        self.open_at(dir, None, Some(admit))
     }
 
     /// The caller closes all handles before destroying the directory.
     fn destroy(&self, dir: &Path) -> Result<(), Refusal> {
-        let mut entries = self.entries.borrow_mut();
+        let mut entries = write(&self.entries)?;
         if entries
             .get(dir)
             .is_some_and(|directory| Rc::strong_count(directory) > 1)
@@ -166,13 +215,7 @@ impl Store for Memory {
                 recorded: state.epoch,
             });
         }
-        for (key, value) in batch.entries() {
-            if let Some(value) = value {
-                state.values.insert(key.to_vec(), value.to_vec());
-            } else {
-                state.values.remove(key);
-            }
-        }
+        state.apply(batch);
         Ok(())
     }
 
@@ -185,6 +228,79 @@ impl Store for Memory {
     }
 }
 
-fn write(directory: &RefCell<Directory>) -> Result<RefMut<'_, Directory>, Refusal> {
+impl Directory {
+    fn apply(&mut self, batch: &Batch) {
+        for (key, value) in batch.entries() {
+            if let Some(value) = value {
+                self.values.insert(key.to_vec(), value.to_vec());
+            } else {
+                self.values.remove(key);
+            }
+        }
+    }
+}
+
+fn write<T>(directory: &RefCell<T>) -> Result<RefMut<'_, T>, Refusal> {
     directory.try_borrow_mut().map_err(|_| Refusal::Busy)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_store_api::Operation;
+
+    fn put(value: &[u8]) -> OpenDecision {
+        let batch = Batch::new([Operation::Put(b"k".to_vec(), value.to_vec())]);
+        OpenDecision::Commit(batch.expect("one small put"))
+    }
+
+    #[test]
+    fn an_empty_admission_opens_another_directory() {
+        let directories = Directories::default();
+        let mut inner = None;
+        let mut outer = |_: &dyn exact_store_api::StoreRead| {
+            inner = Some(directories.open_next_when(Path::new("b"), &mut |_| put(b"b")));
+            put(b"a")
+        };
+        let (a, epoch) = directories
+            .open_next_when(Path::new("a"), &mut outer)
+            .expect("the outer open")
+            .expect("the outer admission commits");
+        let (b, _) = inner
+            .expect("the callback ran")
+            .expect("the nested open of another directory")
+            .expect("the nested admission commits");
+        assert_eq!(epoch, 1);
+        assert_eq!(a.get(b"k").unwrap(), Some(b"a".to_vec()));
+        assert_eq!(b.get(b"k").unwrap(), Some(b"b".to_vec()));
+    }
+
+    #[test]
+    fn a_store_made_during_the_empty_admission_is_admitted_on_its_own() {
+        let directories = Directories::default();
+        let mut seen = Vec::new();
+        let mut first = true;
+        let opened = directories.open_next_when(Path::new("a"), &mut |store| {
+            seen.push(store.read(b"k").unwrap());
+            if std::mem::take(&mut first) {
+                let mut competitor = |_: &dyn exact_store_api::StoreRead| put(b"competitor");
+                let made = directories.open_next_when(Path::new("a"), &mut competitor);
+                assert!(matches!(made, Ok(Some((_, 1)))), "the competitor's open");
+                return OpenDecision::Reject;
+            }
+            OpenDecision::Accept
+        });
+        let (a, epoch) = opened.expect("the open").expect("the competitor's store");
+        assert_eq!(seen, [None, Some(b"competitor".to_vec())]);
+        assert_eq!(epoch, 2);
+        assert_eq!(a.get(b"k").unwrap(), Some(b"competitor".to_vec()));
+    }
+
+    #[test]
+    fn a_rejected_empty_directory_stays_absent() {
+        let directories = Directories::default();
+        let opened = directories.open_next_when(Path::new("a"), &mut |_| OpenDecision::Reject);
+        assert!(matches!(opened, Ok(None)));
+        assert!(!directories.holds(Path::new("a")));
+    }
 }

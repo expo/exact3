@@ -77,19 +77,9 @@ impl Shape {
     fn routed(self) -> bool {
         matches!(self, Shape::Visits | Shape::VisitsPlain)
     }
-    fn windowed(self) -> bool {
-        matches!(self, Shape::Window | Shape::WindowRows | Shape::WindowArm)
-    }
-    /// The construct the core refuses the plan for. It hosts a windowed list that is the
-    /// plan's one region, outside every arm and list, whose rows hold no region: the
-    /// other windows are drawn so that their refusal is by name.
-    fn refused(self, whole: bool) -> Option<&'static str> {
-        match self {
-            Shape::WindowRows if !whole => Some("list.row-regions"),
-            Shape::WindowArm | Shape::WindowRows => Some("list.window-template"),
-            Shape::Window if whole => Some("list.window-template"),
-            _ => None,
-        }
+    fn window_visible(self, mode: &str) -> bool {
+        matches!(self, Shape::Window | Shape::WindowRows)
+            || self == Shape::WindowArm && matches!(mode, "a" | "c")
     }
 }
 
@@ -190,8 +180,7 @@ fn body(shape: Shape, t: &mut Tables) -> String {
             t.keys(&WINDOWED)
         ),
         Shape::WindowArm => format!(
-            "if {}\n  {PORT}\n    for k in {} key=k\n      view height=24\n        view height=8\ntext \"after\"\nfor k in {} key=k\n  text k\n",
-            on(t),
+            "if mode == \"a\" or mode == \"c\"\n  {PORT}\n    for k in {} key=k\n      view height=24\n        view height=8\ntext \"after\"\nfor k in {} key=k\n  text k\n",
             t.keys(&WINDOWED),
             t.keys(&KEYS)
         ),
@@ -310,7 +299,7 @@ impl Drawing {
         };
         let first = other(rng, self.mode);
         self.show(rng, first, None);
-        if self.shape.windowed() && rng.chance(1, 3) {
+        if self.shape.window_visible(self.mode) && rng.chance(1, 3) {
             let motion = *rng.pick(&[
                 ScrollMotion::End,
                 ScrollMotion::Start,
@@ -604,7 +593,6 @@ fn family_under(seed: scene::Seed, breaks: Option<scene::Break>) -> Found {
                 let drawn = 0x5eed_0000 + draw * 64 + shape as u64;
                 let source = source(shape, &mut Tables::drawn(drawn), whole);
                 let plan = compiled(&source);
-                let expected = shape.refused(whole);
                 let mut refused = None;
                 for schedule in 0..SCHEDULES {
                     let mut rng = Rng::new(drawn * 131 + schedule);
@@ -637,11 +625,9 @@ fn family_under(seed: scene::Seed, breaks: Option<scene::Break>) -> Found {
                         }));
                     }
                 }
-                let named =
-                    (refused.as_ref().zip(expected)).is_some_and(|(why, key)| why.contains(key));
-                if refused.is_some() != expected.is_some() || (refused.is_some() && !named) {
+                if let Some(reason) = &refused {
                     found.failures.push(format!(
-                        "{shape:?} whole {whole} draw {draw}: refused {refused:?}, expected {expected:?}\n{source}"
+                        "{shape:?} whole {whole} draw {draw}: unexpected refusal {reason}\n{source}"
                     ));
                 }
                 match refused {
@@ -694,7 +680,7 @@ fn drawn_turns_keep_and_remake_the_same_nodes() {
 }
 
 /// The plans the core admits, their schedules, and the plans it refuses by name.
-const COUNTS: [usize; 3] = [126, 756, 30];
+const COUNTS: [usize; 3] = [156, 936, 0];
 
 /// Each seed of identity is refused on every drawn schedule it acts in, and acts in
 /// most: a node the core keeps read as made again, a node it makes read as the node it

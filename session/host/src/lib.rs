@@ -174,6 +174,13 @@ pub enum Record {
     },
     /// Every node presented now that one of these plan sites made: `lookup`'s answer.
     Mounted(Vec<u64>),
+    /// Resolve a source position against the mounted plan. A browser uses the supplied
+    /// sites only while its active document has their source revision.
+    MountedAt {
+        place: SourcePosition,
+        sites: Vec<u64>,
+        source_revision: String,
+    },
     /// Apply a design token's new value, in place or by relaunch and journal replay.
     /// The design file is the session's: a host changes only its running app.
     SetToken {
@@ -205,6 +212,42 @@ pub enum Record {
     Relaunch,
     /// End the app and release its lease; every later record is refused.
     Close,
+}
+
+/// A one-based position in a publicly named source file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourcePosition {
+    pub file: String,
+    pub line: u32,
+    /// Omit the column to use the line's first nonblank character.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub col: Option<u32>,
+}
+
+impl SourcePosition {
+    /// Read an omitted column from the source snapshot, leaving an explicit one intact.
+    pub fn resolve_column<'a>(
+        &mut self,
+        source: impl FnOnce(&str) -> Option<&'a str>,
+    ) -> Option<u32> {
+        self.col = self.col.or_else(|| {
+            let line = source(&self.file)?
+                .lines()
+                .nth(self.line.checked_sub(1)? as usize)?;
+            u32::try_from(line.len() - line.trim_start().len() + 1).ok()
+        });
+        self.col
+    }
+}
+
+/// A position resolved against a carrier's development table.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Located {
+    pub file: String,
+    pub range: [u32; 2],
+    pub position: [u32; 4],
+    pub sites: Vec<u64>,
+    pub nodes: Vec<exact_engine_api::Mounted>,
 }
 
 /// The closed range to install with a numeric dial's first authored value.
@@ -243,7 +286,7 @@ impl Record {
             Record::SelectNode(_) => "select",
             Record::Selected { property: None, .. } => "inspect",
             Record::Selected { .. } => "style",
-            Record::Mounted(_) => "lookup",
+            Record::Mounted(_) | Record::MountedAt { .. } => "lookup",
             Record::SetToken { .. } | Record::Style { .. } => "set-token",
             Record::SetStyle { .. } => "set-style",
             Record::Relaunch => "reopen",
@@ -323,6 +366,8 @@ pub enum Answered {
     SelectionStale(selection::StaleSelection),
     /// The nodes presented now that the asked plan sites made, in tree order.
     Mounted(Vec<exact_engine_api::Mounted>),
+    /// An interim carrier resolves the position against its mounted table.
+    Located(Option<Located>),
     /// A token edit applied, and how.
     TokenSet(Applied),
     /// A typed edit applied, and how.

@@ -86,4 +86,5 @@ exact_core_plan::Links {
     fetches: None,
     theme: None,
     columns: None,
+    native: None,
 }

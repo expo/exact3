@@ -553,19 +553,348 @@ fn prebuilt_key_uses_resolved_tools_and_compiler_flags() {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "hashes the real toolchain, SDK and resolved package inputs"]
-fn patched_layout_source_changes_the_host_key() {
+fn resident_key_tracks_layout_and_device_recipe_files() {
     let control = key().unwrap();
-    let changed = key_with(|path| {
-        let mut bytes = fs::read(path)?;
-        if path.ends_with("vendor/taffy/src/lib.rs") {
-            bytes.extend_from_slice(b"\n// patched dependency seed\n");
-        }
-        Ok(bytes)
-    })
+    for input in [
+        "vendor/taffy/src/lib.rs",
+        "toolchain/device/release.toml",
+        "toolchain/device/remap-rustc",
+    ] {
+        let changed = key_with(|path| {
+            let mut bytes = fs::read(path)?;
+            if path.ends_with(input) {
+                bytes.push(b'\n');
+            }
+            Ok(bytes)
+        })
+        .unwrap();
+        assert_ne!(
+            control, changed,
+            "{input} is missing from the resident host key"
+        );
+    }
+}
+
+#[test]
+fn resident_archive_uses_changed_mapping_on_a_warm_cargo_build() {
+    use std::{env, ffi::OsStr, os::unix::fs::PermissionsExt, process::Command};
+
+    const CHILD: &str = "EXACT_TEST_RESIDENT_WRAPPER_CHILD";
+    if env::var_os(CHILD).is_none() {
+        let output = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "build::prebuilt::tests::resident_archive_uses_changed_mapping_on_a_warm_cargo_build",
+            ])
+            .env(CHILD, "1")
+            .env("RUSTC_WRAPPER", "/usr/bin/env")
+            .env("RUSTC_WORKSPACE_WRAPPER", "/usr/bin/env")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    assert_eq!(
+        env::var_os("RUSTC_WRAPPER").as_deref(),
+        Some(OsStr::new("/usr/bin/env"))
+    );
+    assert_eq!(
+        env::var_os("RUSTC_WORKSPACE_WRAPPER").as_deref(),
+        Some(OsStr::new("/usr/bin/env"))
+    );
+
+    let name = format!("wrapper-fingerprint-{}", std::process::id());
+    let directory = env::temp_dir().canonicalize().unwrap().join(&name);
+    workspace(&directory).unwrap();
+    let fixture = Building(directory);
+    let output_directory = fixture.0.join("target");
+    workspace(&output_directory).unwrap();
+    let wrapper = fixture.0.join(catalogue::REMAP_WRAPPER);
+    let configured_build = output_directory.join("configured-build");
+    fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
+    fs::copy(
+        root().join(catalogue::RELEASE_CONFIG),
+        fixture.0.join(catalogue::RELEASE_CONFIG),
+    )
     .unwrap();
-    assert_ne!(
-        control, changed,
-        "vendored layout source is missing from the resident host key"
+    fs::create_dir(fixture.0.join(".cargo")).unwrap();
+    fs::write(
+        fixture.0.join(".cargo/config.toml"),
+        format!(
+            "[build]\nrustc-workspace-wrapper = '/usr/bin/env'\nbuild-dir = {}\n[env]\nEXACT_REMAP_ROOT = {{ value = '', force = true }}\n",
+            toml::Value::String(configured_build.to_str().unwrap().into()),
+        ),
+    )
+    .unwrap();
+    fs::write(
+        fixture.0.join("Cargo.toml"),
+        "[package]\nname = 'probe'\nversion = '0.0.0'\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(
+        fixture.0.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"probe\"\nversion = \"0.0.0\"\n",
+    )
+    .unwrap();
+    fs::create_dir(fixture.0.join("src")).unwrap();
+    // An absolute source path makes the wrapper's mapping observable in the archive.
+    let source = fixture.0.join("source.rs");
+    fs::write(
+        fixture.0.join("src/lib.rs"),
+        format!("include!({source:?});\n"),
+    )
+    .unwrap();
+    fs::write(
+        &source,
+        r#"
+#[no_mangle]
+pub extern "C" fn mapping() -> *const u8 { file!().as_ptr() }
+#[no_mangle]
+pub extern "C" fn payload() -> *const u8 { b"original-source".as_ptr() }
+#[no_mangle]
+pub extern "C" fn add(value: u32) -> u32 { value + 1 }
+"#,
+    )
+    .unwrap();
+    let script = fs::read_to_string(root().join(catalogue::REMAP_WRAPPER)).unwrap();
+    let trace = fixture.0.join("wrapper-trace");
+    let set_mapping = |mapping: &str| {
+        let anchor = "$workspace=exact3";
+        assert_eq!(script.matches(anchor).count(), 1);
+        let contents = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$0\" >> {trace:?}\n{}",
+            script
+                .strip_prefix("#!/bin/sh\n")
+                .unwrap()
+                .replace(anchor, &format!("$workspace={mapping}"))
+        );
+        fs::write(&wrapper, &contents).unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+        contents.into_bytes()
+    };
+    let source_key = |wrapper: &catalogue::DeviceWrapper| {
+        digest(&[wrapper.digest.as_bytes(), &fs::read(&source).unwrap()].concat())
+    };
+    let version = run("rustc", &strings(&["-vV"])).unwrap();
+    let host = version
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .unwrap();
+    let keyed = output_directory.join("keyed");
+    let recipe = |target: &Path| {
+        let mut args = rust_archive_in(host, target.to_str().unwrap(), "probe");
+        args.push("--offline".into());
+        args
+    };
+    let contains = |archive: &Path, file: &[u8]| {
+        fs::read(archive)
+            .unwrap()
+            .windows(file.len())
+            .any(|window| window == file)
+    };
+    let check_trace = |path: &Path| {
+        let calls = fs::read_to_string(&trace).unwrap();
+        assert!(
+            !calls.is_empty() && calls.lines().all(|call| Path::new(call) == path),
+            "{calls}"
+        );
+    };
+
+    let first = set_mapping("first");
+    let first_snapshot = catalogue::DeviceWrapper::publish(&fixture.0, &keyed, &first).unwrap();
+    let first_key = source_key(&first_snapshot);
+    let second = set_mapping("second");
+    let work = fixture.0.join("private");
+    workspace(&work).unwrap();
+    let (archive, fresh, inputs) = catalogue::compile_resident(
+        &fixture.0,
+        recipe(&keyed),
+        &first_snapshot,
+        &first_key,
+        &work,
+    )
+    .unwrap();
+    assert!(
+        !fresh
+            && contains(&archive, b"first/source.rs")
+            && !contains(&archive, b"second/source.rs")
+    );
+    check_trace(&first_snapshot.path);
+    inputs.verify().unwrap();
+    let (_, fresh, _) = catalogue::compile_resident(
+        &fixture.0,
+        recipe(&keyed),
+        &first_snapshot,
+        &first_key,
+        &work,
+    )
+    .unwrap();
+    assert!(fresh);
+
+    fs::remove_file(&trace).unwrap();
+    let second_snapshot = catalogue::DeviceWrapper::publish(&fixture.0, &keyed, &second).unwrap();
+    let second_key = source_key(&second_snapshot);
+    let (archive, fresh, inputs) = catalogue::compile_resident(
+        &fixture.0,
+        recipe(&keyed),
+        &second_snapshot,
+        &second_key,
+        &work,
+    )
+    .unwrap();
+    assert!(
+        !fresh
+            && !contains(&archive, b"first/source.rs")
+            && contains(&archive, b"second/source.rs")
+    );
+    check_trace(&second_snapshot.path);
+    inputs.verify().unwrap();
+
+    let mut file = fs::File::options().write(true).open(&source).unwrap();
+    let modified = file.metadata().unwrap().modified().unwrap();
+    let before = fs::read_to_string(&source).unwrap();
+    assert_eq!(before.matches("original-source").count(), 1);
+    use std::io::Write as _;
+    file.write_all(
+        before
+            .replace("original-source", "modified-source")
+            .as_bytes(),
+    )
+    .unwrap();
+    file.set_times(fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    assert_eq!(fs::metadata(&source).unwrap().modified().unwrap(), modified);
+    let changed_key = source_key(&second_snapshot);
+    assert_ne!(second_key, changed_key);
+    let compile = |key| {
+        catalogue::compile_resident(&fixture.0, recipe(&keyed), &second_snapshot, key, &work)
+            .unwrap()
+    };
+    let (stale, fresh, _) = compile(&second_key);
+    assert!(fresh && contains(&stale, b"original-source") && !contains(&stale, b"modified-source"));
+    let (rebuilt, fresh, _) = compile(&changed_key);
+    assert!(
+        !fresh && contains(&rebuilt, b"modified-source") && !contains(&rebuilt, b"original-source")
+    );
+
+    // The old CLI selection executes the current checkout bytes under the first key.
+    fs::remove_file(&trace).unwrap();
+    let seed = output_directory.join("seed");
+    let mut args = recipe(&seed);
+    let mut cargo = catalogue::archive_command(&mut args, &first_snapshot, &first_key).unwrap();
+    cargo.env_remove("RUSTC_WRAPPER");
+    let config = args.pop().unwrap();
+    assert!(config.starts_with("build.rustc-wrapper="), "{config}");
+    assert_eq!(args.pop().as_deref(), Some("--config"));
+    args.push("--message-format=json".into());
+    let output = catalogue::run_recipe_command(&fixture.0, cargo, "cargo", &args).unwrap();
+    check_trace(&wrapper);
+    let archive = core_product::artifact_archive(&output, "probe").unwrap();
+    assert!(!contains(&archive, b"first/source.rs") && contains(&archive, b"second/source.rs"));
+    set_mapping("stale");
+    let mut cargo = Command::new("cargo");
+    cargo
+        .env_remove("RUSTC_WRAPPER")
+        .env("RUSTC_WORKSPACE_WRAPPER", "");
+    catalogue::run_recipe_command(&fixture.0, cargo, "cargo", &args).unwrap();
+    assert!(contains(&archive, b"second/source.rs") && !contains(&archive, b"stale/source.rs"));
+    set_mapping("second");
+    fs::remove_file(&trace).unwrap();
+    let catalogue_directory = output_directory.join("catalogue");
+    let mut catalogue_args = recipe(&catalogue_directory);
+    catalogue::force_build_directory(&mut catalogue_args, catalogue_directory.to_str().unwrap());
+    catalogue::compile_archive(&fixture.0, &mut catalogue_args, &[], None, &first).unwrap();
+    let catalogue_wrapper = catalogue::DeviceWrapper::publish(
+        &fixture.0,
+        &output_directory.join("device-link-inputs"),
+        &first,
+    )
+    .unwrap();
+    check_trace(&catalogue_wrapper.path);
+
+    // These builds still share Cargo's archive destination even when the hosts have distinct keys.
+    let inputs = ["unchecked", "checked"].map(|name| {
+        let work = fixture.0.join(name);
+        workspace(&work).unwrap();
+        work
+    });
+    let profile = |checked: bool| {
+        let mut args = recipe(&keyed);
+        args.extend(strings(&[
+            "--config",
+            &format!("profile.release.overflow-checks={checked}"),
+        ]));
+        args
+    };
+    let serial = [false, true].map(|checked| {
+        let (archive, _, _) = catalogue::compile_resident(
+            &fixture.0,
+            profile(checked),
+            &second_snapshot,
+            &changed_key,
+            &work,
+        )
+        .unwrap();
+        fs::read(archive).unwrap()
+    });
+    assert!(
+        serial[0] != serial[1],
+        "both profiles exported the same archive"
+    );
+    let (exporting, at_export) = std::sync::mpsc::sync_channel(0);
+    let (checked_lock, lock_checked) = std::sync::mpsc::sync_channel(0);
+    let archives = std::thread::scope(|scope| {
+        let [unchecked, checked] = inputs.each_ref();
+        let (fixture, wrapper, key) = (&fixture.0, &second_snapshot, &changed_key);
+        let lock = keyed.join("archive.lock");
+        let first = scope.spawn(move || {
+            catalogue::compile_resident_with(
+                fixture,
+                profile(false),
+                wrapper,
+                key,
+                unchecked,
+                None,
+                || {},
+                |archive, private| {
+                    exporting.send(()).unwrap();
+                    lock_checked.recv().unwrap();
+                    fs::copy(archive, private)
+                },
+            )
+            .unwrap()
+            .0
+        });
+        let second = scope.spawn(move || {
+            at_export.recv().unwrap();
+            let competing = fs::File::open(lock).unwrap();
+            assert!(
+                matches!(competing.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
+                "the other profile can take the archive lock before export"
+            );
+            checked_lock.send(()).unwrap();
+            catalogue::compile_resident(fixture, profile(true), wrapper, key, checked)
+                .unwrap()
+                .0
+        });
+        [first.join().unwrap(), second.join().unwrap()]
+    });
+    for ((archive, work), expected) in archives.iter().zip(inputs).zip(serial) {
+        assert_eq!(archive.parent(), Some(work.as_path()));
+        assert!(
+            fs::read(archive).unwrap() == expected,
+            "concurrent {} archive differs from its serial control",
+            work.file_name().unwrap().to_string_lossy(),
+        );
+    }
+    assert!(
+        !configured_build.exists(),
+        "Cargo used the configured build directory"
     );
 }
 
@@ -933,3 +1262,6 @@ fn prebuilt_build_inputs_key_profile_env_and_cargo_configs() {
     let with_ancestor_cfg = compute(&[]);
     assert_ne!(with_ancestor_cfg, with_home_cfg);
 }
+
+#[path = "device_inputs_tests.rs"]
+mod device_inputs;

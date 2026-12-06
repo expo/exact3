@@ -1,8 +1,8 @@
 //! End-to-end `vt100` verification of `apps/llp` on Exact 3's own `llp/` corpus
 //! (LLP 1211 D8).
 
-use exact_terminal::{After, Host, Key, Mode, Vt};
-use llp_terminal::{terminal_contract_path, LlpReader};
+use exact_terminal::{After, Key, Mode, Vt};
+use llp_terminal::{terminal_contract_path, terminal_links, LlpReader};
 use std::path::PathBuf;
 
 fn repo_llp_dir() -> PathBuf {
@@ -15,7 +15,7 @@ fn llp_reader_opens_corpus_searches_and_navigates_in_vt100() {
         .unwrap_or_else(|errs| panic!("compile apps/llp/terminal.contract failed: {errs:?}"));
 
     let corpus = repo_llp_dir();
-    let mut host = Host::boot(
+    let mut host = terminal_links::boot(
         plan,
         "/",
         LlpReader::starting_at(corpus.to_string_lossy().into_owned()),
@@ -116,7 +116,7 @@ fn llp_reader_follows_links_scrolls_and_opens_single_markdown_file() {
         .unwrap_or_else(|errs| panic!("compile apps/llp/terminal.contract failed: {errs:?}"));
 
     let rfc_file = repo_llp_dir().join("1211-terminal-host-and-tui-apps.rfc.md");
-    let mut host = Host::boot(
+    let mut host = terminal_links::boot(
         plan,
         "/",
         LlpReader::starting_at(rfc_file.to_string_lossy().into_owned()),
@@ -161,7 +161,7 @@ fn llp_reader_follows_links_scrolls_and_opens_single_markdown_file() {
 fn llp_tree_filter_ranks_exact_number_first_and_narrow_resize_keeps_quit_armed() {
     let plan = contract::compile_path_terminal(&terminal_contract_path())
         .unwrap_or_else(|errs| panic!("compile apps/llp/terminal.contract failed: {errs:?}"));
-    let mut host = Host::boot(
+    let mut host = terminal_links::boot(
         plan,
         "/",
         LlpReader::starting_at(repo_llp_dir().to_string_lossy().into_owned()),

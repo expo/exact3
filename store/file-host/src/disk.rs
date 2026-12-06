@@ -40,7 +40,7 @@ pub(crate) struct Legacy(Rc<RefCell<Volume>>);
 impl Legacy {
     /// Opens format 1's files in `dir`, after format 2's guard; `names` false seeds a
     /// guard that reads headers alone.
-    pub fn open(dir: &Path, names: bool) -> Result<Self, Refusal> {
+    fn open(dir: &Path, names: bool, checked: bool) -> Result<Self, Refusal> {
         let (fd, parent, parent_syncs) = match File::open(dir) {
             Ok(fd) => (fd, None, 0),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -70,13 +70,17 @@ impl Legacy {
         if matches!(&creation, Ok(_) | Err(Refusal::Busy)) {
             crate::native::kind::before_numbered(dir, names)?;
         }
-        let _creation = creation?;
+        let creation = creation?;
         drop(parent);
         let path = dir.join(".writer");
         let mut options = OpenOptions::new();
         options.read(true).write(true);
         let (lease, new_writer_name) = match options.open(&path) {
             Ok(file) => (Lease::claim(file)?, false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound && checked => {
+                // With no writer file, the directory lock alone excludes every opener.
+                (creation, false)
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 // Keep the lease inode across destroy so every process locks the same object.
                 let file = options.create_new(true).open(path).map_err(host_error)?;
@@ -163,6 +167,9 @@ impl Legacy {
 
     fn has(&self, n: FileNumber) -> bool {
         self.0.borrow().numbers.contains_key(&n)
+    }
+    fn found_empty(&self, n: FileNumber) -> bool {
+        self.0.borrow().numbers.get(&n).is_some_and(|n| n.len == 0)
     }
     pub fn held(&self) -> u64 {
         self.0.borrow().held
@@ -478,8 +485,17 @@ impl Disk {
     }
     /// As `open`; `names` false seeds format 2's guard to read headers alone.
     pub fn open_by(dir: &Path, names: bool) -> Result<Self, Refusal> {
-        Legacy::open(dir, names).map(Self::One)
+        Legacy::open(dir, names, false).map(Self::One)
     }
+    pub fn open_admission(dir: &Path, names: bool) -> Result<Self, Refusal> {
+        Legacy::open(dir, names, true).map(Self::One)
+    }
+    /// Whether numbered file `number` was present and empty when the disk opened, as a
+    /// call that made it and ended before syncing its name leaves it.
+    pub fn found_empty(&self, number: FileNumber) -> bool {
+        matches!(self, Self::One(legacy) if legacy.found_empty(number))
+    }
+
     /// Carries the initial file names before the first claimed epoch is published.
     pub fn sync_new_names(&self, new_numbered_name: bool) -> Result<(), Refusal> {
         let Self::One(legacy) = self else {
@@ -734,9 +750,21 @@ impl Disk {
     /// Creation's steps 3 to 6 once the engine wrote the first log, the incarnation then
     /// named `active` (LLP 1172.026.004.002.001 §5).
     pub fn complete(&self, active: std::path::PathBuf) -> Result<(), Refusal> {
+        self.stage(active)?;
+        self.select()
+    }
+    /// Creation's steps 3 and 4: the incarnation named `active`, no selector naming it.
+    pub fn stage(&self, active: std::path::PathBuf) -> Result<(), Refusal> {
         match self {
             Self::One(_) => Err(Refusal::UnsupportedFormat { version: 1 }),
-            Self::Two(v) => v.borrow_mut().complete(active).map_err(host_error),
+            Self::Two(v) => v.borrow_mut().stage(active).map_err(host_error),
+        }
+    }
+    /// Creation's steps 5 and 6: the selector, then the root recording it.
+    pub fn select(&self) -> Result<(), Refusal> {
+        match self {
+            Self::One(_) => Err(Refusal::UnsupportedFormat { version: 1 }),
+            Self::Two(v) => v.borrow_mut().select().map_err(host_error),
         }
     }
     pub fn close(&self) -> Result<(), Refusal> {

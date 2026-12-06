@@ -17,7 +17,7 @@ use exact_core::{
     keyed::{KeyedEdit, KeyedReceipt, RowBinding, RowSchema, Scalar},
     layout_seam::{
         Constraints, Grid, GridMeasure, LayoutDelta, LayoutDriver, LayoutFlush, LayoutKind,
-        Measurement, TextSource, MONOSPACE,
+        MeasureFont, Measurement, TextSource, MONOSPACE,
     },
     scene_delta::StringProperty,
     style_ir::*,
@@ -120,9 +120,16 @@ impl Coverage {
                 out.push(format!("driver {entry}"));
             }
         }
-        for (property, _) in admitted::layout_values() {
-            if self.properties.get(&property).copied().unwrap_or(0) == 0 {
+        let table = admitted::layout_values();
+        for (property, _) in &table {
+            if self.properties.get(property).copied().unwrap_or(0) == 0 {
                 out.push(format!("property {property:?}"));
+            }
+        }
+        // A declared column template and a line clamp are restyles the driver is handed.
+        for property in [StylePropId::GRID_COLUMNS, StylePropId::LINE_CLAMP] {
+            if !table.iter().any(|(p, _)| *p == property) {
+                out.push(format!("restyle table lacks {property:?}"));
             }
         }
         if self.measurers.contains(&0) {
@@ -300,7 +307,13 @@ impl LayoutDriver for Probe {
 /// `a` and `b` measure the same box and differ only in that baseline.
 struct Host;
 impl GridMeasure for Host {
-    fn measure(&self, text: &str, font: i32, width: i32) -> Result<Measurement, CoreFault> {
+    fn measure(
+        &self,
+        text: &str,
+        font: MeasureFont<'_>,
+        width: i32,
+    ) -> Result<Measurement, CoreFault> {
+        let font = font.size.units;
         let advance = (font / 2).max(1);
         let wrap = (width / advance).max(1) as usize;
         let count = text.chars().count();
@@ -327,8 +340,11 @@ pub fn session(seed: Seed, measurer: usize) -> (CoreSession, Rc<RefCell<Seen>>) 
     } else {
         CoreSession::with_text_measurer(1, Box::new(Grid(Host)))
     };
+    // The admitted column template the restyle table declares, linked as a plan links it.
+    use exact_core_layout::templates::{Breadth, Track};
+    let columns = [Track::Size(Breadth::Fr(1.)), Track::Size(Breadth::Px(24.))];
     s.set_layout_driver(Some(Box::new(Probe {
-        inner: inspectable_driver(),
+        inner: inspectable_driver().with_columns(BTreeMap::from([(1, columns.into())])),
         seed,
         seen: seen.clone(),
         before: None,

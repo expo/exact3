@@ -226,6 +226,64 @@ pub trait Store {
     fn space(&self) -> Result<Space, Refusal>;
 }
 
+/// Byte reads available to an admission check under an exclusive directory lease.
+pub trait StoreRead {
+    fn read(&self, key: &[u8]) -> Result<Option<Value>, Refusal>;
+    fn read_many(&self, keys: &[&[u8]]) -> Result<Vec<Option<Value>>, Refusal>;
+    fn visit(
+        &self,
+        range: Range<'_>,
+        visit: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<(), Refusal>;
+}
+
+impl<S: Store> StoreRead for S {
+    fn read(&self, key: &[u8]) -> Result<Option<Value>, Refusal> {
+        self.get(key)
+    }
+
+    fn read_many(&self, keys: &[&[u8]]) -> Result<Vec<Option<Value>>, Refusal> {
+        self.get_many(keys)
+    }
+
+    fn visit(
+        &self,
+        range: Range<'_>,
+        visit: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<(), Refusal> {
+        self.range(range, visit)
+    }
+}
+
+/// A directory with no committed store reads as empty during admission.
+pub struct EmptyStore;
+
+impl StoreRead for EmptyStore {
+    fn read(&self, key: &[u8]) -> Result<Option<Value>, Refusal> {
+        validate_key(key).map(|()| None)
+    }
+
+    fn read_many(&self, keys: &[&[u8]]) -> Result<Vec<Option<Value>>, Refusal> {
+        keys.iter().map(|key| self.read(key)).collect()
+    }
+
+    fn visit(
+        &self,
+        range: Range<'_>,
+        _: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<(), Refusal> {
+        range.has_entries().map(|_| ())
+    }
+}
+
+pub enum OpenDecision {
+    Reject,
+    Accept,
+    Commit(Batch),
+}
+
+pub type Admission<'a> = dyn FnMut(&dyn StoreRead) -> OpenDecision + 'a;
+
 /// A directory can belong to the filesystem or to a caller-owned registry.
 pub trait StoreDirectory {
     /// Drop and `close` release this handle's directory lease before returning,
@@ -244,6 +302,19 @@ pub trait StoreDirectory {
     /// store, the same writer opening again, whoever calls it. A destroy starts the
     /// epochs again, so its caller has ended every writer of the directory first.
     fn open_next(&self, dir: &Path) -> Result<(Self::Handle, Epoch), Refusal>;
+
+    /// Like `open_next`, but checks the existing store under the same exclusive lease
+    /// before writing anything. A rejected admission returns `Ok(None)` and leaves
+    /// the store and its epoch unchanged. A supplied batch is committed strictly
+    /// before the next epoch is recorded or together with it.
+    /// If another opener installs a store before the first lease is acquired, an
+    /// admission of the empty directory is checked again on that store.
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut Admission<'_>,
+    ) -> Result<Option<(Self::Handle, Epoch)>, Refusal>;
+
     fn close(&self, store: Self::Handle) -> Result<(), Refusal>;
     fn destroy(&self, dir: &Path) -> Result<(), Refusal>;
 }

@@ -1,0 +1,4 @@
+component App
+  view
+    view width=150 padding-top="env(safe-area-inset-top)" padding-left="calc(2px + env(safe-area-inset-left))"
+      view width=30 height=10

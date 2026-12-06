@@ -1124,6 +1124,31 @@ fn the_bound_path_is_found_by_name_and_not_in_the_converting_reader() {
     }
 }
 
+#[cfg(exact_native)]
+#[test]
+#[ignore = "builds release engine products"]
+fn native_opacity_links_its_effect_but_no_carried_column_readers() {
+    let effect = ["exact_core_plan", "native_tables", "rows", "effect"];
+    let check = |map: &Map| {
+        assert_eq!(column_types(map), 0);
+        assert_eq!(map.family(&["exact_core_plan", "columns"]), 0);
+        assert_eq!(
+            map.family(&["exact_core_layout", "leaf", "with_typography"]),
+            0
+        );
+        assert!(!map
+            .sections
+            .iter()
+            .any(|section| section.names_item("TypographicLeaf")));
+    };
+    let hello = product_in("exact-core-engine", "adapter_hello", &[]);
+    check(&hello);
+    assert_eq!(hello.family(&effect), 0);
+    let opacity = product_in("exact-core-engine", "adapter_opacity", &[]);
+    check(&opacity);
+    assert!(opacity.family(&effect) > 0);
+}
+
 /// The engine's hello product, opened through `Engine::open` with its generated links,
 /// holds no source, fetch, reply or data-adapter code, and, its plan having no router, no
 /// route code: neither the engine's routing, the route crates nor the location table's

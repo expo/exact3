@@ -90,7 +90,7 @@ fn a_product_admits_an_instruction_by_its_bodies_and_names_none() {
     assert!(exact_core_link::admit(&other).unwrap().missing.is_empty());
     let missing = links
         .in_column(exact_core_plan::StyleColumn::Web)
-        .admit_linked::<false, { u16::MAX }>(&other)
+        .admit_linked::<false, { u32::MAX }>(&other)
         .unwrap()
         .missing;
     assert_eq!(
@@ -325,6 +325,74 @@ const COLUMNS: [(&str, &str); 5] = [
     ),
 ];
 
+fn generated_mask(p: &Plan) -> u32 {
+    let links = exact_core_link::emit(p).unwrap();
+    links
+        .lines()
+        .find_map(|line| {
+            let mask = line.trim().strip_prefix("property_mask: ")?;
+            mask.strip_suffix(',')?.parse().ok()
+        })
+        .unwrap_or_else(|| panic!("{links}"))
+}
+
+#[test]
+fn only_a_virtualized_list_selects_the_window_runtime() {
+    use exact_core_plan::{LISTS, WINDOWS};
+    let positive = contract::compile(COLUMNS.last().unwrap().0).unwrap();
+    let eager = contract::compile(
+        r#"component App
+  state count = 4
+  action add
+    count = count + 1
+  view
+    list width=120 height=96
+      for n in range(count) key=n
+        view height=24 testId=`row-${n}`
+"#,
+    )
+    .unwrap();
+    let apps = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
+    for (app, expected) in [("hello", 0), ("notes", 0)] {
+        let plan = contract::compile_path(&apps.join(app).join("app.contract")).unwrap();
+        assert_eq!(generated_mask(&plan) & (LISTS | WINDOWS), expected, "{app}");
+    }
+    assert_eq!(generated_mask(&eager) & (LISTS | WINDOWS), LISTS);
+    assert_eq!(
+        generated_mask(&positive) & (LISTS | WINDOWS),
+        LISTS | WINDOWS
+    );
+    let plain = exact_core_link::emit(&positive).unwrap();
+    assert!(plain.contains("exact_core_plan::keyed_regions_with::"));
+    assert!(!plain.contains("exact_core_plan::tab_regions_"));
+    const EAGER: exact_core_plan::Links = exact_core_plan::Links {
+        property_mask: exact_core_link::DYNAMIC.property_mask & !WINDOWS,
+        ..exact_core_link::DYNAMIC
+    };
+    let unlinked = EAGER.admit(&positive).unwrap();
+    assert_eq!(unlinked.missing.get("list.window-unlinked"), Some(&1));
+    let reason =
+        exact_core_plan::require_supported::<{ EAGER.selection() }>(&unlinked).unwrap_err();
+    assert!(
+        reason.contains("Regenerate the product links with the virtual-window entry"),
+        "{reason}"
+    );
+    let mut session = exact_core_plan::boot_linked::<false, { EAGER.selection() }>(
+        &eager,
+        1,
+        Default::default(),
+        "/",
+        0.,
+        EAGER.in_column(exact_core_plan::StyleColumn::Web),
+    )
+    .unwrap();
+    let first = session.target("row-0").unwrap();
+    assert!(session.target("row-4").is_none());
+    session.action(exact_plan::ActionsId(0), &[]).unwrap();
+    assert_eq!(session.target("row-0"), Some(first));
+    assert!(session.target("row-4").is_some());
+}
+
 /// The links hold the navigation choices of the plan they are emitted for: the tabs' bit
 /// where a route is a tab, and the bar's where a node sets a navigation key, with a bar mode
 /// or scroller or without. A plan with neither is emitted with no bit.
@@ -333,12 +401,7 @@ fn the_links_hold_the_navigation_choices_of_their_plan() {
     let (tabs, bar) = (exact_core_plan::TABS, exact_core_plan::NATIVE_BAR);
     let mask = |source: &str| {
         let p = contract::compile(source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
-        let links = exact_core_link::emit(&Plan::decode(&p.encode()).unwrap()).unwrap();
-        let mask = links.lines().find_map(|line| {
-            let mask = line.trim().strip_prefix("property_mask: ")?;
-            mask.strip_suffix(',')?.parse::<u16>().ok()
-        });
-        mask.unwrap_or_else(|| panic!("{links}")) & (tabs | bar)
+        generated_mask(&Plan::decode(&p.encode()).unwrap()) & (tabs | bar)
     };
     let routed = |tab: &str, key: &str| {
         format!("routes nav\n  {tab}home \"/\"\n  {tab}cart \"/cart\"\n  notfound\ncomponent App\n  view\n    main{key}\n      text top(nav).url\n")
@@ -809,7 +872,7 @@ fn a_delivered_list_is_selected_by_a_plan_that_has_one() {
     let selected = |p: &Plan| {
         let links = exact_core_link::emit(p).unwrap();
         let mask = links.split("property_mask: ").nth(1).unwrap();
-        let mask: u16 = mask.split(',').next().unwrap().parse().unwrap();
+        let mask: u32 = mask.split(',').next().unwrap().parse().unwrap();
         let named = |call: &str| Some(links.split(call).nth(1)?.split(')').next()?.to_owned());
         assert!(
             !links.contains("delivered_regions"),
@@ -822,7 +885,7 @@ fn a_delivered_list_is_selected_by_a_plan_that_has_one() {
                 let arms = at.split("_ => None").next().unwrap();
                 (arms.to_owned(), links.contains("delivered_tabs("))
             }),
-            links.contains("exact_core_plan::tab_regions_with::"),
+            links.contains("exact_core_plan::tab_regions_without_windows::"),
         )
     };
     for (name, plan) in &unused {
@@ -840,6 +903,16 @@ fn a_delivered_list_is_selected_by_a_plan_that_has_one() {
     let panels = "routes nav\n  tab t0 \"/\"\n  tab t1 \"/t1\"\n  notfound\n";
     let plain = app("", list, rows);
     assert_eq!(selected(&plain), chosen("0", "0 => Some(0), ", false));
+    let window = app(
+        "",
+        &format!("  state shown = true\n{list}"),
+        r#"      if shown
+        list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120
+          for item in list key=item.id
+            text item.title height=24
+"#,
+    );
+    assert_eq!(selected(&window), chosen("0", "1 => Some(0), ", false));
     let computed = app("", list, &keyed("`k${max(item.id, 2)}`"));
     assert_eq!(selected(&computed), chosen("0", "0 => Some(0), ", false));
     let routed = app(panels, list, rows);
@@ -928,16 +1001,23 @@ fn a_delivered_list_is_selected_by_a_plan_that_has_one() {
         (false, None, None, true),
         "the arm's root"
     );
-    // A panel that is a list holds the plan's one outer region with no arm between: the panel's
-    // own rule makes its contents, and keeps no rows of them. The same list beside no panel is
-    // kept.
+    // A virtual list is retained independently, including when its port is the panel.
     let written = |role: &str| {
         let panel = format!("      list virtualized=true height=384 estimated-item-height=48{role}\n        for item in list key=item.id\n          row height=48\n            text item.title\n");
         rooted(panels, &pick, stack, &panel)
     };
     let shown = written(" role=\"tabpanel\" id=\"panel-t0\"");
-    assert_eq!(selected(&shown).0, false, "a panel's own region");
-    assert_eq!(selected(&written("")).0, true, "seed");
+    assert_eq!(
+        selected(&shown),
+        (
+            true,
+            Some("0".into()),
+            Some(("0 => Some(0), ".into(), true)),
+            false
+        ),
+        "a panel that owns a retained window"
+    );
+    assert_eq!(selected(&written("")), chosen("0", "0 => Some(0), ", false));
 }
 
 /// A served collection with a mapped field and a two-field key is off the path of a delivered
@@ -1083,4 +1163,299 @@ fn a_delivered_region_of_another_subject_or_key_is_refused() {
     };
     let stale = delivered_rows(&compiled(&filtered), unchecked, lists).unwrap();
     assert_eq!(stale, ["-1"], "the seed shows the stale row");
+}
+
+#[test]
+fn grid_insets_and_native_tables_are_selected_by_use() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
+    for app in ["hello", "notes"] {
+        let plan = contract::compile_path(&root.join(app).join("app.contract")).unwrap();
+        let generated = exact_core_link::emit(&plan).unwrap();
+        for entry in [
+            "driver_grid",
+            "templates::install",
+            "enable_insets",
+            "NativeTables::select",
+        ] {
+            assert!(!generated.contains(entry), "{app} selected {entry}");
+        }
+    }
+
+    let grid = contract::compile(
+        "component App\n  view\n    view display=\"grid\" grid-template-columns=\"minmax(0, 1fr) 2fr\"\n      view height=18\n",
+    )
+    .unwrap();
+    let generated = exact_core_link::emit(&grid).unwrap();
+    assert!(generated.contains("templates::install"));
+    assert!(generated.contains("driver_grid_without_inline"));
+    assert!(!generated.contains("enable_insets"));
+
+    let inset = contract::compile(
+        "component App\n  view\n    view padding-top=\"env(safe-area-inset-top)\"\n      view height=18\n",
+    )
+    .unwrap();
+    let generated = exact_core_link::emit(&inset).unwrap();
+    assert!(generated.contains("enable_insets"));
+    assert!(!generated.contains("templates::install"));
+    let mut unlinked = exact_core_link::DYNAMIC;
+    let mut styles = *unlinked.styles.unwrap();
+    styles.insets = None;
+    unlinked.styles = Some(Box::leak(Box::new(styles)));
+    let missing = unlinked.admit(&inset).unwrap().missing;
+    assert!(
+        !missing.is_empty(),
+        "refuse an inset declaration before boot"
+    );
+
+    if cfg!(exact_native) {
+        for (markup, bit) in [
+            ("input aria-label=\"Name\" enterkeyhint=\"next\"", 1),
+            ("main viewport-fit=\"cover\"", 2),
+            ("view opacity=0.5", 8),
+        ] {
+            let plan =
+                contract::compile(&format!("component App\n  view\n    {markup}\n")).unwrap();
+            assert_eq!(exact_core_plan::native_tables::selection(&plan), bit);
+            let generated = exact_core_link::emit(&plan).unwrap();
+            assert!(
+                generated.contains(&format!("NativeTables::select::<{bit}>")),
+                "{markup}"
+            );
+            if bit == 8 {
+                assert!(!exact_core_plan::needs_columns(&plan));
+                assert!(generated.contains("columns: None"));
+            }
+        }
+    }
+}
+
+#[test]
+fn only_measurement_typography_selects_the_layout_payload() {
+    for (property, attaches) in [
+        ("", false),
+        (" text-decoration-line=\"underline\"", false),
+        (" letter-spacing=2", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App\n  view\n    text \"sample\"{property}\n"
+        ))
+        .unwrap();
+        let generated = exact_core_link::emit(&plan).unwrap();
+        assert_eq!(
+            generated.contains("exact_core_layout::with_typography"),
+            attaches
+        );
+        let mut links = exact_core_link::DYNAMIC;
+        let mut styles = *links.styles.unwrap();
+        styles.typography = None;
+        links.styles = Some(Box::leak(Box::new(styles)));
+        let admission = links.admit(&plan).unwrap();
+        assert_eq!(
+            admission.missing.contains_key("layout.typography-unlinked"),
+            attaches
+        );
+    }
+}
+
+#[test]
+fn review_standalone_translation_refuses_session_layout_operands() {
+    for (style, operand) in [
+        ("grid-template-columns=\"1fr 1fr\"", "grid template"),
+        (
+            "padding-top=\"env(safe-area-inset-top)\"",
+            "safe-area inset",
+        ),
+        ("line-clamp=1", "measurement typography"),
+        ("letter-spacing=2", "measurement typography"),
+        ("white-space=\"nowrap\"", "measurement typography"),
+        ("text-overflow=\"ellipsis\"", "measurement typography"),
+    ] {
+        let source = format!("component App\n  view\n    view {style}\n      text \"abc\"\n");
+        let plan = contract::compile(&source).unwrap();
+        assert!(
+            exact_core_link::admit(&plan).unwrap().missing.is_empty(),
+            "{style}"
+        );
+        let error = exact_core_link::translate(&plan, Default::default()).unwrap_err();
+        assert!(
+            error.contains(operand) && error.contains("use boot"),
+            "{error}"
+        );
+        exact_core_link::boot(
+            &plan,
+            1,
+            Default::default(),
+            exact_core_plan::StyleColumn::Web,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn review_emitter_selects_styles_for_a_template_without_other_styles() {
+    let plan =
+        contract::compile("component App\n  view\n    view grid-template-columns=\"1fr 1fr\"\n")
+            .unwrap();
+    assert_eq!(plan.bindings.len(), 1);
+    let links = exact_core_link::emit(&plan).unwrap();
+    assert!(links.contains("styles: Some"), "{links}");
+    assert!(links.contains("templates::install"), "{links}");
+}
+
+#[test]
+fn review_admission_refuses_dormant_safe_area_operands_without_their_link() {
+    let mut unlinked = exact_core_link::DYNAMIC;
+    let mut styles = *unlinked.styles.unwrap();
+    styles.insets = None;
+    unlinked.styles = Some(Box::leak(Box::new(styles)));
+    for (setup, body) in [
+        ("", "    view padding-top=(covered ? \"env(safe-area-inset-top)\" : \"0px\")\n"),
+        ("  state items = [1, 2]\n", "    column\n      for item in items key=item\n        view padding-top=(covered ? \"env(safe-area-inset-top)\" : \"0px\")\n"),
+    ] {
+        let source = format!("component App\n  state covered = false\n{setup}  view\n{body}");
+        let plan = contract::compile(&source).unwrap();
+        assert!(exact_core_link::admit(&plan).unwrap().missing.is_empty(), "{source}");
+        let missing = unlinked.admit(&plan).unwrap().missing;
+        assert_eq!(missing.get("style.inset-unlinked"), Some(&1), "{source}\n{missing:?}");
+    }
+}
+
+#[test]
+fn review_constrained_static_root_retains_the_positioned_viewport_refusal() {
+    for limit in [
+        "max-width=100",
+        "max-height=100",
+        "min-width=500",
+        "min-height=800",
+    ] {
+        let source = format!("component App\n  view\n    view width=\"100%\" height=\"100%\" {limit}\n      view position=\"absolute\" right=0 bottom=0 width=20 height=20\n");
+        let plan = contract::compile(&source).unwrap();
+        let missing = exact_core_link::admit(&plan).unwrap().missing;
+        assert_eq!(
+            missing.get("layout.positioned-viewport-geometry"),
+            Some(&1),
+            "{limit}: {missing:?}"
+        );
+    }
+}
+
+#[test]
+fn review_computed_root_edge_retains_the_positioned_viewport_refusal() {
+    // A root whose edge can change after mount cannot be proven to keep the viewport's
+    // geometry; the same edge written as a fixed zero can.
+    for (computed, fixed) in [
+        ("margin-top=(wide ? 10 : 0)", "margin-top=0"),
+        ("padding-left=(wide ? 8 : 0)", "padding-left=0"),
+        ("border-top-width=(wide ? 2 : 0)", "border-top-width=0"),
+        ("padding=(wide ? 4 : 0)", "padding=0"),
+    ] {
+        for (edge, refused) in [(computed, Some(&1)), (fixed, None)] {
+            let source = format!("component App\n  state wide = false\n  view\n    view width=\"100%\" height=\"100%\" {edge}\n      view\n        view position=\"absolute\" right=0 bottom=0 width=20 height=20\n      text \"after\"\n");
+            let plan = contract::compile(&source).unwrap();
+            let missing = exact_core_link::admit(&plan).unwrap().missing;
+            assert_eq!(
+                missing.get("layout.positioned-viewport-geometry"),
+                refused,
+                "{edge}: {missing:?}"
+            );
+        }
+    }
+    // The root's only child is the absolute box: no sibling decides the refusal.
+    for (edge, refused) in [
+        ("margin-left=(wide ? 10 : 0)", Some(&1)),
+        ("margin-left=0", None),
+    ] {
+        let source = format!("component App\n  state wide = false\n  view\n    view width=\"100%\" height=\"100%\" {edge}\n      view position=\"absolute\" right=0 bottom=0 width=20 height=20\n");
+        let plan = contract::compile(&source).unwrap();
+        let missing = exact_core_link::admit(&plan).unwrap().missing;
+        assert_eq!(
+            missing.get("layout.positioned-viewport-geometry"),
+            refused,
+            "direct child, {edge}: {missing:?}"
+        );
+    }
+}
+
+#[test]
+fn hostless_text_measurement_honors_line_clamp() {
+    use exact_core::layout_seam::Constraints;
+    use exact_core_plan::StyleColumn;
+    for (clamp, height) in [(0, 128.), (1, 16.)] {
+        let style = if clamp == 0 {
+            String::new()
+        } else {
+            format!(" line-clamp={clamp}")
+        };
+        let source =
+            format!("component App\n  view\n    text \"abcdefgh\" font-size=16 width=8{style}\n");
+        let plan = contract::compile(&source).unwrap();
+        let session = exact_core_link::boot(
+            plan,
+            7,
+            Constraints::new(8 * 64, 256 * 64),
+            StyleColumn::Web,
+        )
+        .unwrap();
+        let row = session.reader().node_at(0).unwrap();
+        let layout = session.core().layout_output(row.id).unwrap();
+        assert_eq!(layout.rect.width, 8 * 64);
+        assert_eq!(layout.rect.height, (height * 64.) as i32, "clamp {clamp}");
+    }
+}
+
+#[test]
+fn hostless_text_measurement_honors_nowrap_and_letter_spacing() {
+    use exact_core::layout_seam::Constraints;
+    use exact_core_plan::StyleColumn;
+    // Sixteen-pixel monospace advances eight pixels a character.
+    for (style, width, height) in [
+        ("", 8, 128),
+        (" white-space=\"nowrap\"", 8, 16),
+        (" white-space=\"pre\"", 8, 16),
+        (" white-space=\"normal\"", 8, 128),
+        ("", 32, 32),
+        (" letter-spacing=8", 32, 64),
+        (" letter-spacing=8 white-space=\"nowrap\"", 32, 16),
+    ] {
+        let source = format!(
+            "component App\n  view\n    text \"abcdefgh\" font-size=16 width={width}{style}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let session = exact_core_link::boot(
+            plan,
+            7,
+            Constraints::new(64 * 64, 256 * 64),
+            StyleColumn::Web,
+        )
+        .unwrap();
+        let row = session.reader().node_at(0).unwrap();
+        let layout = session.core().layout_output(row.id).unwrap();
+        assert_eq!(layout.rect.width, width * 64, "{style}");
+        assert_eq!(layout.rect.height, height * 64, "{style}");
+    }
+}
+
+#[test]
+fn hostless_nowrap_intrinsic_width_collapses_white_space() {
+    use exact_core::layout_seam::Constraints;
+    use exact_core_plan::StyleColumn;
+    // Sixteen-pixel monospace advances eight pixels a character. A row sizes its text at
+    // the text's own max-content width, which no declared width replaces.
+    for (text, width) in [("a b", 24), ("a   b", 24), ("  a    b  ", 24), ("ab", 16)] {
+        let source = format!(
+            "component App\n  view\n    row\n      text \"{text}\" font-size=16 white-space=\"nowrap\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let session = exact_core_link::boot(
+            plan,
+            7,
+            Constraints::new(64 * 64, 256 * 64),
+            StyleColumn::Web,
+        )
+        .unwrap();
+        let reader = session.reader();
+        let row = reader.node_at(1).unwrap();
+        let layout = session.core().layout_output(row.id).unwrap();
+        assert_eq!(layout.rect.width, width * 64, "{text:?}");
+    }
 }

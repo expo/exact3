@@ -5,7 +5,7 @@ use super::{value_js, Em};
 use crate::code::Scope;
 use crate::style;
 use exact_kernel::{PropId, StyleId};
-use exact_plan::{BindingKind, EventKind, NodesId, Value};
+use exact_plan::{BindingKind, EventKind, NodesId, Opcode, StrId, Value};
 use std::fmt::Write as _;
 
 impl Em<'_> {
@@ -86,7 +86,52 @@ impl Em<'_> {
         // A drag timeline's source: the motion piece resolves the plan's
         // timeline names (motion-glue.js `followTimelines`, LLP 1057.003 D5).
         let source = binding(StyleId::DragTimeline as u16, BindingKind::Style).is_some();
-        swiped || indicator || spring || target || source
+        let gesture = self.gesture_dsl(i).is_some();
+        swiped || indicator || spring || target || source || gesture
+    }
+
+    /// Extracts the compile-time validated `gesture="..."` DSL string from a
+    /// node's `PropId::Dataset` binding (`"exact-gesture"`, `LLP 1215.002` D1/D3).
+    pub(crate) fn gesture_dsl(&self, i: u32) -> Option<String> {
+        let plan = self.plan;
+        let row = &plan.node(NodesId(i));
+        let b = row
+            .bindings
+            .iter()
+            .map(|b| plan.binding(b))
+            .find(|b| b.kind == BindingKind::Prop && b.id == PropId::Dataset as u16)?;
+        let code = plan.read_code(plan.code(b.expr)).0;
+        let ins: Vec<_> = exact_runner::vm::instructions(code)
+            .collect::<Result<_, _>>()
+            .ok()?;
+        if ins.len() < 4 || ins.last()?.op != Opcode::Return {
+            return None;
+        }
+        let np = &ins[ins.len() - 2];
+        if np.op != Opcode::NativeProps {
+            return None;
+        }
+        let pairs = np.args[0] as usize;
+        let all_literal = ins.len() == pairs * 2 + 2;
+        let body = &ins[..ins.len() - 2];
+        for k in 0..body.len().saturating_sub(1) {
+            if body[k].op != Opcode::Str || body[k + 1].op != Opcode::Str {
+                continue;
+            }
+            let key = plan.str(StrId(body[k].args[0] as u32));
+            if key != "exact-gesture" {
+                continue;
+            }
+            let is_key_pos = if all_literal {
+                k % 2 == 0
+            } else {
+                k == 0 || body[k - 1].op != Opcode::Str || (k >= 2 && body[k - 2].op == Opcode::Str)
+            };
+            if is_key_pos {
+                return Some(plan.str(StrId(body[k + 1].args[0] as u32)).to_string());
+            }
+        }
+        None
     }
 
     /// A node the motion engine follows (rt.js `mo`, the kernel's motion
@@ -124,6 +169,11 @@ impl Em<'_> {
         }
         let mo = self.uses.rt("mo");
         let _ = write!(self.out, "{mo}({e},()=>[{}]);", values.join(","));
+        if let Some(dsl) = self.gesture_dsl(i) {
+            let on_gesture = self.uses.rt("onGesture");
+            let spec = serde_json::to_string(&dsl).unwrap();
+            let _ = write!(self.out, "{on_gesture}({e},{spec});");
+        }
         Ok(())
     }
 
@@ -206,5 +256,38 @@ impl Em<'_> {
         let mh = self.uses.rt("mh");
         let _ = write!(self.out, "{mh}({e},()=>[{}]);", values.join(","));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn gesture_attribute_auto_wires_on_gesture_and_motion_observation() {
+        let with_gesture = "component App\n  view\n    column gesture=\"detents(translate, 0, 300, 600, scroll=yield)\"\n      text \"sheet\"\n";
+        let js = crate::emit::emit(&contract::compile(with_gesture).unwrap(), false, false)
+            .unwrap()
+            .js;
+        assert!(js.contains("onGesture("), "expected onGesture call: {js}");
+        assert!(
+            js.contains("detents(translate, 0, 300, 600, scroll=yield)"),
+            "expected gesture DSL literal: {js}"
+        );
+        assert!(js.contains("mo("), "expected mo() observation: {js}");
+
+        // Zero-cost P9: plain page without gesture emits neither onGesture nor mo.
+        let plain = "component App\n  view\n    text \"hello\"\n";
+        let plain_js = crate::emit::emit(&contract::compile(plain).unwrap(), false, false)
+            .unwrap()
+            .js;
+        assert!(!plain_js.contains("onGesture"), "{plain_js}");
+        assert!(!plain_js.contains("mo("), "{plain_js}");
+
+        // Negative case: a user `data-*` value literally equal to `"exact-gesture"`
+        // must NOT trigger false-positive gesture wiring.
+        let decoy = "component App\n  view\n    column data-a=\"exact-gesture\" data-b=\"other\"\n      text \"ok\"\n";
+        let decoy_js = crate::emit::emit(&contract::compile(decoy).unwrap(), false, false)
+            .unwrap()
+            .js;
+        assert!(!decoy_js.contains("onGesture"), "{decoy_js}");
     }
 }

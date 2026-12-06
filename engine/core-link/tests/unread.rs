@@ -110,7 +110,7 @@ fn the_generator_selects_a_row_only_for_a_plan_that_declares_it() {
         let mask = links
             .lines()
             .find_map(|line| line.trim().strip_prefix("property_mask: "))
-            .and_then(|mask| mask.trim_end_matches(',').parse::<u16>().ok())
+            .and_then(|mask| mask.trim_end_matches(',').parse::<u32>().ok())
             .unwrap_or_else(|| panic!("{links}"));
         (mask, exact_core_plan::unread_rows(&plan), links)
     };
@@ -142,7 +142,7 @@ fn the_generator_selects_a_row_only_for_a_plan_that_declares_it() {
 #[test]
 fn a_product_admits_the_row_it_selected_and_refuses_the_other() {
     const LINKS: Links = include!("fixtures/products/unread.expr");
-    const SELECT: u16 = LINKS.selection();
+    const SELECT: u32 = LINKS.selection();
     let source = include_str!("fixtures/products/unread.contract");
     let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
     let emitted = exact_core_link::emit(&plan).unwrap();

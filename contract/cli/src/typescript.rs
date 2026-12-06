@@ -80,7 +80,11 @@ pub fn typescript_exporting(
         .flatten()
         .filter(|instruction| instruction.op == Opcode::Send)
         .map(|instruction| plan.str(StrId(instruction.args[1] as u32)))
-        .filter(|source| plan.module_named(source).is_none() && plan.fetch_named(source).is_none())
+        .filter(|source| {
+            !exact_plan::host_owned_source(source)
+                && plan.module_named(source).is_none()
+                && plan.fetch_named(source).is_none()
+        })
         .map(quoted)
         .collect();
     writeln!(
@@ -96,9 +100,8 @@ pub fn typescript_exporting(
     out.push_str("\nexport interface SourceMap {\n");
     for row in &plan.sources {
         let name = plan.str(row.name);
-        // The runner's own sources and a native module's names are not the
-        // data module's to answer (LLP 1133.002 D13).
-        if exact_plan::runner_owned_source(name)
+        // Only sources implemented by the app belong in its data-module interface.
+        if exact_plan::host_owned_source(name)
             || plan.module_named(name).is_some()
             || plan.fetch_named(name).is_some()
         {
@@ -315,7 +318,7 @@ fn summary(plan: &Plan, rust_sources: &[String], out: &mut String) {
         .iter()
         .filter(|row| {
             let name = plan.str(row.name);
-            !exact_plan::runner_owned_source(name)
+            !exact_plan::host_owned_source(name)
                 && plan.module_named(name).is_none()
                 && plan.fetch_named(name).is_none()
                 && !rust_sources.iter().any(|source| source == name)

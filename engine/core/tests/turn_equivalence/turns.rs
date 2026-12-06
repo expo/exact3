@@ -819,11 +819,51 @@ impl Subject {
     }
 }
 
+/// Drive the shown features of each fixture through the turn schedules.
+fn turn_matrix(fixture: &plans::Fixture) -> Vec<(&'static str, Vec<Input>)> {
+    use Input::{Open, Press, Reply};
+    match fixture.name.as_str() {
+        "apple-fields/app" => vec![(
+            "edit-field-traits",
+            vec![
+                Press("advance"),
+                Input::Type("name", "Name"),
+                Press("advance"),
+                Input::Type("tinted", "Text"),
+            ],
+        )],
+        "apple-tabs/app" => vec![
+            (
+                "select-and-return",
+                vec![
+                    Reply(0, Answer::Bytes(br#"[{"id":1,"title":"Item"}]"#)),
+                    Press("tab-search"),
+                    Press("tab-saved"),
+                    Press("tab-home"),
+                ],
+            ),
+            ("cover-and-uncover", vec![Press("cover"), Press("uncover")]),
+        ],
+        "web-fixture/viewport-pointer/style/app" => vec![(
+            "reopen-viewport-style",
+            vec![
+                Input::Resize(Viewport {
+                    width: 480.0,
+                    ..VIEWPORT
+                }),
+                Open("/"),
+                Input::Observe,
+            ],
+        )],
+        _ => extra_schedules(fixture),
+    }
+}
+
 /// The census's admitted plans, in its order.
 pub(crate) fn subjects() -> Vec<Subject> {
     let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
     let mut matrix: BTreeMap<_, _> = (plans::catalogue().into_iter())
-        .map(|fixture| (fixture.name.clone(), extra_schedules(&fixture)))
+        .map(|fixture| (fixture.name.clone(), turn_matrix(&fixture)))
         .collect();
     (crate::ledger::plan_census().lines())
         .filter_map(|line| {

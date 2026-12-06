@@ -6,10 +6,16 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 
 #[path = "src/paint_field.rs"]
 mod paint_field;
+/// The prelude `paint_field` names when the crate builds without `std`; this script, a
+/// host program, has `std` and needs nothing from it.
+#[cfg(exact_core_no_std)]
+mod vocab {
+    pub mod no_std_prelude {}
+}
 
 macro_rules! admission {
-    (lowered { $($prop:ident => $rule:expr,)* } refused { $($no:ident,)* } native_tables { $($shown:ident,)* } constructs { $(($key:literal, $lower:expr),)* } unread { $($unread:ident,)* } guards { $(($guarded:ident, $call:ident),)* } lists { $(($list:literal, $list_rule:expr),)* } mutation_work { $($mutation:literal,)* } native { $($native:literal,)* } field_events { $($field:literal,)* }) => {
-        fn admission(image_nodes: bool, native: bool, field_events: bool) -> String {
+    (lowered { $($prop:ident => $rule:expr,)* } refused { $($no:ident,)* } native_readers { $(($bit:literal, [$($reader:ident),*]),)* } scene_readers { $(($scene_bit:literal, [$($scene_reader:ident),*]),)* } native_tables { $($shown:ident,)* } scene_nodes { $($node:ident => $kind:ident,)* } constructs { $(($key:literal, $lower:expr),)* } unread { $($unread:ident,)* } guards { $(($guarded:ident, $call:ident),)* } lists { $(($list:literal, $list_rule:expr),)* } mutation_work { $($mutation:literal,)* } native { $($native:literal,)* } field_events { $($field:literal,)* }) => {
+        fn admission(image_nodes: bool, native: bool, field_events: bool, metadata: bool) -> String {
             let mut out = String::from("pub(crate) const SUPPORT: &[(&str, Lower)] = &[\n");
             // A property with no row of its own is carried as a column of the schema's
             // kind for it: its ordinal and kind, in ordinal order.
@@ -20,6 +26,7 @@ macro_rules! admission {
                     $(PropId::$prop => stringify!($rule),)*
                     p if [$(PropId::$no),*].contains(&p) => continue,
                     p if native && [$(PropId::$shown),*].contains(&p) => continue,
+                    $($(PropId::$scene_reader if native && !metadata => continue,)*)*
                     // The kernel's table of attribute lengths: a value outside a
                     // property's grammar is unset by the current engine.
                     p if exact_kernel::svg::length::AttributeLength::of(p).is_some() => continue,
@@ -49,8 +56,17 @@ macro_rules! admission {
                 writeln!(out, "({:?}, {}),", $key, stringify!($lower)).unwrap();
             })*
             if native { $(writeln!(out,"({:?}, Metadata),",$native).unwrap();)* }
+            if metadata { $(writeln!(out, "(\"node.{}\", Node(LayoutKind::{})),", NodeType::$node.name(), stringify!($kind)).unwrap();)* }
             if field_events { $(writeln!(out,"({:?}, Metadata),",$field).unwrap();)* }
             out.push_str("];\n");
+            out.push_str("#[cfg(exact_native)] pub(crate) fn native_reader(prop: u16) -> u8 { match prop {\n");
+            if native {
+                $($(writeln!(out, "{} => {},", PropId::$reader as u16, $bit).unwrap();)*)*
+            }
+            if metadata {
+                $($(writeln!(out, "{} => {},", PropId::$scene_reader as u16, $scene_bit).unwrap();)*)*
+            }
+            out.push_str("_ => 0, } }\n");
             out.push_str("pub(crate) const LIST_SUPPORT: &[(&str, Lower)] = &[\n");
             $(writeln!(out, "({:?}, {}),", $list, stringify!($list_rule)).unwrap();)*
             out.push_str("];\n");
@@ -93,7 +109,9 @@ fn main() {
     let bounds = &level[2];
     writeln!(out, "pub const HEADING_LEVEL: [u32; 2] = {bounds};").unwrap();
     println!("cargo:rustc-check-cfg=cfg(exact_native)");
+    println!("cargo:rustc-check-cfg=cfg(exact_scene_admission)");
     let native = env::var_os("CARGO_CFG_EXACT_NATIVE").is_some();
+    let metadata = native && env::var_os("CARGO_CFG_EXACT_SCENE_ADMISSION").is_some();
     let field_events = native && env::var_os("CARGO_CFG_EXACT_CANVAS_FIELD_EVENTS").is_some();
     let images = env::var_os("CARGO_CFG_EXACT_CANVAS_IMAGES").is_some();
     let image_nodes = images
@@ -101,7 +119,7 @@ fn main() {
             || env::var_os("CARGO_CFG_EXACT_VECTOR_IMAGES").is_some());
     fs::write(
         output.join("admission.rs"),
-        admission(image_nodes, native, field_events),
+        admission(image_nodes, native, field_events, metadata),
     )
     .unwrap();
     writeln!(out, "pub const IMAGE_NODES: bool = {image_nodes};").unwrap();
@@ -369,7 +387,7 @@ fn kernel_vocab() -> String {
 
 /// The first selection bit of a row with no unit, above the bits of a product's entry
 /// (`exact_core_plan::LISTS` is the highest of those).
-const UNREAD_BIT: u16 = 512;
+const UNREAD_BIT: u32 = 512;
 
 /// The style rows with no unit. Each has a selection bit and a function of its own that
 /// knows its key, so that a product whose links do not select the row holds none of it
@@ -383,8 +401,8 @@ fn unread(out: &mut String, rows: &[StyleId]) {
             .expect("a selection bit for each row with no unit")
     };
     let all = (0..rows.len()).fold(0, |all, at| all | bit(at));
-    writeln!(out, "pub(crate) const UNREAD_ROWS: u16 = {all};").unwrap();
-    out.push_str("pub(crate) const UNREAD: &[(&str, u16, u16)] = &[\n");
+    writeln!(out, "pub(crate) const UNREAD_ROWS: u32 = {all};").unwrap();
+    out.push_str("pub(crate) const UNREAD: &[(&str, u16, u32)] = &[\n");
     for (at, id) in rows.iter().enumerate() {
         writeln!(
             out,
@@ -404,7 +422,7 @@ fn unread(out: &mut String, rows: &[StyleId]) {
         )
         .unwrap();
     }
-    out.push_str("}\n#[inline(always)] pub(crate) fn unread_key<const SELECT: u16>(rows: u16, key: &str) -> bool {\nfalse");
+    out.push_str("}\n#[inline(always)] pub(crate) fn unread_key<const SELECT: u32>(rows: u32, key: &str) -> bool {\nfalse");
     for (at, id) in rows.iter().enumerate() {
         let (bit, name) = (bit(at), id.name());
         write!(
@@ -413,7 +431,7 @@ fn unread(out: &mut String, rows: &[StyleId]) {
         )
         .unwrap();
     }
-    out.push_str("\n}\n#[inline(always)] pub(crate) fn unread_style<const ROWS: u16>(style: u16) -> bool {\nfalse");
+    out.push_str("\n}\n#[inline(always)] pub(crate) fn unread_style<const ROWS: u32>(style: u16) -> bool {\nfalse");
     for (at, id) in rows.iter().enumerate() {
         write!(
             out,

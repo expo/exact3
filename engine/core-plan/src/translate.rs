@@ -50,7 +50,7 @@ pub(super) fn first_word(rule: Lower, word: &str) -> bool {
     }
 }
 
-pub(super) fn binding<const SELECT: u16>(
+pub(super) fn binding<const SELECT: u32>(
     plan: &Plan,
     binding: &exact_plan::BindingsRow,
     rule: Lower,
@@ -63,7 +63,7 @@ pub(super) fn binding<const SELECT: u16>(
 
 /// A literal's binding where the literal parser holds `names`: a product's own named
 /// styles' link, or every link where a plan is read to generate one.
-fn binding_in<const SELECT: u16>(
+fn binding_in<const SELECT: u32>(
     plan: &Plan,
     binding: &exact_plan::BindingsRow,
     rule: Lower,
@@ -133,6 +133,11 @@ fn binding_in<const SELECT: u16>(
                 _ => None,
             }
         }
+        (Lower::Style(id), _)
+            if id == StylePropId::GRID_COLUMNS && links.styles?.grid.is_none() =>
+        {
+            None
+        }
         (Lower::Style(id), v) if SELECT & crate::STYLED != 0 => {
             let value = match v {
                 Value::Bool(b) => styles::Literal::Bool(b),
@@ -156,6 +161,9 @@ fn binding_in<const SELECT: u16>(
                 return Some(Binding::Linked(id, value));
             }
             match styles?(plan, binding, &original)? {
+                crate::Declaration::Set(StyleValue::Inset(_)) if links.styles?.insets.is_none() => {
+                    None
+                }
                 crate::Declaration::Set(v) => Some(Binding::Linked(id, v)),
                 _ => None,
             }
@@ -216,6 +224,17 @@ pub fn names_text_style(p: &Plan, b: &exact_plan::BindingsRow, links: crate::Lin
     }
 }
 
+/// Whether a declaration changes how text measures: spacing, clamping, wrapping or
+/// overflow, which only a session's typography rows carry.
+fn measures_text(b: &exact_plan::BindingsRow) -> bool {
+    use StylePropId as P;
+    b.kind == exact_plan::BindingKind::Style
+        && matches!(
+            crate::support::lookup(&binding_name(b)).and_then(|rule| rule.style()),
+            Some(P::LETTER_SPACING | P::LINE_CLAMP | P::WHITE_SPACE | P::TEXT_OVERFLOW)
+        )
+}
+
 pub(super) fn with_support(
     p: &Plan,
     space: Constraints,
@@ -224,7 +243,7 @@ pub(super) fn with_support(
     links: crate::Links,
 ) -> Result<Vec<u8>, String> {
     let report = inspect(p, &lookup, scan, links)?;
-    crate::require_supported::<{ u16::MAX }>(&report)?;
+    crate::require_supported::<{ u32::MAX }>(&report)?;
     if links
         .styles
         .and_then(|s| (s.paint?.prepare)(p, s.parse))
@@ -237,7 +256,17 @@ pub(super) fn with_support(
     if crate::needs_session(p, &report.used, exact_core_eval::supports) {
         return Err("stateful format-6 plan requires a Contract session; use boot".into());
     }
-    scene::<{ u16::MAX }>(
+    for b in p.bindings.iter() {
+        let resource = match linked_literal(p, &b, links) {
+            Some(StyleValue::GridColumns(_)) => "a grid template",
+            Some(StyleValue::Inset(_)) => "a safe-area inset",
+            // The program below measures text with no typography rows.
+            _ if measures_text(&b) => "measurement typography",
+            _ => continue,
+        };
+        return Err(format!("{resource} requires a Contract session; use boot"));
+    }
+    scene::<{ u32::MAX }>(
         p,
         space,
         lookup,
@@ -248,7 +277,7 @@ pub(super) fn with_support(
     )
 }
 
-pub(super) fn scene<const SELECT: u16>(
+pub(super) fn scene<const SELECT: u32>(
     p: &Plan,
     space: Constraints,
     lookup: impl Fn(&str) -> Option<Lower>,

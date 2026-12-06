@@ -232,10 +232,12 @@ Install Rust target `aarch64-linux-android` and set `ANDROID_NDK_HOME` to Androi
 )
 ```
 
-Both release builds use the profile in `trials/android-fill/Cargo.toml`, mirroring
-`apple/tool/release.toml` and root `Cargo.toml` (`opt-level = "z"`, `lto = "fat"`,
-`codegen-units = 1`, `panic = "abort"`, `strip = true`, and `opt-level = 3` on `exact-kernel`,
-`exact-runner`, and `taffy`).
+Both release builds use the profile in `trials/android-fill/Cargo.toml`. It takes `opt-level = "z"`,
+`lto = "fat"` and `opt-level = 3` on `exact-kernel`, `exact-runner` and `taffy` from
+`toolchain/device/release.toml`, and `codegen-units = 1` and `panic = "abort"` from root
+`Cargo.toml`. The trial sets `strip = true`, so Cargo strips the binary when it builds the release.
+The shared device recipe keeps `strip = false` while Cargo compiles, so the packaging path can read
+the linked symbols; it strips the library afterwards.
 
 ## Reading on a Pixel 5
 

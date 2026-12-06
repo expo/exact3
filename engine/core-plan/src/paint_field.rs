@@ -7,6 +7,8 @@ pub enum PaintField {
     ObjectFit,
     Tint,
     Shadows,
+    ZIndex,
+    Opacity,
     Border(usize),
     Corner(usize),
 }
@@ -21,6 +23,10 @@ pub fn field(name: &str) -> Option<PaintField> {
         Some(PaintField::Shadows)
     } else if name == "tint_color" {
         Some(PaintField::Tint)
+    } else if name == "z_index" {
+        Some(PaintField::ZIndex)
+    } else if name == "opacity" {
+        Some(PaintField::Opacity)
     } else if name == "object_fit" {
         Some(PaintField::ObjectFit)
     } else if let Some(side) = name.strip_prefix("border_color_") {

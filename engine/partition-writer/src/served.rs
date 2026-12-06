@@ -423,3 +423,20 @@ pub(crate) fn port(why: Refusal) -> OriginRefusal {
         _ => OriginRefusal::Damaged,
     }
 }
+
+#[cold]
+pub(crate) fn open_error(why: exact_collection_api::DescriptorError) -> crate::Refused {
+    use exact_collection_api::DescriptorError::{
+        OpenSource, OpenStore, PagedOwnershipChanged, PagedSourceOwnershipChanged,
+    };
+    match why {
+        PagedOwnershipChanged(_) => crate::Refused::MigrationRequired,
+        PagedSourceOwnershipChanged(id) => crate::Refused::SourceMigrationRequired(id),
+        OpenStore(_, why) | OpenSource(_, why)
+            if passing(&why) || matches!(why, Refusal::Full | Refusal::DamagedStore) =>
+        {
+            crate::Refused::Origin(port(why))
+        }
+        _ => crate::Refused::Partition(OriginRefusal::Descriptor),
+    }
+}

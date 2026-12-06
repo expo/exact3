@@ -354,7 +354,8 @@ fn replay_test(
     if name != &assertion.path || expected != &assertion.value {
         return Err("the generated test changed its assertion".into());
     }
-    replay::with_session(app, carrying, None, |client| {
+    let mode = exact_session::test_driver::CompileMode::Verification;
+    replay::with_session(app, carrying, (None, mode), |client| {
         let call = |op| client.call(op).map_err(|r| r.message);
         for step in steps {
             replay::test_step(client, step)?;

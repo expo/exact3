@@ -1360,7 +1360,7 @@ pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> Comp
                     .components
                     .iter()
                     .find(|c| c.name == instances[parent as usize].component)?;
-                if let Some(expr) = supplied(c, site.span, name, inject) {
+                if let Some(expr) = supplied(c, site.span?, name, inject) {
                     instance = parent;
                     span = expr.span();
                     break;

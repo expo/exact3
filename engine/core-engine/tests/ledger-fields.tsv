@@ -1,8 +1,10 @@
-script	equal	unit	differs	joint_refusal	key_refusal
-hello	0	1	0	0	0
-oracle	58	749	64	34	190
-plans	10	25	14	0	46
+script	equal	unit	differs	unverified	joint_refusal	key_refusal
+hello	0	1	0	0	0	0
+oracle	58	755	65	7	34	176
+plans	9	29	13	0	0	44
 hello	hello	unit	open	node 1 height: core 19.203125, interim 19.200000762939453
+plan	apple-fields/app	unit	open	node 1 height: core 72.40625, interim 72.4000015258789
+plan	apple-tabs/app	unit	open	node 7 width: core 105.59375, interim 105.60000610351563
 plan	hello/app	unit	open	node 1 height: core 19.203125, interim 19.200000762939453
 plan	notes/app	equal	applied scenes agree
 plan	product-tabs/app	unit	open	node 29 height: core 19.203125, interim 19.200000762939453
@@ -24,6 +26,16 @@ plan	web-fixture/feed/app	differs	open	node 12 y: core 164.015625, interim 163.9
 plan	web-fixture/feed/app	differs	open	node 13 y: core 183.21875, interim 183.19998168945313, a unit a measured text
 plan	web-fixture/feed/app	differs	open	node 14 y: core 202.421875, interim 202.3999786376953, a unit a measured text
 plan	web-fixture/finite-values/app	unit	open	node 1 height: core 53.203125, interim 53.20000076293945
+plan	web-fixture/form/app	differs	open	node 1 height: core 200.828125, interim 200.79998779296875, a unit a measured text
+plan	web-fixture/form/app	differs	open	node 6 y: core 90.015625, interim 90.0, a unit a measured text
+plan	web-fixture/form/app	differs	open	node 7 y: core 109.21875, interim 109.19999694824219, a unit a measured text
+plan	web-fixture/form/app	differs	open	node 8 y: core 128.421875, interim 128.39999389648438, a unit a measured text
+plan	web-fixture/form/app	differs	open	node 9 y: core 147.625, interim 147.59999084472656, a unit a measured text
+plan	web-fixture/form/app	differs	open	node 11 y: core 181.625, interim 181.59999084472656, a unit a measured text
+plan	web-fixture/form/app	differs	open	hit: at (0.0078125, 109.21094) (96.0, 109.21094) (191.99219, 109.21094) (96.0, 109.20937) (32.0, 109.20937) (128.0, 109.20937) core selects 0, interim 7, between node 7's top edges, core 109.21875 and interim 109.2, a unit a measured text
+plan	web-fixture/form/app	differs	open	hit: at (0.0078125, 128.41406) (96.0, 128.41406) (191.99219, 128.41406) (96.0, 128.41093) (32.0, 128.41093) (128.0, 128.41093) core selects 7, interim 0, between node 7's bottom edges, core 128.42188 and interim 128.4, a unit a measured text
+plan	web-fixture/form/app	differs	open	hit: at (0.0078125, 147.61719) (32.0, 147.61719) (63.992188, 147.61719) (0.0078125, 147.60156) (32.0, 147.60156) (63.992188, 147.60156) (32.0, 147.61249) core selects 0, interim 9, between node 9's top edges, core 147.625 and interim 147.59999, a unit a measured text
+plan	web-fixture/form/app	differs	open	hit: at (0.0078125, 181.61719) (32.0, 181.61719) (63.992188, 181.61719) (0.0078125, 181.60156) (32.0, 181.60156) (63.992188, 181.60156) (32.0, 181.61249) core selects 9, interim 0, between node 9's bottom edges, core 181.625 and interim 181.59999, a unit a measured text
 plan	web-fixture/form/items/app	unit	open	node 1 height: core 70.8125, interim 70.80000305175781
 plan	web-fixture/layout-defaults/app	unit	open	node 1 height: core 46.40625, interim 46.400001525878906
 plan	web-fixture/navigation-shell/app	equal	applied scenes agree
@@ -135,17 +147,21 @@ plan	web-fixture/turn-shop/push-retained/app	differs	open	node 26 y: core 266.01
 plan	web-fixture/turn-shop/push-retained/app	differs	open	node 30 y: core 319.21875, interim 319.20001220703125, a unit a measured text
 plan	web-fixture/turn-shop/push-retained/app	differs	open	node 34 y: core 372.421875, interim 372.4000244140625, a unit a measured text
 plan	web-fixture/turn-shop/push-retained/app	differs	open	node 38 y: core 459.625, interim 459.60003662109375, a unit a measured text
-plan	web-fixture/turn-startup/64/app	differs	scroll 27 End	session.difference.tabbed-scroll: under visit 0 core Accepted at Some(ScrollPosition { offset: 0.0, maximum: 0.0 }), current Dropped at None
-plan	web-fixture/turn-startup/64/app	differs	scroll 27 Offset(50.0)	session.difference.tabbed-scroll: under visit 0 core Accepted at Some(ScrollPosition { offset: 0.0, maximum: 0.0 }), current Dropped at None
-plan	web-fixture/turn-startup/8/app	differs	scroll 27 End	session.difference.tabbed-scroll: under visit 0 core Accepted at Some(ScrollPosition { offset: 0.0, maximum: 0.0 }), current Dropped at None
-plan	web-fixture/turn-startup/8/app	differs	scroll 27 Offset(50.0)	session.difference.tabbed-scroll: under visit 0 core Accepted at Some(ScrollPosition { offset: 0.0, maximum: 0.0 }), current Dropped at None
+plan	web-fixture/turn-shop/push-retained/app	differs	open	hit: at (0.0078125, 300.0078) (160.0, 300.0078) (319.9922, 300.0078) core selects 24, interim 27, between node 27's top edges, core 300.01563 and interim 300.0, a unit a measured text
+plan	web-fixture/turn-shop/push-retained/app	differs	open	hit: at (0.0078125, 319.21094) (160.0, 319.21094) (319.9922, 319.21094) (160.0, 319.20938) core selects 27, interim 28, between node 27's bottom edges, core 319.21875 and interim 319.2, a unit a measured text
+plan	web-fixture/turn-shop/push-retained/app	differs	open	hit: at (0.0078125, 353.21094) (160.0, 353.21094) (319.9922, 353.21094) (160.0, 353.20938) core selects 28, interim 31, between node 28's bottom edges, core 353.21875 and interim 353.2, a unit a measured text
+plan	web-fixture/turn-shop/push-retained/app	differs	open	hit: at (0.0078125, 372.41406) (160.0, 372.41406) (319.9922, 372.41406) (160.0, 372.41095) core selects 31, interim 32, between node 31's bottom edges, core 372.42188 and interim 372.40002, a unit a measured text
+plan	web-fixture/turn-shop/push-retained/app	differs	open	hit: at (0.0078125, 406.41406) (160.0, 406.41406) (319.9922, 406.41406) (160.0, 406.41095) core selects 32, interim 35, between node 32's bottom edges, core 406.42188 and interim 406.40002, a unit a measured text
+plan	web-fixture/turn-shop/push-retained/app	differs	open	hit: at (0.0078125, 425.6172) (160.0, 425.6172) (319.9922, 425.6172) (0.0078125, 425.60156) (160.0, 425.60156) (319.9922, 425.60156) (160.0, 425.61252) core selects 35, interim 36, between node 35's bottom edges, core 425.625 and interim 425.60004, a unit a measured text
+plan	web-fixture/turn-shop/push-retained/app	differs	open	hit: at (0.0078125, 459.6172) (160.0, 459.6172) (319.9922, 459.6172) (0.0078125, 459.60156) (160.0, 459.60156) (319.9922, 459.60156) (160.0, 459.61252) core selects 36, interim 0, between node 36's bottom edges, core 459.625 and interim 459.60004, a unit a measured text
+plan	web-fixture/turn-startup/64/app	unit	open	node 1 height: core 2813.609375, interim 2813.60009765625
+plan	web-fixture/turn-startup/8/app	unit	open	node 1 height: core 909.609375, interim 909.6000366210938
 plan	web-fixture/turn-startup/independent/app	unit	open	node 1 height: core 427.203125, interim 427.20001220703125
 plan	web-fixture/turn-startup/owned-visit/app	equal	applied scenes agree
 plan	web-fixture/turn-startup/slots/app	unit	open	node 1 height: core 144.8125, interim 144.8000030517578
 plan	web-fixture/value-projections/app	unit	open	node 2 height: core 19.203125, interim 19.200000762939453
 plan	web-fixture/viewport-pointer/app	unit	open	node 1 height: core 38.40625, interim 38.400001525878906
 plan	web-fixture/viewport-pointer/style/app	unit	open	node 1 height: core 57.609375, interim 57.60000228881836
-plan	web-fixture/wprops/alerts.contract	equal	applied scenes agree
 plan	web-fixture/wprops/navigation.contract	unit	open	node 1 height: core 566.40625, interim 566.4000244140625
 plan	web-fixture/wprops/nested.contract	equal	applied scenes agree
 corpus/actions	corpus/actions/calls/chain.contract: chain	unit	open	node 1 height: core 53.203125, interim 53.20000076293945
@@ -325,6 +341,16 @@ corpus/components	corpus/components/props.contract: props follow	unit	open	node 
 corpus/components	corpus/components/provide-inject.contract: provided values	unit	open	node 1 height: core 72.40625, interim 72.4000015258789
 corpus/components	corpus/components/provide-view-shadow.contract: a provided value keeps its defining scope under root view binders	unit	open	node 1 height: core 76.8125, interim 76.80000305175781
 corpus/components	corpus/components/slot-in-rows.contract: fills per row	unit	deliver a	node 1 height: core 87.203125, interim 87.19999694824219
+corpus/components	corpus/components/tab-eligibility.contract: literal panels defer across components and fills, stopping at a route	differs	tap "pick"	node 1 height: core 168.421875, interim 168.40000915527344, a unit a measured text
+corpus/components	corpus/components/tab-eligibility.contract: literal panels defer across components and fills, stopping at a route	differs	tap "pick"	node 16 y: core 149.21875, interim 149.20001220703125, a unit a measured text
+corpus/components	corpus/components/tab-eligibility.contract: literal panels defer across components and fills, stopping at a route	differs	land	node 1 height: core 168.421875, interim 168.40000915527344, a unit a measured text
+corpus/components	corpus/components/tab-eligibility.contract: literal panels defer across components and fills, stopping at a route	differs	land	node 16 y: core 149.21875, interim 149.20001220703125, a unit a measured text
+corpus/components	corpus/components/tab-order.contract: tab order finds the route and a held route beats aria-selected	unit	open	node 1 height: core 174.40625, interim 174.39999389648438
+corpus/components	corpus/components/tab-order.contract: an unknown root key opens every panel	unit	open	node 1 height: core 174.40625, interim 174.39999389648438
+corpus/components	corpus/components/tab-order.contract: a panel opens when its tab leaves	unit	open	node 1 height: core 174.40625, interim 174.39999389648438
+corpus/components	corpus/components/tab-panel-in-list.contract: a panel inside its tablist waits until its tab is chosen	unit	open	node 8 height: core 19.203125, interim 19.200000762939453
+corpus/components	corpus/components/tab-panels.contract: first selection initializes state and revisits retain it	unit	open	node 1 height: core 140.40625, interim 140.39999389648438
+corpus/components	corpus/components/tab-rows.contract: selected rows initialize on first visit and survive reordering	unit	open	node 1 height: core 189.203125, interim 189.1999969482422
 corpus/counter.contract	corpus/counter.contract: increments	unit	open	node 1 height: core 87.203125, interim 87.19999694824219
 corpus/derives	corpus/derives/chain.contract: chain	unit	open	node 1 height: core 106.40625, interim 106.4000015258789
 corpus/derives	corpus/derives/chain.contract: propagates	unit	open	node 1 height: core 106.40625, interim 106.4000015258789
@@ -7547,3 +7573,10 @@ generated/state	state-30	unit	open	node 1 height: core 19.203125, interim 19.200
 generated/state	state-31	unit	open	node 1 height: core 19.203125, interim 19.200000762939453
 turns	refused-text-binding-turn	unit	open	node 1 height: core 19.203125, interim 19.200000762939453
 turns	refused-row-binding-turn	unit	open	node 1 height: core 19.203125, interim 19.200000762939453
+corpus/components	corpus/components/tab-eligibility.contract: literal panels defer across components and fills, stopping at a route (prerendered)	unverified	launch.prerendered
+corpus/components	corpus/components/tab-order.contract: tab order finds the route and a held route beats aria-selected (prerendered)	unverified	launch.prerendered
+corpus/components	corpus/components/tab-order.contract: an unknown root key opens every panel (prerendered)	unverified	launch.prerendered
+corpus/components	corpus/components/tab-order.contract: a panel opens when its tab leaves (prerendered)	unverified	launch.prerendered
+corpus/components	corpus/components/tab-panel-in-list.contract: a panel inside its tablist waits until its tab is chosen (prerendered)	unverified	launch.prerendered
+corpus/components	corpus/components/tab-panels.contract: first selection initializes state and revisits retain it (prerendered)	unverified	launch.prerendered
+corpus/components	corpus/components/tab-rows.contract: selected rows initialize on first visit and survive reordering (prerendered)	unverified	launch.prerendered

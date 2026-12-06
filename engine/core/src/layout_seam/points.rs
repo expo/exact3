@@ -15,6 +15,7 @@ pub struct TextRequest<'a> {
     pub white_space: u8,
     pub text_overflow: u8,
     pub face: crate::style_ir::TextFace,
+    pub typography: crate::style_ir::TypographyRows,
     pub leading: Option<f32>,
     pub width: f32,
     pub min_content: bool,
@@ -23,8 +24,8 @@ pub type MeasurePoints = Rc<dyn Fn(&TextRequest<'_>) -> [f32; 3]>;
 
 pub(super) struct PlatformText(pub MeasurePoints);
 impl TextMeasurer for PlatformText {
-    fn min_content(&self, text: &str, size: FontSize) -> Result<Measurement, CoreFault> {
-        self.read(text, size, 0., true).map(|m| m.0)
+    fn min_content(&self, text: &str, font: MeasureFont<'_>) -> Result<Measurement, CoreFault> {
+        self.read(text, font, 0., true).map(|m| m.0)
     }
     fn point_geometry(&self) -> bool {
         true
@@ -32,36 +33,37 @@ impl TextMeasurer for PlatformText {
     fn receipt(
         &self,
         text: &str,
-        size: FontSize,
+        font: MeasureFont<'_>,
         width: i32,
     ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault> {
-        self.read(text, size, points(width), false)
+        self.read(text, font, points(width), false)
     }
     fn unwrapped(
         &self,
         text: &str,
-        size: FontSize,
+        font: MeasureFont<'_>,
         _: i32,
     ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault> {
-        self.read(text, size, f32::INFINITY, false)
+        self.read(text, font, f32::INFINITY, false)
     }
     fn field_receipt(
         &self,
         multiline: bool,
-        size: FontSize,
+        font: MeasureFont<'_>,
         width: i32,
     ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault> {
-        self.unwrapped(FIELD_SAMPLES[usize::from(multiline)], size, width)
+        self.unwrapped(FIELD_SAMPLES[usize::from(multiline)], font, width)
     }
 }
 impl PlatformText {
     fn read(
         &self,
         text: &str,
-        size: FontSize,
+        font: MeasureFont<'_>,
         offer: f32,
         min_content: bool,
     ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault> {
+        let size = font.size;
         let p = (self.0)(&TextRequest {
             text,
             size: size.points(),
@@ -73,6 +75,7 @@ impl PlatformText {
             text_overflow: size.text_overflow(),
             leading: size.leading(),
             face: size.face,
+            typography: font.typography.copied().unwrap_or_default(),
             width: offer,
             min_content,
         });

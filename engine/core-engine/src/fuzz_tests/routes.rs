@@ -217,7 +217,7 @@ pub(super) fn restore(h: &mut Host, router: Option<&exact_route::Router>) -> Res
 /// router from nothing: the fresh session reaches its router by a navigation, so this is
 /// what sees a navigation that projects them wrong in both.
 pub(super) fn kept(e: &CoreEngine) -> Option<String> {
-    let (url, entries) = crate::routing::projection::<true, true, { u16::MAX }>(
+    let (url, entries) = crate::routing::projection::<true, true, { u32::MAX }>(
         &e.plan,
         e.session.as_ref()?,
         e.viewport,

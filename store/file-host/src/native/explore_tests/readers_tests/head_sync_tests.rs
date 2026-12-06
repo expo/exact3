@@ -99,14 +99,15 @@ fn trace_with_replies(opens: usize, completed: bool, reply_count: u8) -> Trace {
             .collect::<Vec<_>>();
         (host, h, ops)
     };
-    let (mut host, mut h, mut reopens) = reopen(host.draws.get());
+    let (mut host, mut h, mut reopens) =
+        reopen(host.draws.load(std::sync::atomic::Ordering::Relaxed));
     let open = count(&reopens);
     assert_eq!(
         (open.writes, open.barriers),
         if completed { (0, 0) } else { (2, 1) }
     );
     for _ in 1..opens {
-        let draw = host.draws.get();
+        let draw = host.draws.load(std::sync::atomic::Ordering::Relaxed);
         drop(h);
         let (next_host, next_handle, ops) = reopen(draw);
         assert!(ops.is_empty());
@@ -142,7 +143,7 @@ fn trace_with_replies(opens: usize, completed: bool, reply_count: u8) -> Trace {
     assert!(
         matches!(last_close.pop(), Some(NativeOp::Write(n, at, _)) if n == slots && at >= HEADS * UNIT)
     );
-    let (host, mut h, ops) = reopen(host.draws.get());
+    let (host, mut h, ops) = reopen(host.draws.load(std::sync::atomic::Ordering::Relaxed));
     assert!(ops.is_empty());
     h.commit(&put(3 + reply_count), Durability::Strict).unwrap();
     let after_last_close = host
@@ -611,7 +612,7 @@ fn open_after_close_stops_before_its_head() {
         Some(NativeOp::Write(n, at, _)) if *n == slots && *at >= HEADS * UNIT
     ));
 
-    let host = plain_host().with_draws(host.draws.get());
+    let host = plain_host().with_draws(host.draws.load(std::sync::atomic::Ordering::Relaxed));
     let h = host.open(root.path(), 1).unwrap();
     let io = count(&host.events.take());
     println!("open after stopping immediately before H: {io:?}");

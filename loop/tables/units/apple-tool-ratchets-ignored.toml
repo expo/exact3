@@ -1,4 +1,4 @@
-prepare = '''cargo build -p exact-apple-tool --release --examples --config apple/tool/release.toml && cargo rustc -p exact-apple-session --release --lib --crate-type staticlib --config apple/tool/release.toml && cargo rustc -p exact-apple-development --release --lib --crate-type staticlib --config apple/tool/release.toml && cargo run -p exact-apple-tool -- prebuild device'''
+prepare = '''cargo run -p exact-apple-tool -- prebuild host && cargo run -p exact-apple-tool -- prebuild device'''
 check = "cargo test -p exact-apple-tool --test ratchets -- --ignored"
 
 builds = "The platform oracle builds native products and release archives."
@@ -12,7 +12,7 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple", "engine", "runner", "scene", "apps/hello"]
+paths = ["apple", "engine", "runner", "scene", "apps/hello", "toolchain/device"]
 
 requires = ["xcrun --sdk iphoneos --show-sdk-path"]
 

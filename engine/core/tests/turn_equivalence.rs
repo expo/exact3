@@ -238,16 +238,16 @@ const HIT_CLASSES: [&str; 4] = [
 ];
 
 /// The plans the core admits whole.
-const PLANS: usize = 49;
+const PLANS: usize = 51;
 
 /// The schedules they are read through.
-const SCHEDULES: usize = 4546;
+const SCHEDULES: usize = 4725;
 
 /// The recorded totals, of the engine's turns and then of the checkpoints: how many, and
 /// those equal, within the unit, summed, differing and unjudged.
 const TOTALS: [[usize; 6]; 2] = [
-    [61272, 17177, 29730, 14053, 312, 0],
-    [14030, 4222, 6977, 2769, 62, 0],
+    [63872, 17538, 31859, 14053, 422, 0],
+    [14466, 4294, 7319, 2769, 84, 0],
 ];
 
 /// The plans held by name with a coordinate past the unit that the measured texts it
@@ -302,8 +302,8 @@ fn beyond(name: &str, record: Option<&BTreeMap<String, [usize; 2]>>, r: &Reading
 /// each (an edge within the unit, a summed edge, an edge that differs, nothing): the
 /// points, and the turns and the checkpoints that hold one.
 const HITS: [[usize; 3]; 4] = [
-    [304735, 21800, 4224],
-    [191014, 8529, 1553],
+    [319_404, 24_039, 4_588],
+    [192_510, 8_639, 1_575],
     [0, 0, 0],
     [0, 0, 0],
 ];
@@ -314,7 +314,7 @@ const HITS: [[usize; 3]; 4] = [
 /// in a row that repeats a key of its list. A node of two places, a place of two nodes
 /// of one scene, a node a single engine places and any other node neither places are
 /// each a differing turn and are counted in none.
-const PLACED: [usize; 4] = [5204900, 796, 0, 0];
+const PLACED: [usize; 4] = [5236897, 796, 0, 0];
 
 /// The recorded plans that hold a node neither engine places or a row that repeats a key,
 /// each with its row holders, its gaps and its nodes in such a row: every other plan
@@ -344,6 +344,7 @@ const AWAITED: &[(&str, &str, [usize; 3])] = &[
     (scrolled::PLANS[0], SCROLL, [44, 0, 44]),
     (scrolled::PLANS[1], DRIFT, [119, 31, 85786]),
     (scrolled::PLANS[1], SCROLL, [44, 0, 44]),
+    ("apple-tabs/app", replies::named::WIDTHS, [110, 22, 136]),
 ];
 
 const DRIFT: &str = replies::named::DRIFT;
@@ -637,7 +638,6 @@ fn the_reading_is_the_recorded_one() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// Each recorded finding's schedule ends in its difference, and no step can be left out.
 #[test]
 fn each_finding_stands_on_its_shortest_schedule() {
     let subjects = turns::subjects();

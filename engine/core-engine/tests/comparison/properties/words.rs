@@ -375,7 +375,7 @@ pub(super) fn intrinsic(
             .unwrap_or_else(|| panic!("{INTRINSIC} {word:?}: {frames:?}"));
         pins[group] += 1;
     }
-    assert_eq!(pins, [543, 2, 13, 1, 17, 1], "{INTRINSIC}");
+    assert_eq!(pins, [565, 2, 13, 1, 17, 1], "{INTRINSIC}");
     let awaited = include_str!("../../../../core-plan/tests/awaited.tsv");
     assert!(awaited
         .lines()

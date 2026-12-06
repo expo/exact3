@@ -2,9 +2,9 @@ field	app equal/unit/differ/refuse/unobserved	literal equal/unit/differ/refuse/u
 accent_color	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	caltrain/app style.accent_color	-	-
 align_items	0/0/0/13/0	0/0/0/0/6	6/0/0	0/0/0	apple-images/app layout.image-intrinsics	-	-
 align_self	0/0/0/2/0	0/0/0/0/1	1/0/0	0/0/0	caltrain/app command.deliveryActivate	-	-
-appearance	0/0/0/38/39	0/0/0/0/4	4/0/0	190/0/27	apple-alerts/app command.preventDefault	-	-
+appearance	0/0/0/36/41	0/0/0/0/3	3/0/0	196/0/29	apple-alerts/app command.preventDefault	-	-
 aspect_ratio	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	shop/app style.aspect_ratio	-	-
-background_color	0/0/0/9/0	0/38/0/4/0	38/0/4	0/0/0	duo-lab/app value.style.background_color	-	-
+background_color	0/1/0/8/0	0/38/0/4/0	38/0/4	1/0/1	duo-lab/app value.style.background_color	-	-
 border_color_bottom	0/0/0/6/0	0/0/0/2/21	21/0/2	0/0/0	duo-lab/app value.style.border_color_bottom	-	-
 border_color_left	0/0/0/5/0	0/0/0/2/20	20/0/2	0/0/0	duo-lab/app value.style.border_color_left	-	-
 border_color_right	0/0/0/5/0	0/0/0/2/20	20/0/2	0/0/0	duo-lab/app value.style.border_color_right	-	-
@@ -21,9 +21,9 @@ border_width_bottom	0/0/0/7/1	0/0/0/1/3	3/0/1	0/0/2	duo-lab/app value.style.bord
 border_width_left	0/0/0/6/1	0/0/0/1/3	3/0/1	0/0/2	duo-lab/app value.style.border_width_left	-	-
 border_width_right	0/0/0/6/1	0/0/0/1/3	3/0/1	0/0/2	duo-lab/app value.style.border_width_right	-	-
 border_width_top	0/0/0/6/1	0/0/0/1/3	3/0/1	0/0/2	duo-lab/app value.style.border_width_top	-	-
-bottom	4/1/0/9/0	0/0/0/0/2	2/0/0	5/0/9	apple-navigation/app layout.image-paint-order	-	-
+bottom	4/2/0/8/0	0/0/0/0/2	2/0/0	6/0/10	apple-navigation/app layout.image-paint-order	-	-
 box_shadow	0/0/0/0/1	0/0/0/0/0	0/0/0	1/0/0	-	-	-
-box_sizing	0/0/0/35/37	0/0/0/0/2	2/0/0	180/0/22	apple-alerts/app command.preventDefault	-	-
+box_sizing	0/0/0/33/39	0/0/0/0/2	2/0/0	185/0/23	apple-alerts/app command.preventDefault	-	-
 color_scheme	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	caltrain/app style.color_scheme	-	-
 column_gap	0/0/0/19/4	0/0/0/0/17	17/0/0	0/0/8	apple-images/app layout.image-intrinsics	-	-
 contain_intrinsic_height	0/0/0/1/0	0/0/0/0/1	0/0/1	0/0/0	web-fixture/long-list/app command.focus	-	-
@@ -31,26 +31,26 @@ content_visibility	0/0/0/1/0	0/0/0/0/1	0/0/1	0/0/0	web-fixture/long-list/app com
 corner_shape	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	duo-lab/app style.corner_shape	-	-
 cx	0/0/0/2/0	0/0/0/2/0	0/0/2	0/0/0	apple-vectors/app style.cx	-	-
 cy	0/0/0/2/0	0/0/0/2/0	0/0/2	0/0/0	apple-vectors/app style.cy	-	-
-display	10/24/12/42/1	1/4/0/0/0	5/0/0	319/0/67	apple-alerts/app command.preventDefault	web-fixture/draft/app, web-fixture/feed/app, web-fixture/form/app, web-fixture/requests/app, web-fixture/requests/branches.contract, web-fixture/requests/reuse.contract, web-fixture/routed-items/app, web-fixture/routes/app, web-fixture/saves/app, web-fixture/src3-items/app, web-fixture/turn-journey/app, web-fixture/turn-shop/push-retained/app	-
+display	10/26/12/40/1	1/4/0/0/0	5/0/0	328/0/69	apple-alerts/app command.preventDefault	web-fixture/draft/app, web-fixture/feed/app, web-fixture/form/app, web-fixture/requests/app, web-fixture/requests/branches.contract, web-fixture/requests/reuse.contract, web-fixture/routed-items/app, web-fixture/routes/app, web-fixture/saves/app, web-fixture/src3-items/app, web-fixture/turn-journey/app, web-fixture/turn-shop/push-retained/app	-
 fill	0/0/0/3/0	0/0/0/3/0	0/0/3	0/0/0	apple-vectors/app style.fill	-	-
-flex_basis	0/0/0/12/0	0/0/0/0/1	1/0/0	0/0/0	apple-list/app completion.timers.interval_ms	-	-
-flex_direction	2/21/11/42/12	0/0/0/0/4	4/0/0	139/0/46	apple-alerts/app command.preventDefault	web-fixture/draft/app, web-fixture/feed/app, web-fixture/requests/app, web-fixture/requests/branches.contract, web-fixture/requests/reuse.contract, web-fixture/routed-items/app, web-fixture/routes/app, web-fixture/saves/app, web-fixture/src3-items/app, web-fixture/turn-journey/app, web-fixture/turn-shop/push-retained/app	-
-flex_grow	0/0/0/12/0	0/0/0/0/2	2/0/0	0/0/0	apple-list/app completion.timers.interval_ms	-	-
-flex_shrink	0/0/0/14/0	0/0/0/0/2	2/0/0	0/0/0	apple-list/app completion.timers.interval_ms	-	-
+flex_basis	0/0/0/11/1	0/0/0/0/1	1/0/0	1/0/0	apple-list/app completion.timers.interval_ms	-	-
+flex_direction	2/23/11/40/12	0/0/0/0/4	4/0/0	143/0/47	apple-alerts/app command.preventDefault	web-fixture/draft/app, web-fixture/feed/app, web-fixture/requests/app, web-fixture/requests/branches.contract, web-fixture/requests/reuse.contract, web-fixture/routed-items/app, web-fixture/routes/app, web-fixture/saves/app, web-fixture/src3-items/app, web-fixture/turn-journey/app, web-fixture/turn-shop/push-retained/app	-
+flex_grow	0/0/0/11/1	0/0/0/0/2	2/0/0	1/0/0	apple-list/app completion.timers.interval_ms	-	-
+flex_shrink	0/0/0/13/1	0/0/0/0/2	2/0/0	1/0/0	apple-list/app completion.timers.interval_ms	-	-
 flex_wrap	0/0/0/5/0	0/0/0/0/1	1/0/0	0/0/0	apple-images/app layout.image-intrinsics	-	-
 font_family	0/0/0/1/0	0/0/0/0/2	2/0/0	0/0/0	duo-lab/app command.blur	-	-
-font_size	0/3/1/17/5	6/21/3/0/0	30/0/0	4/0/6	apple-navigation/app layout.image-paint-order	web-fixture/form/app	11 (written true) open node 1 height: core 31.203125, interim 44.400001525878906 | open node 2 height: core 23.203125, interim 36.400001525878906 | open node 4 height: core 13.203125, interim 26.400001525878906 | open node 5 y: core 23.203125, interim 36.400001525878906; core measures one text line and interim two; probe width/height core (33.0, 13.203125), interim (33.0, 26.400002) / 22 (written true) open node 1 height: core 44.40625, interim 70.80000305175781 | open node 2 height: core 36.40625, interim 62.80000305175781 | open node 4 height: core 26.40625, interim 52.80000305175781 | open node 5 y: core 36.40625, interim 62.80000305175781; core measures one text line and interim two; probe width/height core (66.0, 26.40625), interim (66.0, 52.800003) / "0.6875em" (written true) open node 1 height: core 31.203125, interim 44.400001525878906 | open node 2 height: core 23.203125, interim 36.400001525878906 | open node 4 height: core 13.203125, interim 26.400001525878906 | open node 5 y: core 23.203125, interim 36.400001525878906; core measures one text line and interim two; probe width/height core (33.0, 13.203125), interim (33.0, 26.400002)
+font_size	0/4/1/16/5	6/21/3/0/0	30/0/0	5/0/7	apple-navigation/app layout.image-paint-order	web-fixture/form/app	11 (written true) open node 1 height: core 31.203125, interim 44.400001525878906 | open node 2 height: core 23.203125, interim 36.400001525878906 | open node 4 height: core 13.203125, interim 26.400001525878906 | open node 5 y: core 23.203125, interim 36.400001525878906; core measures one text line and interim two; probe width/height core (33.0, 13.203125), interim (33.0, 26.400002) / 22 (written true) open node 1 height: core 44.40625, interim 70.80000305175781 | open node 2 height: core 36.40625, interim 62.80000305175781 | open node 4 height: core 26.40625, interim 52.80000305175781 | open node 5 y: core 36.40625, interim 62.80000305175781; core measures one text line and interim two; probe width/height core (66.0, 26.40625), interim (66.0, 52.800003) / "0.6875em" (written true) open node 1 height: core 31.203125, interim 44.400001525878906 | open node 2 height: core 23.203125, interim 36.400001525878906 | open node 4 height: core 13.203125, interim 26.400001525878906 | open node 5 y: core 23.203125, interim 36.400001525878906; core measures one text line and interim two; probe width/height core (33.0, 13.203125), interim (33.0, 26.400002)
 font_style	0/1/0/7/0	0/2/0/0/0	2/0/0	1/0/0	apple-navigation/app layout.image-paint-order	-	-
-font_variant_numeric	0/0/0/11/0	0/0/0/0/2	2/0/0	0/0/0	apple-text/app prop.disabledStyled	-	-
+font_variant_numeric	0/0/0/11/0	0/0/0/0/2	2/0/0	0/0/0	apple-text/app style.scroll_snap_align	-	-
 font_weight	0/1/0/19/8	0/4/0/0/4	4/0/4	1/0/9	apple-navigation/app layout.image-paint-order	-	-
-grid_template_columns	0/0/0/4/0	0/0/0/3/0	0/0/3	0/0/0	shop/app style.grid_template_columns	-	-
-height	4/8/1/29/2	0/55/0/1/0	55/0/1	37/0/12	duo-lab/app value.style.height	web-fixture/routes/app	-
+grid_template_columns	0/0/0/4/0	0/0/0/1/2	0/0/3	0/0/0	studio/app value.style.grid_template_columns	-	-
+height	4/9/1/28/2	0/55/0/1/0	55/0/1	44/0/18	duo-lab/app value.style.height	web-fixture/routes/app	-
 hyphens	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	duo-lab/app style.hyphens	-	-
 justify_content	0/0/0/9/0	0/0/0/0/3	3/0/0	0/0/0	apple-navigation/app layout.image-paint-order	-	-
-left	4/2/0/11/0	0/0/0/1/5	5/0/1	6/0/9	duo-lab/app value.style.left	-	-
-letter_spacing	0/0/0/3/0	0/0/0/5/0	0/0/5	0/0/0	apple-text/app style.letter_spacing	-	-
-line_clamp	0/0/0/5/0	0/0/0/3/0	0/0/3	0/0/0	apple-text/app style.line_clamp	-	-
-line_height	0/0/0/3/0	0/8/0/0/0	8/0/0	0/0/0	apple-text/app prop.disabledStyled	-	-
+left	4/3/0/10/0	0/0/0/1/5	5/0/1	7/0/10	duo-lab/app value.style.left	-	-
+letter_spacing	0/0/0/3/0	0/5/0/0/0	5/0/0	0/0/0	apple-text/app style.scroll_snap_align	-	-
+line_clamp	0/0/0/5/0	0/0/0/0/3	3/0/0	0/0/0	apple-text/app style.scroll_snap_align	-	-
+line_height	0/0/0/3/0	0/8/0/0/0	8/0/0	0/0/0	apple-text/app style.scroll_snap_align	-	-
 margin_bottom	0/0/0/6/1	0/2/0/1/0	2/0/1	0/0/1	duo-lab/app value.style.margin_bottom	-	-
 margin_left	0/0/0/2/1	0/3/0/2/0	3/0/2	0/0/1	duo-lab/app value.style.margin_left	-	-
 margin_right	0/0/0/2/1	0/0/0/2/3	3/0/2	0/0/1	duo-lab/app value.style.margin_right	-	-
@@ -60,20 +60,20 @@ max_width	0/0/0/8/0	0/0/0/1/2	2/0/1	0/0/0	duo-lab/app value.style.max_width	-	-
 min_height	0/0/0/12/0	0/6/0/0/0	6/0/0	0/0/0	apple-list/app completion.timers.interval_ms	-	-
 min_width	0/0/0/4/0	0/6/0/0/0	6/0/0	0/0/0	chronobounce/app command.postMessage	-	-
 object_fit	0/0/0/8/0	0/0/0/0/2	2/0/0	0/0/0	apple-images/app layout.image-intrinsics	-	-
-opacity	0/0/0/4/0	0/0/0/2/0	0/0/2	0/0/0	apple-appearance/app style.opacity	-	-
+opacity	0/0/0/4/0	0/2/0/0/0	2/0/0	0/0/0	apple-appearance/app style.scroll_snap_align	-	-
 overflow_wrap	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	duo-lab/app style.overflow_wrap	-	-
-overflow_x	0/0/0/10/1	0/0/0/0/4	4/0/0	1/0/0	apple-text/app prop.disabledStyled	-	-
-overflow_y	0/0/0/11/4	0/0/0/0/4	4/0/0	4/0/0	apple-text/app prop.disabledStyled	-	-
-padding_bottom	0/0/0/12/1	0/16/0/6/0	16/0/6	0/0/2	caltrain/app value.style.padding_bottom	-	-
-padding_left	0/0/0/12/1	0/16/0/5/0	16/0/5	0/0/2	caltrain/app value.style.padding_left	-	-
-padding_right	0/0/0/12/1	0/17/0/5/0	17/0/5	0/0/2	caltrain/app value.style.padding_right	-	-
-padding_top	0/0/0/12/1	0/18/0/5/0	18/0/5	0/0/2	caltrain/app value.style.padding_top	-	-
-placeholder_color	0/0/0/1/0	0/0/0/0/0	0/0/0	0/0/0	apple-fields/app prop.autocapitalize	-	-
-pointer_events	0/0/0/5/0	0/0/0/2/0	0/0/2	0/0/0	apple-appearance/app style.pointer_events	-	-
+overflow_x	0/0/0/10/1	0/0/0/0/4	4/0/0	1/0/0	apple-text/app style.scroll_snap_align	-	-
+overflow_y	0/0/0/11/4	0/0/0/0/4	4/0/0	4/0/0	apple-text/app style.scroll_snap_align	-	-
+padding_bottom	0/0/0/12/1	0/19/0/3/0	16/3/3	0/0/2	duo-lab/app value.style.padding_bottom	-	-
+padding_left	0/0/0/12/1	0/18/0/3/0	16/2/3	0/0/2	duo-lab/app value.style.padding_left	-	-
+padding_right	0/0/0/12/1	0/19/0/3/0	17/2/3	0/0/2	duo-lab/app value.style.padding_right	-	-
+padding_top	0/0/0/12/1	0/20/0/3/0	18/2/3	0/0/2	duo-lab/app value.style.padding_top	-	-
+placeholder_color	0/0/0/0/1	0/0/0/0/0	0/0/0	0/0/1	-	-	-
+pointer_events	0/0/0/5/0	0/2/0/0/0	2/0/0	0/0/0	apple-appearance/app style.scroll_snap_align	-	-
 position_area	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	duo-lab/app style.position_area	-	-
-position_type	6/10/3/29/0	0/4/0/1/0	4/0/1	29/0/18	web-fixture/long-list/app value.style.position_type	web-fixture/tabs/app, web-fixture/turn-journey/app, web-fixture/turn-shop/push-retained/app	-
+position_type	6/11/3/28/0	0/4/0/1/0	4/0/1	30/0/19	web-fixture/long-list/app value.style.position_type	web-fixture/tabs/app, web-fixture/turn-journey/app, web-fixture/turn-shop/push-retained/app	-
 r	0/0/0/2/0	0/0/0/2/0	0/0/2	0/0/0	apple-vectors/app style.r	-	-
-right	4/1/0/11/0	0/0/0/0/4	4/0/0	5/0/9	apple-navigation/app layout.image-paint-order	-	-
+right	4/2/0/10/0	0/0/0/0/4	4/0/0	6/0/10	apple-navigation/app layout.image-paint-order	-	-
 row_gap	0/0/0/19/4	0/0/0/1/17	17/0/1	0/0/8	duo-lab/app value.style.row_gap	-	-
 scroll_snap_align	0/0/0/3/0	0/0/0/3/0	0/0/3	0/0/0	apple-appearance/app style.scroll_snap_align	-	-
 scroll_snap_type	0/0/0/3/0	0/0/0/1/0	0/0/1	0/0/0	apple-appearance/app style.scroll_snap_type	-	-
@@ -81,18 +81,18 @@ stroke	0/0/0/2/0	0/0/0/1/0	0/0/1	0/0/0	apple-vectors/app style.stroke	-	-
 stroke_linecap	0/0/0/2/0	0/0/0/1/0	0/0/1	0/0/0	apple-vectors/app style.stroke_linecap	-	-
 stroke_linejoin	0/0/0/2/0	0/0/0/1/0	0/0/1	0/0/0	apple-vectors/app style.stroke_linejoin	-	-
 stroke_width	0/0/0/2/0	0/0/0/3/0	0/0/3	0/0/0	apple-vectors/app style.stroke_width	-	-
-text_align	0/0/0/16/8	0/3/0/0/2	5/0/0	8/0/6	apple-alerts/app command.preventDefault	-	-
-text_color	0/4/0/22/5	0/61/0/2/0	61/0/2	7/0/3	web-fixture/long-list/app value.style.text_color	-	-
-text_decoration_line	0/0/0/3/0	0/0/0/3/0	0/0/3	0/0/0	apple-text/app style.text_decoration_line	-	-
-text_overflow	0/0/0/2/0	0/0/0/1/0	0/0/1	0/0/0	apple-text/app style.text_overflow	-	-
+text_align	0/0/0/15/9	0/3/0/0/2	5/0/0	9/0/7	apple-alerts/app command.preventDefault	-	-
+text_color	0/5/0/21/5	0/61/0/2/0	61/0/2	8/0/3	web-fixture/long-list/app value.style.text_color	-	-
+text_decoration_line	0/0/0/3/0	0/3/0/0/0	3/0/0	0/0/0	apple-text/app style.scroll_snap_align	-	-
+text_overflow	0/0/0/2/0	0/0/0/0/1	1/0/0	0/0/0	apple-text/app style.scroll_snap_align	-	-
 tint_color	0/0/0/9/1	0/0/0/0/2	2/0/0	0/0/1	apple-images/app layout.image-intrinsics	-	-
-top	4/2/0/12/0	0/0/0/2/8	8/0/2	6/0/9	duo-lab/app value.style.top	-	-
+top	4/3/0/11/0	0/0/0/1/9	8/1/1	7/0/10	duo-lab/app value.style.top	-	-
 touch_action	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	duo-lab/app style.touch_action	-	-
 transition	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	duo-lab/app style.transition	-	-
-white_space	0/0/0/3/0	0/0/0/4/0	0/0/4	0/0/0	apple-text/app style.white_space	-	-
-width	4/5/0/25/2	0/46/0/3/0	46/0/3	33/0/7	duo-lab/app value.style.width	-	-
-z_index	0/0/0/2/0	0/0/0/2/0	0/0/2	0/0/0	apple-tabs/app style.z_index	-	-
-# whole plans equal/unit/differ/refuse	10/28/13/44
+white_space	0/0/0/3/0	0/4/0/0/0	4/0/0	0/0/0	apple-text/app style.scroll_snap_align	-	-
+width	4/6/0/24/2	0/46/0/3/0	46/0/3	41/0/13	duo-lab/app value.style.width	-	-
+z_index	0/0/0/1/1	0/2/0/0/0	2/0/0	0/0/1	web-fixture/long-list/app command.focus	-	-
+# whole plans equal/unit/differ/refuse	10/30/13/42
 # differing plan	web-fixture/draft/app open node 1 height: core 168.421875, interim 168.39999389648438, a unit a measured text | open node 7 y: core 96.015625, interim 96.0, a unit a measured text | open node 8 y: core 115.21875, interim 115.19999694824219, a unit a measured text | open node 9 y: core 134.421875, interim 134.39999389648438, a unit a measured text | open hit: at (0.0078125, 134.41406) (32.0, 134.41406) (63.992188, 134.41406) (32.0, 134.41093) core selects 0, interim 10, between node 10's top edges, core 134.42188 and interim 134.4, a unit a measured text | open hit: at (0.0078125, 168.41406) (32.0, 168.41406) (63.992188, 168.41406) (32.0, 168.41093) core selects 10, interim 0, between node 10's bottom edges, core 168.42188 and interim 168.4, a unit a measured text | open hit: at (64.00781, 134.41406) (96.0, 134.41406) (127.99219, 134.41406) (96.0, 134.41093) core selects 0, interim 12, between node 12's top edges, core 134.42188 and interim 134.4, a unit a measured text | open hit: at (64.00781, 168.41406) (96.0, 168.41406) (127.99219, 168.41406) (96.0, 168.41093) core selects 12, interim 0, between node 12's bottom edges, core 168.42188 and interim 168.4, a unit a measured text
 # differing plan	web-fixture/feed/app open node 1 height: core 221.625, interim 221.5999755859375, a unit a measured text | open node 12 y: core 164.015625, interim 163.99998474121094, a unit a measured text | open node 13 y: core 183.21875, interim 183.19998168945313, a unit a measured text | open node 14 y: core 202.421875, interim 202.3999786376953, a unit a measured text
 # differing plan	web-fixture/form/app open node 1 height: core 200.828125, interim 200.79998779296875, a unit a measured text | open node 6 y: core 90.015625, interim 90.0, a unit a measured text | open node 7 y: core 109.21875, interim 109.19999694824219, a unit a measured text | open node 8 y: core 128.421875, interim 128.39999389648438, a unit a measured text | open node 9 y: core 147.625, interim 147.59999084472656, a unit a measured text | open node 11 y: core 181.625, interim 181.59999084472656, a unit a measured text | open hit: at (0.0078125, 109.21094) (96.0, 109.21094) (191.99219, 109.21094) (96.0, 109.20937) (32.0, 109.20937) (128.0, 109.20937) core selects 0, interim 7, between node 7's top edges, core 109.21875 and interim 109.2, a unit a measured text | open hit: at (0.0078125, 128.41406) (96.0, 128.41406) (191.99219, 128.41406) (96.0, 128.41093) (32.0, 128.41093) (128.0, 128.41093) core selects 7, interim 0, between node 7's bottom edges, core 128.42188 and interim 128.4, a unit a measured text | open hit: at (0.0078125, 147.61719) (32.0, 147.61719) (63.992188, 147.61719) (0.0078125, 147.60156) (32.0, 147.60156) (63.992188, 147.60156) (32.0, 147.61249) core selects 0, interim 9, between node 9's top edges, core 147.625 and interim 147.59999, a unit a measured text | open hit: at (0.0078125, 181.61719) (32.0, 181.61719) (63.992188, 181.61719) (0.0078125, 181.60156) (32.0, 181.60156) (63.992188, 181.60156) (32.0, 181.61249) core selects 9, interim 0, between node 9's bottom edges, core 181.625 and interim 181.59999, a unit a measured text

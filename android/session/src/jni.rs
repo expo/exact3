@@ -1,20 +1,27 @@
 //! Support for the entry points instantiated by a product's shared library.
+#[cfg(feature = "gestures")]
+pub use crate::gestures::{haptic_wire_code, AndroidGestureSession};
 use crate::handles::{Kind, Shell};
 #[cfg(feature = "ibex-carrier")]
 pub use crate::ibex_carrier::AndroidIbexWorker;
 use crate::{app_create, App, BorrowedRange, Drain, Session};
-pub use ::jni::errors::{Result, ThrowRuntimeExAndDefault};
-pub use ::jni::objects::{JByteArray, JClass, JIntArray, JObject, JString};
-use ::jni::objects::{JByteBuffer, JValue};
-use ::jni::strings::JNIString;
-pub use ::jni::sys::{jboolean, jbyteArray, jint, jlong, jobject};
-pub use ::jni::{jni_sig, jni_str, Env, EnvUnowned};
 #[cfg(feature = "ibex-carrier")]
 pub use exact_engine_api::Reply as IbexReply;
 pub use exact_engine_interim::Links;
+#[cfg(feature = "gestures")]
+pub use exact_motion::gesture::{
+    EdgeDistances, GestureEventKind, GestureId, GestureProgramEvent, PointerPhase, PointerSample,
+    ScrollAxes,
+};
 pub use exact_scene::Array;
 #[cfg(target_os = "android")]
 pub use exact_scene::ANDROID_CATALOGUE_FINGERPRINT;
+pub use jni::errors::{Result, ThrowRuntimeExAndDefault};
+pub use jni::objects::{JByteArray, JClass, JIntArray, JLongArray, JObject, JString};
+use jni::objects::{JByteBuffer, JValue};
+use jni::strings::JNIString;
+pub use jni::sys::{jboolean, jbyteArray, jdouble, jint, jintArray, jlong, jobject};
+pub use jni::{jni_sig, jni_str, Env, EnvUnowned};
 use std::io::Write;
 use std::sync::Arc;
 
@@ -70,6 +77,52 @@ pub unsafe fn ibex_carrier<'a>(
 #[cfg(feature = "ibex-carrier")]
 pub fn ibex_shell(worker: AndroidIbexWorker) -> jlong {
     Box::into_raw(Shell::new(Kind::IbexCarrier, worker)) as jlong
+}
+
+/// # Safety
+/// Supply zero or an issued `GestureSession` handle on its creating thread.
+#[cfg(feature = "gestures")]
+pub unsafe fn gesture_session<'a>(
+    raw: jlong,
+) -> std::result::Result<&'a Shell<AndroidGestureSession>, String> {
+    unsafe { Shell::at(raw, Kind::GestureSession) }
+}
+
+#[cfg(feature = "gestures")]
+pub fn gesture_shell(session: AndroidGestureSession) -> jlong {
+    Box::into_raw(Shell::new(Kind::GestureSession, session)) as jlong
+}
+
+#[cfg(feature = "gestures")]
+pub fn gesture_state_code(events: &[GestureProgramEvent]) -> jint {
+    let mut code: jint = 0;
+    for ev in events {
+        match ev {
+            GestureProgramEvent::Lifecycle {
+                kind: GestureEventKind::Began,
+                ..
+            } => code = 1,
+            GestureProgramEvent::Lifecycle {
+                kind: GestureEventKind::Changed,
+                ..
+            }
+            | GestureProgramEvent::Present { .. } => {
+                if code == 0 {
+                    code = 2;
+                }
+            }
+            GestureProgramEvent::Lifecycle {
+                kind: GestureEventKind::Ended,
+                ..
+            } => code = 3,
+            GestureProgramEvent::Lifecycle {
+                kind: GestureEventKind::Cancelled,
+                ..
+            } => code = 4,
+            _ => {}
+        }
+    }
+    code
 }
 
 impl Application {
@@ -297,6 +350,7 @@ macro_rules! android_jni {
             });
 
             $crate::__android_ibex_jni_entries!();
+            $crate::__android_gesture_jni_entries!();
         }
     };
     (@session $name:ident($state:ident, $env:ident $(, $arg:ident: $ty:ty)*) -> $out:ty $body:block) => {
@@ -360,6 +414,122 @@ macro_rules! __android_ibex_jni_entries {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __android_ibex_jni_entries {
+    () => {};
+}
+
+#[cfg(feature = "gestures")]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __android_gesture_jni_entries {
+    () => {
+        $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_gestureSessionCreate(
+            _env, scaled_touch_slop: jdouble
+        ) -> jlong {
+            Ok(gesture_shell(AndroidGestureSession::new(scaled_touch_slop)))
+        });
+        $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_gestureSessionDestroy(
+            env, raw: jlong
+        ) -> () {
+            let shell = reported(env, unsafe { gesture_session(raw) })?;
+            reported(env, shell.close())
+        });
+        $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_gestureRegisterDsl(
+            env, raw: jlong, node_id: jlong, dsl: JString<'frame>
+        ) -> jint {
+            let shell = reported(env, unsafe { gesture_session(raw) })?;
+            let mut session = reported(env, shell.open())?;
+            let dsl = dsl.try_to_string(env)?;
+            let ids = reported(env, session.register_dsl(node_id as u64, &dsl))?;
+            Ok(ids.first().map_or(1, |id| id.0 as jint))
+        });
+        $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_gestureScrollArbitration(
+            env, raw: jlong, gesture_id: jint, scroller_axes: jint
+        ) -> jint {
+            let shell = reported(env, unsafe { gesture_session(raw) })?;
+            let session = reported(env, shell.open())?;
+            let axes = match scroller_axes {
+                1 => ScrollAxes::Horizontal,
+                2 => ScrollAxes::Vertical,
+                3 => ScrollAxes::Both,
+                _ => ScrollAxes::None,
+            };
+            Ok(session.scroll_arbitration(GestureId(gesture_id as u32), axes) as jint)
+        });
+        $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_gestureStepPointer(
+            env, raw: jlong, pointer_id: jint, phase: jint, x: jdouble, y: jdouble,
+            time_s: jdouble, leading_edge: jdouble, trailing_edge: jdouble,
+            hit_nodes: JLongArray<'frame>
+        ) -> jint {
+            let shell = reported(env, unsafe { gesture_session(raw) })?;
+            let mut session = reported(env, shell.open())?;
+            let phase = match phase {
+                0 => PointerPhase::Down,
+                1 => PointerPhase::Move,
+                2 => PointerPhase::Up,
+                _ => PointerPhase::Cancel,
+            };
+            let mut hit_raw = Vec::new();
+            if !hit_nodes.is_null() {
+                let len = hit_nodes.len(env)?;
+                if len > 0 {
+                    hit_raw.resize(len, 0i64);
+                    hit_nodes.get_region(env, 0, &mut hit_raw)?;
+                }
+            }
+            let hit_u64: Vec<u64> = hit_raw.into_iter().map(|n| n as u64).collect();
+            let sample = PointerSample {
+                edge: EdgeDistances {
+                    leading: leading_edge,
+                    trailing: trailing_edge,
+                },
+                ..PointerSample::new(pointer_id as u32, phase, x, y, time_s)
+            };
+            let events = reported(env, session.step_pointer(sample, &hit_u64))?;
+            Ok(gesture_state_code(events))
+        });
+        $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_gestureAdvance(
+            env, raw: jlong, now_s: jdouble
+        ) -> jint {
+            let shell = reported(env, unsafe { gesture_session(raw) })?;
+            let mut session = reported(env, shell.open())?;
+            let events = reported(env, session.advance(now_s))?;
+            Ok(gesture_state_code(events))
+        });
+        $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_gestureNextDeadline(
+            env, raw: jlong
+        ) -> jdouble {
+            let shell = reported(env, unsafe { gesture_session(raw) })?;
+            let session = reported(env, shell.open())?;
+            Ok(session.next_deadline().unwrap_or(f64::NAN))
+        });
+        $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_gestureDetachNode(
+            env, raw: jlong, node_id: jlong
+        ) -> () {
+            let shell = reported(env, unsafe { gesture_session(raw) })?;
+            let mut session = reported(env, shell.open())?;
+            session.detach_node(node_id as u64);
+            Ok(())
+        });
+        $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_gestureTakeHaptics(
+            env, raw: jlong
+        ) -> jintArray {
+            let shell = reported(env, unsafe { gesture_session(raw) })?;
+            let mut session = reported(env, shell.open())?;
+            let cues = session.take_haptics();
+            let codes: Vec<jint> = cues.into_iter().map(|c| haptic_wire_code(c.kind)).collect();
+            let arr = env.new_int_array(codes.len())?;
+            if !codes.is_empty() {
+                arr.set_region(env, 0, &codes)?;
+            }
+            Ok(arr.into_raw())
+        });
+    };
+}
+
+#[cfg(not(feature = "gestures"))]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __android_gesture_jni_entries {
     () => {};
 }
 

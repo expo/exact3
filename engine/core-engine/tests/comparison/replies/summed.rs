@@ -215,6 +215,98 @@ pub(super) fn explain(core: &Scene, interim: &Scene) -> Result<Vec<Sum>, String>
 pub(super) enum Explained {
     Sum(Sum),
     Row(named::Row),
+    Widths { node: u32, values: [f64; 2] },
+}
+
+/// At the start of the third equal-width button, check both preceding widths and
+/// their positions. The two widths may add to an offset past one layout unit.
+fn preceding_widths(scenes: [&Scene; 2], parent: u32, node: u32) -> Option<()> {
+    let read = |scene: &Scene| {
+        let [first, second, last] = children(scene, parent).try_into().ok()?;
+        let kind = exact_scene::Kind::Button as u64;
+        if last != node
+            || ![first, second, last].into_iter().all(|id| {
+                scene
+                    .properties
+                    .get(&(id, "kind".into()))
+                    .and_then(Value::as_u64)
+                    == Some(kind)
+            })
+        {
+            return None;
+        }
+        let coordinate = |id, field| number(scene, id, field).map(|n| n as f32);
+        let a = coordinate(first, "width")?;
+        let b = coordinate(second, "width")?;
+        (a == b
+            && coordinate(first, "x")? == 0.
+            && coordinate(second, "x")? == a
+            && coordinate(last, "x")? == a + b)
+            .then_some([a, b])
+    };
+    let [a, b] = scenes.map(read);
+    let (a, b) = (a?, b?);
+    a.into_iter()
+        .zip(b)
+        .all(|(a, b)| (a - b).abs() <= UNIT as f32)
+        .then_some(())
+}
+
+pub(super) fn explain_tab_widths(core: &Scene, interim: &Scene) -> Result<Vec<Explained>, String> {
+    let mut stacks = Stacks::new(core, interim);
+    stacks
+        .past()
+        .into_iter()
+        .map(|(node, field, values)| {
+            if field == "x"
+                && stacks
+                    .parents
+                    .get(&node)
+                    .is_some_and(|&parent| preceding_widths(stacks.scenes, parent, node).is_some())
+            {
+                Ok(Explained::Widths { node, values })
+            } else {
+                stacks.sum(node, field, values).map(Explained::Sum)
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_tab_boundary_must_equal_both_of_its_preceding_widths() {
+    let scene = |width: f32| {
+        let mut scene = Scene {
+            count: 4,
+            geometry: Default::default(),
+            properties: Default::default(),
+        };
+        scene
+            .properties
+            .insert((1, "children".into()), vec![2_u32, 3, 4].into());
+        for (i, node) in (2..=4).enumerate() {
+            scene.properties.insert(
+                (node, "kind".into()),
+                (exact_scene::Kind::Button as u32).into(),
+            );
+            scene
+                .geometry
+                .insert((node, "width".into()), f64::from(width).into());
+            scene
+                .geometry
+                .insert((node, "x".into()), f64::from(i as f32 * width).into());
+        }
+        scene
+    };
+    let mut core = scene(158.390625);
+    let interim = scene(158.400009);
+    assert!(matches!(
+        explain_tab_widths(&core, &interim).unwrap().as_slice(),
+        [Explained::Widths { node: 4, .. }]
+    ));
+    core.geometry.insert((4, "x".into()), 316.765625.into());
+    assert!(explain_tab_widths(&core, &interim)
+        .unwrap_err()
+        .contains("node 4 x"));
 }
 
 /// The same, for a plan whose awaited row is the column drift. A coordinate its texts do

@@ -41,6 +41,24 @@ impl StoreDirectory for WithMaintenance {
         Ok((store, epoch))
     }
 
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut exact_store_api::Admission<'_>,
+    ) -> Result<Option<(Self::Handle, Epoch)>, Refusal> {
+        Ok(self
+            .driver
+            .open_next_when(dir, admit)?
+            .map(|(store, epoch)| {
+                let store = Maintained {
+                    store,
+                    published: self.published.clone(),
+                };
+                store.serve();
+                (store, epoch)
+            }))
+    }
+
     fn close(&self, store: Maintained) -> Result<(), Refusal> {
         self.driver.close(store.store)
     }
@@ -814,6 +832,26 @@ impl StoreDirectory for WithJobs {
         };
         store.serve();
         Ok((store, epoch))
+    }
+
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut exact_store_api::Admission<'_>,
+    ) -> Result<Option<(Self::Handle, Epoch)>, Refusal> {
+        Ok(self
+            .driver
+            .open_next_when(dir, admit)?
+            .map(|(store, epoch)| {
+                let store = Hooked {
+                    store,
+                    census: self.census.clone(),
+                    word: self.word.clone(),
+                    pending: None,
+                };
+                store.serve();
+                (store, epoch)
+            }))
     }
 
     fn close(&self, store: Hooked) -> Result<(), Refusal> {

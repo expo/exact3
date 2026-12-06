@@ -6,7 +6,7 @@
 //! panel's occurrence. Only the panel link renders through it. Every item here is generic over the gate and
 //! reaches the forest through its fields and its public entries alone, so a product without
 //! the link holds none of it and the forest's own traversal is compiled as without it.
-use super::{within, Enclosing, Forest, Fresh, Hook, Keyed, Rendered, Sole, SoleSite};
+use super::{within_tracking, Enclosing, Forest, Fresh, Hook, Keyed, Rendered, Sole, SoleSite};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -57,6 +57,7 @@ struct Walk<'a, 'h, G> {
     frames: Vec<Enclosing>,
     /// How many open nodes of the gate's enclose the node being rendered.
     inside: usize,
+    track_owned: bool,
 }
 
 /// A whole render, as [`Forest::render`], through `gate`.
@@ -67,6 +68,7 @@ pub fn render<G: Gate>(
     previous: &Instances<Value>,
     writes: &LocalWrites<Value>,
     gate: &mut G,
+    hook: &mut Hook<'_>,
 ) -> Result<(Vec<Node<Value>>, Instances<Value>), Trap> {
     let mut walk = Walk {
         forest,
@@ -75,7 +77,8 @@ pub fn render<G: Gate>(
         writes,
         gate,
         charged: 0,
-        keep: None,
+        track_owned: hook.as_deref().is_some_and(Sole::tracks_owned),
+        keep: hook.as_deref_mut(),
         frames: Vec::new(),
         inside: 0,
     };
@@ -109,6 +112,7 @@ pub fn occurrence<G: Gate>(
         writes,
         gate,
         charged: 0,
+        track_owned: hook.as_deref().is_some_and(Sole::tracks_owned),
         keep: hook.as_deref_mut(),
         frames: Vec::new(),
         inside: 0,
@@ -121,7 +125,12 @@ pub fn occurrence<G: Gate>(
         context: Default::default(),
     };
     let at = (region, 0, path, keyed.identity.as_str());
-    let result = walk.arm(at, frame, scope, context, live, &mut rows);
+    let result = (|| {
+        if let Some(keep) = walk.keep.as_deref_mut() {
+            keep.charge_outer(p, keyed.bytes)?;
+        }
+        walk.arm(at, frame, scope, context, live, &mut rows)
+    })();
     let reads = match (scope.reads(), earlier) {
         (Some(now), Some(mut earlier)) => {
             let mine = core::mem::take(now);
@@ -140,6 +149,14 @@ pub fn occurrence<G: Gate>(
 }
 
 impl<G: Gate> Walk<'_, '_, G> {
+    fn outer(&mut self, bytes: usize, body: &[Step]) -> Result<(), Trap> {
+        self.charge(bytes, body)?;
+        if let Some(keep) = self.keep.as_deref_mut() {
+            keep.charge_outer(self.p, bytes)?;
+        }
+        Ok(())
+    }
+
     fn charge(&mut self, bytes: usize, body: &[Step]) -> Result<(), Trap> {
         self.charged = self.charged.saturating_add(bytes);
         if self.charged > exact_plan::strings::MAX_STRING {
@@ -162,7 +179,7 @@ impl<G: Gate> Walk<'_, '_, G> {
                 op: Opcode::Return,
             });
         }
-        self.charge(value.text_len(), body)?;
+        self.outer(value.text_len(), body)?;
         Ok(Some(value))
     }
 
@@ -182,45 +199,50 @@ impl<G: Gate> Walk<'_, '_, G> {
             return Ok(());
         };
         let prefix = format!("{path}:{}:{key}", key.len());
-        self.charge(prefix.len(), &self.forest.regions[i].subject)?;
+        self.outer(prefix.len(), &self.forest.regions[i].subject)?;
         let next = arm.0 as usize;
         let mut inner = Context::default();
         if self.forest.scoped {
             let (p, previous, writes) = (self.p, self.previous, self.writes);
             let initializers = &self.forest.initializers[next];
             let (value, index) = (frame.value.clone(), frame.index);
-            within(core::slice::from_ref(&frame), scope, &mut |frame| {
-                let entered = live.enter_in(
-                    previous,
-                    writes,
-                    context,
-                    prefix.clone(),
-                    value.clone(),
-                    index,
-                    Some(region),
-                    || {
-                        let mut init = Init::<G> {
-                            initializing: BTreeMap::new(),
-                            frame: &mut *frame,
-                            gate: PhantomData,
-                        };
-                        for (slot, body) in initializers {
-                            let value = run(body, p, &mut init)?;
-                            let ty = p.slot(*slot).ty;
-                            if !value.conforms(p, ty) {
-                                return Err(Trap::SlotValue {
-                                    slot: slot.0 as usize,
-                                    typed: value.typed(p, ty),
-                                });
+            within_tracking(
+                core::slice::from_ref(&frame),
+                scope,
+                self.track_owned,
+                |frame| {
+                    let entered = live.enter_in(
+                        previous,
+                        writes,
+                        context,
+                        prefix.clone(),
+                        value.clone(),
+                        index,
+                        Some(region),
+                        || {
+                            let mut init = Init::<G> {
+                                initializing: BTreeMap::new(),
+                                frame: &mut *frame,
+                                gate: PhantomData,
+                            };
+                            for (slot, body) in initializers {
+                                let value = run(body, p, &mut init)?;
+                                let ty = p.slot(*slot).ty;
+                                if !value.conforms(p, ty) {
+                                    return Err(Trap::SlotValue {
+                                        slot: slot.0 as usize,
+                                        typed: value.typed(p, ty),
+                                    });
+                                }
+                                init.initializing.insert(slot.0, value);
                             }
-                            init.initializing.insert(slot.0, value);
-                        }
-                        Ok(init.initializing)
-                    },
-                )?;
-                inner = entered;
-                Ok(())
-            })?;
+                            Ok(init.initializing)
+                        },
+                    )?;
+                    inner = entered;
+                    Ok(())
+                },
+            )?;
         }
         let frame = Enclosing {
             context: inner.clone(),
@@ -230,16 +252,18 @@ impl<G: Gate> Walk<'_, '_, G> {
         if kept {
             self.frames.push(frame.clone());
         }
-        let mut result = Ok(());
-        let entered = within(core::slice::from_ref(&frame), scope, &mut |scope| {
-            let at = (Group::Arm(arm.0), prefix.as_str());
-            result = self.append(at, scope, &inner, live, rows);
-            Ok(())
-        });
+        let result = within_tracking(
+            core::slice::from_ref(&frame),
+            scope,
+            self.track_owned,
+            |scope| {
+                let at = (Group::Arm(arm.0), prefix.as_str());
+                self.append(at, scope, &inner, live, rows)
+            },
+        );
         if kept {
             self.frames.pop();
         }
-        entered?;
         result
     }
 
@@ -260,7 +284,7 @@ impl<G: Gate> Walk<'_, '_, G> {
                     if !self.p.node(NodesId(*id)).handlers.is_empty() {
                         live.bind(path.clone(), *id, context);
                     }
-                    self.charge(path.len(), &[])?;
+                    self.outer(path.len(), &[])?;
                     let p = self.p;
                     let mut node =
                         forest
@@ -270,7 +294,7 @@ impl<G: Gate> Walk<'_, '_, G> {
                                     self.text(body, scope)
                                 } else {
                                     run(body, p, scope).and_then(|v| {
-                                        self.charge(v.text_len(), body)?;
+                                        self.outer(v.text_len(), body)?;
                                         Ok(Some(exact_core_eval::one_nan(v)))
                                     })
                                 };
@@ -279,21 +303,26 @@ impl<G: Gate> Walk<'_, '_, G> {
                     let stand = (self.gate).holds(*id, &path, self.previous, self.writes, live);
                     let sole = match forest.tree.children(Group::Node(*id)) {
                         [(_, Site::Branch(i))] if forest.regions[*i as usize].key.is_some() => {
-                            Some(*i).filter(|_| stand == Stand::Free && self.inside == 0)
+                            Some(*i)
                         }
                         _ => None,
                     };
                     match (sole, self.keep.as_deref_mut()) {
                         _ if stand == Stand::Held => {}
-                        (Some(region), Some(keep)) => {
+                        (Some(region), Some(keep))
+                            if keep.keeps(p, region, stand != Stand::Free || self.inside != 0) =>
+                        {
                             let site = SoleSite {
                                 region,
                                 path: format!("{path}/0"),
+                                node: path,
                                 frames: self.frames.clone(),
                                 context: context.clone(),
                             };
-                            let (children, bytes) = keep.render(forest, site, p, scope, live)?;
-                            self.charge(bytes, &[])?;
+                            let (children, bytes) =
+                                keep.render(forest, site, p, scope, self.writes, live)?;
+                            self.charge(bytes, &[])
+                                .map_err(|e| e.at(ReadSite::Region(region)))?;
                             node.children = children;
                         }
                         _ => {
@@ -327,10 +356,13 @@ impl<G: Gate> Walk<'_, '_, G> {
         rows: &mut Vec<Node<Value>>,
     ) -> Result<(), Trap> {
         let row = &self.forest.regions[region as usize];
-        if row.key.is_some() {
-            let items = self.forest.occurrences(region, self.p, scope, &Fresh)?;
+        if let Some(key) = &row.key {
+            // Every key is charged to the shared budget before any item renders, as
+            // `Region::visit` charges them.
+            let (forest, p) = (self.forest, self.p);
+            let charge = |bytes| self.outer(bytes, key);
+            let items = forest.charged_occurrences(region, p, scope, &Fresh, charge)?;
             for (index, keyed) in items.keyed {
-                self.charge(keyed.bytes, &[])?;
                 let frame = Enclosing {
                     region,
                     value: Some(keyed.item),

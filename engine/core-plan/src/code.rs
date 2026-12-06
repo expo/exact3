@@ -133,12 +133,147 @@ mod domain {
     fn literal(p: &Plan, op: Opcode, arg: u64) -> Option<Value> {
         match op {
             Opcode::Number => Some(Value::Number(f64::from_bits(arg))),
+            Opcode::None => Some(Value::Option(None)),
             Opcode::Str => Some(Value::str(p.str(exact_plan::StrId(arg as u32)))),
             _ => None,
         }
     }
 
-    pub(super) fn values<const SELECT: u16>(
+    type Step = (u64, Opcode, u64);
+
+    fn branch<const SELECT: u32>(
+        p: &Plan,
+        row: &BindingsRow,
+        steps: &[Step],
+        join: u64,
+        values: &mut Vec<Value>,
+        depth: usize,
+    ) -> Option<()> {
+        if depth == 32 {
+            return None;
+        }
+        let value = match steps {
+            [(_, op, arg)] => Some(literal(p, *op, *arg)?),
+            // An authored negative number in a branch lowers to a negated literal; the
+            // negation flips the sign bit, so a negated zero stays distinct from zero.
+            [(_, Opcode::Number, bits), (_, Opcode::Neg, _)] => {
+                Some(Value::Number(-f64::from_bits(*bits)))
+            }
+            _ => None,
+        };
+        if let Some(value) = value {
+            if !values.iter().any(|held| match (held, &value) {
+                (Value::Number(a), Value::Number(b)) => a.to_bits() == b.to_bits(),
+                _ => held == &value,
+            }) {
+                values.push(value);
+            }
+            return Some(());
+        }
+        let conditional = {
+            let first = steps
+                .iter()
+                .position(|&(_, op, _)| op == Opcode::JumpIfFalse)?;
+            // On terminal plans, short-circuit `and`/`or` inside a guard emits
+            // internal JumpIfFalse/Jump before the branch whose arm is a literal.
+            if p.surface == "terminal" {
+                steps
+                    .iter()
+                    .enumerate()
+                    .find_map(|(idx, &(_, op, other))| {
+                        if op != Opcode::JumpIfFalse {
+                            return None;
+                        }
+                        let [(_, a, x), (_, Opcode::Jump, end), tail @ ..] = &steps[idx + 1..]
+                        else {
+                            return None;
+                        };
+                        (*end == join
+                            && literal(p, *a, *x).is_some()
+                            && tail.first().map(|&(pc, _, _)| pc) == Some(other))
+                        .then_some(idx)
+                    })
+                    .unwrap_or(first)
+            } else {
+                first
+            }
+        };
+        let (guard, tail) = steps.split_at(conditional);
+        let [(decision, Opcode::JumpIfFalse, other), rest @ ..] = tail else {
+            return None;
+        };
+        // A predicate may compute local values and branch within itself. Every branch
+        // must finish at the final decision before either literal arm can be read.
+        if guard.is_empty()
+            || !guard.iter().all(|&(at, op, arg)| {
+                matches!(
+                    op,
+                    Opcode::LoadSlot
+                        | Opcode::LoadDerive
+                        | Opcode::LoadResource
+                        | Opcode::PendingResource
+                        | Opcode::FailedResource
+                        | Opcode::PendingMutation
+                        | Opcode::FailedMutation
+                        | Opcode::LoadItem
+                        | Opcode::LoadIndex
+                        | Opcode::LoadBound
+                        | Opcode::Field
+                        | Opcode::Str
+                        | Opcode::Number
+                        | Opcode::Bool
+                        | Opcode::Eq
+                        | Opcode::Ne
+                        | Opcode::Lt
+                        | Opcode::Le
+                        | Opcode::Gt
+                        | Opcode::Ge
+                        | Opcode::Not
+                        | Opcode::LoadLocal
+                        | Opcode::BindLocal
+                        | Opcode::DropLocal
+                        | Opcode::Unwrap
+                        | Opcode::Pop
+                        | Opcode::List
+                        | Opcode::Record
+                ) || (matches!(op, Opcode::Jump | Opcode::JumpIfNone | Opcode::Filter)
+                    && at < arg
+                    && arg <= *decision
+                    && (arg == *decision || guard.binary_search_by_key(&arg, |s| s.0).is_ok()))
+                    || (p.surface == "terminal"
+                        && (matches!(op, Opcode::LoadParam | Opcode::Some | Opcode::None)
+                            || (matches!(
+                                op,
+                                Opcode::Jump
+                                    | Opcode::JumpIfFalse
+                                    | Opcode::JumpIfNone
+                                    | Opcode::Filter
+                                    | Opcode::Map
+                            ) && (arg <= *decision || arg == *other))))
+                    || (const { SELECT & crate::GUARD_CALLS != 0 }
+                        && super::guard_call(row, op, arg))
+            })
+        {
+            return None;
+        }
+        if let [(_, Opcode::LoadSlot, slot)] = guard {
+            if p.type_(p.slot(SlotsId(*slot as u32)).ty).kind != exact_plan::TypeKind::Bool {
+                return None;
+            }
+        }
+        let otherwise = rest.binary_search_by_key(other, |s| s.0).ok()?;
+        let (yes, no) = rest.split_at(otherwise);
+        let (&(skip, Opcode::Jump, end), yes) = yes.split_last()? else {
+            return None;
+        };
+        if end != join {
+            return None;
+        }
+        branch::<SELECT>(p, row, yes, skip, values, depth + 1)?;
+        branch::<SELECT>(p, row, no, join, values, depth + 1)
+    }
+
+    pub(super) fn values<const SELECT: u32>(
         p: &Plan,
         b: &BindingsRow,
         allow_identical_arms: bool,
@@ -152,148 +287,15 @@ mod domain {
                 let (op, args) = exact_core_eval::instruction(&mut r).ok()?;
                 steps.push((pc, op, args[0]));
             }
-            let row = b;
-            let Some(&(ret, Opcode::Return, _)) = steps.last() else {
+            let (ret, Opcode::Return, _) = steps.pop()? else {
                 return None;
             };
-            let mut rest = &steps[..steps.len() - 1];
-            let mut lits = Vec::new();
-            let mut used_guard_call = false;
-            loop {
-                let Some(j) = rest
-                    .iter()
-                    .position(|&(_, op, _)| op == Opcode::JumpIfFalse)
-                else {
-                    if lits.is_empty() {
-                        return None;
-                    }
-                    let &[(_, b, y)] = rest else {
-                        return None;
-                    };
-                    lits.push(literal(p, b, y)?);
-                    break;
-                };
-                // On terminal plans, short-circuit `and`/`or` inside a guard emits
-                // internal JumpIfFalse/Jump before the branch whose arm is a literal.
-                let j = if p.surface == "terminal" {
-                    let mut chosen = j;
-                    for (idx, &(_, op, _)) in rest.iter().enumerate() {
-                        if op == Opcode::JumpIfFalse {
-                            if let [(_, a, x), (_, Opcode::Jump, end), tail @ ..] = &rest[idx + 1..]
-                            {
-                                if *end == ret
-                                    && literal(p, *a, *x).is_some()
-                                    && tail.first().map(|&(pc, _, _)| pc) == Some(rest[idx].2)
-                                {
-                                    chosen = idx;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    chosen
-                } else {
-                    j
-                };
-                let guard = &rest[..j];
-                let (branch_pc, _, other) = rest[j];
-                if guard.is_empty()
-                    || !guard.iter().all(|&(_, op, x)| {
-                        if p.surface == "terminal"
-                            && matches!(
-                                op,
-                                Opcode::Jump
-                                    | Opcode::JumpIfFalse
-                                    | Opcode::JumpIfNone
-                                    | Opcode::Filter
-                                    | Opcode::Map
-                            )
-                        {
-                            x <= branch_pc || x == other
-                        } else if matches!(
-                            op,
-                            Opcode::LoadSlot
-                                | Opcode::LoadDerive
-                                | Opcode::LoadResource
-                                | Opcode::PendingResource
-                                | Opcode::FailedResource
-                                | Opcode::PendingMutation
-                                | Opcode::FailedMutation
-                                | Opcode::LoadItem
-                                | Opcode::LoadIndex
-                                | Opcode::Field
-                                | Opcode::Str
-                                | Opcode::Number
-                                | Opcode::Bool
-                                | Opcode::Eq
-                                | Opcode::Ne
-                                | Opcode::Lt
-                                | Opcode::Le
-                                | Opcode::Gt
-                                | Opcode::Ge
-                                | Opcode::Not
-                        ) || (p.surface == "terminal"
-                            && matches!(
-                                op,
-                                Opcode::LoadBound
-                                    | Opcode::LoadParam
-                                    | Opcode::BindLocal
-                                    | Opcode::LoadLocal
-                                    | Opcode::DropLocal
-                                    | Opcode::List
-                                    | Opcode::Record
-                                    | Opcode::Some
-                                    | Opcode::None
-                                    | Opcode::Unwrap
-                                    | Opcode::Pop
-                            ))
-                        {
-                            true
-                        } else if const { SELECT & crate::GUARD_CALLS != 0 }
-                            && super::guard_call(row, op, x)
-                        {
-                            used_guard_call = true;
-                            true
-                        } else {
-                            false
-                        }
-                    })
-                {
-                    return None;
-                }
-                if let [(_, Opcode::LoadSlot, slot)] = guard {
-                    if p.type_(p.slot(SlotsId(*slot as u32)).ty).kind != exact_plan::TypeKind::Bool
-                    {
-                        return None;
-                    }
-                }
-                let [(_, a, x), (_, Opcode::Jump, end), tail @ ..] = &rest[j + 1..] else {
-                    return None;
-                };
-                if *end != ret || tail.first().map(|&(pc, _, _)| pc) != Some(other) {
-                    return None;
-                }
-                lits.push(literal(p, *a, *x)?);
-                rest = tail;
-            }
-            if used_guard_call && lits.len() != 2 {
+            let mut values = Vec::new();
+            branch::<SELECT>(p, b, &steps, ret, &mut values, 0)?;
+            if values.len() < 2 && !allow_identical_arms {
                 return None;
             }
-            // A word is present once. A style with identical arms can repeat a diagnostic.
-            let mut unique: Vec<Value> = Vec::with_capacity(lits.len());
-            for v in lits {
-                if unique.contains(&v) {
-                    if !allow_identical_arms {
-                        return None;
-                    }
-                } else {
-                    unique.push(v);
-                }
-            }
-            for v in unique {
-                add(v)?;
-            }
-            return Some(());
+            return values.into_iter().try_for_each(add);
         };
         if Some(slot) == p.router || p.slot(slot).owner.is_some() {
             return None;
@@ -338,7 +340,7 @@ pub(crate) fn closed_values(
 
 /// [`closed_values`], where a guard may also make a call the admission table's `guards`
 /// block names when `SELECT` holds [`crate::GUARD_CALLS`].
-pub(crate) fn guarded_values<const SELECT: u16>(
+pub(crate) fn guarded_values<const SELECT: u32>(
     p: &exact_plan::Plan,
     b: &exact_plan::BindingsRow,
     add: impl FnMut(exact_plan::Value) -> Option<()>,
@@ -364,17 +366,31 @@ pub fn closed_words(
     b: &exact_plan::BindingsRow,
     mut word: impl FnMut(&str),
 ) -> bool {
+    word_domain::<false>(p, b, |s| {
+        word(s);
+        true
+    })
+}
+
+/// A numeric value coerces to text in a string column and cannot name a native keyword.
+pub(crate) fn word_domain<const REJECT_NUMBERS: bool>(
+    p: &exact_plan::Plan,
+    b: &exact_plan::BindingsRow,
+    mut valid: impl FnMut(&str) -> bool,
+) -> bool {
     if let Ok(value) = Scan::default().literal(p.code(b.expr)) {
-        if let Value::Str(id) = value {
-            word(p.str(id));
-        }
-        return true;
+        return match value {
+            Value::Str(id) => valid(p.str(id)),
+            Value::Number(_) => !REJECT_NUMBERS,
+            Value::Bool(_) => true,
+        };
     }
     domain::values::<0>(p, b, true, |value| {
-        if let Some(s) = value.as_str() {
-            word(s);
-        }
-        Some(())
+        let accepted = match value {
+            exact_plan::Value::Number(_) => !REJECT_NUMBERS,
+            _ => value.as_str().is_none_or(&mut valid),
+        };
+        accepted.then_some(())
     })
     .is_some()
 }

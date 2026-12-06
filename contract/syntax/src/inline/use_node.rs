@@ -206,17 +206,12 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     *ctx.counter += 1;
     let n = *ctx.counter;
     let owner = ctx.arms.last().copied().unwrap_or(Owner::Instance);
-    let instance = if ctx.capture_sites {
-        let instance = ctx.instances.len() as u32;
-        ctx.instances.push(Instance {
-            component: name.clone(),
-            parent: Some(ctx.instance),
-            span: *span,
-        });
-        instance
-    } else {
-        0
-    };
+    let instance = ctx.instances.len() as u32;
+    ctx.instances.push(Instance {
+        component: name.clone(),
+        parent: Some(ctx.instance),
+        span: ctx.capture_callers.then_some(*span),
+    });
     for prop in c
         .props
         .iter()

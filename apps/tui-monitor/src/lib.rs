@@ -11,6 +11,11 @@
 
 mod source;
 
+/// Build-time generated product links for `apps/tui-monitor/terminal.contract`.
+pub mod terminal_links {
+    include!(concat!(env!("OUT_DIR"), "/terminal_links.rs"));
+}
+
 pub use source::{
     extract_command_name, parse_ps_output, parse_ps_output_nlwp, DemoSource, ProcInfo, ProcSource,
     PsSource, Readout,

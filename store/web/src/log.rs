@@ -12,7 +12,7 @@ const PREFIX: usize = 28;
 const CONTINUATION: usize = 8;
 pub(crate) const RECORD_OVERHEAD: usize = PREFIX + 4;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Log {
     pub(crate) end: u64,
     pub(crate) record_bytes: u64,

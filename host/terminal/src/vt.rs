@@ -8,6 +8,7 @@
 use crate::grid::Grid;
 use crate::host::{CallHandler, Host, HttpHandler, Mode};
 use crate::inline::Inline;
+use exact_core_engine::{CoreEngine, DataPath};
 
 const SCROLLBACK: usize = usize::MAX;
 
@@ -23,7 +24,19 @@ pub struct Vt {
 
 impl Vt {
     /// Create a blank virtual terminal matching `host.size()` and `host.mode`.
-    pub fn new<C: CallHandler, H: HttpHandler>(host: &Host<C, H>) -> Self {
+    pub fn new<
+        C: CallHandler,
+        H: HttpHandler,
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    >(
+        host: &Host<C, H, DATA, EDITS, ROUTES, SELECT>,
+    ) -> Self
+    where
+        CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
+    {
         let (cols, rows) = host.size();
         Self {
             parser: vt100::Parser::new(rows as u16, cols as u16, SCROLLBACK),
@@ -43,7 +56,20 @@ impl Vt {
     /// Stage the next frame, emit diffing ANSI bytes into `vt100`, answer any `ESC[6n`
     /// cursor-position query, activate the presented hit map, acknowledge the revision,
     /// and publish post-flush `exactSurface("terminal")` scrollback progress.
-    pub fn render<C: CallHandler, H: HttpHandler>(&mut self, host: &mut Host<C, H>) -> String {
+    pub fn render<
+        C: CallHandler,
+        H: HttpHandler,
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    >(
+        &mut self,
+        host: &mut Host<C, H, DATA, EDITS, ROUTES, SELECT>,
+    ) -> String
+    where
+        CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
+    {
         let (cols, rows) = host.size();
         if self.parser.screen().size() != (rows as u16, cols as u16) {
             self.parser.set_size(rows as u16, cols as u16);

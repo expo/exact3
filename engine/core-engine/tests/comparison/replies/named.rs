@@ -27,6 +27,9 @@ use std::collections::BTreeMap;
 /// that binary32 cannot hold.
 pub(crate) const DRIFT: &str = "layout.difference.summed-column-drift";
 
+/// A tab boundary adds two widths, each within one layout unit across the engines.
+pub(crate) const WIDTHS: &str = "layout.difference.summed-tab-widths";
+
 /// The kind of a comparison's entry that holds a named difference. One of another kind,
 /// `COLUMN`, stands with it: a coordinate of the same column, held by the same arithmetic,
 /// that its texts sum to as any summed coordinate's do.

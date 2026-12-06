@@ -7,7 +7,7 @@
                  // A row with no unit is in the table of the links that select it.
                  .or_else(|| {
 -                    support::unread_key::<SELECT>(self.property_mask, key)
-+                    support::unread_key::<{ u16::MAX }>(UNREAD_ROWS, key)
++                    support::unread_key::<{ u32::MAX }>(UNREAD_ROWS, key)
                          .then_some(Lower::Metadata)
                  })
          }

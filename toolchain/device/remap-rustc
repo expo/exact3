@@ -1,7 +1,10 @@
 #!/bin/sh
 # Keep catalogue source locations stable, including Cargo's generated directory names.
 set -eu
-workspace=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+case ${0##*/} in
+    remap-rustc-*) workspace=${EXACT_REMAP_ROOT:?supply the checkout root for the cached wrapper} ;;
+    *) workspace=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P) ;;
+esac
 cargo_home=${CARGO_HOME:-"$HOME/.cargo"}
 toolchain=$("$1" --print sysroot)
 # The standard library's sources are named /rustc/<commit>/library/... in its prebuilt code.

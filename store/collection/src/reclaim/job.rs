@@ -7,7 +7,7 @@ use crate::{
 };
 use exact_collection_api::ordered::Map;
 use exact_collection_api::{CollectionId, Descriptor, Refusal, Wire};
-use exact_store_api::{Bound, Range, Store};
+use exact_store_api::{Bound, Range, StoreRead};
 
 pub(crate) type Jobs = Map<CollectionId, Map<u64, Job>>;
 
@@ -84,7 +84,7 @@ impl Job {
 
 pub(crate) fn load(
     descriptor: &Descriptor<'_>,
-    store: &impl Store,
+    store: &dyn StoreRead,
 ) -> Result<Jobs, (CollectionId, Refusal)> {
     let mut open = Jobs::new();
     for collection in descriptor.collections {
@@ -94,7 +94,7 @@ pub(crate) fn load(
         let mut jobs = Map::new();
         let mut refusal = None;
         store
-            .range(
+            .visit(
                 Range {
                     lo: Bound::Included(&start),
                     hi: Bound::Excluded(&end),

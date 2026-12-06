@@ -5,7 +5,7 @@ use super::*;
 #[allow(unused_imports)]
 use crate::vocab::no_std_prelude::*;
 
-impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Replace the carried columns' link, for a check that seeds a defective one.
     #[doc(hidden)]
     pub fn relink_columns(&mut self, link: crate::ColumnLink) {

@@ -205,8 +205,31 @@ pub(super) struct PreparedCollection {
 
 impl PreparedCollection {
     pub(super) fn compile(app: &Path, data: Option<PathBuf>) -> Result<Self, String> {
-        let compiled = contract::compile_path_collection_mapped(&app.join("app.contract"))
-            .map_err(|why| why.to_string())?;
+        Self::compile_in(app, data, CompileMode::Development)
+    }
+
+    pub(super) fn compile_in(
+        app: &Path,
+        data: Option<PathBuf>,
+        mode: CompileMode,
+    ) -> Result<Self, String> {
+        let entry = app.join("app.contract");
+        let compiled = match mode {
+            CompileMode::Development => {
+                contract::compile_path_collection_mapped(&entry).map_err(|why| why.to_string())?
+            }
+            CompileMode::Verification => {
+                let ported = contract::PortCompiled::captured(
+                    &entry,
+                    contract_lower::CaptureSites::Verification,
+                )
+                .map_err(|why| why.to_string())?;
+                let contract::PortCompiled::Collection(compiled) = ported else {
+                    return Err("the app declares no origin collection; reopen it".into());
+                };
+                compiled
+            }
+        };
         Self::validate(app, compiled, data)
     }
 
@@ -280,7 +303,8 @@ fn dangling_link(path: &Path) -> Result<Option<PathBuf>, String> {
     Ok(None)
 }
 
-pub(super) type PrepareLink = fn(&Path, Option<PathBuf>) -> Result<PreparedCollection, String>;
+pub(super) type PrepareLink =
+    fn(&Path, Option<PathBuf>, CompileMode) -> Result<PreparedCollection, String>;
 
 pub(super) type ProcessLink = fn(Begun, Ready, &Path, PreparedCollection, Carrying);
 
@@ -321,11 +345,12 @@ pub(crate) fn start_with<D: Door>(
     data: Option<PathBuf>,
     door: impl FnOnce(Worker<CollectionCapability>) -> D,
 ) {
-    match launch(
+    match launch_in(
         &begun.inbox,
         begun.tell.clone(),
         app,
         data,
+        begun.compile_mode,
         || begun.prepare_dir(),
         door,
     ) {
@@ -445,7 +470,21 @@ pub(crate) fn launch<D: Door>(
     prepare_session: impl FnOnce() -> Result<(), String>,
     door: impl FnOnce(Worker<CollectionCapability>) -> D,
 ) -> Result<Collected<D>, String> {
-    let prepared = PreparedCollection::compile(app, data)?;
+    let mode = CompileMode::Development;
+    launch_in(inbox, tell, app, data, mode, prepare_session, door)
+}
+
+#[cfg(test)]
+fn launch_in<D: Door>(
+    inbox: &mpsc::Receiver<Msg>,
+    tell: mpsc::Sender<Msg>,
+    app: &Path,
+    data: Option<PathBuf>,
+    mode: CompileMode,
+    prepare_session: impl FnOnce() -> Result<(), String>,
+    door: impl FnOnce(Worker<CollectionCapability>) -> D,
+) -> Result<Collected<D>, String> {
+    let prepared = PreparedCollection::compile_in(app, data, mode)?;
     launch_prepared(inbox, tell, app, prepared, prepare_session, door)
 }
 
@@ -541,7 +580,9 @@ pub(crate) fn launch_prepared<D: Door, A: Application>(
         exact_origin_start::ProductLinks { collection, writer }
     };
     let starting = exact_origin_start::start_reading(
-        CollectionPlan::decode_extended,
+        |bytes, admission| {
+            CollectionPlan::decode_with_account(bytes, admission, CollectionPlan::decode_extended)
+        },
         order_entries,
         &envelope,
         path.clone(),
@@ -617,6 +658,12 @@ pub(crate) fn rendered(app: &Path, app_id: &str, refused: StartRefused) -> Strin
         Why::Links => {
             exact_plan::collection::Error::ProductLinks { name: refused.name }.to_string()
         }
+        Why::AccountDirectory => format!(
+            "the collection `{name}` cannot open {path}: select a host with an account-capable directory"
+        ),
+        Why::AccountSource(source) => format!(
+            "the collection `{name}` uses `{source}`. Declare `partition account keep-sealed` and select a host with account support."
+        ),
         Why::NoAppId => {
             format!("the collection `{name}` is kept under the app's id; state `id` in app.json")
         }
@@ -929,8 +976,26 @@ impl<D: Door, A: Application> Provenance for Collected<D, A> {
     fn mounted(&self, sites: &[u64]) -> Vec<exact_engine_api::Mounted> {
         self.engine.interim().mounted(sites)
     }
+    fn mounted_at(
+        &self,
+        at: &exact_session_host::SourcePosition,
+    ) -> Option<exact_session_host::Located> {
+        crate::provenance::mounted_at(self.engine.interim(), at)
+    }
+    fn enclosing_callers(&self, use_id: u32) -> Option<Vec<exact_session_host::selection::Place>> {
+        crate::provenance::enclosing_callers(self.engine.interim(), use_id)
+    }
+    fn development_locations(&self) -> Option<crate::DevelopmentLocations<'_>> {
+        self.engine.interim().development_locations()
+    }
+    fn plain_mounts(&self) -> Option<Vec<(u64, Vec<String>)>> {
+        self.engine.interim().plain_mounts()
+    }
     fn scene(&self) -> Vec<exact_engine_api::Mounted> {
         self.engine.interim().scene()
+    }
+    fn selection_scene(&self) -> Vec<exact_engine_interim::SelectionMount> {
+        self.engine.interim().selection_scene()
     }
     fn located(&mut self, kind: u8, id: u64) -> Option<String> {
         let place = self.engine.located(kind, id);
@@ -939,5 +1004,42 @@ impl<D: Door, A: Application> Provenance for Collected<D, A> {
     }
     fn excluded(&self, test_id: &str) -> Option<Vec<exact_engine_interim::Exclusion>> {
         self.engine.interim().excluded(test_id)
+    }
+}
+
+#[cfg(test)]
+mod account_launch_tests {
+    use super::*;
+
+    #[test]
+    fn launch_admits_flat_and_projected_account_envelopes_before_refusing_the_directory() {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../contract/tests/fixtures/account");
+        let source = std::fs::read_to_string(fixture.join("app.contract")).unwrap();
+        let manifest = std::fs::read(fixture.join("app.json")).unwrap();
+        assert_eq!(source.matches("order (id)").count(), 1);
+        for (order, projected) in [("order (id)", false), ("order (title desc)", true)] {
+            let temp = tempfile::tempdir().unwrap();
+            let app = temp.path().canonicalize().unwrap();
+            let entry = app.join("app.contract");
+            std::fs::write(&entry, source.replace("order (id)", order)).unwrap();
+            std::fs::write(app.join("app.json"), &manifest).unwrap();
+            let compiled = contract::compile_path_collection_mapped(&entry).unwrap();
+            assert_eq!(
+                compiled.plan.declaration().projected_order().is_some(),
+                projected
+            );
+            for (data, parent) in [
+                (Some(app.join("stores/notes")), app.join("stores")),
+                (None, app.join(".exact/data")),
+            ] {
+                let (send, receive) = mpsc::channel();
+                let reason = launch(&receive, send, &app, data, || Ok(()), |writer| writer)
+                    .err()
+                    .expect("an installation directory must refuse the account");
+                assert!(reason.contains("account-capable directory"), "{reason}");
+                assert!(!parent.exists());
+            }
+        }
     }
 }

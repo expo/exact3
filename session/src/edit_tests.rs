@@ -171,6 +171,53 @@ fn compile_refusal_names_the_unreadable_source_and_its_repair() {
 }
 
 #[test]
+fn compile_refusal_names_the_missing_import_not_its_importer() {
+    let app = WriterApp::new("missing-import");
+    // A bare package whose manifest exports a file it does not hold.
+    let package = app.0.join("node_modules/badges");
+    std::fs::create_dir_all(&package).unwrap();
+    let manifest = r#"{"name":"badges","version":"1.0.0","exports":{".":"./child.contract"}}"#;
+    std::fs::write(package.join("package.json"), manifest).unwrap();
+    for (spec, target) in [
+        ("./child.contract", "child.contract"),
+        ("badges", "badges/child.contract"),
+    ] {
+        let entry = app.write(&format!(
+            "use Child from \"{spec}\"\ncomponent App\n  view\n    Child()\n"
+        ));
+        let error = contract::compile_path(&entry).unwrap_err();
+        assert_eq!(error.id, "contract-use-unreadable", "{error}");
+        let related: Vec<_> = error.related.iter().map(|r| r.file.as_deref()).collect();
+        assert_eq!(related, [Some(Path::new(target))], "{spec}");
+        for host in [None, Some("web")] {
+            let refusal = compile_refusal(error.clone(), &app.0, host);
+            let refusal = refusal.message();
+            assert!(refusal.contains(&format!(" {target}:")), "{refusal}");
+            assert!(!refusal.contains("app.contract"), "{refusal}");
+            assert!(!refusal.contains(app.0.to_str().unwrap()), "{refusal}");
+        }
+    }
+    // An example app inside the package it imports: the missing export is
+    // still named by the package, not by the importing file.
+    let example = package.join("example");
+    std::fs::create_dir_all(&example).unwrap();
+    let entry = example.join("app.contract");
+    let source = "use Child from \"badges\"\ncomponent App\n  view\n    Child()\n";
+    std::fs::write(&entry, source).unwrap();
+    let error = contract::compile_path(&entry).unwrap_err();
+    assert_eq!(error.id, "contract-use-unreadable", "{error}");
+    let related: Vec<_> = error.related.iter().map(|r| r.file.as_deref()).collect();
+    assert_eq!(related, [Some(Path::new("badges/child.contract"))]);
+    for host in [None, Some("web")] {
+        let refusal = compile_refusal(error.clone(), &example, host);
+        let refusal = refusal.message();
+        assert!(refusal.contains(" badges/child.contract:"), "{refusal}");
+        assert!(!refusal.contains("app.contract"), "{refusal}");
+        assert!(!refusal.contains(app.0.to_str().unwrap()), "{refusal}");
+    }
+}
+
+#[test]
 fn compile_refusal_keeps_the_compilers_repair() {
     let error =
         contract::compile("component App\n  view\n    text \"A\" opacity=\"20px\"\n").unwrap_err();
@@ -475,7 +522,7 @@ fn seeded_computed_test_ids_refuse_only_possible_collisions() {
         ("disjoint enum", base("  state rowId: enum<\"one\", \"two\"> = \"one\"\n  action change(next: enum<\"one\", \"two\">)\n    rowId = next\n", &row("rowId"), ""), None),
         ("enum collision", base("  state rowId: enum<\"one\", \"save\"> = \"one\"\n  action change(next: enum<\"one\", \"save\">)\n    rowId = next\n", &row("rowId"), ""), Some(8)),
         ("literal prop", base("", "      Item(rowId=\"one\")\n      Item(rowId=\"two\")\n", child), None),
-        ("prop collision", base("", "      Item(rowId=\"one\")\n      Item(rowId=\"save\")\n", child), Some(11)),
+        ("prop collision", base("", "      Item(rowId=\"one\")\n      Item(rowId=\"save\")\n", child), Some(6)),
     ];
     let mut failures = Vec::new();
     for (name, source, collision) in cases {
@@ -599,4 +646,372 @@ fn a_live_stage_names_its_owner_and_is_reclaimed_when_the_process_exits() {
     assert!(!temporary.exists());
     drop(lease);
     fs::remove_dir_all(temp).unwrap();
+}
+
+#[test]
+fn compiled_prop_edits_only_rewrite_the_addressed_use() {
+    let app = tempfile::tempdir().unwrap();
+    let path = app.path().join("app.contract");
+    for body in [
+        "    text label testId=label opacity=alpha",
+        "    text label testId=alias opacity=fade",
+        "    column\n      for item in [label] key=item\n        for value in [alpha] key=value\n          text item testId=item opacity=value",
+        "    column\n      match some(label)\n        case some(item)\n          text item testId=item opacity=fade\n        case none\n          text label",
+    ] {
+        let src = format!(
+            "component App\n  view\n    column\n      Badge(label=\"a\", alpha=0.25)\n      Badge(label=\"b\", alpha=0.5)\ncomponent Badge\n  props\n    label: string\n    alpha: number\n  derive alias = label\n  derive fade = alpha\n  view\n{body}\n"
+        );
+        std::fs::write(&path, &src).unwrap();
+        for (property, value, arg) in [
+            ("opacity", "0.75", "label=\"b\", alpha=0.75"),
+            ("testId", "c", "label=\"c\", alpha=0.5"),
+        ] {
+            let edited = super::check(app.path(), "b", property, value).unwrap();
+            let expected = src.replace("label=\"b\", alpha=0.5", arg);
+            let accepts = |after: &str| after == expected;
+            assert!(accepts(&edited.after), "{body}: {}", edited.after);
+            let wrong_use = super::check(app.path(), "a", property, value).unwrap();
+            assert!(!accepts(&wrong_use.after), "the first-use seed escaped");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), src);
+        }
+    }
+}
+
+#[test]
+fn removing_a_computed_style_names_that_it_reads_no_single_argument() {
+    let app = tempfile::tempdir().unwrap();
+    let src = "component App\n  view\n    column\n      Badge(label=\"a\", alpha=0.25)\n      Badge(label=\"b\", alpha=0.5)\ncomponent Badge\n  props\n    label: string\n    alpha: number\n  view\n    text label testId=label opacity=(alpha / 2) margin-top=alpha\n";
+    std::fs::write(app.path().join("app.contract"), src).unwrap();
+    let remove = |property| {
+        let change = exact_session_host::StyleChange::Remove;
+        super::check_target(app.path(), "b".into(), property, change, None).unwrap_err()
+    };
+    let computed = remove("opacity");
+    assert!(
+        computed
+            .message()
+            .contains("does not read one component argument"),
+        "{}",
+        computed.message()
+    );
+    let argument = remove("margin-top");
+    assert!(
+        argument
+            .message()
+            .contains("is supplied by a component argument"),
+        "{}",
+        argument.message()
+    );
+    assert_eq!(
+        std::fs::read_to_string(app.path().join("app.contract")).unwrap(),
+        src
+    );
+}
+
+#[test]
+fn computed_component_arguments_refuse_at_their_use() {
+    let app = tempfile::tempdir().unwrap();
+    let path = app.path().join("app.contract");
+    let src = "component App\n  derive half = 0.5\n  view\n    column\n      Badge(label=\"a\", alpha=0.25)\n      Badge(label=\"b\", alpha=half)\ncomponent Badge\n  props\n    label: string\n    alpha: number\n  view\n    text label testId=label opacity=alpha\n";
+    std::fs::write(&path, src).unwrap();
+    let refused = super::check(app.path(), "b", "opacity", "0.75").unwrap_err();
+    let diagnostic = refused.diagnostic();
+    assert_eq!(diagnostic.id, "session.no-target");
+    let at = diagnostic.range.expect("the refusal names the use's span");
+    let start = src.find("Badge(label=\"b\", alpha=half)").unwrap();
+    assert_eq!(
+        at,
+        exact_diag::Range::in_text(
+            "app.contract",
+            src,
+            start,
+            start + "Badge(label=\"b\", alpha=half)".len()
+        )
+    );
+    assert!(refused.message().contains("`alpha`"));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), src);
+}
+
+#[test]
+fn an_outer_prop_refuses_at_the_inner_use_even_when_its_plan_argument_is_constant() {
+    let app = tempfile::tempdir().unwrap();
+    let path = app.path().join("app.contract");
+    let src = r#"component App
+  view
+    column
+      Panel(amount=0.5)
+component Panel
+  props
+    amount: number
+  view
+    row
+      Badge(label="a", alpha=0.25)
+      Badge(label="b", alpha=amount)
+component Badge
+  props
+    label: string
+    alpha: number
+  view
+    text label testId=label opacity=alpha
+"#;
+    std::fs::write(&path, src).unwrap();
+    let plan = contract::compile_path(&path).unwrap();
+    assert_eq!(plan.component_defs.len(), 1);
+    let refused = super::check(app.path(), "b", "opacity", "0.75").unwrap_err();
+    let range = refused.diagnostic().range.unwrap();
+    assert_eq!(
+        &src[range.start..range.end],
+        "Badge(label=\"b\", alpha=amount)"
+    );
+    assert!(refused.message().contains("`alpha`"));
+    let duplicate = src.replace("label=\"a\"", "label=\"b\"");
+    std::fs::write(&path, &duplicate).unwrap();
+    let refused = super::check(app.path(), "b", "opacity", "0.75").unwrap_err();
+    assert!(refused.message().contains("ambiguous"), "{refused:?}");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), duplicate);
+}
+
+#[test]
+fn derived_component_ids_do_not_shadow_an_unrelated_literal() {
+    let app = tempfile::tempdir().unwrap();
+    let source = r#"component App
+  view
+    column
+      text "save" testId="save" opacity=0.5
+      Badge(label="a", alpha=0.25)
+      Badge(label="b", alpha=0.5)
+component Badge
+  props
+    label: string
+    alpha: number
+  derive tag = `badge-${label}`
+  view
+    text label testId=tag opacity=alpha
+"#;
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    let edit = super::check(app.path(), "save", "opacity", "0.75").unwrap();
+    assert_eq!(edit.after, source.replace("opacity=0.5", "opacity=0.75"));
+    let edit = super::check(app.path(), "badge-b", "opacity", "0.75").unwrap();
+    assert_eq!(edit.after, source.replace("alpha=0.5", "alpha=0.75"));
+}
+
+#[test]
+fn signed_component_argument_is_replaced_and_proved_whole() {
+    let app = tempfile::tempdir().unwrap();
+    let path = app.path().join("app.contract");
+    for (old, new) in [("-8", "2"), ("2", "-8"), ("(-8)", "-2")] {
+        let source = format!("component App\n  view\n    column\n      Badge(id=\"a\", offset=1)\n      Badge(id=\"b\", offset={old})\ncomponent Badge\n  props\n    id: string\n    offset: number\n  view\n    text id testId=id margin-top=offset\n");
+        std::fs::write(&path, &source).unwrap();
+        let edit = super::check(app.path(), "b", "margin-top", new).unwrap();
+        assert_eq!(
+            edit.after,
+            source.replace(&format!("offset={old}"), &format!("offset={new}"))
+        );
+        assert_eq!(edit.place().was, old);
+    }
+}
+
+#[test]
+fn a_computed_component_id_names_its_argument_and_the_whole_call() {
+    let app = tempfile::tempdir().unwrap();
+    let path = app.path().join("app.contract");
+    let source = r#"component App
+  state currentId = "b"
+  action rename
+    currentId = "c"
+  view
+    column
+      button "rename" press=rename
+      Badge(label="a")
+      Badge(label=currentId)
+component Badge
+  props
+    label: string
+  view
+    text label testId=label opacity=0.5
+"#;
+    std::fs::write(&path, source).unwrap();
+    let refusal = super::check(app.path(), "b", "opacity", "0.75").unwrap_err();
+    assert!(refusal.message().contains("`label`"), "{refusal:?}");
+    let range = refusal.diagnostic().range.unwrap();
+    assert_eq!(&source[range.start..range.end], "Badge(label=currentId)");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+}
+
+#[test]
+fn argument_replacement_in_an_imported_caller_proves_the_matched_span() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "use Panel from \"./panel.contract\"\ncomponent App\n  view\n    column\n      Panel()\n",
+    )
+    .unwrap();
+    let panel = r#"component Panel
+  view
+    column
+      Badge(id="a", alpha=0.25)
+      Badge(id="b", alpha=0.5)
+component Badge
+  props
+    id: string
+    alpha: number
+  view
+    text id testId=id opacity=alpha
+"#;
+    std::fs::write(app.path().join("panel.contract"), panel).unwrap();
+    let edit = super::locate_in(app.path(), "b", "opacity", "0.75", &[]).unwrap();
+    assert_eq!(
+        edit.path,
+        app.path().join("panel.contract").canonicalize().unwrap()
+    );
+    assert_eq!(edit.after, panel.replace("alpha=0.5", "alpha=0.75"));
+}
+
+#[test]
+fn dynamic_ids_with_a_disjoint_prefix_allow_the_literal_target() {
+    let app = tempfile::tempdir().unwrap();
+    let source = r#"component App
+  state label = "save"
+  state other = "other"
+  view
+    column
+      Badge(label=label)
+      Badge(label="second")
+      text "Save" testId="save" opacity=0.5
+      text "Other" testId=other
+component Badge
+  props
+    label: string
+  view
+    text label testId=`badge-${label}`
+"#;
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    let edit = super::locate_in(app.path(), "save", "opacity", "0.75", &[]).unwrap();
+    assert_eq!(edit.after, source.replace("opacity=0.5", "opacity=0.75"));
+    assert!(super::locate_in(app.path(), "badge-save", "opacity", "0.75", &[]).is_err());
+}
+
+#[test]
+fn ordinary_elements_replace_the_full_parenthesized_literal() {
+    let app = tempfile::tempdir().unwrap();
+    let source = "component App\n  view\n    text \"Save\" testId=\"save\" opacity=(0.5)\n";
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    let target = |expect| super::StyleTarget {
+        expect: Some(expect),
+        .."save".into()
+    };
+    assert!(matches!(
+        super::check_target(app.path(), target("0.5"), "opacity", "0.75", None),
+        Err(super::Refusal::Expectation(..))
+    ));
+    let edit = super::check_target(app.path(), target("(0.5)"), "opacity", "0.75", None).unwrap();
+    assert_eq!(edit.place().was, "(0.5)");
+    assert_eq!(edit.after, source.replace("(0.5)", "0.75"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_package_edit_refusal_names_the_public_call_site() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let package = temp.path().join("package");
+    std::fs::create_dir_all(app.join("node_modules")).unwrap();
+    std::fs::create_dir(&package).unwrap();
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"name":"badges","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&package, app.join("node_modules/badges")).unwrap();
+    let entry = r#"use Panel from "badges"
+component App
+  state label = "b"
+  view
+    column
+      Panel(id=label)
+      Panel(id="a")
+"#;
+    let linked = r#"component Panel
+  props
+    id: string
+  view
+    column
+      Badge(id=id)
+component Badge
+  props
+    id: string
+  view
+    text id testId=id margin-top=4
+"#;
+    std::fs::write(app.join("app.contract"), entry).unwrap();
+    let file = package.join("index.contract");
+    std::fs::write(&file, linked).unwrap();
+    let refused = super::check(&app, "b", "margin-top", "8").unwrap_err();
+    let diagnostic = refused.diagnostic();
+    let call = "Badge(id=id)";
+    let start = linked.find(call).unwrap();
+    assert_eq!(
+        diagnostic.range,
+        Some(exact_diag::Range::in_text(
+            "badges/index.contract",
+            linked,
+            start,
+            start + call.len()
+        ))
+    );
+    assert!(diagnostic
+        .message
+        .contains("computed component argument `id`"));
+    assert!(!diagnostic.message.contains(temp.path().to_str().unwrap()));
+    assert_eq!(std::fs::read_to_string(file).unwrap(), linked);
+    assert_eq!(
+        std::fs::read_to_string(app.join("app.contract")).unwrap(),
+        entry
+    );
+}
+
+#[test]
+fn a_shared_literal_edit_uses_the_imported_declarations_local_span() {
+    use crate::Resolved;
+    use exact_engine_api::{Answered, Engine, Question};
+
+    let app = tempfile::tempdir().unwrap();
+    let entry = r#"use Badge from "./badge.contract"
+component App
+  view
+    column
+      Badge(id="a")
+      Badge(id="b")
+"#;
+    let badge =
+        "component Badge\n  props\n    id: string\n  view\n    text id testId=id margin-top=4\n";
+    std::fs::write(app.path().join("app.contract"), entry).unwrap();
+    let path = app.path().join("badge.contract");
+    std::fs::write(&path, badge).unwrap();
+    let edit = locate_in(app.path(), "b", "margin-top", "8", &[]).unwrap();
+    mapped(&edit).unwrap();
+    assert_eq!(edit.path, path.canonicalize().unwrap());
+    assert_eq!(edit.after, badge.replace("margin-top=4", "margin-top=8"));
+    let staged = stage(&edit).unwrap();
+    drop(staged);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), badge);
+    commit(&edit).unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), edit.after);
+    let mut engine = crate::interim(app.path()).unwrap();
+    engine.open("/").unwrap();
+    for id in ["a", "b"] {
+        let Answered::Node(Some(node)) =
+            engine.sync(Question::Find { test_id: id.into() }).unwrap()
+        else {
+            panic!("badge {id} is not mounted");
+        };
+        assert_eq!(
+            engine.style_trace(node, "margin_top").unwrap()[0].value,
+            "8px"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(app.path().join("app.contract")).unwrap(),
+        entry
+    );
 }

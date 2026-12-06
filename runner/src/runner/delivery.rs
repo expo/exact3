@@ -104,7 +104,7 @@ impl<D: DataSource> Runner<D> {
     #[allow(clippy::too_many_arguments)] // the host boot facts
     pub fn boot_with_delivery_linked(
         links: RunnerLinks,
-        plan: Plan,
+        plan: impl Into<crate::Program>,
         data: D,
         kernel: Kernel,
         carried: Option<&Carried>,
@@ -137,7 +137,7 @@ impl<D: DataSource> Runner<D> {
     #[allow(clippy::too_many_arguments)] // the host boot facts
     pub fn boot_fresh_with_delivery_linked(
         links: impl Into<RunnerSelection<D>>,
-        plan: Plan,
+        plan: impl Into<crate::Program>,
         data: D,
         kernel: Kernel,
         snapshot: Vec<(String, Vec<u8>)>,

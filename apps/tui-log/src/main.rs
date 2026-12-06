@@ -1,8 +1,8 @@
 //! Interactive `tui-log [--fullscreen] [file.log]` structured log tailer.
 
-use exact_terminal::{Host, Mode};
+use exact_terminal::Mode;
 use std::path::PathBuf;
-use tui_log::{LogData, Options};
+use tui_log::{terminal_links, LogData, Options};
 
 const PLAN_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/terminal.plan"));
 
@@ -29,7 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let data = LogData::new(options);
     data.set_viewport(cols, rows);
     data.set_auto_tick(tick);
-    let mut host = Host::boot(plan, "/", data.clone(), (), mode, cols, rows)?;
+    let mut host = terminal_links::boot(plan, "/", data.clone(), (), mode, cols, rows)?;
     #[cfg(unix)]
     exact_terminal::term::run_interactive(&mut host)?;
     Ok(())

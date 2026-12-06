@@ -112,6 +112,8 @@ fn ledger() -> (String, [usize; 4]) {
         note("plan", &name, run);
     }
     let mut oracle_refused = 0;
+    let mut launch_unverified = 0;
+    let mut launches = String::new();
     for (family, case) in cases {
         let compiled =
             contract_difftest::compile(&case).unwrap_or_else(|e| panic!("{}: {e}", case.name));
@@ -121,30 +123,40 @@ fn ledger() -> (String, [usize; 4]) {
             continue;
         }
         *admitted.entry(family.clone()).or_default() += 1;
+        if case.prerendered {
+            launch_unverified += 1;
+            writeln!(
+                launches,
+                "{family}\t{}\tunverified\tlaunch.prerendered",
+                case.name
+            )
+            .unwrap();
+            continue;
+        }
         let run = program(&plan, &case);
         totals[run.class()] += 1;
         note(&family, &case.name, run);
     }
     assert_eq!(
         admitted, expected,
-        "run every family and admitted case counted by the semantics ledger"
+        "account for every admitted case counted by the semantics ledger"
     );
     let mut hello_totals = [0; 4];
     hello_totals[hello_class] = 1;
-    let row = |name: &str, counts: [usize; 4], key_refused: usize| {
+    let row = |name: &str, counts: [usize; 4], unverified, key_refused| {
         let [equal, geometry, other, refused] = counts;
-        format!("{name}\t{equal}\t{geometry}\t{other}\t{refused}\t{key_refused}\n")
+        format!("{name}\t{equal}\t{geometry}\t{other}\t{unverified}\t{refused}\t{key_refused}\n")
     };
-    let header = "script\tequal\tunit\tdiffers\tjoint_refusal\tkey_refusal\n";
+    let header = "script\tequal\tunit\tdiffers\tunverified\tjoint_refusal\tkey_refusal\n";
     let key_refused = plan_census()
         .lines()
         .filter(|line| line.starts_with("plan\t"))
         .filter(|line| line.split('\t').nth(3) != Some("0"))
         .count();
-    let rows = row("hello", hello_totals, 0)
-        + &row("oracle", totals, oracle_refused)
-        + &row("plans", census_totals, key_refused);
-    (format!("{header}{rows}{details}"), totals)
+    let rows = row("hello", hello_totals, 0, 0)
+        + &row("oracle", totals, launch_unverified, oracle_refused)
+        + &row("plans", census_totals, 0, key_refused);
+    (format!("{header}{rows}{details}{launches}"), totals)
 }
 
 pub(super) fn check_ledger(actual: &str, expected: &str) -> Result<(), String> {

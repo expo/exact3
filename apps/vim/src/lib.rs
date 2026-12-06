@@ -6,13 +6,16 @@
 
 pub mod buffer;
 
+/// Build-time generated product links for `apps/vim/terminal.contract`.
+pub mod terminal_links {
+    include!(concat!(env!("OUT_DIR"), "/terminal_links.rs"));
+}
+
 use buffer::Buffer;
-use exact_js_api::{
-    BytecodeFormat, CallSignature, CompiledModule, EngineConfig, JsEngine, RuntimeFault,
-};
-use exact_js_ibex::IbexEngine;
-use exact_js_value::Shape;
 use exact_plan::{Items, Value};
+use exact_terminal::ibex::{
+    BytecodeFormat, CallSignature, CompiledModule, EngineConfig, IbexModule, RuntimeFault, Shape,
+};
 use exact_terminal::CallHandler;
 use std::path::{Path, PathBuf};
 
@@ -164,10 +167,8 @@ pub struct VimHost {
     pub quit_requested: bool,
     pub last_seq: i64,
     pub js_faults: u64,
-    config: EngineConfig,
     signature: CallSignature,
-    engine: IbexEngine,
-    module: CompiledModule,
+    reducer: IbexModule,
 }
 
 impl VimHost {
@@ -190,7 +191,7 @@ impl VimHost {
         module: CompiledModule,
         config: EngineConfig,
     ) -> Result<Self, String> {
-        let engine = IbexEngine::new(config.clone()).map_err(|e| format!("init ibex3: {e}"))?;
+        let reducer = IbexModule::new(module, config)?;
         let message = match &buffer.path {
             Some(p) => format!("\"{}\" {}L", p.display(), buffer.lines.len()),
             None => "[No Name]".into(),
@@ -205,10 +206,8 @@ impl VimHost {
             quit_requested: false,
             last_seq: 0,
             js_faults: 0,
-            config,
             signature: step_signature(),
-            engine,
-            module,
+            reducer,
         })
     }
 
@@ -219,12 +218,12 @@ impl VimHost {
 
     /// Swap the compiled `.ibc` module (for containment-fault tests without recreating the buffer).
     pub fn replace_module(&mut self, module: CompiledModule) {
-        self.module = module;
+        self.reducer.replace_module(module);
     }
 
     /// Number of Pair C `RealmTemplate` zero-`mmap` resets performed by `ibex3`.
     pub fn template_resets(&self) -> u64 {
-        self.engine.template_resets()
+        self.reducer.template_resets()
     }
 
     fn text_rows(&self) -> usize {
@@ -244,16 +243,11 @@ impl VimHost {
     }
 
     fn handle_js_fault(&mut self, fault: RuntimeFault) {
-        self.js_faults += 1;
+        self.js_faults = self.reducer.faults();
         self.message = format!(
             "{} reducer fault: {fault} (buffer preserved)",
             fault.prefix()
         );
-        if self.engine.is_retired() {
-            if let Ok(fresh) = IbexEngine::new(self.config.clone()) {
-                self.engine = fresh;
-            }
-        }
     }
 
     fn apply_intent_with_prev(&mut self, intent: &Value, prev_row: usize, prev_col: usize) {
@@ -645,33 +639,25 @@ impl VimHost {
             Value::Number(text_rows as f64),
         ];
 
-        match self
-            .engine
-            .call_stateless(&self.module, "step", &args, Some(&self.signature))
-        {
-            Ok(outcome) => {
-                let mut reader = exact_plan::bytes::Reader::new(&outcome.value_bytes);
-                match Value::decode(&mut reader) {
-                    Ok(Value::Record(fields)) if fields.len() >= 3 => {
-                        if let Some(next_state) = ModalState::from_value(&fields[0]) {
-                            self.modal = next_state;
-                        }
-                        if let Some(msg) = slot_str(&fields, 2) {
-                            if !msg.is_empty() {
-                                self.message = msg;
-                            }
-                        }
-                        if let Value::List(intents) = &fields[1] {
-                            for intent in intents.iter() {
-                                self.apply_intent_with_prev(intent, prev_row, prev_col);
-                            }
-                        }
-                    }
-                    Ok(_) | Err(_) => {
-                        self.js_faults += 1;
-                        self.message = "[js:runtime] malformed reducer reply".into();
+        match self.reducer.call("step", &args, Some(&self.signature)) {
+            Ok(Value::Record(fields)) if fields.len() >= 3 => {
+                if let Some(next_state) = ModalState::from_value(&fields[0]) {
+                    self.modal = next_state;
+                }
+                if let Some(msg) = slot_str(&fields, 2) {
+                    if !msg.is_empty() {
+                        self.message = msg;
                     }
                 }
+                if let Value::List(intents) = &fields[1] {
+                    for intent in intents.iter() {
+                        self.apply_intent_with_prev(intent, prev_row, prev_col);
+                    }
+                }
+            }
+            Ok(_) => {
+                self.js_faults += 1;
+                self.message = "[js:runtime] malformed reducer reply".into();
             }
             Err(fault) => {
                 self.handle_js_fault(fault);

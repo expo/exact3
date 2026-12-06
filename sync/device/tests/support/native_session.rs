@@ -779,13 +779,32 @@ fn run_native_session(whole_medium: bool, media: &[Option<u8>]) {
     );
 }
 
+/// A debug build's native open and session path runs close to the 2 MiB test thread, so
+/// each check runs on its own 8 MiB thread.
+fn on_a_deep_stack(check: fn()) {
+    std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(check)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 #[test]
 fn native_session_stops_and_power_cuts() {
+    on_a_deep_stack(stops_and_power_cuts);
+}
+
+fn stops_and_power_cuts() {
     run_native_session(false, &[None]);
 }
 
 #[test]
 fn native_session_reopens_with_the_key_given_to_add() {
+    on_a_deep_stack(reopens_with_the_key_given_to_add);
+}
+
+fn reopens_with_the_key_given_to_add() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("store");
     let native = Rc::new(NativeDirectory::new(PARTITION, Default::default()));
@@ -829,6 +848,10 @@ fn native_session_reopens_with_the_key_given_to_add() {
 
 #[test]
 fn native_session_reopens_a_pending_add_with_its_exact_key() {
+    on_a_deep_stack(reopens_a_pending_add_with_its_exact_key);
+}
+
+fn reopens_a_pending_add_with_its_exact_key() {
     let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let path = root.path().join("store");
     let native = Rc::new(NativeDirectory::new(PARTITION, Default::default()));
@@ -882,6 +905,10 @@ fn native_session_reopens_a_pending_add_with_its_exact_key() {
 
 #[test]
 fn native_session_reopens_with_unknown_refusal() {
+    on_a_deep_stack(reopens_with_unknown_refusal);
+}
+
+fn reopens_with_unknown_refusal() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("store");
     let native = Rc::new(NativeDirectory::new(PARTITION, Default::default()));

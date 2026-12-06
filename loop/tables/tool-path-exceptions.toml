@@ -2,10 +2,6 @@
 reason = "The test builds its simulator fixture and transport archive in a declared native cache."
 hits = ["target/carrier/host/aarch64-apple-ios-sim/release/libexact_apple_transport.a"]
 
-["apple/tool/tests/ratchet_inputs/catalogue.rs"]
-reason = "Static archives are prepared by the device catalogue row, not executable tools."
-hits = ["target/release/libexact_apple_{name}.a"]
-
 ["host/web-js/compiler-fresh.test.mjs"]
 reason = "The freshness test constructs fixture compiler paths without opening a tool there."
 hits = ["'release/build"]

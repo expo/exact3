@@ -23,9 +23,10 @@ exact_core_plan::Links {
         69 if b.written == true && v.as_str() == Some("24px") => Some(Set(Length(1536))),
         72 if b.written == true && v.as_str() == Some("tabular-nums") => Some(Set(Keyword(1))),
         86 if b.written == true && v.as_str() == Some("#123456") => Some(Paint(exact_core_plan::paint::PaintOp::tint(exact_core_plan::paint::Tint::Pair([305420031, 305420031])))),
-        _ => None, } }, bind: None, metric: None, baked: Some(exact_core_plan::baked::prepare), paint: Some(&exact_core_plan::paint::FIXED) }),
+        _ => None, } }, bind: None, metric: None, baked: Some(exact_core_plan::baked::prepare), paint: Some(&exact_core_plan::paint::FIXED), grid: None, insets: None, typography: None }),
     data: None,
     fetches: None,
     theme: None,
     columns: None,
+    native: None,
 }

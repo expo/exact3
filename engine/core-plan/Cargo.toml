@@ -15,6 +15,8 @@ exact-num = { path = "../../num" }
 
 [target.'cfg(not(exact_core_no_std))'.dependencies]
 exact-kernel = { path = "../../kernel" }
+# The native tables' rows; a native catalogue is never built without the standard library.
+exact-scene = { path = "../../scene" }
 
 [target.'cfg(exact_core_no_std)'.dependencies]
 libm = "=0.2.16"

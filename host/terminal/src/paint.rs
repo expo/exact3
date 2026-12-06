@@ -528,6 +528,7 @@ fn paint_text(
     };
 
     // If `markup="markdown"`, style via exact3/markdown::pieces (LLP 1211 D4).
+    #[cfg(feature = "markdown")]
     if meta.is_some_and(|m| m.markup_markdown) {
         paint_markdown_text(ctx, out, node_id, text, rect, clip, base_style, no_wrap);
         return;
@@ -570,6 +571,7 @@ fn paint_text(
     }
 }
 
+#[cfg(feature = "markdown")]
 #[allow(clippy::too_many_arguments)]
 fn paint_markdown_text(
     ctx: &PaintContext<'_>,

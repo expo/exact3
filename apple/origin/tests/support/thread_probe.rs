@@ -5,7 +5,8 @@ use exact_engine_origin::CollectionCapability;
 use exact_origin_start::{AsyncClose, Door, Writer};
 use exact_partition_writer::{replaced_read, Answer, NotPosted, Posted, Refused, Report};
 use exact_store_api::{
-    Batch, Durability, Epoch, Range, Refusal, Space, Store, StoreDirectory, Value,
+    Admission, Batch, Durability, Epoch, Range, Refusal, Space, Store, StoreDirectory, StoreRead,
+    Value,
 };
 use exact_store_file_host::NativeDirectory;
 use std::{
@@ -203,6 +204,11 @@ impl Probe {
         };
         count.fetch_add(1, Relaxed);
     }
+    #[cfg(test)]
+    pub(crate) fn byte_calls(&self) -> u64 {
+        self.writer.load(Relaxed) + self.main.load(Relaxed)
+    }
+
     pub(crate) fn begin(&self) {
         *self.began.lock().unwrap() = Some(Instant::now());
     }
@@ -294,6 +300,22 @@ impl StoreDirectory for MeasuredDirectory {
         Ok((MeasuredStore(handle, self.1.clone()), epoch))
     }
 
+    fn open_next_when(
+        &self,
+        path: &Path,
+        admit: &mut Admission<'_>,
+    ) -> Result<Option<(Self::Handle, Epoch)>, Refusal> {
+        self.1.enter();
+        let Some((handle, epoch)) = self
+            .0
+            .open_next_when(path, &mut |store| admit(&MeasuredRead(store, &self.1)))?
+        else {
+            return Ok(None);
+        };
+        self.1.epoch.store(epoch, Relaxed);
+        Ok(Some((MeasuredStore(handle, self.1.clone()), epoch)))
+    }
+
     fn open(&self, path: &Path, epoch: Epoch) -> Result<Self::Handle, Refusal> {
         self.1.enter();
         Ok(MeasuredStore(self.0.open(path, epoch)?, self.1.clone()))
@@ -307,6 +329,29 @@ impl StoreDirectory for MeasuredDirectory {
     fn destroy(&self, path: &Path) -> Result<(), Refusal> {
         self.1.enter();
         self.0.destroy(path)
+    }
+}
+
+struct MeasuredRead<'a>(&'a dyn StoreRead, &'a Probe);
+
+impl StoreRead for MeasuredRead<'_> {
+    fn read(&self, key: &[u8]) -> Result<Option<Value>, Refusal> {
+        self.1.enter();
+        self.0.read(key)
+    }
+
+    fn read_many(&self, keys: &[&[u8]]) -> Result<Vec<Option<Value>>, Refusal> {
+        self.1.enter();
+        self.0.read_many(keys)
+    }
+
+    fn visit(
+        &self,
+        range: Range<'_>,
+        visit: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<(), Refusal> {
+        self.1.enter();
+        self.0.visit(range, visit)
     }
 }
 

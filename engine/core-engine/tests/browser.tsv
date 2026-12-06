@@ -1,62 +1,62 @@
-cases/776/a 100px button's 20px child is centred	equal	8/8	
-cases/776/two children are centred as one group	equal	8/8	
-cases/776/overflowing content starts at the top	equal	4/4	
-cases/776/a child's margin stays inside the centred box	equal	4/4	
-cases/776/align-content does not move it	equal	4/4	
-cases/776/padding	equal	8/8	
-cases/776/min-height	equal	8/8	
-cases/776/border-box with padding and border	equal	8/8	
-cases/776/a nested block is centred whole	equal	8/8	
-cases/776/a flex button is a row that starts its items	equal	12/12	
-cases/776/a flex column button centres by justify-content	equal	4/4	
-cases/776/a grid button starts its items	equal	4/4	
-cases/776/stretched in a flex column	equal	8/8	
-cases/776/stretched in a grid	equal	8/8	
-cases/776/an absolute child's static position follows the centred content	equal	8/8	
-cases/776/a lone absolute child's static position is the centre	equal	4/4	
+cases/776/a 100px button's 20px child is centred	equal	8/8
+cases/776/two children are centred as one group	equal	8/8
+cases/776/overflowing content starts at the top	equal	4/4
+cases/776/a child's margin stays inside the centred box	equal	4/4
+cases/776/align-content does not move it	equal	4/4
+cases/776/padding	equal	8/8
+cases/776/min-height	equal	8/8
+cases/776/border-box with padding and border	equal	8/8
+cases/776/a nested block is centred whole	equal	8/8
+cases/776/a flex button is a row that starts its items	equal	12/12
+cases/776/a flex column button centres by justify-content	equal	4/4
+cases/776/a grid button starts its items	equal	4/4
+cases/776/stretched in a flex column	equal	8/8
+cases/776/stretched in a grid	equal	8/8
+cases/776/an absolute child's static position follows the centred content	equal	8/8
+cases/776/a lone absolute child's static position is the centre	equal	4/4
 cases/776/a text label	unstated	-	the recorded option button_advance_em
-cases/622/calc	equal	12/12	
-cases/921/width:150px;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr))	refused	-	style.grid_template_columns
-cases/921/width:650px;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr))	refused	-	style.grid_template_columns
-cases/921/width:650px;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))	refused	-	style.grid_template_columns
-cases/921/width:400px;grid-template-columns:calc(50% - 10px) calc(50% - 10px)	refused	-	style.grid_template_columns
+cases/622/calc	equal	12/12
+cases/921/width:150px;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr))	refused	-	value.style.grid_template_columns
+cases/921/width:650px;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr))	refused	-	value.style.grid_template_columns
+cases/921/width:650px;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))	refused	-	value.style.grid_template_columns
+cases/921/width:400px;grid-template-columns:calc(50% - 10px) calc(50% - 10px)	refused	-	value.style.grid_template_columns
 cases/921/width:100px;height:200px;grid-template-rows:clamp(20px,25%,80px) max(10px,20%)	refused	-	style.grid_template_rows
-cases/921/width:400px;grid-template-columns:calc(10px - 20px) 1fr	refused	-	style.grid_template_columns
+cases/921/width:400px;grid-template-columns:calc(10px - 20px) 1fr	refused	-	value.style.grid_template_columns
 cases/921/width:100px;grid-template-rows:min(50%,40px) calc(50% - 10px)	refused	-	style.grid_template_rows
-cases/921/width:400px;grid-template-columns:repeat(2,minmax(calc(20% + 10px),max(30%,120px)))	refused	-	style.grid_template_columns
-cases/921/width:400px;padding:20px;grid-template-columns:calc(50% - 10px) calc(50% - 10px)	refused	-	style.grid_template_columns
-cases/921/width:400px;grid-template-columns:min(100%,calc(10px - 20px)) 1fr	refused	-	style.grid_template_columns
-cases/921/width:150px;grid-template-columns:repeat(auto-fill,min(100%,200px))	refused	-	style.grid_template_columns
+cases/921/width:400px;grid-template-columns:repeat(2,minmax(calc(20% + 10px),max(30%,120px)))	refused	-	value.style.grid_template_columns
+cases/921/width:400px;padding:20px;grid-template-columns:calc(50% - 10px) calc(50% - 10px)	refused	-	value.style.grid_template_columns
+cases/921/width:400px;grid-template-columns:min(100%,calc(10px - 20px)) 1fr	refused	-	value.style.grid_template_columns
+cases/921/width:150px;grid-template-columns:repeat(auto-fill,min(100%,200px))	refused	-	value.style.grid_template_columns
 cases/921/width:100px;grid-template-rows:clamp(10px,20px,30px) calc(10px - 20px)	refused	-	style.grid_template_rows
 cases/998/650	unstated	-	the recorded option rule
 cases/998/150	unstated	-	the recorded option rule
 cases/669/402	unstated	-	the recorded option offer
 cases/669/390	unstated	-	the recorded option offer
-cases/312/auto auto	refused	-	style.grid_template_columns
-cases/312/auto auto, justify-content: normal	refused	-	style.grid_template_columns
+cases/312/auto auto	equal	8/8
+cases/312/auto auto, justify-content: normal	equal	8/8
 cases/312/bare grid	unstated	-	node type Text
-cases/312/auto auto, justify-content: start	refused	-	style.grid_template_columns
+cases/312/auto auto, justify-content: start	equal	8/8
 cases/312/auto rows	refused	-	style.grid_template_rows
 cases/312/auto rows, align-content: start	refused	-	style.grid_template_rows
-cases/312/fixed tracks do not stretch	refused	-	style.grid_template_columns
-cases/312/a sized item starts in its stretched column	equal	4/4	
-cases/312/fr takes the free space before auto stretches	refused	-	style.grid_template_columns
+cases/312/fixed tracks do not stretch	equal	8/8
+cases/312/a sized item starts in its stretched column	equal	4/4
+cases/312/fr takes the free space before auto stretches	equal	8/8
 cases/312/grid items: normal	refused	-	style.justify_items
-cases/312/flex: justify-content normal	equal	4/4	
-cases/312/flex: align-content normal	equal	8/8	
-cases/312/flex: align-items normal	equal	4/4	
-cases/312/block: align-content normal	equal	8/8	
-cases/312/block: align-content start	equal	8/8	
+cases/312/flex: justify-content normal	equal	4/4
+cases/312/flex: align-content normal	equal	8/8
+cases/312/flex: align-items normal	equal	4/4
+cases/312/block: align-content normal	equal	8/8
+cases/312/block: align-content start	equal	8/8
 cases/252/mixed patterned sides	unstated	-	the plan language: `view` has no attribute `border-radius-top-left`
-cases/494/padding-top: 5% under an auto height	equal	4/4	
-cases/494/the 56.25% embed	equal	8/8	
-cases/494/the 56.25% embed in a definite height	equal	8/8	
-cases/494/an auto height holds its percentage padding before what follows	equal	12/12	
-cases/494/a definite parent height is not the basis	equal	4/4	
-cases/494/content sits inside both percentage sides	equal	8/8	
-cases/494/border-box keeps its height	equal	4/4	
-cases/494/a percentage width beside a percentage padding	equal	4/4	
-cases/494/a stretched flex item's max-height clamp	equal	4/4	
+cases/494/padding-top: 5% under an auto height	equal	4/4
+cases/494/the 56.25% embed	equal	8/8
+cases/494/the 56.25% embed in a definite height	equal	8/8
+cases/494/an auto height holds its percentage padding before what follows	equal	12/12
+cases/494/a definite parent height is not the basis	equal	4/4
+cases/494/content sits inside both percentage sides	equal	8/8
+cases/494/border-box keeps its height	equal	4/4
+cases/494/a percentage width beside a percentage padding	equal	4/4
+cases/494/a stretched flex item's max-height clamp	equal	4/4
 cases/459/left	unstated	-	the recorded option relative
 cases/459/right	unstated	-	the recorded option relative
 columns/294/1	refused	-	style.column_count style.column_fill value.style.max_height
@@ -1437,13 +1437,13 @@ controls/1134/1	unstated	-	node type TextInput
 controls/1134/2	unstated	-	node type TextInput
 controls/1134/3	unstated	-	node type TextInput
 controls/911/1	unstated	-	a node option
-controls/911/2	partial	1/4	
+controls/911/2	partial	1/4
 controls/911/3	unstated	-	a node option
 flex/875/break-word	unstated	-	node type Text
 flex/875/anywhere	unstated	-	node type Text
-flex/1330/wrap 	equal	4/4	
-flex/1330/wrap display:flex;flex-direction:column	equal	4/4	
-flex/1330/nowrap display:flex;flex-direction:column	equal	4/4	
+flex/1330/wrap 	equal	4/4
+flex/1330/wrap display:flex;flex-direction:column	equal	4/4
+flex/1330/nowrap display:flex;flex-direction:column	equal	4/4
 flex/939/R: a text leaf at max-height	unstated	-	node type Text
 flex/939/R: without overflow	unstated	-	node type Text
 flex/939/R: min-height wins over max-height	unstated	-	node type Text
@@ -1481,12 +1481,12 @@ flex/939/W: flex-wrap: wrap, max-width:130px	unstated	-	node type Text
 flex/939/W: flex-wrap: nowrap, max-width:130px	unstated	-	node type Text
 flex/939/W: flex-wrap: nowrap, flex-shrink:0;max-width:130px;overflow:hidden	unstated	-	node type Text
 flex/939/W: flex-wrap: nowrap, flex-shrink:0;max-width:130px	unstated	-	node type Text
-flex/629/align-items: flex-start, a wrapping row of two 120s	equal	12/12	
-flex/629/align-items: flex-start, a row holding a wrapping row of two 120s	equal	12/12	
-flex/629/a fit-content width under max-width: 0 keeps its padding (two 0-wide items, one line)	equal	12/12	
-flex/629/intrinsic sizes inverted by a negative margin: fit-content is the min-content 100	equal	12/12	
-flex/629/align-items: center, the same row	equal	8/8	
-flex/629/the bubble's shape: a growing row and a footer, wrapping to the end	equal	12/12	
+flex/629/align-items: flex-start, a wrapping row of two 120s	equal	12/12
+flex/629/align-items: flex-start, a row holding a wrapping row of two 120s	equal	12/12
+flex/629/a fit-content width under max-width: 0 keeps its padding (two 0-wide items, one line)	equal	12/12
+flex/629/intrinsic sizes inverted by a negative margin: fit-content is the min-content 100	equal	12/12
+flex/629/align-items: center, the same row	equal	8/8
+flex/629/the bubble's shape: a growing row and a footer, wrapping to the end	equal	12/12
 flex/793/flex flex-start	unstated	-	node type Text
 flex/793/flex center	unstated	-	node type Text
 flex/793/flex stretch	unstated	-	node type Text
@@ -1517,23 +1517,23 @@ flex/18/display:flex;flex-direction:column;justify-content:center	unstated	-	the
 flex/18/display:grid;align-items:center	unstated	-	the recorded option anonymous
 flex/18/display:grid;align-content:center	unstated	-	the recorded option anonymous
 flex/18/display:flex;align-items:center;column-count:2;column-gap:20px	unstated	-	the recorded option anonymous
-flex/316/rtl flex row runs right to left	equal	16/16	
+flex/316/rtl flex row runs right to left	equal	16/16
 flex/316/rtl row-reverse runs left to right	refused	-	value.style.flex_direction
-flex/316/rtl justify-content: flex-start is the right edge	equal	12/12	
-flex/316/rtl inherits into a nested flex row	equal	16/16	
-flex/316/ltr inside rtl restores the order	equal	16/16	
-flex/316/rtl block child sits at the right	equal	8/8	
-flex/316/rtl margin-left and margin-right keep their sides	equal	8/8	
-flex/316/rtl padding-left and padding-right keep their sides	equal	8/8	
-flex/216/flex-grow: 1 keeps flex-basis auto; flex: 1 is basis 0%	equal	8/8	
-flex/216/flex: 1 then flex-grow: 3 (the longhand wins)	equal	8/8	
-flex/216/flex-grow: 2 then flex: 1 (the shorthand resets it)	equal	8/8	
-flex/216/flex-grow with an explicit flex-basis	equal	8/8	
-flex/1286/flex-grow:0.25;height:10px	equal	8/8	
-flex/1286/flex-grow:0.25;height:10px;width:0px	equal	8/8	
-flex/1286/flex-shrink:0.25;height:10px;width:100px;min-width:0px	equal	8/8	
+flex/316/rtl justify-content: flex-start is the right edge	equal	12/12
+flex/316/rtl inherits into a nested flex row	equal	16/16
+flex/316/ltr inside rtl restores the order	equal	16/16
+flex/316/rtl block child sits at the right	equal	8/8
+flex/316/rtl margin-left and margin-right keep their sides	equal	8/8
+flex/316/rtl padding-left and padding-right keep their sides	equal	8/8
+flex/216/flex-grow: 1 keeps flex-basis auto; flex: 1 is basis 0%	equal	8/8
+flex/216/flex: 1 then flex-grow: 3 (the longhand wins)	equal	8/8
+flex/216/flex-grow: 2 then flex: 1 (the shorthand resets it)	equal	8/8
+flex/216/flex-grow with an explicit flex-basis	equal	8/8
+flex/1286/flex-grow:0.25;height:10px	equal	8/8
+flex/1286/flex-grow:0.25;height:10px;width:0px	equal	8/8
+flex/1286/flex-shrink:0.25;height:10px;width:100px;min-width:0px	equal	8/8
 flex/479/a flex row: -1, then 0, then 1	refused	-	style.order
-flex/479/a grid's auto-placement, equal orders in document order	refused	-	style.grid_template_columns style.order
+flex/479/a grid's auto-placement, equal orders in document order	refused	-	style.order
 flex/479/a block ignores order	refused	-	style.order
 flex/479/initial order	refused	-	style.order
 flex/479/order changed	refused	-	style.order
@@ -1552,17 +1552,17 @@ host_block/205/border-box	unstated	-	a host capture
 host_block/205/auto-edges	unstated	-	a host capture
 host_block/205/percent-edges	unstated	-	a host capture
 host_block/205/mixed	unstated	-	a host capture
-position/579/left:10px;top:20px;width:30px;height:40px	equal	4/4	
-position/579/left:10px;right:30px;top:5px;height:40px	equal	4/4	
-position/579/left:10px;right:30px;top:5px;bottom:15px	equal	4/4	
-position/579/right:10px;bottom:20px;width:30px;height:40px	equal	4/4	
-position/579/margin-left:7px;margin-top:9px;width:30px;height:40px	equal	4/4	
-position/579/left:0px;right:0px;top:0px;bottom:0px;width:100px;height:50px;margin-left:auto;margin-right:auto;margin-top:auto;margin-bottom:auto	equal	4/4	
-position/579/left:10%;top:10%;width:50%;height:50%	equal	4/4	
+position/579/left:10px;top:20px;width:30px;height:40px	equal	4/4
+position/579/left:10px;right:30px;top:5px;height:40px	equal	4/4
+position/579/left:10px;right:30px;top:5px;bottom:15px	equal	4/4
+position/579/right:10px;bottom:20px;width:30px;height:40px	equal	4/4
+position/579/margin-left:7px;margin-top:9px;width:30px;height:40px	equal	4/4
+position/579/left:0px;right:0px;top:0px;bottom:0px;width:100px;height:50px;margin-left:auto;margin-right:auto;margin-top:auto;margin-bottom:auto	equal	4/4
+position/579/left:10%;top:10%;width:50%;height:50%	equal	4/4
 position/579/left:100px;right:100px;top:0px;aspect-ratio:2	refused	-	style.aspect_ratio
-position/579/direction:rtl;width:30px;height:40px	equal	4/4	
-position/579/content size	equal	4/4	
-position/579/a child that fills	equal	8/8	
+position/579/direction:rtl;width:30px;height:40px	equal	4/4
+position/579/content size	equal	4/4
+position/579/a child that fills	equal	8/8
 position/311/block child justification	unstated	-	the plan language: `view` has no attribute `justify-self`
 position/365/ltr auto 20	refused	-	style.justify_items
 position/365/ltr auto 120	refused	-	style.justify_items
@@ -2296,4 +2296,4 @@ zoom/19/1	unstated	-	node type WebView
 zoom/19/2	unstated	-	node type WebView
 zoom/19/3	unstated	-	node type WebView
 zoom/19/4	unstated	-	node type WebView
-zoom/19/5	partial	1/4	
+zoom/19/5	partial	1/4

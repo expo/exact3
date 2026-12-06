@@ -1,6 +1,7 @@
 //! Explicit creation and lookup of a format 2 partition.
 use super::*;
 use crate::disk::{file_error, Lease};
+use exact_store_api::{Admission, EmptyStore, OpenDecision, StoreRead};
 use exact_store_files::{FileLayer, NativeNames, Refusal as FileError};
 use exact_store_web::native::runs::Layout;
 use exact_store_web::native::{
@@ -70,10 +71,12 @@ pub(super) fn partition_name(s: &str) -> bool {
         || incarnation_name(s.strip_suffix(".stage").unwrap_or(s))
 }
 /// Whether a staged or unselected incarnation holds only what creation makes, with no
-/// log holding anything past its first unit: what an unfinished creation or destroy left
-/// (§5, Resumption). A store whose selector was lost holds more, and is preserved.
+/// log holding anything past its first unit unless its root lacks `selected`: what an
+/// unfinished creation or destroy left (§5, Resumption). A store whose selector was lost
+/// holds more under a root with `selected`, and is preserved.
 fn unfinished(dir: &Path, names: &mut Names) -> Result<bool, Refusal> {
     names.read(dir).map_err(host_error)?;
+    let unselected = unselected(dir, names)?;
     for e in fs::read_dir(dir).map_err(host_error)? {
         let e = e.map_err(host_error)?;
         let name = e.file_name();
@@ -82,16 +85,115 @@ fn unfinished(dir: &Path, names: &mut Names) -> Result<bool, Refusal> {
         if !(name == "0" || log || (name.starts_with('m') && volume::own_name(name))) {
             return Ok(false);
         }
+        // Judged unfollowed, before anything is removed; the removal judges each again.
         if log {
+            let meta = e.metadata().map_err(host_error)?;
+            if !meta.is_file() || std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+                return Err(damage(FOREIGN_LOG));
+            }
+        }
+        if log && !unselected {
             names.read(&e.path()).map_err(host_error)?;
-            let bytes = fs::read(e.path()).map_err(host_error)?;
-            if bytes.get(UNIT..).is_some_and(|b| b.iter().any(|&x| x != 0)) {
+            if written_past_first_unit(&e.path()).map_err(host_error)? {
                 return Ok(false);
             }
         }
     }
     Ok(true)
 }
+/// Whether a log holds a nonzero byte past its first unit, read a bounded piece at a time.
+fn written_past_first_unit(path: &Path) -> io::Result<bool> {
+    let file = File::open(path)?;
+    let mut piece = vec![0; 1 << 16];
+    let mut at = UNIT as u64;
+    loop {
+        match file.read_at(&mut piece, at)? {
+            0 => return Ok(false),
+            n if piece[..n].iter().any(|&x| x != 0) => return Ok(true),
+            n => at += n as u64,
+        }
+    }
+}
+/// Whether the incarnation's root lacks `selected`: no selector naming it was recorded, so
+/// its logs hold at most creation's initialization batch, which no call acknowledged.
+fn unselected(dir: &Path, names: &mut Names) -> Result<bool, Refusal> {
+    let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let Ok(store) = u128::from_str_radix(name.strip_suffix(".stage").unwrap_or(name), 16) else {
+        return Ok(false);
+    };
+    let slots = dir.join("0");
+    names.read(&slots).map_err(host_error)?;
+    let file = match File::open(&slots) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(host_error(error)),
+    };
+    names::tally(&slots, names::Op::Open);
+    names::tally(&slots, names::Op::Length);
+    let length = file.metadata().map_err(host_error)?.len();
+    // As an open reads it: at most the units the format holds, and a slots file of a
+    // version this build does not read refused as such, whatever its length.
+    let mut bytes = vec![0; length.min((SLOTS * UNIT) as u64) as usize];
+    file.read_exact_at(&mut bytes, 0).map_err(host_error)?;
+    names::tally(&slots, names::Op::Read(bytes.len()));
+    exact_store_web::native::slots_version(&bytes)?;
+    match exact_store_web::native::slots_length(length) {
+        Ok(()) => {}
+        // The old three-head layout carries this version's headers and is refused as such.
+        Err(refusal @ Refusal::UnsupportedFormat { .. }) => return Err(refusal),
+        Err(_) => return Ok(false),
+    }
+    Ok(read_slots(&bytes, store).is_ok_and(|s| s.root.flags & SELECTED == 0))
+}
+/// Removes an unfinished incarnation: each log emptied and synced first, so whatever names
+/// a cut or a lost directory writeback keeps, no log holds a byte past its first unit, with
+/// or without `0`; then every file and the directory. The caller syncs the partition.
+fn remove_unfinished(dir: &Path, names: &mut Names) -> io::Result<()> {
+    names.read(dir)?;
+    let files = fs::read_dir(dir)?.map(|e| e.map(|e| e.path()));
+    let files = files.collect::<io::Result<Vec<_>>>()?;
+    let mut logs = Vec::new();
+    for path in &files {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if name.starts_with('l') && volume::own_name(&name) {
+            logs.push(own_log(path)?);
+            names::tally(path, names::Op::Open);
+        }
+    }
+    for log in &logs {
+        // Emptied again on every attempt: an earlier attempt's sync may have failed.
+        names.resize(log, 0)?;
+        names.barrier(log)?;
+    }
+    for path in &files {
+        exact_store_files::NativeNames::unlink(names, path)?;
+    }
+    names.rmdir(dir)
+}
+/// Opens a log of an unfinished incarnation for emptying, without following a symlink or
+/// truncating: a symlink, a file that is not regular (a FIFO answers at once) or one with
+/// another name elsewhere is refused, so emptying changes no byte outside the incarnation.
+fn own_log(path: &Path) -> io::Result<File> {
+    use rustix::{fs::OFlags, io::Errno};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let flags = (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32;
+    let foreign = [Errno::LOOP, Errno::NXIO].map(|e| Some(e.raw_os_error()));
+    let own = match OpenOptions::new()
+        .write(true)
+        .custom_flags(flags)
+        .open(path)
+    {
+        Err(error) if foreign.contains(&error.raw_os_error()) => None,
+        log => {
+            let log = log?;
+            let meta = log.metadata()?;
+            (meta.is_file() && meta.nlink() == 1).then_some(log)
+        }
+    };
+    own.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, FOREIGN_LOG))
+}
+const FOREIGN_LOG: &str =
+    "an unfinished incarnation's log is not its own regular file; it is preserved";
 /// Removes a directory of the partition and every file in it, then syncs nothing: the
 /// caller syncs the partition directory.
 fn remove_all(dir: &Path, names: &mut Names) -> io::Result<()> {
@@ -189,11 +291,13 @@ pub struct NativeDirectory {
     #[cfg(test)]
     medium: std::rc::Rc<std::cell::RefCell<explore_tests::Medium>>,
     #[cfg(any(test, feature = "observe"))]
-    draws: std::rc::Rc<std::cell::Cell<u64>>,
+    draws: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// The run-file descriptors a handle holds at most.
     descriptors: usize,
     #[cfg(any(test, feature = "observe"))]
     descriptor_seed: DescriptorSeed,
+    #[cfg(any(test, feature = "observe"))]
+    exhausted: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl NativeDirectory {
@@ -237,7 +341,7 @@ impl NativeDirectory {
             medium: Default::default(),
             // The instruments draw a sequence of their own, which differs by partition.
             #[cfg(any(test, feature = "observe"))]
-            draws: std::rc::Rc::new(std::cell::Cell::new(if cfg!(test) {
+            draws: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(if cfg!(test) {
                 partition as u64 ^ 0x5eed
             } else {
                 0
@@ -247,7 +351,20 @@ impl NativeDirectory {
             descriptors: if cfg!(test) { 8 } else { handles::CAP },
             #[cfg(any(test, feature = "observe"))]
             descriptor_seed: DescriptorSeed::None,
+            #[cfg(any(test, feature = "observe"))]
+            exhausted: Default::default(),
         }
+    }
+
+    /// While `admissions` is above zero, each commit's admission to the live log is refused
+    /// as full and counts it down, for a check of a store out of space.
+    #[cfg(any(test, feature = "observe"))]
+    pub fn with_exhaustion(
+        mut self,
+        admissions: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    ) -> Self {
+        self.exhausted = admissions;
+        self
     }
 
     /// Runs the descriptor cap with a seeded mutation its checks refuse.
@@ -269,7 +386,7 @@ impl NativeDirectory {
     /// generator, for a check that compares bytes; zero restores the kernel's.
     #[cfg(any(test, feature = "observe"))]
     pub fn with_draws(self, seed: u64) -> Self {
-        self.draws.set(seed);
+        self.draws.store(seed, std::sync::atomic::Ordering::Relaxed);
         self
     }
     /// The first key of each key family the store's parts keep apart (LLP
@@ -344,7 +461,7 @@ impl NativeDirectory {
     pub fn take_file_operations(&self) -> Vec<exact_store_faults::NativeOp> {
         self.trace
             .as_ref()
-            .map_or_else(Vec::new, |trace| trace.take())
+            .map_or_else(Vec::new, |trace| std::mem::take(&mut trace.lock().unwrap()))
     }
 
     /// Records attempted file operations from this directory and handles opened after
@@ -445,7 +562,7 @@ impl NativeDirectory {
         exact_store_web::native::validate_options::<Locked>(&self.options)?;
         let namespace = self.publication_namespace(path, alias, None, true)?;
         let (lease, fresh) = self.lock_or_make(path)?;
-        self.create_locked(path, lease, namespace, fresh, epoch)
+        self.create_locked(path, lease, namespace, fresh, epoch, None)
     }
 
     /// While the parent is locked, no other creator can make a second inode between
@@ -454,6 +571,10 @@ impl NativeDirectory {
         if let Some(lease) = self.lock_present(path)? {
             return Ok((lease, false));
         }
+        self.make_locked(path).map(|lease| (lease, true))
+    }
+
+    fn make_locked(&self, path: &Path) -> Result<Lease, Refusal> {
         let mut names = self.names();
         let staged = publication_stage(path, &mut names)?;
         let present = names.exists(&staged).map_err(host_error)?;
@@ -476,7 +597,7 @@ impl NativeDirectory {
             }
             return Err(host_error(error));
         }
-        Ok((lease, true))
+        Ok(lease)
     }
 
     fn create_locked(
@@ -486,6 +607,7 @@ impl NativeDirectory {
         namespace: Lease,
         fresh: bool,
         epoch: Epoch,
+        batch: Option<&Batch>,
     ) -> Result<Handle, Refusal> {
         let mut names = self.names();
         self.resumable(path, &mut names)?;
@@ -514,7 +636,7 @@ impl NativeDirectory {
         }
         drop(namespace);
         self.resume(path, &mut names)?;
-        self.initialize(path, lease, epoch)
+        self.initialize(path, lease, epoch, batch)
     }
     /// Removes what an unfinished creation or destroy left with no selector: its staged
     /// selector, and each staged or unselected incarnation that holds only what creation
@@ -546,7 +668,7 @@ impl NativeDirectory {
                 return Err(preserved());
             }
             match dir {
-                true => remove_all(leftover, names).map_err(host_error)?,
+                true => remove_unfinished(leftover, names).map_err(host_error)?,
                 false => {
                     exact_store_files::NativeNames::unlink(names, leftover).map_err(host_error)?
                 }
@@ -568,8 +690,16 @@ impl NativeDirectory {
         }
     }
     /// Creation's steps 2 to 6 for a fresh identity: the incarnation built under a staging
-    /// name, renamed, then the selector, then a root recording it.
-    fn initialize(&self, path: &Path, lease: Lease, epoch: Epoch) -> Result<Handle, Refusal> {
+    /// name, renamed, then the selector, then a root recording it. An initialization batch
+    /// commits before the selector names the incarnation; refused, the incarnation is
+    /// removed and no selector is written.
+    fn initialize(
+        &self,
+        path: &Path,
+        lease: Lease,
+        epoch: Epoch,
+        batch: Option<&Batch>,
+    ) -> Result<Handle, Refusal> {
         let mut names = self.names();
         let s = Selector {
             partition: self.partition,
@@ -578,33 +708,99 @@ impl NativeDirectory {
         let staged = path.join(format!("{:032x}.stage", s.store));
         names.mkdir(&staged).map_err(host_error)?;
         let volume = Volume::creating(staged, s, lease, self.names(), epoch)?;
-        let (handle, _) = self.attach(volume, epoch, true)?;
+        let handle = match self.read_handle(volume, epoch) {
+            Ok(handle) => handle,
+            Err(error) => return Err(error),
+        };
+        let opened = handle.disk.settle_open(true);
+        handle.disk.settle(false, opened)?;
         // A creation that fails answers its own failure: no store exists for a stop to hold.
-        handle.disk.complete(active_path(path, s))?;
+        let active = active_path(path, s);
+        let Some(batch) = batch else {
+            handle.disk.complete(active)?;
+            return Ok(handle);
+        };
+        let mut handle = handle;
+        handle.disk.stage(active.clone())?;
+        if let Err(error) = handle.commit(batch, Durability::Strict) {
+            let volume = take_volume(handle)?;
+            remove_unfinished(&active, &mut names).map_err(host_error)?;
+            names.directory(path).map_err(host_error)?;
+            drop(volume);
+            return Err(error);
+        }
+        handle.disk.select()?;
         Ok(handle)
     }
-    /// The engine reads the store, then the open settles what it writes (§3).
-    fn attach(
-        &self,
-        mut v: Volume,
-        epoch: Epoch,
-        rested: bool,
-    ) -> Result<(Handle, Opened), Refusal> {
+    fn read_handle(&self, mut v: Volume, epoch: Epoch) -> Result<Handle, Refusal> {
         v.handles.cap = self.descriptors;
         #[cfg(any(test, feature = "observe"))]
         {
             v.handles.seed = self.descriptor_seed;
+            v.exhausted = self.exhausted.clone();
         }
         let active = v.dir.clone();
         let disk = Disk::Two(Rc::new(RefCell::new(v)));
         let mut directory = Directory::with_options(self.options);
         directory.parts = self.parts.clone();
-        let h = directory.open_disk(disk, &active, epoch)?;
+        let handle = match directory.open_disk(disk, &active, epoch) {
+            Ok(handle) => handle,
+            Err(error) => return Err(error),
+        };
         // A failure the engine absorbed refuses the open before anything is written.
-        h.disk.settle(false, Ok(()))?;
-        let opened = h.disk.settle_open(rested);
-        let opened = h.disk.settle(false, opened)?;
-        Ok((h, opened))
+        handle.disk.settle(false, Ok(()))?;
+        Ok(handle)
+    }
+
+    fn settle_handle(&self, handle: Handle) -> Result<Handle, Refusal> {
+        let opened = handle.disk.settle_open(false);
+        if handle.disk.settle(false, opened)? == Opened::Read {
+            return Ok(handle);
+        }
+        // Recovery moved the records. Reattach to the kept logs and new manifest.
+        let mut v = take_volume(handle)?;
+        v.show_manifest()?;
+        v.opening = true;
+        let epoch = v.epoch;
+        let handle = match self.read_handle(v, epoch) {
+            Ok(handle) => handle,
+            Err(error) => return Err(error),
+        };
+        let opened = handle.disk.settle_open(true);
+        handle.disk.settle(false, opened)?;
+        Ok(handle)
+    }
+
+    fn install_layout(
+        &self,
+        mut handle: Handle,
+        batch: &Batch,
+        epoch: Epoch,
+    ) -> Result<Handle, Refusal> {
+        handle.commit(batch, Durability::Strict)?;
+        let v = take_volume(handle)?.reload(epoch)?;
+        self.open_ready(v, epoch)
+    }
+
+    fn open_ready(&self, volume: Volume, epoch: Epoch) -> Result<Handle, Refusal> {
+        match self.read_handle(volume, epoch) {
+            Ok(handle) => self.settle_handle(handle),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn install_at_recorded_epoch(
+        &self,
+        handle: Handle,
+        recorded: Epoch,
+        batch: &Batch,
+        next: Epoch,
+    ) -> Result<Handle, Refusal> {
+        let v = take_volume(handle)?.reload(recorded)?;
+        match self.open_ready(v, recorded) {
+            Ok(prior) => self.install_layout(prior, batch, next),
+            Err(error) => Err(error),
+        }
     }
 
     fn open_locked(
@@ -613,7 +809,8 @@ impl NativeDirectory {
         selector: Selector,
         lease: Lease,
         epoch: Option<Epoch>,
-    ) -> Result<(Handle, Epoch), Refusal> {
+        admit: Option<&mut Admission<'_>>,
+    ) -> Result<Option<(Handle, Epoch)>, Refusal> {
         let v = Volume::load(
             active_path(path, selector),
             selector,
@@ -621,23 +818,140 @@ impl NativeDirectory {
             self.names(),
             epoch,
         )?;
-        let epoch = v.epoch;
-        let (handle, opened) = self.attach(v, epoch, false)?;
-        if opened == Opened::Read {
-            return Ok((handle, epoch));
-        }
-        // Recovery moved the records. Reattach to the kept logs and new manifest.
-        let Disk::Two(volume) = handle.disk.clone() else {
-            unreachable!()
+        let (epoch, recorded) = (v.epoch, v.root.epoch);
+        let handle = match self.read_handle(v, epoch) {
+            Ok(handle) => handle,
+            Err(error) => return Err(error),
         };
-        drop(handle);
-        let mut v = Rc::try_unwrap(volume)
-            .map_err(|_| damage("the recovered volume is still attached"))?
-            .into_inner();
-        v.show_manifest()?;
-        v.opening = true;
-        self.attach(v, epoch, true)
-            .map(|(handle, _)| (handle, epoch))
+        let decision = admit.map_or(OpenDecision::Accept, |check| check(&OpenReader(&handle)));
+        let opened = match decision {
+            OpenDecision::Reject => return Ok(None),
+            OpenDecision::Accept => self.settle_handle(handle),
+            OpenDecision::Commit(batch) => {
+                self.install_at_recorded_epoch(handle, recorded, &batch, epoch)
+            }
+        };
+        match opened {
+            Ok(handle) => Ok(Some((handle, epoch))),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn open_next_admitted(
+        &self,
+        path: &Path,
+        mut admit: Option<&mut Admission<'_>>,
+    ) -> Result<Option<(Handle, Epoch)>, Refusal> {
+        let resolved = resolve_partition(path)?;
+        let alias = (resolved.as_ref() != path).then_some(path);
+        let path = resolved.as_ref();
+        let mut empty = None;
+        let (lease, namespace) = match self.lock_present(path)? {
+            Some(lease) => (Some(lease), None),
+            None => {
+                let namespace = Lease::namespace_if_present(path)?;
+                if let (None, Some(check)) = (&namespace, admit.as_mut()) {
+                    // The parent is missing: the check decides before any directory is made.
+                    let decision = check(&EmptyStore);
+                    let rejected = matches!(decision, OpenDecision::Reject);
+                    // A store a competitor made during the callback is admitted on its own.
+                    if rejected && !Lease::parent(path).try_exists().map_err(host_error)? {
+                        return Ok(None);
+                    }
+                    empty = Some(decision);
+                }
+                exact_store_web::native::validate_options::<Locked>(&self.options)?;
+                let namespace = self.publication_namespace(path, alias, namespace, false)?;
+                (self.lock_present(path)?, Some(namespace))
+            }
+        };
+        if let Some(lease) = lease {
+            if let Some(selector) = self.selection(path)? {
+                drop(namespace);
+                self.recover_ancestors(path, alias)?;
+                return self.open_locked(path, selector, lease, None, admit);
+            }
+            let namespace = match namespace {
+                Some(namespace) => namespace,
+                None => {
+                    let namespace = Lease::namespace(path, true)?;
+                    exact_store_web::native::validate_options::<Locked>(&self.options)?;
+                    self.publication_namespace(path, alias, Some(namespace), true)?
+                }
+            };
+            return self.create_admitted(path, namespace, Some(lease), admit, empty);
+        }
+        self.create_admitted(
+            path,
+            namespace.expect("the absent path holds its namespace"),
+            None,
+            admit,
+            empty,
+        )
+    }
+
+    fn create_admitted(
+        &self,
+        path: &Path,
+        namespace: Lease,
+        lease: Option<Lease>,
+        admit: Option<&mut Admission<'_>>,
+        empty: Option<OpenDecision>,
+    ) -> Result<Option<(Handle, Epoch)>, Refusal> {
+        let decision =
+            empty.unwrap_or_else(|| admit.map_or(OpenDecision::Accept, |check| check(&EmptyStore)));
+        if matches!(decision, OpenDecision::Reject) {
+            return Ok(None);
+        }
+        let (lease, fresh) = match lease {
+            Some(lease) => (lease, false),
+            None => (self.make_locked(path)?, true),
+        };
+        let batch = match decision {
+            OpenDecision::Commit(batch) => Some(batch),
+            _ => None,
+        };
+        match self.create_locked(path, lease, namespace, fresh, 1, batch.as_ref()) {
+            Ok(handle) => Ok(Some((handle, 1))),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+fn take_volume(handle: Handle) -> Result<Volume, Refusal> {
+    let Disk::Two(volume) = handle.disk.clone() else {
+        unreachable!()
+    };
+    drop(handle);
+    Rc::try_unwrap(volume)
+        .map(RefCell::into_inner)
+        .map_err(|_| damage("the volume is still attached"))
+}
+
+struct OpenReader<'a>(&'a Handle);
+
+impl OpenReader<'_> {
+    fn inspect<T>(&self, read: impl FnOnce() -> Result<T, Refusal>) -> Result<T, Refusal> {
+        self.0.disk.begin(true)?;
+        self.0.disk.settle(true, read())
+    }
+}
+
+impl StoreRead for OpenReader<'_> {
+    fn read(&self, key: &[u8]) -> Result<Option<Value>, Refusal> {
+        self.inspect(|| self.0.store.get(key))
+    }
+
+    fn read_many(&self, keys: &[&[u8]]) -> Result<Vec<Option<Value>>, Refusal> {
+        self.inspect(|| self.0.store.get_many(keys))
+    }
+
+    fn visit(
+        &self,
+        range: Range<'_>,
+        visit: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<(), Refusal> {
+        self.inspect(|| self.0.store.range(range, visit))
     }
 }
 
@@ -649,40 +963,28 @@ impl StoreDirectory for NativeDirectory {
         let lease = self.lock(path)?;
         validate_epoch(epoch)?;
         let selector = self.selected(path)?;
-        self.open_locked(path, selector, lease, Some(epoch))
-            .map(|(handle, _)| handle)
+        match self.open_locked(path, selector, lease, Some(epoch), None) {
+            Ok(Some((handle, _))) => Ok(handle),
+            Ok(None) => unreachable!("an unchecked open cannot decline"),
+            Err(error) => Err(error),
+        }
     }
 
     /// Refuses Busy before reading the store. The returned handle retains the lease.
     fn open_next(&self, path: &Path) -> Result<(Handle, Epoch), Refusal> {
-        let resolved = resolve_partition(path)?;
-        let alias = (resolved.as_ref() != path).then_some(path);
-        let path = resolved.as_ref();
-        let (lease, namespace, fresh) = match self.lock_present(path)? {
-            Some(lease) => (lease, None, false),
-            None => {
-                let namespace = Lease::namespace_if_present(path)?;
-                exact_store_web::native::validate_options::<Locked>(&self.options)?;
-                let namespace = self.publication_namespace(path, alias, namespace, false)?;
-                let (lease, fresh) = self.lock_or_make(path)?;
-                (lease, Some(namespace), fresh)
-            }
-        };
-        if let Some(selector) = self.selection(path)? {
-            drop(namespace);
-            self.recover_ancestors(path, alias)?;
-            return self.open_locked(path, selector, lease, None);
+        match self.open_next_admitted(path, None) {
+            Ok(Some(opened)) => Ok(opened),
+            Ok(None) => unreachable!("an unchecked open cannot decline"),
+            Err(error) => Err(error),
         }
-        let namespace = match namespace {
-            Some(namespace) => namespace,
-            None => {
-                let namespace = Lease::namespace(path, true)?;
-                exact_store_web::native::validate_options::<Locked>(&self.options)?;
-                self.publication_namespace(path, alias, Some(namespace), true)?
-            }
-        };
-        self.create_locked(path, lease, namespace, fresh, 1)
-            .map(|handle| (handle, 1))
+    }
+
+    fn open_next_when(
+        &self,
+        path: &Path,
+        admit: &mut Admission<'_>,
+    ) -> Result<Option<(Handle, Epoch)>, Refusal> {
+        self.open_next_admitted(path, Some(admit))
     }
 
     /// A close leaves the store clean (§3); a stopped writer's close answers the stop,
@@ -698,7 +1000,7 @@ impl StoreDirectory for NativeDirectory {
     fn destroy(&self, path: &Path) -> Result<(), Refusal> {
         let lease = self.lock(path)?;
         let active = active_path(path, self.selected(path)?);
-        let h = self.initialize(path, lease, 0)?;
+        let h = self.initialize(path, lease, 0, None)?;
         let mut names = self.names();
         if names.exists(&active).map_err(host_error)? {
             remove_all(&active, &mut names).map_err(host_error)?;

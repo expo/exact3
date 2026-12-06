@@ -11,18 +11,21 @@ check = "cargo test --locked -p contract --test behavior"
 gate = true
 budget_ms = 1000
 measured_ms = 497
-# Processor readings_ms = [497, 311, 368, 324, 354]
+# Processor readings_ms = [497, 311, 368, 324, 354]: the landing host's, recorded before the target held 73 tests.
+linux_measured_ms = 2110
+linux_processor_readings_ms = [2030, 2020, 2110, 2050, 2040]
 package = "contract"
 paths = ["host/web-js/conformance/list-items.contract", "kernel/tests/fixtures/icon-forms.json", "apps", "contract/corpus", "contract/lib", "contract/tests", "contract/reference", "diag/fixtures/lower-termination-bound", "forma/tests/fmt/bluesky-clone.forma", "forma/tests/import/shadcn-neutral.css", "kernel/tables/schema.json", "canvas/types.d.ts", "apps/caltrain/watch.contract", "semantics/corpus", "route/tests/corpus.json", "data/storage.d.ts", "session/tests/fixtures/served-products/app.contract", "session/tests/fixtures/served-products/app.json"]
 warm_wall_seconds = 0.207
 passed = 35
+linux_result = "73 passed, 1 ignored"
 hourly = "cargo test --locked --config profile.dev.package.exact-forma.opt-level=3 -p contract --no-fail-fast"
 hourly_warm_wall_seconds = 35.07
 hourly_passed = 2957
 hourly_ignored = 2
-behavior_tests = 35
+behavior_tests = 73
 rejection_fixtures = 245
-reason = "Without the command-local profile setting this check passes in 0.218 s; with it, 24.327 s. Single command wall samples include compilation and lock waits. The workspace profile already supplies the Forma optimization; blocking commands share it."
+reason = "Without the command-local profile setting this check passes in 0.218 s; with it, 24.327 s. Single command wall samples include compilation and lock waits. The workspace profile already supplies the Forma optimization; blocking commands share it. `measured_ms`, `warm_wall_seconds` and `passed` are the landing host's, recorded before the target held 73 tests; the 73-test target is measured only on the Linux lane host (`linux_*`, load averages 115 to 128, wall 8.1 to 9.1 s), and its landing-host figures await a remeasure there."
 
 [[copy]]
 path = "contract/syntax"
@@ -198,15 +201,18 @@ check = "cargo test --locked -p contract --test behavior"
 gate = true
 budget_ms = 1000
 measured_ms = 497
-# Processor readings_ms = [497, 311, 368, 324, 354]
+# Processor readings_ms = [497, 311, 368, 324, 354]: the landing host's, recorded before the target held 73 tests.
+linux_measured_ms = 2110
+linux_processor_readings_ms = [2030, 2020, 2110, 2050, 2040]
 package = "contract-analyze"
 warm_wall_seconds = 0.207
 passed = 35
+linux_result = "73 passed, 1 ignored"
 unit_check = "cargo test --locked --config profile.dev.package.exact-forma.opt-level=3 -p contract-analyze"
 unit_warm_wall_seconds = 0.123
 unit_passed = 0
 paths = ["contract/cli/tests/fixtures/read-after-write", "diag/fixtures/analyze-read-after-assign"]
-reason = "Without the command-local profile setting this check passes in 0.218 s; with it, 24.327 s. Single command wall samples include compilation and lock waits. The workspace profile already supplies the Forma optimization; blocking commands share it."
+reason = "Without the command-local profile setting this check passes in 0.218 s; with it, 24.327 s. Single command wall samples include compilation and lock waits. The workspace profile already supplies the Forma optimization; blocking commands share it. The landing-host figures were recorded before the target held 73 tests; `linux_*` are the 73-test target's on the Linux lane host."
 
 [[copy]]
 path = "contract/lower"
@@ -217,10 +223,14 @@ gate = true
 budget_ms = 1300
 measured_ms = 606
 # Processor readings_ms = [606, 540, 493, 516, 504]
+linux_measured_ms = 9707
+linux_processor_readings_ms = [9584, 9707, 9674, 9697, 9623]
 package = "contract-lower"
-paths = ["contract/lower", "contract/syntax/src/migrate", "contract/cli/tests/fixtures/termination", "contract/corpus/origin-collection.contract", "contract/corpus/origin-collection-set.contract", "contract/corpus/motion-feel.contract", "host/web-js/conformance/press.contract", "host/web-js/conformance/press-paint.contract", "host/web-js/conformance/rowsmore.contract", "diag/fixtures/lower-termination-bound", "kernel/tables/schema.json", "plan/tables/format.json", "plan/tables/collection.json", "plan/build/digest.rs"]
+paths = ["contract/lower", "contract/tests/account_work.rs", "apps/notebook/app.contract", "contract/syntax/src/migrate", "contract/cli/tests/fixtures/termination", "contract/corpus/origin-collection.contract", "contract/corpus/origin-collection-set.contract", "contract/corpus/motion-feel.contract", "host/web-js/conformance/press.contract", "host/web-js/conformance/press-paint.contract", "host/web-js/conformance/rowsmore.contract", "diag/fixtures/lower-termination-bound", "kernel/tables/schema.json", "plan/tables/format.json", "plan/tables/collection.json", "plan/build/digest.rs"]
 warm_wall_seconds = 0.457
 passed = 58
+linux_warm_wall_seconds = 37.43
+linux_result = "152 passed, 3 ignored"
 
 reason = "The complete lowering unit suite blocks schema changes alongside captured-corpus behavior and the bounded engine-cost check."
 

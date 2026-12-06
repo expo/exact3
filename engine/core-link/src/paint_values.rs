@@ -48,6 +48,8 @@ pub(super) fn parse(
         return Some(PaintOp::tint(tint));
     }
     match (f, patch.get(k)) {
+        (PaintField::ZIndex, _) => Some(PaintOp::z_index(patch.z_index)),
+        (PaintField::Opacity, _) => Some(PaintOp::opacity(patch.opacity.clamp(0., 1.).to_bits())),
         (PaintField::ObjectFit, RowValue::Enum(_)) => {
             Some(PaintOp::fit(patch.object_fit as u32 + 1))
         }

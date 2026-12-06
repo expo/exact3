@@ -69,6 +69,49 @@ impl<P: Platform> StyledPlatform for SizeOnly<P> {
     }
 }
 
+/// A styled platform whose answer depends on the typography each request carries: the
+/// letter spacing widens every advance, `nowrap` and `pre` keep one line, and the clamp
+/// bounds the lines. It records, by text, the spacing, clamp and white space it was sent.
+#[cfg(exact_typography)]
+#[derive(Clone, Default)]
+struct Typeset(
+    std::rc::Rc<std::cell::RefCell<BTreeMap<String, (f32, u32, exact_kernel::WhiteSpace)>>>,
+);
+#[cfg(exact_typography)]
+impl StyledPlatform for Typeset {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        use exact_kernel::WhiteSpace;
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        let (style, paragraph) = (&r.runs[0].style, &r.paragraph);
+        let (clamp, white_space) = (paragraph.line_clamp, paragraph.white_space);
+        self.0
+            .borrow_mut()
+            .insert(text.clone(), (style.letter_spacing, clamp, white_space));
+        let advance = style.font_size * 0.5 + style.letter_spacing;
+        let width = match r.width {
+            exact_scene::text::AxisOffer::Definite(w) => w,
+            exact_scene::text::AxisOffer::MinContent => 0.,
+            exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
+        };
+        let wraps = !matches!(white_space, WhiteSpace::Nowrap | WhiteSpace::Pre);
+        let per_line = match wraps {
+            true => ((width / advance).floor() as usize).max(1),
+            false => usize::MAX,
+        };
+        let chars = text.chars().count();
+        let mut lines = chars.max(1).div_ceil(per_line);
+        if clamp != 0 {
+            lines = lines.min(clamp as usize);
+        }
+        let widest = advance * chars.min(per_line) as f32;
+        Metrics::new(
+            if wraps { widest.min(width) } else { widest },
+            style.font_size * 1.25 * lines as f32,
+            style.font_size * 0.75,
+        )
+    }
+}
+
 /// What an engine states, under test, of where its nodes come from in the plan (LLP 1190
 /// C10): for each of `nodes` it holds, its place, and each windowed-list child the engine
 /// itself owns. No host asks this.
@@ -81,7 +124,7 @@ trait Placed {
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16> Placed
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Placed
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     fn places(&self, nodes: &[u32]) -> Vec<(u32, scene::Place)> {
@@ -574,6 +617,16 @@ impl Run {
         core: &mut Host<A>,
         interim: &mut Host<B>,
     ) {
+        self.checkpoint_projected(step, core, interim, |_| None);
+    }
+
+    fn checkpoint_projected<A: Engine + Deadlines, B: Engine + Deadlines>(
+        &mut self,
+        step: &str,
+        core: &mut Host<A>,
+        interim: &mut Host<B>,
+        project: impl FnOnce(&mut Host<A>) -> Option<Snapshot>,
+    ) {
         let receipts = [core.receive(), interim.receive()];
         let published = receipts.each_ref().map(|r| matches!(r, Ok(Some(_))));
         // A bad committed word refuses publication on both readers. Compare the exact
@@ -593,7 +646,11 @@ impl Run {
                 ),
             );
         }
+        let actual = project(core).map(|scene| std::mem::replace(&mut core.scene, scene));
         let a = observe(core, published[0]);
+        if let Some(actual) = actual {
+            core.scene = actual;
+        }
         let b = observe(interim, published[1]);
         self.given.push([given(&a), given(&b)]);
         let mut found = classify::classify(&a, &b);

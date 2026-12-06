@@ -9,12 +9,14 @@ use crate::host::{After, CallHandler, Host, HttpHandler, Mode};
 use crate::image::Protocol;
 use crate::inline::Inline;
 use crate::keys::{Decoder, TermInput};
+use exact_core_engine::{CoreEngine, DataPath};
 use rustix::event::{poll, PollFd, PollFlags};
 use rustix::termios::{self, InputModes, LocalModes, OptionalActions, Termios};
 use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Terminal dimensions in cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,7 +175,19 @@ fn detect_dark_background() -> (bool, Vec<u8>) {
 
 /// Run an interactive terminal session until the user quits (`Ctrl-C`, `Ctrl-\`,
 /// `SIGTERM`/`SIGHUP`, or app `close()`).
-pub fn run_interactive<C: CallHandler, H: HttpHandler>(host: &mut Host<C, H>) -> io::Result<()> {
+pub fn run_interactive<
+    C: CallHandler,
+    H: HttpHandler,
+    const DATA: bool,
+    const EDITS: bool,
+    const ROUTES: bool,
+    const SELECT: u32,
+>(
+    host: &mut Host<C, H, DATA, EDITS, ROUTES, SELECT>,
+) -> io::Result<()>
+where
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
+{
     host.colors = ColorDepth::detect();
     host.image_protocol = Protocol::detect();
     let sz = TerminalSize::query();
@@ -201,6 +215,8 @@ pub fn run_interactive<C: CallHandler, H: HttpHandler>(host: &mut Host<C, H>) ->
     let mut inline = (host.mode == Mode::Inline).then(|| Inline::new(host.image_protocol));
     let mut stdin = io::stdin();
     let mut buf = [0u8; 4096];
+    let mut next_tick =
+        Instant::now() + Duration::from_millis(host.calls().poll_interval_ms().clamp(8, 250));
 
     loop {
         if terminate.load(Ordering::SeqCst) {
@@ -239,9 +255,7 @@ pub fn run_interactive<C: CallHandler, H: HttpHandler>(host: &mut Host<C, H>) ->
                     let bytes = staged.grid.diff(shown.as_ref());
                     if !bytes.is_empty() {
                         let mut out = io::stdout().lock();
-                        out.write_all(b"\x1b[?2026h")?;
                         out.write_all(bytes.as_bytes())?;
-                        out.write_all(b"\x1b[?2026l")?;
                         out.flush()?;
                     }
                     shown = Some(staged.grid.clone());
@@ -256,18 +270,22 @@ pub fn run_interactive<C: CallHandler, H: HttpHandler>(host: &mut Host<C, H>) ->
         } else {
             let fd = stdin.as_fd();
             let mut fds = [PollFd::new(&fd, PollFlags::IN)];
-            let timeout_ns = if decoder.has_pending_escape() {
-                25_000_000
+            let period = Duration::from_millis(host.calls().poll_interval_ms().clamp(8, 250));
+            let now = Instant::now();
+            if next_tick > now + period {
+                next_tick = now + period;
+            }
+            let wait = next_tick.saturating_duration_since(now);
+            let wait = if decoder.has_pending_escape() {
+                wait.min(Duration::from_millis(25))
             } else {
-                50_000_000
+                wait
             };
-            match poll(
-                &mut fds,
-                Some(&rustix::event::Timespec {
-                    tv_sec: 0,
-                    tv_nsec: timeout_ns,
-                }),
-            ) {
+            let ts = rustix::event::Timespec {
+                tv_sec: wait.as_secs() as _,
+                tv_nsec: wait.subsec_nanos() as _,
+            };
+            match poll(&mut fds, Some(&ts)) {
                 Ok(n) if n > 0 => {
                     let read = stdin.read(&mut buf)?;
                     if read == 0 {
@@ -276,6 +294,13 @@ pub fn run_interactive<C: CallHandler, H: HttpHandler>(host: &mut Host<C, H>) ->
                     decoder.feed(&buf[..read])
                 }
                 Ok(_) => {
+                    let now = Instant::now();
+                    if now >= next_tick {
+                        next_tick += period;
+                        if next_tick <= now {
+                            next_tick = now + period;
+                        }
+                    }
                     if let Some(esc) = decoder.flush_escape() {
                         vec![esc]
                     } else {

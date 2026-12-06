@@ -8,6 +8,13 @@ use contract_types::{Ref, Scope, Shapes, Ty};
 use exact_kernel::style::sides as box_sides;
 use exact_kernel::{PropId, StyleId, StyleProps, StyleValue, StyleValueError};
 use std::{cell::Cell, rc::Rc};
+
+mod prop_syntax;
+mod style_syntax;
+pub(crate) use prop_syntax::{prop_syntax, PropSyntax};
+use style_syntax::row_syntax;
+pub(crate) use style_syntax::{grid_tokens, style_syntax, StyleSyntax};
+
 /// A literal, as an author wrote it, for a message.
 fn literal_text(e: &Expr) -> String {
     match e {
@@ -32,71 +39,11 @@ fn constant_text(e: &Expr) -> Option<String> {
         _ => None,
     }
 }
-/// A grid track list with each length token it names written as the token's
-/// value (`minmax(card-min-width, 1fr)`, the loader having written
-/// `var(--card-min-width)` as the name), as a browser substitutes `var()` before
-/// it parses the tracks (CSS Variables 1 §3). Only a token with one value in
-/// every app mode is written in; the kernel's track parser refuses any other.
-pub(crate) fn grid_tokens(a: &Attr, rows: &[StyleId]) -> Option<Attr> {
-    if !rows
-        .iter()
-        .any(|r| matches!(r, StyleId::GridTemplateColumns | StyleId::GridTemplateRows))
-    {
-        return None;
-    }
-    fn write(e: &mut Expr, changed: &mut bool) {
-        match e {
-            Expr::Str(text, _) => {
-                let mut out = String::with_capacity(text.len());
-                let mut rest = text.as_str();
-                while let Some(start) = rest.find(|c: char| c.is_ascii_alphabetic()) {
-                    let (before, word) = rest.split_at(start);
-                    let end = word
-                        .find(|c: char| {
-                            !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-                        })
-                        .unwrap_or(word.len());
-                    // A word that follows a digit is the number's unit (`1fr`, `9.5rem`).
-                    let unit = before.ends_with(|c: char| c.is_ascii_digit() || c == '.');
-                    out.push_str(before);
-                    match crate::theme::measure_written(&word[..end]).filter(|_| !unit) {
-                        Some((exact_forma::Kind::Length, values)) if values.len() == 1 => {
-                            out.push_str(&values[0]);
-                            *changed = true;
-                        }
-                        _ => out.push_str(&word[..end]),
-                    }
-                    rest = &word[end..];
-                }
-                out.push_str(rest);
-                *text = out;
-            }
-            Expr::Ternary(_, yes, no, _)
-            | Expr::Match {
-                some: yes,
-                none: no,
-                ..
-            } => {
-                write(yes, changed);
-                write(no, changed);
-            }
-            Expr::Let { body, .. } => write(body, changed),
-            _ => {}
-        }
-    }
-    let mut out = a.clone();
-    let mut changed = false;
-    write(&mut out.value, &mut changed);
-    changed.then_some(out)
-}
-
 /// `navigationSplit`'s column width written as a number: its text, as the
 /// prop carries it (LLP 1116.004 D1.2).
-pub(crate) fn split_width(prop: PropId, e: &Expr) -> Option<Expr> {
+pub(crate) fn split_width(e: &Expr) -> Option<Expr> {
     match e {
-        Expr::Number(n, span) if prop == PropId::NavigationSplit => {
-            Some(Expr::Str(n.to_string(), *span))
-        }
+        Expr::Number(n, span) => Some(Expr::Str(n.to_string(), *span)),
         _ => None,
     }
 }
@@ -262,13 +209,23 @@ pub(crate) fn four_sided(rows: &[StyleId]) -> bool {
 /// (`StyleProps::set_dynamic`), so `width=true` and `align-items="middle"`
 /// are refused at compile time, not at the first frame; a computed value
 /// is checked by type — a number or a string (LLP 1017 P1a).
+/// Whether a row can refuse a value chosen by the system's scheme.
+pub(crate) fn scheme_colours(rows: &[StyleId]) -> bool {
+    use exact_kernel::StyleCodec;
+    rows.iter().any(|row| {
+        matches!(
+            row.codec(),
+            StyleCodec::ColorValue | StyleCodec::KeywordColor | StyleCodec::Paint
+        )
+    })
+}
+
 /// A colour chosen by branching on the system's scheme (LLP 1069.000 D1,
 /// amending LLP 1034 D3): refused, naming the `light-dark()` pair that
 /// does the same as a host repaint instead of a recommit on every
 /// appearance change — and that follows the app's own `setScheme`, which
 /// `prefersColorScheme` does not.
-fn scheme_colour(a: &Attr, rows: &[StyleId]) -> Result<(), LowerError> {
-    use exact_kernel::StyleCodec;
+pub(crate) fn scheme_colour(a: &Attr, rows: &[StyleId]) -> Result<(), LowerError> {
     fn reads_scheme(e: &Expr) -> bool {
         match e {
             Expr::Member(_, field, _) if field == "prefersColorScheme" => true,
@@ -281,16 +238,10 @@ fn scheme_colour(a: &Attr, rows: &[StyleId]) -> Result<(), LowerError> {
             _ => false,
         }
     }
-    let colour = rows.iter().any(|row| {
-        matches!(
-            row.codec(),
-            StyleCodec::ColorValue | StyleCodec::KeywordColor | StyleCodec::Paint
-        )
-    });
     let Expr::Ternary(cond, yes, no, span) = &a.value else {
         return Ok(());
     };
-    if !colour || !reads_scheme(cond) {
+    if !scheme_colours(rows) || !reads_scheme(cond) {
         return Ok(());
     }
     let pair = match (yes.as_ref(), no.as_ref()) {
@@ -409,7 +360,8 @@ pub(crate) fn check_style_value(
     shapes: &Shapes,
 ) -> Result<(), LowerError> {
     // A pin names the design's axes, which the runner resolves (LLP 1121 D5).
-    if rows == [StyleId::Mode] {
+    let syntax = row_syntax(rows);
+    if syntax == StyleSyntax::ModePins {
         return crate::theme::mode_pins(a);
     }
     // A length or number token in a row of another kind (LLP 1121 D3).
@@ -418,10 +370,10 @@ pub(crate) fn check_style_value(
             Expr::Number(..) => Ty::Number,
             _ => Ty::String,
         };
-        style_value(alt, rows, &ty, fonts, scope, shapes)
+        style_value(alt, rows, &ty, fonts, scope, shapes, syntax)
     })?;
     // A name the design lacks, or a colour token in another row (LLP 1121 D3).
-    style_value(a, rows, ty, fonts, scope, shapes)
+    style_value(a, rows, ty, fonts, scope, shapes, syntax)
         .map_err(|e| crate::theme::token_error(a, rows, e))
 }
 fn style_value(
@@ -431,17 +383,16 @@ fn style_value(
     fonts: &[FontUse],
     scope: &Scope,
     shapes: &Shapes,
+    syntax: StyleSyntax,
 ) -> Result<(), LowerError> {
-    if rows.contains(&StyleId::ContentVisibility) {
-        crate::containment::check_content_visibility(&a.value, &a.name, a.span)?;
+    match syntax {
+        StyleSyntax::ContentVisibility => {
+            crate::containment::check_content_visibility(&a.value, &a.name, a.span)?
+        }
+        StyleSyntax::PortableKeywords => super::shorthands::portable_literal(&a.value, &a.name)?,
+        _ => {}
     }
-    if rows
-        .iter()
-        .any(|r| matches!(r, StyleId::Resize | StyleId::UserSelect))
-    {
-        super::shorthands::portable_literal(&a.value, &a.name)?;
-    }
-    if four_sided(rows) {
+    if syntax == StyleSyntax::Sides {
         if let Some(sides) = super::shorthands::sides(&a.name, &a.value)? {
             for (row, value) in rows.iter().zip(sides) {
                 let side = Attr { value, ..a.clone() };
@@ -528,7 +479,7 @@ fn style_value(
                 );
             }
         }
-        if rows == [StyleId::ContainIntrinsicHeight]
+        if syntax == StyleSyntax::IntrinsicHeight
             && !matches!(
                 value,
                 Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. }
@@ -1009,15 +960,9 @@ pub(crate) fn aria_takes_bool(words: &[&str]) -> bool {
 /// An ARIA state that is a bool, written as the WAI-ARIA token: `aria-hidden="true"` is
 /// `aria-hidden=true` (WAI-ARIA 1.2 §8.2, "true/false"). Not an HTML boolean attribute, whose
 /// `disabled="false"` would mean present.
-pub(crate) fn aria_bool_literal(name: &str, prop: PropId, value: &Expr) -> Option<Expr> {
+pub(crate) fn aria_bool_literal(value: &Expr) -> Option<Expr> {
     match value {
-        Expr::Str(s, span)
-            if name.starts_with("aria-")
-                && tags::prop_ty(prop) == tags::PropTy::Bool
-                && (s == "true" || s == "false") =>
-        {
-            Some(Expr::Bool(s == "true", *span))
-        }
+        Expr::Str(s, span) if s == "true" || s == "false" => Some(Expr::Bool(s == "true", *span)),
         _ => None,
     }
 }
@@ -1049,9 +994,14 @@ pub(crate) fn check_prop_value(
     prop: PropId,
     ty: &Ty,
 ) -> Result<(), LowerError> {
-    media::check(name, value, span)?;
-    crate::images::check_value(prop, value, span)?;
-    if prop == PropId::AccessibilityRole {
+    let syntax = prop_syntax(name, prop);
+    if let PropSyntax::Media(kind) = syntax {
+        media::check(kind, name, value, span)?;
+    }
+    if let PropSyntax::ImageHint(allowed) = syntax {
+        crate::images::check_value(prop, allowed, value, span)?;
+    }
+    if syntax == PropSyntax::Role {
         crate::roles::check(value)?;
     }
     let want = tags::prop_ty(prop);
@@ -1062,7 +1012,7 @@ pub(crate) fn check_prop_value(
     }
     // @ref LLP 1030.004 D1 — HTML's keywords, in any case, or a window's
     // name. `window-<n>` is the agent's label for an unnamed window.
-    if let (PropId::Target, Expr::Str(s, _)) = (prop, value) {
+    if let (PropSyntax::Target, Expr::Str(s, _)) = (syntax, value) {
         if !target_literal(s) {
             return err(
                 "lower-attr-value",
@@ -1074,7 +1024,7 @@ pub(crate) fn check_prop_value(
             );
         }
     }
-    if prop == PropId::StatusBarStyle
+    if syntax == PropSyntax::StatusBarStyle
         && matches!(value, Expr::Str(s, _) if !matches!(s.as_str(), "light-content" | "dark-content" | "auto"))
     {
         return err(
@@ -1086,7 +1036,7 @@ pub(crate) fn check_prop_value(
     // @ref LLP 1075.003 §9.11 — a sheet's resting heights: UIKit's two named
     // detents, CSS's `fit-content`, a positive point height, or a percentage
     // of the sheet's maximum (§9.13).
-    if prop == PropId::NavigationDetent {
+    if syntax == PropSyntax::Detent {
         if let Expr::Str(s, _) = value {
             if let Some(word) = s
                 .split(' ')
@@ -1126,7 +1076,7 @@ pub(crate) fn check_prop_value(
     // @ref LLP 1045 D11 — HTML's `dir` words, one per source line; a literal,
     // which never sends new words, says one for every line. The literal's
     // place is the error's: through a component's prop, the caller's.
-    if prop == PropId::ParagraphDirs {
+    if syntax == PropSyntax::ParagraphDirs {
         if let Some(s) = constant_text(value) {
             let span = value.span();
             if let Some(word) = s
@@ -1153,7 +1103,7 @@ pub(crate) fn check_prop_value(
     }
     // @ref LLP 1116.004 D1.2, LLP 1116.006 D2 — a stack's split on a wide window: off, or the list column's
     // width; or, on a box in the root route, the detail pane's placeholder.
-    if prop == PropId::NavigationSplit
+    if syntax == PropSyntax::SplitWidth
         && matches!(value, Expr::Str(s, _) if s != "none" && s != "placeholder" && !s.parse::<f64>().is_ok_and(|w| w.is_finite() && w > 0.0))
     {
         return err(
@@ -1163,31 +1113,14 @@ pub(crate) fn check_prop_value(
         );
     }
     // A prop that takes one of a few words, and what its refusal says.
-    let words: Option<(&[&str], &str)> = match prop {
-        PropId::StatusBarAnimation => Some((&["none", "fade"], "`status-bar-animation` takes \"none\" or \"fade\"")),
-        // @ref LLP 1115.000 D5.2 — no bar is something a route says, in one word.
-        PropId::NavigationBar => Some((&["none", "auto", "transparent"], "`navigationBar` takes \"none\" (this route shows no navigation bar: a full-bleed screen that draws its own way back), \"transparent\" (the bar drawn clear at the top of the route's scroller, whose content starts under it: a full-bleed picture) or \"auto\" (the platform's bar, the default)")),
-        // A sheet's grabber, said or left to the platform (LLP 1115 §2).
-        PropId::NavigationGrabber => Some((&["visible", "hidden", "auto"], "`navigationGrabber` takes \"visible\", \"hidden\" or \"auto\" (the default: the platform's, a grabber on a sheet with several detents)")),
-        // @ref LLP 1115.000 D5.5 — the ways the navigation root offers now.
-        PropId::NavigationHistory => Some((&["back forward", "back", "forward", "none"], "`navigationHistory` takes \"back forward\" (the default: Back and Forward, wherever the router has somewhere to go), \"back\", \"forward\" or \"none\", the ways through history the navigation root offers now")),
-        // @ref LLP 1115.000 D7.3 — Return presses a focused pressable under the node, as Chromium's Enter does.
-        PropId::ReturnPresses => Some((&["descendants", "none"], "`-exact-return-presses` takes \"descendants\" (Return presses a focused button under this node, as Space does) or \"none\" (the default: Return is the dialog's default button's)")),
-        PropId::FocusGuide => Some((&["auto"], "`focusGuide` takes \"auto\"")),
-        PropId::MenuOrder => Some((&["fixed", "priority", "automatic"], "`menuOrder` takes \"fixed\" (the rows as written, wherever the menu opens), \"priority\" (the first row nearest the finger) or \"automatic\" (the default: the platform's order, which on iOS shows a menu that opens upward last row first)")),
-        PropId::Wakelock => Some((&["screen", "none"], "`wakelock` takes \"screen\" (the display stays awake while this element is displayed) or \"none\" (the default)")),
-        PropId::Orientationlock => Some((&["portrait", "landscape", "portrait-primary", "portrait-secondary", "landscape-primary", "landscape-secondary", "natural", "any", "current", "none"], "`orientationlock` takes a Screen Orientation API lock type (\"portrait\", \"landscape\", \"portrait-primary\", \"portrait-secondary\", \"landscape-primary\", \"landscape-secondary\", \"natural\", \"any\"), \"current\" (the orientation the window has when the lock begins) or \"none\" (the default)")),
-        PropId::AccessibilityLive => Some((&["off", "polite", "assertive"], "`aria-live` takes \"off\", \"polite\" or \"assertive\"")),
-        _ => None,
-    };
-    if let (Some((allowed, why)), Expr::Str(s, _)) = (words, value) {
+    if let (PropSyntax::Words(allowed, why), Expr::Str(s, _)) = (syntax, value) {
         if !allowed.contains(&s.as_str()) {
             return err("lower-attr-value", why, span);
         }
     }
     // @ref LLP 1053.000 D4 — a material is a name in the schema's table, or
     // `none`, no material; each string a computed value can take is one.
-    if prop == PropId::BackgroundMaterial {
+    if syntax == PropSyntax::Material {
         let mut leaves = Vec::new();
         string_leaves(value, &mut leaves);
         for (name, at) in leaves {
@@ -1206,7 +1139,7 @@ pub(crate) fn check_prop_value(
     if prop == PropId::ImageSource {
         symbols::check(value, span)?;
     }
-    if want == tags::PropTy::Int {
+    if syntax == PropSyntax::Integer {
         if let Some(number) = numeric_literal(value) {
             if !whole_i64(number) {
                 return err(
@@ -1220,7 +1153,7 @@ pub(crate) fn check_prop_value(
         }
     }
     // ARIA's word-valued states (`aria-pressed`'s `mixed`), or a bool.
-    if let Some((attr, words)) = aria_words(prop) {
+    if let PropSyntax::AriaWords(attr, words) = syntax {
         let takes_bool = aria_takes_bool(words);
         if matches!(value, Expr::Str(s, _) if !words.contains(&s.as_str())) {
             let (last, rest) = words.split_last().unwrap();

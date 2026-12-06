@@ -140,6 +140,23 @@ fn token(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
+/// The names referenced by a checked source declaration's headers.
+pub fn header_secrets(decl: &SourceDecl) -> impl Iterator<Item = (&str, Span)> {
+    decl.lines
+        .iter()
+        .filter(|line| line.key == "header")
+        .filter_map(|line| match line.words.get(1) {
+            Some(Bare(value) | Quoted(value)) => Some((value, line.span)),
+            _ => None,
+        })
+        .flat_map(|(value, span)| {
+            expressions(value)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(move |expr| Some((expr.strip_prefix("secret:")?, span)))
+        })
+}
+
 /// A kept secret's name, as `secret.keep` takes one.
 fn secret_name(name: &str) -> bool {
     (1..=64).contains(&name.len())
@@ -418,16 +435,20 @@ fn paging(
 
 type Signatures = BTreeMap<String, (Vec<Ty>, Ty)>;
 
-fn send_using(body: &[Stmt], name: &str) -> Option<Span> {
+/// Where an action calls the named source, optionally including command sends.
+pub fn send_using(body: &[Stmt], name: &str, commands: bool) -> Option<Span> {
     body.iter().find_map(|stmt| match stmt {
         Stmt::Send { source, span, .. } if source == name => Some(*span),
+        Stmt::Command {
+            name: source, span, ..
+        } if commands && source == name => Some(*span),
         Stmt::If {
             then, otherwise, ..
-        } => send_using(then, name).or_else(|| send_using(otherwise, name)),
+        } => send_using(then, name, commands).or_else(|| send_using(otherwise, name, commands)),
         Stmt::Match { some, none, .. } => {
-            send_using(&some.1, name).or_else(|| send_using(none, name))
+            send_using(&some.1, name, commands).or_else(|| send_using(none, name, commands))
         }
-        Stmt::Call { body, .. } => send_using(body, name),
+        Stmt::Call { body, .. } => send_using(body, name, commands),
         _ => None,
     })
 }
@@ -462,7 +483,9 @@ impl crate::Lowerer<'_> {
                     continue;
                 }
             };
-            let owned = if exact_plan::runner_owned_source(name) {
+            let owned = if exact_plan::is_account_source(name) {
+                Some("the account host's")
+            } else if exact_plan::runner_owned_source(name) {
                 Some("the runner's own")
             } else if file.modules.iter().any(|m| &m.name == name) {
                 Some("a native module's")
@@ -498,7 +521,7 @@ impl crate::Lowerer<'_> {
                         Some(p) if p.source == *name => Some(p.span),
                         _ => None,
                     })
-                    .chain(actions.filter_map(|a| send_using(&a.body, name)))
+                    .chain(actions.filter_map(|a| send_using(&a.body, name, false)))
                     .next();
                 let origin = self.origin.as_mut().filter(|o| o.serves(name));
                 if let (None, Some(origin)) = (used, origin) {

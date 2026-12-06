@@ -531,6 +531,7 @@ fn stacks(
         .iter_mut()
         .filter(|(kind, _)| *kind == "summed");
     let (mut first, mut drifts) = (None, false);
+    let mut widths = Vec::new();
     for explained in &explained {
         let entry = entries.next().expect("classified scene coordinate");
         match explained {
@@ -542,6 +543,13 @@ fn stacks(
                 drifts = true;
                 *entry = (row.kind(), row.detail());
             }
+            summed::Explained::Widths {
+                node,
+                values: [core, current],
+            } => {
+                *entry = (named::NAMED, format!("{}: node {node} x sums two preceding widths, core {core:?}, current {current:?}", named::WIDTHS));
+                widths.push(format!("node {node}'s left edges"));
+            }
         }
     }
     assert!(
@@ -551,6 +559,13 @@ fn stacks(
     d.summed = first;
     if drifts {
         unexplained_hits(d);
+    }
+    for (kind, detail) in &mut d.every {
+        if *kind == "summed hit" && widths.iter().any(|edge| detail.contains(edge)) {
+            if let Some(edge) = detail.strip_suffix(coordinate::SUMMED) {
+                *detail = format!("{edge}, the sum of preceding widths");
+            }
+        }
     }
     None
 }
@@ -576,6 +591,9 @@ fn explain(
 ) -> Result<Vec<summed::Explained>, String> {
     if run.rows.contains(&named::DRIFT) {
         return summed::explain_drift(a, b);
+    }
+    if run.rows.contains(&named::WIDTHS) {
+        return summed::explain_tab_widths(&a.scene, &b.scene);
     }
     let sums = summed::explain(&a.scene, &b.scene)?;
     Ok(sums.into_iter().map(summed::Explained::Sum).collect())

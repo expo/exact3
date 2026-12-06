@@ -18,6 +18,13 @@ pub(super) fn compare_row<'a>(
         return Some(actual == expected);
     }
     let reader = paint::field(field.name())?;
+    if reader == PaintField::ZIndex {
+        return Some(paint([40., 20.]).and_then(|p| p.z_index) == node.style.z_index);
+    }
+    if reader == PaintField::Opacity {
+        let opacity = paint([40., 20.]).and_then(|p| p.opacity).unwrap_or(1.);
+        return Some(opacity == node.style.opacity.clamp(0., 1.));
+    }
     if reader == PaintField::Shadows {
         let RowValue::BoxShadow(expected) = expected else {
             return Some(false);
@@ -211,6 +218,9 @@ pub(super) fn sample(p: &Plan, oracle: &Plan, field: StyleId) -> Option<bool> {
 pub(super) const fn rule(parse: exact_core_plan::StyleLink) -> exact_core_plan::StyleUnit {
     exact_core_plan::StyleUnit {
         borders: Some(exact_core_plan::read_border),
+        grid: None,
+        typography: None,
+        insets: None,
         parse,
         ..*exact_core_link::DYNAMIC.styles.unwrap()
     }

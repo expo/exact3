@@ -64,6 +64,18 @@ pub(super) fn archive(
     piece: &str,
     probe: bool,
 ) -> Result<PathBuf> {
+    let (cargo, args) = command(out, target, (catalogue, piece), probe)?;
+    let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
+    core_product::artifact_archive(&messages, ARCHIVE)
+        .ok_or_else(|| "Cargo reported no origin archive".into())
+}
+
+pub(super) fn command(
+    out: &Path,
+    target: &str,
+    (catalogue, piece): (&str, &str),
+    probe: bool,
+) -> Result<(std::process::Command, Vec<String>)> {
     if (catalogue, piece) != ("rust", "shown") {
         return Err(format!(
             "origin qualification needs the shown Rust archive, but this plan selects {catalogue}/{piece}"
@@ -89,8 +101,10 @@ pub(super) fn archive(
         args.extend(strings(&["--features", "startup-probe"]));
     }
     args.push("--message-format=json-render-diagnostics".into());
-    core_product::artifact_archive(&run("cargo", &args)?, ARCHIVE)
-        .ok_or_else(|| "Cargo reported no origin archive".into())
+    Ok((
+        catalogue::device_cargo(&root(), Path::new(directory), &mut args)?,
+        args,
+    ))
 }
 
 pub(super) fn link(args: &mut Vec<String>, bundle: &Path, origin: &origin::Origin) -> Result<()> {

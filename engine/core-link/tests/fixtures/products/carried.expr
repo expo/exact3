@@ -38,4 +38,5 @@ exact_core_plan::Links {
     fetches: None,
     theme: None,
     columns: Some(&exact_core_plan::COLUMNS),
+    native: None,
 }

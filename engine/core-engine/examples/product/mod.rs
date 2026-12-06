@@ -3,7 +3,7 @@ use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::{Acknowledgement, Engine, Metrics, StyledPlatform, Verdict, Viewport};
 use exact_plan::Plan;
 
-pub(super) fn open<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>(
+pub(super) fn open<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>(
     bytes: &[u8],
     links: exact_core_plan::Links,
 ) where

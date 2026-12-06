@@ -30,6 +30,7 @@ pub const NAMES: [&str; 15] = [
     "bindings_run",
     "keys_compared",
     "rows_visited",
+    "window_item_comparisons",
     "sites_projected",
     "pending_projected",
     "entries_compared",
@@ -48,6 +49,7 @@ fn field(c: &TableCounters, name: &str) -> u64 {
         "bindings_run" => c.bindings_run,
         "keys_compared" => c.keys_compared,
         "rows_visited" => c.rows_visited,
+        "window_item_comparisons" => c.window_item_comparisons,
         "sites_projected" => c.sites_projected,
         "pending_projected" => c.pending_projected,
         "entries_compared" => c.entries_compared,
@@ -68,6 +70,12 @@ fn minus(a: TableCounters, b: TableCounters) -> TableCounters {
         bindings_run: a.bindings_run - b.bindings_run,
         keys_compared: a.keys_compared - b.keys_compared,
         rows_visited: a.rows_visited - b.rows_visited,
+        window_item_comparisons: a.window_item_comparisons - b.window_item_comparisons,
+        ports_visited: a.ports_visited - b.ports_visited,
+        port_schedule_entries: a.port_schedule_entries - b.port_schedule_entries,
+        port_subscriber_entries: a.port_subscriber_entries - b.port_subscriber_entries,
+        port_subscriber_cells: a.port_subscriber_cells - b.port_subscriber_cells,
+        port_registry_entries: a.port_registry_entries - b.port_registry_entries,
         sites_projected: a.sites_projected - b.sites_projected,
         pending_projected: a.pending_projected - b.pending_projected,
         entries_compared: a.entries_compared - b.entries_compared,
@@ -444,6 +452,7 @@ fn the_laws_refuse_each_seeded_excess() {
         positions_visited: 0,
         whole_projections: 0,
         orders_recomposed: 0,
+        ..TableCounters::default()
     };
     let readings = |large: TableCounters| vec![(10, small, 2), (10_000, large, 2)];
     assert!(refusals("press-head", &readings(small)).is_empty());

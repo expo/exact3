@@ -1,0 +1,21 @@
+[package]
+name = "exact-android-hello"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "hello_android"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+exact-android-session = { path = "../session" }
+exact-engine-interim = { path = "../../engine/interim" }
+
+[build-dependencies]
+exact-engine-interim = { path = "../../engine/interim" }
+exact-kernel = { path = "../../kernel" }
+exact-motion = { path = "../../motion" }
+exact-plan = { path = "../../plan" }
+sha2 = "0.10"

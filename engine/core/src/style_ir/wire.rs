@@ -61,6 +61,12 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
         ]),
         16 => V::Em(u32::from_le_bytes(bytes(input)?)),
         17 => V::Points(u32::from_le_bytes(bytes(input)?)),
+        20 => V::GridColumns(u32::from_le_bytes(bytes(input)?)),
+        21 => V::Integer(u32::from_le_bytes(bytes(input)?)),
+        22 => V::Inset(InsetLength {
+            edge: byte(input)?,
+            adjustment: i32::from_le_bytes(bytes(input)?),
+        }),
         13 => V::Factor(u32::from_le_bytes(bytes(input)?)),
         9 if byte(input)? == 1 => V::Calc(CalcExpr {
             length: i32::from_le_bytes(bytes(input)?),
@@ -155,6 +161,18 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
         V::Em(bits) | V::Points(bits) => {
             out.push(if matches!(value, V::Em(_)) { 16 } else { 17 });
             out.extend_from_slice(&bits.to_le_bytes());
+        }
+        V::Inset(inset) => {
+            out.extend_from_slice(&[22, inset.edge]);
+            out.extend_from_slice(&inset.adjustment.to_le_bytes());
+        }
+        V::GridColumns(id) | V::Integer(id) => {
+            out.push(if matches!(value, V::GridColumns(_)) {
+                20
+            } else {
+                21
+            });
+            out.extend_from_slice(&id.to_le_bytes());
         }
         V::Factor(bits) => {
             out.push(13);

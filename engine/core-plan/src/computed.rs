@@ -30,6 +30,9 @@ pub type StyleLink = fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>;
 #[derive(Clone, Copy)]
 pub struct StyleUnit {
     pub borders: Option<exact_core::layout_seam::BorderReader>,
+    pub grid: Option<GridLink>,
+    pub typography: Option<TypographyLink>,
+    pub insets: Option<fn(&mut exact_core::CoreSession, [i32; 4])>,
     /// The reader of the named text styles' rows: present exactly when a declaration of
     /// the plan can name one, and the only name of the rows a product holds. Admission
     /// refuses a literal that names one without it. A computed alternative is parsed by
@@ -42,9 +45,26 @@ pub struct StyleUnit {
     pub parse: StyleLink,
     pub bind: Option<Bind>,
 }
+pub type TypographyLink = fn(
+    Box<dyn exact_core::layout_seam::LayoutDriver>,
+) -> Result<Box<dyn exact_core::layout_seam::LayoutDriver>, String>;
+
+/// The explicit columns used by both plan admission and the layout driver.
+#[derive(Clone, Copy)]
+pub struct GridLink {
+    pub configure: fn(
+        &Plan,
+        exact_core::layout_seam::LayoutDriverFactory,
+    ) -> Result<Box<dyn exact_core::layout_seam::LayoutDriver>, String>,
+    pub columns: fn(&str) -> Option<usize>,
+}
+
 /// All declarations use the scalar layout operands. No parser or mount table is needed.
 pub const SCALAR_STYLES: StyleUnit = StyleUnit {
     borders: None,
+    grid: None,
+    typography: None,
+    insets: None,
     named: None,
     metric: None,
     baked: None,
@@ -95,7 +115,7 @@ pub fn bind_guarded_style(
 /// [`crate::GUARD_CALLS`] where a style binding of the plan chooses between two closed
 /// values by a guard that makes a call of the table's `guards` block, and nothing
 /// otherwise: what the product generator selects the block by.
-pub fn guard_calls(p: &Plan) -> u16 {
+pub fn guard_calls(p: &Plan) -> u32 {
     let guarded = |b: &BindingsRow| {
         b.kind == exact_plan::BindingKind::Style
             && crate::code::closed_values(p, b, |_| Some(())).is_none()
@@ -110,6 +130,7 @@ pub fn guard_calls(p: &Plan) -> u16 {
 
 #[derive(Default)]
 pub(crate) struct Alternatives {
+    none: Option<Declaration>,
     numbers: BTreeMap<u64, Declaration>,
     strings: BTreeMap<String, Declaration>,
 }
@@ -129,7 +150,7 @@ pub fn bind_painted_style(
         // A session that can load any plan holds the table's `guards` block.
         return bind_guarded_style(p, b, parse);
     }
-    bind_border(p, b, parse)
+    bind_guarded_border(p, b, parse)
 }
 
 /// The product selected a bound physical edge by its schema ordinal.
@@ -141,11 +162,24 @@ pub fn bind_border(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Box<dy
     )))
 }
 
+#[inline(never)]
+pub fn bind_guarded_border(
+    p: &Plan,
+    b: &BindingsRow,
+    parse: StyleLink,
+) -> Option<Box<dyn BoundStyle>> {
+    Some(Box::new(BorderBinding(
+        b.id,
+        alternatives::<{ crate::GUARD_CALLS }>(p, b, parse)?,
+    )))
+}
+
 struct BorderBinding(u16, Alternatives);
 
 impl Alternatives {
     fn get(&self, value: &Value) -> Result<&Declaration, CoreFault> {
         match value {
+            Value::Option(None) => self.none.as_ref(),
             Value::Number(n) => self.numbers.get(&n.to_bits()),
             v => v.as_str().and_then(|s| self.strings.get(s)),
         }
@@ -216,7 +250,7 @@ impl Declaration {
     }
 }
 
-pub(crate) fn alternatives<const SELECT: u16>(
+pub(crate) fn alternatives<const SELECT: u32>(
     p: &Plan,
     b: &BindingsRow,
     parse: StyleLink,
@@ -229,6 +263,7 @@ pub(crate) fn alternatives<const SELECT: u16>(
             return None;
         }
         match v {
+            Value::Option(None) => out.none.replace(d),
             Value::Number(n) => out.numbers.insert(n.to_bits(), d),
             s => out.strings.insert(s.as_str()?.to_owned(), d),
         };
@@ -253,7 +288,7 @@ pub fn forms(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Vec<(Value, 
 }
 
 /// [`forms`], where a guard may make the calls `SELECT` holds [`crate::GUARD_CALLS`] for.
-pub fn guarded_forms<const SELECT: u16>(
+pub fn guarded_forms<const SELECT: u32>(
     p: &Plan,
     b: &BindingsRow,
     parse: StyleLink,
@@ -266,6 +301,7 @@ pub fn guarded_forms<const SELECT: u16>(
     Some(
         numbers
             .chain(a.strings.into_iter().map(|(s, d)| (Value::str(&s), d)))
+            .chain(a.none.map(|d| (Value::Option(None), d)))
             .collect(),
     )
 }
@@ -283,12 +319,12 @@ pub fn display_forms(p: &Plan) -> Option<alloc::collections::BTreeSet<String>> {
 }
 
 /// Flex and grid roots used by a generated layout driver and required at admission.
-pub fn solvers<const SELECT: u16>(p: &Plan) -> (bool, bool) {
+pub fn solvers<const SELECT: u32>(p: &Plan) -> (bool, bool) {
     let (flex, grid) = declared_solvers::<SELECT>(p);
     (flex || crate::lists::uses_window(p), grid)
 }
 
-pub(super) fn declared_solvers<const SELECT: u16>(p: &Plan) -> (bool, bool) {
+pub(super) fn declared_solvers<const SELECT: u32>(p: &Plan) -> (bool, bool) {
     let (mut flex, mut grid) = (false, false);
     let known = each_display::<SELECT>(p, |word| match word {
         "grid" => grid = true,
@@ -333,13 +369,13 @@ fn guarded_display(
     node_display::<{ crate::GUARD_CALLS }>(p, node, word)
 }
 
-fn each_display<const SELECT: u16>(p: &Plan, mut word: impl FnMut(&str)) -> Option<()> {
+fn each_display<const SELECT: u32>(p: &Plan, mut word: impl FnMut(&str)) -> Option<()> {
     (p.nodes.iter()).try_for_each(|node| node_display::<SELECT>(p, &node, &mut word))
 }
 
 /// The display keywords one node may take, or `None` where its domain is open. A measured
 /// leaf has none.
-fn node_display<const SELECT: u16>(
+fn node_display<const SELECT: u32>(
     p: &Plan,
     node: &exact_plan::NodesRow,
     word: &mut impl FnMut(&str),

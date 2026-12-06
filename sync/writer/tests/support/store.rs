@@ -98,6 +98,18 @@ impl<D: StoreDirectory> StoreDirectory for Directory<D> {
             .map(|(store, epoch)| (self.observe(store), epoch))
     }
 
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut exact_store_api::Admission<'_>,
+    ) -> Result<Option<(Self::Handle, Epoch)>, Refusal> {
+        self.observed.log(Call::OpenNext);
+        Ok(self
+            .inner
+            .open_next_when(dir, admit)?
+            .map(|(store, epoch)| (self.observe(store), epoch)))
+    }
+
     fn close(&self, handle: Self::Handle) -> Result<(), Refusal> {
         self.observed.log(Call::Close);
         self.inner.close(handle.inner)

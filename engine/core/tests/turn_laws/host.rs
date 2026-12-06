@@ -9,7 +9,7 @@
 use super::super::engine::{
     layout_seam::{Extended, LayoutOutput},
     scene_delta::{ReaderProjection, StringProperty},
-    style_ir::{named::LeadingKind, BorderPaint},
+    style_ir::{named::LeadingKind, BorderPaint, TypographyRows},
     CoreSession,
 };
 use alloc::{collections::BTreeMap, format, string::String, vec, vec::Vec};
@@ -50,6 +50,8 @@ pub struct Frame {
     /// The resolved border, where a side is painted.
     pub border: Option<BorderPaint>,
     pub paint: Paint,
+    pub typography: TypographyRows,
+    pub interactive: Option<bool>,
     /// The scroll bounds, where the record carries them.
     pub bounds: Option<[i32; 5]>,
     /// The scroll port, left, top, width and height in points as bits, and the furthest
@@ -169,7 +171,8 @@ pub fn read(s: &CoreSession) -> Scene {
         let n = reader.node_at(i).unwrap();
         let frame = s.layout_output(n.id).map(|l| {
             let port = s.scroll_port(n.id).unwrap();
-            let border = s.computed_style(n.id).as_deref().and_then(resolved);
+            let style = s.computed_style(n.id);
+            let border = style.as_deref().and_then(resolved);
             let text = l.text;
             let shown = text != Default::default() || l.relative || l.appearance != 0;
             let ink = u8::from(text.role_ink()) << 3 | u8::from(text.paired_ink()) << 4;
@@ -215,6 +218,10 @@ pub fn read(s: &CoreSession) -> Scene {
                 first_line: l.first_line(),
                 border,
                 paint: painted(border),
+                typography: style
+                    .as_ref()
+                    .map_or_else(Default::default, |s| s.typography()),
+                interactive: style.as_ref().and_then(|s| s.interactive()),
                 bounds: s
                     .layout_extended(n.id)
                     .and_then(|e| e.scroll)
@@ -346,9 +353,11 @@ fn frame(r: &mut Bytes<'_>, raw: u8) -> Result<Frame, String> {
     #[cfg(exact_typography)]
     let first_line = r.u32("first line")?;
     let (mut border, mut bounds) = (None, None);
+    let mut typography = TypographyRows::default();
+    let mut interactive = None;
     if raw & 0x10 != 0 {
         let extended = r.u8("extended")?;
-        if extended == 0 || extended & !3 != 0 {
+        if extended == 0 || extended & !15 != 0 {
             return Err(format!("an extended byte {extended:#x}"));
         }
         if extended & 1 != 0 {
@@ -364,6 +373,19 @@ fn frame(r: &mut Bytes<'_>, raw: u8) -> Result<Frame, String> {
         }
         if extended & 2 != 0 {
             bounds = Some(r.words::<5>("bounds")?.map(|v| v as i32));
+        }
+        if extended & 4 != 0 {
+            [typography.spacing, typography.clamp] = r.words::<2>("spacing and clamp")?;
+            typography.whitespace = r.u8("whitespace")?;
+            typography.overflow = r.u8("overflow")?;
+            typography.decoration = r.u8("decoration")?;
+        }
+        if extended & 8 != 0 {
+            interactive = Some(match r.u8("pointer events")? {
+                0 => false,
+                1 => true,
+                byte => return Err(format!("invalid pointer events byte {byte}")),
+            });
         }
     }
     let precise_size = presentation.is_some_and(|p| p.0 & 32 != 0);
@@ -388,6 +410,8 @@ fn frame(r: &mut Bytes<'_>, raw: u8) -> Result<Frame, String> {
         first_line,
         border,
         paint: painted(border),
+        typography,
+        interactive,
         bounds,
         clip: clip(rect, bounds),
     })

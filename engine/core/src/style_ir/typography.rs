@@ -1,0 +1,106 @@
+use super::{ComputedStyle, StylePropId as P, StyleValue as V};
+use crate::CoreFault;
+
+#[cfg(exact_typography)]
+const ANCESTOR_DECORATION: P = P(0x7ffc);
+
+/// Resolved rows for native text measurement and presentation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TypographyRows {
+    pub spacing: u32,
+    pub clamp: u32,
+    pub whitespace: u8,
+    pub overflow: u8,
+    pub decoration: u8,
+}
+
+impl ComputedStyle {
+    pub fn typography(&self) -> TypographyRows {
+        let mut rows = self.measurement_typography().unwrap_or_default();
+        rows.decoration = self.decoration();
+        rows
+    }
+
+    /// Terminal-order white-space code (`0=normal, 1=nowrap, 2=pre, 3=pre-wrap, 4=pre-line`).
+    pub fn white_space(&self) -> u8 {
+        match self.typography().whitespace {
+            2 => 1,
+            4 => 2,
+            1 => 3,
+            3 => 4,
+            _ => 0,
+        }
+    }
+
+    pub fn text_overflow(&self) -> u8 {
+        self.typography().overflow
+    }
+
+    pub fn text_decoration_line(&self) -> u8 {
+        self.typography().decoration
+    }
+
+    pub fn opacity(&self) -> f32 {
+        f32::from(self.opacity_u8) / 255.0
+    }
+
+    pub fn measurement_typography(&self) -> Option<TypographyRows> {
+        let start = self
+            .tokens
+            .partition_point(|(id, _)| *id < (P::LETTER_SPACING.0 | 0x8000));
+        let mut rows = TypographyRows::default();
+        for &(id, value) in &self.tokens[start..] {
+            match (P(id & 0x7fff), value) {
+                (P::LETTER_SPACING, Some(V::Factor(n))) => rows.spacing = n,
+                (P::LINE_CLAMP, Some(V::Integer(n))) => rows.clamp = n,
+                (P::WHITE_SPACE, Some(V::Keyword(n))) => rows.whitespace = n as u8,
+                (P::TEXT_OVERFLOW, Some(V::Keyword(n))) => rows.overflow = n as u8,
+                _ => break,
+            }
+        }
+        (rows != TypographyRows::default()).then_some(rows)
+    }
+
+    fn decoration(&self) -> u8 {
+        match self.extension(P::TEXT_DECORATION) {
+            Some(V::Keyword(lines)) => lines as u8,
+            _ => 0,
+        }
+    }
+
+    #[cfg(exact_typography)]
+    pub(crate) fn effective_decoration(&self) -> u8 {
+        let ancestor = match self.extension(ANCESTOR_DECORATION) {
+            Some(V::Keyword(lines)) => lines as u8,
+            _ => 0,
+        };
+        self.decoration() | ancestor
+    }
+
+    pub(super) fn typography_changes(&self, other: &Self) -> bool {
+        #[cfg(exact_typography)]
+        if self.effective_decoration() != other.effective_decoration() {
+            return true;
+        }
+        [P::LETTER_SPACING, P::WHITE_SPACE]
+            .iter()
+            .any(|&p| self.extension(p) != other.extension(p))
+    }
+
+    pub(super) fn finish_typography(&mut self, parent: Option<&Self>) -> Result<(), CoreFault> {
+        let Some(parent) = parent else { return Ok(()) };
+        for p in [P::LETTER_SPACING, P::WHITE_SPACE] {
+            if let Some(value) = parent.extension(p).filter(|_| self.extension(p).is_none()) {
+                self.set_extension(p, value)?;
+            }
+        }
+        #[cfg(exact_typography)]
+        {
+            let ancestor = parent.effective_decoration() & !self.decoration();
+            if ancestor != 0 {
+                self.set_extension(ANCESTOR_DECORATION, V::Keyword(ancestor.into()))?;
+            }
+        }
+        Ok(())
+    }
+}

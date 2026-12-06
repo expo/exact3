@@ -584,14 +584,19 @@ paths = ["leaf"]
 #[test]
 fn private_rows_keep_only_declared_native_cache_outputs() {
     let repo = Repo::new();
-    repo.write("apple/tool/release.toml", "[profile.dev]\nopt-level = 1\n");
+    repo.write("toolchain/device/release.toml", "[profile.dev]\nopt-level = 1\n");
     let storage = tempfile::tempdir().unwrap();
     let mut guard =
         super::artifacts::Guard::new(repo.directory.path(), storage.path(), true, 1).unwrap();
     guard.own_target(&repo.directory.path().join("target/private"));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    let native = "cargo build --offline -p leaf --target-dir target/skelios/fixture --config apple/tool/release.toml";
-    let refused = guard.shell(native, deadline).unwrap();
+    let bare = "cargo build --offline -p leaf --target-dir target/skelios/fixture --config toolchain/device/release.toml";
+    let (environment, wrapper) = cargo_admission::device_snapshot(
+        repo.directory.path(),
+        &repo.directory.path().join("target/skelios/fixture"),
+    );
+    let native = format!("{environment}{bare} {wrapper}");
+    let refused = guard.shell(&native, deadline).unwrap();
     assert!(!refused.success && refused.log.contains("private-target-override"));
     let target = repo.directory.path().join(".exact/carrier/target");
     let carrier = format!(
@@ -607,7 +612,10 @@ fn private_rows_keep_only_declared_native_cache_outputs() {
     assert!(guard.shell(&carrier, deadline).unwrap().success);
     let admitted = guard.shell(staged, deadline).unwrap();
     assert!(admitted.success, "{}", admitted.log);
-    assert!(guard.shell(native, deadline).unwrap().success);
+    let admitted = guard.shell(&native, deadline).unwrap();
+    assert!(admitted.success, "{}", admitted.log);
+    let refused = guard.shell(bare, deadline).unwrap();
+    assert!(refused.code == Some(125) && refused.log.contains("device-wrapper-override"));
     let refused =
         guard.shell("cargo build --offline -p leaf --target-dir target", deadline).unwrap();
     assert!(!refused.success && refused.log.contains("private-target-override"));
@@ -617,59 +625,6 @@ fn private_rows_keep_only_declared_native_cache_outputs() {
             .unwrap()
             .success
     );
-}
-
-#[test]
-fn catalogue_release_config_follows_an_isolated_checkout_with_its_own_target() {
-    let repo = Repo::new();
-    let isolated = Repo::new();
-    let checkout = isolated.directory.path().canonicalize().unwrap();
-    let target = checkout.join("target");
-    let release = "[profile.release]\nopt-level = 1\n";
-    repo.write("apple/tool/release.toml", release);
-    isolated.write("apple/tool/other.toml", release);
-    let outside = checkout.join("outside-row");
-    let redirect = format!("{release}\n[build]\nbuild-dir = {:?}\n", outside.display().to_string());
-    let mut guard =
-        super::artifacts::Guard::new(repo.directory.path(), repo.cache.path(), true, 1).unwrap();
-    guard.own_target(&repo.directory.path().join("target/hourly/catalogue"));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    let mut failures = Vec::new();
-    for (native, config, contents, admitted) in [
-        (1, "apple/tool/release.toml", release, true),
-        (1, "apple/tool/release.toml", redirect.as_str(), false),
-        (1, "apple/tool/other.toml", release, false),
-        (0, "apple/tool/release.toml", release, false),
-    ] {
-        isolated.write("apple/tool/release.toml", contents);
-        let output = guard
-            .shell(
-                &format!(
-                    "cd '{}' && CARGO_TARGET_DIR='{}' EXACT_HOURLY_PRIVATE_TARGET='{}' \
-                     EXACT_HOURLY_NATIVE_CACHE={native} cargo rustc --offline --release -p leaf \
-                     --target-dir target/skelios/catalogue-build/device/key/rust --config {config}",
-                    checkout.display(),
-                    target.display(),
-                    target.display(),
-                ),
-                deadline,
-            )
-            .unwrap();
-        if if admitted {
-            !output.success
-        } else {
-            output.code != Some(125) || !output.log.contains("private-target-override")
-        } {
-            failures.push(format!(
-                "{native} {config} {contents:?}: exit {:?}, {}",
-                output.code, output.log
-            ));
-        }
-    }
-    if outside.exists() {
-        failures.push("release config redirected build output outside the row".into());
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
@@ -795,12 +750,14 @@ fn private_cargo_allows_profile_assignments_and_the_checkout_release_config() {
     let redirect = format!("[build]\nbuild-dir = \"{}\"\n", escaped.display());
     repo.write("profile.local.toml", &redirect);
     repo.write("profile.dev.opt-level=2", &redirect);
-    repo.write("apple/tool/release.toml", "[profile.dev]\nopt-level = 1\n");
-    repo.write("leaf/apple/tool/release.toml", &redirect);
+    repo.write("toolchain/device/release.toml", "[profile.dev]\nopt-level = 1\n");
+    repo.write("leaf/toolchain/device/release.toml", &redirect);
     fixture.write("profile.local.toml", &redirect);
-    let release = root.join("apple/tool/release.toml");
+    let release = root.join("toolchain/device/release.toml");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let mut failures = Vec::new();
+    let (environment, wrapper) =
+        cargo_admission::device_snapshot(root, &root.join("target/private/device-link-inputs"));
     for (cwd, option, native, admitted) in [
         (root, "--config profile.dev.opt-level=1", false, true),
         (root, "--config=profile.dev.opt-level=1", false, true),
@@ -811,14 +768,19 @@ fn private_cargo_allows_profile_assignments_and_the_checkout_release_config() {
         (root, "--config profile.dev.opt-level=2", false, false),
         (root, "--config=profile.dev.opt-level=2", false, false),
         (fixture.directory.path(), "--config profile.local.toml", false, false),
-        (root, "--config apple/tool/release.toml", false, false),
-        (root, "--config apple/tool/release.toml", true, true),
-        (&root.join("leaf"), "--config ../apple/tool/release.toml", true, true),
-        (&root.join("leaf"), "--config apple/tool/release.toml", true, false),
+        (root, "--config toolchain/device/release.toml", false, false),
+        (root, "--config toolchain/device/release.toml", true, true),
+        (&root.join("leaf"), "--config ../toolchain/device/release.toml", true, true),
+        (&root.join("leaf"), "--config toolchain/device/release.toml", true, false),
         (&root.join("leaf"), &format!("--config='{}'", release.display()), true, true),
     ] {
         guard.native_cache = native;
-        let command = format!("cd '{}' && cargo build --offline -p leaf {option}", cwd.display());
+        let (environment, wrapper) =
+            if option.contains("release.toml") { (&*environment, &*wrapper) } else { ("", "") };
+        let command = format!(
+            "cd '{}' && {environment}cargo build --offline -p leaf {option} {wrapper}",
+            cwd.display()
+        );
         let output = guard.shell(&command, deadline).unwrap();
         if if admitted {
             !output.success

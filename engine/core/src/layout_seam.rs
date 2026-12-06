@@ -1,6 +1,8 @@
 //! Style cascade, DOM links and delegated layout seam in slot pages.
 //! `exact-core` owns no layout solver: geometry is delegated through [`LayoutDriver`].
 pub mod driver;
+mod insets;
+pub use insets::enable as enable_insets;
 pub mod eligibility;
 mod points;
 use points::points;
@@ -112,7 +114,14 @@ impl FontSize {
         (self.flags >> 4) & 0x1
     }
 }
-const _: () = assert!(core::mem::size_of::<FontSize>() == 24);
+const _: () = assert!(core::mem::size_of::<FontSize>() <= 24);
+
+/// The compact font and any extra rows borrowed for one measurement.
+#[derive(Clone, Copy)]
+pub struct MeasureFont<'a> {
+    pub size: FontSize,
+    pub typography: Option<&'a TypographyRows>,
+}
 /// Resolve a node's host text measurement inputs from its kind and computed style.
 pub fn font_size(kind: LayoutKind, style: &ComputedStyle) -> FontSize {
     let points = style.text.size(style.font_size);
@@ -142,30 +151,35 @@ pub trait TextMeasurer {
     fn receipt(
         &self,
         text: &str,
-        size: FontSize,
+        size: MeasureFont<'_>,
         width: i32,
     ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault>;
     /// A field's measurement from its one- or two-line sample.
     fn field_receipt(
         &self,
         multiline: bool,
-        size: FontSize,
+        size: MeasureFont<'_>,
         width: i32,
     ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault>;
     /// A measurement without wrapping.
     fn unwrapped(
         &self,
         text: &str,
-        size: FontSize,
+        size: MeasureFont<'_>,
         available: i32,
     ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault>;
-    fn min_content(&self, text: &str, size: FontSize) -> Result<Measurement, CoreFault>;
+    fn min_content(&self, text: &str, size: MeasureFont<'_>) -> Result<Measurement, CoreFault>;
     /// The host answers in points, and positions follow its receipts.
     fn point_geometry(&self) -> bool;
 }
 /// A hostless measurer on the 1/64 grid: one question, no point receipts.
 pub trait GridMeasure {
-    fn measure(&self, text: &str, font_size: i32, width: i32) -> Result<Measurement, CoreFault>;
+    fn measure(
+        &self,
+        text: &str,
+        font: MeasureFont<'_>,
+        width: i32,
+    ) -> Result<Measurement, CoreFault>;
 }
 /// Field samples a measurer answers for a one- and two-line field.
 pub const FIELD_SAMPLES: [&str; 2] = [
@@ -178,68 +192,165 @@ impl<M: GridMeasure> TextMeasurer for Grid<M> {
     fn receipt(
         &self,
         text: &str,
-        size: FontSize,
+        size: MeasureFont<'_>,
         width: i32,
     ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault> {
-        Ok((self.0.measure(text, size.units, width)?, None))
+        Ok((self.0.measure(text, size, width)?, None))
     }
     fn field_receipt(
         &self,
         multiline: bool,
-        size: FontSize,
+        size: MeasureFont<'_>,
         width: i32,
     ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault> {
         let sample = FIELD_SAMPLES[usize::from(multiline)];
-        Ok((self.0.measure(sample, size.units, width)?, None))
+        Ok((self.0.measure(sample, size, width)?, None))
     }
     fn unwrapped(
         &self,
         text: &str,
-        size: FontSize,
+        size: MeasureFont<'_>,
         available: i32,
     ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault> {
-        Ok((self.0.measure(text, size.units, available)?, None))
+        Ok((self.0.measure(text, size, available)?, None))
     }
-    fn min_content(&self, text: &str, size: FontSize) -> Result<Measurement, CoreFault> {
-        self.0.measure(text, size.units, 0)
+    fn min_content(&self, text: &str, size: MeasureFont<'_>) -> Result<Measurement, CoreFault> {
+        self.0.measure(text, size, 0)
     }
     fn point_geometry(&self) -> bool {
         false
     }
 }
+/// `white-space` values that suppress soft wrapping, in the kernel's wire order.
+const WHITE_SPACE_NOWRAP: u8 = 2;
+const WHITE_SPACE_PRE: u8 = 4;
 /// The grid measurer hostless fixtures link as their text measurer.
 pub const MONOSPACE: Grid<Monospace> = Grid(Monospace);
 pub struct Monospace;
 impl GridMeasure for Monospace {
-    fn measure(&self, text: &str, font_size: i32, width: i32) -> Result<Measurement, CoreFault> {
-        let wrap = Self::line_capacity(font_size, width);
-        let mut widest = 0;
-        let mut lines = 0;
-        for line in text.split('\n') {
-            let length = line.chars().count();
-            widest = widest.max(length.min(wrap));
-            lines += length.max(1).div_ceil(wrap);
+    fn measure(
+        &self,
+        text: &str,
+        font: MeasureFont<'_>,
+        width: i32,
+    ) -> Result<Measurement, CoreFault> {
+        let mut grid = GridLines::new(font, width);
+        if grid.nowrap {
+            let mut collapsed = Collapsed::default();
+            collapsed.push(text);
+            grid.line(collapsed.length(), 1)?;
+        } else {
+            for each in text.split('\n') {
+                grid.line(each.chars().count(), 1)?;
+            }
         }
-        Self::geometry(widest, lines, font_size, width)
+        grid.finish()
     }
 }
 impl Monospace {
-    /// Number of scalars that fit in one line of the default grid.
-    pub fn line_capacity(font_size: i32, width: i32) -> usize {
-        (width / (font_size / 2).max(1)).max(1) as usize
-    }
-
-    /// Convert a widest line and total wrapped line count into grid geometry.
-    pub fn geometry(
-        widest: usize,
-        lines: usize,
-        font_size: i32,
+    /// The grid's measurement from a summary of the text: each distinct length of a line
+    /// between line feeds with how many lines have it, and the text's [`Collapsed`] length.
+    /// It equals [`GridMeasure::measure`] over the text, in work bounded by the summary.
+    pub fn summarized(
+        lengths: &[(usize, usize)],
+        collapsed: usize,
+        font: MeasureFont<'_>,
         width: i32,
     ) -> Result<Measurement, CoreFault> {
+        let mut grid = GridLines::new(font, width);
+        if grid.nowrap {
+            grid.line(collapsed, 1)?;
+        } else {
+            for &(length, count) in lengths {
+                grid.line(length, count)?;
+            }
+        }
+        grid.finish()
+    }
+}
+/// A text's length as `white-space: nowrap` joins it into one line: each run of spaces,
+/// tabs and line breaks is one space, and white space at the line's ends is dropped.
+/// Text can be pushed in parts split at character boundaries.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Collapsed {
+    chars: usize,
+    words: usize,
+    in_word: bool,
+}
+impl Collapsed {
+    pub fn push(&mut self, part: &str) {
+        for c in part.chars() {
+            if matches!(c, ' ' | '\t' | '\n' | '\r') {
+                self.in_word = false;
+            } else {
+                self.chars += 1;
+                self.words += usize::from(!self.in_word);
+                self.in_word = true;
+            }
+        }
+    }
+
+    pub fn length(&self) -> usize {
+        self.chars + self.words.saturating_sub(1)
+    }
+}
+/// The grid's lines at one offered width: each line is `advance` per character, wrapped at
+/// `wrap` characters, and clamped to the typography's line count.
+struct GridLines {
+    font_size: i32,
+    advance: i32,
+    width: i32,
+    wrap: Option<usize>,
+    nowrap: bool,
+    clamp: u32,
+    widest: usize,
+    lines: usize,
+}
+impl GridLines {
+    fn new(font: MeasureFont<'_>, width: i32) -> Self {
+        let font_size = font.size.units;
+        let rows = font.typography.copied().unwrap_or_default();
+        // Letter spacing follows every character, in pixels; the grid is in sixty-fourths.
+        let spacing = (f32::from_bits(rows.spacing) * 64.) as i32;
+        let advance = (font_size / 2).saturating_add(spacing).max(1);
+        // `nowrap` and `pre` have no soft wrap opportunity; `nowrap` also joins its lines.
+        let wraps = !matches!(rows.whitespace, WHITE_SPACE_NOWRAP | WHITE_SPACE_PRE);
+        Self {
+            font_size,
+            advance,
+            width,
+            wrap: wraps.then(|| (width / advance).max(1) as usize),
+            nowrap: rows.whitespace == WHITE_SPACE_NOWRAP,
+            clamp: rows.clamp,
+            widest: 0,
+            lines: 0,
+        }
+    }
+
+    /// `count` lines of `length` characters each.
+    fn line(&mut self, length: usize, count: usize) -> Result<(), CoreFault> {
+        let wrap = self.wrap.unwrap_or(usize::MAX);
+        self.widest = self.widest.max(length.min(wrap));
+        self.lines = (length.max(1).div_ceil(wrap))
+            .checked_mul(count)
+            .and_then(|n| self.lines.checked_add(n))
+            .ok_or(CoreFault::IntegerOverflow)?;
+        Ok(())
+    }
+
+    fn finish(self) -> Result<Measurement, CoreFault> {
+        let lines = match self.clamp {
+            0 => self.lines,
+            clamp => self.lines.min(clamp as usize),
+        };
+        let widest = mul(usize_i32(self.widest)?, self.advance)?;
         Ok(Measurement {
-            width: mul(usize_i32(widest)?, (font_size / 2).max(1))?.min(width),
-            height: mul(usize_i32(lines)?, font_size)?,
-            baseline: font_size - font_size / 4,
+            width: match self.wrap {
+                Some(_) => widest.min(self.width),
+                None => widest,
+            },
+            height: mul(usize_i32(lines)?, self.font_size)?,
+            baseline: self.font_size - self.font_size / 4,
         })
     }
 }
@@ -266,10 +377,12 @@ pub enum LayoutKind {
     Progress,
     /// Determinate progress bar (`type="progress"` with value/start): 10em×1em, border-box.
     ProgressBar,
+    /// A native metadata record that has no box in the layout.
+    Metadata,
 }
 impl LayoutKind {
     /// Every kind a plan or a wire can mount, in wire order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Container,
         Self::Text,
         Self::Field,
@@ -280,6 +393,7 @@ impl LayoutKind {
         Self::ButtonBox,
         Self::Progress,
         Self::ProgressBar,
+        Self::Metadata,
     ];
     pub fn is_text(self) -> bool {
         matches!(
@@ -352,16 +466,28 @@ pub struct Extended {
     /// The scroll port and extent the solver settled, from which a host's clip is built;
     /// `None` where the box is its own port.
     pub scroll: Option<ScrollBounds>,
+    pub typography: crate::style_ir::TypographyRows,
+    pub interactive: Option<bool>,
+    /// Native decoration propagated through ancestors, kept beside the authored wire row.
+    #[cfg(exact_typography)]
+    pub decoration: u8,
 }
 impl Extended {
-    /// Bit 0 a painted border, bit 1 scroll bounds: the byte that follows a record's layout
-    /// where either is present.
+    /// The nonempty sections, in wire order: border, scroll bounds, typography,
+    /// pointer events.
     pub(crate) fn bits(&self) -> u8 {
-        u8::from(self.border.painted()) | u8::from(self.scroll.is_some()) << 1
+        u8::from(self.border.painted())
+            | u8::from(self.scroll.is_some()) << 1
+            | u8::from(self.typography != Default::default()) << 2
+            | u8::from(self.interactive.is_some()) << 3
     }
     /// The bytes that follow a record's layout for these bits.
     pub(crate) fn wire_size(bits: u8) -> usize {
-        usize::from(bits != 0) + usize::from(bits & 1) * 49 + usize::from(bits >> 1 & 1) * 20
+        usize::from(bits != 0)
+            + usize::from(bits & 1) * 49
+            + usize::from(bits >> 1 & 1) * 20
+            + usize::from(bits >> 2 & 1) * 11
+            + usize::from(bits >> 3 & 1)
     }
 }
 #[cfg(not(exact_typography))]
@@ -511,7 +637,15 @@ impl LayoutRow {
         let e = Extended {
             border: borders.map_or_else(Default::default, |read| read(&self.style.get())),
             scroll: self.scroll,
+            typography: self.style.get().typography(),
+            interactive: self.style.get().interactive(),
+            #[cfg(exact_typography)]
+            decoration: self.style.get().effective_decoration(),
         };
+        #[cfg(exact_typography)]
+        if e.decoration != 0 {
+            return Some(e);
+        }
         (e.bits() != 0).then_some(e)
     }
 }
@@ -530,6 +664,7 @@ pub struct LayoutSeam {
     /// Each mark is journaled, so a refused turn leaves the set as the turn before left
     /// it; a session that mounts no such box holds no word.
     pub(crate) named: Option<Box<named::Held>>,
+    insets: Option<Box<insets::Insets>>,
     needs_flush: bool,
     /// The pool every row's style is an entry of, the styles of the boxes most recently
     /// styled, and the place of the oldest of them. A turn's replacements are journaled:
@@ -769,8 +904,12 @@ impl LayoutSeam {
             kind,
             self.body,
             &self.token_work,
+            self.insets.as_ref().map(|insets| insets.values),
         )?;
         let (named, inherits) = (style.named, style.inherits);
+        if let Some(insets) = &mut self.insets {
+            insets.mark(id, None, Some(&style), j)?;
+        }
         let style = self.shared(style, j)?;
         let root_space = parent.is_none().then_some(space);
         if let Some(d) = driver.as_mut() {
@@ -885,6 +1024,9 @@ impl LayoutSeam {
         let (parent, prev, next, mut child) = (row.parent, row.prev, row.next, row.first);
         let (named, inherits) = {
             let style = row.style.get();
+            if let Some(insets) = &mut self.insets {
+                insets.mark(id, Some(&style), None, j)?;
+            }
             (style.named, style.inherits)
         };
         self.subscribe(id, inherits, 0, j)?;
@@ -1133,6 +1275,7 @@ impl LayoutSeam {
                 row.kind,
                 self.body,
                 &self.token_work,
+                self.insets.as_ref().map(|insets| insets.values),
             )?;
             let (changes, was, relayout) = {
                 let old = row.style.get();
@@ -1147,6 +1290,10 @@ impl LayoutSeam {
                 )
             };
             self.enqueue_readers(&row.subscribers, changes, &mut todo)?;
+            if let Some(insets) = &mut self.insets {
+                let old = self.rows.get(id).ok_or(CoreFault::StaleSlot)?.style.get();
+                insets.mark(id, Some(&old), Some(&new), j)?;
+            }
             self.subscribe(id, was.0, new.inherits, j)?;
             self.depends(id, was.1, new.named, j)?;
             let new = self.shared(new, j)?;

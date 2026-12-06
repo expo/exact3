@@ -25,6 +25,12 @@ pub(super) fn subtree(turn: &Turn<'_>, root: SlotId) -> Vec<SlotId> {
     result
 }
 impl Mounts {
+    pub(super) fn keep_or_take(&mut self, node: SlotId) {
+        if !self.live.contains_key(&node) {
+            self.take(node);
+        }
+    }
+
     /// The generation after the last is 1, and never zero: no mount is refused for its
     /// number.
     fn take(&mut self, node: SlotId) {

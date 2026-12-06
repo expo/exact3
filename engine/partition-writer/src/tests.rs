@@ -13,12 +13,13 @@ use exact_engine_origin::{field_number, Collecting, CollectionCapability, Origin
 use exact_plan::collection::{Admission, CollectionPlan};
 use exact_plan::{TypeKind, Value as PlanValue};
 use exact_runner::runner::Draws;
-use exact_store_api::{Batch, Bound, Durability, Range, Store, Value};
+use exact_store_api::{Admission as StoreAdmission, Batch, Bound, Durability, Range, Store, Value};
 use exact_store_file_host::NativeDirectory;
 use exact_store_sqlite::{Sqlite, SqliteDirectory};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 pub const APP: &str = "dev.exact.notes";
@@ -204,6 +205,8 @@ pub enum Mutation {
     None,
     /// An open at an epoch this directory already opened opens at the next.
     OpenAdvances,
+    /// Publishes the epoch before asking the launch to admit the store.
+    PublishesBeforeAdmission,
     /// An open at a later epoch than one refused as superseded opens at the recorded one.
     Steals,
     /// After each commit the handle reads the whole store back.
@@ -384,6 +387,10 @@ pub trait Backing: Default + 'static {
     /// The last epoch an open records; `open_next` refuses past it.
     const LAST: Epoch;
     fn directory(&self) -> &dyn StoreDirectory<Handle = Self::Inner>;
+    /// Refuses the next batch the store admits as full, writing nothing.
+    fn exhaust(&self) {
+        unimplemented!("this backing cannot refuse a batch as full")
+    }
 }
 
 /// SQLite.
@@ -400,12 +407,16 @@ impl Backing for Lite {
     }
 }
 
-/// The native file directory.
-pub struct Native(NativeDirectory);
+/// The native file directory, the admissions it is still to refuse as full, and the
+/// count armed.
+pub struct Native(NativeDirectory, Arc<AtomicU32>, AtomicU32);
 
 impl Default for Native {
     fn default() -> Self {
-        Self(NativeDirectory::new(1, Default::default()))
+        let exhausted = Arc::default();
+        let directory = NativeDirectory::new(1, Default::default());
+        let directory = directory.with_exhaustion(Arc::clone(&exhausted));
+        Self(directory, exhausted, AtomicU32::new(0))
     }
 }
 
@@ -416,6 +427,18 @@ impl Backing for Native {
 
     fn directory(&self) -> &dyn StoreDirectory<Handle = Self::Inner> {
         &self.0
+    }
+
+    fn exhaust(&self) {
+        self.1.fetch_add(1, Relaxed);
+        self.2.fetch_add(1, Relaxed);
+    }
+}
+
+impl Native {
+    /// The batches the store's own admission refused as full.
+    pub fn refused_as_full(&self) -> u32 {
+        self.2.load(Relaxed) - self.1.load(Relaxed)
     }
 }
 
@@ -510,8 +533,8 @@ impl<B> Dir<B> {
 }
 
 pub struct Handle<H> {
-    /// None only once closed.
-    inner: Option<H>,
+    /// Keep the native handle off the stack of the instrumented writer. None once closed.
+    inner: Option<Box<H>>,
     meter: Arc<Mutex<Meter>>,
     _release: Release,
 }
@@ -522,7 +545,7 @@ impl<H> Handle<H> {
     }
 
     fn inner(&self) -> &H {
-        self.inner.as_ref().expect("an open handle")
+        self.inner.as_deref().expect("an open handle")
     }
 }
 
@@ -602,39 +625,44 @@ impl<B: Backing> StoreDirectory for Dir<B> {
         }?;
         self.meter.lock().unwrap().opened.push(epoch);
         Ok(Handle {
-            inner: Some(inner),
+            inner: Some(Box::new(inner)),
             meter: self.meter.clone(),
             _release: Release(self.meter.clone()),
         })
     }
 
     fn open_next(&self, dir: &Path) -> Result<(Self::Handle, Epoch), Refusal> {
-        call(&self.meter, 'n');
-        let mut meter = self.meter.lock().unwrap();
-        if let Some(fault) = meter.injected('n') {
-            return Err(fault.refusal());
+        self.before_next(dir)?;
+        match self.backing.directory().open_next(dir) {
+            Ok((inner, epoch)) => Ok((self.next_handle(inner, epoch), epoch)),
+            Err(why) => Err(why),
         }
-        meter.counts.nexts += 1;
-        meter.threads.push(thread_name());
-        meter.fenced = false;
-        if meter.mutation == Mutation::Relative {
-            let here = std::env::current_dir().unwrap();
-            meter.relative = dir.strip_prefix(here).ok().map(Path::to_owned);
+    }
+
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut StoreAdmission<'_>,
+    ) -> Result<Option<(Self::Handle, Epoch)>, Refusal> {
+        let mutation = self.before_next(dir)?;
+        // An armed `Full` reaches the backing store's own admission of the batch.
+        let mut checked = |store: &dyn exact_store_api::StoreRead| {
+            let decision = admit(store);
+            if matches!(decision, exact_store_api::OpenDecision::Commit(_))
+                && self.meter.lock().unwrap().take(&[Fault::Full]) == Fault::Full
+            {
+                self.backing.exhaust();
+            }
+            decision
+        };
+        if mutation == Mutation::PublishesBeforeAdmission {
+            self.seeded_admission(dir, &mut checked)
+        } else {
+            self.backing
+                .directory()
+                .open_next_when(dir, &mut checked)
+                .map(|opened| opened.map(|(inner, epoch)| (self.next_handle(inner, epoch), epoch)))
         }
-        drop(meter);
-        let (inner, epoch) = self.backing.directory().open_next(dir)?;
-        self.meter.lock().unwrap().opened.push(epoch);
-        let meter = self.meter.clone();
-        self.between();
-        let _release = Release(meter.clone());
-        Ok((
-            Handle {
-                inner: Some(inner),
-                meter,
-                _release,
-            },
-            epoch,
-        ))
     }
 
     fn close(&self, mut store: Self::Handle) -> Result<(), Refusal> {
@@ -648,7 +676,7 @@ impl<B: Backing> StoreDirectory for Dir<B> {
                 drop(inner);
                 Err(Refusal::HostFailure("injected at a close".into()))
             }
-            false => self.backing.directory().close(inner),
+            false => self.backing.directory().close(*inner),
         };
         drop(store);
         self.between();
@@ -657,6 +685,53 @@ impl<B: Backing> StoreDirectory for Dir<B> {
 
     fn destroy(&self, _: &Path) -> Result<(), Refusal> {
         unreachable!("the writer destroys nothing")
+    }
+}
+
+impl<B: Backing> Dir<B> {
+    fn before_next(&self, dir: &Path) -> Result<Mutation, Refusal> {
+        call(&self.meter, 'n');
+        let mut meter = self.meter.lock().unwrap();
+        if let Some(fault) = meter.injected('n') {
+            return Err(fault.refusal());
+        }
+        meter.counts.nexts += 1;
+        meter.threads.push(thread_name());
+        meter.fenced = false;
+        let mutation = meter.mutation;
+        if mutation == Mutation::Relative {
+            let here = std::env::current_dir().unwrap();
+            meter.relative = dir.strip_prefix(here).ok().map(Path::to_owned);
+        }
+        Ok(mutation)
+    }
+
+    fn seeded_admission(
+        &self,
+        dir: &Path,
+        admit: &mut StoreAdmission<'_>,
+    ) -> Result<Option<(Handle<B::Inner>, Epoch)>, Refusal> {
+        use exact_store_api::OpenDecision;
+
+        let (mut inner, epoch) = self.backing.directory().open_next(dir)?;
+        match admit(&inner) {
+            OpenDecision::Reject => return Ok(None),
+            OpenDecision::Accept => {}
+            OpenDecision::Commit(batch) => inner.commit(&batch, Durability::Strict)?,
+        }
+        Ok(Some((self.next_handle(inner, epoch), epoch)))
+    }
+
+    fn next_handle(&self, inner: B::Inner, epoch: Epoch) -> Handle<B::Inner> {
+        self.meter.lock().unwrap().opened.push(epoch);
+        let meter = self.meter.clone();
+        self.between();
+        let _release = Release(meter.clone());
+        Handle {
+            inner: Some(Box::new(inner)),
+            meter,
+            _release,
+        }
     }
 }
 

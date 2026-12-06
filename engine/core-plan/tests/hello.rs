@@ -441,3 +441,121 @@ fn a_font_percentage_the_compiler_refuses_stays_a_wire_admission_gap() {
         Some(&1)
     );
 }
+
+#[cfg(exact_native)]
+#[test]
+fn review_duplicate_computed_placeholder_colours_are_refused() {
+    let mut p = compile(
+        r##"component App
+  state active = true
+  view
+    column
+      input aria-label="Name"
+        ::placeholder
+          color=(active ? "#102030" : "#403020")
+      input aria-label="Second"
+        ::placeholder
+          color=(active ? "#ffeecc" : "#bbccdd")
+"##,
+    );
+    assert!(admit(&p).unwrap().missing.is_empty());
+    let field = p
+        .nodes
+        .iter()
+        .position(|n| n.node_type == exact_kernel::NodeType::TextInput as u8)
+        .unwrap();
+    let node = p.node(exact_plan::NodesId(field as u32));
+    let mut bindings: Vec<_> = node.bindings.iter().map(|id| p.binding(id)).collect();
+    let colours: Vec<_> = p
+        .bindings
+        .iter()
+        .filter(|b| {
+            b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_kernel::StyleId::PlaceholderColor as u16
+        })
+        .collect();
+    assert_eq!(colours.len(), 2);
+    assert_ne!(colours[0].expr.offset, colours[1].expr.offset);
+    bindings.push(colours[1]);
+    p.nodes.to_mut()[field].bindings = exact_plan::BindingsRange {
+        start: p.bindings.len() as u32,
+        len: bindings.len() as u32,
+    };
+    p.bindings.to_mut().extend(bindings);
+    let duplicate = Plan::decode(&p.encode()).unwrap();
+    assert_eq!(
+        admit(&duplicate)
+            .unwrap()
+            .missing
+            .get("style-binding.duplicate-computed"),
+        Some(&1)
+    );
+}
+
+#[test]
+fn review_grid_track_limit_counts_axes_separately() {
+    let limit = exact_core::layout_seam::GRID_TRACK_LIMIT;
+    for (columns, children, refused) in [
+        ("1fr 1fr", limit + 1, false),
+        ("repeat(2, 1fr)", limit * 2, false),
+        ("repeat(2, 1fr)", limit * 2 + 1, true),
+        ("1fr", limit + 1, true),
+    ] {
+        let source = format!(
+            "component App\n  view\n    view display=\"grid\" grid-template-columns=\"{columns}\"\n{}",
+            "      view height=1\n".repeat(children)
+        );
+        let p = compile(&source);
+        let missing = admit(&p).unwrap().missing;
+        if refused {
+            assert_eq!(
+                missing.get("layout.grid-track-limit"),
+                Some(&1),
+                "{columns}, {children}: {missing:?}"
+            );
+        } else {
+            assert!(missing.is_empty(), "{columns}, {children}: {missing:?}");
+        }
+    }
+}
+
+#[cfg(all(exact_native, exact_scene_admission))]
+#[test]
+fn styled_head_does_not_count_as_a_grid_child() {
+    use exact_kernel::{NodeType, StyleId};
+    use exact_plan::{BindingKind, BindingsRange};
+    let limit = exact_core::layout_seam::GRID_TRACK_LIMIT;
+    let source = format!(
+        "component App\n  view\n    view display=\"grid\" grid-template-columns=\"1fr\"\n      head title=\"Grid\"\n      view display=\"block\" height=1\n{}",
+        "      view height=1\n".repeat(limit - 1)
+    );
+    let mut plan = compile(&source);
+    let head = plan
+        .nodes
+        .iter()
+        .position(|n| n.node_type == NodeType::Head as u8)
+        .unwrap();
+    let block = plan
+        .bindings
+        .iter()
+        .filter(|b| b.written && b.kind == BindingKind::Style && b.id == StyleId::Display as u16)
+        .last()
+        .unwrap();
+    let mut bindings: Vec<_> = plan
+        .nodes
+        .get(head)
+        .unwrap()
+        .bindings
+        .iter()
+        .map(|id| plan.binding(id))
+        .collect();
+    bindings.push(block);
+    plan.nodes.to_mut()[head].bindings = BindingsRange {
+        start: plan.bindings.len() as u32,
+        len: bindings.len() as u32,
+    };
+    plan.bindings.to_mut().extend(bindings);
+    let plan = Plan::decode(&plan.encode()).unwrap();
+    let missing = admit(&plan).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+}

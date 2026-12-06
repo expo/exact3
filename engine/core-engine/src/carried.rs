@@ -4,7 +4,7 @@ use super::*;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     /// The session's journal lines, for a comparison of what each engine journals.
@@ -75,7 +75,7 @@ pub(super) fn button_policy(properties: &exact_core::scene_delta::Properties) ->
     })
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     /// Where the node a host numbers `node` comes from in the plan, for a comparison that

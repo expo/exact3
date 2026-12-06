@@ -2,6 +2,33 @@
 //! wrong, and the work of the cases it found, by size.
 use super::*;
 
+/// The work of one counted span.
+pub(super) fn minus(a: TableCounters, b: TableCounters) -> TableCounters {
+    TableCounters {
+        rows_rendered: a.rows_rendered - b.rows_rendered,
+        rows_reconciled: a.rows_reconciled - b.rows_reconciled,
+        bindings_run: a.bindings_run - b.bindings_run,
+        keys_compared: a.keys_compared - b.keys_compared,
+        rows_visited: a.rows_visited - b.rows_visited,
+        window_item_comparisons: a.window_item_comparisons - b.window_item_comparisons,
+        ports_visited: a.ports_visited - b.ports_visited,
+        port_schedule_entries: a.port_schedule_entries - b.port_schedule_entries,
+        port_subscriber_entries: a.port_subscriber_entries - b.port_subscriber_entries,
+        port_subscriber_cells: a.port_subscriber_cells - b.port_subscriber_cells,
+        port_registry_entries: a.port_registry_entries - b.port_registry_entries,
+        sites_projected: a.sites_projected - b.sites_projected,
+        pending_projected: a.pending_projected - b.pending_projected,
+        entries_compared: a.entries_compared - b.entries_compared,
+        commit_reclaims: a.commit_reclaims - b.commit_reclaims,
+        acknowledgement_visits: a.acknowledgement_visits - b.acknowledgement_visits,
+        bytes_copied: a.bytes_copied - b.bytes_copied,
+        positions_shifted: a.positions_shifted - b.positions_shifted,
+        positions_visited: a.positions_visited - b.positions_visited,
+        whole_projections: a.whole_projections - b.whole_projections,
+        orders_recomposed: a.orders_recomposed - b.orders_recomposed,
+    }
+}
+
 /// The plans the seeded defects run on: flat, routed, sized to content and refusing.
 const MATRIX: [Variant; 4] = [Variant::Rows, Variant::Keyed, Variant::Wide, Variant::Trap];
 
@@ -341,6 +368,9 @@ struct Frozen<const FIELD: u16>;
 impl<const FIELD: u16> Frozen<FIELD> {
     const STYLES: exact_core_plan::StyleUnit = exact_core_plan::StyleUnit {
         borders: Some(exact_core_plan::read_border),
+        grid: None,
+        typography: None,
+        insets: None,
         parse: Self::parse,
         ..*exact_core_link::DYNAMIC.styles.unwrap()
     };

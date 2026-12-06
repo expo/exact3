@@ -6,6 +6,11 @@
 
 pub mod keys;
 
+/// Build-time generated product links for `apps/harness/terminal.contract`.
+pub mod terminal_links {
+    include!(concat!(env!("OUT_DIR"), "/terminal_links.rs"));
+}
+
 use exact_markdown::Segment;
 use exact_plan::{Items, Value};
 use exact_terminal::CallHandler;

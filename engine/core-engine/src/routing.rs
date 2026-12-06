@@ -40,7 +40,7 @@ fn scene_presentation(p: exact_route::StackPresentation) -> Presentation {
 /// the location table's spelling of the top visit and never the raw visit: `None` when the
 /// table refuses it, as it can a launch's. A product that links no router (`ROUTES` false)
 /// has none, and links none of this.
-pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u16>(
+pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32>(
     plan: &Plan,
     session: &Session<DATA, SELECT>,
     viewport: Constraints,
@@ -100,7 +100,7 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u16
 /// The orders of the selected tab's visits, where the tab is a declared one: such a stack
 /// holds a visit, and an empty range is none.
 #[cfg(not(exact_native))]
-pub(super) fn seat<const DATA: bool, const SELECT: u16>(
+pub(super) fn seat<const DATA: bool, const SELECT: u32>(
     session: &Session<DATA, SELECT>,
 ) -> core::ops::Range<u32> {
     let Some((routes, value)) = session.route() else {
@@ -125,7 +125,7 @@ pub(super) fn seat<const DATA: bool, const SELECT: u16>(
 /// Project a committed router into `url` and `entries`. A router write is admitted only
 /// when the table spells its top, so a committed router has a spelling; one without keeps
 /// the URL and entries last projected, so a host is told only a spelling the table gave.
-pub(super) fn reproject<const DATA: bool, const ROUTES: bool, const SELECT: u16>(
+pub(super) fn reproject<const DATA: bool, const ROUTES: bool, const SELECT: u32>(
     plan: &Plan,
     session: &Session<DATA, SELECT>,
     viewport: Constraints,
@@ -156,7 +156,7 @@ pub fn checked(routes: exact_core_plan::RouteLinks) -> exact_core_plan::RouteLin
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,

@@ -53,6 +53,9 @@ check = "cargo test -p exact-agent-mcp"
 seeded = "cargo test -p exact-agent-mcp seeded_"
 interface = "agent/mcp/src/lib.rs"
 ceiling = 1600
+grow = [
+  [1070, "Add verified approval diffs, isolated commit audits, session budgets, cursor-safe queries, exact://context validation, field redaction, and standalone manifest runner (LLP 1216.000/001/002)."],
+]
 
 [[piece]]
 path = "web"
@@ -75,6 +78,7 @@ grow = [
   [15, "Reconcile web ceiling after merging inline emphasis runs from main"],
   [1050, "Compile per-app Web typed route codec, non-precommit protocol, cold/keyed/typed launch sets, reset, and P9 checks (LLP 1212 D4)."],
   [64, "Add opt-in .well-known/exact-agent.json static web sidecar emission and tests (LLP 1213.001 D3)."],
+  [64, "Reconcile web ceiling after merging main and adding lazy composite virtualized list windows, slot scope retirement, and shape-matched DOM slot reuse."],
 ]
 
 [[piece]]
@@ -86,6 +90,7 @@ ceiling = 7750
 grow = [
   [14, "Add exact fmt and exact check CLI verbs for Beta table-generated editor basics (LLP 1209.009 D3)."],
   [226, "Add exact setup, build, push, symbolicate, and migrate verbs for LLP 1209.002/004/008."],
+  [14, "Wire opt-in --agent-manifest flag into exact --static-web build (LLP 1216.002 D1)."],
 ]
 
 [[piece]]
@@ -125,6 +130,26 @@ grow = [
   [586, "Keep the Apple world's save whole on disk in a directory the app gives, set aside a save of another logic, release holds before a save, place samples by the frame's target, tell absence once, end with a refusal over the C ABI, and generate the world table from the app's worlds per LLP 1187.000."],
   [334, "Forward UIKit scene suspension to exact_world_set_suspended, drain refusals reentrancy-safely before closing, preserve each distinct refused save aside with nonblocking lock acquisition, resolve self-packaged worlds, and compile-link-mount Plant Life's generated world table per LLP 1187.000."],
   [6, "Implement FrameExecutor generation-end hooks on HeadlessPacer after merging surface-scoped FrameExecutor trait updates."],
+  [114, "Merge of main: this lane's checked origin open and its inline tests took 117 of the base's spare lines, which main's rows also took; the merge drops 3 lines of parent preparation"],
+  [38, "Add SessionView syncGestureBridge and detachGestureBridge lifecycle hooks (LLP 1215.002)."],
+  [27, "Use the keyed compiler wrapper and a private resident archive for each link."],
+  [132, "Bind the wrapper and isolate resident intermediates in 23 lines, with 109 lines from the integrated carrier."],
+  [93, "Reuse resident intermediates only after the key check, and run core, origin and host-input builds through the keyed wrapper snapshot, with their commands open to the check."],
+  [118, "Hold resident intermediates under a checkout lock until a file-identity check marks them, and read the host check's inputs from Cargo's records."],
+  [57, "Refuse resident intermediates compiled with a Cargo configuration the key did not read, and know the u32 formatter with any crate disambiguators."],
+  [93, "Watch .cargo directories and symlink metadata and freeze CARGO_HOME configuration bytes for resident compiles."],
+  [47, "Watch ancestor $HOME/.cargo without double-loading its config and preserve parent relative paths for frozen external CARGO_HOME."],
+  [268, "Watch .cargo directory rename/delete via kqueue/inotify without sibling-file false positives and share cache lock symlinks in frozen external CARGO_HOME."],
+  [37, "Pin child CARGO_HOME to the watched canonical ancestor .cargo path and watch every directory and symlink in the configuration resolution chain."],
+  [42, "Track symlink components using symlink-only metadata and read_link targets so sibling file churn in symlinked target directories never causes false refusals."],
+  [3, "Watch toolchain/device/release.toml directory and symlink chain in ReadFiles::read."],
+  [44, "Reconcile apple headroom shared with main and move app_product to products.rs to keep build.rs under 1,500 lines."],
+  [30, "Wire Table::Gesture side-table text lookup, SessionView gestureFace, RowRecycle reset, and optional bridge attachment helper (LLP 1215.002)."],
+  [172, "Wire live UIKit transform and CADisplayLink sampling in GestureBridge and on-demand gestures staticlib in apple/tool (LLP 1215.002)."],
+  [24, "Allow gesture-attached SceneBox hit-testing via hasGestureBridge, enable multitouch on attached gesture views, and skip prebuilt catalogue check for on-demand gesture builds (LLP 1215.002)."],
+  [112, "Merging main meets the account lane's 411 qualified lines (account admission, origin start refusals, selection); this pass adds none."],
+  [7, "Check the mounted Contract revision before resolving a native position."],
+  [14, "Merge with main: the native-position revision check and main's Apple growth both used the base's 146 unused lines; this lane's part is 14."],
   [30, "Clip image views to painted corner geometry and match partial-shape children during virtualized row reuse."],
   [254, "Add launch-set HTTP preloading in apple/transport, cross-revision view/layer pooling, and per-container stacking prefix/suffix ordering."],
 ]
@@ -142,6 +167,19 @@ grow = [
     [28, "Check the session directory before attaching and keep each recorded reply with its ticket."],
     [15, "Refuse relative data paths, special files and dangling links before startup creates anything."],
     [170, "Merge main: both sides spent the 246 lines the row held below its base, 157 over; 12 refuse a symbolic link to nothing among a data path's missing ancestors, and 1 lists the VM's logging table among the runtime's statics."],
+    [43, "Wire account-scoped origin startup, admission, and carrier handoff after merging main (LLP 1172.026.006)."],
+    [149, "Checked component argument edits keep the authored use through selection and replay."],
+    [186, "Held selections retain the caller revision and typed edits replay their checked declaration addresses."],
+    [119, "Held shared selections check the source graph and verification replay omits caller locations."],
+    [163, "Shared lookup checks publication revisions, refusals name public sources, and verification replay omits caller locations."],
+    [214, "Bind lookup to the active carrier and rebind held selections using their saved caller text."],
+    [108, "Resolve lookups at the mounted carrier and retain proof of enclosing callers across source revisions."],
+    [121, "Prove authored identity across revisions and rebind mounted ordinals in one traversal."],
+    [50, "Check the mounted source snapshot and resolve held callers independently of visibility."],
+    [82, "Bind selections to the mounted plan and preserve verification capture through collection replay."],
+    [143, "Held edits prove their node and keep their own selection, replay cites mounts by the rebuilt plan, and argument edits replay as their splice."],
+    [167, "Merge with main: the held-edit and lookup growth and main's session-path growth both used the base's 246 unused lines; this lane's part is 167."],
+    [97, "Merge with main: thread CompileMode through startup::prepare and PreparedCollection::compile_in, and reconcile the base slack spent by both branches."],
 ]
 
 [[piece]]
@@ -168,6 +206,36 @@ grow = [
   [370, "Wire keyed modal Entry projection, responsive resize, reset, static redirects, dynamic backGuarded, and declarative scene tests (LLP 1212 D3)."],
   [1018, "Add terminal surface sample, companion snapshot, cell-quantized layout, and terminal admission helpers (LLP 1211)."],
   [14, "Reconcile engine piece ceiling after combining LLP 1212 Imaged::run helpers with LLP 1211 terminal additions."],
+  [50, "Paged writer admission, first-page recovery and checkpoint routing"],
+  [-14, "Hash submitted rows in the page port"],
+  [62, "Check partition launch admission before taking the next epoch"],
+  [19, "Check origin layout ownership under the next writer lease and identify conflicting sources"],
+  [251, "Merge of main: this lane's partition writer admission took 251 of the base's spare lines, which main's rows also took"],
+  [1500, "Core Grid templates, positioned paint, computed styles, safe-area samples and native scene tables."],
+  [219, "Native link selection, dialog invocation resolution, typed grid counts and optional leaf typography."],
+  [193, "Main's engine growth meeting the lane at merge, with 57 lines of single-instance close targets, measurement-typography refusal, negated literals, grid resolver refusal, the stacking counter and the right-to-left text flag main's scene walk sets."],
+  [88, "Main's Core program meeting the lane at merge, with 65 lines of this pass: dialogs kept by node beside main's incremental native publication, the stacking stand-in for a product without the standard library, and counted clones of the retained stacking map."],
+  [2, "Main's bounded layout meeting the lane at merge: the line-length summary answers only for a leaf without typography rows, and main's text-edit tests ask the grid with plain measurement fonts."],
+  [21, "A styled hostless leaf measures from the retained summary with its collapsed length, and a timed progress is refused by name."],
+  [242, "Terminal layout wrappers for typography and grid templates, terminal dialog viewport-geometry scoping, O(changed) paint-opacity empty-delta check in TerminalCompanion, and unit tests."],
+  [500, "Keep independently mounted virtual list windows and retire partial row subtrees transactionally."],
+  [508, "Prepare nested windows in authored order and index mounted ports for transactional, selective updates."],
+  [621, "Stage row readers and window edits before commit, retain render charges, and select panels as window rows remount."],
+  [326, "Charge retained windows together and use retained panel facts for their selection."],
+  [43, "Cover the remaining source for ordered window charges, measurement readers, and transactional cross-window panel selection."],
+  [539, "Validate shared window charges during traversal and stage panel and tab fact replacements before commit."],
+  [65, "Charge enclosing bytes in document order and settle scroll-opened panels, subscribers, and diagnostics in one transaction."],
+  [131, "Attribute shared-budget crossings to their site, release superseded window charges first, stage subscriptions from deltas, and prepare grown window instances before commit."],
+  [135, "Merge main's core program with the retained windows in shared core-plan files (127 lines), and measure a re-rendered row before a scroll that would be clamped (8 lines); the pass's persistent indexes shrink the piece by about 250 lines of that."],
+  [97, "A tab whole render reads untouched windows' panel facts through the hook instead of previewing their rows (84 lines, with the window selection split into its own module), the selection-cells seed (11), and the 32-bit product selection at the merge (2)."],
+  [112, "Add product-scoped terminal Links emitter (emit_terminal / emit_terminal_module), terminal image intrinsics/publication admission, and DataPath::released_calls (LLP 1211)."],
+  [201, "Merging main meets the account lane's 437 lines (origin start refusals, account kept and link checks), 34 of them this pass's admitted-plan classification."],
+  [45, "Development lookup joins each shared node to its use and defers the authored locations."],
+  [-70, "Compact caller offsets replace the retained source reader and its lazy cache."],
+  [29, "Resolve mounted positions and absence explanations from the development table."],
+  [79, "Read mounted Contract revisions and retain lexical dependencies and plain mount traversal."],
+  [238, "Merge with main: the development lookup growth and main's Core growth both used the base's 252 unused lines; this lane's part is 238."],
+  [2, "Initialize contract_revision and instance in core-engine DevelopmentSites::node_site."],
 ]
 
 [[piece]]
@@ -176,7 +244,17 @@ check = "cargo test -p exact-loop --lib units::table_checks::blocking_"
 seeded = "cargo test -p exact-loop --lib seeded_"
 interface = "loop/src/lib.rs"
 ceiling = 11750
-grow = [[917, "Execute declared seeded checks as hourly runs their rows, derive wrapper deadlines from candidate phase allowances, verify supervised group identities and propagate cleanup failures, recheck tree identity and pending stops before spawn and qualification, and record the check's own witnesses."]]
+grow = [
+  [917, "Execute declared seeded checks as hourly runs their rows, derive wrapper deadlines from candidate phase allowances, verify supervised group identities and propagate cleanup failures, recheck tree identity and pending stops before spawn and qualification, and record the check's own witnesses."],
+  [27, "Admit a device build only through the checkout's wrapper snapshot named by RUSTC_WRAPPER, refuse other build-table spellings, and keep shared snapshots in the inherited target."],
+  [4, "Require an isolated checkout to use its own remapping wrapper snapshot rather than the outer guard checkout's."],
+  [3, "Walk upward to the nearest checkout containing toolchain/device/remap-rustc so nested isolated checkouts keep their own wrapper snapshot."],
+  [22, "Resolve --manifest-path checkout root before walking upward for the nearest remapping wrapper snapshot."],
+  [2, "Stop find_checkout_root at a [workspace] boundary so nested workspaces without a wrapper cannot fall back to the outer guard checkout."],
+  [14, "Match whitespace-tolerant [ workspace ] boundaries and .git roots while admitting generated single-package target opt-out shims."],
+  [1, "Require target opt-out shims to reference a checkout-owned path dependency under guard_root."],
+  [139, "Reconcile loop headroom shared with main after merging origin/main."],
+]
 
 [[piece]]
 path = "piece-table"
@@ -465,6 +543,12 @@ grow = [
   [57, "Add sole-copy durability class, permanent field-number validation, directional FormatRange, and Web OPFS sole-copy refusal (LLP 1209.000 D1/D3)."],
   [724, "Add static operation footprints, streaming dry-run SHA-256 receipts, affordance probing, and delegation gating in store/operation (LLP 1213.000)."],
   [65, "Separate canonical and projected collection Wasm builds, retire pending cancels and refused canonical open leases, and guard canonical frames against projected envelopes (LLP 1208 D6)."],
+  [229, "Check admission under the memory and SQLite directory leases"],
+  [43, "Commit admission batches before claiming the epoch and recheck competing first creation"],
+  [-4, "Use partition leases for SQLite creation and identify paged source refusals"],
+  [143, "Validate checked opens before admission, admit recovered numbered stores, answer unknown outcomes once a store may be published and release the memory registry during empty admission"],
+  [80, "Merge of main: this lane's store admission took the base's 80 spare lines, which main's rows also took"],
+  [65, "Add optional 64-bit snapshot-nonce receipt binding entry points in store/operation (LLP 1216.000 D1)."],
 ]
 
 [[piece]]
@@ -639,6 +723,7 @@ seeded = "cargo test -p exact-collection seeded_"
 interface = "store/collection-api/src/lib.rs"
 interim = "store/collection/tests/model"
 ceiling = 6750
+grow = [[291, "Paged source ownership and per-row staging with a private checkpoint"], [15, "Derive the checkpoint digest from the staged page inputs"], [52, "Prepare flat and paged opens from a read-only store view"], [58, "Check source and origin ownership and bind paged rows to the installed declaration"], [8, "Validate paged framing, fingerprint holding and preserve collection read errors"], [11, "Distinguish malformed paged heads from declarations that require migration"], [6, "Read the paged head's framing in flat admission as in paged admission"], [9, "Refuse heads that are neither flat nor paged and report oversized paged keys as wrong keys"]]
 
 [[piece]]
 path = "store/file-host"
@@ -671,6 +756,11 @@ ceiling = 6250
 grow = [
   [151, "Validate and recover durable publication for native ancestors and partitions."],
   [88, "Resolve physical ancestry and renew publication markers before recovering names."],
+  [91, "Read the native store under its lease before certifying an admitted open"],
+  [22, "Sync each newly created ancestor directory entry before opening the partition"],
+  [61, "Remove an ancestor whose sync failed, bound and version-check resumption reads, remove slots last and answer unknown outcomes once the selector is named"],
+  [100, "Merge of main: this lane's native admission took 126 of the base's spare lines and main's took 125; this pass then removes 34 lines of rmdir ancestor creation and adds 9 for thread-safe instruments, the barrier and the six-unit refusal"],
+  [30, "Judge each log of an unfinished incarnation unfollowed and open it without following or truncating, refusing a symlink, a non-regular file or a second link before any log is emptied"],
 ]
 
 [[piece]]
@@ -718,7 +808,11 @@ check = "cargo test -p exact-core"
 seeded = "cargo test -p exact-core --test slot_identity seeded_refused_turn"
 interface = "engine/api"
 ceiling = 28000
-grow = [[24, "Check current turn text before allocating an equal replacement."]]
+grow = [
+  [24, "Check current turn text before allocating an equal replacement."],
+  [49, "Safe-area visibility subscriptions, per-axis grid limits and compact text measurement."],
+  [45, "Read candidate document order and prepare instance retirements before commit."],
+]
 
 [[piece]]
 path = "canvas-painter"
@@ -813,6 +907,7 @@ ceiling = 900
 grow = [
   [38, "Count production Java sources in android/session under the piece-table Java extension rule."],
   [381, "Add opt-in Android hybrid gesture session and Java 8 ExactGestureBridge (LLP 1215.002)."],
+  [268, "Expose feature-gated JNI gesture session entries and Java 8 ExactGestureBridge native bindings (LLP 1215.002)."],
 ]
 
 [[piece]]
@@ -832,6 +927,14 @@ check = "cargo test -p exact-android-tool --lib"
 seeded = "cargo test -p exact-android-tool --lib seeded_"
 interface = "android/tool/src/lib.rs"
 ceiling = 1250
+grow = [[13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."]]
+
+[[piece]]
+path = "android/hello"
+check = "cargo test --locked -p exact-android-tool --test apk -- --include-ignored --nocapture"
+seeded = "cargo test --locked -p exact-android-tool --test apk -- --include-ignored --nocapture"
+interface = "android/hello/src/lib.rs"
+ceiling = 85
 
 [[piece]]
 path = "delivery"
@@ -881,3 +984,6 @@ check = "cargo test -p exact-terminal"
 seeded = "cargo test -p exact-terminal --test zero_cost seeded_"
 interface = "host/terminal/src/lib.rs"
 ceiling = 4050
+grow = [
+  [220, "Add deadline-paced frame loop, live RGBA image refresh, product-scoped Host::boot_product const generics, P9 optional feature gates, and shared IbexModule helper (LLP 1211)."],
+]

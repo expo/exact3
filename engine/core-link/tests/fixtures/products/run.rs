@@ -14,7 +14,7 @@ macro_rules! product {
 }
 pub(crate) use product;
 
-pub fn run_with<const DATA: bool, const SELECT: u16>(
+pub fn run_with<const DATA: bool, const SELECT: u32>(
     links: exact_core_plan::Links,
     settle: impl FnOnce(&mut exact_core_plan::Session<DATA, SELECT>),
 ) {

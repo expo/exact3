@@ -359,6 +359,37 @@ fn built_archive(build: &mut std::process::Command, package: &str) -> std::path:
         .unwrap_or_else(|| panic!("Cargo reported no static archive for {package}"))
 }
 
+/// The package's release archive, built by the device recipe through its wrapper snapshot.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn device_archive(
+    root: &std::path::Path,
+    target: &std::path::Path,
+    package: &str,
+) -> std::path::PathBuf {
+    let target_dir = target.to_str().unwrap();
+    let mut args: Vec<String> = [
+        "build",
+        "--locked",
+        "-p",
+        package,
+        "--lib",
+        "--release",
+        "--config",
+        "toolchain/device/release.toml",
+        "--target-dir",
+        target_dir,
+    ]
+    .map(String::from)
+    .into();
+    let snapshots = target.join("device-link-inputs");
+    let mut cargo = crate::build::device_cargo(root, &snapshots, &mut args).unwrap();
+    cargo
+        .current_dir(root)
+        .env("CARGO_INCREMENTAL", "0")
+        .args(args);
+    built_archive(&mut cargo, package)
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn link_probe_work_dir(target: &std::path::Path, name: &str) -> std::path::PathBuf {
     let stamp = std::time::SystemTime::UNIX_EPOCH
@@ -389,24 +420,7 @@ fn list_seek_registry_archive_keeps_seek_code_outside_the_window_row() {
 
     let root = crate::root();
     let target = root.join("target");
-    let archive = built_archive(
-        Command::new("cargo")
-            .current_dir(&root)
-            .env("CARGO_INCREMENTAL", "0")
-            .args([
-                "build",
-                "--locked",
-                "-p",
-                "exact-apple-session",
-                "--lib",
-                "--release",
-                "--config",
-                "apple/tool/release.toml",
-                "--target-dir",
-            ])
-            .arg(&target),
-        "exact-apple-session",
-    );
+    let archive = device_archive(&root, &target, "exact-apple-session");
     let work = link_probe_work_dir(&target, "apple-seek-rows");
     let source = work.join("rows.c");
     let binary = work.join("rows");
@@ -684,24 +698,7 @@ fn hello_session_archives_omit_unselected_reply_and_seek() {
         ("captured", "exact-apple-inputs", "exact_clock_shown"),
         ("shown", "exact-apple-shown", "exact_clock_shown"),
     ] {
-        let archive = built_archive(
-            Command::new("cargo")
-                .current_dir(&root)
-                .env("CARGO_INCREMENTAL", "0")
-                .args([
-                    "build",
-                    "--locked",
-                    "-p",
-                    package,
-                    "--lib",
-                    "--release",
-                    "--config",
-                    "apple/tool/release.toml",
-                    "--target-dir",
-                ])
-                .arg(&target),
-            package,
-        );
+        let archive = device_archive(&root, &target, package);
         for (product, bytes, reply, seek) in [
             ("hello", &hello, false, false),
             ("reply", &reply_plan, true, false),

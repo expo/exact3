@@ -78,7 +78,10 @@ component App
                 true,
                 false,
                 None,
-                super::super::BuildAction::RecordSwift(&mut flags),
+                super::super::BuildAction::RecordSwift {
+                    selection: &mut flags,
+                    archive: None,
+                },
                 None,
             )?;
             let link_map = fs::read(product.bundle.parent().unwrap().join("link.map"))
@@ -147,7 +150,10 @@ component App
             true,
             false,
             None,
-            super::super::BuildAction::RecordSwift(&mut flags),
+            super::super::BuildAction::RecordSwift {
+                selection: &mut flags,
+                archive: None,
+            },
             None,
         )?;
         let map = fs::read(navigation.bundle.parent().unwrap().join("link.map"))

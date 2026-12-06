@@ -7,7 +7,7 @@ type Session =
 use exact_engine_api::{Answered as Asked, Cause, Engine, Event, Question};
 use exact_kernel::StyleId;
 use exact_loader::Exchange;
-use exact_session_host::{Answered, Applied, Record, Through, Ticket, Verdict, Work};
+use exact_session_host::{Answered, Applied, Located, Record, Through, Ticket, Verdict, Work};
 use exact_style::StyleRead;
 use serde_json::{json, Value};
 use std::{ffi::c_void, slice};
@@ -242,6 +242,27 @@ impl Listener {
             }
             Record::SelectNode(_) | Record::Selected { .. } | Record::PublishedSite(_) => {
                 return Err("published sites and selection require engine or web".into())
+            }
+            Record::MountedAt {
+                place,
+                source_revision,
+                ..
+            } => {
+                let engine = &s.engine()?.engine;
+                if !source_revision.is_empty() {
+                    engine.check_contract_revision(&source_revision, &place.file)?;
+                }
+                let located = place
+                    .col
+                    .and_then(|col| engine.mounted_at(&place.file, place.line, col))
+                    .map(|(at, sites, nodes)| Located {
+                        file: at.path,
+                        range: at.range,
+                        position: at.position,
+                        sites,
+                        nodes,
+                    });
+                Answered::Located(located)
             }
             Record::Mounted(sites) => Answered::Mounted(s.engine()?.engine.mounted(&sites)),
             Record::Revisions => Answered::Revisions,

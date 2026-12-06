@@ -195,4 +195,4 @@ fn automatic_columns_with_gaps_lay_out_alike_in_both_engines() {
 
 /// The programs this family admits on each catalogue: default, native, fields, native
 /// with typography, images.
-const PINNED: [Option<usize>; 5] = [Some(869); 5];
+const PINNED: [Option<usize>; 5] = [Some(935); 5];

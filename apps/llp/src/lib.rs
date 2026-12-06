@@ -3,6 +3,11 @@
 
 pub mod corpus;
 
+/// Build-time generated product links for `apps/llp/terminal.contract`.
+pub mod terminal_links {
+    include!(concat!(env!("OUT_DIR"), "/terminal_links.rs"));
+}
+
 use corpus::{count_ci, scan_corpus, Entry};
 use exact_markdown::Segment;
 use exact_plan::Value;

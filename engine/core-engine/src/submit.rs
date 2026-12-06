@@ -33,7 +33,7 @@ impl Receiver {
     /// Prepare the displayed strings and identify retired mounts. Retire them only
     /// after the publisher accepts these tables.
     #[cfg(exact_native)]
-    pub fn hold_text<const DATA: bool, const SELECT: u16>(
+    pub fn hold_text<const DATA: bool, const SELECT: u32>(
         &mut self,
         tables: &mut exact_scene::Tables,
         numbers: &exact_core::scene_names::NodeNumbers,
@@ -145,7 +145,7 @@ pub(super) fn field_flags(plan: &Plan, site: exact_core_plan::Site) -> u32 {
     flags
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16> ShownInputs
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> ShownInputs
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -195,7 +195,7 @@ where
         self.enqueue(event, secure, true)
     }
 }
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,

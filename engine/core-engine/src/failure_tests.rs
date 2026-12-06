@@ -745,14 +745,8 @@ fn secure_field_sites_mask_plain_and_captured_turns() {
     for captured in [false, true] {
         let mut host = Host::new(&evaluator);
         let links = exact_core_link::DYNAMIC;
-        host.engine.sites = publication::Sites::new(
-            std::rc::Rc::new(secure.clone()),
-            &report.used,
-            links.clips,
-            links.regions,
-            links.columns,
-        )
-        .unwrap();
+        host.engine.sites =
+            publication::Sites::new(std::rc::Rc::new(secure.clone()), &report.used, links).unwrap();
         host.engine.open("/").unwrap();
         host.apply(&Op::Present);
         let identity = captured.then(|| host.engine.shown_identity());

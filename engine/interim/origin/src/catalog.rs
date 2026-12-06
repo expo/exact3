@@ -174,7 +174,7 @@ impl Parts {
             id,
             fields,
             key,
-            projected: declaration
+            projected: plan
                 .projected_order()
                 .map(|(field, descending)| (field_number(field.0 - start), descending)),
             second_key,

@@ -267,15 +267,8 @@ impl Recorded {
             unwind_after_held_commit: self.plan.unwind_after_held_commit,
         }
     }
-}
 
-impl StoreDirectory for Recorded {
-    type Handle = Handle;
-    fn open(&self, dir: &Path, epoch: Epoch) -> Result<Handle, Refusal> {
-        self.log.push("open");
-        self.inner.open(dir, epoch).map(|h| self.handle(h))
-    }
-    fn open_next(&self, dir: &Path) -> Result<(Handle, Epoch), Refusal> {
+    fn before_next(&self, dir: &Path) -> Result<(), Refusal> {
         self.log.push("open_next");
         if let Some(gate) = &self.plan.hold {
             gate.wait();
@@ -285,9 +278,33 @@ impl StoreDirectory for Recorded {
             let (extra, _) = self.inner.open_next(dir)?;
             self.inner.close(extra)?;
         }
+        Ok(())
+    }
+}
+
+impl StoreDirectory for Recorded {
+    type Handle = Handle;
+    fn open(&self, dir: &Path, epoch: Epoch) -> Result<Handle, Refusal> {
+        self.log.push("open");
+        self.inner.open(dir, epoch).map(|h| self.handle(h))
+    }
+    fn open_next(&self, dir: &Path) -> Result<(Handle, Epoch), Refusal> {
+        self.before_next(dir)?;
         let (handle, epoch) = self.inner.open_next(dir)?;
         Ok((self.handle(handle), epoch))
     }
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut exact_store_api::Admission<'_>,
+    ) -> Result<Option<(Self::Handle, Epoch)>, Refusal> {
+        self.before_next(dir)?;
+        Ok(self
+            .inner
+            .open_next_when(dir, admit)?
+            .map(|(handle, epoch)| (self.handle(handle), epoch)))
+    }
+
     fn close(&self, mut store: Handle) -> Result<(), Refusal> {
         let inner = store.inner.take().expect("an open handle");
         store.release(inner, "close", |inner| self.inner.close(inner))

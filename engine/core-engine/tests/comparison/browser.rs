@@ -302,7 +302,12 @@ fn table() -> String {
             Err((class, reason)) => (class, "-".into(), reason),
         };
         let name = case[0].as_str().unwrap();
-        out += &format!("{file}/{name}\t{class}\t{fields}\t{detail}\n");
+        out += &format!("{file}/{name}\t{class}\t{fields}");
+        if !detail.is_empty() {
+            out.push('\t');
+            out.push_str(&detail);
+        }
+        out.push('\n');
     }
     out
 }

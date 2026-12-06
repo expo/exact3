@@ -36,14 +36,14 @@ exact_core_plan::Links {
     exact_core_eval::Step { run: exact_core_eval::op::field, pc: 5, operand: 1 },
     exact_core_eval::Step { run: exact_core_eval::op::finish, pc: 8, operand: 0 },
 ]).to_vec()),
-        [6, 0, 0, 0, 0, 33, 15, 12, 0, 0, 33, 4, 40] => Ok((&[
+        [6, 0, 0, 0, 0, 33, 16, 12, 0, 0, 33, 4, 40] => Ok((&[
     exact_core_eval::Step { run: exact_core_eval::op::load_slot, pc: 0, operand: 0 },
     exact_core_eval::Step { run: exact_core_eval::calls::top, pc: 5, operand: 1 },
     exact_core_eval::Step { run: exact_core_eval::op::field, pc: 7, operand: 0 },
     exact_core_eval::Step { run: exact_core_eval::calls::to_string, pc: 10, operand: 1 },
     exact_core_eval::Step { run: exact_core_eval::op::finish, pc: 12, operand: 0 },
 ]).to_vec()),
-        [10, 0, 0, 12, 0, 0, 6, 0, 0, 0, 0, 33, 15, 12, 0, 0, 21, 30, 32, 0, 0, 0, 2, 25, 0, 0, 0, 29, 37, 0, 0, 0, 2, 27, 0, 0, 0, 40] => Ok((&[
+        [10, 0, 0, 12, 0, 0, 6, 0, 0, 0, 0, 33, 16, 12, 0, 0, 21, 30, 32, 0, 0, 0, 2, 25, 0, 0, 0, 29, 37, 0, 0, 0, 2, 27, 0, 0, 0, 40] => Ok((&[
     exact_core_eval::Step { run: exact_core_eval::op::item, pc: 0, operand: 0 },
     exact_core_eval::Step { run: exact_core_eval::op::field, pc: 3, operand: 0 },
     exact_core_eval::Step { run: exact_core_eval::op::load_slot, pc: 6, operand: 0 },
@@ -87,9 +87,10 @@ exact_core_plan::Links {
         31 if b.written == true && v.as_str() == Some("flex") => Some(Set(Display(exact_core::style_ir::Display::Flex))),
         31 if b.written == true && v.as_str() == Some("none") => Some(Set(Display(exact_core::style_ir::Display::None))),
         66 if b.written == true && v.as_str() == Some("italic") => Some(Set(Keyword(1))),
-        _ => None, } }, bind: Some(exact_core_plan::bind_guarded_style), metric: None, baked: Some(exact_core_plan::baked::prepare_guarded), paint: None }),
+        _ => None, } }, bind: Some(exact_core_plan::bind_guarded_style), metric: None, baked: Some(exact_core_plan::baked::prepare_guarded), paint: None, grid: None, insets: None, typography: None }),
     data: None,
     fetches: None,
     theme: None,
     columns: None,
+    native: None,
 }

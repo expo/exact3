@@ -223,6 +223,14 @@ fn find_by_test_id(runner: &Runner<StubData>, target: &str) -> Option<ViewId> {
 
 /// Both runners publish the same tree and commands, or `at` names the difference.
 fn same(a: &mut Runner<StubData>, b: &mut Runner<StubData>, at: &str) -> Result<(), String> {
+    for runner in [&*a, &*b] {
+        let with_uses = runner.sites_with_uses().into_iter().map(|(site, _)| site);
+        if !runner.sites_all().into_iter().eq(with_uses) {
+            return Err(format!(
+                "{at}: mounted site paths differ when caller IDs are requested"
+            ));
+        }
+    }
     let (sa, sb) = (snap_tree(a), snap_tree(b));
     if sa != sb {
         return Err(format!(

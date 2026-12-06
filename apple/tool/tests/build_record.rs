@@ -10,7 +10,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
-    time::Instant,
+    time::{Instant, SystemTime},
 };
 
 const TEST: &str = "resident_build_records_the_selected_archive";
@@ -23,6 +23,36 @@ impl Drop for Scratch {
             fs::remove_dir_all(&self.0).unwrap();
         }
     }
+}
+
+/// A directory no earlier run can have left behind: a recycled process id gets a new name.
+fn fresh_scratch(parent: &str, prefix: &str) -> Scratch {
+    let parent = root().join(parent);
+    fs::create_dir_all(&parent).unwrap();
+    let started = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    for attempt in 0u32.. {
+        let name = format!("{prefix}-{}-{started}-{attempt}", std::process::id());
+        match fs::create_dir(parent.join(&name)) {
+            Ok(()) => return Scratch(parent.join(name)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => panic!("create {}: {error}", parent.join(name).display()),
+        }
+    }
+    unreachable!("the attempts are unbounded")
+}
+
+/// Cargo's intermediates for this run's key, which its checked build marked reusable. The run's
+/// wrapper path makes the key, and so the directory, its own.
+fn verified_inputs(publication: &exact_session_host::BuildPublication) -> Scratch {
+    let inputs = root()
+        .join("target/skelios")
+        .join(&publication.selection["catalogue"])
+        .join(format!("inputs-{}", publication.cache_key));
+    assert!(inputs.join("verified").is_file(), "{}", inputs.display());
+    Scratch(inputs)
 }
 
 fn steps(record: &BuildRecord) -> Vec<(&str, BuildStatus)> {
@@ -123,6 +153,7 @@ fn calls_record(dir: &Path) {
     let record = cold.build();
     let publication = record.publication.as_ref().unwrap();
     assert_eq!(record.steps[2].status, BuildStatus::Rebuilt);
+    let _inputs = verified_inputs(publication);
     let cache = Scratch(
         PathBuf::from(std::env::var_os("HOME").unwrap())
             .join(".cache/exact3/ios-development")
@@ -203,6 +234,7 @@ fn walk(dir: &Path) {
     let initial = product.build();
     let publication = initial.publication.as_ref().unwrap();
     assert_eq!(publication.cache_key, key);
+    let _inputs = verified_inputs(publication);
     let files = catalogue_files(&cache.0);
     assert!(files.contains(Path::new("executable.sha256")), "{files:?}");
     assert!(
@@ -331,11 +363,10 @@ fn resident_build_records_the_selected_archive() {
         );
         return;
     }
-    let scratch = Scratch(root().join(format!("target/build-why-{}", std::process::id())));
-    fs::create_dir_all(&scratch.0).unwrap();
+    // The warm phases run in the child below and share this invocation's directory.
+    let scratch = fresh_scratch("target/skelios", "build-why");
     let compiler = scratch.0.join("rustc-workspace");
-    // Cargo distinguishes workspace artifacts by wrapper identity. This forwards
-    // to the real compiler and makes the cold decision repeatable.
+    // A distinct wrapper gives the fixture its own resident publication key.
     fs::write(
         &compiler,
         "#!/bin/sh\ncase \"$1\" in -*) exec rustc \"$@\";; esac\nexec \"$@\"\n",
@@ -388,7 +419,7 @@ exec "$EXACT_TEST_REAL_CARGO" "$@"
 }
 
 fn competing_resident_stamp_is_refused() {
-    let scratch = Scratch(root().join(format!("target/build-collision-{}", std::process::id())));
+    let scratch = fresh_scratch("target", "build-collision");
     let app = scratch.0.join("app");
     fs::create_dir_all(&app).unwrap();
     fs::write(

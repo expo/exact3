@@ -27,6 +27,18 @@ impl StoreDirectory for Directory {
         self.created.borrow_mut().insert(path.to_path_buf());
         Ok(opened)
     }
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut exact_store_api::Admission<'_>,
+    ) -> Result<Option<(Self::Handle, Epoch)>, Refusal> {
+        let opened = NativeDirectory::new(1, Default::default()).open_next_when(dir, admit)?;
+        if opened.is_some() {
+            self.created.borrow_mut().insert(dir.to_path_buf());
+        }
+        Ok(opened)
+    }
+
     fn close(&self, h: Handle) -> Result<(), Refusal> {
         NativeDirectory::new(1, Default::default()).close(h)
     }

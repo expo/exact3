@@ -59,4 +59,5 @@ exact_core_plan::Links {
     fetches: Some(exact_core_fetch::listing(exact_core_fetch::FETCHES, |p, row, ty, body, held| exact_core_fetch::listed(p, row, ty, body, held, |_, resource| matches!(resource, 0)))),
     theme: None,
     columns: None,
+    native: None,
 }

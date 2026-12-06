@@ -799,6 +799,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-android-hello"
+version = "0.1.0"
+dependencies = [
+ "exact-android-session",
+ "exact-engine-interim",
+ "exact-kernel",
+ "exact-motion",
+ "exact-plan",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "exact-android-session"
 version = "0.1.0"
 dependencies = [
@@ -834,9 +846,11 @@ dependencies = [
 name = "exact-android-tool"
 version = "0.1.0"
 dependencies = [
+ "exact-piece-table",
  "libc",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "toml 0.8.23",
 ]
@@ -1157,6 +1171,7 @@ dependencies = [
  "exact-store-sqlite",
  "exact-store-web",
  "rusqlite",
+ "sha2 0.10.9",
  "tempfile",
 ]
 
@@ -1393,6 +1408,7 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "exact-runner",
+ "exact-scene",
  "libm",
  "serde_json",
 ]
@@ -2464,10 +2480,12 @@ dependencies = [
  "exact-plan",
  "exact-runner",
  "exact-store-api",
+ "exact-store-faults",
  "exact-store-file-host",
  "exact-store-memory",
  "exact-store-sqlite",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
 ]
 
@@ -3777,14 +3795,22 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "contract",
+ "exact-core",
  "exact-core-engine",
+ "exact-core-eval",
+ "exact-core-fetch",
+ "exact-core-layout",
  "exact-core-link",
  "exact-core-plan",
  "exact-engine-api",
+ "exact-js-api",
+ "exact-js-ibex",
+ "exact-js-value",
  "exact-markdown",
  "exact-plan",
  "exact-scene",
  "exact-style-api",
+ "exact-terminal",
  "libc",
  "png",
  "rustix",
@@ -3897,10 +3923,8 @@ name = "exact-vim"
 version = "0.1.0"
 dependencies = [
  "contract",
- "exact-js-api",
- "exact-js-ibex",
+ "exact-core-link",
  "exact-js-ibex-compile",
- "exact-js-value",
  "exact-plan",
  "exact-terminal",
 ]
@@ -4172,6 +4196,7 @@ name = "harness-terminal"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-link",
  "exact-markdown",
  "exact-plan",
  "exact-terminal",
@@ -4945,6 +4970,7 @@ name = "llp-terminal"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-link",
  "exact-markdown",
  "exact-plan",
  "exact-terminal",
@@ -6724,10 +6750,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
+name = "tui-fire"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core-link",
+ "exact-plan",
+ "exact-terminal",
+]
+
+[[package]]
 name = "tui-git"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-link",
  "exact-plan",
  "exact-terminal",
 ]
@@ -6737,6 +6774,7 @@ name = "tui-kanban"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-link",
  "exact-plan",
  "exact-terminal",
  "serde",
@@ -6748,6 +6786,7 @@ name = "tui-log"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-link",
  "exact-plan",
  "exact-terminal",
  "serde_json",
@@ -6758,6 +6797,7 @@ name = "tui-monitor"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-link",
  "exact-plan",
  "exact-terminal",
 ]

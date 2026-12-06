@@ -33,6 +33,9 @@ mod publication;
 #[cfg(not(exact_native))]
 mod publisher;
 mod refusal;
+#[cfg_attr(exact_core_no_std, path = "stacking_absent.rs")]
+mod stacking;
+mod viewport;
 pub use refusal::ActionRefusal;
 mod routing;
 pub use routing::checked as session_routes;
@@ -106,12 +109,13 @@ pub struct CoreEngine<
     const DATA: bool = true,
     const EDITS: bool = true,
     const ROUTES: bool = true,
-    const SELECT: u16 = { u16::MAX },
+    const SELECT: u32 = { u32::MAX },
 > {
     /// Shared with the session and the sites: the engine borrows nothing from its caller.
     plan: Rc<Plan>,
     viewport: Constraints,
     viewport_points: Option<[f32; 2]>,
+    insets: [i32; 4],
     /// The host's body font, which the session's roots are styled at.
     body: BodyFont,
     links: Links,
@@ -263,6 +267,15 @@ fn measure_paragraph(strut: exact_kernel::TextStyle) -> exact_kernel::text::Para
     }
 }
 
+#[cfg(not(exact_core_no_std))]
+fn field_white_space(field: bool, authored: exact_kernel::WhiteSpace) -> exact_kernel::WhiteSpace {
+    if field && !authored.model().preserves() {
+        exact_kernel::WhiteSpace::PreWrap
+    } else {
+        authored
+    }
+}
+
 /// The kernel's request for one run of resolved text: the size, effective weight and line
 /// height the core resolved, on the default style.
 #[cfg(not(exact_core_no_std))]
@@ -280,6 +293,7 @@ fn measure_points(
             font_family: r.face.family,
             font_variant_numeric: r.face.numeric,
             line_height: r.leading,
+            letter_spacing: f32::from_bits(r.typography.spacing),
             ..base
         };
         let direction = match r.direction {
@@ -298,22 +312,29 @@ fn measure_points(
                 strut: style,
                 direction,
                 text_align: alignment.physical(direction),
-                white_space: if r.field {
-                    exact_kernel::WhiteSpace::PreWrap
-                } else {
-                    match r.white_space {
-                        1 => exact_kernel::WhiteSpace::Nowrap,
-                        2 => exact_kernel::WhiteSpace::Pre,
-                        3 => exact_kernel::WhiteSpace::PreWrap,
-                        4 => exact_kernel::WhiteSpace::PreLine,
-                        _ => plain.white_space,
-                    }
-                },
-                text_overflow: if r.text_overflow == 1 {
+                line_clamp: r.typography.clamp,
+                text_overflow: if r.typography.overflow != 0 {
+                    exact_kernel::TextOverflow::from_wire(r.typography.overflow).unwrap_or_default()
+                } else if r.text_overflow == 1 {
                     exact_kernel::TextOverflow::Ellipsis
                 } else {
                     plain.text_overflow
                 },
+                white_space: field_white_space(
+                    r.field,
+                    if r.typography.whitespace != 0 {
+                        exact_kernel::WhiteSpace::from_wire(r.typography.whitespace)
+                            .unwrap_or_default()
+                    } else {
+                        match r.white_space {
+                            1 => exact_kernel::WhiteSpace::Nowrap,
+                            2 => exact_kernel::WhiteSpace::Pre,
+                            3 => exact_kernel::WhiteSpace::PreWrap,
+                            4 => exact_kernel::WhiteSpace::PreLine,
+                            _ => plain.white_space,
+                        }
+                    },
+                ),
                 ..plain
             },
             width: if r.min_content {
@@ -410,7 +431,7 @@ fn after(
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -482,6 +503,7 @@ where
             viewport_points: (DATA && used.contains_key("resource.exactViewport"))
                 .then_some([host.viewport.width, host.viewport.height]),
             viewport: sample.0,
+            insets: [0; 4],
             body: sample.1,
             links,
             measure: measure_points(host.platform),
@@ -497,13 +519,7 @@ where
             clock: None,
             scene,
             generation,
-            sites: publication::Sites::new(
-                shared.clone(),
-                used,
-                links.clips,
-                links.regions,
-                links.columns,
-            )?,
+            sites: publication::Sites::new(shared.clone(), used, links)?,
             admitted,
             numbers: Default::default(),
             last: None,
@@ -699,7 +715,7 @@ fn sample(v: Viewport) -> Result<Option<(Constraints, BodyFont)>, LayoutRefusalK
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16> Engine
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Engine
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -845,60 +861,12 @@ where
 
     /// Queued input runs first; a refused sample then leaves the viewport and publication.
     fn resize(&mut self, viewport: Viewport) -> Verdict {
-        self.drain();
-        self.resize_refused = None;
-        let (next, body) = match sample(viewport) {
-            Ok(Some(sample)) => sample,
-            Ok(None) => return Verdict::AppRefused,
-            // No turn runs: the sample is refused under the range's name.
-            Err(key) => {
-                self.resize_refused = Some(key);
-                return Verdict::AppRefused;
-            }
-        };
-        let points = [viewport.width, viewport.height];
-
-        if next == self.viewport
-            && body == self.body
-            && self.viewport_points.is_none_or(|old| points == old)
-        {
-            return Verdict::Accepted;
+        let result = self.resize_viewport::<false>(viewport, None);
+        if result == Verdict::Idle {
+            Verdict::Accepted
+        } else {
+            result
         }
-        if let Some(session) = &mut self.session {
-            let resized = session.resize_sample(&self.sites.roots, next, body, points);
-            if let Err(error) = resized {
-                let exact_core_plan::ActionError::Core(e) = error else {
-                    return Verdict::AppRefused;
-                };
-                if let CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) = e
-                {
-                    self.resize_refused = Some(key);
-                }
-                return Verdict::CommitRefused;
-            }
-            // The host sample issues work outside an input turn. Its carrier queues are
-            // drained normally; the next action records only its own effects.
-            let width_changed =
-                ROUTES && routing::width_class(next) != routing::width_class(self.viewport);
-            if width_changed {
-                routing::reproject::<DATA, ROUTES, SELECT>(
-                    &self.plan,
-                    session,
-                    next,
-                    &mut self.url,
-                    &mut self.entries,
-                    &self.covered,
-                );
-            }
-            if DATA && self.viewport_points.is_some() {
-                self.work_events();
-            }
-            self.publication.changed(width_changed);
-        }
-        self.viewport_points = self.viewport_points.map(|_| points);
-        self.viewport = next;
-        self.body = body;
-        Verdict::Accepted
     }
 
     fn acknowledge(&mut self, shown: Acknowledgement) -> Verdict {
@@ -984,6 +952,7 @@ where
         inputs.measure = Some(self.measure.clone());
         inputs.body = self.body;
         inputs.viewport_points = self.viewport_points;
+        inputs.insets = self.insets;
         let opened = self.admitted.boot(inputs, self.viewport, &canonical, 0.);
         let mut session = opened.map_err(|detail| {
             let cause = Cause::Open(canonical.clone());
@@ -1074,7 +1043,7 @@ where
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16> Deadlines
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Deadlines
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -1101,7 +1070,7 @@ where
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -1147,7 +1116,7 @@ where
                     || c.updated.iter().any(keyed)
             });
         let projection = match (change, &self.last) {
-            (Some(change), Some(last)) if structural => {
+            (Some(change), Some(last)) if structural && !self.sites.stacking => {
                 match self
                     .sites
                     .structure(core, &numbers, last, change, &self.entries.rows)?
@@ -1164,7 +1133,9 @@ where
                         .project::<EDITS>(core, &self.entries, &mut numbers)?,
                 }
             }
-            (Some(change), Some(last)) => {
+            (Some(change), Some(last))
+                if !structural && self.sites.keeps_stacking(core, last, &change.updated) =>
+            {
                 let frame = |row: &_| core.host_frame(row);
                 self.sites.update(
                     core,
@@ -1247,7 +1218,7 @@ where
                     || c.updated.iter().any(keyed)
             });
         let (change, last) = match (change, &self.last) {
-            (Some(change), Some(last)) if structural => {
+            (Some(change), Some(last)) if structural && !self.sites.stacking => {
                 let rows = &self.entries.rows;
                 let built = (self.sites).structure(core, &self.numbers, last, change, rows)?;
                 (None, built.map(|b| (b, last)))
@@ -1328,7 +1299,7 @@ where
 }
 
 #[cfg(test)]
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,

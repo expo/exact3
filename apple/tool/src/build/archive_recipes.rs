@@ -17,7 +17,7 @@ fn rust_archive_in(target: &str, directory: &str, package: &str) -> Vec<String> 
         "--target-dir",
         directory,
         "--config",
-        "apple/tool/release.toml",
+        catalogue::RELEASE_CONFIG,
     ])
 }
 

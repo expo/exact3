@@ -27,11 +27,12 @@ pub trait DataPath {
     fn clock_due(&mut self, by_ms: Option<f64>) -> Option<Verdict>;
     fn live_due(&mut self, arrival_ms: f64);
     fn released_http(&mut self) -> Vec<Work<Capability>>;
+    fn released_calls(&mut self) -> Vec<Call<Capability>>;
     fn cancelled_work(&mut self) -> Vec<Ticket>;
     fn work_events(&mut self) -> exact_core_plan::WorkEvents;
 }
 
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u16> DataPath
+impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     for CoreEngine<false, EDITS, ROUTES, SELECT>
 {
     fn deliver_reply(&mut self, _: &Capability, _: Reply) -> Verdict {
@@ -47,6 +48,9 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u16> DataPath
     fn released_http(&mut self) -> Vec<Work<Capability>> {
         Vec::new()
     }
+    fn released_calls(&mut self) -> Vec<Call<Capability>> {
+        Vec::new()
+    }
     fn cancelled_work(&mut self) -> Vec<Ticket> {
         Vec::new()
     }
@@ -55,7 +59,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u16> DataPath
     }
 }
 
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u16> DataPath
+impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     for CoreEngine<true, EDITS, ROUTES, SELECT>
 {
     fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict {
@@ -120,6 +124,9 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u16> DataPath
     fn released_http(&mut self) -> Vec<Work<Capability>> {
         CoreEngine::released_http(self)
     }
+    fn released_calls(&mut self) -> Vec<Call<Capability>> {
+        Calls::take_calls(self)
+    }
     fn cancelled_work(&mut self) -> Vec<Ticket> {
         self.session
             .as_mut()
@@ -132,7 +139,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u16> DataPath
     }
 }
 
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u16>
+impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<true, EDITS, ROUTES, SELECT>
 {
     fn drive_due(&mut self, end: f64) -> Verdict {
@@ -419,7 +426,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u16>
     }
 }
 
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u16> Calls
+impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> Calls
     for CoreEngine<true, EDITS, ROUTES, SELECT>
 {
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {

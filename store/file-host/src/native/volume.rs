@@ -105,8 +105,21 @@ pub(crate) struct Volume {
     pub(super) handles: super::handles::Handles,
     /// The live log's written room ahead of its end.
     pub(super) fill: super::fill::Fill,
+    /// Admissions a check refuses as full before they look at the log, while above zero.
+    #[cfg(any(test, feature = "observe"))]
+    pub(super) exhausted: std::sync::Arc<std::sync::atomic::AtomicU32>,
     // Drop the store files before releasing the lease.
     lease: Lease,
+}
+/// A failure once the selector names the store: a reopen may find it, so running out of
+/// space is no definite answer, and the outcome is unknown.
+fn unknown_outcome(error: io::Error) -> io::Error {
+    match error.kind() {
+        io::ErrorKind::StorageFull => io::Error::other(format!(
+            "the store's selector is published and the store may be found on reopen: {error}"
+        )),
+        _ => error,
+    }
 }
 /// The host's names inside an incarnation besides `0`, matched exactly: `l` or `r`
 /// followed by a decimal number without leading zeros. No other name is the host's: the
@@ -182,6 +195,8 @@ impl Volume {
             witness: Default::default(),
             handles: super::handles::Handles::new(),
             fill: Default::default(),
+            #[cfg(any(test, feature = "observe"))]
+            exhausted: Default::default(),
         })
     }
     /// Reads the store the selector names, refusing an epoch below the root's before
@@ -297,6 +312,10 @@ impl Volume {
         v.show_manifest()?;
         Ok(v)
     }
+    pub(super) fn reload(self, epoch: Epoch) -> Result<Self, Refusal> {
+        Self::load(self.dir, self.selector, self.lease, self.names, epoch)
+    }
+
     /// The engine sees the selected layout's logical segments. Their numbers need not
     /// be those of the files that hold them.
     pub(super) fn show_manifest(&mut self) -> Result<(), Refusal> {
@@ -380,6 +399,15 @@ impl Volume {
     /// commit that would take the live file past 11 MiB waits for its replacement (LLP
     /// 1172.026.004.002.003 §4).
     pub fn admit(&mut self, record: u64) -> Result<(), Refusal> {
+        #[cfg(any(test, feature = "observe"))]
+        const ORDER: std::sync::atomic::Ordering = std::sync::atomic::Ordering::Relaxed;
+        #[cfg(any(test, feature = "observe"))]
+        if (self.exhausted)
+            .fetch_update(ORDER, ORDER, |left| left.checked_sub(1))
+            .is_ok()
+        {
+            return Err(Refusal::Full);
+        }
         let live = self.live_file();
         // Two units stay free for the next floor and its copy, owed or a close's.
         let kept = super::log::FLOOR_RESERVE;
@@ -658,12 +686,11 @@ impl Volume {
         (self.anchor, self.first_head) = (Some(slot), Some(head));
         Ok(())
     }
-    /// Creation's steps 3 to 6 (§5), once the engine has written and synced the first log:
+    /// Creation's steps 3 and 4 (§5), once the engine has written and synced the first log:
     /// a root without `selected` with its first head in the slots file, synced, then the
     /// staged incarnation's directory; the incarnation renamed to `active` and the
-    /// partition directory synced; the selector; then the root recording it, synced, and
-    /// its first head.
-    pub fn complete(&mut self, active: PathBuf) -> io::Result<()> {
+    /// partition directory synced. No selector names it yet.
+    pub fn stage(&mut self, active: PathBuf) -> io::Result<()> {
         self.creating = false;
         let stated = |m: &Vec<u8>| manifest_files(m).ok();
         let (_, runs, logs, _, next) = (self.manifests.iter())
@@ -698,10 +725,25 @@ impl Volume {
             e.path = active.join(e.path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
         }
         self.dir = active;
+        Ok(())
+    }
+    /// Creation's steps 5 and 6: the selector; then the root recording it, synced, and its
+    /// first head.
+    pub fn select(&mut self) -> io::Result<()> {
+        let partition = self.dir.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let (partition, selector) = (partition.to_owned(), selector_bytes(self.selector));
         if !self.seeded("SelectorFirst") {
-            self.publish_selector(&partition, &selector)?;
+            if let Err(error) = self.publish_selector(&partition, &selector) {
+                // Once `selector` names this store, a reopen may find it; a selector absent
+                // or naming another, as destroy finds the old one, leaves the answer definite.
+                return Err(match fs::read(partition.join("selector")) {
+                    Ok(named) if named != selector => error,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => error,
+                    _ => unknown_outcome(error),
+                });
+            }
         }
-        self.certify_then(false)
+        self.certify_then(false).map_err(unknown_outcome)
     }
     /// A manifest's publication. A freeze's writes no root: its segment frame, or the
     /// replacement its first write made, is all it writes (LLP 1172.026.004.002.003 §4). An

@@ -44,22 +44,22 @@ admission! {
         NavigationGrabber,
         NavigationHistory,
     }
+    native_readers {
+        (1, [Autocapitalize, Autocomplete, Autocorrect, EnterKeyHint, InputMode]),
+        (2, [ViewportFit]),
+        (8, [DisabledStyled]),
+        (16, [Closedby]),
+        (32, [Destructive, AlertPart, Commandfor, Command]),
+    }
+    scene_readers {
+        (4, [HeadTitle]),
+    }
     native_tables {
-        Autocapitalize,
-        Autocomplete,
-        Autocorrect,
-        EnterKeyHint,
-        InputMode,
-        ViewportFit,
-        HeadTitle,
         Popovertarget,
         Popovertargetaction,
-        Commandfor,
-        Command,
-        Closedby,
-        Destructive,
-        AlertPart,
-        DisabledStyled,
+    }
+    scene_nodes {
+        Head => Metadata,
     }
     constructs {
         ("style-binding.implied", Metadata),
@@ -138,6 +138,7 @@ admission! {
         ("style.placeholder_color", PlaceholderColour),
         ("style.overflow_x", Style(P::OVERFLOW_X)),
         ("style.overflow_y", Style(P::OVERFLOW_Y)),
+        ("layout.positioned-paint-order", Metadata),
         ("style.position_type", Style(P::POSITION)),
         ("style.top", Style(P::TOP)),
         ("style.right", Style(P::RIGHT)),
@@ -153,6 +154,13 @@ admission! {
         ("style.text_color", Style(P::COLOR)),
         ("style.direction", Style(P::DIRECTION)),
         ("style.display", Style(P::DISPLAY)),
+        ("style.pointer_events", Style(P::POINTER_EVENTS)),
+        ("style.letter_spacing", Style(P::LETTER_SPACING)),
+        ("style.line_clamp", Style(P::LINE_CLAMP)),
+        ("style.white_space", Style(P::WHITE_SPACE)),
+        ("style.text_overflow", Style(P::TEXT_OVERFLOW)),
+        ("style.text_decoration_line", Style(P::TEXT_DECORATION)),
+        ("style.grid_template_columns", Style(P::GRID_COLUMNS)),
         ("style.flex_direction", Style(P::FLEX_DIRECTION)),
         ("style.justify_content", Style(P::JUSTIFY)),
         ("style.align_content", Style(P::ALIGN_CONTENT)),
@@ -231,6 +239,17 @@ admission! {
     // loader holds it.
     guards {
         (Display, Top),
+        (TextColor, First),
+        (BackgroundColor, First),
+        (FontWeight, First),
+        (BorderWidthTop, First),
+        (BorderWidthRight, First),
+        (BorderWidthBottom, First),
+        (BorderWidthLeft, First),
+        (BorderColorTop, First),
+        (BorderColorRight, First),
+        (BorderColorBottom, First),
+        (BorderColorLeft, First),
     }
     lists {
         ("node.List", Node(LayoutKind::Scroll)),

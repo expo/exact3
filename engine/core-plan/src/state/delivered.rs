@@ -15,7 +15,7 @@ use exact_plan::{Items, NodesId, RegionKind, TypeKind};
 
 /// The plan has a region that matches at the places of a delivered list
 /// ([`delivered_regions`]). Above the bits of the rows with no unit.
-pub const DELIVERED: u16 = 2048;
+pub const DELIVERED: u32 = 2048;
 const _: () = assert!(crate::UNREAD_ROWS < DELIVERED && crate::LISTS < DELIVERED);
 
 /// The plan's keyed regions that match at the places of a delivered list, each with the
@@ -35,7 +35,14 @@ pub fn delivered_regions(p: &Plan) -> Vec<(u32, u32)> {
         });
         (fed && delivered::own(p.code(row.key))).then_some((region, resource))
     };
-    kept(p).into_iter().filter_map(fed).collect()
+    let mut retained: BTreeSet<_> = kept(p).into_iter().collect();
+    if crate::lists::uses_window(p) {
+        retained.extend(p.regions.iter().enumerate().filter_map(|(id, row)| {
+            (row.kind == RegionKind::Each && crate::lists::enabled(p, row.parent?))
+                .then_some(id as u32)
+        }));
+    }
+    retained.into_iter().filter_map(fed).collect()
 }
 
 /// Whether the plan has a region that matches at the places of a delivered list.
@@ -111,7 +118,7 @@ pub fn delivered_interval(
 /// they name is not as they have it, since matching trusts the region's number. Each body of a
 /// plan asked here is linked, and its regions have an interval.
 #[inline(always)]
-pub(crate) fn admitted<const SELECT: u16>(
+pub(crate) fn admitted<const SELECT: u32>(
     p: &Plan,
     links: &crate::Links,
     mut a: crate::Admission,
@@ -237,7 +244,7 @@ impl State {
 /// The mutations whose sources a session reserves: the plan's, and after them one for a
 /// landing.
 #[inline(always)]
-pub(super) fn mutations<const DATA: bool, const SELECT: u16>(p: &Plan) -> usize {
+pub(super) fn mutations<const DATA: bool, const SELECT: u32>(p: &Plan) -> usize {
     match (DATA, SELECT & DELIVERED) {
         (false, _) => 0,
         (true, 0) => p.mutations.len(),
@@ -245,7 +252,7 @@ pub(super) fn mutations<const DATA: bool, const SELECT: u16>(p: &Plan) -> usize 
     }
 }
 /// A new session's source of a landing, where `mask` is of the links that name its lists.
-pub(super) fn named(state: &mut State, plan: &Plan, mask: u16) {
+pub(super) fn named(state: &mut State, plan: &Plan, mask: u32) {
     if mask & DELIVERED != 0 {
         state.set_landing(plan, NAMED);
     }
@@ -299,7 +306,7 @@ type Stage = fn(
     Answer,
 ) -> Result<(), CoreFault>;
 #[inline(always)]
-pub(super) const fn staged<const SELECT: u16>() -> Stage {
+pub(super) const fn staged<const SELECT: u32>() -> Stage {
     if SELECT & DELIVERED == 0 {
         data::stage_reply
     } else {
@@ -333,7 +340,7 @@ fn stage_reply(
     Ok(())
 }
 
-impl<const SELECT: u16> Session<true, SELECT> {
+impl<const SELECT: u32> Session<true, SELECT> {
     /// What the target of a reply holds.
     #[inline(always)]
     fn held(&self, target: Target) -> Option<&Value> {
@@ -418,7 +425,7 @@ impl<const SELECT: u16> Session<true, SELECT> {
     }
 }
 
-impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// After a turn that wrote `written` commits: what was decoded is delivered, or is kept no
     /// longer.
     #[inline(always)]

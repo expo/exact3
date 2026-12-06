@@ -2,12 +2,14 @@
 //! synchronous `exactSurface("terminal")` retirement, post-flush arming, and
 //! modals (LLP 1211 D6–D7; LLP 1101.002 regressions).
 
-use exact_terminal::{CallHandler, Host, Key, Mode, Vt};
-use harness_terminal::{terminal_contract_path, HarnessData, Options, INLINE_ENTRIES};
+use exact_terminal::{CallHandler, Key, Mode, Vt};
+use harness_terminal::{
+    terminal_contract_path, terminal_links, HarnessData, Options, INLINE_ENTRIES,
+};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
-fn submit_prompt(host: &mut Host<HarnessData, ()>, text: &str) {
+fn submit_prompt(host: &mut terminal_links::TerminalHost<HarnessData, ()>, text: &str) {
     let prompt = host
         .find_by_test_id("prompt")
         .expect("prompt input mounted");
@@ -23,8 +25,8 @@ fn inline_scrollback_retires_settled_entries_and_handles_stress_burst() {
         .unwrap_or_else(|errs| panic!("compile apps/harness/terminal.contract failed: {errs:?}"));
 
     let data = HarnessData::new(Options::offline(None));
-    let mut host =
-        Host::boot(plan, "/", data.clone(), (), Mode::Inline, 90, 20).expect("boot harness inline");
+    let mut host = terminal_links::boot(plan, "/", data.clone(), (), Mode::Inline, 90, 20)
+        .expect("boot harness inline");
     let mut vt = Vt::new(&host);
     vt.render(&mut host);
 
@@ -82,8 +84,8 @@ fn clear_resets_screen_without_erasing_prior_shell_scrollback() {
         .unwrap_or_else(|errs| panic!("compile apps/harness/terminal.contract failed: {errs:?}"));
 
     let data = HarnessData::new(Options::offline(None));
-    let mut host =
-        Host::boot(plan, "/", data, (), Mode::Inline, 80, 16).expect("boot harness inline");
+    let mut host = terminal_links::boot(plan, "/", data, (), Mode::Inline, 80, 16)
+        .expect("boot harness inline");
     let mut vt = Vt::new(&host);
 
     // Simulate pre-existing shell output already scrolled into scrollback before harness started.
@@ -118,8 +120,8 @@ fn typed_ahead_key_cannot_approve_unshown_tool_prompt() {
         .unwrap_or_else(|errs| panic!("compile apps/harness/terminal.contract failed: {errs:?}"));
 
     let data = HarnessData::new(Options::offline(None));
-    let mut host =
-        Host::boot(plan, "/", data, (), Mode::Inline, 90, 22).expect("boot harness inline");
+    let mut host = terminal_links::boot(plan, "/", data, (), Mode::Inline, 90, 22)
+        .expect("boot harness inline");
     let mut vt = Vt::new(&host);
     vt.render(&mut host);
 
@@ -170,8 +172,8 @@ fn model_dialog_inline_anchors_downward_answers_cursor_query_and_preserves_turn_
         .unwrap_or_else(|errs| panic!("compile apps/harness/terminal.contract failed: {errs:?}"));
 
     let data = HarnessData::new(Options::offline(None));
-    let mut host =
-        Host::boot(plan, "/", data.clone(), (), Mode::Inline, 90, 24).expect("boot harness inline");
+    let mut host = terminal_links::boot(plan, "/", data.clone(), (), Mode::Inline, 90, 24)
+        .expect("boot harness inline");
     let mut vt = Vt::new(&host);
     vt.render(&mut host);
 
@@ -224,8 +226,8 @@ fn key_dialog_masks_password_saves_0600_and_drops_draft_on_escape_cancel() {
     let _ = std::fs::remove_dir_all(&dir);
 
     let data = HarnessData::new(Options::offline(Some(dir.clone())));
-    let mut host =
-        Host::boot(plan, "/", data, (), Mode::Inline, 90, 24).expect("boot harness inline");
+    let mut host = terminal_links::boot(plan, "/", data, (), Mode::Inline, 90, 24)
+        .expect("boot harness inline");
     let mut vt = Vt::new(&host);
     vt.render(&mut host);
 
@@ -292,8 +294,8 @@ fn settled_entry_prints_cleanly_while_modal_is_open_and_resize_reanchors() {
         .unwrap_or_else(|errs| panic!("compile apps/harness/terminal.contract failed: {errs:?}"));
 
     let data = HarnessData::new(Options::offline(None));
-    let mut host =
-        Host::boot(plan, "/", data.clone(), (), Mode::Inline, 90, 24).expect("boot harness inline");
+    let mut host = terminal_links::boot(plan, "/", data.clone(), (), Mode::Inline, 90, 24)
+        .expect("boot harness inline");
     let mut vt = Vt::new(&host);
     vt.render(&mut host);
 
@@ -341,8 +343,8 @@ fn interactive_backspace_del_and_enter_submit_prompt_in_light_and_dark_themes() 
         .unwrap_or_else(|errs| panic!("compile apps/harness/terminal.contract failed: {errs:?}"));
 
     let data = HarnessData::new(Options::offline(None));
-    let mut host =
-        Host::boot(plan, "/", data, (), Mode::Inline, 90, 20).expect("boot harness inline");
+    let mut host = terminal_links::boot(plan, "/", data, (), Mode::Inline, 90, 20)
+        .expect("boot harness inline");
     // Exercise light theme rendering as well.
     host.dark = false;
     let mut vt = Vt::new(&host);
@@ -424,7 +426,7 @@ fn interactive_backspace_del_and_enter_submit_prompt_in_light_and_dark_themes() 
 fn harness_border_box_right_edge_and_modal_arrow_navigation() {
     let plan = contract::compile_path_terminal(&terminal_contract_path())
         .unwrap_or_else(|errs| panic!("compile apps/harness/terminal.contract failed: {errs:?}"));
-    let mut host = Host::boot(
+    let mut host = terminal_links::boot(
         plan,
         "/",
         HarnessData::new(Options::offline(None)),

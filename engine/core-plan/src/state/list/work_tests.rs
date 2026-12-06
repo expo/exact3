@@ -623,3 +623,790 @@ component App
         assert_eq!(shown(&s, "row-2"), "accepted");
     }
 }
+
+fn arm_windows(n: usize) -> Plan {
+    contract::compile(&format!(
+        r#"component App
+  state shown = true
+  state divisor = 1
+  action toggle
+    shown = not shown
+  action fail
+    shown = false
+    divisor = 0
+  view
+    column
+      for group in [1, 2] key=group
+        if shown or group == 2
+          list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId=`window-${{group}}`
+            for i in range({n}) key=(group == 2 ? i / divisor : i)
+              Row(group=group, i=i)
+
+component Row
+  props
+    group: number
+    i: number
+  state tall = false
+  action grow
+    tall = not tall
+  view
+    column testId=`row-${{group}}-${{i}}`
+      button aria-label="Grow" height=12 press=grow testId=`grow-${{group}}-${{i}}`
+      if tall
+        view height=36 testId=`tall-${{group}}-${{i}}`
+      else
+        view height=12
+"#
+    )).unwrap()
+}
+
+fn drain(session: &mut Session) {
+    while let Some(revision) = session.take_revision() {
+        session.acknowledge(revision.epoch).unwrap();
+    }
+}
+
+#[test]
+fn the_refused_and_aborted_arm_exchange_keeps_both_windows_and_their_slots() {
+    for n in [64, 512] {
+        check_arm_exchange(n);
+    }
+}
+
+fn check_arm_exchange(n: usize) {
+    let p = arm_windows(n);
+    let open = || {
+        let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 250 * 64)).unwrap();
+        drain(&mut s);
+        let a = s.target("window-1").unwrap();
+        let b = s.target("window-2").unwrap();
+        settle(&mut s, a, 432.);
+        settle(&mut s, b, 240.);
+        s
+    };
+    let pending = open().take_revision().unwrap();
+    let mut s = open();
+    let a = s.target("window-1").unwrap();
+    let b = s.target("window-2").unwrap();
+    let reader = s.reader();
+    let positions = [s.window_position(a), s.window_position(b)];
+    let held = [rows(&s, a), rows(&s, b)];
+    #[cfg(debug_assertions)]
+    let slots = s.core().slot_image();
+    let key_region = p
+        .regions
+        .iter()
+        .position(|r| r.parent.is_some_and(|id| crate::lists::enabled(&p, id)))
+        .unwrap() as u32;
+    for abort in [false, true] {
+        if abort {
+            let mut ran = false;
+            let verdict = s.action_with(ActionsId(0), &[], |turn, _| {
+                ran = true;
+                assert!(turn.collection(a).is_none());
+                Err(CoreFault::BudgetExceeded)
+            });
+            assert!(ran, "the abort runs after the window is staged");
+            assert_eq!(
+                verdict,
+                Err(ActionError::Core(CoreVerdict::Refused(
+                    exact_core::RefusalCause::Fault(CoreFault::BudgetExceeded)
+                )))
+            );
+        } else {
+            let refused = s.action(ActionsId(1), &[]).unwrap_err();
+            assert!(
+                matches!(refused, ActionError::Trap(Trap::Reader {
+                site: ReadSite::Region(region), ref cause,
+            }) if region == key_region && matches!(**cause, Trap::NonFiniteKey { .. })),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(s.target("window-1"), Some(a));
+        assert_eq!(s.target("window-2"), Some(b));
+        assert_eq!([s.window_position(a), s.window_position(b)], positions);
+        assert_eq!([rows(&s, a), rows(&s, b)], held);
+        assert_eq!(s.reader().epoch(), reader.epoch());
+        #[cfg(debug_assertions)]
+        assert_eq!(s.core().slot_image(), slots);
+    }
+    let next = s.take_revision().unwrap();
+    assert_eq!((next.base, next.epoch), (pending.base, pending.epoch));
+    assert_eq!(
+        next.delta.encode().unwrap(),
+        pending.delta.encode().unwrap()
+    );
+    s.acknowledge(next.epoch).unwrap();
+    assert!(s.take_revision().is_none());
+    check_exchange_work(&mut s, n, false);
+    assert!(s.window_position(a).is_none());
+    assert!(s.reader().get(a).is_none());
+    for id in &held[0] {
+        assert!(s.reader().get(*id).is_none());
+        assert!(s.style_reader().list_generation(*id).is_none());
+    }
+    assert_eq!(s.target("window-2"), Some(b));
+    assert!(
+        s.list(b).is_some(),
+        "the sibling port is no longer registered"
+    );
+    assert!(
+        s.core().scroll_port(b).is_some(),
+        "the sibling port has no committed layout"
+    );
+    assert_eq!(s.window_position(b), positions[1]);
+    assert_eq!(rows(&s, b), held[1]);
+    drain(&mut s);
+    check_exchange_work(&mut s, n, true);
+    let remount = s.target("window-1").unwrap();
+    assert_ne!(remount, a);
+    assert_eq!(s.window_position(remount).unwrap().0, 0.);
+    assert_eq!(s.window_position(b), positions[1]);
+    assert_eq!(rows(&s, b), held[1]);
+    assert!(s.target("row-1-0").is_some());
+}
+
+/// The outer fixture renders at most two port declarations. Closing also
+/// retires twelve realized rows of four nodes each and two spacers. Reopening
+/// reads the new port's N logical keys and builds at most sixteen rows.
+fn check_exchange_work(s: &mut Session, n: usize, opening: bool) {
+    let before = s.core().table_work().read();
+    let start = std::time::Instant::now();
+    s.action(ActionsId(0), &[]).unwrap();
+    drain(s);
+    let after = s.core().table_work().read();
+    let keys = after.keys_compared - before.keys_compared;
+    let rendered = after.rows_rendered - before.rows_rendered;
+    eprintln!(
+        "{n} rows per port, opening={opening}: {keys} keys, {rendered} rows, {:?}",
+        start.elapsed()
+    );
+    if cfg!(debug_assertions) {
+        let (key_bound, row_bound) = if opening {
+            (n as u64 + 256, 18)
+        } else {
+            (12 * 4 + 2 + 16, 2)
+        };
+        assert!(keys <= key_bound && rendered <= row_bound);
+    }
+}
+
+#[test]
+fn a_row_local_arm_edit_keeps_other_windows_and_costs_only_its_mounted_row() {
+    for n in [64, 512] {
+        let p = arm_windows(n);
+        let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 250 * 64)).unwrap();
+        let a = s.target("window-1").unwrap();
+        let b = s.target("window-2").unwrap();
+        settle(&mut s, a, 0.);
+        settle(&mut s, b, 240.);
+        drain(&mut s);
+        let kept_b = rows(&s, b);
+        let position_b = s.window_position(b);
+        let row = s.target("row-1-2").unwrap();
+        let grow = s.target("grow-1-2").unwrap();
+        let (action, args, context) = s.invocation(grow, EventKind::Press, None).unwrap();
+        let old = s.reader().epoch();
+        assert!(s
+            .invoke(action, &args, context, |_, _| Err(
+                CoreFault::BudgetExceeded
+            ))
+            .is_err());
+        assert_eq!(s.reader().epoch(), old);
+        assert!(s.target("tall-1-2").is_none());
+        assert!(s.take_revision().is_none());
+        let before = s.core().table_work().read();
+        let timer = std::time::Instant::now();
+        s.dispatch(grow, EventKind::Press, None).unwrap();
+        drain(&mut s);
+        let after = s.core().table_work().read();
+        let keys = after.keys_compared - before.keys_compared;
+        let renders = after.rows_rendered - before.rows_rendered;
+        eprintln!(
+            "{n} rows per port: {keys} keys, {renders} rows, {:?}",
+            timer.elapsed()
+        );
+        if cfg!(debug_assertions) {
+            assert!(row_edit_bound(keys, renders));
+        }
+        let tall = s.target("tall-1-2").unwrap();
+        assert_eq!(s.target("row-1-2"), Some(row));
+        assert!(s.style_reader().list_generation(tall).is_some());
+        assert_eq!(s.reader().get(tall).unwrap().frame()[3], 36.);
+        settle(&mut s, a, 0.);
+        drain(&mut s);
+        assert_eq!(s.window_position(a), Some((0., 24. * n as f64 + 24. - 96.)));
+        s.dispatch(grow, EventKind::Press, None).unwrap();
+        settle(&mut s, a, 0.);
+        assert!(s.reader().get(tall).is_none());
+        assert!(s.style_reader().list_generation(tall).is_none());
+        assert_eq!(s.window_position(a), Some((0., 24. * n as f64 - 96.)));
+        assert_eq!(s.window_position(b), position_b);
+        assert_eq!(rows(&s, b), kept_b);
+
+        #[cfg(debug_assertions)]
+        {
+            // Seed an edit that also updates and restores an unrelated row. Its
+            // settled content is identical, but all three renders are charged.
+            let other = s.target("grow-1-3").unwrap();
+            let before = s.core().table_work().read();
+            let timer = std::time::Instant::now();
+            for id in [grow, other, other] {
+                s.dispatch(id, EventKind::Press, None).unwrap();
+            }
+            drain(&mut s);
+            let after = s.core().table_work().read();
+            let keys = after.keys_compared - before.keys_compared;
+            let renders = after.rows_rendered - before.rows_rendered;
+            eprintln!(
+                "{n} rows per port with excess work: {keys} keys, {renders} rows, {:?}",
+                timer.elapsed()
+            );
+            assert_eq!(renders, 3);
+            assert!(!row_edit_bound(keys, renders));
+            assert!(s.target("tall-1-2").is_some());
+            assert!(s.target("tall-1-3").is_none());
+        }
+    }
+}
+
+fn row_edit_bound(keys: u64, renders: u64) -> bool {
+    keys <= 32 && renders == 1
+}
+
+/// A local write in a kept outer row can render and reconcile just that row.
+#[test]
+fn a_closed_window_arm_keeps_the_outer_filter_incremental() {
+    for n in [64, 512] {
+        let p = contract::compile(&format!(
+            r#"component App
+  view
+    column position="relative"
+      for i in range({n}) key=i
+        Row(i=i)
+component Row
+  props
+    i: number
+  state count = 0
+  state shown = false
+  action increment
+    count = count + 1
+  action show
+    shown = true
+  view
+    column position="relative"
+      button press=increment aria-label="Increment" testId=`add-${{i}}` height=12
+        text `${{count}}` testId=`count-${{i}}` height=12
+      button press=show aria-label="Show" testId=`show-${{i}}` height=12
+      if shown
+        list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId=`port-${{i}}`
+          for local in range(32) key=local
+            view height=24 testId=`item-${{i}}-${{local}}`
+"#
+        ))
+        .unwrap();
+        for seed in [false, true] {
+            let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 250 * 64)).unwrap();
+            drain(&mut s);
+            if seed {
+                s.state.as_mut().unwrap().region.as_mut().unwrap().rows = None;
+            }
+            let target = |s: &Session, name: &str| s.target(&format!("{name}-{}", n - 1)).unwrap();
+            assert!(s.target(&format!("port-{}", n - 1)).is_none());
+            let before = s.core().table_work().read();
+            let start = std::time::Instant::now();
+            s.dispatch(target(&s, "add"), EventKind::Press, None)
+                .unwrap();
+            drain(&mut s);
+            let after = s.core().table_work().read();
+            assert_eq!(s.reader().get(target(&s, "count")).unwrap().text, "1");
+            assert_eq!(
+                s.reader().get(s.target("count-0").unwrap()).unwrap().text,
+                "0"
+            );
+            let work = (
+                after.rows_rendered - before.rows_rendered,
+                after.rows_reconciled - before.rows_reconciled,
+            );
+            eprintln!(
+                "{n} outer rows seed={seed}: render/reconcile {work:?} in {:?}",
+                start.elapsed()
+            );
+            if cfg!(debug_assertions) {
+                assert_eq!(work == (1, 1), !seed);
+            }
+            if !seed {
+                s.dispatch(target(&s, "show"), EventKind::Press, None)
+                    .unwrap();
+                let port = target(&s, "port");
+                assert!(s.window_position(port).is_some());
+                assert!(s.target(&format!("item-{}-31", n - 1)).is_none());
+            }
+        }
+    }
+}
+
+/// One local write or one changed cell subscribed to by the last port reaches exactly
+/// that port, including the publication and acknowledgement of the edit.
+#[test]
+fn a_window_edit_visits_only_its_port() {
+    for ports in [2, 16] {
+        let p = contract::compile(&format!(r#"component App
+  state label = "old"
+  action change
+    label = "new"
+  view
+    column position="relative"
+      button press=change aria-label="Change" testId="change" height=12
+      column position="relative"
+        for group in range({ports}) key=group
+          list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId=`port-${{group}}`
+            for i in range(32) key=i
+              column height=24
+                Row(group=group, i=i)
+                if group == {ports} - 1
+                  text label testId=`label-${{i}}` height=12
+component Row
+  props
+    group: number
+    i: number
+  state count = 0
+  action increment
+    count = count + 1
+  view
+    column height=24
+      button press=increment aria-label="Increment" testId=`add-${{group}}-${{i}}` height=12
+        text `${{count}}` testId=`count-${{group}}-${{i}}` height=12
+"#)).unwrap();
+        for seed in [false, true] {
+            let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 250 * 64)).unwrap();
+            drain(&mut s);
+            for group in 0..ports {
+                let port = s.target(&format!("port-{group}")).unwrap();
+                assert!(s.window_position(port).is_some());
+            }
+            let region = s.state.as_mut().unwrap().region.as_mut().unwrap();
+            let windows = &mut region
+                .program
+                .downcast_mut::<forest::Payload>()
+                .unwrap()
+                .windows;
+            windows.scan_ports = seed;
+            let name = format!("add-{}-0", ports - 1);
+            for (press, shown, value) in [
+                (name.as_str(), format!("count-{}-0", ports - 1), "1"),
+                ("change", "label-0".into(), "new"),
+            ] {
+                let node = s.target(press).unwrap();
+                let before = s.core().table_work().read();
+                let start = std::time::Instant::now();
+                s.dispatch(node, EventKind::Press, None).unwrap();
+                drain(&mut s);
+                let after = s.core().table_work().read();
+                let visits = after.ports_visited - before.ports_visited;
+                eprintln!(
+                    "{ports} ports seed={seed} {press}: {visits} port visits in {:?}",
+                    start.elapsed()
+                );
+                if cfg!(debug_assertions) {
+                    assert_eq!(visits, if seed { ports + 1 } else { 1 });
+                }
+                assert_eq!(
+                    s.reader().get(s.target(&shown).unwrap()).unwrap().text,
+                    value
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_window_below_two_keyed_rows_keeps_its_port() {
+    let p = contract::compile(
+        r#"component App
+  view
+    column position="relative"
+      for group in [1] key=group
+        column position="relative"
+          for section in [2] key=section
+            list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="port"
+              for i in range(100) key=i
+                view height=24 testId=`item-${group}-${section}-${i}`
+"#,
+    )
+    .unwrap();
+    let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 250 * 64)).unwrap();
+    let port = s.target("port").unwrap();
+    assert_eq!(s.window_position(port), Some((0., 2304.)));
+    assert!(s.target("item-1-2-0").is_some());
+    assert!(s.target("item-1-2-99").is_none());
+    settle(&mut s, port, 2304.);
+    assert!(s.target("item-1-2-99").is_some());
+    assert!(s.target("item-1-2-0").is_none());
+}
+
+#[test]
+fn kept_windows_and_eager_regions_refuse_in_authored_order() {
+    let window = r#"          list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="port"
+            for i in range(32) key=(i / divisor)
+              view height=24
+"#;
+    let eager = r#"          column testId="eager"
+            for i in [3, 5] key=(i / divisor)
+              view height=24
+"#;
+    for (first, second, name) in [(window, eager, "port"), (eager, window, "eager")] {
+        let p = contract::compile(&format!(
+            r#"component App
+  state divisor = 1
+  action zero
+    divisor = 0
+  view
+    column position="relative"
+      for group in [1] key=group
+        column position="relative"
+{first}{second}"#
+        ))
+        .unwrap();
+        let wanted = p
+            .regions
+            .iter()
+            .position(|r| {
+                let Some(parent) = r.parent else { return false };
+                if name == "port" {
+                    crate::lists::enabled(&p, parent)
+                } else {
+                    p.node(parent).bindings.iter().any(|id| {
+                        let b = p.binding(id);
+                        b.id == exact_kernel::PropId::TestId as u16
+                            && crate::literal_value(&p, &b) == Some(Value::str(name))
+                    })
+                }
+            })
+            .unwrap() as u32;
+        let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 250 * 64)).unwrap();
+        drain(&mut s);
+        let epoch = s.reader().epoch();
+        let refused = s.action(ActionsId(0), &[]).unwrap_err();
+        assert!(
+            matches!(refused, ActionError::Trap(Trap::Reader {
+            site: ReadSite::Region(region), ref cause,
+        }) if region == wanted && matches!(**cause, Trap::NonFiniteKey { .. })),
+            "{name}: {refused:?}"
+        );
+        assert_eq!(s.reader().epoch(), epoch);
+        assert!(s.take_revision().is_none());
+    }
+}
+
+#[test]
+fn opening_a_window_charges_its_mounted_occurrences() {
+    let p = contract::compile(
+        r#"component App
+  state shown = false
+  state name = ""
+  action show(id: string)
+    shown = true
+    name = id
+  action rename(id: string)
+    name = id
+  view
+    column
+      if shown
+        list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="port"
+          for i in range(100) key=i
+            view height=24 testId=name
+"#,
+    )
+    .unwrap();
+    let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 250 * 64)).unwrap();
+    drain(&mut s);
+    let epoch = s.reader().epoch();
+    let refused = s
+        .action(ActionsId(0), &[Value::str(&"x".repeat(5 * 1024 * 1024))])
+        .unwrap_err();
+    assert!(
+        matches!(refused, ActionError::Trap(Trap::Reader { ref cause, .. })
+        if matches!(**cause, Trap::ValueTooLarge { .. })),
+        "{refused:?}"
+    );
+    assert!(s.target("port").is_none());
+    assert_eq!(s.reader().epoch(), epoch);
+    assert!(s.take_revision().is_none());
+    s.action(ActionsId(0), &[Value::str("small")]).unwrap();
+    let port = s.target("port").unwrap();
+    let position = s.window_position(port).unwrap();
+    let three_mib = Value::str(&"y".repeat(3 * 1024 * 1024));
+    s.action(ActionsId(1), &[three_mib]).unwrap();
+    drain(&mut s);
+    let epoch = s.reader().epoch();
+    assert!(s
+        .action(ActionsId(1), &[Value::str(&"x".repeat(5 * 1024 * 1024))])
+        .is_err());
+    assert_eq!(s.reader().epoch(), epoch);
+    assert_eq!(s.window_position(port), Some(position));
+    assert!(s.take_revision().is_none());
+}
+
+#[test]
+fn a_retained_window_edit_charges_both_windows_to_the_same_region() {
+    let p = contract::compile(
+        r#"component App
+  state shown = true
+  state name = "small"
+  action rename(id: string)
+    name = id
+  view
+    column
+      if shown
+        list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="first"
+          for i in range(100) key=i
+            view height=24 testId=`first-${i}-${name}`
+        list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="second"
+          for i in range(100) key=i
+            view height=24 testId=`second-${i}-${name}`
+"#,
+    )
+    .unwrap();
+    let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 250 * 64)).unwrap();
+    drain(&mut s);
+    let epoch = s.reader().epoch();
+    let before = ["first", "second"].map(|name| {
+        let port = s.target(name).unwrap();
+        let row = s.target(&format!("{name}-15-small")).unwrap();
+        (port, row, s.window_position(port).unwrap())
+    });
+    let refused = s
+        .action(ActionsId(0), &[Value::str(&"x".repeat(3 * 1024 * 1024))])
+        .unwrap_err();
+    assert!(
+        matches!(refused, ActionError::Trap(ref trap)
+        if matches!(trap, Trap::ValueTooLarge { .. })
+            || matches!(trap, Trap::Reader { cause, .. } if matches!(**cause, Trap::ValueTooLarge { .. }))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        s.action_with(ActionsId(0), &[Value::str("aborted")], |_, _| Err(
+            CoreFault::BudgetExceeded
+        )),
+        Err(ActionError::Core(CoreVerdict::Refused(
+            exact_core::RefusalCause::Fault(CoreFault::BudgetExceeded)
+        )))
+    );
+    assert_eq!(s.reader().epoch(), epoch);
+    assert!(s.take_revision().is_none());
+    let name = p
+        .slots
+        .iter()
+        .position(|slot| p.str(slot.name) == "name")
+        .unwrap();
+    assert_eq!(
+        s.slot(exact_plan::SlotsId(name as u32)),
+        Some(&Value::str("small"))
+    );
+    for (name, (port, row, position)) in ["first", "second"].into_iter().zip(before) {
+        assert_eq!(s.target(name), Some(port));
+        assert_eq!(s.target(&format!("{name}-15-small")), Some(row));
+        assert_eq!(s.window_position(port), Some(position));
+    }
+    s.action(ActionsId(0), &[Value::str("next")]).unwrap();
+    assert!(s.target("first-15-next").is_some());
+    assert!(s.target("second-15-next").is_some());
+}
+
+#[test]
+fn kept_windows_refuse_in_the_current_group_order() {
+    let p = contract::compile(
+        r#"component App
+  state groups = [2, 1]
+  state broken = false
+  action reverse
+    groups = [1, 2]
+  action fail
+    broken = true
+  view
+    column position="relative"
+      for group in groups key=group
+        column position="relative"
+          list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId=`a-${group}`
+            for i in range(32) key=(i / ((broken and group == 2) ? 0 : 1))
+              view height=24
+          list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId=`b-${group}`
+            for i in range(32) key=(i / ((broken and group == 1) ? 0 : 1))
+              view height=24
+"#,
+    )
+    .unwrap();
+    let lists: Vec<_> = p
+        .regions
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            r.parent
+                .filter(|&parent| crate::lists::enabled(&p, parent))
+                .map(|_| i as u32)
+        })
+        .collect();
+    assert_eq!(lists.len(), 2);
+    let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 250 * 64)).unwrap();
+    drain(&mut s);
+    for (reverse, expected) in [(false, lists[0]), (true, lists[1])] {
+        if reverse {
+            s.action(ActionsId(0), &[]).unwrap();
+            drain(&mut s);
+        }
+        let epoch = s.reader().epoch();
+        let refused = s.action(ActionsId(1), &[]).unwrap_err();
+        assert!(
+            matches!(refused, ActionError::Trap(Trap::Reader {
+            site: ReadSite::Region(region), ref cause
+        }) if region == expected && matches!(**cause, Trap::NonFiniteKey { .. })),
+            "{refused:?}"
+        );
+        assert_eq!(s.reader().epoch(), epoch);
+        assert!(s.take_revision().is_none());
+    }
+}
+
+/// A single reveal adds one subscriber to a cell already read by the other ports.
+/// Opening one more port installs one slot and one path even when every old port stays.
+#[test]
+fn subscriber_and_registry_changes_touch_only_changed_ports() {
+    for ports in [2, 16] {
+        let p = contract::compile(&format!(
+            r#"component App
+  state label = "old"
+  state opened = false
+  action open
+    opened = true
+  action rename
+    label = "new"
+  view
+    column position="relative"
+      column position="relative"
+        for group in range({total}) key=group
+          column position="relative"
+            if group < {ports} or opened
+              list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId=`port-${{group}}`
+                for i in range(32) key=i
+                  Row(group=group, i=i, label=label)
+
+component Row
+  props
+    group: number
+    i: number
+    label: string
+  state revealed = false
+  action reveal
+    revealed = true
+  view
+    column height=24
+      button press=reveal aria-label="Reveal" testId=`reveal-${{group}}-${{i}}` height=12
+      if group != {last} or revealed
+        text label testId=`label-${{group}}-${{i}}` height=12
+"#,
+            total = ports + 1,
+            last = ports - 1
+        ))
+        .unwrap();
+        for seed in [false, true] {
+            sample_port_edits(&p, ports, seed);
+        }
+    }
+}
+
+fn sample_port_edits(p: &Plan, ports: usize, seed: bool) {
+    let mut s = crate::boot(p, 1, Constraints::new(120 * 64, 250 * 64)).unwrap();
+    drain(&mut s);
+    s.state
+        .as_mut()
+        .unwrap()
+        .region
+        .as_mut()
+        .unwrap()
+        .program
+        .downcast_mut::<forest::Payload>()
+        .unwrap()
+        .windows
+        .copy_port_indexes = seed;
+    let id = s.target(&format!("reveal-{}-0", ports - 1)).unwrap();
+    let shown = format!("label-{}-0", ports - 1);
+    assert!(s.target(&shown).is_none());
+    let target = |s: &Session, group| s.target(&format!("port-{group}"));
+    let held: Vec<_> = (0..ports).map(|i| target(&s, i).unwrap()).collect();
+    let label_cell = p
+        .slots
+        .iter()
+        .position(|slot| slot.owner.is_none() && p.str(slot.name) == "label")
+        .unwrap();
+    let entries = |s: &Session| s.windows().unwrap().index_entries(held[0], label_cell);
+    let before_entries = entries(&s);
+    assert!(target(&s, ports).is_none());
+    let before = s.core().table_work().read();
+    let timer = std::time::Instant::now();
+    s.dispatch(id, EventKind::Press, None).unwrap();
+    drain(&mut s);
+    let after = s.core().table_work().read();
+    let added = after.port_subscriber_entries - before.port_subscriber_entries;
+    let after_entries = entries(&s);
+    assert_eq!(before_entries[..2], after_entries[..2]);
+    assert_eq!(before_entries[2] == after_entries[2], !seed);
+    eprintln!(
+        "{ports} ports seed={seed}: {added} subscriber entries in {:?}",
+        timer.elapsed()
+    );
+    if cfg!(debug_assertions) {
+        assert_eq!(added == 1, !seed);
+        assert_eq!(added, if seed { ports as u64 } else { 1 });
+        assert_eq!(after.port_registry_entries, before.port_registry_entries);
+    }
+    let label = |s: &Session| s.reader().get(s.target(&shown).unwrap()).unwrap().text;
+    assert_eq!(label(&s), "old");
+    s.action(ActionsId(1), &[]).unwrap();
+    assert_eq!(label(&s), "new");
+    drain(&mut s);
+
+    let before = s.core().table_work().read();
+    let before_entries = entries(&s);
+    let timer = std::time::Instant::now();
+    s.action(ActionsId(0), &[]).unwrap();
+    drain(&mut s);
+    let after = s.core().table_work().read();
+    let touched = after.port_registry_entries - before.port_registry_entries;
+    for (before, after) in before_entries.into_iter().zip(entries(&s)) {
+        assert_eq!(before == after, !seed);
+    }
+    eprintln!(
+        "{ports} ports seed={seed}: {touched} registry entries in {:?}",
+        timer.elapsed()
+    );
+    if cfg!(debug_assertions) {
+        assert_eq!(touched == 2, !seed);
+        assert_eq!(touched, if seed { 2 * (ports as u64 + 1) } else { 2 });
+    }
+    let port = target(&s, ports).unwrap();
+    assert_eq!(s.window_position(port), Some((0., 672.)));
+    for (i, id) in held.into_iter().enumerate() {
+        assert_eq!(target(&s, i), Some(id));
+        assert_eq!(s.window_position(id), Some((0., 672.)));
+    }
+}
+
+#[test]
+fn row_charge_rejects_overflow_and_keeps_the_exact_limit() {
+    let p = contract::compile(DOC).unwrap();
+    let s = crate::boot(&p, 1, Constraints::new(120 * 64, 250 * 64)).unwrap();
+    let list = s.list(s.target("list").unwrap()).unwrap();
+    let max = exact_plan::strings::MAX_STRING;
+    let row = 32 * 1024 * 1024;
+    assert_eq!(list.charge_row(row, row, max), Ok(max));
+    for (total, added) in [(max, 1), (2, u32::MAX as usize), (2, usize::MAX)] {
+        assert!(
+            matches!(list.charge_row(total, added, max), Err(Trap::Reader {
+            site: ReadSite::Region(region), cause,
+        }) if region == list.site.region && matches!(*cause, Trap::ValueTooLarge { .. }))
+        );
+    }
+}
+
+mod ordered_turns_tests;

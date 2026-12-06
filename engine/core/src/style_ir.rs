@@ -1,8 +1,12 @@
 //! A plan supplies each subject's compiled rule set. One immutable program can
 //! be shared by all instances of a row template.
+const INHERITS_INSET_VISIBILITY: u16 = 1 << 12;
+
+mod typography;
 mod wire;
 use crate::CoreFault::{self, MalformedStyle};
 use alloc::{rc::Rc, vec::Vec};
+pub use typography::TypographyRows;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct StylePropId(pub u16);
@@ -63,10 +67,15 @@ impl StylePropId {
     pub const FONT_STYLE: Self = Self(54);
     pub const FONT_VARIANT_NUMERIC: Self = Self(55);
     pub const FONT_FAMILY: Self = Self(56);
-    pub const WHITE_SPACE: Self = Self(57);
-    pub const TEXT_OVERFLOW: Self = Self(58);
-    pub const TEXT_DECORATION_LINE: Self = Self(59);
-    pub const OPACITY: Self = Self(60);
+    pub const GRID_COLUMNS: Self = Self(57);
+    pub const LETTER_SPACING: Self = Self(58);
+    pub const LINE_CLAMP: Self = Self(59);
+    pub const WHITE_SPACE: Self = Self(60);
+    pub const TEXT_OVERFLOW: Self = Self(61);
+    pub const TEXT_DECORATION: Self = Self(62);
+    pub const TEXT_DECORATION_LINE: Self = Self::TEXT_DECORATION;
+    pub const POINTER_EVENTS: Self = Self(63);
+    pub const OPACITY: Self = Self(64);
     const LAST: Self = Self::OPACITY;
     pub fn margin_side(self) -> Option<usize> {
         self.0
@@ -135,6 +144,7 @@ impl StylePropId {
                     | Self::FLEX_BASIS
                     | Self::ROW_GAP
                     | Self::COLUMN_GAP
+                    | Self::LETTER_SPACING
             )
     }
     fn accepts(self, v: StyleValue) -> bool {
@@ -142,19 +152,42 @@ impl StylePropId {
         if let Em(bits) | Points(bits) = v {
             let n = f32::from_bits(bits);
             let signed = self.margin_side().is_some()
-                || matches!(self, Self::TOP | Self::RIGHT | Self::BOTTOM | Self::LEFT);
+                || matches!(
+                    self,
+                    Self::TOP | Self::RIGHT | Self::BOTTOM | Self::LEFT | Self::LETTER_SPACING
+                );
             return self.font_relative_length() && n.is_finite() && (n >= 0. || signed);
         }
         if let (Self::FONT_SIZE | Self::SHRINK | Self::FLEX_GROW, Factor(bits)) = (self, v) {
             let factor = f32::from_bits(bits);
             return factor.is_finite() && factor >= 0.;
         }
+        if let Inset(inset) = v {
+            return inset.edge < 4
+                && (self.padding_side().is_some()
+                    || self.margin_side().is_some()
+                    || self.limit().is_some()
+                    || matches!(
+                        self,
+                        Self::WIDTH
+                            | Self::HEIGHT
+                            | Self::TOP
+                            | Self::RIGHT
+                            | Self::BOTTOM
+                            | Self::LEFT
+                            | Self::FLEX_BASIS
+                    ));
+        }
         match self {
             Self::FONT_STYLE | Self::FONT_VARIANT_NUMERIC => matches!(v, Keyword(0..=1)),
             Self::FONT_FAMILY => matches!(v, Keyword(_)),
+            Self::GRID_COLUMNS => matches!(v, GridColumns(1..)),
+            Self::LETTER_SPACING => matches!(v, Factor(bits) if f32::from_bits(bits).is_finite()),
+            Self::LINE_CLAMP => matches!(v, Integer(_)),
             Self::WHITE_SPACE => matches!(v, Keyword(0..=4)),
             Self::TEXT_OVERFLOW => matches!(v, Keyword(0..=1)),
-            Self::TEXT_DECORATION_LINE => matches!(v, Keyword(0..=3)),
+            Self::TEXT_DECORATION => matches!(v, Keyword(0..=3)),
+            Self::POINTER_EVENTS => matches!(v, Keyword(0..=1)),
             Self::OPACITY => matches!(
                 v,
                 Factor(bits) if f32::from_bits(bits).is_finite()
@@ -263,6 +296,12 @@ pub enum Direction {
     Rtl,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InsetLength {
+    pub adjustment: i32,
+    pub edge: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StyleValue {
     Length(i32),
     Percent(i32),
@@ -280,6 +319,10 @@ pub enum StyleValue {
     Factor(u32),
     NamedFont(u16),
     HeadingWeight,
+    /// A template in the session layout driver’s selected table.
+    GridColumns(u32),
+    Integer(u32),
+    Inset(InsetLength),
     Em(u32),
     Points(u32),
 }
@@ -587,6 +630,7 @@ impl StyleSite {
         kind: crate::layout_seam::LayoutKind,
         body: BodyFont,
         work: &TokenWork,
+        safe_area: Option<[i32; 4]>,
     ) -> Result<ComputedStyle, CoreFault> {
         let mut style = ComputedStyle::default();
         style.font_size = body.0.units;
@@ -620,18 +664,30 @@ impl StyleSite {
             }
         }
         style.tokens = resolve_tokens(custom, parent, work)?;
+        let metadata = kind == crate::layout_seam::LayoutKind::Metadata;
+        let resolve = |style: &ComputedStyle, op| match op {
+            StyleOperand::Value(v) | StyleOperand::Implied(v) => Some(v),
+            StyleOperand::Var { token, fallback } => style.token(token).or(fallback),
+        };
+        if safe_area.is_some() {
+            let display =
+                winners[usize::from(StylePropId::DISPLAY.0 - 1)].and_then(|op| resolve(&style, op));
+            let hidden_here = metadata || display == Some(StyleValue::Display(Display::None));
+            if !hidden_here {
+                style.inherits |= INHERITS_INSET_VISIBILITY;
+            }
+            style.inset_hidden = hidden_here || parent.is_some_and(|p| p.inset_hidden);
+        }
         let mut named = None;
         let mut shorthand = false;
         let mut implied = 0u64;
         let mut relative = Vec::new();
+        let mut insets_read = 0u16;
         let parent_font = parent.map_or(body.points(), |s| s.text.size(s.font_size));
         for (i, operand) in winners.into_iter().enumerate() {
             let Some(op) = operand else { continue };
             let prop = StylePropId(i as u16 + 1);
-            let value = match op {
-                StyleOperand::Value(v) | StyleOperand::Implied(v) => Some(v),
-                StyleOperand::Var { token, fallback } => style.token(token).or(fallback),
-            };
+            let value = resolve(&style, op);
             if let Some(v) = value.filter(|&v| prop.accepts(v)) {
                 if matches!(op, StyleOperand::Implied(_)) {
                     implied |= 1 << i;
@@ -643,6 +699,27 @@ impl StyleSite {
                     relative.push((prop, bits));
                     continue;
                 }
+                let v = if let StyleValue::Inset(inset) = v {
+                    if style.inset_hidden {
+                        continue;
+                    }
+                    let sample = safe_area.ok_or(MalformedStyle)?;
+                    insets_read |= 1 << inset.edge;
+                    let units = sample[usize::from(inset.edge)]
+                        .checked_add(inset.adjustment)
+                        .ok_or(CoreFault::IntegerOverflow)?;
+                    let signed = prop.margin_side().is_some()
+                        || matches!(
+                            prop,
+                            StylePropId::TOP
+                                | StylePropId::RIGHT
+                                | StylePropId::BOTTOM
+                                | StylePropId::LEFT
+                        );
+                    StyleValue::Length(if signed { units } else { units.max(0) })
+                } else {
+                    v
+                };
                 match (prop, v) {
                     (StylePropId::FONT_SIZE, StyleValue::NamedFont(id)) => named = Some(id),
                     (StylePropId::FONT_SIZE, StyleValue::Factor(bits)) => {
@@ -668,6 +745,18 @@ impl StyleSite {
             let size = style.text.size(style.font_size);
             let resolved = range::em_length(size, f32::from_bits(multiple))?;
             style.apply(p, StyleValue::Points(resolved.to_bits()), 0.)?;
+        }
+        if metadata {
+            style.display = Display::None;
+        }
+        if insets_read != 0 {
+            style.set_extension(INSETS_READ, StyleValue::Keyword(insets_read))?;
+        }
+        style.finish_typography(parent)?;
+        if style.interactive().is_none()
+            && parent.and_then(ComputedStyle::interactive) == Some(false)
+        {
+            style.set_extension(StylePropId::POINTER_EVENTS, StyleValue::Keyword(0))?;
         }
         style
             .text
@@ -729,7 +818,7 @@ fn resolve_tokens(
     parent: Option<&ComputedStyle>,
     work: &TokenWork,
 ) -> Result<Vec<(u16, Option<StyleValue>)>, CoreFault> {
-    let inherited = parent.map_or(&[][..], |p| p.tokens.as_slice());
+    let inherited = parent.map_or(&[][..], ComputedStyle::custom_tokens);
     if local.is_empty() {
         return copy_slice(inherited);
     }
@@ -998,10 +1087,8 @@ pub struct ComputedStyle {
     pub border_box: bool,
     pub relative: bool,
     pub position: u8,
-    /// Bits 0..=2: white_space (0..=4), bit 3: text_overflow (0..=1), bits 4..=5: text_decoration_line (0..=3).
-    text_decor: u8,
     /// Quantized opacity (`255` = `1.0`).
-    opacity_u8: u8,
+    pub(super) opacity_u8: u8,
     pub insets: [StyleValue; 4],
     pub(crate) shrink_bits: u32,
     pub(crate) grow_bits: u32,
@@ -1011,6 +1098,7 @@ pub struct ComputedStyle {
     /// Whether the size starts from a named style, which is read at the session's body:
     /// the box depends on the body wherever it is mounted.
     pub(crate) named: bool,
+    inset_hidden: bool,
     tokens: Vec<(u16, Option<StyleValue>)>,
 }
 #[cfg(target_pointer_width = "64")]
@@ -1042,7 +1130,6 @@ impl Default for ComputedStyle {
             border_box: true,
             relative: false,
             position: 0,
-            text_decor: 0,
             opacity_u8: 255,
             insets: [StyleValue::Auto; 4],
             shrink_bits: 1f32.to_bits(),
@@ -1051,24 +1138,21 @@ impl Default for ComputedStyle {
             text: Default::default(),
             appearance: 0,
             written: 0,
-            inherits: 1023,
+            inherits: 4095,
             named: false,
+            inset_hidden: false,
             tokens: Vec::new(),
         }
     }
 }
+const INSETS_READ: StylePropId = StylePropId(0x7fff);
+
 impl ComputedStyle {
-    pub fn white_space(&self) -> u8 {
-        self.text_decor & 0x7
-    }
-    pub fn text_overflow(&self) -> u8 {
-        (self.text_decor >> 3) & 0x1
-    }
-    pub fn text_decoration_line(&self) -> u8 {
-        (self.text_decor >> 4) & 0x3
-    }
-    pub fn opacity(&self) -> f32 {
-        f32::from(self.opacity_u8) / 255.0
+    pub(crate) fn inset_readers(&self) -> u8 {
+        match self.extension(INSETS_READ) {
+            Some(StyleValue::Keyword(mask)) => mask as u8,
+            _ => 0,
+        }
     }
     pub fn painted_border(&self) -> [f32; 4] {
         core::array::from_fn(|i| {
@@ -1163,12 +1247,47 @@ impl ComputedStyle {
             && self.shrink_bits == other.shrink_bits
             && self.grow_bits == other.grow_bits
             && self.flex_basis == other.flex_basis
+            && self.grid_columns() == other.grid_columns()
+            && self.measurement_typography() == other.measurement_typography()
             && self.position == other.position
             && self.insets == other.insets
             && self.wrap == other.wrap
             && self.align == other.align
-            && (self.text_decor & 0x0f) == (other.text_decor & 0x0f)
     }
+    fn custom_tokens(&self) -> &[(u16, Option<StyleValue>)] {
+        &self.tokens[..self.tokens.partition_point(|(id, _)| *id < 0x8000)]
+    }
+
+    pub fn interactive(&self) -> Option<bool> {
+        match self.extension(StylePropId::POINTER_EVENTS) {
+            Some(StyleValue::Keyword(on)) => Some(on != 0),
+            _ => None,
+        }
+    }
+
+    pub fn grid_columns(&self) -> Option<u32> {
+        match self.extension(StylePropId::GRID_COLUMNS) {
+            Some(StyleValue::GridColumns(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn extension(&self, property: StylePropId) -> Option<StyleValue> {
+        self.token(property.0 | 0x8000)
+    }
+
+    fn set_extension(&mut self, property: StylePropId, value: StyleValue) -> Result<(), CoreFault> {
+        let id = property.0 | 0x8000;
+        match self.tokens.binary_search_by_key(&id, |(id, _)| *id) {
+            Ok(at) => self.tokens[at].1 = Some(value),
+            Err(at) => {
+                self.tokens.try_reserve(1)?;
+                self.tokens.insert(at, (id, Some(value)));
+            }
+        }
+        Ok(())
+    }
+
     pub fn token(&self, k: u16) -> Option<StyleValue> {
         self.tokens
             .binary_search_by_key(&k, |p| p.0)
@@ -1190,7 +1309,7 @@ impl ComputedStyle {
             | u16::from(
                 self.direction != other.direction || self.text.directed() != other.text.directed(),
             ) << 2
-            | u16::from(self.tokens != other.tokens) << 3
+            | u16::from(self.custom_tokens() != other.custom_tokens()) << 3
             | u16::from(
                 self.text.alignment != other.text.alignment
                     || self.text.aligned() != other.text.aligned(),
@@ -1207,6 +1326,14 @@ impl ComputedStyle {
             | u16::from(self.text.face.slant != other.text.face.slant) << 7
             | u16::from(self.text.face.numeric != other.text.face.numeric) << 8
             | u16::from(self.text.face.family != other.text.face.family) << 9
+            | u16::from(self.typography_changes(other)) << 10
+            | u16::from((self.interactive() == Some(false)) != (other.interactive() == Some(false)))
+                << 11
+            | (if self.inset_hidden != other.inset_hidden {
+                INHERITS_INSET_VISIBILITY
+            } else {
+                0
+            })
     }
     /// Geometry declarations used by both the admission proof and the retained style.
     pub(crate) fn apply_box(&mut self, p: StylePropId, v: StyleValue) -> bool {
@@ -1328,6 +1455,19 @@ impl ComputedStyle {
                 self.text.presence |= 8;
             }
             (P::APPEARANCE, StyleValue::Keyword(k)) => self.appearance = k as u8,
+            (P::LETTER_SPACING, StyleValue::Points(bits)) => {
+                self.set_extension(p, StyleValue::Factor(bits))?;
+            }
+            (
+                P::GRID_COLUMNS
+                | P::LETTER_SPACING
+                | P::LINE_CLAMP
+                | P::WHITE_SPACE
+                | P::TEXT_OVERFLOW
+                | P::TEXT_DECORATION
+                | P::POINTER_EVENTS,
+                v,
+            ) => self.set_extension(p, v)?,
             // Resolve the share against the parent's binary32 size before rounding
             // the result to layout units.
             (P::FONT_SIZE, StyleValue::Length(n)) => self.set_font(f64::from(n) / 64.)?,
@@ -1341,15 +1481,6 @@ impl ComputedStyle {
             (P::DIRECTION, StyleValue::Direction(d)) => {
                 self.text.presence |= 4;
                 self.direction = d;
-            }
-            (P::WHITE_SPACE, StyleValue::Keyword(k)) => {
-                self.text_decor = (self.text_decor & !0x07) | ((k as u8) & 0x07);
-            }
-            (P::TEXT_OVERFLOW, StyleValue::Keyword(k)) => {
-                self.text_decor = (self.text_decor & !0x08) | (((k as u8) & 0x01) << 3);
-            }
-            (P::TEXT_DECORATION_LINE, StyleValue::Keyword(k)) => {
-                self.text_decor = (self.text_decor & !0x30) | (((k as u8) & 0x03) << 4);
             }
             (P::OPACITY, StyleValue::Factor(bits)) => {
                 let v = f32::from_bits(bits).clamp(0.0, 1.0);

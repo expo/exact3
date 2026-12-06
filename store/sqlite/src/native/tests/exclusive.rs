@@ -134,6 +134,14 @@ impl StoreDirectory for ExclusiveDirectory {
         SqliteDirectory.open_next(dir)
     }
 
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut exact_store_api::Admission<'_>,
+    ) -> Result<Option<(Self::Handle, Epoch)>, Refusal> {
+        SqliteDirectory.open_next_when(dir, admit)
+    }
+
     fn close(&self, store: Sqlite) -> Result<(), Refusal> {
         SqliteDirectory.close(store)
     }
@@ -150,7 +158,7 @@ fn exclusive_store_passes_named_conformance() {
 }
 
 fn check_lease_released(dir: &Path) -> Result<(), &'static str> {
-    match Lease::open(dir).unwrap().claim(LeaseMode::Exclusive) {
+    match Lease::open(dir, false).unwrap().claim(LeaseMode::Exclusive) {
         Ok(()) => Ok(()),
         Err(Refusal::Busy) => Err("exclusive lease remained busy after open failed"),
         Err(error) => panic!("could not probe the lease: {error}"),
@@ -216,7 +224,7 @@ fn seeded_leaked_exclusive_lease_prevents_reopen() {
     let mut retained_lease = None;
     let reason = check_stale_open(dir, || {
         let result = SqliteDirectory::open_exclusive(dir, 1);
-        let mut lease = Lease::open(dir).unwrap();
+        let mut lease = Lease::open(dir, false).unwrap();
         lease.claim(LeaseMode::Exclusive).unwrap();
         retained_lease = Some(lease);
         result

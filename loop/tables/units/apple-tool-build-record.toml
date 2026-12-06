@@ -7,7 +7,7 @@ exclusive = ["cache:apple-resident", "build:apple-catalogue"]
 gate = false
 platform = "macos"
 
-paths = ["apple/tool/src/build", "apple/tool/tests/build_record.rs", "session/host/src/build.rs"]
+paths = ["apple/tool/src/build", "apple/tool/tests/build_record.rs", "session/host/src/build.rs", "toolchain/device"]
 
 requires = ["xcrun --sdk iphonesimulator --show-sdk-path"]
 

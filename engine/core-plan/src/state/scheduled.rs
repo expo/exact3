@@ -7,7 +7,7 @@ use crate::vocab::no_std_prelude::*;
 use exact_core_data::{Capability, Due};
 
 #[inline(never)]
-pub(super) fn step<const SELECT: u16>(
+pub(super) fn step<const SELECT: u32>(
     session: &mut Session<true, SELECT>,
     at: f64,
     due: Due,
@@ -52,7 +52,7 @@ pub(super) fn step<const SELECT: u16>(
 }
 
 #[inline(never)]
-pub(super) fn deliver<const SELECT: u16>(
+pub(super) fn deliver<const SELECT: u32>(
     session: &mut Session<true, SELECT>,
     cap: Capability,
     value: exact_core_data::Answer,

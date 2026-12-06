@@ -48,6 +48,8 @@ fn preflight_checks_workspace_pin_and_every_executable_through_metadata() {
     let libstd = toolchain.join("lib/rustlib/aarch64-linux-android/lib/libstd-fixture.rlib");
     fs::create_dir_all(libstd.parent().unwrap()).unwrap();
     fs::write(&libstd, "").unwrap();
+    let rust_src = toolchain.join("lib/rustlib/src/rust");
+    fs::create_dir_all(&rust_src).unwrap();
     fs::write(
         root.join("rust-toolchain.toml"),
         "[toolchain]\nchannel = 'missing'\n",
@@ -86,23 +88,35 @@ fn preflight_checks_workspace_pin_and_every_executable_through_metadata() {
     }
     fake_executable(&bin.join("rustc"));
     fs::write(java.join("release"), "JAVA_VERSION=\"17.0.1\"\n").unwrap();
-    let preflight = || {
-        Command::new(env!("CARGO_BIN_EXE_exact-android-tool"))
+    let command = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exact-android-tool"));
+        command
             .current_dir(root)
             .env("ANDROID_HOME", &sdk)
             .env("JAVA_HOME", &java)
             .env("RUSTUP_HOME", &rustup)
             .env("RUSTUP_TOOLCHAIN", "missing")
-            .env("PATH", &bin)
-            .arg("preflight")
-            .output()
-            .unwrap()
+            .env("PATH", &bin);
+        command
     };
+    let preflight = || command().arg("preflight").output().unwrap();
     let refusal = |result: Output, name: &str, fix: &str| {
         assert!(!result.status.success(), "{name} passed");
         let error = String::from_utf8(result.stderr).unwrap();
         assert!(error.contains(name) && error.contains(fix), "{error}");
     };
+    let fix = format!("rustup component add rust-src --toolchain {channel}");
+    refusal(preflight(), "rust-src is missing", &fix);
+    let library = rust_src.join("library");
+    fs::create_dir_all(library.join("std")).unwrap();
+    let lock = library.join("Cargo.lock");
+    let manifest = library.join("std/Cargo.toml");
+    fs::write(&lock, "").unwrap();
+    refusal(preflight(), "rust-src is missing", &fix);
+    fs::remove_file(&lock).unwrap();
+    fs::write(manifest, "").unwrap();
+    refusal(preflight(), "rust-src is missing", &fix);
+    fs::write(lock, "").unwrap();
     let good = preflight();
     assert!(
         good.status.success(),
@@ -117,6 +131,20 @@ fn preflight_checks_workspace_pin_and_every_executable_through_metadata() {
     fs::remove_file(&libstd).unwrap();
     refusal(preflight(), "aarch64-linux-android", "rustup target add");
     fs::write(libstd, "").unwrap();
+    fs::remove_dir_all(&rust_src).unwrap();
+    refusal(preflight(), "rust-src is missing", &fix);
+    let output = root.join("hello-output");
+    refusal(
+        command()
+            .args(["build", "hello"])
+            .arg(&output)
+            .output()
+            .unwrap(),
+        "rust-src is missing",
+        &fix,
+    );
+    assert!(!output.exists());
+    fs::create_dir(&rust_src).unwrap();
     fs::write(java.join("release"), "JAVA_VERSION=\"11.0.1\"\n").unwrap();
     refusal(preflight(), "Java JDK 17", "JAVA_HOME");
 }

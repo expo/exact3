@@ -293,6 +293,14 @@ impl<D: StoreDirectory, F: FnMut()> StoreDirectory for BeforeClaim<D, RefCell<F>
         Err(StoreRefusal::NotAByteStore)
     }
 
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut exact_store_api::Admission<'_>,
+    ) -> Result<Option<(Self::Handle, Epoch)>, StoreRefusal> {
+        self.inner.open_next_when(dir, admit)
+    }
+
     fn close(&self, handle: Self::Handle) -> Result<(), StoreRefusal> {
         self.inner.close(handle)
     }
@@ -922,6 +930,14 @@ impl StoreDirectory for BeforeFirstHead {
             .unwrap();
         file.sync_all().unwrap();
         Err(StoreRefusal::HostFailure("first head was refused".into()))
+    }
+
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut exact_store_api::Admission<'_>,
+    ) -> Result<Option<(Self::Handle, Epoch)>, StoreRefusal> {
+        self.0.open_next_when(dir, admit)
     }
 
     fn close(&self, store: Self::Handle) -> Result<(), StoreRefusal> {

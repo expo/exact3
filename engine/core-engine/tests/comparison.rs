@@ -549,3 +549,848 @@ fn ordinary_less_than_matches_numeric_and_utf16_ordering() {
         );
     }
 }
+
+#[test]
+fn explicit_grid_tracks_match_the_current_engine() {
+    let source = include_str!("fixtures/grid-columns.contract");
+    let plan = contract::compile(source).unwrap();
+    let (mut core, mut current) = hosts(&plan, false).unwrap();
+    let mut run = Run::default();
+    open(&mut run, &mut core, &mut current);
+    assert!(run.other.is_none(), "{:?}", run.other);
+    const LINKS: exact_core_plan::Links =
+        include!(concat!(env!("OUT_DIR"), "/grid-columns.links.rs"));
+    let selected = CoreEngine::selected(&plan, 7, measured(), LINKS).unwrap();
+    let mut selected = Host::new(selected, &plan);
+    let mut run = Run::default();
+    open(&mut run, &mut selected, &mut reference_host(&plan).unwrap());
+    assert!(run.other.is_none(), "{:?}", run.other);
+    let core = frames_by_path(&core.scene);
+    assert_eq!(frames_by_path(&selected.scene), core);
+    let current = frames_by_path(&current.scene);
+    assert_eq!(core.len(), 4);
+    assert_eq!(core, current);
+    let at = |path: &[usize]| core[path].map(f32::from_bits);
+    assert_eq!(at(&[0, 0]), [0., 0., 100., 20.]);
+    assert_eq!(at(&[0, 1]), [112., 0., 100., 20.]);
+    assert_eq!(at(&[0, 2]), [0., 20., 100., 20.]);
+
+    // Seed a template reader that loses the second track after successful admission.
+    let mut broken = LINKS;
+    let mut styles = *broken.styles.unwrap();
+    styles.grid.as_mut().unwrap().configure = |plan, factory| {
+        use exact_core_layout::templates::{install, Breadth, Track};
+        let columns = exact_core_plan::grid_literals(plan)
+            .map(|(id, _)| (id, vec![Track::MinMax(Breadth::Px(0.), Breadth::Fr(1.))]))
+            .collect();
+        install(factory, columns)
+    };
+    broken.styles = Some(Box::leak(Box::new(styles)));
+    let broken = CoreEngine::selected(&plan, 7, measured(), broken).unwrap();
+    let mut broken = Host::new(broken, &plan);
+    let mut run = Run::default();
+    open(&mut run, &mut broken, &mut reference_host(&plan).unwrap());
+    assert_eq!(broken.scene.header.revision, 1);
+    let seeded = frames_by_path(&broken.scene);
+    assert_eq!(
+        seeded[&[0, 1][..]].map(f32::from_bits),
+        [0., 20., 212., 20.]
+    );
+    assert_ne!(seeded, current);
+}
+
+#[test]
+fn computed_styles_follow_their_keyed_rows_after_a_move() {
+    let source = include_str!("fixtures/computed-row.contract");
+    let plan = contract::compile(source).unwrap();
+    const LINKS: exact_core_plan::Links =
+        include!(concat!(env!("OUT_DIR"), "/computed-row.links.rs"));
+    let selected = CoreEngine::selected(&plan, 7, measured(), LINKS).unwrap();
+    let (mut core, mut current) = (Host::new(selected, &plan), reference_host(&plan).unwrap());
+    let mut run = Run::default();
+    open(&mut run, &mut core, &mut current);
+    assert!(run.other.is_none(), "{:?}", run.other);
+    let rows = |scene: &Snapshot| {
+        let tables = scene.tables();
+        let mut rows = std::collections::BTreeMap::new();
+        for item in &tables.items {
+            let paint = tables.sides.paints.get(&u64::from(item.node.node));
+            let text = item
+                .children
+                .first()
+                .and_then(|id| tables.sides.texts.get(&u64::from(*id)));
+            if let (Some((paint, _)), Some((_, text))) = (paint, text) {
+                rows.insert(
+                    text.clone(),
+                    (item.node.node, paint.background_light, paint.top_light),
+                );
+            }
+        }
+        rows
+    };
+    let initial = rows(&core.scene);
+    assert_eq!(initial["a"].1, 0x223344ff);
+    assert_eq!(initial["b"].1, 0x556677ff);
+    assert_eq!((initial["a"].2, initial["b"].2), (0xaa1100ff, 0xbb2200ff));
+    fn press(host: &mut Host<impl Engine + Deadlines>) {
+        let node = generated::find(host, "change").unwrap();
+        assert_eq!(host.send(Event::Press { node }).1, Verdict::Accepted);
+    }
+    for reverse in [true, false] {
+        press(&mut core);
+        press(&mut current);
+        run.checkpoint("computed styles", &mut core, &mut current);
+        assert!(run.other.is_none(), "{:?}", run.other);
+        let actual = rows(&core.scene);
+        assert_eq!((actual["a"].0, actual["a"].1), (initial["a"].0, 0x556677ff));
+        assert_eq!((actual["b"].0, actual["b"].1), (initial["b"].0, 0x223344ff));
+        let cold = source.replace("state active = \"a\"", "state active = \"b\"");
+        let cold = cold.replace(
+            "state reverse = false",
+            &format!("state reverse = {reverse}"),
+        );
+        let cold = contract::compile(&cold).unwrap();
+        let (mut cold, _) = hosts(&cold, false).unwrap();
+        cold.engine.open("/").unwrap();
+        assert_eq!(cold.receive().unwrap(), Some(Verdict::Accepted));
+        assert_eq!(frames_by_path(&cold.scene), frames_by_path(&core.scene));
+        let settled = |scene: &Snapshot| {
+            rows(scene)
+                .into_iter()
+                .map(|(key, (_, fill, border))| (key, (fill, border)))
+                .collect::<BTreeMap<_, _>>()
+        };
+        assert_eq!(settled(&core.scene), settled(&cold.scene));
+    }
+
+    // Seed a settled predicate that retains its first input through a keyed move.
+    assert_eq!(source.matches("word == active").count(), 1);
+    let seed = contract::compile(&source.replace("word == active", "word == \"a\"")).unwrap();
+    let (mut seeded, _) = hosts(&seed, false).unwrap();
+    let mut reference = reference_host(&plan).unwrap();
+    let mut run = Run::default();
+    open(&mut run, &mut seeded, &mut reference);
+    assert!(run.other.is_none(), "{:?}", run.other);
+    press(&mut seeded);
+    press(&mut reference);
+    run.checkpoint("seeded keyed paint", &mut seeded, &mut reference);
+    assert!(
+        run.other.as_deref().is_some_and(|s| s.contains("Paint")),
+        "{:?}",
+        run.other
+    );
+    assert_eq!(rows(&seeded.scene)["a"].1, 0x223344ff);
+}
+
+#[test]
+fn nested_positioned_boxes_publish_the_current_engine_ranks() {
+    let source = r#"component App
+  view
+    view width=120 height=120 position="relative"
+      view width=100 height=100
+        view position="absolute" width=30 height=30 z-index=2
+      view position="absolute" width=30 height=30 z-index=1
+      view position="absolute" width=30 height=30 z-index=-1
+"#;
+    let plan = contract::compile(source).unwrap();
+    let (mut core, mut current) = hosts(&plan, false).unwrap();
+    let mut run = Run::default();
+    open(&mut run, &mut core, &mut current);
+    assert!(run.other.is_none(), "{:?}", run.other);
+    use exact_scene::{PaintOrder, Side};
+    let ranks = |scene: &Snapshot| {
+        let tables = scene.tables();
+        let rows = PaintOrder::of(&tables.sides);
+        tables
+            .items
+            .iter()
+            .map(|item| {
+                rows.get(&u64::from(item.node.node))
+                    .map(|(r, _)| (r.rank, r.isolated))
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = vec![
+        None,
+        Some((1, 1)),
+        Some((4, 0)),
+        Some((2, 0)),
+        Some((-2, 0)),
+    ];
+    assert_eq!(ranks(&current.scene), expected);
+    assert_eq!(ranks(&core.scene), expected);
+
+    assert_eq!(source.matches("z-index=2").count(), 1);
+    let seed = contract::compile(&source.replace("z-index=2", "z-index=0")).unwrap();
+    let (mut seeded, _) = hosts(&seed, false).unwrap();
+    let mut reference = reference_host(&plan).unwrap();
+    let mut run = Run::default();
+    open(&mut run, &mut seeded, &mut reference);
+    let seeded = ranks(&seeded.scene);
+    assert_eq!(seeded[2], Some((1, 0)));
+    assert_ne!(seeded, expected);
+}
+
+#[test]
+fn safe_area_samples_match_cold_open_and_refuse_invalid_edges() {
+    use exact_engine_api::{InsetViewport, SafeAreaInsets};
+    let plan = contract::compile(include_str!("fixtures/safe-area.contract")).unwrap();
+    let viewport = measured().viewport;
+    let (mut core, mut current) = hosts(&plan, false).unwrap();
+    let mut run = Run::default();
+    open(&mut run, &mut core, &mut current);
+    assert!(run.other.is_none(), "{:?}", run.other);
+    let sample = SafeAreaInsets {
+        top: 19.,
+        left: 7.,
+        ..Default::default()
+    };
+    #[cfg(exact_native)]
+    assert_eq!(
+        current.engine.resize_with_insets(viewport, sample),
+        Verdict::Accepted
+    );
+    assert_eq!(
+        core.engine.resize_with_insets(viewport, sample),
+        Verdict::Accepted
+    );
+    assert_eq!(core.receive().unwrap(), Some(Verdict::Accepted));
+    #[cfg(exact_native)]
+    {
+        assert_eq!(current.receive().unwrap(), Some(Verdict::Accepted));
+        assert_eq!(frames_by_path(&core.scene), frames_by_path(&current.scene));
+    }
+    let frames = frames_by_path(&core.scene);
+    assert_eq!(frames[&[0, 0][..]].map(f32::from_bits), [9., 19., 30., 10.]);
+    assert_eq!(
+        core.engine.resize_with_insets(viewport, sample),
+        Verdict::Idle
+    );
+    let invalid = SafeAreaInsets {
+        right: f32::NAN,
+        ..sample
+    };
+    assert_eq!(
+        core.engine.resize_with_insets(viewport, invalid),
+        Verdict::AppRefused
+    );
+    assert!(core.take().unwrap().is_none());
+    let out_of_layout_range = SafeAreaInsets {
+        left: 33_554_430.,
+        ..sample
+    };
+    assert_eq!(
+        core.engine
+            .resize_with_insets(viewport, out_of_layout_range),
+        Verdict::CommitRefused
+    );
+    assert!(core.take().unwrap().is_none());
+    assert_eq!(
+        core.engine.resize_with_insets(viewport, sample),
+        Verdict::Idle
+    );
+
+    const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/safe-area.links.rs"));
+    let selected = CoreEngine::selected(&plan, 7, measured(), LINKS).unwrap();
+    let mut cold = Host::new(selected, &plan);
+    assert_eq!(
+        cold.engine.resize_with_insets(viewport, sample),
+        Verdict::Accepted
+    );
+    assert_eq!(cold.engine.open("/").unwrap(), "/");
+    assert_eq!(cold.receive().unwrap(), Some(Verdict::Accepted));
+    assert_eq!(frames_by_path(&cold.scene), frames);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn selected_native_traits_viewport_and_effect_match_the_current_engine() {
+    let plan = contract::compile(include_str!("fixtures/native-rows.contract")).unwrap();
+    const LINKS: exact_core_plan::Links =
+        include!(concat!(env!("OUT_DIR"), "/native-rows.links.rs"));
+    let selected = CoreEngine::selected(&plan, 7, measured(), LINKS).unwrap();
+    let (mut core, mut current) = (Host::new(selected, &plan), reference_host(&plan).unwrap());
+    let mut run = Run::default();
+    open(&mut run, &mut core, &mut current);
+    assert!(run.other.is_none(), "{:?}", run.other);
+    let sides = &core.scene.tables().sides;
+    assert_eq!(sides.viewports.values().next().unwrap().0.cover, 1);
+    let row = sides.effects.values().next().unwrap().0;
+    assert_eq!(
+        (row.opacity, row.interactive, row.disabled_styled),
+        (0.5, 0, 1)
+    );
+    let hints = &sides.fields.values().next().unwrap().0;
+    assert_eq!(hints.correction_off, 1);
+    assert_eq!(
+        hints.capitalization,
+        exact_scene::field_capitalization("words").unwrap()
+    );
+    assert_eq!(
+        hints.returnkey,
+        exact_scene::field_returnkey("next").unwrap()
+    );
+    assert_eq!(
+        hints.keyboard,
+        exact_scene::field_keyboard("email").unwrap()
+    );
+    assert_eq!(hints.content, exact_scene::field_content("name").unwrap());
+}
+
+#[test]
+fn a_plain_button_publishes_its_authored_colour_through_disabled_edits() {
+    use contract_difftest::script::Event as Input;
+    let source = r##"component App
+  state disabled = true
+  action toggle
+    disabled = !disabled
+  view
+    column
+      button press=toggle testId="toggle"
+        text "Change"
+      button appearance="none" disabled=disabled color=(disabled ? "#ff0000" : "#0000ff") width=300 height=44
+        text "Authored" testId="ink"
+"##;
+    let plan = contract::compile(source).unwrap();
+    let (mut core, mut current) = hosts(&plan, false).unwrap();
+    let mut run = Run::default();
+    open(&mut run, &mut core, &mut current);
+    for (step, colour) in [0xff0000ff, 0x0000ffff, 0xff0000ff].into_iter().enumerate() {
+        if step != 0 {
+            let edit = Input::Tap("toggle".into());
+            for result in [
+                case_input(&mut core, &edit),
+                case_input(&mut current, &edit),
+            ] {
+                assert_eq!(result, Ok((Verdict::Queued, Verdict::Accepted)));
+            }
+            run.checkpoint("toggle disabled", &mut core, &mut current);
+        }
+        assert!(run.other.is_none(), "{:?}", run.other);
+        let node = generated::find(&mut core, "ink").unwrap();
+        assert_eq!(
+            core.scene
+                .row::<exact_scene::TextColour>(node)
+                .unwrap()
+                .0
+                .light,
+            colour
+        );
+    }
+    assert_eq!(source.matches("appearance=\"none\"").count(), 1);
+    let seed =
+        contract::compile(&source.replace("appearance=\"none\"", "appearance=\"auto\"")).unwrap();
+    let admission = exact_core_link::admit(&seed).unwrap();
+    assert_eq!(
+        admission.missing.get("style-binding.control-inheritance"),
+        Some(&1)
+    );
+}
+
+#[cfg(exact_native)]
+#[test]
+fn native_viewport_rejects_an_invalid_alternative_before_open() {
+    let make = |alternative: &str| {
+        contract::compile(&format!(
+            "component App\n  state covered = true\n  action clear\n    covered = false\n  view\n    main viewport-fit=(covered ? \"cover\" : \"{alternative}\")\n      button \"Clear\" width=50 height=20 press=clear\n"
+        )).unwrap()
+    };
+    let good = exact_core_link::admit(&make("contain")).unwrap();
+    assert!(good.missing.is_empty(), "{:?}", good.missing);
+    let seed = exact_core_link::admit(&make("invalid")).unwrap();
+    assert_eq!(
+        seed.missing,
+        BTreeMap::from([("value.prop.viewportFit".into(), 1)])
+    );
+}
+
+#[cfg(exact_typography)]
+#[test]
+fn authored_typography_is_measured_and_published() {
+    let source = r#"component App
+  view
+    view width=160 letter-spacing=2
+      text "Several words wrap onto lines" width=90 line-clamp=2 text-overflow="ellipsis"
+      text "A long unbroken line" width=100 white-space="nowrap" text-decoration-line="line-through"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let (mut core, mut current) = hosts(&plan, false).unwrap();
+    let mut run = Run::default();
+    open(&mut run, &mut core, &mut current);
+    assert!(run.other.is_none(), "{:?}", run.other);
+    let tables = core.scene.tables();
+    let text_style = |i: usize| tables.sides.typography[&u64::from(tables.items[i].node.node)].0;
+    assert_eq!(
+        (
+            text_style(1).spacing,
+            text_style(1).clamp,
+            text_style(1).overflow
+        ),
+        (2., 2, 1)
+    );
+    assert_eq!(
+        text_style(2).whitespace,
+        exact_kernel::WhiteSpace::Nowrap as u32
+    );
+    assert_eq!(
+        text_style(2).decoration,
+        exact_kernel::TextDecorationLine::LineThrough as u32
+    );
+    // The core sends each text's typography to a styled host, whose frames depend on it.
+    let spaced = "Spaced words wrap onto more lines";
+    let marker = "      text \"A long unbroken line\"";
+    assert_eq!(source.matches(marker).count(), 1);
+    let third = format!("      text \"{spaced}\" width=90\n{marker}");
+    let plan = contract::compile(&source.replace(marker, &third)).unwrap();
+    let typeset = Typeset::default();
+    let inputs = exact_core_engine::HostInputs {
+        platform: Box::new(typeset.clone()),
+        ..measured()
+    };
+    let mut core = Host::new(CoreEngine::new(&plan, 7, inputs).unwrap(), &plan);
+    core.engine.open("/").unwrap();
+    assert_eq!(core.receive().unwrap(), Some(Verdict::Accepted));
+    use exact_kernel::WhiteSpace::{Normal, Nowrap};
+    let sent = typeset.0.borrow().clone();
+    assert_eq!(
+        sent,
+        BTreeMap::from([
+            ("Several words wrap onto lines".into(), (2., 2, Normal)),
+            (spaced.into(), (2., 0, Normal)),
+            ("A long unbroken line".into(), (2., 0, Nowrap)),
+        ])
+    );
+    let tables = core.scene.tables();
+    let heights: Vec<f32> = (1..4).map(|i| tables.items[i].node.height).collect();
+    // Clamped to two of four lines; nine spaced characters a line make four; one line.
+    assert_eq!(heights, [40., 80., 20.]);
+}
+
+#[cfg(exact_typography)]
+#[test]
+fn child_decoration_keeps_its_authored_value() {
+    use exact_kernel::TextDecorationLine as Line;
+    let source = r#"component App
+  state underlined = true
+  action clearAncestor
+    underlined = false
+  view
+    column
+      button press=clearAncestor testId="toggle"
+        text "Clear underline"
+      view text-decoration-line=(underlined ? "underline" : "none")
+        view
+          text "clear" text-decoration-line="none" testId="clear"
+          text "struck" text-decoration-line="line-through" testId="struck"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let (mut core, mut current) = hosts(&plan, false).unwrap();
+    fn read(host: &mut Host<impl Engine + Deadlines>, expected: [Line; 2]) {
+        for (name, decoration) in ["clear", "struck"].into_iter().zip(expected) {
+            let node = u64::from(generated::find(host, name).unwrap());
+            assert_eq!(
+                host.scene.tables().sides.typography[&node].0.decoration,
+                decoration as u32,
+                "{name}"
+            );
+        }
+    }
+    fn check(host: &mut Host<impl Engine + Deadlines>) {
+        host.engine.open("/").unwrap();
+        assert_eq!(host.receive().unwrap(), Some(Verdict::Accepted));
+        read(host, [Line::Underline, Line::UnderlineLineThrough]);
+        let node = generated::find(host, "toggle").unwrap();
+        assert_eq!(host.send(Event::Press { node }).1, Verdict::Accepted);
+        assert_eq!(host.receive().unwrap(), Some(Verdict::Accepted));
+        read(host, [Line::None, Line::LineThrough]);
+    }
+    check(&mut current);
+    check(&mut core);
+
+    let initial = "state underlined = true";
+    assert_eq!(source.matches(initial).count(), 1);
+    let cold = contract::compile(&source.replace(initial, "state underlined = false")).unwrap();
+    let (mut core, mut current) = hosts(&cold, false).unwrap();
+    open(&mut Run::default(), &mut core, &mut current);
+    read(&mut current, [Line::None, Line::LineThrough]);
+    read(&mut core, [Line::None, Line::LineThrough]);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn an_inset_change_restyles_only_its_edge_readers() {
+    use exact_engine_api::{InsetViewport, SafeAreaInsets};
+    // One top reader and any number of boxes that only read the bottom edge.
+    // The sample changes the top edge alone, so the style pass visits one box.
+    for retained in [8, 64] {
+        let run = |seed| {
+            let unrelated = if seed { "top" } else { "bottom" };
+            let mut source = String::from(
+                "component App\n  view\n    view width=150 position=\"relative\"\n      view position=\"absolute\" top=\"env(safe-area-inset-top)\" height=10 width=30\n",
+            );
+            source += &format!("      view width=30 height=\"env(safe-area-inset-{unrelated})\"\n");
+            source += &"      view width=30 height=1\n".repeat(retained - 1);
+            let plan = contract::compile(&source).unwrap();
+            let measured = measured();
+            let viewport = measured.viewport;
+            let mut host = Host::new(CoreEngine::new(&plan, 7, measured).unwrap(), &plan);
+            host.engine.open("/").unwrap();
+            assert_eq!(host.receive().unwrap(), Some(Verdict::Accepted));
+            let started = std::time::Instant::now();
+            let sample = SafeAreaInsets {
+                top: 19.,
+                bottom: 1.,
+                ..Default::default()
+            };
+            // Hold the bottom before the measured transition so the application can
+            // distinguish a bottom reader from a reader of the changed edge.
+            assert_eq!(
+                host.engine.resize_with_insets(
+                    viewport,
+                    SafeAreaInsets {
+                        bottom: 1.,
+                        ..Default::default()
+                    }
+                ),
+                if seed {
+                    Verdict::Idle
+                } else {
+                    Verdict::Accepted
+                }
+            );
+            let _ = host.receive().unwrap();
+            assert_eq!(
+                host.engine.resize_with_insets(viewport, sample),
+                Verdict::Accepted
+            );
+            assert_eq!(host.receive().unwrap(), Some(Verdict::Accepted));
+            let counters = host.engine.work().unwrap().1;
+            eprintln!(
+                "{retained} retained, seed={seed}, restyles={}, {} ns",
+                counters.restyle_visits,
+                started.elapsed().as_nanos()
+            );
+            counters.restyle_visits
+        };
+        assert_eq!(run(false), 1);
+        assert!(
+            run(true) > 1,
+            "the bound refuses a second reader on the changed edge"
+        );
+    }
+}
+
+#[cfg(all(exact_native, exact_scene_admission))]
+#[test]
+fn review_a_head_holds_no_child() {
+    let source = "component App\n  view\n    column\n      head title=\"The document\"\n      view width=30 height=10\n      text \"after\"\n";
+    let plan = contract::compile(source).unwrap();
+    assert!(exact_core_link::admit(&plan).unwrap().missing.is_empty());
+    let mut orphaned = plan.clone();
+    let head = plan
+        .nodes
+        .iter()
+        .position(|n| n.node_type == exact_kernel::NodeType::Head as u8)
+        .unwrap();
+    // The source compiler gives a Head no children; a plan can, so move the next view under it.
+    let child = head + 1;
+    let at = |n: usize| plan.node(exact_plan::NodesId(n as u32)).parent;
+    assert_eq!(at(child), at(head));
+    orphaned.nodes.to_mut()[child].parent = Some(exact_plan::NodesId(head as u32));
+    orphaned.nodes.to_mut()[child].order = 0;
+    let orphaned = Plan::decode(&orphaned.encode()).unwrap();
+    let missing = exact_core_link::admit(&orphaned).unwrap().missing;
+    assert_eq!(
+        missing.get("nodes.parent.non-container"),
+        Some(&1),
+        "{missing:?}"
+    );
+    assert!(CoreEngine::new(&orphaned, 7, measured()).is_err());
+    assert!(CoreEngine::new(&plan, 7, measured()).is_ok());
+}
+
+#[cfg(all(exact_native, exact_scene_admission))]
+#[test]
+fn the_native_document_title_does_not_take_a_layout_track() {
+    let source = r##"component App
+  view
+    column gap=6 min-width=20
+      view width=30 height=10
+      head title="The document"
+      view display="block" opacity=0.5 background-color="#aabbcc" width=30 height=10
+"##;
+    let mut plan = contract::compile(source).unwrap();
+    // The source compiler restricts Head attributes. Exercise the plan reader with style rows.
+    let head = plan
+        .nodes
+        .iter()
+        .position(|n| n.node_type == exact_kernel::NodeType::Head as u8)
+        .unwrap() as u32;
+    let style = |id: exact_kernel::StyleId| {
+        plan.bindings
+            .iter()
+            .find(|b| b.written && b.kind == exact_plan::BindingKind::Style && b.id == id as u16)
+            .unwrap()
+    };
+    let display = style(exact_kernel::StyleId::Display);
+    let mut height = style(exact_kernel::StyleId::MinWidth);
+    height.id = exact_kernel::StyleId::Height as u16;
+    let mut bindings: Vec<_> = plan
+        .node(exact_plan::NodesId(head))
+        .bindings
+        .iter()
+        .map(|id| plan.binding(id))
+        .collect();
+    bindings.extend([
+        display,
+        height,
+        style(exact_kernel::StyleId::Opacity),
+        style(exact_kernel::StyleId::BackgroundColor),
+    ]);
+    plan.nodes.to_mut()[head as usize].bindings = exact_plan::BindingsRange {
+        start: plan.bindings.len() as u32,
+        len: bindings.len() as u32,
+    };
+    plan.bindings.to_mut().extend(bindings);
+    let plan = Plan::decode(&plan.encode()).unwrap();
+    let (mut core, mut current) = hosts(&plan, false).unwrap();
+    let mut run = Run::default();
+    open(&mut run, &mut core, &mut current);
+    assert!(run.other.is_none(), "{:?}", run.other);
+    let tables = core.scene.tables();
+    assert_eq!(
+        tables.sides.titles.values().next().unwrap().1,
+        "The document"
+    );
+    for scene in [&core.scene, &current.scene] {
+        let tables = scene.tables();
+        let (title, value) = tables.sides.titles.values().next().unwrap();
+        assert_eq!(value, "The document");
+        let item = scene.item(title.node).unwrap();
+        assert_eq!(
+            item.node,
+            exact_scene::Node::new(
+                title.node,
+                item.node.generation,
+                exact_scene::Kind::Head as u32,
+                0,
+                0.,
+                0.,
+                0.,
+                0.
+            )
+        );
+        assert!(item.children.is_empty());
+        assert!(!tables.sides.effects.contains_key(&u64::from(title.node)));
+        assert_eq!(tables.sides.effects.len(), 1);
+        assert!(!tables.sides.paints.contains_key(&u64::from(title.node)));
+        assert_eq!(tables.sides.paints.len(), 1);
+        let frames = frames_by_path(scene);
+        assert_eq!(frames[&[0, 1][..]].map(f32::from_bits), [0.; 4]);
+        assert_eq!(frames[&[0, 2][..]].map(f32::from_bits), [0., 16., 30., 10.]);
+    }
+}
+
+#[test]
+fn review_hidden_safe_area_readers_use_the_sample_when_shown() {
+    use exact_engine_api::{InsetViewport, SafeAreaInsets};
+    let hidden = r#"component App
+  state shown = "none"
+  action show
+    shown = "flex"
+  view
+    column
+      button press=show testId="show"
+        text "Show"
+      view display=shown
+        view
+          view padding-left="calc(2px + env(safe-area-inset-left))"
+            view width=10 height=10
+"#;
+    let viewport = measured().viewport;
+    let large = SafeAreaInsets {
+        left: 33_554_430.,
+        ..Default::default()
+    };
+    let usable = SafeAreaInsets { left: 7., ..large };
+    for retained in [8, 64] {
+        let source = format!(
+            "{hidden}{}",
+            "      view width=10 height=1\n".repeat(retained)
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (mut core, _) = hosts(&plan, false).unwrap();
+        core.engine.open("/").unwrap();
+        assert_eq!(core.receive().unwrap(), Some(Verdict::Accepted));
+        let before = frames_by_path(&core.scene);
+        let started = std::time::Instant::now();
+        assert_eq!(
+            core.engine.resize_with_insets(viewport, large),
+            Verdict::Idle
+        );
+        assert!(core.take().unwrap().is_none());
+        let next = core.engine.work().unwrap().1;
+        let restyles = next.restyle_visits;
+        let solves = next.solver_work;
+        assert_eq!((restyles, solves), (0, 0));
+        eprintln!(
+            "{retained} retained boxes, {restyles} restyles, {solves} solver steps, {} ns",
+            started.elapsed().as_nanos()
+        );
+
+        let (mut cold_hidden, _) = hosts(&plan, false).unwrap();
+        assert_eq!(
+            cold_hidden.engine.resize_with_insets(viewport, large),
+            Verdict::Accepted
+        );
+        cold_hidden.engine.open("/").unwrap();
+        assert_eq!(cold_hidden.receive().unwrap(), Some(Verdict::Accepted));
+        assert_eq!(frames_by_path(&cold_hidden.scene), before);
+
+        let node = generated::find(&mut core, "show").unwrap();
+        assert_eq!(core.send(Event::Press { node }).1, Verdict::CommitRefused);
+        assert!(core.take().unwrap().is_none());
+        assert_eq!(frames_by_path(&core.scene), before);
+        assert_eq!(
+            core.engine.resize_with_insets(viewport, large),
+            Verdict::Idle
+        );
+
+        assert_eq!(
+            core.engine.resize_with_insets(viewport, usable),
+            Verdict::Idle
+        );
+        assert!(core.take().unwrap().is_none());
+        assert_eq!(core.send(Event::Press { node }).1, Verdict::Accepted);
+        assert_eq!(core.receive().unwrap(), Some(Verdict::Accepted));
+        let frames = frames_by_path(&core.scene);
+        assert_eq!(
+            frames[&[0, 1, 0, 0, 0][..]].map(f32::from_bits),
+            [9., 0., 10., 10.]
+        );
+
+        let hidden = "shown = \"none\"";
+        assert_eq!(source.matches(hidden).count(), 1);
+        let shown = contract::compile(&source.replace(hidden, "shown = \"flex\"")).unwrap();
+        let (mut cold, _) = hosts(&shown, false).unwrap();
+        assert_eq!(
+            cold.engine.resize_with_insets(viewport, usable),
+            Verdict::Accepted
+        );
+        cold.engine.open("/").unwrap();
+        assert_eq!(cold.receive().unwrap(), Some(Verdict::Accepted));
+        assert_eq!(frames, frames_by_path(&cold.scene));
+    }
+}
+
+#[test]
+fn review_an_idle_inset_resize_clears_the_previous_font_refusal() {
+    use exact_engine_api::{InsetViewport, SafeAreaInsets};
+    let plan = contract::compile(include_str!("fixtures/safe-area.contract")).unwrap();
+    let (mut core, _) = hosts(&plan, false).unwrap();
+    core.engine.open("/").unwrap();
+    assert_eq!(core.receive().unwrap(), Some(Verdict::Accepted));
+    let viewport = measured().viewport;
+    let insets = SafeAreaInsets::default();
+    let bad = Viewport {
+        font: 4_000_000.,
+        ..viewport
+    };
+    assert_eq!(
+        core.engine.resize_with_insets(bad, insets),
+        Verdict::AppRefused
+    );
+    assert_eq!(
+        core.engine.resize_refusal().unwrap().detail,
+        "layout.font-range"
+    );
+    assert_eq!(
+        core.engine.resize_with_insets(viewport, insets),
+        Verdict::Idle
+    );
+    assert_eq!(core.engine.resize_refusal(), None);
+    assert!(core.take().unwrap().is_none());
+}
+
+#[cfg(exact_native)]
+#[test]
+fn review_email_checks_capitalization_values_before_forcing_none() {
+    let source = r#"component App
+  view
+    input type="email" autocapitalize="words" aria-label="Email" width=42
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut number = plan.clone();
+    let numeric = number
+        .bindings
+        .iter()
+        .find(|b| {
+            b.kind == exact_plan::BindingKind::Style && b.id == exact_kernel::StyleId::Width as u16
+        })
+        .unwrap()
+        .expr;
+    number
+        .bindings
+        .to_mut()
+        .iter_mut()
+        .find(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel::PropId::Autocapitalize as u16
+        })
+        .unwrap()
+        .expr = numeric;
+    let number = Plan::decode(&number.encode()).unwrap();
+    let missing = exact_core_link::admit(&number).unwrap().missing;
+    assert_eq!(missing.get("value.prop.autocapitalize"), Some(&1));
+    let (mut core, mut current) = hosts(&plan, false).unwrap();
+    open(&mut Run::default(), &mut core, &mut current);
+    let none = exact_scene::field_capitalization("none").unwrap();
+    for scene in [&core.scene, &current.scene] {
+        assert_eq!(
+            scene
+                .tables()
+                .sides
+                .fields
+                .values()
+                .next()
+                .unwrap()
+                .0
+                .capitalization,
+            none
+        );
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn review_native_opacity_publishes_without_a_carried_column_entry() {
+    const LINKS: exact_core_plan::Links =
+        include!(concat!(env!("OUT_DIR"), "/opacity-only.links.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/opacity-only.plan"
+    )))
+    .unwrap();
+    let check = |links: exact_core_plan::Links| links.selection() & exact_core_plan::CARRIED == 0;
+    assert!(check(LINKS));
+    assert!(!check(exact_core_plan::Links {
+        columns: Some(&exact_core_plan::COLUMNS),
+        ..LINKS
+    }));
+    let selected = CoreEngine::<false, false, false, { LINKS.selection() }>::product(
+        &plan,
+        7,
+        measured(),
+        LINKS,
+    )
+    .unwrap();
+    let mut core = Host::new(selected, &plan);
+    core.engine.open("/").unwrap();
+    assert_eq!(core.receive().unwrap(), Some(Verdict::Accepted));
+    let tables = core.scene.tables();
+    let effect = tables.sides.effects.values().next().unwrap().0;
+    assert_eq!(
+        (effect.opacity, effect.interactive, effect.disabled_styled),
+        (0.5, 1, 0)
+    );
+}

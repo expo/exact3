@@ -82,14 +82,15 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
         #endif
       }
       if view is SceneBox || view is UILabel,
-        node.flags & (SceneFlag.pressable | SceneFlag.editable) == 0
+        node.flags & (SceneFlag.pressable | SceneFlag.editable) == 0 && !hasGestureBridge(view)
       {
         return nil
       }
     }
   #endif
   if let box = view as? SceneBox, let host = box.host, let n = host.snapshot?.node(UInt32(box.tag)),
-    n.flags & (SceneFlag.pressable | SceneFlag.editable) == 0 && !host.seeded("box-swallows-press")
+    n.flags & (SceneFlag.pressable | SceneFlag.editable) == 0 && !hasGestureBridge(box)
+      && !host.seeded("box-swallows-press")
   {
     return nil
   }

@@ -56,7 +56,7 @@ fn interrupted_catalogue_rebuilds_only_missing_archives() {
         let mut builds = 0;
         publish_fixture(&directory, COUNT, |args| {
             builds += 1;
-            compile_archive(args, &inputs::compiler_loader(), None)
+            compile_archive(&root(), args, &inputs::compiler_loader(), None, &[])
         })
         .unwrap();
         eprintln!(
@@ -86,7 +86,7 @@ fn interrupt_publication(directory: &Path) -> ! {
             }
         }
         builds += 1;
-        compile_archive(args, &inputs::compiler_loader(), None)
+        compile_archive(&root(), args, &inputs::compiler_loader(), None, &[])
     })
     .unwrap();
     panic!("publisher never reached interrupt point");
@@ -99,7 +99,7 @@ fn changed_input_refuses_only_the_unverified_archive_and_catalogue() {
     let source = fixture_source(&directory);
     let mut builds = 0;
     let refusal = publish_fixture(&directory, 3, |args| {
-        let output = compile_archive(args, &inputs::compiler_loader(), None)?;
+        let output = compile_archive(&root(), args, &inputs::compiler_loader(), None, &[])?;
         builds += 1;
         if builds == 2 {
             fs::write(&source, "pub extern \"C\" fn fixture_value() -> u32 { 17 }").unwrap();
@@ -165,7 +165,7 @@ fn publish_fixture(
                 &target,
             ]);
             Ok(Entry {
-                archive: archive_path(&args)?,
+                archive: archive_path(&root(), &args)?,
                 args,
                 key: format!("{i:064x}"),
             })
@@ -266,8 +266,8 @@ fn catalogue_keeps_an_unkeyed_compiler_environment_read_private() {
         let mut compiled = 0;
         let publication = publish_fixture(&directory, 1, |args| {
             compiled += 1;
-            let output = compile_archive(args, &inputs::compiler_loader(), None)?;
-            let archive = archive_path(args)?;
+            let output = compile_archive(&root(), args, &inputs::compiler_loader(), None, &[])?;
+            let archive = archive_path(&root(), args)?;
             let records = archive.parent().unwrap().join("deps").read_dir().unwrap();
             assert!(
                 records

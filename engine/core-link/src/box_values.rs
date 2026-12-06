@@ -75,6 +75,10 @@ pub(super) fn lower(
                     V::Percent(units(n, 100.)?)
                 }
             }
+            Dimension::Env(edge, points) => V::Inset(exact_core::style_ir::InsetLength {
+                adjustment: units(points, 64.)?,
+                edge: edge as u8,
+            }),
             Dimension::Calc(percent, points) => V::Calc(CalcExpr {
                 length: units(points, 64.)?,
                 basis_points: units(percent, 100.)?,

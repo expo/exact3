@@ -1,6 +1,7 @@
 //! The row schema of a repeated text node and its optional published identifier.
 use super::*;
 use crate::codec::FieldDesc;
+#[derive(Clone)]
 pub struct Row<V> {
     pub key: String,
     pub text: Option<V>,

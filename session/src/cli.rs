@@ -67,9 +67,10 @@ pub fn authored_test(request: &Request) -> Outcome {
         Err(refused) => return Outcome::refused(vec![refused]),
     };
     let file = request.target.as_deref().unwrap_or("app.test.contract");
+    let mode = crate::test_driver::CompileMode::Development;
     let tests = std::fs::read_to_string(app.join(file))
         .map_err(|error| error.to_string())
-        .and_then(|text| crate::test_driver::parse(&app, &text))
+        .and_then(|text| crate::test_driver::parse(&app, &text, mode))
         .and_then(|tests| {
             if tests.is_empty() {
                 Err("declare at least one test".into())
@@ -89,8 +90,12 @@ pub fn authored_test(request: &Request) -> Outcome {
     let mut rows = Vec::new();
     let mut findings = Vec::new();
     for test in tests {
-        let result =
-            crate::test_driver::run(&app, crate::built_carrier(), &test, |client, result| {
+        let result = crate::test_driver::run(
+            &app,
+            crate::built_carrier(),
+            &test,
+            mode,
+            |client, result| {
                 let Answer::Record(record) = client
                     .call(Op::Record(Range::Since(None)))
                     .map_err(|refusal| refusal.message)?
@@ -102,7 +107,8 @@ pub fn authored_test(request: &Request) -> Outcome {
                     .map(|turn| turn.input.to_string())
                     .collect();
                 Ok((result, inputs, client.checkpoint()))
-            });
+            },
+        );
         let (failures, hits, carrier_asks, inputs, checkpoint, said) = match result {
             Ok(((result, inputs, checkpoint), said)) => {
                 let hits: Vec<_> = result
@@ -865,17 +871,17 @@ pub fn inspect(request: &Request) -> Outcome {
         let subject = selection::subject(r, client)?;
         let selected_sources = subject.source(&r.cwd)?;
         let (file, site, published_sources) = lookup::site(r, client, &subject)?;
-        let sources = selected_sources.or(published_sources);
-        let source = if let Some(sources) = &sources {
-            sources.text(&file).map(str::to_owned).ok_or_else(|| {
-                explained(
-                    ids::SESSION_REFUSED,
-                    format!("{file}: the inspected source is unavailable; reopen the app"),
-                )
-            })?
-        } else {
-            std::fs::read_to_string(r.cwd.join(&file)).unwrap_or_default()
+        let sources = match selected_sources.or(published_sources) {
+            Some(sources) => sources,
+            None => crate::authored::Sources::read(&r.cwd)
+                .map_err(|reason| explained(ids::SESSION_REFUSED, reason))?,
         };
+        let source = sources.text(&file).ok_or_else(|| {
+            explained(
+                ids::SESSION_REFUSED,
+                format!("{file}: the inspected source is unavailable; reopen the app"),
+            )
+        })?;
         let range = site.source.start as usize..site.source.end as usize;
         let text = source.get(range).ok_or_else(|| {
             explained(
@@ -885,11 +891,23 @@ pub fn inspect(request: &Request) -> Outcome {
         })?;
         let token = |(p, t): &(String, String)| json!({ "property": p, "token": t });
         let tokens: Vec<Value> = site.tokens.iter().map(token).collect();
-        let (place, styles) = lookup::inspection(r, client, &file, &site, &subject)?;
-        let shown = format!("{file}: {text}\n{:?}\n", site.tokens);
-        let result = json!({
+        let (place, styles, instance) =
+            lookup::inspection(r, client, &file, &site, &subject, &sources)?;
+        let mut shown = format!("{file}: {text}\n{:?}\n", site.tokens);
+        let mut result = json!({
             "checkpoint": client.checkpoint(), "target": subject.label, "file": file, "text": text, "tokens": tokens, "place": place, "styles": styles,
         });
+        if let Some(instance) = instance {
+            use std::fmt::Write as _;
+            let _ = writeln!(
+                shown,
+                "Instance at {}:{}:{}",
+                instance["file"].as_str().expect("instance has a file"),
+                instance["line"],
+                instance["col"],
+            );
+            result["instance"] = instance;
+        }
         Ok(Outcome::new(result, shown))
     })
 }

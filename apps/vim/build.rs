@@ -13,6 +13,10 @@ fn main() {
         .unwrap_or_else(|errs| panic!("compile terminal.contract failed: {errs:?}"));
     std::fs::write(out_dir.join("terminal.plan"), plan.encode())
         .expect("write precompiled terminal.plan");
+    let links = exact_core_link::emit_terminal_module(&plan)
+        .unwrap_or_else(|err| panic!("emit terminal links failed: {err}"));
+    std::fs::write(out_dir.join("terminal_links.rs"), links)
+        .expect("write generated terminal_links.rs");
 
     let ts_src = std::fs::read_to_string("app.ts").expect("read app.ts");
     let module = exact_js_ibex_compile::compile_module("app.ts", &ts_src)

@@ -381,8 +381,7 @@ pub fn digest(cases: &[&str]) -> String {
 /// The lines of every differing case this build's catalogue's tables count, each after
 /// its table's name: the `.differs` files a run with `EXACT_CORE_GENERATED_OUTPUT`
 /// writes, concatenated and compressed (`gzip -9n`). The catalogues that measure text
-/// with the native carrier give the same lines, so they share `work-list-cases-native`;
-/// a catalogue whose lines part from it takes a record of its own.
+/// with the native carrier share `work-list-cases-native`.
 pub fn record() -> String {
     use std::io::Read;
     let packed: &[u8] = match catalogue_column() {

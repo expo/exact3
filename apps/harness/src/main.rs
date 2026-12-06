@@ -1,7 +1,7 @@
 //! Interactive `harness [--fullscreen]` coding-agent terminal binary (LLP 1211 D7).
 
-use exact_terminal::{Host, Mode};
-use harness_terminal::{HarnessData, Options};
+use exact_terminal::Mode;
+use harness_terminal::{terminal_links, HarnessData, Options};
 
 const PLAN_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/terminal.plan"));
 
@@ -21,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     #[cfg(not(unix))]
     let (cols, rows) = (100, 30);
-    let mut host = Host::boot(
+    let mut host = terminal_links::boot(
         plan,
         "/",
         HarnessData::new(Options::default()),

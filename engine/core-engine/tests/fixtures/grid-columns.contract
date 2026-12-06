@@ -1,0 +1,6 @@
+component App
+  view
+    view display="grid" grid-template-columns="minmax(0, 1fr) minmax(0, 1fr)" width=212 column-gap=12
+      view height=20
+      view height=20
+      view height=20

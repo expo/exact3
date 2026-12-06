@@ -218,8 +218,9 @@ fn android_piece_ceilings_are_independent() {
     let table: toml::Value = toml::from_str(include_str!("../../../pieces.toml")).unwrap();
     let pieces = table["piece"].as_array().unwrap();
     for (path, bound, un_grown) in [
-        ("android", 1319, false),
-        ("android/tool", 1250, true),
+        ("android", 1587, false),
+        ("android/tool", 1353, false),
+        ("android/hello", 85, true),
         ("android/shell", 3496, true),
     ] {
         let row = pieces
@@ -302,7 +303,8 @@ fn hello_artifact_comes_from_cargo_for_this_package() {
     use std::path::Path;
 
     let workspace = Path::new("/workspace");
-    let artifact = "/assigned/cross/release/examples/libhello_android.so";
+    let manifest = "android/hello/Cargo.toml";
+    let artifact = "/assigned/cross/release/libhello_android.so";
     let unrelated = serde_json::json!({
         "reason": "compiler-artifact",
         "manifest_path": "/workspace/unrelated/Cargo.toml",
@@ -311,16 +313,42 @@ fn hello_artifact_comes_from_cargo_for_this_package() {
     });
     let hello = serde_json::json!({
         "reason": "compiler-artifact",
-        "manifest_path": "/workspace/android/session/Cargo.toml",
+        "manifest_path": workspace.join(manifest),
         "target": {"name": "hello_android"},
-        "filenames": [artifact, "/assigned/cross/release/examples/libhello_android.d"]
+        "filenames": [artifact, "/assigned/cross/release/libhello_android.d"]
     });
     assert_eq!(
-        crate::build::hello_artifact(workspace, &format!("{unrelated}\n{hello}")).unwrap(),
+        crate::build::hello_artifact(workspace, manifest, &format!("{unrelated}\n{hello}"))
+            .unwrap(),
         Path::new(artifact)
     );
-    assert!(crate::build::hello_artifact(workspace, &unrelated.to_string()).is_err());
-    assert!(crate::build::hello_artifact(workspace, &format!("{hello}\n{hello}")).is_err());
+    assert!(crate::build::hello_artifact(workspace, manifest, &unrelated.to_string()).is_err());
+    assert!(
+        crate::build::hello_artifact(workspace, manifest, &format!("{hello}\n{hello}")).is_err()
+    );
+}
+
+#[test]
+fn the_admitted_plan_is_the_one_hello_build_script_reports() {
+    let record = |digest: &str| {
+        serde_json::json!({
+            "reason": "build-script-executed",
+            "env": [["EXACT_ANDROID_PLAN_SHA256", digest]]
+        })
+    };
+    let other = serde_json::json!({"reason": "build-script-executed", "env": [["OTHER", "ab"]]});
+    let artifact = serde_json::json!({
+        "reason": "compiler-artifact",
+        "env": [["EXACT_ANDROID_PLAN_SHA256", "cd"]]
+    });
+    let admitted = |lines: &[&serde_json::Value]| {
+        let text: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        crate::build::admitted_plan(&text.join("\n"))
+    };
+    assert_eq!(admitted(&[&other, &record("ab"), &artifact]).unwrap(), "ab");
+    // An old build script reports no plan, and two reports name no one plan.
+    assert!(admitted(&[&other, &artifact]).is_err());
+    assert!(admitted(&[&record("ab"), &record("ab")]).is_err());
 }
 
 #[test]

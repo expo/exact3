@@ -547,6 +547,9 @@ impl Web {
                 .flatten()
         };
         let mut wire = serde_json::to_value(record).map_err(|e| e.to_string())?;
+        if let Record::MountedAt { .. } = record {
+            wire["mounted_at"]["live_revision"] = serde_json::json!(self.sources.revision());
+        }
         if let Record::PublishedSite(id) = record {
             wire["published_site"] =
                 serde_json::json!({"id": id, "source_revision": self.sources.revision()});
@@ -1180,6 +1183,12 @@ impl Web {
         });
         let edit = match edit {
             Ok(edit) => edit,
+            Err(r @ exact_session::edit::Refusal::TargetAt(..)) => {
+                return Answer {
+                    at: self.at,
+                    result: Err(Box::new(r.diagnostic())),
+                };
+            }
             Err(r) => {
                 let id = if matches!(r, exact_session::edit::Refusal::Target(_)) {
                     exact_diag::ids::SESSION_NO_TARGET
@@ -1276,7 +1285,12 @@ impl Web {
                 }
                 answer
             }
-            Err(error) if matches!(record, Record::PublishedSite(_) | Record::Selected { .. }) => {
+            Err(error)
+                if matches!(
+                    record,
+                    Record::PublishedSite(_) | Record::Selected { .. } | Record::MountedAt { .. }
+                ) =>
+            {
                 self.refused_for(
                     exact_diag::ids::SESSION_REFUSED,
                     error,

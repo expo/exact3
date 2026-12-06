@@ -70,6 +70,9 @@ pub(super) enum Defect {
     StaleOpenThrough,
     BelowBoundMaintenance,
     IgnoreAllowance,
+    PublishBeforeInitialization,
+    FirstPublishedBeforeInitialization,
+    LiveBeforeBatch,
     ExtraRunReadOnOpen,
     UncheckedPage,
     LooseSeparator,
@@ -491,6 +494,24 @@ impl StoreDirectory for Driver {
             disk.remove(file).unwrap();
         }
         Ok((store, epoch))
+    }
+
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut exact_store_api::Admission<'_>,
+    ) -> Result<Option<(Self::Handle, Epoch)>, Refusal> {
+        if self.host.busy(dir) {
+            return Err(Refusal::Busy);
+        }
+        let disk = self.prepare(dir);
+        let opened = self.inner.open_next_when(dir, admit)?;
+        if let Some((store, _)) = &opened {
+            for &file in store.finished() {
+                disk.remove(file).unwrap();
+            }
+        }
+        Ok(opened)
     }
 
     fn close(&self, store: Self::Handle) -> Result<(), Refusal> {

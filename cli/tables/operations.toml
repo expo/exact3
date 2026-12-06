@@ -733,7 +733,8 @@ output = '''
   "selection":{"type":"object","additionalProperties":false,"required":["node","place","source_revision","presented_revision"],"properties":{
     "node":{"type":"object","additionalProperties":false,"required":["site","keys","node","test_id"],"properties":{
       "site":{"type":"integer","minimum":0},"keys":{"type":"array","items":{"type":"string"}},
-      "node":{"type":"integer","minimum":0},"test_id":{"type":["string","null"]}
+      "node":{"type":"integer","minimum":0},"test_id":{"type":["string","null"]},
+      "use_id":{"type":"integer","minimum":0,"description":"The compiled caller of a shared declaration."}
     }},
     "place":{"type":"object","additionalProperties":false,"required":["file","start","end"],"properties":{
       "file":{"type":"string"},"start":{"type":"integer","minimum":0},"end":{"type":"integer","minimum":0}
@@ -990,7 +991,8 @@ summary = "List the nodes on screen a source place's declaration made."
 description = """
 The inverse of inspect. A place selects declarations as provenance does; each
 node presented now that they made is listed with its plan site and row keys.
-A place that is no declaration is refused; one with no node mounted answers none."""
+A place that is no declaration is refused; one with no node mounted answers none.
+On the web, reopen after changing the source before looking up a place."""
 handler = "exact_session::cli::lookup"
 hosts = ["web", "ios"]
 engine = true
@@ -1018,6 +1020,7 @@ output = '''
         "required": ["site", "keys", "node", "test_id"],
         "properties": {
           "site": { "type": "integer" },
+          "use_id": { "type": "integer", "description": "The compiled component use that mounted the node, when present." },
           "keys": { "type": ["array", "null"], "items": { "type": "string" }, "description": "Row keys, outermost first; null where the host carries none." },
           "node": { "type": ["integer", "null"], "description": "The engine's node number; null on the web." },
           "test_id": { "type": ["string", "null"] }
@@ -1032,9 +1035,9 @@ output = '''
 verb = "inspect"
 summary = "Print where a node was declared and the tokens its style read."
 description = """
-The declaration's file and text, and each style property with the design token
-it resolved through. The style observations text_color and row_gap include their
-presented value and literal or token origin, with the token's design place. With no target, read the selected node."""
+The declaration, the instance's use site for a compiled component, and the
+style tokens it reads. The text_color and row_gap observations include the
+presented value and origin. Omit the target to inspect the held selection."""
 handler = "exact_session::cli::inspect"
 hosts = ["web", "ios"]
 engine = true
@@ -1058,6 +1061,21 @@ output = '''
     "styles"
   ],
   "properties": {
+    "instance": {
+      "description": "Where the inspected instance of a compiled component is used.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "start", "end", "line", "col", "end_line", "end_col"],
+      "properties": {
+        "file": {"type": "string"},
+        "start": {"type": "integer"},
+        "end": {"type": "integer"},
+        "line": {"type": "integer"},
+        "col": {"type": "integer"},
+        "end_line": {"type": "integer"},
+        "end_col": {"type": "integer"}
+      }
+    },
     "place": {
       "type": "object",
       "additionalProperties": false,
@@ -1235,12 +1253,11 @@ output = '''
 verb = "set-style"
 summary = "Set or remove an authored style literal on an element."
 description = """
-Names the element by a literal test id, or, with no target, edits the held
-selection. Use exactly one of --value and --remove. A value replaces a literal
-or appends a property. --expect refuses the edit unless the literal's present
-spelling is the one given. Removal deletes the whole authored attribute and
-refuses an absent or bound property. Compiles the candidate and prints the
-changed lines."""
+Name an element by literal test id or omit it to edit the held selection. Use
+one of --value and --remove. A value replaces or adds a property, or replaces
+a compiled use's literal argument, including testId. --expect checks the
+present spelling. Removal deletes an authored, unbound attribute. The compiler
+checks the edit and prints its changed lines."""
 handler = "exact_session::cli::set_style"
 hosts = ["web", "ios"]
 engine = true
@@ -1469,7 +1486,37 @@ output = '''
     "session": { "type": "string" },
     "subject": { "type": "string" },
     "text": { "type": "string", "description": "The answer as lines, as printed." },
-    "why": { "type": "object", "description": "`request`, `state`, `node`, `absent`, `style` or `build`, with its causal record." }
+    "why": {
+      "type": "object",
+      "description": "`request`, `state`, `node`, `absent`, `style` or `build`, with its causal record.",
+      "properties": {
+        "absent": {
+          "type": "object",
+          "properties": {
+            "declarations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "use_id": { "type": "integer", "minimum": 0 },
+                  "caller": {
+                    "type": "object",
+                    "description": "The caller's authored byte range in its public source file.",
+                    "additionalProperties": false,
+                    "required": ["file", "start", "end"],
+                    "properties": {
+                      "file": { "type": "string" },
+                      "start": { "type": "integer", "minimum": 0 },
+                      "end": { "type": "integer", "minimum": 0 }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }
 '''

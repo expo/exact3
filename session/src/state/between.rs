@@ -5,10 +5,15 @@ pub(crate) enum Between {
     Call {
         op: Op,
         edit: Option<String>,
-        selected: Option<exact_session_host::selection::Place>,
+        source: Option<SourceEdit>,
     },
     Resize(Op, Option<Arrival>),
     ResetPresentation,
+}
+
+pub(crate) enum SourceEdit {
+    Declaration(exact_session_host::selection::Place),
+    Argument(crate::api::EditPlace, String),
 }
 
 impl Between {

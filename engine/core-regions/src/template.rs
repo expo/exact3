@@ -110,8 +110,10 @@ pub struct Link<'a> {
 }
 /// A keyed region that is a node's only content, met inside an occurrence: its region,
 /// the path of its site, its enclosing frames from the outermost, and its context.
+#[derive(Clone)]
 pub struct SoleSite {
     pub region: u32,
+    pub node: String,
     pub path: String,
     pub frames: Vec<Enclosing>,
     pub context: Context<Value>,
@@ -119,23 +121,67 @@ pub struct SoleSite {
 /// Renders a keyed region that is a node's only content, so that its caller can keep it:
 /// the node's children and the bytes they charge.
 pub trait Sole {
+    fn keeps(&self, plan: &Plan, region: u32, inside_gate: bool) -> bool;
+    fn tracks_owned(&self) -> bool;
+    fn keeps_window(&self, region: u32) -> bool;
+    fn begin(&mut self);
+
+    /// Charge the enclosing traversal before it evaluates the next site.
+    fn charge_outer(&mut self, p: &Plan, bytes: usize) -> Result<(), Trap>;
+    fn release_outer(&mut self, bytes: usize);
+    fn panel_facts(&mut self, facts: Box<dyn core::any::Any>);
+    fn collects_panel_facts(&self) -> bool;
+    /// The panel facts of the rows of the window at the node `node`, as this render leaves
+    /// them; none where the hook keeps no windows.
+    fn window_facts(&self, _node: &str) -> Option<Vec<&dyn core::any::Any>> {
+        None
+    }
+    fn selects_panels(&self) -> bool;
+    fn placed(&mut self, key: &str, id: exact_core::SlotId) -> bool;
+    fn replaced(&mut self, ids: &[exact_core::SlotId]);
+    fn retiring(&mut self, ids: &[exact_core::SlotId]);
+    /// The nodes of occurrences about to render again: their kept regions' charges are
+    /// spent before any of them renders.
+    fn released(&mut self, _: &[exact_core::SlotId]) {}
+    /// Whether kept regions wait to be visited in document order.
+    fn schedules(&self) -> bool {
+        false
+    }
+    fn before_kept(
+        &mut self,
+        plan: &Plan,
+        node: exact_core::SlotId,
+        scope: &mut dyn Scope,
+        turn: &exact_core::Turn<'_>,
+    ) -> Result<(), Trap>;
+
     fn render(
         &mut self,
         forest: &Forest,
         site: SoleSite,
         p: &Plan,
         scope: &mut dyn Scope,
+        writes: &LocalWrites<Value>,
         live: &mut Instances<Value>,
     ) -> Result<(Vec<Node<Value>>, usize), Trap>;
 }
 pub type Hook<'h> = Option<&'h mut dyn Sole>;
 
 /// Run `f` in the scope `frames` enclose, outermost first, over `scope`.
-pub fn within(
+pub fn within<T>(
     frames: &[Enclosing],
     scope: &mut dyn Scope,
-    f: &mut dyn FnMut(&mut dyn Scope) -> Result<(), Trap>,
-) -> Result<(), Trap> {
+    f: impl FnOnce(&mut dyn Scope) -> T,
+) -> T {
+    within_tracking(frames, scope, false, f)
+}
+
+pub(crate) fn within_tracking<T>(
+    frames: &[Enclosing],
+    scope: &mut dyn Scope,
+    track_owned: bool,
+    f: impl FnOnce(&mut dyn Scope) -> T,
+) -> T {
     match frames.split_first() {
         None => f(scope),
         Some((e, rest)) => {
@@ -146,10 +192,28 @@ pub fn within(
                 outer: scope,
                 context: e.context.clone(),
                 initializing: Default::default(),
+                track_owned,
             };
-            within(rest, &mut item, f)
+            within_tracking(rest, &mut item, track_owned, f)
         }
     }
+}
+
+/// Collect dependencies on values in frames enclosing a window's subject.
+pub fn window_subject<T>(
+    context: &Context<Value>,
+    scope: &mut dyn Scope,
+    f: impl FnOnce(&mut dyn Scope) -> T,
+) -> T {
+    f(&mut super::Item {
+        region: None,
+        value: None,
+        index: None,
+        outer: scope,
+        context: context.clone(),
+        initializing: Default::default(),
+        track_owned: true,
+    })
 }
 
 /// The frame address of the occurrence keyed `key` of the region at `path`: the path, the
@@ -325,9 +389,11 @@ impl Forest {
         scope: &mut dyn Scope,
         previous: &Instances<Value>,
         writes: &LocalWrites<Value>,
+        hook: &mut Hook<'_>,
     ) -> Result<(Vec<Node<Value>>, Instances<Value>), Trap> {
         let mut live = Instances::default();
         let mut rows = Vec::new();
+        let mut budget = Budget(0);
         self.append(
             self.tree.root,
             "",
@@ -338,8 +404,8 @@ impl Forest {
             writes,
             &mut live,
             &mut rows,
-            &mut Budget(0),
-            &mut None,
+            &mut budget,
+            hook,
             None,
         )?;
         Ok((rows, live))
@@ -360,12 +426,16 @@ impl Forest {
         hook: &mut Hook<'_>,
         chain: Option<&Link<'_>>,
     ) -> Result<(), Trap> {
+        frame.track_owned = hook.as_deref().is_some_and(Sole::tracks_owned);
         let i = at.region as usize;
         let Some(arm) = p.regions[i].arms.iter().nth(at.branch) else {
             return Ok(());
         };
         let prefix = address(at.path, at.key);
         budget.charge(prefix.len(), &self.regions[i].subject)?;
+        if let Some(keep) = hook.as_deref_mut() {
+            keep.charge_outer(p, prefix.len())?;
+        }
         let next = arm.0 as usize;
         if self.scoped {
             frame.context = live.enter_in(
@@ -444,8 +514,21 @@ impl Forest {
         scope: &mut dyn Scope,
         kept: &dyn Kept,
     ) -> Result<Occurrences, Trap> {
+        self.charged_occurrences(region, p, scope, kept, |_| Ok(()))
+    }
+
+    /// [`Forest::occurrences`], each key's bytes passed to `charge` as the key is read,
+    /// before the next key runs.
+    pub(crate) fn charged_occurrences(
+        &self,
+        region: u32,
+        p: &Plan,
+        scope: &mut dyn Scope,
+        kept: &dyn Kept,
+        mut charge: impl FnMut(usize) -> Result<(), Trap>,
+    ) -> Result<Occurrences, Trap> {
         self.regions[region as usize]
-            .occurrences_with_runs(p, scope, region, kept)
+            .occurrences_with_runs(p, scope, region, kept, &mut charge)
             .map_err(|e| e.at(ReadSite::Region(region)))
     }
 
@@ -476,6 +559,7 @@ impl Forest {
             outer: scope,
             context: Default::default(),
             initializing: Default::default(),
+            track_owned: false,
         };
         let mut rows = Vec::new();
         let mut budget = Budget(0);
@@ -485,19 +569,24 @@ impl Forest {
             path,
             key: &keyed.identity,
         };
-        let result = self.arm(
-            at,
-            p,
-            &mut frame,
-            context,
-            previous,
-            writes,
-            live,
-            &mut rows,
-            &mut budget,
-            hook,
-            None,
-        );
+        let result = (|| {
+            if let Some(keep) = hook.as_deref_mut() {
+                keep.charge_outer(p, keyed.bytes)?;
+            }
+            self.arm(
+                at,
+                p,
+                &mut frame,
+                context,
+                previous,
+                writes,
+                live,
+                &mut rows,
+                &mut budget,
+                hook,
+                None,
+            )
+        })();
         let reads = match (scope.reads(), earlier) {
             (Some(now), Some(mut earlier)) => {
                 let mine = core::mem::take(now);
@@ -540,6 +629,9 @@ impl Forest {
                         live.bind(path.clone(), *id, context);
                     }
                     budget.charge(path.len(), &[])?;
+                    if let Some(keep) = hook.as_deref_mut() {
+                        keep.charge_outer(p, path.len())?;
+                    }
                     let mut node =
                         self.nodes
                             .evaluate(*id, path.clone(), |field, (id, body)| {
@@ -553,11 +645,21 @@ impl Forest {
                                         Ok(Some(exact_core_eval::one_nan(v)))
                                     })
                                 };
-                                value.map_err(|e| e.at(ReadSite::Binding(*id)))
+                                value
+                                    .and_then(|value| {
+                                        if let (Some(keep), Some(value)) =
+                                            (hook.as_deref_mut(), &value)
+                                        {
+                                            keep.charge_outer(p, value.text_len())?;
+                                        }
+                                        Ok(value)
+                                    })
+                                    .map_err(|e| e.at(ReadSite::Binding(*id)))
                             })?;
-                    let sole = hook
-                        .as_deref_mut()
-                        .and_then(|h| Some((self.sole(Group::Node(*id))?, h)));
+                    let sole = hook.as_deref_mut().and_then(|h| {
+                        let region = self.sole(Group::Node(*id))?;
+                        h.keeps(p, region, false).then_some((region, h))
+                    });
                     match sole {
                         Some((region, sole)) => {
                             let mut frames = Vec::new();
@@ -570,11 +672,15 @@ impl Forest {
                             let site = SoleSite {
                                 region,
                                 path: format!("{path}/0"),
+                                node: path,
                                 frames,
                                 context: context.clone(),
                             };
-                            let (children, bytes) = sole.render(self, site, p, scope, live)?;
-                            budget.charge(bytes, &[])?;
+                            let (children, bytes) =
+                                sole.render(self, site, p, scope, writes, live)?;
+                            budget
+                                .charge(bytes, &[])
+                                .map_err(|e| e.at(ReadSite::Region(region)))?;
                             node.children = children;
                         }
                         None => self.append(
@@ -595,18 +701,25 @@ impl Forest {
                     rows.push(node);
                 }
                 Site::Branch(i) => self.regions[*i as usize]
-                    .visit(p, scope, *i, budget, |branch, key, frame, budget| {
-                        let at = Arm {
-                            region: *i,
-                            branch,
-                            path: &path,
-                            key: &key,
-                        };
-                        self.arm(
-                            at, p, frame, context, previous, writes, live, rows, budget, hook,
-                            chain,
-                        )
-                    })
+                    .visit(
+                        p,
+                        scope,
+                        *i,
+                        budget,
+                        hook,
+                        |branch, key, frame, budget, hook| {
+                            let at = Arm {
+                                region: *i,
+                                branch,
+                                path: &path,
+                                key: &key,
+                            };
+                            self.arm(
+                                at, p, frame, context, previous, writes, live, rows, budget, hook,
+                                chain,
+                            )
+                        },
+                    )
                     .map_err(|e| e.at(ReadSite::Region(*i)))?,
             }
         }

@@ -22,6 +22,23 @@ fn main() {
         exact_core_link::emit(&plan).unwrap(),
     )
     .unwrap();
+    for name in [
+        "grid-columns",
+        "computed-row",
+        "safe-area",
+        "native-rows",
+        "opacity-only",
+    ] {
+        let source = format!("tests/fixtures/{name}.contract");
+        println!("cargo:rerun-if-changed={source}");
+        let plan = contract::compile(&fs::read_to_string(source).unwrap())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let links = exact_core_link::emit(&plan).unwrap_or_else(|e| panic!("{name}: {e}"));
+        fs::write(output.join(format!("{name}.links.rs")), links).unwrap();
+        if name == "opacity-only" {
+            fs::write(output.join(format!("{name}.plan")), plan.encode()).unwrap();
+        }
+    }
     let style_source = "../core-link/tests/fixtures/colour.contract";
     println!("cargo:rerun-if-changed={style_source}");
     let style = contract::compile(&fs::read_to_string(style_source).unwrap()).unwrap();

@@ -1,12 +1,12 @@
 //! Headless `vt100` verification of `apps/vim` on stateless `ibex3` `RealmTemplate`
 //! + authoritative Rust buffer (LLP 1211 D9).
 
-use exact_js_api::EngineConfig;
-use exact_terminal::{After, Host, Key, Mode, Vt};
-use exact_vim::{buffer::Buffer, terminal_contract_path, VimHost};
+use exact_terminal::ibex::EngineConfig;
+use exact_terminal::{After, Key, Mode, Vt};
+use exact_vim::{buffer::Buffer, terminal_contract_path, terminal_links, VimHost};
 use std::time::Instant;
 
-fn send_keys(host: &mut Host<VimHost, ()>, keys: &[Key]) -> After {
+fn send_keys(host: &mut terminal_links::TerminalHost<VimHost, ()>, keys: &[Key]) -> After {
     let mut after = After::Continue;
     for k in keys {
         after = host.handle_key(k.clone()).expect("handle_key");
@@ -17,7 +17,7 @@ fn send_keys(host: &mut Host<VimHost, ()>, keys: &[Key]) -> After {
     after
 }
 
-fn type_str(host: &mut Host<VimHost, ()>, s: &str) -> After {
+fn type_str(host: &mut terminal_links::TerminalHost<VimHost, ()>, s: &str) -> After {
     let keys: Vec<Key> = s.chars().map(Key::Char).collect();
     send_keys(host, &keys)
 }
@@ -29,7 +29,8 @@ fn vim_motions_editing_visual_undo_redo_and_help_in_vt100() {
 
     let initial = "alpha beta gamma\nsecond line here\nthird line\nfourth line\n";
     let vim = VimHost::new(Buffer::from_text(initial, None), 80, 20).expect("init vim");
-    let mut host = Host::boot(plan, "/", vim, (), Mode::Fullscreen, 80, 20).expect("boot vim");
+    let mut host =
+        terminal_links::boot(plan, "/", vim, (), Mode::Fullscreen, 80, 20).expect("boot vim");
     let mut vt = Vt::new(&host);
     vt.render(&mut host);
 
@@ -129,7 +130,8 @@ fn vim_search_and_ex_file_commands_round_trip() {
     let content = "one needle\ntwo plain\nthree needle again\n";
     let vim =
         VimHost::new(Buffer::from_text(content, Some(tmp_path.clone())), 80, 20).expect("init vim");
-    let mut host = Host::boot(plan, "/", vim, (), Mode::Fullscreen, 80, 20).expect("boot vim");
+    let mut host =
+        terminal_links::boot(plan, "/", vim, (), Mode::Fullscreen, 80, 20).expect("boot vim");
     let mut vt = Vt::new(&host);
     vt.render(&mut host);
 
@@ -187,7 +189,8 @@ fn vim_containment_fault_preserves_authoritative_buffer() {
         cfg,
     )
     .expect("init vim");
-    let mut host = Host::boot(plan, "/", vim, (), Mode::Fullscreen, 80, 20).expect("boot vim");
+    let mut host =
+        terminal_links::boot(plan, "/", vim, (), Mode::Fullscreen, 80, 20).expect("boot vim");
     let mut vt = Vt::new(&host);
     vt.render(&mut host);
 
@@ -241,7 +244,8 @@ fn vim_keystroke_latency_on_2000_line_file() {
         ));
     }
     let vim = VimHost::new(Buffer::from_text(&doc, None), 100, 30).expect("init 2000L vim");
-    let mut host = Host::boot(plan, "/", vim, (), Mode::Fullscreen, 100, 30).expect("boot");
+    let mut host =
+        terminal_links::boot(plan, "/", vim, (), Mode::Fullscreen, 100, 30).expect("boot");
     let mut vt = Vt::new(&host);
     vt.render(&mut host);
 
@@ -295,7 +299,8 @@ fn vim_resize_reprojects_viewport_and_preserves_unclipped_status_bar() {
         20,
     )
     .expect("init vim");
-    let mut host = Host::boot(plan, "/", vim, (), Mode::Fullscreen, 80, 20).expect("boot vim");
+    let mut host =
+        terminal_links::boot(plan, "/", vim, (), Mode::Fullscreen, 80, 20).expect("boot vim");
     let mut vt = Vt::new(&host);
     vt.render(&mut host);
 

@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "agent/mcp",
+    "android/hello",
     "android/hybrid",
     "android/session",
     "android/shell",
@@ -24,6 +25,7 @@ members = [
     "apps/harness",
     "apps/hello/data",
     "apps/llp",
+    "apps/tui-fire",
     "apps/tui-git",
     "apps/tui-kanban",
     "apps/tui-log",

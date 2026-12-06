@@ -3,11 +3,12 @@
 //! Linked only through `exact_core_link::terminal()` (`Links.layout` function pointer),
 //! costing zero bytes in non-terminal web, iOS, and Android builds (P9).
 
-use crate::CoreLayoutDriver;
-use alloc::boxed::Box;
+use crate::{templates::Track, CoreLayoutDriver};
+use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
 use exact_core::{
     layout_seam::{
-        Constraints, LayoutDriver, LayoutFlush, LayoutKind, LayoutRetirement, TextSource,
+        Constraints, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutKind, LayoutRetirement,
+        TextSource,
     },
     style_ir::{ComputedStyle, StyleValue},
     CoreFault, SlotId,
@@ -104,6 +105,26 @@ struct TerminalLayoutDriver(CoreLayoutDriver);
 /// and button sizing (LLP 1211 D2).
 pub fn driver_terminal() -> Box<dyn LayoutDriver> {
     Box::new(TerminalLayoutDriver(crate::inspectable_driver()))
+}
+
+/// Select extended measurement typography on a terminal layout driver (LLP 1211 D2).
+pub fn with_typography(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String> {
+    let mut driver = (driver as Box<dyn core::any::Any>)
+        .downcast::<TerminalLayoutDriver>()
+        .map_err(|_| String::from("terminal typography requires the terminal layout driver"))?;
+    crate::leaf::enable_typography(&mut driver.0);
+    Ok(driver)
+}
+
+/// Install grid column templates on a terminal layout driver while preserving cell quantization.
+pub fn install_grid_templates(
+    factory: LayoutDriverFactory,
+    rows: BTreeMap<u32, Vec<Track>>,
+) -> Result<Box<dyn LayoutDriver>, String> {
+    let driver = (factory() as Box<dyn core::any::Any>)
+        .downcast::<TerminalLayoutDriver>()
+        .map_err(|_| String::from("terminal grid templates require the terminal layout driver"))?;
+    Ok(Box::new(TerminalLayoutDriver(driver.0.with_columns(rows))))
 }
 
 impl LayoutDriver for TerminalLayoutDriver {

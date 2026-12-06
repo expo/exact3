@@ -11,11 +11,13 @@ path = "src/main.rs"
 [dependencies]
 exact-markdown = { path = "../../markdown" }
 exact-plan = { path = "../../plan" }
-exact-terminal = { path = "../../host/terminal" }
+exact-terminal = { path = "../../host/terminal", features = ["markdown", "png-images"] }
 png = "0.17"
 
 [build-dependencies]
 contract = { path = "../../contract/cli" }
+exact-core-link = { path = "../../engine/core-link" }
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
+exact-terminal = { path = "../../host/terminal", features = ["vt"] }

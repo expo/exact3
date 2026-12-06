@@ -30,6 +30,8 @@ pub(crate) enum Undo {
     LayoutPage(u32),
     Body(crate::style_ir::BodyFont),
     Named(u32),
+    Insets([i32; 4]),
+    InsetReader(SlotId, u8, u8),
     /// The place among the layout seam's kept styles a new style took, and the style it
     /// replaced there.
     Style(u8, Option<crate::layout_seam::Shared>),
@@ -223,6 +225,21 @@ impl TxnJournal {
         self.records.push(Undo::Body(old));
         Ok(())
     }
+    pub(crate) fn before_insets(&mut self, values: [i32; 4]) -> Result<(), CoreFault> {
+        self.records.try_reserve(1)?;
+        self.records.push(Undo::Insets(values));
+        Ok(())
+    }
+    pub(crate) fn before_inset_reader(
+        &mut self,
+        id: SlotId,
+        before: u8,
+        after: u8,
+    ) -> Result<(), CoreFault> {
+        self.records.try_reserve(1)?;
+        self.records.push(Undo::InsetReader(id, before, after));
+        Ok(())
+    }
     /// Before the box in `slot` is marked as named or unmarked.
     pub(crate) fn before_named(&mut self, slot: u32) -> Result<(), CoreFault> {
         self.records.try_reserve(1)?;
@@ -347,6 +364,10 @@ impl TxnJournal {
                 }
                 Undo::LayoutPage(slot) => session.layout.rollback_page(slot)?,
                 Undo::Body(old) => session.layout.body = old,
+                Undo::Insets(old) => session.layout.restore_insets(old),
+                Undo::InsetReader(id, before, after) => {
+                    session.layout.restore_inset_reader(id, before, after)
+                }
                 Undo::Named(slot) => session.layout.mark_named(slot),
                 Undo::Style(at, replaced) => session.layout.rollback_style(at, replaced),
                 Undo::Demand(id, previous) => session.demand.restore(

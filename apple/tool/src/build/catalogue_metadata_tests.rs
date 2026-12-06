@@ -39,7 +39,7 @@ fn dispatched_test_loader_prefix_leaves_explicit_overrides_keyed() {
 
 #[test]
 fn release_metadata_refuses_resolution_overrides() {
-    let release = include_str!("../../release.toml");
+    let release = include_str!("../../../../toolchain/device/release.toml");
     let tool_roots = [Path::new(""), Path::new("")];
     assert_eq!(config_bypass(release.as_bytes(), tool_roots, true), None);
     let seed = format!("paths = [\"alternate\"]\n{release}");
@@ -234,7 +234,7 @@ impl ResolutionFixture {
         for path in [
             "rust-toolchain.toml",
             RELEASE_CONFIG,
-            "apple/tool/remap-rustc",
+            "toolchain/device/remap-rustc",
         ] {
             let destination = workspace.join(path);
             fs::create_dir_all(destination.parent().unwrap()).unwrap();
@@ -387,7 +387,8 @@ fn catalogue_audit_refuses_a_compiler_read_of_the_root_manifest() {
     let compile_and_audit = |inputs: &Inputs| {
         let mut args = recipe.clone();
         force_build_directory(&mut args, build.to_str().unwrap());
-        let output = compile_archive(&mut args, &inputs.loader, None).unwrap();
+        let output =
+            compile_archive(&root(), &mut args, &inputs.loader, None, &inputs.wrapper).unwrap();
         check_compiler_inputs(&output, &fixture.workspace, &build, |path| {
             inputs.covers("reached", path)
         })
@@ -396,7 +397,7 @@ fn catalogue_audit_refuses_a_compiler_read_of_the_root_manifest() {
     let manifest = fixture.workspace.join("Cargo.toml");
     let embed = |inputs: &Inputs| {
         let audit = compile_and_audit(inputs);
-        let archive = fs::read(archive_path(&recipe).unwrap()).unwrap();
+        let archive = fs::read(archive_path(&root(), &recipe).unwrap()).unwrap();
         let bytes = fs::read(&manifest).unwrap();
         assert!(archive.windows(bytes.len()).any(|window| window == bytes));
         (bytes, audit)

@@ -186,6 +186,13 @@ impl Writes {
             .collect()
     }
 
+    pub(crate) fn limit_submitted(&self, limit: usize) -> Result<(), Refusal> {
+        if self.submitted > limit {
+            return Err(oversize(self.submitted, limit));
+        }
+        Ok(())
+    }
+
     pub(crate) fn finish(self, light: bool) -> Result<StoreBatch, Refusal> {
         if light && self.packet > 4096 {
             return Err(oversize(self.packet, 4096));
@@ -245,10 +252,7 @@ impl<'schema, 'row> Point<'schema, 'row> {
         collection: &'schema Collection<'schema>,
         row: &'row Row,
     ) -> Result<Self, Refusal> {
-        let position = collection.position(row).map_err(|error| match error {
-            Invalid::Length => Refusal::WrongKey,
-            _ => row_error(error),
-        })?;
+        let position = collection.position(row).map_err(position_error)?;
         Ok(Self {
             collection,
             key: primary_key(collection, &position.key)?,
@@ -357,6 +361,14 @@ impl<'schema, 'row> Point<'schema, 'row> {
         writes.put(key, record.encode(mark).map_err(row_error)?)?;
         *previous = Some(record);
         Ok(Some((position, effect)))
+    }
+}
+
+/// A row whose position cannot be stored: a key too long for the store is the wrong key.
+pub(crate) fn position_error(error: Invalid) -> Refusal {
+    match error {
+        Invalid::Length => Refusal::WrongKey,
+        _ => row_error(error),
     }
 }
 

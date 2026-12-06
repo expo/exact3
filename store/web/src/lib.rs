@@ -14,7 +14,8 @@ mod run;
 mod space;
 
 use exact_store_api::{
-    validate_key, Batch, Durability, Epoch, Range, Refusal, Space, Store, StoreDirectory, Value,
+    validate_key, Admission, Batch, Durability, Epoch, OpenDecision, Range, Refusal, Space, Store,
+    StoreDirectory, Value,
 };
 use exact_store_files::{FileInventory, FileLayer, FileNumber, FileRequests};
 use format::{boundary, damage, file_error, write_span};
@@ -530,8 +531,8 @@ impl<H: Host, L: LeasePolicy> WebDirectory<H, L> {
         H: 'static,
     {
         let lease = self.leases.claim(dir, false)?;
-        self.open_selected(dir, Some(epoch), read, lease)
-            .map(|(store, _)| store)
+        self.open_selected(dir, Some(epoch), read, lease, None)
+            .map(|opened| opened.expect("an unchecked open cannot decline").0)
     }
 
     fn open_selected(
@@ -540,7 +541,8 @@ impl<H: Host, L: LeasePolicy> WebDirectory<H, L> {
         requested: Option<Epoch>,
         read: Option<Manifests>,
         lease: L::Guard,
-    ) -> Result<(WebStore<H::Files, L::Guard>, Epoch), OpenFailure>
+        admit: Option<&mut Admission<'_>>,
+    ) -> Result<Option<(WebStore<H::Files, L::Guard>, Epoch)>, OpenFailure>
     where
         H: 'static,
     {
@@ -554,7 +556,7 @@ impl<H: Host, L: LeasePolicy> WebDirectory<H, L> {
             Some(read) => read.0,
             None => self.latest(&mut files)?,
         };
-        let (mut slot, mut state) = match latest {
+        let (slot, state) = match latest {
             Some((slot, state)) => (slot, state),
             None => {
                 check_empty(&mut files, &present)?;
@@ -653,7 +655,7 @@ impl<H: Host, L: LeasePolicy> WebDirectory<H, L> {
             frozen = rows;
         }
         let head = log::head(&mut files, live, state.log.is_none())?;
-        let (log, rows, stopped) = if let Some(head) = head {
+        let (log, rows, repair) = if let Some(head) = head {
             self.check_epoch(epoch, head.epoch)?;
             if head.first != first {
                 return Err(damage("live log starts at the wrong commit").into());
@@ -668,75 +670,9 @@ impl<H: Host, L: LeasePolicy> WebDirectory<H, L> {
                 #[cfg(test)]
                 self.defect,
             )?;
-            match log::repair(
-                &mut files,
-                live,
-                head.extent,
-                keep,
-                log,
-                #[cfg(test)]
-                self.defect,
-            )? {
-                Some(log) => (log, rows, None),
-                None => (log, rows, Some(Refusal::Full)),
-            }
+            (log, rows, Some((head.extent, keep)))
         } else {
-            let bootstrap_epoch = 0;
-            #[cfg(test)]
-            let bootstrap_epoch = if self.defect == checks::Defect::PrematureEpoch {
-                epoch
-            } else {
-                bootstrap_epoch
-            };
-            if state.generation == 0 || state.destroyed() {
-                let reservation_epoch = if next_writer { epoch } else { bootstrap_epoch };
-                let reservation = advance(state, reservation_epoch, None)?;
-                advance(reservation, epoch, Some(live))?;
-                slot = publish(
-                    &mut files,
-                    slot,
-                    reservation,
-                    #[cfg(test)]
-                    self.defect,
-                )?;
-                state = reservation;
-            } else {
-                advance(state, epoch, Some(live))?;
-            }
-            (
-                log::initialize(&mut files, live, bootstrap_epoch, 0)?,
-                Rows::default(),
-                None,
-            )
-        };
-        if next_writer {
-            if let Some(refusal) = &stopped {
-                return Err(refusal.clone().into());
-            }
-        }
-        if stopped.is_none() && (epoch != state.epoch || state.log.is_none()) {
-            #[cfg(test)]
-            let takeover = epoch > state.epoch && state.log.is_some();
-            state = advance(state, epoch, Some(live))?;
-            slot = publish(
-                &mut files,
-                slot,
-                state,
-                #[cfg(test)]
-                self.defect,
-            )?;
-            #[cfg(test)]
-            if takeover && self.defect == checks::Defect::ExtraTakeoverFlush {
-                files.flush(slot).map_err(file_error)?;
-            }
-        }
-        let requests = Requests {
-            needed: Vec::new(),
-            finished: if stopped.is_none() {
-                finished
-            } else {
-                Vec::new()
-            },
+            (log::Log::default(), Rows::default(), None)
         };
         let mut store = WebStore {
             quota,
@@ -772,11 +708,93 @@ impl<H: Host, L: LeasePolicy> WebDirectory<H, L> {
             merge: None,
             ahead: next,
             retired: None,
-            stopped,
-            requests,
+            stopped: None,
+            requests: Requests {
+                needed: Vec::new(),
+                finished,
+            },
             #[cfg(test)]
             defect: self.defect,
         };
+        let batch = match admit.map_or(OpenDecision::Accept, |check| check(&store)) {
+            OpenDecision::Reject => return Ok(None),
+            OpenDecision::Accept => None,
+            OpenDecision::Commit(batch) => Some(batch),
+        };
+        // A first store has no epoch to keep: it reserves its writer's, and names its log
+        // in a manifest only once the batch is in it.
+        let initial = batch.is_some() && state.generation == 0;
+        #[cfg(test)]
+        let initial = initial && self.defect != checks::Defect::FirstPublishedBeforeInitialization;
+        let working_epoch = if batch.is_some() && !initial {
+            state.epoch
+        } else {
+            epoch
+        };
+        #[cfg(test)]
+        let working_epoch = if self.defect == checks::Defect::PublishBeforeInitialization {
+            epoch
+        } else {
+            working_epoch
+        };
+        if let (true, Some(batch)) = (initial, &batch) {
+            // Space for the batch is settled before any flush: refused, no manifest exists.
+            let empty = std::mem::replace(&mut store.log.end, format::UNIT);
+            store.reserve(store.reservation(batch, Durability::Strict), &mut false)?;
+            store.log.end = empty;
+        }
+        {
+            let files = store.files.get_mut();
+            if let Some((extent, keep)) = repair {
+                match log::repair(
+                    files,
+                    live,
+                    extent,
+                    keep,
+                    store.log,
+                    #[cfg(test)]
+                    self.defect,
+                )? {
+                    Some(log) => store.log = log,
+                    None if next_writer => return Err(Refusal::Full.into()),
+                    None => {
+                        store.stopped = Some(Refusal::Full);
+                        store.requests.finished.clear();
+                    }
+                }
+            } else {
+                let bootstrap_epoch = 0;
+                #[cfg(test)]
+                let bootstrap_epoch = if self.defect == checks::Defect::PrematureEpoch {
+                    epoch
+                } else {
+                    bootstrap_epoch
+                };
+                if state.generation == 0 || state.destroyed() {
+                    let reserved = if next_writer {
+                        working_epoch
+                    } else {
+                        bootstrap_epoch
+                    };
+                    let reservation = advance(state, reserved, None)?;
+                    advance(reservation, working_epoch, Some(live))?;
+                    store.slot = publish(
+                        files,
+                        slot,
+                        reservation,
+                        #[cfg(test)]
+                        self.defect,
+                    )?;
+                    store.state = reservation;
+                } else {
+                    advance(state, working_epoch, Some(live))?;
+                }
+                store.log = log::initialize(files, live, bootstrap_epoch, 0)?;
+            }
+        }
+        if !initial {
+            store.publish_epoch(working_epoch, live)?;
+        }
         store.share_cache();
         if store.state.frozen.is_some() {
             // A flush cut short begins again, with the job this list now gives it.
@@ -788,9 +806,30 @@ impl<H: Host, L: LeasePolicy> WebDirectory<H, L> {
         } else if store.stopped.is_none() {
             store.requests.needed = upcoming(next);
         }
+        if let Some(batch) = batch {
+            #[cfg(test)]
+            if initial && self.defect == checks::Defect::LiveBeforeBatch {
+                store.publish_epoch(epoch, live)?;
+            }
+            store.commit(&batch, Durability::Strict)?;
+            let live = (store.state.log)
+                .or(initial.then_some(live))
+                .ok_or_else(|| damage("the open lost its live log"))?;
+            // The batch is flushed: the manifest naming it may reach the medium whatever
+            // its write or flush answers, so a refusal for space is no definite answer.
+            store
+                .publish_epoch(epoch, live)
+                .map_err(|error| match error {
+                    Refusal::Full => Refusal::HostFailure(
+                        "the manifest naming the open's batch may be published: out of space"
+                            .into(),
+                    ),
+                    error => error,
+                })?;
+        }
         self.leases
             .record(dir, store.state.generation, store.state.epoch);
-        Ok((store, epoch))
+        Ok(Some((store, epoch)))
     }
 
     fn check_epoch(&self, requested: Epoch, recorded: Epoch) -> Result<(), Refusal> {
@@ -811,14 +850,25 @@ impl<H: Host + 'static> WebDirectory<H> {
         dir: &Path,
         read: Manifests,
     ) -> Result<(WebStore<H::Files>, Epoch), OpenFailure> {
-        self.open_next_selected(dir, Some(read))
+        self.open_next_selected(dir, Some(read), None)
+            .map(|opened| opened.expect("an unchecked open cannot decline"))
+    }
+
+    pub fn open_next_read_when(
+        &self,
+        dir: &Path,
+        read: Manifests,
+        admit: &mut Admission<'_>,
+    ) -> Result<Option<(WebStore<H::Files>, Epoch)>, OpenFailure> {
+        self.open_next_selected(dir, Some(read), Some(admit))
     }
 
     fn open_next_selected(
         &self,
         dir: &Path,
         read: Option<Manifests>,
-    ) -> Result<(WebStore<H::Files>, Epoch), OpenFailure> {
+        admit: Option<&mut Admission<'_>>,
+    ) -> Result<Option<(WebStore<H::Files>, Epoch)>, OpenFailure> {
         let lease = self.leases.claim(dir, true)?;
         if self.host.busy(dir) {
             return Err(Refusal::Busy.into());
@@ -832,7 +882,7 @@ impl<H: Host + 'static> WebDirectory<H> {
                 fence(epoch, published.1)?;
             }
         }
-        self.open_selected(dir, None, read, lease)
+        self.open_selected(dir, None, read, lease, admit)
     }
 }
 
@@ -856,6 +906,30 @@ fn publish(
     }
     write_span!(Sync, 0, files.flush(slot)).map_err(file_error)?;
     Ok(slot)
+}
+
+impl<F: FileLayer, L> WebStore<F, L> {
+    fn publish_epoch(&mut self, epoch: Epoch, live: FileNumber) -> Result<(), Refusal> {
+        if self.stopped.is_none() && (epoch != self.state.epoch || self.state.log.is_none()) {
+            #[cfg(test)]
+            let takeover = epoch > self.state.epoch && self.state.log.is_some();
+            let files = self.files.get_mut();
+            let state = advance(self.state, epoch, Some(live))?;
+            self.slot = publish(
+                files,
+                self.slot,
+                state,
+                #[cfg(test)]
+                self.defect,
+            )?;
+            self.state = state;
+            #[cfg(test)]
+            if takeover && self.defect == checks::Defect::ExtraTakeoverFlush {
+                files.flush(self.slot).map_err(file_error)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 fn advance(state: Manifest, epoch: Epoch, log: Option<FileNumber>) -> Result<Manifest, Refusal> {
@@ -889,7 +963,17 @@ impl<H: Host + 'static> StoreDirectory for WebDirectory<H> {
 
     /// Uses the host's file grant and refuses Busy while another handle holds the directory.
     fn open_next(&self, dir: &Path) -> Result<(Self::Handle, Epoch), Refusal> {
-        self.open_next_selected(dir, None)
+        self.open_next_selected(dir, None, None)
+            .map(|opened| opened.expect("an unchecked open cannot decline"))
+            .map_err(|failure| failure.refusal)
+    }
+
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut Admission<'_>,
+    ) -> Result<Option<(Self::Handle, Epoch)>, Refusal> {
+        self.open_next_selected(dir, None, Some(admit))
             .map_err(|failure| failure.refusal)
     }
 

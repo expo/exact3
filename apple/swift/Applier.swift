@@ -532,6 +532,7 @@ final class SessionView: UIView {
       for (id, view) in views { if let field = view as? UITextField { retireField(id, field) } }
       postedRuns = 0
     #endif
+    detachAllGestureBridges()
     views.values.forEach { $0.removeFromSuperview() }
     (views, bodyFont, typographyCache, recyclePool, inkCache) = ([:], nil, nil, nil, [:])
     (mountedRoots, accessCustom, containerAccess, paintOrderNodes) = ([], [], [], [])

@@ -675,15 +675,15 @@ struct EditRecord {
     edit: StoredEdit,
     directed: bool,
     promoted: bool,
-    /// Which of a border and scroll bounds follow the record's layout, and in
-    /// [`EditRecord::ORIGINAL`] whether the row the pending delta began from had either.
+    /// Which of a border, scroll bounds and typography follow the record's layout, and in
+    /// [`EditRecord::ORIGINAL`] whether the row the pending delta began from had any.
     extended: u8,
 }
 impl EditRecord {
     const ORIGINAL: u8 = 0x80;
     fn bytes(&self) -> usize {
         self.edit.encoded_len()
-            + Extended::wire_size(self.extended & 3)
+            + Extended::wire_size(self.extended & !Self::ORIGINAL)
             + usize::from(self.promoted) * 4
             - usize::from(self.directed && !matches!(self.edit, StoredEdit::Updated(_))) * 4
     }
@@ -1070,6 +1070,15 @@ impl SceneDelta {
                         for v in [s.left, s.top, s.width, s.height, s.overflow_bottom] {
                             bytes.extend_from_slice(&v.to_le_bytes());
                         }
+                    }
+                    if extended & 4 != 0 {
+                        let t = beside.typography;
+                        bytes.extend_from_slice(&t.spacing.to_le_bytes());
+                        bytes.extend_from_slice(&t.clamp.to_le_bytes());
+                        bytes.extend_from_slice(&[t.whitespace, t.overflow, t.decoration]);
+                    }
+                    if let Some(interactive) = beside.interactive {
+                        bytes.push(interactive.into());
                     }
                 }
                 n.properties.encode(&mut bytes);

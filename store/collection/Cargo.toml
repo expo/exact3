@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 exact-collection-api = { path = "../collection-api" }
 exact-store-api = { path = "../api" }
+sha2 = "0.10"
 
 [dev-dependencies]
 exact-store-memory = { path = "../memory" }

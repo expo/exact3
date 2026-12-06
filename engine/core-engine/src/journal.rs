@@ -4,7 +4,7 @@ use super::*;
 use crate::no_std_prelude::*;
 use exact_plan::{SlotsId, Value};
 
-pub(super) fn initial_writes<const DATA: bool, const SELECT: u16>(
+pub(super) fn initial_writes<const DATA: bool, const SELECT: u32>(
     plan: &Plan,
     session: &Session<DATA, SELECT>,
 ) -> Vec<Write> {

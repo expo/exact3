@@ -27,6 +27,9 @@ pub(super) enum UndoEdit {
 pub(super) struct SavedSplice {
     pub(super) splice: SourceSplice,
     undid: Option<usize>,
+    /// A component argument edit: its selected declaration is the shared body, so a replay
+    /// writes this splice at the call rather than the style at that declaration.
+    argument: bool,
 }
 
 impl SavedSplice {
@@ -39,6 +42,12 @@ impl SavedSplice {
             &edit.after[place.start..end],
             &edit.after,
         )
+    }
+
+    /// [`Self::style`] of an edit that replaced a component argument at its call.
+    pub(super) fn argument(mut self) -> Self {
+        self.argument = true;
+        self
     }
 
     pub(super) fn design(dir: &Path, path: &Path, before: &str, after: &str) -> Option<Self> {
@@ -72,7 +81,17 @@ impl SavedSplice {
                 after_sha256: contract::plan_digest(after.as_bytes()),
             },
             undid: None,
+            argument: false,
         }
+    }
+}
+
+/// The forward splice of the argument edit journal entry `index` sent, if it was one.
+pub(super) fn argument_splice(edits: &[AcceptedEdit], index: usize) -> Option<&SourceSplice> {
+    let edit = edits.iter().find(|edit| edit.point == index + 1)?;
+    match &edit.source {
+        Some(UndoEdit::Splice(saved)) if saved.argument => Some(&saved.splice),
+        _ => None,
     }
 }
 

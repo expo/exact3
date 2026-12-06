@@ -57,6 +57,73 @@ fn write_row(ledger: &mut String, label: &str, counts: &Counts) {
     ledger.push('\n');
 }
 
+/// The shared fixtures include metadata refusals from catalogues without scene admission.
+/// With it, the web fixture's arm reaches its computed-style check.
+fn with_scene_metadata(stored: &str) -> String {
+    const ARM: &str = "regions.arm-shape";
+    const STYLE: &str = "regions.style-binding.computed";
+    let metadata = |key| matches!(key, "node.Head" | "prop.headTitle");
+    let count = |key, n: &str| {
+        let n: usize = n.parse().unwrap();
+        match key {
+            ARM => n - 1,
+            STYLE => n + 1,
+            _ => n,
+        }
+    };
+    let mut result = String::new();
+    let mut rank = Vec::new();
+    let mut refused = Vec::new();
+    for line in stored.lines() {
+        let fields: Vec<_> = line.split('\t').collect();
+        let (prefix, pairs) = match fields.as_slice() {
+            ["used", key, n] => {
+                writeln!(result, "used\t{key}\t{}", count(*key, n)).unwrap();
+                continue;
+            }
+            ["missing", key, apps, uses] => {
+                if !metadata(*key) {
+                    rank.push((
+                        std::cmp::Reverse(count(*key, apps)),
+                        std::cmp::Reverse(count(*key, uses)),
+                        *key,
+                    ));
+                }
+                continue;
+            }
+            ["refused", ..] => {
+                refused.push(line);
+                continue;
+            }
+            ["plan", app, entry, _, _, pairs] => (format!("plan\t{app}\t{entry}"), *pairs),
+            ["app", app, _, _, pairs] => (format!("app\t{app}"), *pairs),
+            _ => {
+                writeln!(result, "{line}").unwrap();
+                continue;
+            }
+        };
+        let mut counts: Counts = pairs
+            .split_ascii_whitespace()
+            .map(|pair| pair.split_once('=').unwrap())
+            .filter(|(key, _)| !metadata(*key))
+            .map(|(key, n)| (key.to_owned(), n.parse().unwrap()))
+            .collect();
+        if prefix == "plan\tweb-fixture\tapp" {
+            assert_eq!(counts.remove(ARM), Some(1));
+            assert_eq!(counts.insert(STYLE.into(), 1), None);
+        }
+        write_row(&mut result, &prefix, &counts);
+    }
+    rank.sort();
+    for (apps, uses, key) in rank {
+        writeln!(result, "missing\t{key}\t{}\t{}", apps.0, uses.0).unwrap();
+    }
+    for line in refused {
+        writeln!(result, "{line}").unwrap();
+    }
+    result
+}
+
 /// The apps this census does not read, each with why: an app with an origin collection,
 /// which the ordinary compile refuses for want of the collection port, runs on the origin
 /// engine, not the core. Each must still refuse by that id.
@@ -248,6 +315,11 @@ fn census() {
         .join("tests")
         .join(catalogue);
     let stored = fs::read_to_string(&path).unwrap();
+    let stored = if cfg!(all(exact_native, exact_scene_admission)) {
+        with_scene_metadata(&stored)
+    } else {
+        stored
+    };
     if let Some(out) = std::env::var_os("EXACT_CORE_PLAN_CENSUS_OUTPUT") {
         let out = PathBuf::from(out);
         assert_ne!(
@@ -275,4 +347,20 @@ fn app_and_declared_fixture_plans() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[cfg(exact_native)]
+#[test]
+fn review_native_document_title_requires_its_scene_row() {
+    let plan = contract::compile(
+        "component App\n  view\n    column\n      head title=\"Cart\"\n      text \"Cart\"\n",
+    )
+    .unwrap();
+    let missing = admit(&plan).unwrap().missing;
+    if cfg!(exact_scene_admission) {
+        assert!(missing.is_empty(), "{missing:?}");
+    } else {
+        assert_eq!(missing.get("node.Head"), Some(&1));
+        assert_eq!(missing.get("prop.headTitle"), Some(&1));
+    }
 }

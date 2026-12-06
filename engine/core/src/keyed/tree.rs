@@ -75,6 +75,7 @@ impl<T> Declarations<T> {
         })
     }
 }
+#[derive(Clone)]
 pub struct Node<V> {
     pub row: Row<V>,
     pub declaration: u32,
@@ -141,6 +142,30 @@ pub fn place<V: Clone>(
     same: Same<V>,
     publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
 ) -> Result<Vec<SlotId>, CoreFault> {
+    place_with(
+        turn,
+        parent,
+        edits,
+        previous,
+        next,
+        text,
+        same,
+        publish,
+        None::<fn(&str, SlotId) -> bool>,
+    )
+}
+
+pub fn place_with<V: Clone>(
+    turn: &mut Turn<'_>,
+    parent: SlotId,
+    edits: Vec<Placed<V>>,
+    previous: &Instances<V>,
+    next: &mut Instances<V>,
+    text: fn(&V) -> &str,
+    same: Same<V>,
+    publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
+    mut owned: Option<impl FnMut(&str, SlotId) -> bool>,
+) -> Result<Vec<SlotId>, CoreFault> {
     turn.table_work()
         .count(|c| c.rows_reconciled += edits.len() as u64);
     let mut keyed = Vec::with_capacity(edits.len());
@@ -189,9 +214,16 @@ pub fn place<V: Clone>(
             None => *fresh.next().ok_or(CoreFault::InvalidPlan)?,
         };
         publish_fields(turn, id, fields, previous, next, same, publish)?;
+        if let Some(owned) = &mut owned {
+            if owns(turn, parent, id, owned)? {
+                continue;
+            }
+        }
         pending.push((id, children));
     }
-    descend(turn, pending, None, previous, next, text, same, publish)?;
+    descend(
+        turn, pending, None, previous, next, text, same, publish, owned,
+    )?;
     Ok(slots)
 }
 
@@ -205,7 +237,7 @@ pub fn publish_fields<V: Clone>(
     same: Same<V>,
     publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
 ) -> Result<(), CoreFault> {
-    let old = previous.fields.get(&id);
+    let old = Some(previous.fields(id)).filter(|f| !f.is_empty());
     for (i, (field, value)) in fields.iter().enumerate() {
         let held = old.and_then(|old| old.get(i)).is_some_and(|(f, v)| {
             f == field
@@ -220,7 +252,7 @@ pub fn publish_fields<V: Clone>(
         }
     }
     if !fields.is_empty() {
-        next.fields.insert(id, fields);
+        next.set_fields(id, fields);
     }
     Ok(())
 }
@@ -244,6 +276,33 @@ pub fn reconcile<V: Clone>(
         text,
         same,
         publish,
+        None::<fn(&str, SlotId) -> bool>,
+    )
+}
+
+/// Reconcile the enclosing forest, leaving the children of independently
+/// managed occurrences to their owner. The owner sees the placed slot.
+pub fn reconcile_with<V: Clone>(
+    turn: &mut Turn<'_>,
+    parent: SlotId,
+    nodes: Vec<Node<V>>,
+    previous: &Instances<V>,
+    next: &mut Instances<V>,
+    text: fn(&V) -> &str,
+    same: Same<V>,
+    publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
+    owned: impl FnMut(&str, SlotId) -> bool,
+) -> Result<(), CoreFault> {
+    descend(
+        turn,
+        vec![(parent, nodes)],
+        Some(parent),
+        previous,
+        next,
+        text,
+        same,
+        publish,
+        Some(owned),
     )
 }
 
@@ -258,6 +317,7 @@ fn descend<V: Clone>(
     text: fn(&V) -> &str,
     same: Same<V>,
     publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
+    mut owned: Option<impl FnMut(&str, SlotId) -> bool>,
 ) -> Result<(), CoreFault> {
     while let Some((parent, nodes)) = pending.pop() {
         if Some(parent) == region {
@@ -286,10 +346,29 @@ fn descend<V: Clone>(
             .collect();
         for (id, (fields, children)) in ids.into_iter().zip(bindings) {
             publish_fields(turn, id, fields, previous, next, same, publish)?;
+            if let Some(owned) = &mut owned {
+                if owns(turn, parent, id, owned)? {
+                    continue;
+                }
+            }
             pending.push((id, children));
         }
     }
     Ok(())
+}
+
+fn owns(
+    turn: &Turn<'_>,
+    parent: SlotId,
+    id: SlotId,
+    owned: &mut impl FnMut(&str, SlotId) -> bool,
+) -> Result<bool, CoreFault> {
+    let collection = turn.collection(parent).ok_or(CoreFault::InvalidPlan)?;
+    let row = collection.row(id).ok_or(CoreFault::StaleSlot)?;
+    let Scalar::Utf8(key) = &row.fields()[0] else {
+        return Err(CoreFault::TypeMismatch);
+    };
+    Ok(owned(key, id))
 }
 
 impl Turn<'_> {

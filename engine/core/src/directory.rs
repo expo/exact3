@@ -19,7 +19,7 @@ enum Node<T> {
 }
 
 #[derive(Clone)]
-pub(crate) struct Directory<T>(Option<Rc<Node<T>>>);
+pub struct Directory<T>(Option<Rc<Node<T>>>);
 
 impl<T> Default for Directory<T> {
     fn default() -> Self {
@@ -28,6 +28,10 @@ impl<T> Default for Directory<T> {
 }
 
 impl<T> Directory<T> {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
     pub(crate) async fn drop_async(self) {
         self.drop_with_async(async |_| {}).await;
     }
@@ -105,7 +109,7 @@ fn fork<T>(shift: u8, a_key: u64, a: Rc<Node<T>>, b_key: u64, b: Rc<Node<T>>) ->
 }
 
 impl<T: Clone> Directory<T> {
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, &T)> {
+    pub fn iter(&self) -> impl Iterator<Item = (u64, &T)> {
         let mut stack: Vec<_> = self.0.as_deref().into_iter().collect();
         core::iter::from_fn(move || loop {
             match stack.pop()? {

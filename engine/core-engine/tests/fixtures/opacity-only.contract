@@ -1,0 +1,3 @@
+component App
+  view
+    view opacity=0.5 width=20 height=20

@@ -1,11 +1,11 @@
 //! Headless `vt100` verification of `apps/tui-git` against a real isolated
 //! temporary git repo (created, mutated, committed, and removed by the test).
 
-use exact_terminal::{After, Host, Key, Mode, Vt};
+use exact_terminal::{After, Key, Mode, Vt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tui_git::{terminal_contract_path, GitTui};
+use tui_git::{terminal_contract_path, terminal_links, GitTui};
 
 static REPO_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -86,10 +86,10 @@ impl Drop for TempRepo {
     }
 }
 
-fn boot(repo: &Path, cols: usize, rows: usize) -> Host<GitTui, ()> {
+fn boot(repo: &Path, cols: usize, rows: usize) -> terminal_links::TerminalHost<GitTui, ()> {
     let plan = contract::compile_path_terminal(&terminal_contract_path())
         .unwrap_or_else(|errs| panic!("compile apps/tui-git/terminal.contract failed: {errs:?}"));
-    Host::boot(
+    terminal_links::boot(
         plan,
         "/",
         GitTui::starting_at(repo.to_path_buf()),
@@ -101,7 +101,7 @@ fn boot(repo: &Path, cols: usize, rows: usize) -> Host<GitTui, ()> {
     .expect("boot apps/tui-git on CoreEngine")
 }
 
-fn send(host: &mut Host<GitTui, ()>, keys: &[Key]) -> After {
+fn send(host: &mut terminal_links::TerminalHost<GitTui, ()>, keys: &[Key]) -> After {
     let mut after = After::Continue;
     for k in keys {
         after = host.handle_key(k.clone()).expect("handle_key");
@@ -112,7 +112,7 @@ fn send(host: &mut Host<GitTui, ()>, keys: &[Key]) -> After {
     after
 }
 
-fn type_str(host: &mut Host<GitTui, ()>, s: &str) -> After {
+fn type_str(host: &mut terminal_links::TerminalHost<GitTui, ()>, s: &str) -> After {
     send(host, &s.chars().map(Key::Char).collect::<Vec<_>>())
 }
 

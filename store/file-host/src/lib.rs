@@ -22,7 +22,8 @@ pub use debt::ServiceSeed;
 use debt::{Request, Service};
 use disk::{host_error, Disk};
 use exact_store_api::{
-    Batch, Durability, Epoch, Range, Refusal, Space, Store, StoreDirectory, Value,
+    Admission, Batch, Durability, EmptyStore, Epoch, OpenDecision, Range, Refusal, Space, Store,
+    StoreDirectory, Value,
 };
 use exact_store_files::FileRequests;
 use exact_store_web::native::runs::{Config, Native};
@@ -182,13 +183,17 @@ impl Directory {
         // reserves no additional space until the host can read it again.
         disk.available().map_err(host_error)?;
         let engine = self.engine(&disk)?;
-        let mut new_numbered_name = disk.create(0)?;
+        // A slot or reserved log found empty may be one an ended call made and never named
+        // durably: its name is synced before a successor epoch is published, as a new one is.
+        let mut new_numbered_name = disk.found_empty(0) || disk.found_empty(1);
+        new_numbered_name |= disk.create(0)?;
         new_numbered_name |= disk.create(1)?;
         let manifests = exact_store_web::native::runs::opening(engine.read_manifests(dir)?, &disk)?;
         if let Some(first) = manifests.first_log() {
             if epoch.is_none() && manifests.epoch() == Some(Epoch::MAX) {
                 return Err(Refusal::CannotRecover("the epoch cannot advance".into()));
             }
+            new_numbered_name |= disk.found_empty(first);
             new_numbered_name |= disk.create(first)?;
         }
         if epoch.is_none() {
@@ -200,27 +205,53 @@ impl Directory {
                 .map(|store| (store, epoch)),
             None => engine.open_next_read(dir, manifests),
         };
-        let (store, epoch) = opened.map_err(|error| error.refusal)?;
-        let store = Native::new(store, self.parts.clone())?;
+        let (store, epoch) = match opened {
+            Ok(opened) => opened,
+            Err(error) => return Err(error.refusal),
+        };
+        match self.handle(disk, store) {
+            Ok(handle) => Ok((handle, epoch)),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn handle(
+        &self,
+        disk: Disk,
+        store: exact_store_web::WebStore<Disk>,
+    ) -> Result<Handle, Refusal> {
+        let store = match Native::new(store, self.parts.clone()) {
+            Ok(store) => store,
+            Err(error) => return Err(error),
+        };
         let mut debt = Debt::default();
         let size = disk.held();
         debt.open(store.written(), size);
         // The worker serves no file request on open. The first maintenance or
         // accepted commit supplies one; an unserved request keeps idle work alive.
-        Ok((
-            Handle {
-                store,
-                disk,
-                debt: RefCell::new(debt),
-                service: Service::default(),
-                options: self.options,
-                #[cfg(any(test, feature = "observe"))]
-                slices: Default::default(),
-                #[cfg(any(test, feature = "observe"))]
-                peak_size: size,
-            },
-            epoch,
-        ))
+        Ok(Handle {
+            store,
+            disk,
+            debt: RefCell::new(debt),
+            service: Service::default(),
+            options: self.options,
+            #[cfg(any(test, feature = "observe"))]
+            slices: Default::default(),
+            #[cfg(any(test, feature = "observe"))]
+            peak_size: size,
+        })
+    }
+}
+
+/// Files a checked open made for its read: removed when the open ends, refused or
+/// aborted, before its check accepted and their names were made durable.
+struct Made(Disk, Vec<u32>);
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        for &number in &self.1 {
+            let _ = self.0.remove(number);
+        }
     }
 }
 
@@ -234,6 +265,86 @@ impl StoreDirectory for Directory {
     /// Refuses Busy before reading numbered files. The disk keeps the writer lease.
     fn open_next(&self, dir: &Path) -> Result<(Handle, Epoch), Refusal> {
         self.open_disk_at(Disk::open_by(dir, self.guarded())?, dir, None)
+    }
+
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut Admission<'_>,
+    ) -> Result<Option<(Handle, Epoch)>, Refusal> {
+        let mut empty = None;
+        if !dir.try_exists().map_err(host_error)? {
+            let decision = admit(&EmptyStore);
+            if matches!(decision, OpenDecision::Reject) && !dir.try_exists().map_err(host_error)? {
+                return Ok(None);
+            }
+            empty = Some(decision);
+        }
+        let disk = Disk::open_admission(dir, self.guarded())?;
+        disk.available().map_err(host_error)?;
+        let engine = self.engine(&disk)?;
+        let manifests = engine.read_manifests(dir)?;
+        // Refused before any callback or file: the recorded epoch has no successor.
+        if manifests.epoch() == Some(Epoch::MAX) {
+            return Err(Refusal::CannotRecover("the epoch cannot advance".into()));
+        }
+        let mut checked_empty = None;
+        let mut made = Made(disk.clone(), Vec::new());
+        // A file found empty may be one an ended call made and never named durably: its
+        // name is synced on acceptance as one this call makes is, and never removed.
+        let numbered = [0, 1].into_iter().chain(manifests.first_log());
+        let mut found_empty = numbered.clone().any(|number| disk.found_empty(number));
+        match (manifests.epoch(), manifests.first_log()) {
+            (None, Some(first)) => {
+                let decision = empty.unwrap_or_else(|| admit(&EmptyStore));
+                if matches!(decision, OpenDecision::Reject) {
+                    return Ok(None);
+                }
+                checked_empty = Some(decision);
+                let mut created = disk.create(0)?;
+                created |= disk.create(1)?;
+                created |= disk.create(first)?;
+                disk.sync_new_names(created || found_empty)?;
+                found_empty = false;
+            }
+            // A recorded store is admitted as the engine recovers it, whatever manifest slot
+            // or reserved log a cut left unmade: those are made for the read, named durably
+            // only once the check accepts and before any publication, and removed otherwise.
+            _ => {
+                for number in numbered {
+                    if disk.create(number)? {
+                        made.1.push(number);
+                    }
+                }
+            }
+        }
+        let mut unnamed = None;
+        let opened = engine.open_next_read_when(dir, manifests, &mut |store| {
+            let decision = checked_empty.take().unwrap_or_else(|| admit(store));
+            if (made.1.is_empty() && !found_empty) || matches!(decision, OpenDecision::Reject) {
+                return decision;
+            }
+            match disk.sync_new_names(true) {
+                Ok(()) => {
+                    made.1.clear();
+                    found_empty = false;
+                    decision
+                }
+                Err(error) => {
+                    unnamed = Some(error);
+                    OpenDecision::Reject
+                }
+            }
+        });
+        match (opened, unnamed) {
+            (Ok(Some((store, epoch))), None) => match self.handle(disk, store) {
+                Ok(handle) => Ok(Some((handle, epoch))),
+                Err(error) => Err(error),
+            },
+            (Ok(None), unnamed) => unnamed.map_or(Ok(None), Err),
+            (Ok(Some(_)), Some(error)) => Err(error),
+            (Err(error), _) => Err(error.refusal),
+        }
     }
 
     fn close(&self, store: Handle) -> Result<(), Refusal> {

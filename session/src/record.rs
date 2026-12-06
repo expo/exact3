@@ -3,9 +3,10 @@
 //! records and the session's restore history. Neither runs a turn nor moves a checkpoint.
 use super::{Abandoned, Books, Entry, State};
 use crate::api::Op;
-use crate::api::{Absent, Excluded, Mount, Noded};
+use crate::api::{Absent, Excluded, Noded};
 use crate::api::{Cited, Code, Commit, Handler, How, Input, Issued, Range, Recorded};
 use crate::api::{Refused, Requested, Settled, Stated, Why, Written};
+use crate::state::MountKey;
 use crate::{Provenance, Resolved};
 use exact_engine_api::{Cause, Event, Mounted, Question, Reply, Turn, Verdict};
 use exact_engine_interim::{Declaration, Detail};
@@ -161,8 +162,12 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             commit,
             url: turn.url.clone(),
             revisions: self.revisions.get(i).copied().unwrap_or_default(),
-            mounted: self.mounts.get(i).map_or(vec![], |m| m.0.clone()),
-            unmounted: self.mounts.get(i).map_or(vec![], |m| m.1.clone()),
+            mounted: self.mounts.get(i).map_or_else(Vec::new, |m| {
+                m.0.iter().cloned().map(MountKey::record).collect()
+            }),
+            unmounted: self.mounts.get(i).map_or_else(Vec::new, |m| {
+                m.1.iter().cloned().map(MountKey::record).collect()
+            }),
         }
     }
 
@@ -452,8 +457,10 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                 let scene = qualified.is_none().then(|| self.engine.scene());
                 match scene.as_deref().and_then(|s| shown_node(s, subject)) {
                     Some((node, shown)) => Ok(Why::Node(self.node(&all, subject, node, shown))),
-                    None if self.engine.excluded(subject).is_some() => self.absent(&all, subject),
-                    None => self.state(&all, subject),
+                    None => match self.engine.excluded(subject) {
+                        Some(excluded) => self.absent(&all, subject, excluded),
+                        None => self.state(&all, subject),
+                    },
                 }
             }
         }
@@ -492,17 +499,18 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
 
     /// A node of the scene: its identity, declaration, and the last turn that mounted it.
     fn node(&mut self, all: &[Recorded], subject: &str, node: u32, shown: &Mounted) -> Noded {
-        let mount = Mount {
-            site: shown.site,
-            keys: shown.keys.clone().unwrap_or_default(),
-        };
-        let at = self.mounts.iter().rposition(|(on, _)| on.contains(&mount));
+        let key = MountKey::new(
+            shown.site,
+            shown.use_id,
+            shown.keys.clone().unwrap_or_default(),
+        );
+        let at = self.mounts.iter().rposition(|(on, ..)| on.contains(&key));
         let turn = at.and_then(|i| all.iter().find(|r| r.turn == i as u64 && !is_edit(r)));
         Noded {
             subject: subject.into(),
             node: node.into(),
-            declared: self.engine.located(0, mount.site),
-            mount,
+            declared: self.engine.located(0, shown.site),
+            mount: key.record(),
             mounted: turn.map(Cited::of),
             handler: turn.map(|t| t.handler.clone()),
             abandoned_request: None,
@@ -511,9 +519,14 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
 
     /// A test id the plan declares and the scene lacks: the region that keeps each of its
     /// declarations out, and why each state path that region reads is as it is.
-    fn absent(&mut self, all: &[Recorded], subject: &str) -> Result<Why, String> {
+    fn absent(
+        &mut self,
+        all: &[Recorded],
+        subject: &str,
+        excluded: Vec<exact_engine_interim::Exclusion>,
+    ) -> Result<Why, String> {
         let mut declarations = vec![];
-        for e in self.engine.excluded(subject).unwrap_or_default() {
+        for e in excluded {
             let reads = e.reads.iter().filter_map(|p| match self.state(all, p) {
                 Ok(Why::State(s)) => Some(s),
                 _ => None,
@@ -521,6 +534,14 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             let reads = reads.collect();
             declarations.push(Excluded {
                 declared: self.engine.located(0, e.site),
+                use_id: e.use_id,
+                caller: e
+                    .caller
+                    .map(|(file, range)| exact_session_host::selection::Place {
+                        file,
+                        start: range.start,
+                        end: range.end,
+                    }),
                 kind: Some(e.kind.into()),
                 at: self.engine.located(2, e.region),
                 now: Some(e.now.into()),

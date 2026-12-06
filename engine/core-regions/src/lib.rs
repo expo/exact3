@@ -47,6 +47,7 @@ pub(crate) struct Item<'a> {
     outer: &'a mut dyn Scope,
     context: exact_core::keyed::instances::Context<Value>,
     initializing: BTreeMap<u32, Value>,
+    track_owned: bool,
 }
 impl Scope for Item<'_> {
     fn slot(&mut self, id: SlotsId, pc: usize) -> Result<Value, Trap> {
@@ -54,6 +55,11 @@ impl Scope for Item<'_> {
             return Ok(v.clone());
         }
         if let Some((_, v)) = self.context.owner_slot(id.0) {
+            if self.track_owned {
+                if let Some(reads) = self.outer.reads() {
+                    reads.insert(id.0 as usize);
+                }
+            }
             return Ok(v.clone());
         }
         self.outer.slot(id, pc)
@@ -82,6 +88,9 @@ impl Scope for Item<'_> {
         self.outer.executable(id)
     }
     fn cut(&self, region: Option<u32>) -> Option<u16> {
+        if self.region.is_none() {
+            return self.outer.cut(region);
+        }
         if region.is_some() && self.region == region {
             Some(0)
         } else {
@@ -98,6 +107,9 @@ impl Scope for Item<'_> {
         self.outer.refuse(intent, message)
     }
     fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+        if self.region.is_none() {
+            return self.outer.bound(depth, pc);
+        }
         if depth == 0 {
             self.value
                 .filter(|_| self.index.is_none())
@@ -108,6 +120,9 @@ impl Scope for Item<'_> {
         }
     }
     fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+        if self.region.is_none() {
+            return self.outer.item(depth, pc);
+        }
         if depth == 0 {
             self.value
                 .filter(|_| self.index.is_some())
@@ -121,6 +136,9 @@ impl Scope for Item<'_> {
         self.outer.reads()
     }
     fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+        if self.region.is_none() {
+            return self.outer.index(depth, pc);
+        }
         if depth == 0 {
             self.index
                 .map(|i| Value::Number(i as f64))
@@ -179,7 +197,14 @@ impl Region {
         scope: &mut dyn Scope,
         region: u32,
         budget: &mut Budget,
-        mut emit: impl FnMut(usize, String, &mut Item<'_>, &mut Budget) -> Result<(), Trap>,
+        hook: &mut template::Hook<'_>,
+        mut emit: impl FnMut(
+            usize,
+            String,
+            &mut Item<'_>,
+            &mut Budget,
+            &mut template::Hook<'_>,
+        ) -> Result<(), Trap>,
     ) -> Result<(), Trap> {
         let subject = self.subject(p, scope)?;
         let mismatch = Trap::TypeMismatch {
@@ -204,8 +229,10 @@ impl Region {
                     outer: scope,
                     context: Default::default(),
                     initializing: BTreeMap::new(),
+                    track_owned: false,
                 },
                 budget,
+                hook,
             );
         };
         let Value::List(items) = subject else {
@@ -223,8 +250,13 @@ impl Region {
                 outer: scope,
                 context: Default::default(),
                 initializing: BTreeMap::new(),
+                track_owned: false,
             };
-            identities.push(self.identity(key, p, &mut frame, &mut repeats, budget)?.0);
+            let (identity, bytes) = self.identity(key, p, &mut frame, &mut repeats, budget)?;
+            if let Some(keep) = hook.as_deref_mut() {
+                keep.charge_outer(p, bytes)?;
+            }
+            identities.push(identity);
         }
         for ((index, value), identity) in items.iter().enumerate().zip(identities) {
             let mut frame = Item {
@@ -234,8 +266,9 @@ impl Region {
                 outer: scope,
                 context: Default::default(),
                 initializing: BTreeMap::new(),
+                track_owned: false,
             };
-            emit(0, identity, &mut frame, budget)?;
+            emit(0, identity, &mut frame, budget, hook)?;
         }
         Ok(())
     }
@@ -274,6 +307,7 @@ impl Region {
         scope: &mut dyn Scope,
         region: u32,
         kept: &dyn template::Kept,
+        charge: &mut dyn FnMut(usize) -> Result<(), Trap>,
     ) -> Result<template::Occurrences, Trap> {
         let subject = self.subject(p, scope)?;
         let mismatch = Trap::TypeMismatch {
@@ -289,7 +323,7 @@ impl Region {
                 && template::delivered::own_item_only(p.code(p.regions[region as usize].key))
             {
                 if let Some(fast) =
-                    self.try_end_runs(&items, key, p, scope, region, kept, old_len)?
+                    self.try_end_runs(&items, key, p, scope, region, kept, old_len, charge)?
                 {
                     return Ok(fast);
                 }
@@ -303,6 +337,7 @@ impl Region {
             scope,
             Some(region),
             kept,
+            charge,
             |index, identity, raw, value, bytes, own| {
                 keyed.push((
                     index,
@@ -334,6 +369,7 @@ impl Region {
         region: u32,
         kept: &dyn template::Kept,
         old_len: usize,
+        charge: &mut dyn FnMut(usize) -> Result<(), Trap>,
     ) -> Result<Option<template::Occurrences>, Trap> {
         let new_len = items.len();
         if new_len == 0 {
@@ -368,10 +404,12 @@ impl Region {
                                 outer: scope,
                                 context: Default::default(),
                                 initializing: BTreeMap::new(),
+                                track_owned: false,
                             },
                             beyond: core::cell::Cell::new(false),
                         };
                         let (raw, bytes) = self.raw(key, p, &mut frame, &mut budget)?;
+                        charge(bytes)?;
                         let own = !frame.beyond.get();
                         let identity = typed(key, raw.clone())?;
                         let dup = kept.identity_index(&identity).is_some()
@@ -432,10 +470,12 @@ impl Region {
                                 outer: scope,
                                 context: Default::default(),
                                 initializing: BTreeMap::new(),
+                                track_owned: false,
                             },
                             beyond: core::cell::Cell::new(false),
                         };
                         let (raw, bytes) = self.raw(key, p, &mut frame, &mut budget)?;
+                        charge(bytes)?;
                         let own = !frame.beyond.get();
                         let identity = typed(key, raw.clone())?;
                         let dup = kept.identity_index(&identity).is_some()
@@ -525,6 +565,7 @@ impl Region {
         scope: &mut dyn Scope,
         region: Option<u32>,
         kept: &dyn template::Kept,
+        charge: &mut dyn FnMut(usize) -> Result<(), Trap>,
         mut each: impl FnMut(usize, String, Value, &Value, usize, bool) -> Result<(), Trap>,
     ) -> Result<usize, Trap> {
         // The typed keys of the items before the first that differs from the kept order,
@@ -546,10 +587,15 @@ impl Region {
                     outer: scope,
                     context: Default::default(),
                     initializing: BTreeMap::new(),
+                    track_owned: false,
                 },
                 beyond: core::cell::Cell::new(false),
             };
+            // A key is charged as it is read, before its type is checked, as a whole
+            // render charges it: a key that crosses the budget and is not a key at all
+            // refuses for its size.
             let (raw, bytes) = self.raw(key, p, &mut frame, &mut budget)?;
+            charge(bytes)?;
             let own = !frame.beyond.get();
             let identity = match &mut repeats {
                 None => match kept.identity(index, &raw) {

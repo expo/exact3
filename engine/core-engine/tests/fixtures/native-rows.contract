@@ -1,0 +1,6 @@
+component App
+  view
+    main viewport-fit="cover"
+      input autocapitalize="words" autocomplete="section-account shipping name" enterkeyhint="next" inputmode="email" autocorrect="off" placeholder="Name" aria-label="Name"
+      button width=12 height=12 appearance="none" disabled=true opacity=0.5 pointer-events="none"
+        text "Disabled"

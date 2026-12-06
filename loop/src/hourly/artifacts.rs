@@ -658,7 +658,7 @@ fn publisher_fixture_program(
     Ok(output)
 }
 
-const PRIVATE_CARGO: &str = r#"
+const PRIVATE_CARGO: &str = r##"
 resolve_output() (
  case "$1" in /*) path=$1;; ?*) path=./$1;; *) exit 1;; esac
  tail=
@@ -690,9 +690,8 @@ owns_output() {
  esac
 }
 
-literal_build_dir() {
- directory=${1#build.build-dir=}
- # Check literal paths, before Cargo can expand a build-directory template.
+literal_config_path() {
+ directory=${1#*=}
  case "$directory" in
   \"*\") directory=${directory#\"}; directory=${directory%\"}
          case "$directory" in *\\*|*\"*) return 1;; esac;;
@@ -725,12 +724,18 @@ checkout_release_config() {
  [ -f "$1" ] && [ ! -L "$1" ] || return 1
  case "$1" in */*) parent=${1%/*};; *) parent=.;; esac
  directory=$(resolve_output "$parent") || return 1
- [ "$directory${1##*/}" = "$guard_root/apple/tool/release.toml" ] && return 0
+ file="$directory${1##*/}"
+ case "$file" in
+  "$guard_root/toolchain/device/release.toml") return 0;;
+ esac
  # A checkout with an explicitly owned target can use an identical copy.
  checkout=$(pwd -P) || return 1
- [ "$private_root" = "$checkout/target/" ] &&
-  [ "$directory${1##*/}" = "$checkout/apple/tool/release.toml" ] &&
-  cmp -s "$1" "$guard_root/apple/tool/release.toml"
+ [ "${2:-$checkout/target/}" = "$checkout/target/" ] || return 1
+ case "$file" in
+  "$checkout/toolchain/device/release.toml")
+   cmp -s "$1" "$guard_root/toolchain/device/release.toml";;
+  *) return 1;;
+ esac
 }
 
 config_names_path() {
@@ -738,15 +743,207 @@ config_names_path() {
  [ -e "$1" ] || [ -L "$1" ]
 }
 
+can_read_device_recipe() {
+ [ "${EXACT_HOURLY_NATIVE_CACHE-}" = 1 ] || [ "${EXACT_HOURLY_DEVICE_RECIPE-}" = 1 ]
+}
+
+wrapper_snapshot_directory() {
+ path=$(literal_config_path "$1") || return 1
+ case "$path" in /*/remap-rustc-*) ;; *) return 1;; esac
+ digest=${path##*/remap-rustc-}
+ case "$digest" in ''|*[!0-9a-f]*) return 1;; esac
+ [ "${#digest}" -eq 64 ] || return 1
+ printf '%s' "${path%/*}"
+}
+
+sha256() {
+ if command -v sha256sum >/dev/null 2>&1; then
+  hash=$(sha256sum) || return 1
+ else
+  hash=$(shasum -a 256) || return 1
+ fi
+ printf '%s' "${hash%% *}"
+}
+
+# The digest of the snapshot the tools publish for checkout $1: the guard checkout's wrapper,
+# with $1 bound on the line after its interpreter.
+published_digest() {
+ wrapper_source="$guard_root/toolchain/device/remap-rustc"
+ [ "$(head -n 1 "$wrapper_source")" = '#!/bin/sh' ] || return 1
+ quoted=$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")
+ { printf "#!/bin/sh\nEXACT_REMAP_ROOT='%s'\n" "$quoted"; tail -n +2 "$wrapper_source"; } | sha256
+}
+
+is_target_opt_out_shim() {
+ case "$1" in
+  "$guard_root/target/canvas-link"|"$guard_root/target/"*/canvas-link|"$guard_root/target/selector-seed"|"$guard_root/target/"*/selector-seed)
+   grep -Eq '^[[:space:]]*\[[[:space:]]*package[[:space:]]*\]' "$1/Cargo.toml" \
+    && ! grep -Eq '^[[:space:]]*members[[:space:]]*=' "$1/Cargo.toml" \
+    && grep -Fq "path = \"$guard_root/" "$1/Cargo.toml"
+   return;;
+ esac
+ return 1
+}
+
+find_checkout_root() {
+ dir=$1
+ while :; do
+  if [ -f "$dir/toolchain/device/remap-rustc" ]; then
+   printf '%s' "$dir"
+   return 0
+  fi
+  if [ "$dir" != "$guard_root" ] && [ -e "$dir/.git" ]; then
+   return 1
+  fi
+  if [ -f "$dir/Cargo.toml" ] \
+   && grep -Eq '^[[:space:]]*\[[[:space:]]*workspace([[:space:]]*\]|[[:space:]]*\.)' "$dir/Cargo.toml" \
+   && ! is_target_opt_out_shim "$dir"; then
+   return 1
+  fi
+  [ "$dir" != "$guard_root" ] || return 1
+  parent=${dir%/*}
+  [ -n "$parent" ] || parent=/
+  [ "$parent" != "$dir" ] || return 1
+  dir=$parent
+ done
+}
+
+check_wrapper_snapshot() {
+ if [ -L "$1" ] || [ -z "$(find "$1" -prune -type f -perm 555 2>/dev/null)" ]; then
+  echo 'device wrapper is not a read-only executable snapshot (mode 0555); rebuild it in the owned target directory' >&2
+  return 1
+ fi
+ hash=$(sha256 < "$1") || return 1
+ if [ "$hash" != "${1##*/remap-rustc-}" ]; then
+  echo 'device wrapper SHA-256 differs from its filename; rebuild the snapshot' >&2
+  return 1
+ fi
+ # A script named by its own digest is not enough: it must be this checkout's remapping wrapper.
+ bound=
+ if [ "$has_manifest_path" = 1 ]; then
+  manifest_dir=${manifest_path%/*}
+  [ "$manifest_dir" != "$manifest_path" ] || manifest_dir=.
+  if [ -n "$manifest_path" ] && [ -d "$manifest_dir" ] && start=$(cd "$manifest_dir" 2>/dev/null && pwd -P); then
+   bound=$(find_checkout_root "$start")
+  fi
+ else
+  start=$(pwd -P) || return 1
+  bound=$(find_checkout_root "$start")
+ fi
+ if [ -n "$bound" ] \
+  && cmp -s "$bound/toolchain/device/remap-rustc" "$guard_root/toolchain/device/remap-rustc" \
+  && [ "$(published_digest "$bound")" = "$hash" ]; then
+  return 0
+ fi
+ echo 'device wrapper is not the snapshot published from toolchain/device/remap-rustc for this checkout; rebuild it' >&2
+ return 1
+}
+
+# Cargo runs RUSTC_WRAPPER in place of any configured wrapper, and a workspace wrapper beside it.
+check_wrapper_environment() {
+ if [ "${RUSTC_WRAPPER-}" != "$1" ]; then
+  echo 'RUSTC_WRAPPER does not name the admitted device wrapper; set it to the snapshot' >&2
+  return 1
+ fi
+ if [ "${RUSTC_WORKSPACE_WRAPPER-unset}" != '' ]; then
+  echo 'a workspace wrapper can run beside the device wrapper; set RUSTC_WORKSPACE_WRAPPER empty' >&2
+  return 1
+ fi
+}
+
+# Cargo parses a --config value as TOML, so spaced, quoted and escaped keys set the build table
+# too. Only the exact spellings the tools write are read; any other value naming a wrapper or
+# the build table counts as a device build with an unknown wrapper.
+config_names_build() {
+ case "$1" in *rustc-wrapper*) return 0;; esac
+ config_key=$(printf '%s' "${1%%=*}" | tr -d " \t\"'")
+ case "$config_key" in build|build.*|*\\*) return 0;; esac
+ return 1
+}
+
+# The last --config to set build.rustc-wrapper wins. The device recipe sets the checkout's own
+# wrapper, and any other configuration file may set one.
+effective_wrapper() {
+ device=0 wrapper= has_manifest_path=0 manifest_path=
+ while [ "$#" -gt 0 ]; do
+  case "$1" in
+   --) break;;
+   --manifest-path) shift; has_manifest_path=1; manifest_path=${1-}; [ "$#" -gt 0 ] && shift; continue;;
+   --manifest-path=*) has_manifest_path=1; manifest_path=${1#*=}; shift; continue;;
+   --config) shift; value=${1-};;
+   --config=*) value=${1#*=};;
+   *) shift; continue;;
+  esac
+  if config_names_path "$value"; then
+   if [ -f "$value" ] && cmp -s "$value" "$guard_root/toolchain/device/release.toml"; then
+    device=1
+   fi
+   wrapper=
+  else
+   case "$value" in
+    build.rustc-wrapper=*) device=1; wrapper=$value;;
+    build.build-dir=*|build.rustflags=*) ;;
+    *) if config_names_build "$value"; then device=1; wrapper=; fi;;
+   esac
+  fi
+  [ "$#" -gt 0 ] || break
+  shift
+ done
+}
+
+snapshot_location() {
+ resolved=$(resolve_output "$1") || return 1
+ own=$(resolve_output "$guard_directory") || return 1
+ case "$resolved" in "$own"*) return 0;; esac
+ if [ -n "${EXACT_HOURLY_PRIVATE_TARGET-}" ]; then
+  private_root=$(resolve_output "$EXACT_HOURLY_PRIVATE_TARGET") && owns_output "$1"
+  return
+ fi
+ [ "${EXACT_HOURLY_SHARED_BUILD_DIRECTORY-}" = 1 ] || return 1
+ case "$resolved" in "$guard_root/target/"*) return 0;; esac
+ # The target directory the row inherited, which Cargo and the tools build in.
+ [ -n "${EXACT_HOURLY_SHARED_TARGET-}" ] || return 1
+ shared_target=$(resolve_output "$EXACT_HOURLY_SHARED_TARGET") || return 1
+ case "$resolved" in "$shared_target"*) return 0;; esac
+ return 1
+}
+
+# A private row reserves the recipe in check_private_config; a shared build-directory row
+# keeps its snapshot under the shared target directory or in this guard's directory.
+admit_device_wrapper() {
+ if ! path=$(literal_config_path "$wrapper") || ! directory=$(wrapper_snapshot_directory "$wrapper"); then
+  echo 'the device recipe runs a wrapper other than a remap-rustc snapshot; configure the snapshot last' >&2
+  return 1
+ fi
+ if ! snapshot_location "$directory"; then
+  echo 'device wrapper snapshot is outside the directories this row owns' >&2
+  return 1
+ fi
+ check_wrapper_snapshot "$path" && check_wrapper_environment "$path"
+}
+
+enforce_device_wrapper() {
+ case "${1-}" in --version|-V|metadata|fmt|locate-project|config) return 0;; esac
+ [ "$shared" = 1 ] || [ -n "${EXACT_HOURLY_PRIVATE_TARGET-}" ] || return 0
+ effective_wrapper "$@"
+ if [ "$device" = 1 ] && ! admit_device_wrapper; then
+  echo 'device-wrapper-override: build the device recipe through its read-only wrapper snapshot' >&2
+  exit 125
+ fi
+}
+
 check_private_config() {
  if config_names_path "$1"; then
-  [ "${EXACT_HOURLY_NATIVE_CACHE-}" = 1 ] && checkout_release_config "$1"
+  can_read_device_recipe && checkout_release_config "$1" "$private_root"
   return
  fi
  case "$1" in
   profile.*=*) profile_assignment "$1";;
   build.build-dir=*)
-   directory=$(literal_build_dir "$1") && owns_build_output "$directory";;
+   directory=$(literal_config_path "$1") && owns_build_output "$directory";;
+  build.rustc-wrapper=*) can_read_device_recipe;;
+  env.EXACT_ANDROID_PLAN.value=*|env.EXACT_ANDROID_PLAN.force=true|env.EXACT_ANDROID_PLAN.relative=false)
+   [ "${EXACT_HOURLY_DEVICE_RECIPE-}" = 1 ];;
   build.rustflags=*) [ "${EXACT_HOURLY_NATIVE_CACHE-}" = 1 ];;
   *) return 1;;
  esac
@@ -796,17 +993,28 @@ record_build_output() {
 
 record_config_output() {
  if config_names_path "$1"; then
+  checkout=$(pwd -P) || return 1
+  case "$inherited_private" in
+   "$checkout/"*) ;;
+   *) if checkout_release_config "$1"; then return 0; fi;;
+  esac
   require_own_config_check
   return
  fi
  case "$1" in
   build.build-dir=*)
-   if directory=$(literal_build_dir "$1"); then
+   if directory=$(literal_config_path "$1"); then
     record_build_output "$directory"
    else
     require_own_config_check
    fi;;
   build.rustflags=*) ;;
+  build.rustc-wrapper=*)
+   if directory=$(wrapper_snapshot_directory "$1"); then
+    record_checkout_path "$directory"
+   else
+    require_own_config_check
+   fi;;
   *) if ! profile_assignment "$1"; then require_own_config_check; fi;;
  esac
 }
@@ -860,7 +1068,7 @@ enforce_private() {
   exit 125
  fi
 }
-"#;
+"##;
 
 /// A row cannot silently return to shared Cargo after artifact preparation.
 pub(super) struct Guard {
@@ -870,9 +1078,11 @@ pub(super) struct Guard {
     test_threads: usize,
     root: PathBuf,
     target: Option<PathBuf>,
+    pub inherited_target: Option<std::ffi::OsString>,
     tools: Option<String>,
     pub shared_build_directory: bool,
     pub native_cache: bool,
+    device_recipe: bool,
     carrier_cache: bool,
     pub prebuilt: Vec<String>,
     pub publishes: Option<String>,
@@ -914,6 +1124,7 @@ impl Guard {
             r#"#!/bin/sh
 inherited_private=${{EXACT_HOURLY_PRIVATE_TARGET-}}
 guard_root={}
+guard_directory={}
 {PRIVATE_CARGO}
 case "$(pwd -P)/" in "$guard_root"/*) shared=1;; *) shared=0;; esac
 if [ "$shared" = 0 ] && [ -n "$inherited_private" ] && [ "${{EXACT_HOURLY_GUARD_ROOT-}}" = "$guard_root" ]; then
@@ -946,10 +1157,12 @@ if [ "$shared" = 1 ]; then
 fi
 if [ "$shared" = 1 ] || [ "${{EXACT_HOURLY_GUARD_ROOT-}}" = "$guard_root" ]; then
  enforce_private "$@"
+ enforce_device_wrapper "$@"
 fi
 exec {} "$@"
 "#,
             quote(&physical.to_string_lossy()),
+            quote(&directory.path().to_string_lossy()),
             u8::from(declared),
             quote(&directory.path().join("target").to_string_lossy()),
             quote(real.trim()),
@@ -999,9 +1212,11 @@ exec xcrun "$@"
             test_threads,
             root: physical,
             target: None,
+            inherited_target: std::env::var_os("CARGO_TARGET_DIR"),
             tools: None,
             shared_build_directory: false,
             native_cache: false,
+            device_recipe: false,
             carrier_cache: false,
             prebuilt: vec![],
             publishes: None,
@@ -1020,6 +1235,8 @@ exec xcrun "$@"
         self.native_cache = unit.is_some_and(|unit| {
             unit.exclusive.iter().any(|r| r.starts_with("cache:apple-") || r == "cache:carrier")
         });
+        self.device_recipe =
+            unit.is_some_and(|unit| unit.exclusive.iter().any(|r| r == "build:android-tool-apk"));
         self.carrier_cache = resources.iter().any(|r| r == "cache:carrier");
     }
     pub fn prepare(&mut self, text: &str, deadline: Instant) -> Result<Output, PhaseError> {
@@ -1046,13 +1263,17 @@ exec xcrun "$@"
             command.env("EXACT_HOURLY_TRACE_SIMCTL", path);
         }
         command.env("EXACT_HOURLY_GUARD_ROOT", &self.root);
+        command.env_remove("EXACT_HOURLY_SHARED_TARGET");
         if std::env::var_os(crate::process::HOURLY_CHILD_GROUPS).is_none() {
             command.env(crate::process::HOURLY_CHILD_GROUPS, self.directory.path().join("groups"));
         }
         if self.target.is_none() && std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").is_some() {
             command.env_remove("CARGO_TARGET_DIR").env_remove("EXACT_HOURLY_PRIVATE_TARGET");
+        } else if let Some(target) = self.shared_target() {
+            command.env("EXACT_HOURLY_SHARED_TARGET", target);
         }
         command.env("EXACT_HOURLY_NATIVE_CACHE", u8::from(self.native_cache).to_string());
+        command.env("EXACT_HOURLY_DEVICE_RECIPE", u8::from(self.device_recipe).to_string());
         command.env("EXACT_HOURLY_CARRIER_CACHE", u8::from(self.carrier_cache).to_string());
         command.env(
             "EXACT_HOURLY_SHARED_BUILD_DIRECTORY",
@@ -1074,6 +1295,12 @@ exec xcrun "$@"
             .env("PATH", &self.path)
             .env("CARGO", self.directory.path().join("cargo"))
             .env("EXACT_HOURLY_BUILD_DECLARED", if self.declared { "1" } else { "0" });
+    }
+    /// The target directory a shared build-directory row inherits, where Cargo and the tools
+    /// that read Cargo's metadata publish the device wrapper snapshot.
+    fn shared_target(&self) -> Option<&std::ffi::OsStr> {
+        let shared = self.shared_build_directory && self.target.is_none();
+        self.inherited_target.as_deref().filter(|_| shared)
     }
     pub fn directory(&self) -> &Path {
         self.directory.path()

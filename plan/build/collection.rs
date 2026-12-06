@@ -25,6 +25,8 @@ struct Envelope {
     served_paged_frame: [String; 3],
     served_paged_kinds: BTreeMap<String, u8>,
     served_paged_part: Vec<Field>,
+    #[serde(flatten)]
+    account: crate::AccountOrigin,
 }
 
 pub(super) fn generate(schema: &Schema) {
@@ -33,25 +35,30 @@ pub(super) fn generate(schema: &Schema) {
     }
     let text = fs::read_to_string(TABLE).expect("read the collection envelope table");
     let value = serde_json::from_str::<serde_json::Value>(&text).expect("collection envelope JSON");
-    let digest_for = |omit: &[&str]| {
+    let digest_for = |omit: &[&str], account: bool| {
         let mut schema = value.clone();
         schema
             .as_object_mut()
             .expect("collection envelope object")
-            .retain(|key, _| !omit.iter().any(|prefix| key.starts_with(prefix)));
+            .retain(|key, _| {
+                (account || !key.starts_with("account_origin_"))
+                    && !omit.iter().any(|prefix| key.starts_with(prefix))
+            });
         format_digest::digest(schema)
     };
-    let digest = digest_for(&["served", "origin_order"]);
-    let served_digest = digest_for(&["served_extended", "served_paged", "origin_order"]);
-    let served_extended_digest = digest_for(&["served_paged", "origin_order"]);
-    let origin_order_digest = digest_for(&["served"]);
-    let served_paged_digest = digest_for(&["origin_order"]);
+    let digest = digest_for(&["served", "origin_order"], false);
+    let served_digest = digest_for(&["served_extended", "served_paged", "origin_order"], false);
+    let served_extended_digest = digest_for(&["served_paged", "origin_order"], false);
+    let origin_order_digest = digest_for(&["served"], false);
+    let served_paged_digest = digest_for(&["origin_order"], false);
+    let account_digest = digest_for(&["served"], true);
     let mut digests = [
         digest,
         served_digest,
         served_extended_digest,
         origin_order_digest,
         served_paged_digest,
+        account_digest,
     ];
     digests.sort_unstable();
     assert!(digests.windows(2).all(|pair| pair[0] != pair[1]));
@@ -115,6 +122,7 @@ pub(super) fn generate(schema: &Schema) {
     write_body_layout(&mut out, schema);
     let dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo output directory"));
     fs::write(dir.join("collection.rs"), out).expect("write the selected collection format");
+    crate::generate_account_origin(&dir, table.account, account_digest);
     let mut paging = format!("/// The digest of a served envelope with paging.\npub const SERVED_PAGED_DIGEST: u64 = {served_paged_digest:#018x};\n");
     let [digest, blocks @ ..] = table.served_paged_frame.each_ref().map(String::as_str);
     assert_eq!(digest, "digest:u64");
@@ -153,7 +161,7 @@ fn write_operations(out: &mut String, operations: &[String]) {
     writeln!(out, "            value => Err(PlanError::UnknownEnum {{ table: \"collection_sites\", field: \"operation\", value }}),\n        }}\n    }}\n}}").unwrap();
 }
 
-fn write_codec(out: &mut String, row: &str, fields: &[Field], tail: &[Field]) {
+pub(super) fn write_codec(out: &mut String, row: &str, fields: &[Field], tail: &[Field]) {
     let declaration = row == "Declaration";
     let tail_arg = if tail.is_empty() {
         ""

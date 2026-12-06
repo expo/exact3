@@ -1,6 +1,17 @@
 use super::*;
-use exact_core::layout_seam::{SessionInputs, TextMeasurer, MONOSPACE};
+use exact_core::layout_seam::{
+    FontSize, MeasureFont, Measurement, SessionInputs, TextMeasurer, MONOSPACE,
+};
+use exact_core::style_ir::TypographyRows;
+use exact_layout::LeafMetrics;
 use std::task::Poll;
+
+fn plain(size: FontSize) -> MeasureFont<'static> {
+    MeasureFont {
+        size,
+        typography: None,
+    }
+}
 
 fn drive(text: &str, previous: Option<&DriverText>, grid: bool) -> (Option<DriverText>, usize) {
     let mut cursor = None::<TextEdit>;
@@ -58,8 +69,11 @@ fn copies_and_summarizes_at_most_one_part_per_edit_poll() {
         let value = value.unwrap();
         assert_eq!(&*value, text);
         for width in [0, 12 * 64, 390 * 64, i32::MAX] {
-            let measured = value.measure(&source, font, width).unwrap().unwrap();
-            assert_eq!(measured, MONOSPACE.receipt(&text, font, width).unwrap().0);
+            let measured = value.measure(&source, plain(font), width).unwrap().unwrap();
+            assert_eq!(
+                measured,
+                MONOSPACE.receipt(&text, plain(font), width).unwrap().0
+            );
         }
         println!(
             "{} bytes, {polls} polls, {} ns",
@@ -91,8 +105,8 @@ fn distinct_line_lengths_compact_in_parts_and_measure_as_the_grid() {
         );
         for width in [0, 16 * 64, 390 * 64, i32::MAX] {
             assert_eq!(
-                value.measure(&source, font, width).unwrap().unwrap(),
-                MONOSPACE.receipt(&text, font, width).unwrap().0
+                value.measure(&source, plain(font), width).unwrap().unwrap(),
+                MONOSPACE.receipt(&text, plain(font), width).unwrap().0
             );
         }
         println!(
@@ -320,10 +334,151 @@ fn caption_copy_and_promotion(rows: usize) {
     assert_eq!(
         promoted
             .text
-            .measure(&source, font, 390 * 64)
+            .measure(&source, plain(font), 390 * 64)
             .unwrap()
             .unwrap(),
-        MONOSPACE.receipt(&after, font, 390 * 64).unwrap().0,
+        MONOSPACE.receipt(&after, plain(font), 390 * 64).unwrap().0,
     );
     while !driver.commit() {}
+}
+
+/// The hostless grid's typography combinations a styled leaf measures under: each
+/// `white-space` keyword (2 is `nowrap`, 4 is `pre`), letter spacing of either sign and a
+/// line clamp.
+fn typographies() -> Vec<TypographyRows> {
+    let mut all = Vec::new();
+    for whitespace in 0..=5 {
+        for spacing in [0., 1.5, -2.] {
+            for clamp in [0, 3] {
+                all.push(TypographyRows {
+                    spacing: f32::to_bits(spacing),
+                    clamp,
+                    whitespace,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    all
+}
+
+/// A text of `bytes` bytes or just under with runs of spaces and tabs, trailing spaces,
+/// CRLF and LF breaks, blank lines and wide characters.
+fn styled_text(bytes: usize) -> String {
+    let unit = "lorem  ipsum\tdolor \r\n\n  sit amet, 日本語  \nconsectetur\r\n";
+    let text = unit.repeat(bytes.div_ceil(unit.len()));
+    text[..text.floor_char_boundary(bytes)].into()
+}
+
+/// Every answer the selected typographic leaf gives over `text` at the widths it is
+/// offered and its intrinsic sizes, beside the grid's answer over `reference`.
+fn styled_answers(text: &DriverText, reference: &str) -> Vec<(LeafMetrics, LeafMetrics)> {
+    use exact_layout::LayoutUnit;
+    let font = font_size(LayoutKind::Text, &ComputedStyle::default());
+    let source = Rc::new(RefCell::new(TextSource::default()));
+    let mut answers = Vec::new();
+    for rows in typographies() {
+        let asked = Rc::new(Cell::new(0));
+        let leaf = CoreLeaf::new(LayoutKind::Text, text.clone(), font, source.clone(), asked);
+        let leaf = crate::leaf::styled(leaf, rows);
+        let monospace = MONOSPACE.0;
+        let grid = |width| {
+            let font = MeasureFont {
+                size: font,
+                typography: Some(&rows),
+            };
+            exact_core::layout_seam::GridMeasure::measure(&monospace, reference, font, width)
+                .unwrap()
+        };
+        for width in [0, 7 * 64, 390 * 64, 1 << 24] {
+            let got = leaf
+                .measure([Some(LayoutUnit::from_raw(width)), None])
+                .unwrap();
+            let want = grid(width + 1);
+            assert_eq!(got.size[0].raw(), width);
+            answers.push((got, fixed(width, want)));
+        }
+        let got = leaf.measure([None, None]).unwrap();
+        let (nat, min) = (grid(i32::MAX), grid(0));
+        let mut want = fixed(nat.width, nat);
+        want.contributions[0].min_content = LayoutUnit::from_raw(min.width.min(nat.width));
+        answers.push((got, want));
+    }
+    answers
+}
+
+/// The metrics a measured text leaf reports for a grid measurement at a settled width.
+fn fixed(width: i32, m: Measurement) -> LeafMetrics {
+    use exact_layout::{LayoutUnit, MinMaxSizes};
+    let u = LayoutUnit::from_raw;
+    let mut out = LeafMetrics::fixed([u(width), u(m.height)]);
+    out.baseline = Some(u(m.baseline).min(u(m.height)));
+    out.contributions[0] = MinMaxSizes {
+        min_content: u(width),
+        max_content: u(width),
+    };
+    out.contributions[1] = MinMaxSizes {
+        min_content: u(m.height),
+        max_content: u(m.height),
+    };
+    out
+}
+
+/// The same summary over an empty string: a leaf that reads its string answers for "".
+fn summary_only(text: &DriverText) -> DriverText {
+    let data = text.0.as_ref().unwrap();
+    DriverText(Some(Rc::new(TextData {
+        value: String::new(),
+        lengths: data.lengths.clone(),
+        collapsed: data.collapsed,
+    })))
+}
+
+#[test]
+fn a_styled_leaf_at_the_product_limit_measures_from_its_summary() {
+    // Cost law: one measurement visits each distinct line length once, never the string.
+    // At 128 KiB and at the 1 MiB product limit the summary holds the same 5 entries.
+    for bytes in [1 << 17, 1 << 20] {
+        let text = styled_text(bytes);
+        let (value, polls) = drive(&text, None, true);
+        let value = value.unwrap();
+        let data = value.0.as_ref().unwrap();
+        assert_eq!(data.lengths.len(), 5);
+        // One poll per part, shorter where a part would split a wide character, and one
+        // that compacts the five entries.
+        assert!((1 + text.len().div_ceil(BYTES_PER_EDIT)
+            ..=1 + text.len().div_ceil(BYTES_PER_EDIT - 3))
+            .contains(&polls));
+        let start = std::time::Instant::now();
+        let answers = styled_answers(&summary_only(&value), &text);
+        assert_eq!(answers.len(), typographies().len() * 5);
+        for (got, want) in &answers {
+            assert_eq!(got, want);
+        }
+        assert_eq!(styled_answers(&value, &text), answers);
+        println!(
+            "{} bytes, {} styled answers from 5 entries, {} ns",
+            text.len(),
+            answers.len(),
+            start.elapsed().as_nanos()
+        );
+    }
+}
+
+/// Seed: a leaf that discards the summary and measures its string is refused by the same
+/// comparison, because the string it reads is not the text the summary describes.
+#[test]
+fn the_summary_check_refuses_a_leaf_that_reads_its_string() {
+    let text = styled_text(1 << 17);
+    let unsummarized = DriverText(Some(Rc::new(TextData {
+        value: String::new(),
+        lengths: Box::new([]),
+        collapsed: 0,
+    })));
+    let answers = styled_answers(&unsummarized, &text);
+    // Every combination is refused: at least its intrinsic sizes differ.
+    for each in answers.chunks(5) {
+        assert!(each.iter().any(|(got, want)| got != want));
+        assert_ne!(each[4].0, each[4].1);
+    }
 }

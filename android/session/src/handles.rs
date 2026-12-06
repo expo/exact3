@@ -7,6 +7,8 @@ pub(super) enum Kind {
     Session,
     #[cfg(feature = "ibex-carrier")]
     IbexCarrier,
+    #[cfg(feature = "gestures")]
+    GestureSession,
 }
 
 #[repr(C)]

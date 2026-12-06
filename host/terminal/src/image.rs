@@ -4,9 +4,11 @@
 //! Adapted from `exact2/host/terminal/src/image.rs` (commit `c789d844475fdefb1223ad495f445928167cf934`).
 
 use crate::grid::Rgb;
+#[cfg(feature = "png-images")]
 use base64::Engine as _;
 use exact_core_engine::TerminalCompanion;
 use std::collections::HashMap;
+#[cfg(feature = "png-images")]
 use std::fmt::Write as _;
 
 /// One decoded PNG image.
@@ -61,6 +63,7 @@ impl Decoded {
     }
 }
 
+#[cfg(feature = "png-images")]
 fn decode_png(path: &str) -> Option<Decoded> {
     let png = std::fs::read(path).ok()?;
     let mut decoder = png::Decoder::new(std::io::Cursor::new(&png));
@@ -89,6 +92,11 @@ fn decode_png(path: &str) -> Option<Decoded> {
         rgba,
         png,
     })
+}
+
+#[cfg(not(feature = "png-images"))]
+fn decode_png(_path: &str) -> Option<Decoded> {
+    None
 }
 
 /// Terminal image output protocol.
@@ -130,7 +138,11 @@ impl Protocol {
         }
     }
 
+    #[cfg(feature = "png-images")]
     pub fn write(self, out: &mut String, decoded: &Decoded, cols: usize, rows: usize) {
+        if decoded.png.is_empty() {
+            return;
+        }
         let encoded = base64::engine::general_purpose::STANDARD.encode(&decoded.png);
         match self {
             Protocol::Kitty => {
@@ -161,6 +173,9 @@ impl Protocol {
             Protocol::Blocks => {}
         }
     }
+
+    #[cfg(not(feature = "png-images"))]
+    pub fn write(self, _out: &mut String, _decoded: &Decoded, _cols: usize, _rows: usize) {}
 }
 
 /// Cache of decoded images keyed by file path and mapped by scene node ID.
@@ -172,15 +187,42 @@ pub struct Images {
 
 impl Images {
     pub fn load_companion(&mut self, companion: &TerminalCompanion) {
+        self.load_companion_with(companion, |_| None);
+    }
+
+    /// Populate node images from `companion`, giving `live` first chance to supply an
+    /// in-memory RGBA frame (e.g. `live://...`) without disk I/O or PNG encoding.
+    pub fn load_companion_with(
+        &mut self,
+        companion: &TerminalCompanion,
+        mut live: impl FnMut(&str) -> Option<Decoded>,
+    ) {
         self.by_node.clear();
         for (&node, meta) in &companion.nodes {
             if let Some(src) = meta.image_source.as_ref().filter(|s| !s.is_empty()) {
                 self.by_node.insert(node, src.clone());
-                self.by_path
-                    .entry(src.clone())
-                    .or_insert_with(|| decode_png(src));
+                if let Some(decoded) = live(src) {
+                    self.by_path.insert(src.clone(), Some(decoded));
+                } else {
+                    self.by_path
+                        .entry(src.clone())
+                        .or_insert_with(|| decode_png(src));
+                }
             }
         }
+    }
+
+    /// Refresh any currently mounted image nodes whose `live` provider yields a new frame.
+    pub fn refresh_live(&mut self, mut live: impl FnMut(&str) -> Option<Decoded>) -> bool {
+        let mut changed = false;
+        let srcs: Vec<String> = self.by_node.values().cloned().collect();
+        for src in srcs {
+            if let Some(decoded) = live(&src) {
+                self.by_path.insert(src, Some(decoded));
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub fn get(&self, node: u32) -> Option<&Decoded> {

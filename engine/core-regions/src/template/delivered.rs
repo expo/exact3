@@ -215,6 +215,7 @@ impl Forest {
                             outer: scope,
                             context: Default::default(),
                             initializing: Default::default(),
+                            track_owned: false,
                         },
                         beyond: Default::default(),
                     };
@@ -268,6 +269,7 @@ impl Forest {
                             outer: scope,
                             context: Default::default(),
                             initializing: Default::default(),
+                            track_owned: false,
                         },
                         beyond: Default::default(),
                     };
@@ -373,7 +375,7 @@ mod tests {
             .collect();
         assert_eq!(refused, CALLS);
     }
-    const CALLS: [&str; 23] = [
+    const CALLS: [&str; 24] = [
         "performanceNow",
         "open",
         "push",
@@ -381,6 +383,7 @@ mod tests {
         "back",
         "select",
         "go",
+        "reset",
         "stack",
         "top",
         "depth",

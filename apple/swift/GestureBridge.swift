@@ -1,40 +1,67 @@
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
+@MainActor
+private final class GestureDisplayLinkProxy: NSObject {
+  weak var owner: ExactGestureBridge?
+  init(_ owner: ExactGestureBridge) { self.owner = owner }
+  @objc func step(_ link: CADisplayLink) { owner?.applyTransform(now: link.timestamp) }
+}
+
 /// Hybrid UIKit shell over session-scoped Rust `AppleGestureSession` (`LLP 1215.002` D2, P9, P12).
-///
-/// Runs inside UIKit's native `UIGestureRecognizer` graph so `UIScrollView`,
-/// `interactivePopGestureRecognizer`, `UITextField`, and VoiceOver cooperate natively
-/// while Rust owns contact arbitration, transfers, velocity-projected detents, and haptics.
 @MainActor
 final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate {
   private var session: UnsafeMutableRawPointer?
   private let nodeId: UInt64
+  let dsl: String
   private var primaryGestureId: UInt32 = 1
   private var touchIds: [ObjectIdentifier: UInt32] = [:]
   private var nextTouchId: UInt32 = 1
+  private var displayLink: CADisplayLink?
   private let selectionHaptic = UISelectionFeedbackGenerator()
-  private let lightHaptic = UIImpactFeedbackGenerator(style: .light)
-  private let mediumHaptic = UIImpactFeedbackGenerator(style: .medium)
-  private let commitHaptic = UIImpactFeedbackGenerator(style: .rigid)
+  private let impactHaptics = [
+    UIImpactFeedbackGenerator(style: .light),
+    UIImpactFeedbackGenerator(style: .medium),
+    UIImpactFeedbackGenerator(style: .rigid),
+  ]
 
   init(nodeId: UInt64, dsl: String) {
     self.nodeId = nodeId
+    self.dsl = dsl
     super.init(target: nil, action: nil)
-    let raw = exact_gesture_session_create()
-    self.session = raw
-    if let raw {
+    self.session = exact_gesture_session_create()
+    if let raw = session {
       var copy = dsl
-      let pid = copy.withUTF8 { buf in
-        exact_gesture_register_dsl(raw, nodeId, buf.baseAddress, buf.count)
-      }
+      let pid = copy.withUTF8 { exact_gesture_register_dsl(raw, nodeId, $0.baseAddress, $0.count) }
       if pid > 0 { primaryGestureId = pid }
     }
-    self.delegate = self
-    self.cancelsTouchesInView = false
+    delegate = self
+    cancelsTouchesInView = false
+  }
+
+  static func sync(_ view: UIView, nodeId: UInt64, dsl: String?) {
+    let existing = (view.gestureRecognizers ?? []).compactMap { $0 as? ExactGestureBridge }
+    if let dsl, existing.count == 1, existing[0].nodeId == nodeId, existing[0].dsl == dsl {
+      return
+    }
+    detach(view)
+    if let dsl {
+      view.isMultipleTouchEnabled = true
+      view.addGestureRecognizer(ExactGestureBridge(nodeId: nodeId, dsl: dsl))
+    }
+  }
+
+  static func detach(_ view: UIView) {
+    for bridge in (view.gestureRecognizers ?? []).compactMap({ $0 as? ExactGestureBridge }) {
+      bridge.close()
+      view.removeGestureRecognizer(bridge)
+    }
   }
 
   func close() {
+    setDisplayLink(false)
+    view?.transform = .identity
+    view?.alpha = 1.0
     guard let raw = session else { return }
     session = nil
     exact_gesture_detach_node(raw, nodeId)
@@ -42,9 +69,39 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   }
 
   deinit {
-    if let raw = session {
-      exact_gesture_session_free(raw)
+    displayLink?.invalidate()
+    if let raw = session { exact_gesture_session_free(raw) }
+  }
+
+  private func setDisplayLink(_ active: Bool) {
+    if active {
+      guard displayLink == nil else { return }
+      let link = CADisplayLink(
+        target: GestureDisplayLinkProxy(self), selector: #selector(GestureDisplayLinkProxy.step(_:))
+      )
+      link.add(to: .main, forMode: .common)
+      displayLink = link
+    } else {
+      displayLink?.invalidate()
+      displayLink = nil
     }
+  }
+
+  fileprivate func applyTransform(now: Double) {
+    guard let raw = session, let view else {
+      setDisplayLink(false)
+      return
+    }
+    var vals = [Double](repeating: 0.0, count: 5)
+    let active = vals.withUnsafeMutableBufferPointer {
+      exact_gesture_sample_transform(raw, nodeId, now, $0.baseAddress)
+    }
+    view.transform = CGAffineTransform(translationX: CGFloat(vals[0]), y: CGFloat(vals[1]))
+      .rotated(by: CGFloat(vals[3] * .pi / 180.0))
+      .scaledBy(x: CGFloat(vals[2]), y: CGFloat(vals[2]))
+    let alpha = CGFloat(min(1.0, max(0.0, vals[4])))
+    if abs(view.alpha - alpha) > 1e-4 { view.alpha = alpha }
+    setDisplayLink(active)
   }
 
   private func touchId(for touch: UITouch) -> UInt32 {
@@ -58,130 +115,101 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
 
   private func edgeDistances(for point: CGPoint) -> (Double, Double) {
     guard let window = view?.window else { return (.infinity, .infinity) }
-    let width = Double(window.bounds.width)
     let left = max(0.0, Double(point.x))
-    let right = max(0.0, width - Double(point.x))
-    let rtl = view?.effectiveUserInterfaceLayoutDirection == .rightToLeft
-    return rtl ? (right, left) : (left, right)
+    let right = max(0.0, Double(window.bounds.width) - Double(point.x))
+    return view?.effectiveUserInterfaceLayoutDirection == .rightToLeft
+      ? (right, left) : (left, right)
   }
 
-  private func feed(_ touches: Set<UITouch>, phase: UInt32, event: UIEvent?) {
+  private func feed(_ touches: Set<UITouch>, phase: UInt32) {
     guard let raw = session else { return }
-    let targetWindow = view?.window
+    let window = view?.window
     var hit: [UInt64] = [nodeId]
+    var latestTime = CACurrentMediaTime()
     for touch in touches {
       let id = touchId(for: touch)
-      let pt = touch.location(in: targetWindow)
+      let pt = touch.location(in: window)
+      latestTime = touch.timestamp
       let (leading, trailing) = phase == 0 ? edgeDistances(for: pt) : (.infinity, .infinity)
-      let nextState = hit.withUnsafeBufferPointer { buf in
+      let nextState = hit.withUnsafeBufferPointer {
         exact_gesture_step_pointer(
-          raw,
-          id,
-          phase,
-          Double(pt.x),
-          Double(pt.y),
-          touch.timestamp,
-          leading,
-          trailing,
-          phase == 0 ? buf.baseAddress : nil,
-          phase == 0 ? buf.count : 0
-        )
+          raw, id, phase, Double(pt.x), Double(pt.y), touch.timestamp, leading, trailing,
+          phase == 0 ? $0.baseAddress : nil, phase == 0 ? $0.count : 0)
       }
       applyState(nextState)
       if phase >= 2 { touchIds.removeValue(forKey: ObjectIdentifier(touch)) }
     }
+    if phase >= 2 && touchIds.isEmpty && state == .possible { state = .failed }
+    applyTransform(now: latestTime)
     drainHaptics(raw)
-    _ = event
   }
 
   private func applyState(_ code: UInt32) {
     switch code {
-    case 1: state = .began
-    case 2: state = .changed
-    case 3: state = .ended
-    case 4: state = .cancelled
+    case 1 where state == .possible: state = .began
+    case 2 where state == .began || state == .changed: state = .changed
+    case 3, 4:
+      if state == .began || state == .changed {
+        state = code == 3 ? .ended : .cancelled
+      } else if state == .possible {
+        state = .failed
+      }
     default: break
     }
   }
 
   private func drainHaptics(_ raw: UnsafeMutableRawPointer) {
     var kinds = [UInt32](repeating: 0, count: 8)
-    let count = kinds.withUnsafeMutableBufferPointer { buf in
-      exact_gesture_take_haptics(raw, buf.baseAddress, buf.count)
+    let count = kinds.withUnsafeMutableBufferPointer {
+      exact_gesture_take_haptics(raw, $0.baseAddress, $0.count)
     }
     for i in 0..<count {
-      switch kinds[i] {
-      case 0: selectionHaptic.selectionChanged()
-      case 1: lightHaptic.impactOccurred()
-      case 2: mediumHaptic.impactOccurred()
-      default: commitHaptic.impactOccurred()
+      if kinds[i] == 0 {
+        selectionHaptic.selectionChanged()
+      } else {
+        impactHaptics[min(Int(kinds[i]) - 1, 2)].impactOccurred()
       }
     }
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-    feed(touches, phase: 0, event: event)
+    feed(touches, phase: 0)
   }
-
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-    feed(touches, phase: 1, event: event)
+    feed(touches, phase: 1)
   }
-
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-    feed(touches, phase: 2, event: event)
+    feed(touches, phase: 2)
   }
-
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-    feed(touches, phase: 3, event: event)
+    feed(touches, phase: 3)
   }
-
   override func reset() {
     touchIds.removeAll(keepingCapacity: true)
     super.reset()
   }
 
-  private func scrollAxes(of other: UIGestureRecognizer) -> UInt32 {
-    guard let scroll = other.view as? UIScrollView, scroll.panGestureRecognizer === other else {
-      return 0
-    }
-    let h = scroll.contentSize.width > scroll.bounds.width + 0.5
-    let v = scroll.contentSize.height > scroll.bounds.height + 0.5
-    if h && v { return 3 }
-    if h { return 1 }
-    if v { return 2 }
-    return 0
+  private func scrollMask(_ other: UIGestureRecognizer) -> UInt32 {
+    guard let raw = session, let scroll = other.view as? UIScrollView,
+      scroll.panGestureRecognizer === other
+    else { return 0 }
+    let h: UInt32 = scroll.contentSize.width > scroll.bounds.width + 0.5 ? 1 : 0
+    let v: UInt32 = scroll.contentSize.height > scroll.bounds.height + 0.5 ? 2 : 0
+    return (h | v) == 0 ? 0 : exact_gesture_scroll_arbitration(raw, primaryGestureId, h | v)
   }
 
   func gestureRecognizer(
     _ gestureRecognizer: UIGestureRecognizer,
     shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
-  ) -> Bool {
-    guard let raw = session else { return false }
-    let axes = scrollAxes(of: other)
-    if axes == 0 { return false }
-    let mask = exact_gesture_scroll_arbitration(raw, primaryGestureId, axes)
-    return (mask & 1) != 0
-  }
+  ) -> Bool { (scrollMask(other) & 1) != 0 }
 
   func gestureRecognizer(
     _ gestureRecognizer: UIGestureRecognizer,
     shouldRequireFailureOf other: UIGestureRecognizer
-  ) -> Bool {
-    guard let raw = session else { return false }
-    let axes = scrollAxes(of: other)
-    if axes == 0 { return false }
-    let mask = exact_gesture_scroll_arbitration(raw, primaryGestureId, axes)
-    return (mask & 2) != 0
-  }
+  ) -> Bool { (scrollMask(other) & 2) != 0 }
 
   func gestureRecognizer(
     _ gestureRecognizer: UIGestureRecognizer,
     shouldBeRequiredToFailBy other: UIGestureRecognizer
-  ) -> Bool {
-    guard let raw = session else { return false }
-    let axes = scrollAxes(of: other)
-    if axes == 0 { return false }
-    let mask = exact_gesture_scroll_arbitration(raw, primaryGestureId, axes)
-    return (mask & 4) != 0
-  }
+  ) -> Bool { (scrollMask(other) & 4) != 0 }
 }

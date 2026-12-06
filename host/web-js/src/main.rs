@@ -303,6 +303,33 @@ fn main() -> ExitCode {
     // Direct compiler invocations use the same roles and metrics as web builds.
     exact_kernel::style::roles::set_column(exact_kernel::style::roles::Column::Neutral);
     let path = std::path::Path::new(input);
+    let app_dir = app
+        .as_deref()
+        .map(std::path::Path::new)
+        .or_else(|| path.parent());
+    if let Some(app_dir) = app_dir {
+        let manifest = app_dir.join("app.json");
+        let json = match std::fs::read(&manifest) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        };
+        match json {
+            Ok(Some(json)) => {
+                if let Some((message, fix)) = contract::Manifest::web_account_refusal(&json) {
+                    eprintln!("{}: {message}. {fix}", manifest.display());
+                    return ExitCode::from(1);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                eprintln!("{}: {e}", manifest.display());
+                return ExitCode::from(1);
+            }
+        }
+    }
     // The dev loop watches every package the Contract reads (LLP 1091 D10),
     // even when this compile fails: the fix may be in the library.
     let dev_sources = if dev_reload && !input.ends_with(".plan") {
@@ -399,7 +426,7 @@ fn main() -> ExitCode {
     // The compiler's warnings, as `contract build` prints them: a build says
     // them too, and counts them, or they reach no one (LLP 1116.004 D7).
     let mut warned = Vec::new();
-    let plan = if input.ends_with(".plan") {
+    let mut plan = if input.ends_with(".plan") {
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) => {
@@ -455,6 +482,15 @@ fn main() -> ExitCode {
             }
         }
     };
+    if let Some(name) = exact_runner::runner::account_source(&plan) {
+        eprintln!(
+            "{input}: the web host cannot answer `{name}`; select a host with account support"
+        );
+        return ExitCode::from(1);
+    }
+    // A precompiled plan's bake of a credentialed answer, or of one that
+    // reads it, is one account's: no output of this build carries it.
+    plan.clear_account_initials(&plan.resource_sources());
     if let Err(errors) = contract::check_plan_target(&plan, "web", map.as_ref(), path) {
         for error in errors {
             if map.is_some() {
@@ -472,6 +508,17 @@ fn main() -> ExitCode {
     match emit::emit(&plan, sites, dev_reload) {
         Ok(out_files) => {
             let dir = std::path::Path::new(out);
+            // The build writes its own plans (`app.plan`, and `app.bind.plan`
+            // without the bake's answers), neither of which may replace the
+            // precompiled plan it read.
+            let same = |a: &std::path::Path, b: &std::path::Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
+            if let Some(name) = ["app.plan", "app.bind.plan"]
+                .into_iter()
+                .find(|name| same(path, &dir.join(name)))
+            {
+                eprintln!("{out}: the output directory's {name} is the input plan {input}; write the pages to another directory");
+                return ExitCode::from(1);
+            }
             if let Err(e) = std::fs::create_dir_all(dir) {
                 eprintln!("{out}: {e}");
                 return ExitCode::from(1);
@@ -505,9 +552,9 @@ fn main() -> ExitCode {
             // What a Rust data module binds with (rust-data.js): the plan
             // without the bake's answers, which the page already has in
             // `app.js` and which can be most of a baked plan's bytes.
-            if let Err(e) = std::fs::write(
-                dir.join("app.bind.plan"),
-                plan.without_compiled_values().encode(),
+            if let Err(e) = replace_file(
+                &dir.join("app.bind.plan"),
+                &plan.without_compiled_values().encode(),
             ) {
                 eprintln!("app.bind.plan: {e}");
                 return ExitCode::from(1);
@@ -539,14 +586,16 @@ fn main() -> ExitCode {
                 eprintln!("app.contract.d.ts: {e}");
                 return ExitCode::from(1);
             }
-            // A Contract compiled here is also the plan beside the pages
-            // (the build's `app.plan`), so the build runs no second compile.
+            // The plan beside the pages (the build's `app.plan`): a Contract
+            // compiled here, so the build runs no second compile, or a
+            // precompiled plan with its account answers cleared above, so the
+            // build never publishes the input's bytes.
+            let bytes = plan.encode();
+            if let Err(e) = replace_file(&dir.join("app.plan"), &bytes) {
+                eprintln!("app.plan: {e}");
+                return ExitCode::from(1);
+            }
             if !input.ends_with(".plan") {
-                let bytes = plan.encode();
-                if let Err(e) = std::fs::write(dir.join("app.plan"), &bytes) {
-                    eprintln!("app.plan: {e}");
-                    return ExitCode::from(1);
-                }
                 // Keyed by this plan's digest; the driver joins it (LLP 1035.002 D6).
                 let map_path = dir.join("app.plan.map.json");
                 let _ = std::fs::remove_file(&map_path);
@@ -703,6 +752,29 @@ fn main() -> ExitCode {
 
 /// An emit refusal that names its plan node (`node 12: …`), resolved through
 /// the development source map to the declaration and its call sites.
+/// Write `bytes` at `path` as a new file: written beside it, then renamed over it. A file already
+/// at `path` is unlinked, never truncated, so another name for it (a hard link, such as the input
+/// plan) keeps its bytes.
+fn replace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("out");
+    let fresh = path.with_file_name(format!(".{name}.{}.new", std::process::id()));
+    let _ = std::fs::remove_file(&fresh);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&fresh)
+        .and_then(|mut file| file.write_all(bytes))
+        .and_then(|()| std::fs::rename(&fresh, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&fresh);
+    }
+    written
+}
+
 fn at_source(refusal: &str, map: &contract::SourceMap) -> Option<contract::CompileError> {
     let (node, message) = refusal.strip_prefix("node ")?.split_once(": ")?;
     let site = exact_plan::NodesId(node.parse().ok()?);

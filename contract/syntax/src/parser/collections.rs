@@ -1,13 +1,13 @@
 use super::{
-    duplicate, CollectionDecl, CollectionFieldPath, CollectionOp, CollectionWrite, Expr, Parser,
-    ServedForm, ServedFrom, Span, Stmt, SyntaxError, TokenKind, R,
+    duplicate, CollectionDecl, CollectionFieldPath, CollectionForm, CollectionOp, CollectionWrite,
+    Expr, Parser, ServedFrom, Span, Stmt, SyntaxError, TokenKind, R,
 };
-use crate::Token;
+use crate::{CollectionPartition, Token};
 
-// The served forms are admitted by their rows' words (`ServedForm`); `,` separates two key
+// The additional forms are admitted by their rows' words (`CollectionForm`); `,` separates two key
 // fields inside a composite key's parentheses.
 const PAIR: &str = ",";
-const TUPLE: &str = ServedForm::CompositeKey.word();
+const TUPLE: &str = CollectionForm::CompositeKey.word();
 // The suffix of `order (field…)` and whether it selects descending order.
 pub(super) const ORDER_DIRECTIONS: &[(Option<&str>, bool)] =
     &[(None, false), (Some("asc"), false), (Some("desc"), true)];
@@ -239,13 +239,35 @@ impl Parser<'_> {
         let is_served = served.is_some();
         let (pair, ranked, mapped) = (
             PAIR,
-            ServedForm::ServedOrder.word(),
-            ServedForm::MappedField.word(),
+            CollectionForm::ServedOrder.word(),
+            CollectionForm::MappedField.word(),
         );
+        let partition_form = CollectionForm::AccountPartition;
+        let mut partition = None;
         let (mut order, mut field_paths) = (None, Vec::<CollectionFieldPath>::new());
         // Each mapped field's first declaration, by name: one lookup a mapping.
         let mut mapped_at = std::collections::HashMap::<String, Span>::new();
         let clause = |p: &mut Self| {
+            if p.at_ident(partition_form.word())
+                && !matches!(p.peek2(), TokenKind::Ident(w) if w == mapped || w == "at")
+            {
+                let at = p.expect_word(partition_form.word())?;
+                if let Some(CollectionPartition { span: first }) = partition {
+                    return duplicate("collection partition", &name, at, first);
+                }
+                for (&expected, kind) in partition_form.tail().iter().zip(["scope", "policy"]) {
+                    let (found, span) = p.field_name()?;
+                    if found != expected {
+                        return bad("syntax-collection-partition", format!("partition {kind} `{found}` is unavailable: use `partition account keep-sealed` in this slice"), span);
+                    }
+                }
+                if is_served {
+                    return bad("syntax-collection-partition", "only an `origin` collection declares `partition account keep-sealed` in this slice", at);
+                }
+                p.newline()?;
+                partition = Some(CollectionPartition { span: at });
+                return Ok(());
+            }
             let paging_fix = "declare `next` on the `source` that serves this collection";
             if p.at_ident("next") && !matches!(p.peek2(), TokenKind::Ident(w) if w == mapped) {
                 return p.err("lower-collection-next", paging_fix);
@@ -393,6 +415,7 @@ impl Parser<'_> {
             span,
             origin_span,
             served,
+            partition,
             key_span,
             field_paths,
         });

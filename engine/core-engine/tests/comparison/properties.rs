@@ -15,10 +15,9 @@
 //!
 //! The subjects are the six node kinds and, each in a plan of its own, the nodes on which
 //! the current engine's publisher writes what it writes on none of the six: a heading and
-//! a progress bar (`SHOWN`). The core refuses a plan with a progress bar, so that
-//! subject's cases are counted apart, and for every case the core refuses the reference
-//! is run alone, with and without the property, and the table counts those in which its
-//! host is given the property. The table is recorded for the default catalogue; in every
+//! a progress bar (`SHOWN`). For every case the core refuses, the reference is run
+//! alone, with and without the property, and the table counts those in which its host is
+//! given the property. The table is recorded for the default catalogue; in every
 //! catalogue an admitted case that differs fails, and a property the app plans use must be
 //! admitted and agree in every case that runs or have its own admission key.
 use super::*;
@@ -361,9 +360,9 @@ type Columns = exact_core_plan::ColumnLink;
 /// The subjects on which the current engine's publisher writes what it writes on no node
 /// kind above, each in a plan of its own, read from the publisher's conditions: it writes
 /// a level only for a node whose role is `heading`, and reads `value` over `max` as a
-/// progress value only for a `progress` node. The core refuses a plan with a `progress`
-/// node, so that subject's cases are refusals by name, and the table counts those in
-/// which the reference's host is given the property.
+/// progress value only for a `progress` node. The core admits the progress bar and
+/// refuses a timed one (`start` or `end`) by name, and the table counts the cases in
+/// which the reference's host is given a refused property.
 const SHOWN: [(&str, &str); 2] = [
     (
         "heading",
@@ -700,6 +699,29 @@ fn the_window_properties_run_on_their_list_owner() {
             row.keys
         );
         assert_eq!(row.counts[2], 0, "{}: {:?}", prop.name(), row.detail);
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn native_keyword_columns_refuse_numbers_at_admission() {
+    let base = contract::compile(SOURCE).unwrap();
+    for (name, prop, word) in [
+        ("box", PropId::ViewportFit, "cover"),
+        ("field", PropId::InputMode, "numeric"),
+        ("field", PropId::Autocapitalize, "words"),
+        ("field", PropId::EnterKeyHint, "next"),
+        ("field", PropId::Autocomplete, "email"),
+    ] {
+        let node = subject(&base, name);
+        let keyword = drawn(&base, node, prop, &Form::Literal(Some(word.into())));
+        assert!(exact_core_link::admit(&keyword).unwrap().missing.is_empty());
+
+        let number = drawn(&base, node, prop, &Form::Count);
+        assert_eq!(
+            exact_core_link::admit(&number).unwrap().missing,
+            BTreeMap::from([(format!("value.prop.{}", prop.name()), 1)])
+        );
     }
 }
 

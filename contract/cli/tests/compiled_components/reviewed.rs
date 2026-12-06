@@ -329,37 +329,32 @@ mod checks {
     }
 
     #[test]
-    fn props_used_by_static_edit_targets_keep_the_component_inline() {
-        let source = |body: &str| {
-            format!(
-                "component App\n  view\n    column\n      Badge(label=\"a\", alpha=0.5)\n      Badge(label=\"b\", alpha=1)\ncomponent Badge\n  props\n    label: string\n    alpha: number\n  derive id = `badge-${{label}}`\n  view\n    column\n{body}\n"
-            )
-        };
-        // The style edit path requires an authored literal, even when a prop is constant.
-        let (control, _) = accepted(&source("      text label testId=\"literal\" opacity=alpha"));
-        assert_eq!(control.component_uses.len(), 2);
+    fn props_used_by_static_edit_targets_compile_once() {
         for body in [
-            "      text label testId=label",
-            "      text label testId=id",
-            "      for item in [label] key=item\n        text item testId=item",
+            "      text label testId=label opacity=alpha",
+            "      text label testId=id opacity=alpha",
+            "      for item in [label] key=item\n        text item testId=item opacity=alpha",
         ] {
-            let source = source(body);
+            let source = format!(
+                "component App\n  view\n    column\n      Badge(label=\"a\", alpha=0.5)\n      Badge(label=\"b\", alpha=1)\ncomponent Badge\n  props\n    label: string\n    alpha: number\n  derive id = `badge-${{label}}`\n  view\n    column\n{body}\n"
+            );
             let (default, warnings) = contract::compile_warned(&source);
             let plan = default.unwrap();
-            assert!(plan.component_defs.is_empty(), "{body} must stay inline");
-            assert_eq!(
-                plan.encode(),
-                contract::compile_inline(&source).unwrap().encode()
-            );
+            assert_eq!(plan.component_defs.len(), 1, "{body}");
+            assert_eq!(plan.component_uses.len(), 2, "{body}");
             assert!(
-                warnings.iter().any(|warning| {
-                    warning.id == "lower-component-inline"
-                        && warning.message.contains("Badge")
-                        && warning.message.contains("testId")
-                        && warning.message.contains("prop")
-                }),
+                warnings
+                    .iter()
+                    .all(|warning| warning.id != "lower-component-inline"),
                 "{body}: {warnings:?}"
             );
+            let inline = contract::compile_inline(&source).unwrap();
+            compare(
+                body,
+                (Outcome::Accepted(plan), Outcome::Accepted(inline)),
+                &[],
+            )
+            .unwrap();
         }
     }
 
@@ -403,4 +398,704 @@ component Badge
                 && e.instances == Bound::AtMost(400)
         }));
     }
+}
+
+#[test]
+fn prop_test_ids_have_the_inline_driver_order_and_collisions() {
+    use super::{accepted, boot};
+    for second in ["b", "a"] {
+        let source = format!(
+            r#"component App
+  view
+    column
+      Badge(id="a", label="first")
+      Badge(id="{second}", label="second")
+component Badge
+  props
+    id: string
+    label: string
+  view
+    text label testId=id
+"#
+        );
+        let (compiled, inline) = accepted(&source);
+        assert_eq!(compiled.component_uses.len(), 2);
+        for plan in [compiled, inline] {
+            let runner = boot(plan).unwrap();
+            let labels = |id| {
+                runner
+                    .kernel()
+                    .find_by_test_id(id)
+                    .into_iter()
+                    .map(|key| {
+                        let node = runner.kernel().node_by_key(key).unwrap();
+                        node.props
+                            .str(exact_kernel::PropId::Text)
+                            .unwrap()
+                            .to_string()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                labels("a"),
+                if second == "a" {
+                    vec!["first", "second"]
+                } else {
+                    vec!["first"]
+                }
+            );
+            assert_eq!(
+                labels("b"),
+                if second == "b" {
+                    vec!["second"]
+                } else {
+                    vec![]
+                }
+            );
+            let first = runner.kernel().find_first_by_test_id("a").unwrap();
+            assert_eq!(
+                runner
+                    .kernel()
+                    .node_by_key(first)
+                    .unwrap()
+                    .props
+                    .str(exact_kernel::PropId::Text),
+                Some("first")
+            );
+        }
+    }
+}
+
+#[test]
+fn prop_fed_literal_style_lowering_matches_inline() {
+    for (property, first, second) in [
+        ("padding", "4px 8px", "2px 6px"),
+        ("content-visibility", "visible", "auto"),
+    ] {
+        let source = format!(
+            "component App\n  view\n    column\n      Badge(id=\"a\", value={first:?})\n      Badge(id=\"b\", value={second:?})\ncomponent Badge\n  props\n    id: string\n    value: string\n  view\n    text id testId=id {property}=value\n"
+        );
+        let (compiled, inline) = super::accepted(&source);
+        super::compare(
+            property,
+            (
+                super::Outcome::Accepted(compiled),
+                super::Outcome::Accepted(inline),
+            ),
+            &[],
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn unread_arguments_select_no_formatting_or_binding_work() {
+    use exact_runner::uses::{uses, Capability};
+    use exact_runner::Event;
+    for count in [50, 400] {
+        let mut source = String::from(
+            r#"component App
+  state counter = 1200
+  action increment
+    counter = counter + 1
+  view
+    column
+      button "increase" testId="increase" press=increment
+      text `${counter}` testId="counter"
+"#,
+        );
+        for i in 0..count {
+            source +=
+                &format!("      Badge(id=\"{i}\", unused=formatNumber(counter, \"compact\"))\n");
+        }
+        source += "component Badge\n  props\n    id: string\n    unused: string\n  derive dead = unused\n  view\n    text id testId=id\n";
+        let (compiled, inline) = super::accepted(&source);
+        assert_eq!(compiled.component_uses.len(), count);
+        assert!(compiled
+            .component_uses
+            .iter()
+            .all(|call| call.args.len == 1));
+        assert_eq!(compiled.component_defs[0].props.len, 1);
+        assert!(!uses(&inline).has(Capability::Format));
+        assert!(!uses(&compiled).has(Capability::Format));
+        let mut seeded = compiled.clone();
+        let read_counter = seeded
+            .bindings
+            .iter()
+            .find(|row| {
+                exact_runner::vm::instructions(seeded.code(row.expr))
+                    .any(|op| op.is_ok_and(|op| op.op == exact_plan::Opcode::LoadSlot))
+            })
+            .unwrap()
+            .expr;
+        for call in &seeded.component_uses {
+            seeded.args[call.args.start as usize].expr = read_counter;
+        }
+        let measure = |plan: exact_plan::Plan| {
+            let mut runner = super::boot(plan.redecode().unwrap()).unwrap();
+            let button = super::find_by_test_id(&runner, "increase").unwrap();
+            let start = std::time::Instant::now();
+            runner.dispatch(button, Event::Press).unwrap();
+            assert_eq!(
+                runner.slot("counter"),
+                Some(&exact_plan::Value::Number(1201.0))
+            );
+            let work = runner.last_instance_work();
+            (
+                (work.nodes_visited, work.bindings_evaluated),
+                start.elapsed(),
+            )
+        };
+        let (expected, _) = measure(inline);
+        let (measured, elapsed) = measure(compiled);
+        let (extra, _) = measure(seeded);
+        assert_eq!(measured, expected);
+        assert!(
+            extra.0 >= expected.0 + count && extra.1 >= expected.1 + count,
+            "the seeded subscription evaded the work law: {extra:?}"
+        );
+        eprintln!("{count} uses: {measured:?} (node visits, binding evaluations), {extra:?} with seeded subscriptions, {elapsed:?}");
+    }
+}
+
+#[path = "generated_styles.rs"]
+mod generated_styles;
+
+#[test]
+fn shared_body_readers_follow_the_arguments_of_each_use() {
+    use contract::resolved_use::UseViews;
+    use exact_plan::BindingKind;
+
+    let source = r#"component App
+  view
+    column
+      Badge(id="a", label="First")
+      Badge(id="b", label="Second")
+component Badge
+  props
+    id: string
+    label: string
+  derive caption = label + "!"
+  view
+    text caption testId=id
+"#;
+    let (super::Outcome::Accepted(plan), _) = super::compile_both_source(source).unwrap() else {
+        panic!("the shared declaration compiles");
+    };
+    assert_eq!(plan.component_defs.len(), 1);
+    assert_eq!(plan.component_uses.len(), 2);
+    let read = |plan: &exact_plan::Plan| {
+        let views = UseViews::new(plan);
+        views
+            .nodes()
+            .filter_map(|node| {
+                let id = node.test_id()?;
+                let body = node.bindings().find(|b| {
+                    b.kind == BindingKind::Prop && b.id == exact_kernel::PropId::Text as u16
+                })?;
+                let text = node.literal_value(body.expr)?;
+                Some((node.node, node.use_id, id, text.as_str()?.to_owned()))
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = [(0, "a", "First!"), (1, "b", "Second!")];
+    let correct = |plan: &exact_plan::Plan| {
+        let actual = read(plan);
+        actual.len() == expected.len()
+            && actual[0].0 == actual[1].0
+            && actual.iter().zip(expected).all(
+                |((_, use_id, id, text), (ordinal, want_id, want_text))| {
+                    *use_id == Some(exact_plan::ComponentUsesId(ordinal))
+                        && id == want_id
+                        && text == want_text
+                },
+            )
+    };
+    assert!(correct(&plan), "{:?}", read(&plan));
+    let mut seeded = plan.clone();
+    seeded.component_uses[1].args = seeded.component_uses[0].args;
+    let wrong = read(&seeded);
+    assert_eq!((&wrong[1].2[..], &wrong[1].3[..]), ("a", "First!"));
+    assert!(
+        !correct(&seeded),
+        "the second use read the first caller's arguments: {wrong:?}"
+    );
+}
+
+#[test]
+fn prop_fed_literal_attributes_match_inline() {
+    for (name, ty, value, body, refusal) in [
+        (
+            "hover",
+            "number",
+            "0.5",
+            "text id testId=id\n      :hover\n        opacity=value",
+            None,
+        ),
+        (
+            "loading",
+            "string",
+            r#""lazy""#,
+            "column\n      image \"/sample.png\" loading=value testId=id",
+            None,
+        ),
+        (
+            "intersect-margin",
+            "string",
+            r#""20px""#,
+            "text id testId=id intersect-margin=value",
+            None,
+        ),
+        (
+            "glassGroup",
+            "number",
+            "4",
+            "column glassGroup=value testId=id",
+            None,
+        ),
+        (
+            "negative glassGroup",
+            "number",
+            "-2",
+            "column glassGroup=value testId=id",
+            Some("lower-attr-value"),
+        ),
+        (
+            "image src",
+            "string",
+            r#""symbol:gear""#,
+            "column\n      image value testId=id",
+            None,
+        ),
+        (
+            "backgroundMaterial",
+            "string",
+            r#""nope""#,
+            "text id testId=id backgroundMaterial=value",
+            Some("lower-attr-value"),
+        ),
+        (
+            "markup",
+            "string",
+            r#""nope""#,
+            "text id testId=id markup=value",
+            Some("lower-attr-value"),
+        ),
+    ] {
+        let source = format!("component App\n  view\n    column\n      Badge(id=\"a\", value={value})\n      Badge(id=\"b\", value={value})\ncomponent Badge\n  props\n    id: string\n    value: {ty}\n  view\n    {body}\n");
+        let pair = super::compile_both_source(&source).unwrap();
+        match (&pair.0, &pair.1, refusal) {
+            (super::Outcome::Accepted(compiled), super::Outcome::Accepted(_), None) => {
+                assert!(compiled.component_uses.is_empty(), "{name}");
+                if name == "image src" {
+                    let runner = super::boot(compiled.redecode().unwrap()).unwrap();
+                    for id in ["a", "b"] {
+                        let node = runner
+                            .kernel()
+                            .node(super::find_by_test_id(&runner, id).unwrap())
+                            .unwrap();
+                        assert_eq!(
+                            node.props.str(exact_kernel::PropId::ImageSource),
+                            Some("symbol:settings")
+                        );
+                    }
+                }
+            }
+            (super::Outcome::Refused(a), super::Outcome::Refused(b), Some(id)) => {
+                assert_eq!((*a, *b), (id, id), "{name}");
+            }
+            _ => panic!("{name} has unexpected admission"),
+        }
+        super::compare(name, pair, &[]).unwrap();
+    }
+}
+
+#[test]
+fn a_class_name_is_not_a_read_of_the_same_named_prop() {
+    let (plan, inline) = super::accepted(
+        r#"style unused
+  opacity=0.5
+component App
+  state counter = 1200
+  view
+    column
+      Badge(id="a", unused=formatNumber(counter, "compact"))
+      Badge(id="b", unused=formatNumber(counter, "compact"))
+component Badge
+  props
+    unused: string
+    id: string
+  view
+    text id testId=id class=unused
+"#,
+    );
+    assert_eq!(plan.component_defs.len(), 1);
+    assert_eq!(
+        plan.component_def(exact_plan::ComponentDefsId(0)).props.len,
+        1
+    );
+    assert_eq!(plan.component_uses.len(), 2);
+    assert!(plan.component_uses.iter().all(|call| call.args.len == 1));
+    assert!(!exact_runner::uses::uses(&plan).has(exact_runner::uses::Capability::Format));
+    super::compare(
+        "class syntax",
+        (
+            super::Outcome::Accepted(plan),
+            super::Outcome::Accepted(inline),
+        ),
+        &[],
+    )
+    .unwrap();
+}
+
+#[test]
+fn shared_admission_preserves_atom_lists() {
+    let source = r#"atom mention prefix="@"
+component App
+  view
+    column
+      Badge(id="a", kinds="mention")
+      Badge(id="b", kinds="mention")
+component Badge
+  props
+    id: string
+    kinds: string
+  view
+    text "@a" testId=id markup="markdown" atoms=kinds
+"#;
+    let (plan, inline) = super::accepted(source);
+    assert!(plan.component_uses.is_empty());
+    let runner = super::boot(plan.redecode().unwrap()).unwrap();
+    for id in ["a", "b"] {
+        let node = runner
+            .kernel()
+            .node(super::find_by_test_id(&runner, id).unwrap())
+            .unwrap();
+        assert!(node.props.get(exact_kernel::PropId::Atoms).is_some());
+    }
+    super::compare(
+        "atom lists",
+        (
+            super::Outcome::Accepted(plan),
+            super::Outcome::Accepted(inline),
+        ),
+        &[],
+    )
+    .unwrap();
+}
+
+#[test]
+fn shared_admission_checks_style_values_behind_derive_aliases() {
+    let source = r#"component App
+  view
+    column
+      Badge(shade="red")
+      Badge(shade="not-a-color")
+component Badge
+  props
+    shade: string
+  derive ink = shade
+  derive painted = ink
+  view
+    text "Badge" color=painted
+"#;
+    let (compiled, inline) = super::compile_both_source(source).unwrap();
+    let super::Outcome::Refused(id) = inline else {
+        panic!("inline must refuse the invalid color");
+    };
+    assert!(matches!(compiled, super::Outcome::Refused(actual) if actual == id));
+}
+
+#[test]
+fn shared_admission_checks_the_substituted_color_scheme_condition() {
+    let scheme = r##"shape M
+  prefersColorScheme: string
+component App
+  resource m = exactViewport() as shape M
+  view
+    column
+      Badge(dark=(m.prefersColorScheme == "dark"))
+      Badge(dark=false)
+component Badge
+  props
+    dark: bool
+  view
+    text "Badge" color=(dark ? "#ffffff" : "#000000")
+"##;
+    assert!(matches!(
+        super::compile_both_source(scheme).unwrap(),
+        (
+            super::Outcome::Refused("lower-scheme-color"),
+            super::Outcome::Refused("lower-scheme-color")
+        )
+    ));
+}
+
+#[test]
+fn shared_admission_checks_a_scheme_chosen_shorthand_colour() {
+    let scheme = r##"shape M
+  prefersColorScheme: string
+component App
+  resource m = exactViewport() as shape M
+  view
+    column
+      Badge(dark=(m.prefersColorScheme == "dark"))
+      Badge(dark=false)
+component Badge
+  props
+    dark: bool
+  view
+    text "Badge" border=(dark ? "1px solid #000" : "1px solid #fff")
+"##;
+    assert!(matches!(
+        super::compile_both_source(scheme).unwrap(),
+        (
+            super::Outcome::Refused("lower-scheme-color"),
+            super::Outcome::Refused("lower-scheme-color")
+        )
+    ));
+    // The same shorthand chosen by an ordinary condition stays compiled once.
+    let (plan, inline) =
+        super::accepted(&scheme.replace("m.prefersColorScheme == \"dark\"", "true"));
+    assert_eq!(plan.component_defs.len(), 1);
+    super::compare(
+        "ordinary shorthand",
+        (
+            super::Outcome::Accepted(plan),
+            super::Outcome::Accepted(inline),
+        ),
+        &[],
+    )
+    .unwrap();
+}
+
+#[test]
+fn an_unread_derive_does_not_link_the_argument_it_reads() {
+    let (plan, inline) = super::accepted(
+        r#"component App
+  state counter = 1200
+  view
+    column
+      Badge(id="a", unused=formatNumber(counter, "compact"))
+      Badge(id="b", unused=formatNumber(counter, "compact"))
+component Badge
+  props
+    unused: string
+    id: string
+  derive dead = unused
+  derive caption = id
+  view
+    text caption testId=id
+"#,
+    );
+    assert_eq!(plan.component_defs.len(), 1);
+    assert_eq!(plan.component_uses.len(), 2);
+    assert!(plan.component_uses.iter().all(|call| call.args.len == 1));
+    assert!(!plan.derives.iter().any(|row| plan.str(row.name) == "dead"));
+    assert!(!exact_runner::uses::uses(&plan).has(exact_runner::uses::Capability::Format));
+    super::compare(
+        "unread derive",
+        (
+            super::Outcome::Accepted(plan),
+            super::Outcome::Accepted(inline),
+        ),
+        &[],
+    )
+    .unwrap();
+}
+
+#[test]
+fn shared_admission_checks_constant_style_derives() {
+    for (row, value) in [("margin-top", "nope"), ("color", "not-a-color")] {
+        let source = format!(
+            "component App\n  view\n    column\n      Badge()\n      Badge()\n\
+             component Badge\n  derive styled = {value:?}\n  view\n    text \"Badge\" {row}=styled\n"
+        );
+        assert!(
+            matches!(
+                super::compile_both_source(&source).unwrap(),
+                (
+                    super::Outcome::Refused("lower-attr-value"),
+                    super::Outcome::Refused("lower-attr-value")
+                )
+            ),
+            "{row}"
+        );
+    }
+}
+
+#[test]
+fn shared_admission_checks_the_weights_available_in_bundled_faces() {
+    struct Fixture(std::path::PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let path = std::env::temp_dir().join(format!("exact-font-admission-{}", std::process::id()));
+    std::fs::create_dir(&path).unwrap();
+    let dir = Fixture(path);
+    let entry = dir.0.join("app.contract");
+    std::fs::create_dir(dir.0.join("assets")).unwrap();
+    std::fs::copy(
+        super::repo_root().join("layout/corpus/data/flow-square.ttf"),
+        dir.0.join("assets/fixture.ttf"),
+    )
+    .unwrap();
+    std::fs::write(
+        &entry,
+        r#"font "Bundled"
+  400 = "assets/fixture.ttf"
+component App
+  view
+    column
+      Badge(weight=400)
+      Badge(weight=700)
+component Badge
+  props
+    weight: number
+  view
+    text "Badge" font-family="Bundled" font-weight=weight
+"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        super::compile_both_path(&entry).unwrap(),
+        (
+            super::Outcome::Refused("lower-font-face"),
+            super::Outcome::Refused("lower-font-face")
+        )
+    ));
+
+    let source = std::fs::read_to_string(&entry).unwrap();
+    std::fs::write(
+        &entry,
+        source.replace("font-family=\"Bundled\"", "font-family=\"serif\""),
+    )
+    .unwrap();
+    let (super::Outcome::Accepted(shared), super::Outcome::Accepted(inline)) =
+        super::compile_both_path(&entry).unwrap()
+    else {
+        panic!("the unrelated bundled declaration does not restrict serif's weights");
+    };
+    assert_eq!(shared.component_defs.len(), 1);
+    assert_eq!(shared.component_uses.len(), 2);
+    super::compare(
+        "unrelated bundled family",
+        (
+            super::Outcome::Accepted(shared),
+            super::Outcome::Accepted(inline),
+        ),
+        &[],
+    )
+    .unwrap();
+
+    std::fs::write(
+        &entry,
+        source.replace("font-family=\"Bundled\"", "font-family=\"appFace\""),
+    )
+    .unwrap();
+    let design = dir.0.join("app.forma");
+    std::fs::write(&design, "forma app\n\ntheme\n  appFace: family = serif\n").unwrap();
+    let (super::Outcome::Accepted(shared), super::Outcome::Accepted(inline)) =
+        super::compile_both_path(&entry).unwrap()
+    else {
+        panic!("a family token resolving to serif accepts both weights");
+    };
+    assert_eq!(shared.component_defs.len(), 1);
+    assert_eq!(shared.component_uses.len(), 2);
+    super::compare(
+        "unrelated bundled family beside a token",
+        (
+            super::Outcome::Accepted(shared),
+            super::Outcome::Accepted(inline),
+        ),
+        &[],
+    )
+    .unwrap();
+
+    std::fs::write(
+        &design,
+        "forma app\n\ntheme\n  appFace: family = \"Bundled\"\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        super::compile_both_path(&entry).unwrap(),
+        (
+            super::Outcome::Refused("lower-font-face"),
+            super::Outcome::Refused("lower-font-face")
+        )
+    ));
+}
+
+#[test]
+fn widget_paragraph_check_omits_callers_for_repeated_uses() {
+    struct Fixture(std::path::PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let path = std::env::temp_dir().join(format!("exact-widget-callers-{}", std::process::id()));
+    std::fs::create_dir(&path).unwrap();
+    let app = Fixture(path);
+    for count in [50, 400] {
+        let entry = app.0.join("app.contract");
+        let mut source = String::from(
+            r#"shape Props
+  label: string
+component App
+  view
+    text "Main"
+component Widget
+  props
+    label: string
+  view
+    column
+"#,
+        );
+        for id in 0..count {
+            source += &format!("      Badge(id=\"badge-{id}\", label=label)\n");
+        }
+        source += "component Badge\n  props\n    id: string\n    label: string\n  view\n    text label testId=id\n";
+        std::fs::write(&entry, source).unwrap();
+        std::fs::write(app.0.join("app.json"),
+            r#"{"app":{"id":"example.widget","name":"Badges"},"widgets":[{"kind":"badges","title":"Badges","description":"Badges","component":"Widget","props":"Props","refresh":"read","families":["systemSmall"],"preview":{"label":"Badge"}}]}"#
+        ).unwrap();
+        let start = std::time::Instant::now();
+        let (plan, _) = contract::compile_path_for_verification(&entry).unwrap();
+        let manifest = contract::Manifest::read(&app.0).unwrap();
+        let released = contract::snapshot::compile_entries(&app.0, &manifest).unwrap();
+        assert_eq!(released["badges"].plan.component_uses.len(), count);
+        let report = contract::check_app_termination(&plan, &app.0);
+        assert!(report.refused.is_empty(), "{:?}", report.refused);
+        assert!(report
+            .entries
+            .iter()
+            .any(|entry| entry.kind == "widget" && entry.name == "badges"));
+        println!(
+            "Widget paragraph check: {count} uses, zero caller locations, {:?}",
+            start.elapsed()
+        );
+    }
+}
+
+#[test]
+fn caller_supplied_list_marker_is_admitted_inline() {
+    let source = r#"component App
+  view
+    column
+      Badge(id="a", marker="none")
+      Badge(id="b", marker="none")
+component Badge
+  props
+    id: string
+    marker: string
+  view
+    view testId=id list-style-type=marker
+"#;
+    let (shared, inline) = super::compile_both_source(source).unwrap();
+    assert!(matches!(&shared, super::Outcome::Accepted(plan) if plan.component_uses.is_empty()));
+    assert!(matches!(&inline, super::Outcome::Accepted(_)));
+    super::compare("caller-supplied list marker", (shared, inline), &[]).unwrap();
 }

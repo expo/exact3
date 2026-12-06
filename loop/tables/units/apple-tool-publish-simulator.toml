@@ -9,7 +9,7 @@ publishes = "cache:apple-simulator"
 gate = false
 platform = "macos"
 
-paths = ["apple", "engine", "scene"]
+paths = ["apple", "engine", "scene", "toolchain/device"]
 
 requires = ["xcrun --sdk iphonesimulator --show-sdk-path"]
 

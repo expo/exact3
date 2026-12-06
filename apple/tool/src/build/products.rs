@@ -65,3 +65,22 @@ pub fn compile_app(options: Options, app: &str) -> Result<()> {
     let action = BuildAction::Compile;
     build_at(options, (app, &source), true, false, None, action, None).map(drop)
 }
+
+pub(super) fn app_product(
+    options: Options,
+    app: &str,
+    transport: bool,
+    unused: bool,
+) -> Result<Product> {
+    let source = root().join(format!("apps/{app}/app.contract"));
+    let action = BuildAction::Link;
+    app_product_at(
+        options,
+        (app, &source),
+        transport,
+        unused,
+        None,
+        action,
+        None,
+    )
+}

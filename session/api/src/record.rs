@@ -355,6 +355,10 @@ pub struct Absent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Excluded {
     pub declared: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<exact_session_host::selection::Place>,
     /// `condition`, `list` or `match`.
     pub kind: Option<String>,
     pub at: Option<String>,
@@ -463,6 +467,17 @@ impl Display for Why {
                 writeln!(f, "absent {}", a.subject)?;
                 for d in &a.declarations {
                     writeln!(f, "  declared at {}", absent(&d.declared))?;
+                    if let Some(id) = d.use_id {
+                        if let Some(caller) = &d.caller {
+                            writeln!(
+                                f,
+                                "  use {id} at {} bytes {}–{}",
+                                caller.file, caller.start, caller.end
+                            )?;
+                        } else {
+                            writeln!(f, "  use {id}")?;
+                        }
+                    }
                     let Some(kind) = &d.kind else {
                         writeln!(f, "  excluded by absent: every region on its path is shown")?;
                         continue;

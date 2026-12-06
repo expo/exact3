@@ -164,6 +164,11 @@ pub struct Layout<'a> {
 }
 
 impl<'a> Layout<'a> {
+    /// A paged layout ends in a source ID and a fixed-size checkpoint.
+    pub fn is_paged(bytes: &[u8]) -> bool {
+        bytes.len() >= 54 && bytes.len() % 4 == 2
+    }
+
     pub fn read(
         schema: &Descriptor<'_>,
         collection: &Collection<'_>,
@@ -287,6 +292,9 @@ fn open(
         let wanted: Vec<u8> = apart(collection)
             .flat_map(|(_, field)| field.number.to_be_bytes())
             .collect();
+        if stored.as_deref().is_some_and(Layout::is_paged) {
+            return Err(DescriptorError::PagedOwnershipChanged(id));
+        }
         let layout = Layout::read(schema, collection, stored.as_deref(), allow_local)?;
         if let Some(operation) = layout.edit(id, key, Some(wanted), store)? {
             first_change.get_or_insert(id);

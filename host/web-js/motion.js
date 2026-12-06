@@ -410,12 +410,23 @@ export async function engine({ clock, wall, views, viewId, hooks, say, inflight 
       reconcileHeights();
     },
     gone(id) { unwatchVis(id); const ds = gpDetachers.get(id); if (ds) for (const d of [...ds]) d(); T.gone(id); A.gone(id); if (handles.delete(id) | heights.delete(id)) reconcileHeights(); nodes.delete(id); authored.delete(id); for (const [k, v] of holds) if (v === id) holds.delete(k); w.m_remove(id); api.destroy(id); },
-    gesture(el, dsl) {
-      if (!dsl || !w.m_gp_register_dsl) return;
+    gesture(el, dsl, opts) {
+      if (!w.m_gp_register_dsl) return null;
+      if (el.$gestureDsl === dsl && el.$gestureDetach) return el.$gestureDetach;
+      if (el.$gestureDetach) { el.$gestureDetach(); el.$gestureDetach = null; el.$gestureDsl = null; }
+      if (!dsl) return null;
       const id = viewId(el);
-      if (id == null) return;
+      if (id == null) return null;
       const pid = gestureProgram.registerDsl(id, dsl);
-      if (pid) gestureProgram.attachProgram(el, pid);
+      if (!pid) return null;
+      const rawDetach = gestureProgram.attachProgram(el, pid, opts);
+      const detach = () => {
+        if (el.$gestureDetach === detach) { el.$gestureDetach = null; el.$gestureDsl = null; }
+        rawDetach();
+      };
+      el.$gestureDsl = dsl;
+      el.$gestureDetach = detach;
+      return detach;
     },
     swipe(el) {
       if (el.$swiping) return;

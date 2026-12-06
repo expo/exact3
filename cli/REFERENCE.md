@@ -1462,6 +1462,11 @@ Its result, when it passes:
                 "string",
                 "null"
               ]
+            },
+            "use_id": {
+              "description": "The compiled caller of a shared declaration.",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
@@ -1977,6 +1982,7 @@ Usage: exact lookup [host] <place>
 The inverse of inspect. A place selects declarations as provenance does; each
 node presented now that they made is listed with its plan site and row keys.
 A place that is no declaration is refused; one with no node mounted answers none.
+On the web, reopen after changing the source before looking up a place.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <place>, required. A file:line:col or file:line.
@@ -2029,6 +2035,10 @@ Its result, when it passes:
               "string",
               "null"
             ]
+          },
+          "use_id": {
+            "description": "The compiled component use that mounted the node, when present.",
+            "type": "integer"
           }
         },
         "required": [
@@ -2070,9 +2080,9 @@ exact inspect: Print where a node was declared and the tokens its style read.
 
 Usage: exact inspect [host] [test-id]
 
-The declaration's file and text, and each style property with the design token
-it resolved through. The style observations text_color and row_gap include their
-presented value and literal or token origin, with the token's design place. With no target, read the selected node.
+The declaration, the instance's use site for a compiled component, and the
+style tokens it reads. The text_color and row_gap observations include the
+presented value and origin. Omit the target to inspect the held selection.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <test-id>, optional. The node's test id.
@@ -2095,6 +2105,43 @@ Its result, when it passes:
     },
     "file": {
       "type": "string"
+    },
+    "instance": {
+      "additionalProperties": false,
+      "description": "Where the inspected instance of a compiled component is used.",
+      "properties": {
+        "col": {
+          "type": "integer"
+        },
+        "end": {
+          "type": "integer"
+        },
+        "end_col": {
+          "type": "integer"
+        },
+        "end_line": {
+          "type": "integer"
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "start": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "start",
+        "end",
+        "line",
+        "col",
+        "end_line",
+        "end_col"
+      ],
+      "type": "object"
     },
     "place": {
       "additionalProperties": false,
@@ -2309,12 +2356,11 @@ exact set-style: Set or remove an authored style literal on an element.
 
 Usage: exact set-style [host] [test-id] --property <string> [--value <string>] [--expect <string>] [--remove]
 
-Names the element by a literal test id, or, with no target, edits the held
-selection. Use exactly one of --value and --remove. A value replaces a literal
-or appends a property. --expect refuses the edit unless the literal's present
-spelling is the one given. Removal deletes the whole authored attribute and
-refuses an absent or bound property. Compiles the candidate and prints the
-changed lines.
+Name an element by literal test id or omit it to edit the held selection. Use
+one of --value and --remove. A value replaces or adds a property, or replaces
+a compiled use's literal argument, including testId. --expect checks the
+present spelling. Removal deletes an authored, unbound attribute. The compiler
+checks the edit and prints its changed lines.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <test-id>, optional. The test id the element writes. Omit to edit the held selection.
@@ -2751,6 +2797,48 @@ Its result, when it passes:
     },
     "why": {
       "description": "`request`, `state`, `node`, `absent`, `style` or `build`, with its causal record.",
+      "properties": {
+        "absent": {
+          "properties": {
+            "declarations": {
+              "items": {
+                "properties": {
+                  "caller": {
+                    "additionalProperties": false,
+                    "description": "The caller's authored byte range in its public source file.",
+                    "properties": {
+                      "end": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "file": {
+                        "type": "string"
+                      },
+                      "start": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "file",
+                      "start",
+                      "end"
+                    ],
+                    "type": "object"
+                  },
+                  "use_id": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        }
+      },
       "type": "object"
     }
   },

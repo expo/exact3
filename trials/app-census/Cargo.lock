@@ -436,6 +436,7 @@ dependencies = [
  "exact-kernel",
  "exact-num",
  "exact-plan",
+ "exact-scene",
  "libm",
  "serde_json",
 ]

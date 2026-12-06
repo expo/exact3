@@ -164,10 +164,10 @@ fn seeded_platform_projections_enforce_doors_and_destroys_policy() {
     let plan = compile_with_faces(APP_SOURCE, faces);
     let manifest = agent_manifest(&plan).expect("manifest");
 
-    // 1. Progressive MCP always exports exactly the 4 fixed front-door tools.
+    // 1. Progressive MCP always exports exactly the 5 fixed front-door tools.
     let mcp = project_mcp_progressive(&manifest);
     assert_eq!(mcp["tools"], json!(mcp_progressive_tools()));
-    assert_eq!(mcp["tools"].as_array().unwrap().len(), 4);
+    assert_eq!(mcp["tools"].as_array().unwrap().len(), 5);
     assert_eq!(mcp["summary"]["tool_count"], 4);
 
     // 2. WebMCP excludes `destroys` and keeps `faceDigest` outside `tool`.
@@ -211,4 +211,68 @@ fn seeded_platform_projections_enforce_doors_and_destroys_policy() {
         "internal-only shape must not leak into public web manifest"
     );
     assert_ne!(public.manifest_digest, manifest.manifest_digest);
+}
+
+#[test]
+fn seeded_mcp_progressive_tools_includes_bounded_query() {
+    let tools = mcp_progressive_tools();
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        vec!["describe", "probe", "dry_run", "invoke", "query"]
+    );
+
+    // Verify describe scope enum includes "queries" and stays strict.
+    let describe_scopes = tools[0]["inputSchema"]["properties"]["scope"]["enum"]
+        .as_array()
+        .unwrap();
+    assert!(describe_scopes.contains(&json!("queries")));
+    assert_eq!(
+        tools[0]["inputSchema"]["additionalProperties"],
+        json!(false)
+    );
+
+    // Verify query tool schema and MCP 2025-03-26 read-only annotations.
+    let query_tool = &tools[4];
+    assert_eq!(
+        query_tool["inputSchema"]["required"],
+        json!(["query", "args"])
+    );
+    assert_eq!(
+        query_tool["inputSchema"]["additionalProperties"],
+        json!(false)
+    );
+    assert_eq!(
+        query_tool["inputSchema"]["properties"]["max_bytes"]["minimum"],
+        json!(256)
+    );
+    assert_eq!(
+        query_tool["inputSchema"]["properties"]["max_bytes"]["maximum"],
+        json!(32768)
+    );
+    assert_eq!(
+        query_tool["annotations"],
+        json!({
+            "readOnlyHint": true,
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false
+        })
+    );
+
+    // Verify tools/list serialized byte size stays compact (<= 3072 B).
+    let tools_bytes = serde_json::to_vec(&tools).unwrap().len();
+    assert!(
+        tools_bytes <= 3_072,
+        "progressive MCP tools table grew too large: {tools_bytes} bytes"
+    );
+
+    // Verify project_mcp_progressive advertises exact://context alongside manifest and routes.
+    let plan = compile_with_faces(APP_SOURCE, json!({}));
+    let manifest = agent_manifest(&plan).expect("manifest");
+    let mcp = project_mcp_progressive(&manifest);
+    assert_eq!(
+        mcp["resources"],
+        json!(["exact://manifest", "exact://routes", "exact://context"])
+    );
 }

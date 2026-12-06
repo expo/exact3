@@ -84,6 +84,14 @@ pub(super) fn in_column(
 fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration> {
     use exact_kernel::{style::relative::Unit, ColorValue, RowValue, StyleId as K, StyleProps};
     let id = K::from_bit(u32::from(binding.id))?;
+    if id == K::GridTemplateColumns {
+        let (offset, word) = super::grid_literal(plan, binding)?;
+        if value.as_str()? != word {
+            return None;
+        }
+        super::grid::tracks(word)?;
+        return Some(Declaration::Set(StyleValue::GridColumns(offset)));
+    }
     if id == K::BoxShadow {
         use super::paint::{ShadowColour, ShadowLayer, ShadowList};
         let mut patch = StyleProps::default();
@@ -128,6 +136,12 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
                 | K::TextAlign
                 | K::Direction
                 | K::PlaceholderColor
+                | K::PointerEvents
+                | K::LetterSpacing
+                | K::LineClamp
+                | K::WhiteSpace
+                | K::TextOverflow
+                | K::TextDecorationLine
         )
     {
         return None;
@@ -164,8 +178,9 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
             return None;
         }
     }
-    if exact_runner::bridge::unsets(binding.id, value) {
-        return (id != K::PlaceholderColor).then_some(Declaration::Clear);
+    // A branch that leaves no value removes the declaration, as an authored clear does.
+    if matches!(value, Value::Option(None)) || exact_runner::bridge::unsets(binding.id, value) {
+        return Some(Declaration::Clear);
     }
     let mut patch = StyleProps::default();
     if exact_runner::bridge::set_binding_style(&mut patch, binding, value, plan).is_err() {
@@ -203,6 +218,21 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
             ColorValue::Role(id) if cfg!(not(target_os = "ios")) => StyleValue::ColorRole(id + 1),
             _ => return None,
         },
+        K::PointerEvents => match patch.get(id) {
+            RowValue::Enum(word @ ("auto" | "none")) => {
+                StyleValue::Keyword(u16::from(word == "auto"))
+            }
+            _ => return None,
+        },
+        K::LetterSpacing => match patch.relative.get(id) {
+            Some((Unit::Em, n)) => StyleValue::Em(n.to_bits()),
+            Some(_) => return None,
+            None => StyleValue::Factor(patch.letter_spacing.to_bits()),
+        },
+        K::LineClamp => StyleValue::Integer(patch.line_clamp),
+        K::WhiteSpace => StyleValue::Keyword(patch.white_space as u16),
+        K::TextOverflow => StyleValue::Keyword(patch.text_overflow as u16),
+        K::TextDecorationLine => StyleValue::Keyword(patch.text_decoration_line as u16),
         K::FontStyle => StyleValue::Keyword(patch.font_style as u16),
         K::FontFamily => StyleValue::Keyword(patch.font_family),
         K::FontVariantNumeric => StyleValue::Keyword(patch.font_variant_numeric.into()),

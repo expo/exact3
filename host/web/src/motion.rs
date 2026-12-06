@@ -342,6 +342,8 @@ pub struct Springs {
     height_owner: Option<(NodeKey, ViewId)>,
     /// Multi-owner height nodes adopted by Gesture Programs (`LLP 1215.001` D3/D4).
     height_program_nodes: BTreeMap<NodeKey, ViewId>,
+    /// Auto-wired `gesture="..."` DSL programs keyed by `motion_node(node.key)` (`LLP 1215.002`).
+    gesture_dsls: BTreeMap<u64, (String, Vec<ProgramId>)>,
     /// Session-scoped Gesture Program runtime (`LLP 1215.001`).
     gestures: GestureRuntime,
 }
@@ -437,6 +439,65 @@ impl Springs {
             self.height_program_nodes.insert(node.key, view);
         }
         Ok(pid)
+    }
+
+    /// Parses and registers a validated `gesture="..."` DSL string on `view`,
+    /// adopting multi-owner `Property::Height` slots when bound (`LLP 1215.002`).
+    pub fn register_gesture_dsl(
+        &mut self,
+        kernel: &Kernel,
+        view: ViewId,
+        dsl: &str,
+    ) -> Result<Vec<ProgramId>, GestureError> {
+        let node = kernel.node(view).ok_or(GestureError::UnknownGesture)?;
+        let mnode = motion_node(node.key);
+        if dsl.contains("height") {
+            let sync = kernel.height_motion_sync(node.key);
+            if !sync.changes.is_empty() {
+                let _ = sync.apply(&mut self.engine);
+            }
+            self.height_program_nodes.insert(node.key, view);
+        }
+        self.gestures.register_dsl(mnode, dsl)
+    }
+
+    fn sync_gesture_dsl_for_view(&mut self, kernel: &Kernel, view: ViewId) {
+        let Some(node) = kernel.node(view) else {
+            return;
+        };
+        let mnode = motion_node(node.key);
+        let dsl = node
+            .props
+            .str(exact_kernel::PropId::Dataset)
+            .filter(|raw| raw.contains("\"exact-gesture\""))
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+            .and_then(|val| val.get("exact-gesture")?.as_str().map(str::to_string));
+        match dsl {
+            Some(dsl) => {
+                if self
+                    .gesture_dsls
+                    .get(&mnode)
+                    .is_some_and(|(prev, _)| prev == &dsl)
+                {
+                    return;
+                }
+                if let Some((_, old_ids)) = self.gesture_dsls.remove(&mnode) {
+                    for pid in old_ids {
+                        let _ = self.gestures.unregister(pid, &mut self.engine);
+                    }
+                }
+                if let Ok(ids) = self.register_gesture_dsl(kernel, view, &dsl) {
+                    self.gesture_dsls.insert(mnode, (dsl, ids));
+                }
+            }
+            None => {
+                if let Some((_, old_ids)) = self.gesture_dsls.remove(&mnode) {
+                    for pid in old_ids {
+                        let _ = self.gestures.unregister(pid, &mut self.engine);
+                    }
+                }
+            }
+        }
     }
 
     /// Unregisters a [`GestureProgram`] and lowers any resulting spring changes.
@@ -735,6 +796,9 @@ impl Motion for Springs {
         let applied = sync.apply(&mut self.engine);
         debug_assert!(applied.is_ok(), "kernel rows are always valid engine input");
         let _ = self.engine.frame();
+        for id in views {
+            self.sync_gesture_dsl_for_view(kernel, *id);
+        }
     }
 
     /// Synchronize an accepted receipt while existing holds still own presentation.
@@ -760,6 +824,7 @@ impl Motion for Springs {
             // mention these nodes again. Retire ownership directly, without
             // scanning springs belonging to other mounted rows.
             for node in &sync.removed {
+                self.gesture_dsls.remove(node);
                 let _ = self.gestures.detach_node(*node, &mut self.engine);
                 for property in Property::ALL {
                     self.playing.remove(&(*node, property));
@@ -771,6 +836,11 @@ impl Motion for Springs {
             });
             let applied = sync.apply(&mut self.engine);
             debug_assert!(applied.is_ok(), "kernel rows are always valid engine input");
+            for key in receipt.created.iter().chain(&receipt.touched) {
+                if let Some(node) = kernel.node_by_key(*key) {
+                    self.sync_gesture_dsl_for_view(kernel, node.id);
+                }
+            }
         }
         let mut out = Vec::new();
         if timelines {
@@ -1214,5 +1284,78 @@ mod tests {
             )),
             "surviving p2 height drag must continue unaffected"
         );
+    }
+
+    #[test]
+    fn gesture_program_auto_wires_contract_gesture_attr() {
+        crate::link::link_for_tests();
+        crate::link::link(crate::link::Linked {
+            dataset: Some(crate::document::dataset),
+            ..crate::link::linked()
+        });
+        let source = "component App\n  state open = true\n  action toggle\n    open = not open\n  view\n    column\n      button press=toggle testId=\"toggle\"\n        text \"Toggle\"\n      if open\n        column testId=\"sheet\" translate=\"0px 0px\" transition=\"translate -exact-spring(180, 12, 1)\" gesture=\"detents(translate, 0, 300, 600, resistance=0.2)\"\n          text \"Sheet\"\n      column testId=\"yielding\" gesture=\"detents(translate, 0, 300, scroll=yield)\"\n        text \"Yield\"\n";
+        let compiled = contract::compile(source).expect("compile contract");
+        assert!(exact_runner::uses(&compiled).has(exact_runner::Capability::Motion));
+        let plan = compiled.encode();
+        let (mut host, _) = crate::Host::boot(&plan, NoData, Default::default(), "/").unwrap();
+        let view_of = |h: &crate::Host<NoData>, name| {
+            let k = h.runner().kernel();
+            k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
+        };
+        let sheet = view_of(&host, "sheet");
+        let yielding = view_of(&host, "yielding");
+        let toggle = view_of(&host, "toggle");
+
+        // Auto-wired on Host::boot without any manual register_gesture_program call!
+        assert_eq!(
+            host.gesture_touch_action(sheet).as_css(),
+            "pan-x pinch-zoom"
+        );
+        assert_eq!(host.gesture_touch_action(yielding).as_css(), "auto");
+        host.step_gesture_program(
+            PointerSample::new(1, PointerPhase::Down, 50.0, 0.0, 0.0),
+            &[sheet],
+        )
+        .unwrap();
+        let (mv, _) = host
+            .step_gesture_program(
+                PointerSample::new(1, PointerPhase::Move, 50.0, 16.0, 0.01),
+                &[],
+            )
+            .unwrap();
+        assert!(mv
+            .iter()
+            .any(|e| matches!(e, GestureProgramEvent::Present { .. })));
+        let (mv2, _) = host
+            .step_gesture_program(
+                PointerSample::new(1, PointerPhase::Move, 50.0, 330.0, 0.04),
+                &[],
+            )
+            .unwrap();
+        assert!(mv2
+            .iter()
+            .any(|e| matches!(e, GestureProgramEvent::Haptic(_))));
+        let (up, batch) = host
+            .step_gesture_program(
+                PointerSample::new(1, PointerPhase::Up, 50.0, 330.0, 0.06),
+                &[],
+            )
+            .unwrap();
+        assert!(up.iter().any(|e| matches!(
+            e,
+            GestureProgramEvent::Lifecycle {
+                kind: GestureEventKind::Ended,
+                committed_target: Some(v),
+                ..
+            } if (v.y - 600.0).abs() < 1e-6 || (v.y - 300.0).abs() < 1e-6
+        )));
+        assert!(
+            batch.contains("\"animate\""),
+            "expected spring batch: {batch}"
+        );
+
+        // Unmount via kernel commit: auto-detaches cleanly.
+        host.dispatch_at(toggle, Event::Press, 100.0);
+        assert_eq!(host.gesture_touch_action(sheet), TouchAction::AUTO);
     }
 }

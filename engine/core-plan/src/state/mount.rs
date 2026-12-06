@@ -5,7 +5,7 @@ use super::*;
 use crate::vocab::no_std_prelude::*;
 
 #[inline(never)]
-pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
+pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     mut session: Session<DATA, SELECT>,
     used: &crate::Counts,
     order: &[exact_plan::NodesId],
@@ -180,62 +180,99 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
         state.actions.push(lower(p.code(row.body))?);
     }
     let mut links = links;
-    if SELECT & crate::LISTS != 0 {
-        if let (Some((parent, _)), Some(link)) = (marker, links.selected_regions::<SELECT>(p)) {
-            links.regions = Some(list::select(p, parent, link));
-        }
-    }
     let publish_row = crate::field::repeated::<SELECT>(
         links.selected_columns::<SELECT>(),
         session.styles.as_ref().and_then(|s| s.paint()),
     );
     let mut region = if let Some((parent, cut)) = marker {
-        let link = links.regions.ok_or("link the declared region")?;
-        let program = (link.lower)(p, lower, links.styles, links.selected_columns::<SELECT>())?;
+        let link = links
+            .selected_regions::<SELECT>(p)
+            .ok_or("link the declared region")?;
+        let columns = links.selected_columns::<SELECT>();
+        let template = links
+            .selects_list_shape::<SELECT>(p)
+            .then_some(crate::regions::shape::<true, SELECT> as crate::regions::RegionTemplate);
+        let program = (link.lower)(p, lower, links.styles, columns, template)?;
         let (link, program) =
             if SELECT & crate::LISTS != 0 && links.property_mask & crate::LISTS != 0 {
                 crate::lists::cells::select(p, links.style_column.unwrap(), link, program)
             } else {
                 (link, program)
             };
+        let mut link = link;
+        let window_link = if const { SELECT & crate::WINDOWS != 0 } {
+            crate::tabs::window_link(crate::lists::cells::authored(program.as_ref()))
+        } else {
+            None
+        };
+        let windowed = windowed_parent::<SELECT>(p, parent);
+        let direct = windowed && window_link.is_none();
+        if direct {
+            link = list::select(p, parent, link);
+        }
         links.regions = Some(link);
         let mut image = Image::<DATA>::new(&state, &changes);
         image.questions = Some(&questions);
-        // The index scan runs only for a region that is kept.
         let keyed = link
             .kept
-            .and_then(|k| Some((k, (k.rows)(program.as_ref())?)));
-        let positions = keyed.is_some_and(|(k, _)| (k.fns.reads_index)(p));
+            .and_then(|k| Some((k, (k.rows)(program.as_ref())?)))
+            .filter(|_| !windowed || direct);
+        let windows = if const { SELECT & crate::WINDOWS != 0 } {
+            (crate::lists::uses_window(p) && !direct)
+                .then(|| Windows::new(p, state.graph.clock_source() + 1, window_link))
+        } else {
+            None
+        };
+        let positions = (keyed.is_some() || windows.is_some())
+            && link.kept.is_some_and(|k| (k.fns.reads_index)(p));
+        let base = link.kept.map(|links| rows::Program {
+            links,
+            program: program.as_ref(),
+            theme: state.theme,
+            positions,
+            member_questions: None,
+            publish: &publish_row,
+            hook: None,
+            enclosing: &[],
+        });
+        let (unchanged, unwritten) = (BTreeSet::new(), LocalWrites::new());
+        let sites = windows.as_ref().map(|windows| {
+            core::cell::RefCell::new(windows.sites(
+                base.expect("window link"),
+                &unchanged,
+                &unwritten,
+                None,
+            ))
+        });
         let (rows, live, kept) = match keyed {
             Some((kept_links, index)) => {
                 let mut live = Instances::default();
-                let program = rows::Program {
-                    links: kept_links,
-                    program: program.as_ref(),
-                    theme: links.theme,
-                    positions,
-                    member_questions: None,
-                    publish: &publish_row,
-                };
+                let mut program = base.expect("kept rows link");
+                program.hook = sites.as_ref().map(|sites| sites as &dyn rows::WindowHook);
                 let (rows, kept) = (kept_links.fns.whole)(
                     &program,
                     p,
                     index,
                     &mut image,
                     &Instances::default(),
-                    &LocalWrites::new(),
+                    &unwritten,
                     &mut live,
                 )
                 .map_err(|e| e.message(p))?;
                 (rows, live, Some((kept_links, kept)))
             }
             None => {
+                let mut borrowed = sites.as_ref().map(|sites| sites.borrow_mut());
+                let mut hook = borrowed
+                    .as_deref_mut()
+                    .map(|sites| sites as &mut dyn exact_core_regions::template::Sole);
                 let (mut rows, live) = (link.render)(
                     program.as_ref(),
                     p,
                     &mut image,
                     &Instances::default(),
-                    &LocalWrites::new(),
+                    &unwritten,
+                    &mut hook,
                 )
                 .map_err(|e| e.message(p))?;
                 if let Some(theme) = links.theme {
@@ -244,6 +281,10 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
                 (rows, live, None)
             }
         };
+        let landed = sites.map(|sites| sites.into_inner().into_landing());
+        let windows = windows
+            .zip(landed)
+            .map(|pending| Box::new(pending) as Box<dyn core::any::Any>);
         journal.append(&mut image.journal);
         Some((
             parent,
@@ -254,6 +295,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
             live,
             kept,
             positions,
+            windows,
         ))
     } else {
         None
@@ -268,6 +310,11 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
         for index in p.node(id).bindings.iter() {
             let b = p.binding(index);
             let Some(field) = crate::rule_of(&b, links.selected_columns::<SELECT>())
+                .or_else(|| {
+                    (p.surface == "terminal")
+                        .then(|| crate::terminal::lookup(&crate::binding_name(&b)))
+                        .flatten()
+                })
                 .and_then(|r| r.field(b.written))
             else {
                 continue;
@@ -304,6 +351,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
         }
         fields.push(bindings);
     }
+    let mut boot_trap = None;
     let publish = |turn: &mut Turn<'_>| {
         for cell in state.derives.iter().flatten().filter_map(|d| d.alias) {
             turn.retain(cell, RootKind::Settlement)?;
@@ -365,17 +413,59 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
             }
             Ok(())
         })?;
-        if let Some((_, cut, rows, program, reads, mut live, kept, positions)) = region.take() {
+        if let Some((_, cut, rows, program, reads, mut live, kept, positions, windows)) =
+            region.take()
+        {
             let parent = owner.ok_or(CoreFault::InvalidPlan)?;
             let region_links = links.regions.ok_or(CoreFault::InvalidPlan)?;
-            (region_links.reconcile)(
-                turn,
-                parent,
-                rows,
-                &Default::default(),
-                &mut live,
-                &publish_row,
-            )?;
+            let program = match windows {
+                Some(pending) if const { SELECT & crate::WINDOWS != 0 } => {
+                    let (mut windows, landing) = *pending
+                        .downcast::<(Windows, list::forest::Landing)>()
+                        .expect("pending windows");
+                    let row_program = rows::Program {
+                        links: region_links.kept.ok_or(CoreFault::InvalidPlan)?,
+                        program: program.as_ref(),
+                        theme: links.theme,
+                        positions,
+                        member_questions: None,
+                        publish: &publish_row,
+                        hook: None,
+                        enclosing: &[],
+                    };
+                    let (unchanged, unwritten) = (BTreeSet::new(), LocalWrites::new());
+                    let mut sites = windows
+                        .sites(row_program, &unchanged, &unwritten, None)
+                        .resume(landing);
+                    sites.place(turn, parent, rows, &Instances::default(), &mut live)?;
+                    let mut image = Image::<DATA>::new(&state, &changes);
+                    image.questions = Some(&questions);
+                    let patch =
+                        sites.stage(true, p, turn, &mut image).map_err(
+                            |failure| match failure {
+                                rows::Failure::Trap(trap) => {
+                                    boot_trap = Some(trap);
+                                    CoreFault::InvalidPlan
+                                }
+                                rows::Failure::Fault(fault) => fault,
+                            },
+                        )?;
+                    patch.install(&mut windows);
+                    journal.append(&mut image.journal);
+                    Box::new(list::forest::Payload { program, windows })
+                }
+                _ => {
+                    (region_links.reconcile)(
+                        turn,
+                        parent,
+                        rows,
+                        &Default::default(),
+                        &mut live,
+                        &publish_row,
+                    )?;
+                    program
+                }
+            };
             let kept = kept.map(|(links, mut k)| {
                 (links.fns.placed)(k.as_mut(), turn, parent);
                 (links, k)
@@ -410,7 +500,9 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
     let baked = session.styles.as_ref().and_then(|s| s.values());
     let work = core
         .turn(|turn| turn.with_baked_styles(baked, publish))
-        .map_err(crate::boot_refused)?;
+        .map_err(|verdict| {
+            boot_trap.map_or_else(|| crate::boot_refused(verdict), |trap| trap.message(p))
+        })?;
     if let (true, Some(work)) = (DATA, work) {
         state
             .data
@@ -425,4 +517,11 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
     session.mounted = mounted;
     session.journal = once(journal);
     Ok(session)
+}
+
+pub(super) fn windowed_parent<const SELECT: u32>(plan: &Plan, parent: exact_plan::NodesId) -> bool {
+    if const { SELECT & crate::WINDOWS == 0 } {
+        return false;
+    }
+    crate::lists::enabled(plan, parent)
 }

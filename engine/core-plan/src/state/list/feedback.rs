@@ -15,49 +15,96 @@ pub struct WindowFeedback {
     pub reached: bool,
 }
 
-impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
+fn window(state: Option<&State>, id: SlotId) -> Option<(&List, &Instances<Value>)> {
+    let region = state?.region.as_ref()?;
+    if let Some(windows) = region.windows() {
+        let window = windows.get(id)?;
+        return Some((&window.list, &window.live));
+    }
+    if region.position.parent != id {
+        return None;
+    }
+    Some((region.rows.as_ref()?.1.downcast_ref()?, &region.live))
+}
+
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub(super) fn list(&self, id: SlotId) -> Option<&List> {
-        if SELECT & crate::LISTS == 0 {
+        if const { SELECT & crate::WINDOWS == 0 } {
             return None;
         }
-        let region = self.state.as_ref()?.region.as_ref()?;
+        window(self.state.as_ref(), id).map(|(list, _)| list)
+    }
+
+    fn window_mut(&mut self, id: SlotId) -> Option<(&mut List, &mut Instances<Value>)> {
+        let region = self.state.as_mut()?.region.as_mut()?;
+        if let Some(payload) = region.program.downcast_mut::<forest::Payload>() {
+            let window = payload.windows.get_mut(id)?;
+            return Some((&mut window.list, &mut window.live));
+        }
         if region.position.parent != id {
             return None;
         }
-        region.rows.as_ref()?.1.downcast_ref()
+        Some((region.rows.as_mut()?.1.downcast_mut()?, &mut region.live))
     }
+
+    #[cfg(all(test, debug_assertions))]
+    pub(in crate::state) fn compare_unchanged_window_items(&mut self, id: SlotId) {
+        self.window_mut(id)
+            .expect("window under test")
+            .0
+            .compare_unchanged = true;
+    }
+
     pub fn window_position(&self, id: SlotId) -> Option<(f64, f64)> {
         let l = self.list(id)?;
         let port = f64::from(self.core.scroll_port(id)?.height);
         Some((l.offset, (l.index.borrow().total_height() - port).max(0.)))
     }
+
+    pub fn observed_window_position(&self, id: SlotId) -> Option<(f64, f64)> {
+        let l = self.list(id)?;
+        let port = f64::from(self.core.scroll_port(id)?.height);
+        Some((
+            l.observed_offset,
+            (l.index.borrow().total_height() - port).max(0.),
+        ))
+    }
+
+    /// Whether a mounted row of the window was rendered again since its height was last
+    /// measured, so that the extent it reports may be stale until a report measures it.
+    pub fn window_remeasures(&self, id: SlotId) -> bool {
+        self.list(id).is_some_and(|l| l.remeasure)
+    }
+
     pub fn rearm_window_end(&mut self, id: SlotId) {
-        if let Some(region) = self.state.as_mut().and_then(|s| s.region.as_mut()) {
-            if region.position.parent == id {
-                if let Some(l) = region
-                    .rows
-                    .as_mut()
-                    .and_then(|r| r.1.downcast_mut::<List>())
-                {
-                    l.edge_armed = true
-                }
-            }
+        if let Some((list, _)) = self.window_mut(id) {
+            list.edge_armed = true;
         }
     }
-    pub fn report_window(&mut self, id: SlotId, offset: f64) -> Result<WindowFeedback, CoreFault> {
-        let old = self.list(id).ok_or(CoreFault::StaleSlot)?;
-        let port = self.core.scroll_port(id).ok_or(CoreFault::InvalidPlan)?;
+
+    pub fn report_window(
+        &mut self,
+        id: SlotId,
+        offset: f64,
+    ) -> Result<WindowFeedback, ActionError> {
+        let fault = |f| ActionError::Core(CoreVerdict::Refused(exact_core::RefusalCause::Fault(f)));
+        let (old, live) =
+            window(self.state.as_ref(), id).ok_or_else(|| fault(CoreFault::StaleSlot))?;
+        let handles = self.handler(id, EventKind::Reachend).is_some();
+        let port = self
+            .core
+            .scroll_port(id)
+            .ok_or_else(|| fault(CoreFault::InvalidPlan))?;
         let (height, width) = (f64::from(port.height), f64::from(port.width));
         let body = self.core.body_font();
         let reader = self.core.reader();
         let geometry = old.index.clone();
         let zeroes = old.zeroes.clone();
         let before = geometry.borrow().total_height();
+        let armed = IndexTurn::arm(old);
         let mut next = old.clone();
         let mut measure = || -> Result<(), IndexError> {
             let mut index = geometry.borrow_mut();
-            index.arm();
-            zeroes.borrow_mut().arm();
             let anchor = index.capture_anchor(offset, old.port.map_or(height, |s| s.0), false)?;
             // Two invalidations. At another width the mounted rows were laid out for the
             // old one, and their heights are discarded with the rest. At another body
@@ -74,6 +121,7 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
                     let size = f64::from(reader.get(slot).expect("live wrapper").frame()[3]);
                     let token = index.measurement_token_at(i).expect("mounted position");
                     index.set_measured_height_at(i, token, size)?;
+                    next.measured_reads.record(i, &m.reads);
                     let key = &old.row(i).identity;
                     let mut zeroes = zeroes.borrow_mut();
                     if size == 0. && !zeroes.contains(key) {
@@ -85,12 +133,11 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
             }
             next.offset = index.restore_anchor(&anchor, height)?;
             next.port = Some((height, width, body));
+            next.remeasure = false;
             Ok(())
         };
         if measure().is_err() {
-            geometry.borrow_mut().rollback();
-            zeroes.borrow_mut().rollback();
-            return Err(CoreFault::InvalidPlan);
+            return Err(fault(CoreFault::InvalidPlan));
         }
         let state = self.state.as_ref().unwrap();
         let region = state.region.as_ref().unwrap();
@@ -100,85 +147,153 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
         );
         let program = rows::Program {
             member_questions: None,
-            links: region.rows.as_ref().unwrap().0,
-            program: region.program.as_ref(),
+            links: region
+                .rows
+                .as_ref()
+                .map(|(links, _)| *links)
+                .or(region.links.kept)
+                .ok_or_else(|| fault(CoreFault::InvalidPlan))?,
+            program: region.program::<SELECT>(),
             theme: state.theme,
             positions: region.positions,
             publish: &publish_row,
+            hook: None,
+            enclosing: &[],
         };
         let changes = BTreeMap::new();
         let mut image = Image::<DATA>::new(state, &changes);
         let baked = self.styles.as_ref().and_then(|s| s.values());
-        let res = self.core.turn(|turn| {
+        let windows = region.windows();
+        let mut diagnostic = None;
+        let result = self.core.turn(|turn| {
             turn.with_baked_styles(baked, |turn| {
-                next.update(
-                    list(region.rows.as_ref().unwrap().1.as_ref()),
-                    &program,
-                    &self.plan,
-                    turn,
-                    id,
-                    &mut image,
-                    &BTreeSet::new(),
-                    &region.live,
-                    &LocalWrites::new(),
-                )
-                .map_err(|e| match e {
-                    rows::Failure::Fault(f) => f,
-                    rows::Failure::Trap(e) if e.constraint().is_some() => {
-                        CoreFault::IntegerOverflow
+                let staged = || {
+                    let mut outer = None;
+                    let writes = LocalWrites::new();
+                    let changed = BTreeSet::new();
+                    let (change, feedback) = if let Some(windows) = windows {
+                        let kept = region.rows.as_ref().map(|(_, kept)| kept.as_ref());
+                        let mut sites = windows.sites(program, &changed, &writes, kept);
+                        sites.scroll(id, next, armed, &self.plan, &mut image)?;
+                        let (mut change, _) = region.finish_windows::<DATA, SELECT>(
+                            &self.plan,
+                            program,
+                            &mut image,
+                            &writes,
+                            turn,
+                            RefCell::new(sites),
+                            &mut outer,
+                            false,
+                        )?;
+                        let feedback = change.edited_list(id).feedback(height, before, handles)?;
+                        (FeedbackChange::Windows(change, outer), feedback)
+                    } else {
+                        let realized = within(&next.site.frames, &mut image, |scope| {
+                            next.realize(
+                                old, &program, &self.plan, scope, &changed, live, &writes, false,
+                                MAX_STRING,
+                            )
+                        })?;
+                        let mut patch = next.place(old, &program, turn, id, live, realized)?;
+                        patch.index_turn = Some(armed);
+                        let feedback = patch.list.feedback(height, before, handles)?;
+                        (FeedbackChange::Window(patch), feedback)
+                    };
+                    let mut journal = core::mem::take(&mut image.journal);
+                    if let Some(columns) = state.columns::<SELECT>() {
+                        (columns.store.lines)(turn, &mut journal);
                     }
-                    rows::Failure::Trap(_) => CoreFault::InvalidPlan,
-                })
+                    let journal = once(journal);
+                    self.journal
+                        .try_reserve(journal.len())
+                        .map_err(|_| CoreFault::AllocationRefused)?;
+                    Ok((change, feedback, journal))
+                };
+                staged().map_err(|failure| feedback_fault(failure, &mut diagnostic))
             })
         });
-        let patch = match res {
-            Ok(patch) => patch,
-            Err(verdict) => {
-                geometry.borrow_mut().rollback();
-                zeroes.borrow_mut().rollback();
-                return Err(match verdict {
-                    CoreVerdict::Refused(exact_core::RefusalCause::Fault(f))
-                    | CoreVerdict::InvalidPlan(f) => f,
-                    _ => CoreFault::ResourceExhausted,
-                });
+        let (change, feedback, journal) = result.map_err(|verdict| {
+            diagnostic.map_or(ActionError::Core(verdict), |trap| {
+                super::super::settlement::region_refusal(&self.plan, trap)
+            })
+        })?;
+        match change {
+            FeedbackChange::Windows(changes, outer) => {
+                let region = self.state.as_mut().unwrap().region.as_mut().unwrap();
+                if let Some(outer) = outer {
+                    region.install_region(outer);
+                }
+                let payload = region
+                    .program
+                    .downcast_mut::<forest::Payload>()
+                    .expect("window registry");
+                changes.install(&mut payload.windows);
             }
-        };
-        geometry.borrow_mut().disarm();
-        zeroes.borrow_mut().disarm();
-        let handles = self.handler(id, EventKind::Reachend).is_some();
-        let region = self.state.as_mut().unwrap().region.as_mut().unwrap();
-        let l = list_mut(region.rows.as_mut().unwrap().1.as_mut());
-        patch.install(l, &mut region.live);
-        let index = geometry.borrow();
+            FeedbackChange::Window(patch) => {
+                let (list, live) = self.window_mut(id).expect("committed window");
+                patch.install(list, live);
+            }
+        }
+        self.journal.extend(journal);
+        Ok(feedback)
+    }
+}
+
+enum FeedbackChange {
+    Windows(forest::Changes, Option<super::super::RegionChange>),
+    Window(Patch),
+}
+
+fn feedback_fault(failure: rows::Failure, diagnostic: &mut Option<Trap>) -> CoreFault {
+    match failure {
+        rows::Failure::Fault(f) => f,
+        rows::Failure::Trap(e) => {
+            let fault = if e.constraint().is_some() {
+                CoreFault::IntegerOverflow
+            } else {
+                CoreFault::InvalidPlan
+            };
+            *diagnostic = Some(e);
+            fault
+        }
+    }
+}
+
+impl List {
+    fn feedback(
+        &mut self,
+        height: f64,
+        before: f64,
+        handles: bool,
+    ) -> Result<WindowFeedback, CoreFault> {
+        let index = self.index.borrow();
         let window = index
-            .window(l.offset, height, [None, None])
+            .window(self.offset, height, [None, None])
             .map_err(|_| CoreFault::InvalidPlan)?;
         let measured = window.overscan.is_empty() || index.range_measured(window.overscan);
-        let reached = |l: &List| -> Result<bool, CoreFault> {
-            let range = index
-                .window_led(
-                    l.offset,
-                    height,
-                    l.options.margin.resolve(height),
-                    [None, None],
-                )
-                .map_err(|_| CoreFault::InvalidPlan)?;
-            Ok(index
-                .len()
-                .checked_sub(1)
-                .is_some_and(|i| range.segments.iter().any(|r| r.contains(&i))))
-        };
-        let within = reached(l)?;
+        let range = index
+            .window_led(
+                self.offset,
+                height,
+                self.options.margin.resolve(height),
+                [None, None],
+            )
+            .map_err(|_| CoreFault::InvalidPlan)?;
+        let within = index
+            .len()
+            .checked_sub(1)
+            .is_some_and(|i| range.segments.iter().any(|r| r.contains(&i)));
         if measured && !within {
-            l.edge_armed = true
+            self.edge_armed = true;
         }
-        let edge = handles && l.edge_armed && within;
+        let edge = handles && self.edge_armed && within;
         if edge {
-            l.edge_armed = false;
+            self.edge_armed = false;
         }
         let total = index.total_height();
+        self.observed_offset = self.offset;
         Ok(WindowFeedback {
-            offset: l.offset,
+            offset: self.offset,
             maximum: (total - height).max(0.),
             measured: measured && total == before,
             reached: edge,

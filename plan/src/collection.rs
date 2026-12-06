@@ -211,7 +211,7 @@ pub struct Declaration {
     /// Collection failure, initialized to `none`.
     pub failure: SlotsId,
     /// Write placements in compiler order.
-    pub sites: Vec<WriteSite>,
+    pub sites: WriteSites,
     /// For each field of the row shape, in order, the entity an `Id` field names, else
     /// empty: the plan's types carry an id by its carrier alone.
     pub entities: Vec<String>,
@@ -254,6 +254,10 @@ pub enum Refusal {
     NoPort,
     ReplaceWhole,
     SetFields,
+    AccountPolicy,
+    AccountSource,
+    AccountProjection,
+    AccountFetch(String),
     Declaration(PlanError),
     Source,
 }
@@ -321,6 +325,12 @@ impl core::fmt::Display for Error {
             Refusal::TooLarge => "reduce the declaration or inner plan to fit the envelope",
             Refusal::NoPort => "select a target with a collection port",
             Refusal::ReplaceWhole => "replace the whole collection plan",
+            Refusal::AccountPolicy => "use `partition account keep-sealed`",
+            Refusal::AccountSource => "declare `resource account = exactAccount() as shape Account` in the root component",
+            Refusal::AccountProjection => "give `exactAccount()` a record containing only its public string fields: state, subject and error",
+            Refusal::AccountFetch(source) => {
+                return write!(f, "collection {name:?}: remove the HTTP source declaration for the host account source `{source}`");
+            }
             Refusal::Source => {
                 "reference the request of a declared source that answers a list of the collection's rows"
             }
@@ -375,10 +385,25 @@ fn named(name: &str, reason: Refusal) -> Error {
 }
 
 /// A validated collection declaration and its inner plan.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CollectionPlan {
     plan: Plan,
     declaration: Declaration,
+    account: Option<AccountPartition>,
+    projected: Option<(FieldsId, bool)>,
+    /// Whether the inner plan's resources need account classification, once
+    /// asked ([`CollectionPlan::needs_account_classification`]).
+    classification: Classification,
+    #[cfg(feature = "account-work")]
+    account_work: AccountFrameWork,
+}
+
+impl PartialEq for CollectionPlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.plan == other.plan
+            && self.declaration == other.declaration
+            && self.account == other.account
+    }
 }
 
 /// Product entries checked against a collection plan before its writer opens.
@@ -395,7 +420,19 @@ impl CollectionPlan {
     #[inline]
     pub fn from_plan(plan: Plan, declaration: Declaration) -> Result<(Self, Vec<u8>), Error> {
         let bytes = Self::encode(&plan, core::slice::from_ref(&declaration))?;
-        Ok((Self { plan, declaration }, bytes))
+        let projected = declaration.projected_order();
+        Ok((
+            Self {
+                plan,
+                declaration,
+                account: None,
+                projected,
+                classification: Classification::default(),
+                #[cfg(feature = "account-work")]
+                account_work: AccountFrameWork::default(),
+            },
+            bytes,
+        ))
     }
 
     /// Encode one collection around a running GUI plan.
@@ -413,6 +450,8 @@ impl CollectionPlan {
         if declarations.len() != 1 {
             return Err(named(&first.name, Refusal::Count));
         }
+        #[cfg(feature = "account-work")]
+        first.sites.charge_encode();
         first.validate::<true>()?;
         if !plan.snapshot_entry.is_empty() {
             return Err(PlanError::WrongEntry.into());
@@ -521,7 +560,25 @@ impl CollectionPlan {
         // A collection body is lowered with components inline: no component reader.
         let plan = Plan::decode_linked(&ordinary, None)?;
         declaration.check_decoded::<EXTENDED>(&plan, sets)?;
-        Ok(Self { plan, declaration })
+        let projected = if PROJECTED {
+            declaration.projected_order()
+        } else {
+            None
+        };
+        Ok(Self {
+            plan,
+            declaration,
+            account: None,
+            projected,
+            classification: Classification::default(),
+            #[cfg(feature = "account-work")]
+            account_work: AccountFrameWork::default(),
+        })
+    }
+
+    /// Consume the collection and take its validated inner plan.
+    pub fn into_plan(self) -> Plan {
+        self.plan
     }
 
     /// Borrow the validated inner plan. The collection region has the
@@ -533,6 +590,16 @@ impl CollectionPlan {
     /// Borrow the validated declaration.
     pub fn declaration(&self) -> &Declaration {
         &self.declaration
+    }
+
+    /// The projected order read by the selected envelope reader.
+    pub fn projected_order(&self) -> Option<(FieldsId, bool)> {
+        self.projected
+    }
+
+    /// Partition policy retained by an admitted account envelope.
+    pub fn account_partition(&self) -> Option<AccountPartition> {
+        self.account
     }
 
     /// The numbers in the row, ascending, of the fields a `Set` site changes,
@@ -583,10 +650,15 @@ impl CollectionPlan {
 }
 
 impl Declaration {
+    /// Whether an origin uses the projected order encoding.
+    pub fn has_projected_order(&self) -> bool {
+        self.authority == ORIGIN && self.order != [KEY_ASCENDING]
+    }
+
     /// The origin's non-default order, if declared and admitted.
     #[inline]
     pub fn projected_order(&self) -> Option<(FieldsId, bool)> {
-        if self.authority != ORIGIN || self.order == [KEY_ASCENDING] {
+        if !self.has_projected_order() {
             return None;
         }
         let mut reader = Reader::new(&self.order);
@@ -1123,7 +1195,7 @@ fn is_outcome_slot(plan: &Plan, id: SlotsId) -> bool {
             })
 }
 
-fn read_sites(reader: &mut Reader<'_>) -> Result<Vec<WriteSite>, PlanError> {
+fn read_sites(reader: &mut Reader<'_>) -> Result<WriteSites, PlanError> {
     let count = reader.count()?;
     if count > reader.remaining() / SITE_WIDTH {
         return Err(PlanError::BadCount(count as u32));
@@ -1132,7 +1204,7 @@ fn read_sites(reader: &mut Reader<'_>) -> Result<Vec<WriteSite>, PlanError> {
     for _ in 0..count {
         sites.push(WriteSite::read_fields(reader)?);
     }
-    Ok(sites)
+    Ok(sites.into())
 }
 
 // Inspect only the v6 rows needed to resolve declaration references. The
@@ -1242,7 +1314,12 @@ impl<'a> Body<'a> {
         {
             return Err(bad(Refusal::Key));
         }
-        if let Some((field, _)) = PROJECTED.then(|| decl.projected_order()).flatten() {
+        let projected = if PROJECTED {
+            decl.projected_order()
+        } else {
+            None
+        };
+        if let Some((field, _)) = projected {
             let ty = self
                 .row(FIELDS, field.0)
                 .and_then(|row| self.row(TYPES, word(row, FIELDS_TY)));
@@ -1333,5 +1410,15 @@ fn word(row: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(row[offset..offset + 4].try_into().unwrap())
 }
 
+mod account;
 mod paging;
+#[cfg(feature = "account-work")]
+mod write_sites;
+pub use account::*;
 pub use paging::*;
+#[cfg(feature = "account-work")]
+pub use write_sites::WriteSites;
+
+/// The write sites in a collection declaration.
+#[cfg(not(feature = "account-work"))]
+pub type WriteSites = Vec<WriteSite>;

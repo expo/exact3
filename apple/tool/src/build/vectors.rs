@@ -45,7 +45,7 @@ pub(super) fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
                     "--target-dir",
                     &directory,
                     "--config",
-                    "apple/tool/release.toml",
+                    "toolchain/device/release.toml",
                     "--config",
                     &flags,
                 ]));

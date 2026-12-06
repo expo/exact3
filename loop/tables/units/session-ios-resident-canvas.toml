@@ -11,7 +11,7 @@ platform = "macos"
 
 package = "exact-session-ios"
 
-paths = ["apple/tool/simulator-pin.json", "apple/canvas", "apple/swift", "apple/tool/tests/canvas", "apple/tool/src/build/canvas.rs", "session/ios", "engine/api", "engine/carrier", "engine/interim", "runner", "scene"]
+paths = ["apple/tool/simulator-pin.json", "apple/canvas", "apple/swift", "apple/tool/tests/canvas", "apple/tool/src/build/canvas.rs", "session/ios", "engine/api", "engine/carrier", "engine/interim", "runner", "scene", "toolchain/device"]
 
 requires = ["xcrun --find simctl", "xcrun --sdk iphonesimulator --show-sdk-path"]
 

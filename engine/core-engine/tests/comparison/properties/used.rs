@@ -166,11 +166,27 @@ fn a_closed_role_with_an_alert_arm_publishes_the_dialog_after_an_edit() {
   action toggle
     active = !active
   view
-    view role=(active ? "alertdialog" : "status") aria-label="Notice"
-      text "Ready"
+    view role=(active ? "alertdialog" : "status") aria-label="Notice" testId="notice"
+      text "Ready" testId="ready"
       button "Toggle" press=toggle testId="toggle"
 "#;
-    let plan = without_styles(contract::compile(source).unwrap());
+    let mut plan = without_styles(contract::compile(source).unwrap());
+    for (name, prop, value) in [
+        ("notice", PropId::Closedby, Value::str("any")),
+        ("ready", PropId::AlertPart, Value::str("title")),
+        ("toggle", PropId::Destructive, Value::Bool(true)),
+    ] {
+        let target = subject(&plan, name);
+        let mut builder = PlanBuilder::from_plan(plan);
+        let expr = builder.constant(&value);
+        plan = with_binding(
+            builder.finish().unwrap(),
+            target,
+            BindingKind::Prop,
+            prop as u16,
+            Some(expr),
+        );
+    }
     let (mut core, mut interim) = pair(&plan, false).unwrap();
     let mut run = Run::default();
     open(&mut run, &mut core, &mut interim);
@@ -185,6 +201,19 @@ fn a_closed_role_with_an_alert_arm_publishes_the_dialog_after_an_edit() {
         }
         run.checkpoint("toggle alert role", &mut core, &mut interim);
         assert!(run.class() <= 1, "{:?}", run.every);
-        assert_eq!(core.scene.tables().sides.dialogs.len(), count);
+        let sides = core.scene.tables().sides;
+        assert_eq!(sides.dialogs.len(), count);
+        if count == 1 {
+            let (dialog, _) = sides.dialogs.values().next().unwrap();
+            assert_eq!((dialog.kind, dialog.closedby), (2, 2));
+            let rows = sides
+                .dialogparts
+                .values()
+                .map(|(r, _)| (r.part, r.style))
+                .collect::<Vec<_>>();
+            assert_eq!(rows, vec![(1, 0), (4, 2)]);
+        } else {
+            assert!(sides.dialogparts.is_empty());
+        }
     }
 }

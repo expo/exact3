@@ -11,6 +11,7 @@ use crate::grid::Grid;
 use crate::host::{CallHandler, Host, HttpHandler, Mode};
 use crate::image::{Images, Protocol};
 use crate::paint::Painted;
+use exact_core_engine::{CoreEngine, DataPath};
 use std::collections::{HashSet, VecDeque};
 
 /// State of the inline scrollback writer across frames.
@@ -67,7 +68,20 @@ impl Inline {
     }
 
     /// Record a cursor-position answer (`ESC[row;colR`, 1-based) to anchor inline mouse hits.
-    pub fn answered<C: CallHandler, H: HttpHandler>(&mut self, host: &mut Host<C, H>, row: usize) {
+    pub fn answered<
+        C: CallHandler,
+        H: HttpHandler,
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    >(
+        &mut self,
+        host: &mut Host<C, H, DATA, EDITS, ROUTES, SELECT>,
+        row: usize,
+    ) where
+        CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
+    {
         if let Some(in_region) = self.queries.pop_front() {
             host.set_anchor((row as i32 - 1 - in_region as i32).max(0));
         }
@@ -76,11 +90,21 @@ impl Inline {
     /// Render the next inline frame into `out`, returning the staged live-tail painting
     /// to commit after `out` is flushed, plus any updated `(log, printed)` surface tuple
     /// to publish post-flush.
-    pub fn frame<C: CallHandler, H: HttpHandler>(
+    pub fn frame<
+        C: CallHandler,
+        H: HttpHandler,
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    >(
         &mut self,
-        host: &Host<C, H>,
+        host: &Host<C, H, DATA, EDITS, ROUTES, SELECT>,
         out: &mut String,
-    ) -> Option<(Painted, Option<(u64, String)>)> {
+    ) -> Option<(Painted, Option<(u64, String)>)>
+    where
+        CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
+    {
         let (cols, rows) = host.size();
         if self.shown == Some((host.generation, cols, rows)) {
             return None;

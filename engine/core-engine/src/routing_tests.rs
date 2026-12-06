@@ -519,7 +519,7 @@ fn a_bar_with_no_router_decides_which_scroller_moves() {
 }
 
 /// The product of a plan whose links select `SELECT`, or why it is refused.
-fn product<const SELECT: u16>(plan: &Plan) -> Result<(), String> {
+fn product<const SELECT: u32>(plan: &Plan) -> Result<(), String> {
     let host = crate::failure_tests::test_host(Viewport {
         width: 320.,
         height: 640.,
@@ -533,13 +533,13 @@ fn product<const SELECT: u16>(plan: &Plan) -> Result<(), String> {
 /// with what to do about it. One whose plan has none is made.
 #[test]
 fn links_without_the_tabs_of_their_plan_are_refused() {
-    const NO_TABS: u16 = u16::MAX & !exact_core_plan::TABS;
+    const NO_TABS: u32 = u32::MAX & !exact_core_plan::TABS;
     let tabbed = contract::compile(&TYPED.replacen("  home", "  tab home", 1)).unwrap();
     let refusal = "routes.tab: regenerate the product links with its tabs";
     assert_eq!(product::<NO_TABS>(&tabbed), Err(refusal.into()));
     let plain = contract::compile(TYPED).unwrap();
     assert_eq!(product::<NO_TABS>(&plain), Ok(()));
-    assert_eq!(product::<{ u16::MAX }>(&tabbed), Ok(()));
+    assert_eq!(product::<{ u32::MAX }>(&tabbed), Ok(()));
 }
 
 /// A development build refuses a native product whose links leave out the bar its plan sets,
@@ -548,7 +548,7 @@ fn links_without_the_tabs_of_their_plan_are_refused() {
 #[test]
 #[should_panic(expected = "regenerate the product links with its bar")]
 fn links_without_the_bar_of_their_plan_are_refused() {
-    const NO_BAR: u16 = u16::MAX & !exact_core_plan::NATIVE_BAR;
+    const NO_BAR: u32 = u32::MAX & !exact_core_plan::NATIVE_BAR;
     assert_eq!(
         product::<NO_BAR>(&contract::compile(TYPED).unwrap()),
         Ok(())

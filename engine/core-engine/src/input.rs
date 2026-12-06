@@ -47,7 +47,7 @@ pub(super) fn mask(event: &mut Event, writes: &mut [Write]) {
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -213,7 +213,7 @@ where
                 position,
             } => {
                 let result = self.scroll(*node, *motion, writes);
-                *position = result.ok();
+                *position = result.ok().flatten();
                 result.map_or_else(|v| v, |_| Verdict::Accepted)
             }
             Event::Shown { .. } => Verdict::Dropped,
@@ -330,11 +330,8 @@ where
     pub fn probe_window_position(&self, node: u32) -> Option<ScrollPosition> {
         let session = self.session.as_ref()?;
         let id = self.numbers.resolve(&session.reader(), node)?;
-        let (_, maximum) = session.window_position(id)?;
-        Some(ScrollPosition {
-            offset: self.numbers.scroll_offset(id),
-            maximum,
-        })
+        let (offset, maximum) = session.observed_window_position(id)?;
+        Some(ScrollPosition { offset, maximum })
     }
 
     fn scroll(
@@ -342,7 +339,7 @@ where
         node: u32,
         motion: ScrollMotion,
         writes: &mut Vec<Write>,
-    ) -> Result<ScrollPosition, Verdict> {
+    ) -> Result<Option<ScrollPosition>, Verdict> {
         let session = self.session.as_ref().ok_or(Verdict::Ended)?;
         let reader = session.reader();
         let id = self
@@ -365,11 +362,31 @@ where
             ScrollMotion::By(by) => old + by,
             ScrollMotion::Offset(at) => at,
         };
-        if SELECT & exact_core_plan::LISTS != 0 {
-            if let Some((_, maximum)) = session.window_position(id) {
-                let at: f64 = apply(self.numbers.scroll_offset(id), maximum);
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            let remeasures = session.window_remeasures(id);
+            if let Some((offset, maximum)) = session.observed_window_position(id) {
+                let mut at: f64 = apply(offset, maximum);
                 if !at.is_finite() {
                     return Err(Verdict::AppRefused);
+                }
+                // A row rendered again since its height was measured may have changed the
+                // extent. Where the motion would be clamped against the extent the list
+                // holds, the row is measured where the list stands first, and the motion is
+                // clamped against the extent that measurement gives. The settlement follows
+                // the measured end for `End` on its own.
+                let reaches = at > maximum && !matches!(motion, ScrollMotion::End);
+                let mut maximum = maximum;
+                if remeasures && reaches {
+                    self.scroll_window(id, ScrollMotion::Offset(offset), offset, writes)?;
+                    let session = self.session.as_ref().ok_or(Verdict::Ended)?;
+                    let (offset, measured) = session
+                        .observed_window_position(id)
+                        .ok_or(Verdict::AppRefused)?;
+                    maximum = measured;
+                    at = apply(offset, maximum);
+                    if !at.is_finite() {
+                        return Err(Verdict::AppRefused);
+                    }
                 }
                 return self.scroll_window(id, motion, at.clamp(0., maximum), writes);
             }
@@ -378,7 +395,7 @@ where
             .numbers
             .scroll(session.core(), id, apply)
             .ok_or(Verdict::AppRefused)?;
-        Ok(ScrollPosition { offset, maximum })
+        Ok(Some(ScrollPosition { offset, maximum }))
     }
 
     #[inline(never)]
@@ -388,7 +405,7 @@ where
         motion: ScrollMotion,
         mut offset: f64,
         writes: &mut Vec<Write>,
-    ) -> Result<ScrollPosition, Verdict> {
+    ) -> Result<Option<ScrollPosition>, Verdict> {
         let first_write = writes.len();
         let mut initial = None;
         for _ in 0..10_000 {
@@ -397,18 +414,25 @@ where
                 .as_mut()
                 .unwrap()
                 .report_window(id, offset)
-                .map_err(|fault| {
-                    let diagnostic = match fault {
-                        exact_core::CoreFault::IntegerOverflow => "list.extent-range",
-                        exact_core::CoreFault::LayoutRefused(k) => k.key(),
-                        _ => "list.window-layout",
+                .map_err(|error| {
+                    use exact_core::{CoreFault, CoreVerdict, RefusalCause};
+                    use exact_core_plan::ActionError;
+                    let reason = match error {
+                        ActionError::Core(
+                            CoreVerdict::Refused(RefusalCause::Fault(f))
+                            | CoreVerdict::InvalidPlan(f),
+                        ) => refusal::Reason::Named(match f {
+                            CoreFault::IntegerOverflow => "list.extent-range",
+                            CoreFault::LayoutRefused(k) => k.key(),
+                            _ => "list.window-layout",
+                        }),
+                        ActionError::Core(_) => refusal::Reason::Named("list.window-layout"),
+                        _ => refusal::Reason::delivery(None, error).0,
                     };
-                    self.refused
-                        .push((self.recorded(), refusal::Reason::Named(diagnostic)));
+                    self.refused.push((self.recorded(), reason));
                     Verdict::CommitRefused
                 })?;
             self.publication.changed(false);
-            self.numbers.remember_offset(id, frame.offset);
             if frame.reached {
                 let kind = exact_plan::EventKind::Reachend;
                 let repeated = initial.is_some();
@@ -446,12 +470,10 @@ where
                     return Err(verdict);
                 }
             }
-            let (corrected, maximum) = self
-                .session
-                .as_ref()
-                .unwrap()
-                .window_position(id)
-                .ok_or(Verdict::AppRefused)?;
+            let Some((corrected, maximum)) = self.session.as_ref().unwrap().window_position(id)
+            else {
+                return Ok(None);
+            };
             let next = if matches!(motion, ScrollMotion::End) {
                 maximum
             } else {
@@ -460,10 +482,10 @@ where
             // An accepted handler can invalidate measurements without moving the anchor.
             if !frame.reached && frame.measured && next == frame.offset && maximum == frame.maximum
             {
-                return Ok(ScrollPosition {
+                return Ok(Some(ScrollPosition {
                     offset: next,
                     maximum,
-                });
+                }));
             }
             offset = next;
         }

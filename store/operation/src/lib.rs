@@ -8,9 +8,11 @@ pub mod form;
 mod sha256;
 
 pub use agent::{
-    authorize_and_evaluate, dry_run, dry_run_authorized, probe_affordances, verify_receipt,
-    Affordance, Candidate, CommitReceipt, DelegationDenial, DelegationPolicy, DryRun,
-    EffectCeiling, EffectClass, Footprint, ProbeEntry, ReceiptCheck,
+    authorize_and_evaluate, authorize_and_evaluate_with_nonce, dry_run, dry_run_authorized,
+    dry_run_authorized_with_nonce, dry_run_with_nonce, probe_affordances,
+    probe_affordances_with_nonce, verify_receipt, verify_receipt_with_nonce, Affordance, Candidate,
+    CommitReceipt, DelegationDenial, DelegationPolicy, DryRun, EffectCeiling, EffectClass,
+    Footprint, ProbeEntry, ReceiptCheck,
 };
 
 use form::{

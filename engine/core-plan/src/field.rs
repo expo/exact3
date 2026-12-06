@@ -10,7 +10,7 @@ use exact_plan::Value;
 /// journal given has its line. A carried column is written by the columns' link, which
 /// only a product whose plan sets one gives, and its line is read from the turn's writes.
 #[inline(never)]
-pub(super) fn publish<const SELECT: u16>(
+pub(super) fn publish<const SELECT: u32>(
     columns: Option<&'static crate::ColumnLink>,
     field: Field,
     turn: &mut Turn<'_>,
@@ -80,7 +80,7 @@ pub(super) fn valid_level(n: f64) -> bool {
 }
 
 /// Each row uses the same selected publisher and the same column store as its parent.
-pub(super) fn repeated<'a, const SELECT: u16>(
+pub(super) fn repeated<'a, const SELECT: u32>(
     columns: Option<&'static crate::ColumnLink>,
     paint: Option<&'a crate::paint::PaintRows>,
 ) -> impl Fn(Field, &mut Turn<'_>, SlotId, Option<&Value>) -> Result<(), CoreFault> + Copy + 'a {

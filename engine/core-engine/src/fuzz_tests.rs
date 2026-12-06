@@ -25,6 +25,7 @@ use image::{differ, image};
 mod carried;
 #[path = "fuzz_tests/checks.rs"]
 mod checks;
+use checks::minus;
 #[path = "fuzz_tests/defects.rs"]
 mod defects;
 use defects::seed;
@@ -350,27 +351,6 @@ pub(crate) struct Failure {
     pub oracle: &'static str,
     pub step: usize,
     pub detail: String,
-}
-
-/// The work of one counted span.
-fn minus(a: TableCounters, b: TableCounters) -> TableCounters {
-    TableCounters {
-        rows_rendered: a.rows_rendered - b.rows_rendered,
-        rows_reconciled: a.rows_reconciled - b.rows_reconciled,
-        bindings_run: a.bindings_run - b.bindings_run,
-        keys_compared: a.keys_compared - b.keys_compared,
-        rows_visited: a.rows_visited - b.rows_visited,
-        sites_projected: a.sites_projected - b.sites_projected,
-        pending_projected: a.pending_projected - b.pending_projected,
-        entries_compared: a.entries_compared - b.entries_compared,
-        commit_reclaims: a.commit_reclaims - b.commit_reclaims,
-        acknowledgement_visits: a.acknowledgement_visits - b.acknowledgement_visits,
-        bytes_copied: a.bytes_copied - b.bytes_copied,
-        positions_shifted: a.positions_shifted - b.positions_shifted,
-        positions_visited: a.positions_visited - b.positions_visited,
-        whole_projections: a.whole_projections - b.whole_projections,
-        orders_recomposed: a.orders_recomposed - b.orders_recomposed,
-    }
 }
 
 /// The nodes a revision changes: its records, its side rows' nodes and its removed nodes.

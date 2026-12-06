@@ -21,9 +21,8 @@ contract = { path = "../../contract/cli" }
 [patch.crates-io]
 taffy = { path = "../../vendor/taffy" }
 
-# Mirror the Apple device release profile (apple/tool/release.toml + root Cargo.toml):
-# size-optimized overall with full LTO, single CGU, abort on panic, and -O3 on the hot
-# kernel, runner and layout crates.
+# The device recipe's size profile (toolchain/device/release.toml) with the root profile's
+# single CGU and abort on panic. Unlike the device recipe, Cargo strips this binary.
 [profile.release]
 opt-level = "z"
 lto = "fat"

@@ -318,7 +318,7 @@ fn catalogue_keys_select_the_changed_archive_inputs() {
     compare("scene/src/lib.rs", 50);
     compare("rust-toolchain.toml", 50);
     compare("SDKSettings.json", 50);
-    compare("apple/tool/release.toml", 50);
+    compare("toolchain/device/release.toml", 50);
 
     let mut recipes = super::super::archive_recipes(false);
     let mut independent = recipes[0].clone();
@@ -662,8 +662,8 @@ fn catalogue_configuration_is_keyed_by_position_and_contents() {
         for file in [
             "Cargo.toml",
             "rust-toolchain.toml",
-            "apple/tool/release.toml",
-            "apple/tool/remap-rustc",
+            "toolchain/device/release.toml",
+            "toolchain/device/remap-rustc",
         ] {
             let destination = checkout.join(file);
             fs::create_dir_all(destination.parent().unwrap()).unwrap();
@@ -815,8 +815,8 @@ fn catalogue_miss_rebuilds_a_changed_source_with_an_old_timestamp() {
     };
     let build = |name| {
         let mut args = args(name);
-        compile_archive(&mut args, &inputs::compiler_loader(), None).unwrap();
-        fs::read(archive_path(&args).unwrap()).unwrap()
+        compile_archive(&root(), &mut args, &inputs::compiler_loader(), None, &[]).unwrap();
+        fs::read(archive_path(&root(), &args).unwrap()).unwrap()
     };
     write(55);
     let original = build("scratch");
@@ -1148,7 +1148,8 @@ fn catalogue_miss_refuses_an_unkeyed_include_and_build_script_file() {
         "--target-dir",
         build.to_str().unwrap(),
     ]);
-    let output = compile_archive(&mut args, &inputs::compiler_loader(), None).unwrap();
+    let output =
+        compile_archive(&root(), &mut args, &inputs::compiler_loader(), None, &[]).unwrap();
     let audit = |omitted: Option<&Path>| {
         check_compiler_inputs(&output, &directory, &build, |path| {
             [manifest.as_path(), &source, &script, &included, &watched].contains(&path)
@@ -1156,7 +1157,7 @@ fn catalogue_miss_refuses_an_unkeyed_include_and_build_script_file() {
         })
     };
     let store = store::Store::new(directory.join("store"), store::MAX_BYTES);
-    let archive = archive_path(&args).unwrap();
+    let archive = archive_path(&root(), &args).unwrap();
     for (index, omitted) in [None, Some(included.as_path()), Some(&watched)]
         .into_iter()
         .enumerate()
@@ -1278,7 +1279,7 @@ fn catalogue_local_compile_keeps_cargo_intermediates_inside_its_build() {
         &override_config,
     ]);
     let mut seed = args.clone();
-    compile_archive(&mut seed, &inputs::compiler_loader(), None).unwrap();
+    compile_archive(&root(), &mut seed, &inputs::compiler_loader(), None, &[]).unwrap();
     assert!(
         outside.is_dir(),
         "Cargo ignored the external build directory seed"
@@ -1286,8 +1287,8 @@ fn catalogue_local_compile_keeps_cargo_intermediates_inside_its_build() {
     store::remove_if_present(&outside).unwrap();
     store::remove_if_present(&own).unwrap();
     force_build_directory(&mut args, own.to_str().unwrap());
-    compile_archive(&mut args, &inputs::compiler_loader(), None).unwrap();
-    assert!(archive_path(&args).unwrap().is_file());
+    compile_archive(&root(), &mut args, &inputs::compiler_loader(), None, &[]).unwrap();
+    assert!(archive_path(&root(), &args).unwrap().is_file());
     assert!(
         !outside.exists(),
         "the local compile left its build directory"

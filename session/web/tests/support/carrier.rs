@@ -114,6 +114,19 @@ impl Running {
                 assert_eq!(source.matches(anchor).count(), 1);
                 source = source.replace(anchor, "false");
             }
+            "lookup-history" | "lookup-history-unchecked" => {
+                let anchor = "      await call('Page.navigate',{url:destination});";
+                assert_eq!(source.matches(anchor).count(), 1);
+                source = source.replacen(anchor, &format!(r#"
+      await call('Page.navigate',{{url:destination+'?launch=1'}});
+      await settleTraversal(destination+'?launch=1');
+{anchor}"#), 1);
+                if seed == "lookup-history-unchecked" {
+                    let guard = "if(revision!==source_revision)throw Error('The publication source changed; reopen the page before lookup');";
+                    assert_eq!(source.matches(guard).count(), 1);
+                    source = source.replacen(guard, "", 1);
+                }
+            }
             "missing-surface" | "accept-elsewhere" | "first-row-only" | "stale-texts" | "table-style" | "" => {}
             _ => panic!("unknown seed"),
         }
@@ -718,6 +731,110 @@ fn reader_b3_trusted_input_survives_a_stopped_beforeinput() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+}
+
+#[test]
+fn web_lookup_after_an_in_place_edit_and_browser_back() {
+    use exact_session_host::{SourcePosition, StyleChange};
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"name":"Lookup","app":{"id":"example.lookup","name":"Lookup"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        "component App\n  view\n    text \"Badge\" testId=\"badge\" opacity=1\n",
+    )
+    .unwrap();
+    for seed in ["lookup-history", "lookup-history-unchecked"] {
+        let mut running = Running::app(seed, app);
+        let opened = running.host.send(Record::Open("/".into()));
+        assert!(
+            matches!(opened.result, Ok(Answered::Opened(Ok(_)))),
+            "{opened:?}"
+        );
+        let launch = running.host.sources.revision().to_owned();
+        let lookup = |revision: &str| Record::MountedAt {
+            place: SourcePosition {
+                file: "app.contract".into(),
+                line: 3,
+                col: Some(5),
+            },
+            sites: vec![0],
+            source_revision: revision.into(),
+        };
+        let mounted = |answer: Answer| match answer.result.unwrap() {
+            Answered::Mounted(nodes) => {
+                assert_eq!(nodes.len(), 1);
+                assert_eq!(nodes[0].site, 0);
+                assert_eq!(nodes[0].test_id.as_deref(), Some("badge"));
+            }
+            other => panic!("{other:?}"),
+        };
+        mounted(running.host.send(lookup(&launch)));
+        let edit = running.host.send(Record::SetStyle {
+            test_id: "badge".into(),
+            property: "opacity".into(),
+            value: StyleChange::from("0.5".to_owned()),
+        });
+        assert!(
+            matches!(
+                edit.result,
+                Ok(Answered::StyleSet(exact_session_host::Applied::Kept))
+            ),
+            "{edit:?}"
+        );
+        let live = running.host.sources.revision().to_owned();
+        assert_ne!(launch, live);
+        assert_eq!(
+            running
+                .probe("getComputedStyle(document.querySelector('[data-testid=badge]')).opacity"),
+            "0.5"
+        );
+        mounted(running.host.send(lookup(&live)));
+        let back = running.host.send(Record::Back);
+        assert!(
+            matches!(
+                back.result,
+                Ok(Answered::Input {
+                    verdict: exact_session_host::Verdict::Accepted,
+                    ..
+                })
+            ),
+            "{back:?}"
+        );
+        assert_eq!(running.probe("location.search"), "?launch=1");
+        assert_eq!(
+            running
+                .probe("getComputedStyle(document.querySelector('[data-testid=badge]')).opacity"),
+            "1"
+        );
+        assert_eq!(
+            running.probe("(()=>{const host=document.body.sessionHost, read=host.mounted;self.lookupCalls=0;host.mounted=sites=>{self.lookupCalls++;return read(sites);};return true;})()"),
+            true
+        );
+        let read = running.host.send(lookup(&live));
+        if seed == "lookup-history" {
+            let refusal = read.result.unwrap_err();
+            assert!(
+                refusal.message.contains("reopen the page before lookup"),
+                "{refusal:?}"
+            );
+        } else {
+            mounted(read);
+            eprintln!("seed rejected: the unchecked read answered stale site numbers on the launch document");
+        }
+        let stale_calls = u64::from(seed == "lookup-history-unchecked");
+        assert_eq!(running.probe("self.lookupCalls"), stale_calls);
+        mounted(running.host.send(lookup(&launch)));
+        assert_eq!(running.probe("self.lookupCalls"), stale_calls + 1);
+        assert!(matches!(
+            running.host.send(Record::Close).result,
+            Ok(Answered::Closed)
+        ));
+    }
 }
 
 #[test]

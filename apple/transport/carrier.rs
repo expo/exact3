@@ -227,6 +227,17 @@ mod registry {
                 }
             }
         };
+        (@one request requests_account => requests) => {
+            pub mod requests_account {
+                use super::*;
+                /// # Safety
+                /// Selection is exclusive and belongs to this archive's constructor.
+                #[no_mangle]
+                pub unsafe extern "C" fn exact_links_requests_account(raw: *mut c_void) {
+                    (*raw.cast::<ArchiveRegistry>()).select_account_requests();
+                }
+            }
+        };
         (@one request $name:ident => $field:ident) => {
             pub mod $name {
                 use super::*;

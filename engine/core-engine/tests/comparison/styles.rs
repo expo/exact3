@@ -788,3 +788,473 @@ fn a_shifted_box_in_a_scroll_container_extends_the_range_in_both_engines() {
         }
     }
 }
+
+#[test]
+fn review_textarea_nowrap_preserves_newlines_in_intrinsic_measurement() {
+    let plan = contract::compile(
+        r#"component App
+  view
+    column
+      textarea aria-label="Two lines" appearance="none" value="first\nsecond" white-space="nowrap" testId="two"
+      input aria-label="One line" appearance="none" value="first" white-space="nowrap" testId="one"
+"#,
+    )
+    .unwrap();
+    // The sample has no soft wrapping, so the textarea's implied overflow-wrap is unused.
+    let field = properties::subject(&plan, "two");
+    let plan = properties::with_binding(
+        plan,
+        field,
+        exact_plan::BindingKind::Style,
+        exact_kernel::StyleId::OverflowWrap as u16,
+        None,
+    );
+    struct Whitespace;
+    impl StyledPlatform for Whitespace {
+        fn measure(&self, request: &exact_scene::text::Measurement<'_>) -> Metrics {
+            use exact_kernel::text::{MonospaceMeasurer, TextMeasurer};
+            let measured = MonospaceMeasurer::default().measure(request);
+            Metrics::new(
+                measured.width,
+                measured.height,
+                measured.first_baseline.unwrap_or_default(),
+            )
+        }
+    }
+    let mut core = Host::new(
+        CoreEngine::new(
+            &plan,
+            7,
+            exact_core_engine::HostInputs {
+                platform: Box::new(Whitespace),
+                ..measured()
+            },
+        )
+        .unwrap(),
+        &plan,
+    );
+    let current = Interim::from_styled_plan(
+        &plan.encode(),
+        7,
+        Box::new(Whitespace),
+        VIEWPORT,
+        Links::ALL,
+    )
+    .unwrap();
+    let mut current = Host::new(current, &plan);
+    let mut run = Run::default();
+    open(&mut run, &mut core, &mut current);
+    fn check<E: Engine + Deadlines>(host: &mut Host<E>) {
+        let two = generated::find(host, "two").unwrap();
+        let one = generated::find(host, "one").unwrap();
+        let height = |n| host.scene.item(n).unwrap().node.height;
+        assert!(
+            height(two) >= height(one) + 10.,
+            "two lines: {}, one line: {}",
+            height(two),
+            height(one)
+        );
+    }
+    check(&mut core);
+    check(&mut current);
+    assert!(run.class() < 2, "{:?}", run.other);
+}
+
+#[test]
+fn review_label_edit_keeps_stacking_until_opacity_changes() {
+    for retained in [8, 64] {
+        let source = include_str!("../fixtures/opacity-label.contract").to_owned()
+            + &"      view opacity=(dim ? 0.75 : 1) width=32 height=1\n".repeat(retained);
+        let plan = contract::compile(&source).unwrap();
+        let (mut host, _) = hosts(&plan, false).unwrap();
+        host.engine.open("/").unwrap();
+        assert_eq!(host.receive().unwrap(), Some(Verdict::Accepted));
+        let layer = u64::from(generated::find(&mut host, "layer").unwrap());
+        let stacking = host.scene.tables().sides.stacking[&layer].0;
+        let started = std::time::Instant::now();
+        let before = host.engine.table_work().unwrap_or_default();
+        let node = generated::find(&mut host, "edit").unwrap();
+        assert_eq!(
+            host.send(Event::Text {
+                node,
+                text: "after".into()
+            })
+            .1,
+            Verdict::Accepted
+        );
+        assert_eq!(host.receive().unwrap(), Some(Verdict::Accepted));
+        let tables = host.scene.tables();
+        assert_eq!(tables.sides.labels[&layer].1, "after");
+        assert_eq!(tables.sides.stacking[&layer].0, stacking);
+        let after = host.engine.table_work().unwrap_or_default();
+        #[cfg(debug_assertions)]
+        {
+            let visits = after.sites_projected - before.sites_projected;
+            eprintln!(
+                "{retained} retained, {visits} projections, {} ns",
+                started.elapsed().as_nanos()
+            );
+            assert_eq!(visits, 1);
+        }
+        let _ = (started, before, after);
+        let node = generated::find(&mut host, "lighten").unwrap();
+        assert_eq!(host.send(Event::Press { node }).1, Verdict::Accepted);
+        assert_eq!(host.receive().unwrap(), Some(Verdict::Accepted));
+        assert_ne!(
+            host.scene.tables().sides.stacking.get(&layer).map(|p| p.0),
+            Some(stacking)
+        );
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn review_cart_alert_ok_is_the_cancel_style() {
+    let source = r#"component App
+  view
+    view id="cart-alert" role="alertdialog" aria-label="Could not update cart" testId="alert"
+      text "Try again"
+      button commandfor="cart-alert" command="close" testId="ok"
+        text "OK"
+      button commandfor="cart-alert" command="close" destructive=true testId="remove"
+        text "Remove"
+      button testId="plain"
+        text "Keep shopping"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let wrong = contract::compile(&source.replacen(
+        "commandfor=\"cart-alert\"",
+        "commandfor=\"elsewhere\"",
+        1,
+    ))
+    .unwrap();
+    let missing = exact_core_link::admit(&wrong).unwrap().missing;
+    assert_eq!(missing.get("prop.commandfor"), Some(&1));
+    let (mut core, mut current) = hosts(&plan, false).unwrap();
+    let mut run = Run::default();
+    open(&mut run, &mut core, &mut current);
+    fn check<E: Engine + Deadlines>(host: &mut Host<E>) {
+        let alert = generated::find(host, "alert").unwrap();
+        let close = exact_scene::native_command("close").unwrap();
+        for (name, style) in [("ok", 1), ("remove", 2), ("plain", 0)] {
+            let node = u64::from(generated::find(host, name).unwrap());
+            let tables = host.scene.tables();
+            let part = tables.sides.dialogparts[&node].0;
+            assert_eq!((part.owner, part.style), (alert, style));
+            let invocation = tables
+                .sides
+                .invocations
+                .get(&node)
+                .map(|p| (p.0.target, p.0.command));
+            assert_eq!(invocation, (name != "plain").then_some((alert, close)));
+        }
+    }
+    check(&mut core);
+    check(&mut current);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn review_nested_alert_role_preserves_the_outer_close_invocation() {
+    let source = r#"component App
+  state nested = false
+  action enter
+    nested = true
+  view
+    column
+      button press=enter testId="enter"
+        text "Enter"
+      view role="alertdialog" id="outer" testId="outer"
+        view role=(nested ? "alertdialog" : "status") id="inner" testId="inner"
+          button command="close" commandfor="outer" testId="close"
+            text "Close"
+"#;
+    let close = exact_scene::native_command("close").unwrap();
+    fn read<E: Engine + Deadlines>(host: &mut Host<E>, name: &str) -> (u32, u32, u32) {
+        let owner = generated::find(host, name).unwrap();
+        let outer = generated::find(host, "outer").unwrap();
+        let button = u64::from(generated::find(host, "close").unwrap());
+        let tables = host.scene.tables();
+        let invocation = tables.sides.invocations[&button].0;
+        assert_eq!(invocation.target, outer);
+        let part = tables.sides.dialogparts[&button].0;
+        assert_eq!(part.owner, owner);
+        (invocation.command, part.part, part.style)
+    }
+    for (id, style) in [("inner", 0), ("outer", 1)] {
+        let marker = "id=\"inner\"";
+        assert_eq!(source.matches(marker).count(), 1);
+        let source = source.replace(marker, &format!("id=\"{id}\""));
+        let plan = contract::compile(&source).unwrap();
+        let (mut core, mut current) = hosts(&plan, false).unwrap();
+        open(&mut Run::default(), &mut core, &mut current);
+        assert_eq!(read(&mut core, "outer"), (close, 4, 1));
+        assert_eq!(read(&mut current, "outer"), (close, 4, 1));
+        let enter = contract_difftest::script::Event::Tap("enter".into());
+        for result in [
+            case_input(&mut core, &enter),
+            case_input(&mut current, &enter),
+        ] {
+            assert_eq!(result, Ok((Verdict::Queued, Verdict::Accepted)));
+        }
+        assert_eq!(core.receive().unwrap(), Some(Verdict::Accepted));
+        assert_eq!(current.receive().unwrap(), Some(Verdict::Accepted));
+        assert_eq!(read(&mut current, "inner"), (close, 4, style));
+        assert_eq!(read(&mut core, "inner"), (close, 4, style));
+        let role = "(nested ? \"alertdialog\" : \"status\")";
+        assert_eq!(source.matches(role).count(), 1);
+        let nested = contract::compile(&source.replace(role, "\"alertdialog\"")).unwrap();
+        let (mut fresh_core, mut fresh_reference) = hosts(&nested, false).unwrap();
+        open(&mut Run::default(), &mut fresh_core, &mut fresh_reference);
+        assert_eq!(read(&mut fresh_core, "inner"), (close, 4, style));
+        assert_eq!(read(&mut fresh_reference, "inner"), (close, 4, style));
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn review_native_opacity_keeps_both_signed_zero_alternatives() {
+    let source = r#"component App
+  state outer = false
+  state inner = false
+  action setInner
+    inner = true
+  action setOuter
+    outer = true
+  view
+    column
+      view opacity=(outer ? 0.0 : (inner ? -0.0 : 1.0)) testId="layer"
+      button press=setInner testId="inner"
+        text "Inner"
+      button press=setOuter testId="outer"
+        text "Outer"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let (mut core, mut current) = hosts(&plan, false).unwrap();
+    fn check(host: &mut Host<impl Engine + Deadlines>) {
+        host.engine.open("/").unwrap();
+        assert_eq!(host.receive().unwrap(), Some(Verdict::Accepted));
+        let layer = u64::from(generated::find(host, "layer").unwrap());
+        for name in ["inner", "outer"] {
+            let node = generated::find(host, name).unwrap();
+            assert_eq!(host.send(Event::Press { node }).1, Verdict::Accepted);
+            // Equal visual opacity can leave the host's revision unchanged.
+            if let Some(verdict) = host.receive().unwrap() {
+                assert_eq!(verdict, Verdict::Accepted);
+            }
+            assert_eq!(host.scene.tables().sides.effects[&layer].0.opacity, 0.);
+        }
+    }
+    check(&mut current);
+    check(&mut core);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn review_close_refuses_an_id_that_resolves_to_an_ordinary_view() {
+    let ordinary = "      view id=\"notice\" testId=\"ordinary\"\n";
+    let alert = r#"      view id="notice" role="alertdialog" testId="alert"
+        button command="close" commandfor="notice" testId="close"
+          text "Close"
+"#;
+    fn check(host: &mut Host<impl Engine + Deadlines>, expected: &str) {
+        host.engine.open("/").unwrap();
+        assert_eq!(host.receive().unwrap(), Some(Verdict::Accepted));
+        let button = u64::from(generated::find(host, "close").unwrap());
+        let target = generated::find(host, expected).unwrap();
+        let tables = host.scene.tables();
+        assert_eq!(tables.sides.invocations[&button].0.target, target);
+        assert_eq!(tables.sides.dialogparts[&button].0.style, 1);
+    }
+    for (first, second, expected) in [(ordinary, alert, "ordinary"), (alert, ordinary, "alert")] {
+        let plan = contract::compile(&format!(
+            "component App\n  view\n    column\n{first}{second}"
+        ))
+        .unwrap();
+        check(&mut reference_host(&plan).unwrap(), expected);
+        let missing = exact_core_link::admit(&plan).unwrap().missing;
+        if expected == "ordinary" {
+            assert_eq!(missing.get("prop.commandfor"), Some(&1), "{missing:?}");
+            assert!(CoreEngine::new(&plan, 7, measured()).is_err());
+        } else {
+            assert!(missing.is_empty(), "{missing:?}");
+            let (mut core, _) = hosts(&plan, false).unwrap();
+            check(&mut core, expected);
+        }
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn review_close_refuses_an_alert_repeated_by_a_keyed_loop() {
+    let source = r#"component App
+  state rows = ["a", "b"]
+  view
+    column
+      for row in rows key=row
+        view id="notice" role="alertdialog" testId="alert"
+          button command="close" commandfor="notice" testId="close"
+            text "Close"
+"#;
+    let marker = "      for row in rows key=row\n";
+    assert_eq!(source.matches(marker).count(), 1);
+    let plan = contract::compile(source).unwrap();
+    // The reference host resolves every instance's close to the first mounted alert.
+    let mut reference = reference_host(&plan).unwrap();
+    reference.engine.open("/").unwrap();
+    assert_eq!(reference.receive().unwrap(), Some(Verdict::Accepted));
+    let first = generated::find(&mut reference, "alert").unwrap();
+    let tables = reference.scene.tables();
+    let targets: Vec<_> = tables
+        .sides
+        .invocations
+        .values()
+        .map(|p| p.0.target)
+        .collect();
+    assert_eq!(targets, [first, first]);
+    let missing = exact_core_link::admit(&plan).unwrap().missing;
+    assert_eq!(missing.get("prop.commandfor"), Some(&1), "{missing:?}");
+    assert!(CoreEngine::new(&plan, 7, measured()).is_err());
+    // A conditional arm holds one live instance, so the same alert is admitted there.
+    let single = contract::compile(&source.replace(marker, "      if true\n")).unwrap();
+    let missing = exact_core_link::admit(&single).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+    let (mut core, _) = hosts(&single, false).unwrap();
+    core.engine.open("/").unwrap();
+    assert_eq!(core.receive().unwrap(), Some(Verdict::Accepted));
+    let button = u64::from(generated::find(&mut core, "close").unwrap());
+    let alert = generated::find(&mut core, "alert").unwrap();
+    assert_eq!(
+        core.scene.tables().sides.invocations[&button].0.target,
+        alert
+    );
+}
+
+#[cfg(exact_native)]
+#[test]
+fn review_negative_z_index_alternative_is_a_closed_value() {
+    let source = r#"component App
+  state behind = false
+  action flip
+    behind = true
+  view
+    view position="relative"
+      view position="relative" z-index=(behind ? -1 : 1) testId="layer"
+      view position="relative" testId="other"
+      button press=flip testId="flip"
+        text "Flip"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let missing = exact_core_link::admit(&plan).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+    let (mut core, mut current) = hosts(&plan, false).unwrap();
+    let mut run = Run::default();
+    open(&mut run, &mut core, &mut current);
+    let rank = |host: &mut Host<CoreEngine>| {
+        let layer = u64::from(generated::find(host, "layer").unwrap());
+        let tables = host.scene.tables();
+        tables
+            .sides
+            .stacking
+            .get(&layer)
+            .map_or(0, |row| row.0.rank)
+    };
+    let front = rank(&mut core);
+    let flip = contract_difftest::script::Event::Tap("flip".into());
+    for result in [
+        case_input(&mut core, &flip),
+        case_input(&mut current, &flip),
+    ] {
+        assert_eq!(result, Ok((Verdict::Queued, Verdict::Accepted)));
+    }
+    run.checkpoint("behind", &mut core, &mut current);
+    assert!(run.other.is_none(), "{:?}", run.other);
+    // The negative alternative keeps its sign: the layer moves below its sibling.
+    assert!(front > 0);
+    assert!(rank(&mut core) < 0, "{front}");
+}
+
+/// A box or text style that one branch leaves as `none` removes its declaration, as the
+/// current engine does, and journals no invalid value on boot or on either change.
+#[test]
+fn a_style_branch_of_none_clears_without_a_journal_line() {
+    let source = r##"component App
+  state active = false
+  action go
+    active = not active
+  view
+    column
+      button "Go" press=go testId="go"
+      view padding-top=(active ? 12 : none) testId="box"
+        text "label" color=(active ? "#ff0000" : none) testId="label"
+"##;
+    let plan = contract::compile(source).unwrap();
+    let missing = exact_core_link::admit(&plan).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+    let mut run = Run::default();
+    let (mut core, mut interim) = hosts(&plan, false).unwrap();
+    open(&mut run, &mut core, &mut interim);
+    let quiet = |lines: Vec<String>| lines.iter().all(|line| !line.contains("invalid"));
+    assert!(
+        quiet(core.engine.journal_lines()),
+        "{:?}",
+        core.engine.journal_lines()
+    );
+    let mut tops = vec![];
+    for press in 0..2 {
+        let step = format!("press {press}");
+        let input = contract_difftest::script::Event::Tap("go".into());
+        let verdicts = (
+            case_input(&mut core, &input),
+            case_input(&mut interim, &input),
+        );
+        run.compare(&step, "input verdicts", verdicts.0, verdicts.1);
+        run.checkpoint(&step, &mut core, &mut interim);
+        for lines in [core.engine.journal_lines(), interim.engine.journal_lines()] {
+            assert!(quiet(lines.clone()), "{step}: {lines:?}");
+        }
+        let node = generated::find(&mut core, "box").unwrap();
+        tops.push(core.scene.item(node).unwrap().node.height);
+    }
+    assert!(run.other.is_none(), "{:?}", run.other);
+    // The padding is applied, then removed.
+    assert!(tops[0] > tops[1], "{tops:?}");
+}
+
+/// A direction its author wrote flags right-to-left text; one the compiler implied, its
+/// binding's written bit cleared, flags none. Both engines publish the same flags.
+#[test]
+fn an_implied_direction_flags_no_right_to_left_text() {
+    use exact_scene::{flag::LAYOUTRTL, Kind};
+    for written in [true, false] {
+        let mut plan = contract::compile(
+            "component App\n  view\n    view direction=\"rtl\"\n      text \"label\" testId=\"label\"\n",
+        )
+        .unwrap();
+        let mut directions = 0;
+        for b in plan.bindings.to_mut() {
+            if b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_kernel::StyleId::Direction as u16
+            {
+                b.written = written;
+                directions += 1;
+            }
+        }
+        assert_eq!(directions, 1);
+        let plan = Plan::decode(&plan.encode()).unwrap();
+        let (mut core, mut interim) = pair(&plan, false).unwrap();
+        let mut run = Run::default();
+        open(&mut run, &mut core, &mut interim);
+        assert!(run.other.is_none(), "written {written}: {:?}", run.other);
+        for tables in [core.scene.tables(), interim.scene.tables()] {
+            let text = (tables.items.iter())
+                .find(|item| item.node.kind == Kind::Text as u32)
+                .unwrap();
+            assert_eq!(
+                text.node.flags & LAYOUTRTL != 0,
+                written,
+                "written {written}"
+            );
+        }
+    }
+}

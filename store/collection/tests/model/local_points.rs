@@ -345,7 +345,10 @@ fn road_port_local_first_open_survives_a_stop_before_the_first_batch() {
         let store = Counted::new(SqliteDirectory::open_exclusive(Path::new(&path), 1).unwrap());
         let engine = Engine::new_with_local_collections(&SCHEMA_WITH_LOCAL, store).unwrap();
         let counts = engine.store().counts();
-        assert_eq!((counts.commits, counts.submitted, counts.seeks), (1, 1, 5));
+        assert_eq!(
+            (counts.commits, counts.submitted, counts.seeks),
+            (1, 1, 5 + SCHEMA_WITH_LOCAL.sources.len())
+        );
         std::process::exit(72);
     }
 
@@ -362,7 +365,10 @@ fn road_port_local_first_open_survives_a_stop_before_the_first_batch() {
     let open = || Counted::new(SqliteDirectory::open_exclusive(dir.path(), 1).unwrap());
     let mut engine = Engine::new_with_local_collections(&SCHEMA_WITH_LOCAL, open()).unwrap();
     let counts = engine.store().counts();
-    assert_eq!((counts.commits, counts.submitted, counts.seeks), (0, 0, 4));
+    assert_eq!(
+        (counts.commits, counts.submitted, counts.seeks),
+        (0, 0, 4 + SCHEMA_WITH_LOCAL.sources.len())
+    );
     assert_eq!(engine.store().get(&layout_key(LOCAL)), Ok(Some(vec![0])));
     assert_eq!(engine.store().get(&layout_key(MESSAGES)), Ok(None));
     let delta = Delta {

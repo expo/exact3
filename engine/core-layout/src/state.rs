@@ -40,6 +40,8 @@ impl CoreLayoutDriver {
             captions,
             captions_before,
             unmounting: _, // Complete before any other call.
+            columns: _,
+            typography: _,
             text_edit: _,
         } = self;
         let mut out = String::new();

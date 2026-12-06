@@ -469,6 +469,7 @@ fn sgr_colors(out: &mut String, before: Option<Style>, s: Style, colors: ColorDe
 mod tests {
     use super::*;
 
+    #[cfg(feature = "vt")]
     #[test]
     fn palette_reduction_preserves_text_and_suppresses_invisible_color_changes() {
         for (colors, expected) in [
@@ -532,6 +533,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "vt")]
     #[test]
     fn sgr_transitions_preserve_other_attributes_and_restore_default_colours() {
         let styles: Vec<_> = (0..64)

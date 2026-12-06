@@ -36,6 +36,7 @@ paths = [
     "kernel/tables/schema.json",
     "runner/src/runner/links.rs",
     "scene/tables/scene.json",
+    "toolchain/device",
 ]
 
 reason = "Plan and manifest refusals, catalogue stamps, store admission and recovery, and field, style and link-selection audits run in three hostless harnesses. The complete default tool suite runs hourly."

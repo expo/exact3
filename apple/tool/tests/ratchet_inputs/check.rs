@@ -67,7 +67,7 @@ fn input_symbols(names: [&str; 3]) -> [String; 3] {
                 "--release",
                 "--examples",
                 "--config",
-                "apple/tool/release.toml",
+                "toolchain/device/release.toml",
             ],
         )
     });
@@ -214,7 +214,7 @@ pub fn check() {
             "--release",
             "--examples",
             "--config",
-            "apple/tool/release.toml",
+            "toolchain/device/release.toml",
         ],
     ))
     .arg(image_file)
@@ -278,7 +278,7 @@ pub fn check() {
                 "--release",
                 "--examples",
                 "--config",
-                "apple/tool/release.toml",
+                "toolchain/device/release.toml",
             ],
         ))
         .arg(delivered)

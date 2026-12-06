@@ -385,10 +385,16 @@ fn a_splice_naming_another_generation_is_refused() {
 #[cfg(exact_typography)]
 #[test]
 fn a_first_line_that_moves_inside_a_held_baseline_reaches_the_host() {
-    use exact_core::layout_seam::{Grid, GridMeasure, Measurement};
+    use exact_core::layout_seam::{Grid, GridMeasure, MeasureFont, Measurement};
     struct Lines;
     impl GridMeasure for Lines {
-        fn measure(&self, text: &str, font: i32, width: i32) -> Result<Measurement, CoreFault> {
+        fn measure(
+            &self,
+            text: &str,
+            font: MeasureFont<'_>,
+            width: i32,
+        ) -> Result<Measurement, CoreFault> {
+            let font = font.size.units;
             let baseline = match text.starts_with('b') {
                 true => font / 2,
                 false => font - font / 4,
@@ -821,4 +827,108 @@ fn generated_splice_lists_never_replay() {
         }
     }
     assert!(accepted > 100, "{accepted} lists accepted");
+}
+
+#[test]
+fn the_host_detects_changed_typography_and_pointer_event_bytes() {
+    let mut session = laid(7);
+    let text = node(LayoutKind::Text, None, &mut session);
+    let first = session.take_revision().unwrap();
+    let mut held = host::Scene::default();
+    held.apply(&first.delta.encode().unwrap()).unwrap();
+    session.acknowledge(first.epoch).unwrap();
+    session
+        .turn(|turn| {
+            for (property, value) in [
+                (
+                    StylePropId::LETTER_SPACING,
+                    StyleValue::Points(1.25f32.to_bits()),
+                ),
+                (StylePropId::LINE_CLAMP, StyleValue::Integer(3)),
+                (StylePropId::POINTER_EVENTS, StyleValue::Keyword(0)),
+            ] {
+                turn.set_style_value(text, property, Some(StyleOperand::Value(value)))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let bytes = session.take_revision().unwrap().delta.encode().unwrap();
+    let fresh = host::read(&session);
+    let mut applied = held.clone();
+    let spans = applied.apply(&bytes).unwrap();
+    assert_eq!(host::difference(&applied, &fresh), None);
+    let frame = applied.nodes[&text.slot].frame.unwrap();
+    assert_eq!(
+        (
+            frame.typography.spacing,
+            frame.typography.clamp,
+            frame.interactive
+        ),
+        (1.25f32.to_bits(), 3, Some(false))
+    );
+    let field = |name| {
+        let spans: Vec<_> = spans.iter().filter(|span| span.field == name).collect();
+        assert_eq!(spans.len(), 1, "{name}");
+        spans[0].at
+    };
+    let typography = field("spacing and clamp");
+    let pointer = field("pointer events");
+    let mut swapped = bytes.clone();
+    for offset in 0..4 {
+        swapped.swap(typography + offset, typography + 4 + offset);
+    }
+    let mut inverted = bytes;
+    inverted[pointer] ^= 1;
+    for (name, seed) in [("typography", swapped), ("pointer events", inverted)] {
+        let mut next = held.clone();
+        next.apply(&seed).unwrap();
+        let difference = host::difference(&next, &fresh).expect(name);
+        assert!(difference.starts_with(&format!("node {}:", text.slot)));
+        eprintln!("{name} seed changed node {}", text.slot);
+    }
+}
+
+#[cfg(exact_typography)]
+#[test]
+fn the_wire_keeps_authored_decoration_when_the_native_row_inherits() {
+    let mut session = laid(8);
+    let root = node(LayoutKind::Container, None, &mut session);
+    let text = node(LayoutKind::Text, Some(root), &mut session);
+    let lines = |lines| Some(StyleOperand::Value(StyleValue::Keyword(lines)));
+    session
+        .turn(|turn| {
+            turn.set_style_value(root, StylePropId::TEXT_DECORATION, lines(1))?;
+            turn.set_style_value(text, StylePropId::TEXT_DECORATION, lines(2))
+        })
+        .unwrap();
+    let first = session.take_revision().unwrap();
+    let mut held = host::Scene::default();
+    held.apply(&first.delta.encode().unwrap()).unwrap();
+    session.acknowledge(first.epoch).unwrap();
+    assert_eq!(
+        held.nodes[&text.slot].frame.unwrap().typography.decoration,
+        2
+    );
+    assert_eq!(session.reader_extended(text).unwrap().decoration, 3);
+
+    let result = session.turn(|turn| {
+        turn.set_style_value(root, StylePropId::TEXT_DECORATION, lines(0))?;
+        Err::<(), _>(CoreFault::DivByZero)
+    });
+    assert_eq!(result, Err(refused(CoreFault::DivByZero)));
+    assert_eq!(session.reader_extended(text).unwrap().decoration, 3);
+    assert_eq!(host::read(&session), held);
+    assert!(session.take_revision().is_none());
+
+    session
+        .turn(|turn| turn.set_style_value(root, StylePropId::TEXT_DECORATION, lines(0)))
+        .unwrap();
+    let delta = session.take_revision().unwrap().delta.encode().unwrap();
+    held.apply(&delta).unwrap();
+    assert_eq!(host::read(&session), held);
+    assert_eq!(
+        held.nodes[&text.slot].frame.unwrap().typography.decoration,
+        2
+    );
+    assert_eq!(session.reader_extended(text).unwrap().decoration, 2);
 }

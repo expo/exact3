@@ -29,6 +29,20 @@ impl<D: DataSource> Host<D> {
         springs.register_gesture_program(self.runner.kernel(), view, program)
     }
 
+    /// Parses and registers a Contract `gesture="..."` DSL string on `view` (`LLP 1215.002`).
+    pub fn register_gesture_dsl(
+        &mut self,
+        view: ViewId,
+        dsl: &str,
+    ) -> Result<Vec<ProgramId>, GestureError> {
+        let Some(springs) = self.springs.linked_springs_mut() else {
+            return Err(GestureError::InvalidSpec(
+                "motion is not linked on this host",
+            ));
+        };
+        springs.register_gesture_dsl(self.runner.kernel(), view, dsl)
+    }
+
     /// Unregisters a [`GestureProgram`] by `id`, returning events and any serialized DOM batch.
     pub fn remove_gesture_program(&mut self, id: ProgramId) -> (Vec<GestureProgramEvent>, String) {
         let Some(springs) = self.springs.linked_springs_mut() else {

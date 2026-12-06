@@ -16,6 +16,10 @@ path = "agent/mcp"
 owner = "contract"
 
 [[owner]]
+path = "android/hello"
+owner = "android"
+
+[[owner]]
 path = "android/hybrid"
 owner = "android"
 

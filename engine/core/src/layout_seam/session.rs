@@ -69,6 +69,7 @@ impl LayoutLinks {
 pub struct SessionInputs {
     /// Host dimensions before rounding the layout constraints.
     pub viewport_points: Option<[f32; 2]>,
+    pub insets: [i32; 4],
     pub id: u64,
     pub measure: Option<MeasurePoints>,
     pub column: named::FontColumn,
@@ -80,6 +81,7 @@ impl From<u64> for SessionInputs {
         Self {
             id,
             viewport_points: None,
+            insets: [0; 4],
             measure: None,
             column: Default::default(),
             body: Default::default(),
@@ -92,6 +94,7 @@ impl SessionInputs {
         Some(Self {
             id,
             viewport_points: None,
+            insets: [0; 4],
             measure: None,
             column: named::FontColumn::from_index(index)?,
             body: Default::default(),

@@ -1,7 +1,7 @@
 //! `llp [corpus-or-file]` — interactive full-screen Markdown & LLP reader.
 
-use exact_terminal::{Host, Mode};
-use llp_terminal::{corpus::discover_default_root, LlpReader};
+use exact_terminal::Mode;
+use llp_terminal::{corpus::discover_default_root, terminal_links, LlpReader};
 
 const PLAN_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/terminal.plan"));
 
@@ -19,7 +19,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     #[cfg(not(unix))]
     let (cols, rows) = (100, 30);
-    let mut host = Host::boot(
+    let mut host = terminal_links::boot(
         plan,
         "/",
         LlpReader::starting_at(target),

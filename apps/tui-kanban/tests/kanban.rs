@@ -1,13 +1,13 @@
 //! End-to-end `Vt` verification of `apps/tui-kanban` over `exact-terminal`.
 
-use exact_terminal::{After, Host, Key, Mode, Vt};
+use exact_terminal::{After, Key, Mode, Vt};
 use std::path::PathBuf;
-use tui_kanban::{load_board_file, terminal_contract_path, Kanban};
+use tui_kanban::{load_board_file, terminal_contract_path, terminal_links, Kanban};
 
-fn boot_demo(cols: usize, rows: usize) -> Host<Kanban> {
+fn boot_demo(cols: usize, rows: usize) -> terminal_links::TerminalHost<Kanban> {
     let plan = contract::compile_path_terminal(&terminal_contract_path())
         .unwrap_or_else(|errs| panic!("compile tui-kanban terminal.contract failed: {errs:?}"));
-    Host::boot(
+    terminal_links::boot(
         plan,
         "/",
         Kanban::new_demo(),
@@ -19,10 +19,10 @@ fn boot_demo(cols: usize, rows: usize) -> Host<Kanban> {
     .expect("boot tui-kanban")
 }
 
-fn boot_file(path: PathBuf, cols: usize, rows: usize) -> Host<Kanban> {
+fn boot_file(path: PathBuf, cols: usize, rows: usize) -> terminal_links::TerminalHost<Kanban> {
     let plan = contract::compile_path_terminal(&terminal_contract_path())
         .unwrap_or_else(|errs| panic!("compile tui-kanban terminal.contract failed: {errs:?}"));
-    Host::boot(
+    terminal_links::boot(
         plan,
         "/",
         Kanban::open(Some(path)),

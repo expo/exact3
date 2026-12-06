@@ -19,7 +19,7 @@ const ENGINES: [&str; 2] = ["the core", "the current engine"];
 /// The recorded reading of each reader alone, the core's and then the current engine's:
 /// the answers read, the nodes placed once, and the row holders and the gaps of a
 /// windowed list, which have no place.
-const ALONE: [[usize; 4]; 2] = [[24598, 2507003, 210, 0]; 2];
+const ALONE: [[usize; 4]; 2] = [[25_491, 2_518_955, 210, 0]; 2];
 
 /// One engine by itself at a plan, and no other: the plan opened, the offer narrowed and
 /// widened again, each revision applied by the engine's own host. What its reader's

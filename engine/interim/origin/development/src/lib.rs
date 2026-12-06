@@ -43,8 +43,12 @@ impl Development for Collecting {
         session: u64,
         origin: Origin,
     ) -> Result<Self, String> {
-        let plan = CollectionPlan::decode_extended(&app.envelope, Admission::Open)
-            .map_err(|error| error.to_string())?;
+        let plan = CollectionPlan::decode_with_account(
+            &app.envelope,
+            Admission::Open,
+            CollectionPlan::decode_extended,
+        )
+        .map_err(|error| error.to_string())?;
         let selection = CollectionLinks::for_plan(plan.declaration()).select(plan)?;
         Self::compiled_selected(app, session, origin, selection)
     }

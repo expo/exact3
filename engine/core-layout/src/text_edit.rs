@@ -1,6 +1,7 @@
 use super::*;
 use alloc::collections::BTreeMap;
 use core::{fmt, ops::Deref};
+use exact_core::layout_seam::Collapsed;
 
 const BYTES_PER_EDIT: usize = 4096;
 
@@ -12,6 +13,8 @@ struct TextData {
     /// One entry for each distinct line length. At P scalars there are at most
     /// sqrt(2P) nonzero distinct lengths, plus the empty line.
     lengths: Box<[(usize, usize)]>,
+    /// The text's length as `white-space: nowrap` joins it.
+    collapsed: usize,
 }
 
 impl Deref for DriverText {
@@ -42,26 +45,26 @@ impl DriverText {
         }
     }
 
+    /// The hostless grid's measurement from the retained summary, in work bounded by its
+    /// distinct line lengths: `None` where the text keeps no summary.
     pub(super) fn measure(
         &self,
         source: &TextSource,
-        size: exact_core::layout_seam::FontSize,
+        font: exact_core::layout_seam::MeasureFont<'_>,
         width: i32,
     ) -> Option<Result<exact_core::layout_seam::Measurement, CoreFault>> {
-        use exact_core::layout_seam::Monospace;
-        let lengths = &self.0.as_ref()?.lengths;
+        let data = self.0.as_ref().filter(|data| !data.lengths.is_empty())?;
         if !source.uses_default_grid() {
             return None;
         }
-        let wrap = Monospace::line_capacity(size.units, width);
-        let widest = lengths.last()?.0.min(wrap);
         // d distinct nonempty lengths require at least d(d+1)/2 scalars.
         // In the product's 1 MiB envelope this visits at most 1,448 entries.
-        let lines = lengths
-            .iter()
-            .map(|&(length, count)| length.max(1).div_ceil(wrap) * count)
-            .sum();
-        Some(Monospace::geometry(widest, lines, size.units, width))
+        Some(exact_core::layout_seam::Monospace::summarized(
+            &data.lengths,
+            data.collapsed,
+            font,
+            width,
+        ))
     }
 }
 
@@ -96,10 +99,12 @@ struct Histogram {
     pending: BTreeMap<usize, usize>,
     line_length: usize,
     lengths: Vec<(usize, usize)>,
+    collapsed: Collapsed,
 }
 
 impl Histogram {
     fn push(&mut self, part: &str) {
+        self.collapsed.push(part);
         let mut rest = part;
         while let Some((line, tail)) = rest.split_once('\n') {
             self.line_length += line.chars().count();
@@ -155,12 +160,13 @@ impl TextCopy {
     }
 
     fn finish(self) -> DriverText {
+        let (lengths, collapsed) = self
+            .histogram
+            .map_or_else(Default::default, |h| (h.lengths, h.collapsed.length()));
         DriverText(Some(Rc::new(TextData {
             value: self.value,
-            lengths: self
-                .histogram
-                .map_or_else(Vec::new, |h| h.lengths)
-                .into_boxed_slice(),
+            lengths: lengths.into_boxed_slice(),
+            collapsed,
         })))
     }
 }

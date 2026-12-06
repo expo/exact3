@@ -272,16 +272,16 @@ fn retry_rechecks_the_real_head_between_indivisible_engine_applies() {
             .is_none());
         assert_eq!(backend.0.counted().commits, 1);
         assert_eq!(backend.0.counted().maintenance.get(), 1);
-        // One read of the stored fields apart at open, two reads per real preparation, two per
-        // resume, two for the light probe and one head read after a retry reaches a repeated
-        // sequence.
+        // One read of the source head and one of the stored fields apart at open, two reads
+        // per real preparation, two per resume, two for the light probe and one head read
+        // after a retry reaches a repeated sequence.
         assert_eq!(
             backend.0.counted().reads.get(),
-            10,
+            11,
             "point key reads changed during the retry"
         );
         eprintln!(
-            "{rows} retained rows: 10 key reads, {} coverage ranges, {} job ranges, 1 commit, 1 maintenance, {:?}",
+            "{rows} retained rows: 11 key reads, {} coverage ranges, {} job ranges, 1 commit, 1 maintenance, {:?}",
             backend.0.counted().coverage_ranges.get(),
             backend.0.counted().job_ranges.get(),
             began.elapsed()

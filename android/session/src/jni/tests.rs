@@ -1,9 +1,9 @@
 use super::*;
 use crate::{session_create, Loan};
-use ::jni::{InitArgsBuilder, JavaVM};
 use exact_engine_interim::Links;
 use exact_engine_worker::Notification;
 use exact_scene::Header;
+use jni::{InitArgsBuilder, JavaVM};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
@@ -228,4 +228,34 @@ fn ibex_carrier_shell_enforces_kind_and_close_isolation() {
     assert!(shell.open().is_err());
     assert!(shell.close().is_err());
     unsafe { drop(Box::from_raw(carrier)) };
+}
+
+#[cfg(feature = "gestures")]
+#[test]
+fn gesture_session_shell_enforces_kind_and_close_isolation() {
+    // Compile-time proof that all nine JNI symbols expand under `--features gestures`.
+    let _ = (
+        Java_dev_exact_core_ExactJni_gestureSessionCreate as *const () as usize,
+        Java_dev_exact_core_ExactJni_gestureSessionDestroy as *const () as usize,
+        Java_dev_exact_core_ExactJni_gestureRegisterDsl as *const () as usize,
+        Java_dev_exact_core_ExactJni_gestureScrollArbitration as *const () as usize,
+        Java_dev_exact_core_ExactJni_gestureStepPointer as *const () as usize,
+        Java_dev_exact_core_ExactJni_gestureAdvance as *const () as usize,
+        Java_dev_exact_core_ExactJni_gestureNextDeadline as *const () as usize,
+        Java_dev_exact_core_ExactJni_gestureDetachNode as *const () as usize,
+        Java_dev_exact_core_ExactJni_gestureTakeHaptics as *const () as usize,
+    );
+    let session = Box::into_raw(Shell::new(
+        Kind::GestureSession,
+        AndroidGestureSession::new(8.0),
+    ));
+    assert!(unsafe { Shell::<AndroidGestureSession>::at(session as i64, Kind::App) }.is_err());
+    assert!(unsafe { Shell::<AndroidGestureSession>::at(session as i64, Kind::Session) }.is_err());
+    let shell = unsafe { Shell::<AndroidGestureSession>::at(session as i64, Kind::GestureSession) }
+        .unwrap();
+    assert_eq!(shell.open().unwrap().scaled_touch_slop(), 8.0);
+    shell.close().unwrap();
+    assert!(shell.open().is_err());
+    assert!(shell.close().is_err());
+    unsafe { drop(Box::from_raw(session)) };
 }

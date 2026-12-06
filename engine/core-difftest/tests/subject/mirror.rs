@@ -147,13 +147,17 @@ impl Mirror {
                         // Under typography the first line's baseline follows the frame.
                         #[cfg(exact_typography)]
                         r.take(4)?;
-                        // A painted border, then scroll bounds, as the byte after says.
+                        // Border, scroll bounds, typography and pointer events, in wire order.
                         if extended {
                             let which = r.take(1)?[0];
-                            if which == 0 || which & !3 != 0 {
+                            if which == 0 || which & !15 != 0 {
                                 return Err("malformed layout extension".into());
                             }
-                            r.take(usize::from(which & 1) * 49 + usize::from(which & 2) * 10)?;
+                            for (bit, size) in [49, 20, 11, 1].into_iter().enumerate() {
+                                if which & (1 << bit) != 0 {
+                                    r.take(size)?;
+                                }
+                            }
                         }
                     }
                     Some(text)

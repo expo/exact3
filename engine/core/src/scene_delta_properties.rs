@@ -302,6 +302,20 @@ impl Field {
             field => (field, None),
         };
         match (field, value) {
+            (Self::HostStyle(ordinal), Some(value)) if STYLES => {
+                use crate::style_ir::literal::Literal;
+                let value = match value {
+                    Operand::Number(n) => Literal::Number(n),
+                    Operand::Text(s) => Literal::Str(s),
+                    _ => return Err(CoreFault::TypeMismatch),
+                };
+                let choice = turn
+                    .session
+                    .declaration(id)
+                    .and_then(|declaration| turn.baked?.paint(declaration, ordinal, value))
+                    .ok_or(CoreFault::MalformedStyle)?;
+                turn.set_style_choice(id, ordinal, choice)
+            }
             (Self::Border { .. } | Self::HostStyle(_), _) => Err(CoreFault::TypeMismatch),
             (Self::Heading, Some(Operand::Level(n))) => turn.set_heading_level(id, n),
             (Self::Style(property, written), Some(operand)) if STYLES => {
@@ -365,7 +379,8 @@ impl Field {
             (Self::Text | Self::Role, None) => self.set_string(turn, id, "", roles),
         }?;
         match (field, value) {
-            (Self::Border { .. } | Self::HostStyle(_), _) => Err(CoreFault::TypeMismatch),
+            (Self::HostStyle(_), _) => Ok(()),
+            (Self::Border { .. }, _) => Err(CoreFault::TypeMismatch),
             (Self::Text, text) => {
                 turn.text_present(id, text.is_some())?;
                 names.show(id, text.is_some())

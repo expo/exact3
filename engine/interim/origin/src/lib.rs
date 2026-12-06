@@ -236,7 +236,7 @@ struct Pending {
     window: SlotsId,
     key_index: usize,
     window_links: Option<&'static WindowLinks>,
-    projected: Option<&'static ProjectedOrderLinks>,
+    projected: Option<(usize, bool, &'static ProjectedOrderLinks)>,
     sets: BTreeMap<usize, Vec<u32>>,
     epoch: u64,
     draws: Draws,
@@ -338,7 +338,13 @@ impl Collecting {
             session,
             viewport,
             origin,
-            CollectionPlan::decode_extended,
+            |bytes, admission| {
+                CollectionPlan::decode_with_account(
+                    bytes,
+                    admission,
+                    CollectionPlan::decode_extended,
+                )
+            },
             CollectionLinks::for_plan,
             inner,
         )
@@ -407,7 +413,15 @@ impl<A: Application> Collecting<A> {
         let mut plan = opened.plan().clone();
         let fields = row_fields(&plan, &declaration)?;
         let shape = shape_id(opened)?;
-        let key_index = (declaration.key.0 - plan.type_(declaration.shape).fields.start) as usize;
+        let first = plan.type_(declaration.shape).fields.start;
+        let key_index = (declaration.key.0 - first) as usize;
+        let projected =
+            opened
+                .projected_order()
+                .zip(links.projected)
+                .map(|((field, descending), links)| {
+                    ((field.0 - first) as usize, descending, links.runner)
+                });
         let sets = set_places(&declaration.sites, |site| opened.set_fields(site));
         let window = feed_window(&mut plan, &declaration)?;
         let collection = collection_id(&origin.app_id, &declaration.name)
@@ -445,7 +459,7 @@ impl<A: Application> Collecting<A> {
                 window,
                 key_index,
                 window_links: links.window,
-                projected: links.projected.map(|projected| projected.runner),
+                projected,
                 sets,
                 epoch: origin.epoch,
                 draws: origin.draws,

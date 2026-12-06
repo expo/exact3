@@ -12,9 +12,12 @@ use crate::measure::CellPlatform;
 use crate::paint::{paint, PaintContext, Painted};
 use crate::pointer::{hit_test, primary_scroller, scroller_at, Hit};
 use crate::{COLUMN, ROW};
-use exact_core_engine::{Capability, CoreEngine, TerminalCompanion, TerminalSurfaceSample};
+use exact_core_engine::{
+    Capability, CoreEngine, DataPath, TerminalCompanion, TerminalSurfaceSample,
+};
+use exact_core_plan::Links;
 use exact_engine_api::{
-    Acknowledgement, Call, CallFailure, CallFailureKind, Calls, Engine, Event, FailureKind, Reply,
+    Acknowledgement, Call, CallFailure, CallFailureKind, Engine, Event, FailureKind, Reply,
     ScrollMotion, ScrollPosition, Viewport, Work,
 };
 use exact_plan::{Plan, Value};
@@ -68,6 +71,16 @@ pub trait CallHandler {
     /// Whether background work produced a new snapshot needing a synchronous `seq` bump.
     fn poll_changed(&mut self) -> bool {
         false
+    }
+
+    /// Optional live in-memory RGBA frame for an `<image src="...">` node.
+    fn live_image(&mut self, _src: &str) -> Option<crate::image::Decoded> {
+        None
+    }
+
+    /// Preferred interactive poll interval in milliseconds (default 50 ms).
+    fn poll_interval_ms(&self) -> u64 {
+        50
     }
 }
 
@@ -149,8 +162,15 @@ pub struct TranscriptEntry {
 }
 
 /// Exact 3 terminal host wrapping one `CoreEngine` session.
-pub struct Host<C: CallHandler = (), H: HttpHandler = ()> {
-    engine: CoreEngine,
+pub struct Host<
+    C: CallHandler = (),
+    H: HttpHandler = (),
+    const DATA: bool = true,
+    const EDITS: bool = true,
+    const ROUTES: bool = true,
+    const SELECT: u32 = { u32::MAX },
+> {
+    engine: CoreEngine<DATA, EDITS, ROUTES, SELECT>,
     calls: C,
     http: H,
     pub mode: Mode,
@@ -198,8 +218,10 @@ pub struct Host<C: CallHandler = (), H: HttpHandler = ()> {
     pub cursor_override: Option<(usize, usize)>,
 }
 
+#[cfg(feature = "dynamic-links")]
 impl<C: CallHandler, H: HttpHandler> Host<C, H> {
-    /// Boot a terminal plan at `url` (usually `"/"`) with `cols × rows` cells.
+    /// Boot a terminal plan at `url` (usually `"/"`) with `cols × rows` cells using
+    /// dynamic terminal links (`exact_core_link::terminal()`).
     pub fn boot(
         plan: Plan,
         url: &str,
@@ -209,18 +231,50 @@ impl<C: CallHandler, H: HttpHandler> Host<C, H> {
         cols: usize,
         rows: usize,
     ) -> Result<Self, String> {
+        Self::boot_product(
+            plan,
+            url,
+            calls,
+            http,
+            mode,
+            cols,
+            rows,
+            exact_core_link::terminal(),
+        )
+    }
+}
+
+impl<
+        C: CallHandler,
+        H: HttpHandler,
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    > Host<C, H, DATA, EDITS, ROUTES, SELECT>
+where
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
+{
+    /// Boot a terminal plan with product-scoped `links` generated at build time via
+    /// `exact_core_link::emit_terminal` (or `emit_terminal_module`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn boot_product(
+        plan: Plan,
+        url: &str,
+        calls: C,
+        http: H,
+        mode: Mode,
+        cols: usize,
+        rows: usize,
+        links: Links,
+    ) -> Result<Self, String> {
         let viewport = Viewport {
             width: cols.max(1) as f32 * COLUMN,
             height: rows.max(1) as f32 * ROW,
             font: ROW,
         };
-        let mut engine = CoreEngine::open_terminal(
-            plan,
-            1,
-            Box::new(CellPlatform),
-            viewport,
-            exact_core_link::terminal(),
-        )?;
+        let mut engine =
+            CoreEngine::open_terminal(plan, 1, Box::new(CellPlatform), viewport, links)?;
         engine.open(url).map_err(|r| format!("{r:?}"))?;
         let mut host = Self {
             engine,
@@ -277,6 +331,10 @@ impl<C: CallHandler, H: HttpHandler> Host<C, H> {
         self.focus
     }
 
+    pub fn calls(&self) -> &C {
+        &self.calls
+    }
+
     pub fn calls_mut(&mut self) -> &mut C {
         &mut self.calls
     }
@@ -285,11 +343,11 @@ impl<C: CallHandler, H: HttpHandler> Host<C, H> {
         &mut self.http
     }
 
-    pub fn engine(&self) -> &CoreEngine {
+    pub fn engine(&self) -> &CoreEngine<DATA, EDITS, ROUTES, SELECT> {
         &self.engine
     }
 
-    pub fn engine_mut(&mut self) -> &mut CoreEngine {
+    pub fn engine_mut(&mut self) -> &mut CoreEngine<DATA, EDITS, ROUTES, SELECT> {
         &mut self.engine
     }
 
@@ -328,7 +386,7 @@ impl<C: CallHandler, H: HttpHandler> Host<C, H> {
             let mut delivered_any = false;
 
             // Drain app calls (`Calls::take_calls` -> `Reply::Called`).
-            let pending_calls: Vec<Call<Capability>> = self.engine.take_calls();
+            let pending_calls: Vec<Call<Capability>> = self.engine.released_calls();
             for call in pending_calls {
                 let mut reader = exact_plan::bytes::Reader::new(&call.args);
                 let decoded_args: Vec<Value> = match Value::decode(&mut reader) {
@@ -381,7 +439,11 @@ impl<C: CallHandler, H: HttpHandler> Host<C, H> {
         // turn dirtied the scene, release the superseded revision so CoreEngine publishes
         // the latest snapshot; `shown_at_frame` still only arms nodes after `commit_presented`.
         if let Some(prev_rev) = self.pending_ack {
-            if self.engine.take_revision_with_terminal()?.is_none() {
+            if self
+                .engine
+                .take_revision_with_terminal(Some(&self.companion))?
+                .is_none()
+            {
                 self.engine.acknowledge(Acknowledgement {
                     session: self.snapshot.header.session,
                     generation: self.snapshot.header.generation,
@@ -390,7 +452,10 @@ impl<C: CallHandler, H: HttpHandler> Host<C, H> {
                 self.pending_ack = None;
             }
         }
-        if let Some((rev, companion)) = self.engine.take_revision_with_terminal()? {
+        if let Some((rev, companion)) = self
+            .engine
+            .take_revision_with_terminal(Some(&self.companion))?
+        {
             let rev_num = rev.header.revision;
             let prev_focus_val = self.focus.map(|f| self.current_field_text(f));
             self.snapshot.apply(&rev)?;
@@ -414,11 +479,18 @@ impl<C: CallHandler, H: HttpHandler> Host<C, H> {
                     self.caret = self.caret.min(len);
                 }
             }
-            self.images.load_companion(&self.companion);
+            let calls = &mut self.calls;
+            self.images
+                .load_companion_with(&self.companion, |src| calls.live_image(src));
             self.pending_ack = Some(rev_num);
             self.generation = self.generation.wrapping_add(1);
             self.reconcile_focus();
             self.clamp_scroll_offsets();
+        } else {
+            let calls = &mut self.calls;
+            if self.images.refresh_live(|src| calls.live_image(src)) {
+                self.generation = self.generation.wrapping_add(1);
+            }
         }
         let commands = self.engine.drain_terminal_commands();
         for (name, args) in commands {
@@ -638,31 +710,35 @@ impl<C: CallHandler, H: HttpHandler> Host<C, H> {
 
     /// Total document height in cell rows across non-modal, non-inert subtrees.
     pub fn document_rows(&self) -> usize {
-        fn walk(host: &Host<impl CallHandler, impl HttpHandler>, nid: u32, max_bottom: &mut usize) {
-            if host.snapshot.inert(nid) {
+        fn walk(
+            snapshot: &Snapshot,
+            companion: &TerminalCompanion,
+            nid: u32,
+            max_bottom: &mut usize,
+        ) {
+            if snapshot.inert(nid) {
                 return;
             }
-            if host
-                .companion
+            if companion
                 .nodes
                 .get(&nid)
                 .is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"))
             {
                 return;
             }
-            if let Some((_, y, _, h)) = host.snapshot.window_frame(nid) {
+            if let Some((_, y, _, h)) = snapshot.window_frame(nid) {
                 let b = ((y + h) / ROW).round().max(0.0) as usize;
                 *max_bottom = (*max_bottom).max(b);
             }
-            if let Some(item) = host.snapshot.item(nid) {
+            if let Some(item) = snapshot.item(nid) {
                 for &child in &item.children {
-                    walk(host, child, max_bottom);
+                    walk(snapshot, companion, child, max_bottom);
                 }
             }
         }
         let mut max_bottom = 0usize;
         for root in self.snapshot_roots() {
-            walk(self, root, &mut max_bottom);
+            walk(&self.snapshot, &self.companion, root, &mut max_bottom);
         }
         max_bottom.max(1)
     }

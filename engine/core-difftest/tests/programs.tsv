@@ -2,7 +2,7 @@ family	equal	unit	differs	unverified	refused
 arithmetic	2	0	0	0	0
 controls	4	0	0	0	0
 corpus/actions	30	0	0	0	15
-corpus/components	13	0	0	0	35
+corpus/components	20	0	0	7	21
 corpus/counter.contract	1	0	0	0	0
 corpus/derives	5	0	0	0	0
 corpus/edge	25	0	3	0	27
@@ -113,22 +113,22 @@ case	corpus/components	"corpus/components/provide-inject.contract: provided valu
 case	corpus/components	"corpus/components/provide-view-shadow.contract: a provided value keeps its defining scope under root view binders"	equal
 case	corpus/components	"corpus/components/slot-in-rows.contract: fills per row"	equal
 case	corpus/components	"corpus/components/state-fn.contract: state values leave function calls intact"	refused	slots.late
-case	corpus/components	"corpus/components/tab-eligibility.contract: literal panels defer across components and fills, stopping at a route"	refused	layout.positioned-paint-order
-case	corpus/components	"corpus/components/tab-eligibility.contract: literal panels defer across components and fills, stopping at a route (prerendered)"	refused	layout.positioned-paint-order
-case	corpus/components	"corpus/components/tab-list.contract: a virtualized panel keeps its for as its state owner"	refused	layout.positioned-paint-order
-case	corpus/components	"corpus/components/tab-list.contract: a virtualized panel keeps its for as its state owner (prerendered)"	refused	layout.positioned-paint-order
-case	corpus/components	"corpus/components/tab-order.contract: tab order finds the route and a held route beats aria-selected"	refused	layout.positioned-paint-order
-case	corpus/components	"corpus/components/tab-order.contract: tab order finds the route and a held route beats aria-selected (prerendered)"	refused	layout.positioned-paint-order
-case	corpus/components	"corpus/components/tab-order.contract: an unknown root key opens every panel"	refused	layout.positioned-paint-order
-case	corpus/components	"corpus/components/tab-order.contract: an unknown root key opens every panel (prerendered)"	refused	layout.positioned-paint-order
-case	corpus/components	"corpus/components/tab-order.contract: a panel opens when its tab leaves"	refused	layout.positioned-paint-order
-case	corpus/components	"corpus/components/tab-order.contract: a panel opens when its tab leaves (prerendered)"	refused	layout.positioned-paint-order
-case	corpus/components	"corpus/components/tab-panel-in-list.contract: a panel inside its tablist waits until its tab is chosen"	refused	layout.positioned-paint-order
-case	corpus/components	"corpus/components/tab-panel-in-list.contract: a panel inside its tablist waits until its tab is chosen (prerendered)"	refused	layout.positioned-paint-order
-case	corpus/components	"corpus/components/tab-panels.contract: first selection initializes state and revisits retain it"	refused	layout.positioned-paint-order
-case	corpus/components	"corpus/components/tab-panels.contract: first selection initializes state and revisits retain it (prerendered)"	refused	layout.positioned-paint-order
-case	corpus/components	"corpus/components/tab-rows.contract: selected rows initialize on first visit and survive reordering"	refused	layout.positioned-paint-order
-case	corpus/components	"corpus/components/tab-rows.contract: selected rows initialize on first visit and survive reordering (prerendered)"	refused	layout.positioned-paint-order
+case	corpus/components	"corpus/components/tab-eligibility.contract: literal panels defer across components and fills, stopping at a route"	equal
+case	corpus/components	"corpus/components/tab-eligibility.contract: literal panels defer across components and fills, stopping at a route (prerendered)"	unverified	launch.prerendered
+case	corpus/components	"corpus/components/tab-list.contract: a virtualized panel keeps its for as its state owner"	refused	list.window-template
+case	corpus/components	"corpus/components/tab-list.contract: a virtualized panel keeps its for as its state owner (prerendered)"	refused	list.window-template
+case	corpus/components	"corpus/components/tab-order.contract: tab order finds the route and a held route beats aria-selected"	equal
+case	corpus/components	"corpus/components/tab-order.contract: tab order finds the route and a held route beats aria-selected (prerendered)"	unverified	launch.prerendered
+case	corpus/components	"corpus/components/tab-order.contract: an unknown root key opens every panel"	equal
+case	corpus/components	"corpus/components/tab-order.contract: an unknown root key opens every panel (prerendered)"	unverified	launch.prerendered
+case	corpus/components	"corpus/components/tab-order.contract: a panel opens when its tab leaves"	equal
+case	corpus/components	"corpus/components/tab-order.contract: a panel opens when its tab leaves (prerendered)"	unverified	launch.prerendered
+case	corpus/components	"corpus/components/tab-panel-in-list.contract: a panel inside its tablist waits until its tab is chosen"	equal
+case	corpus/components	"corpus/components/tab-panel-in-list.contract: a panel inside its tablist waits until its tab is chosen (prerendered)"	unverified	launch.prerendered
+case	corpus/components	"corpus/components/tab-panels.contract: first selection initializes state and revisits retain it"	equal
+case	corpus/components	"corpus/components/tab-panels.contract: first selection initializes state and revisits retain it (prerendered)"	unverified	launch.prerendered
+case	corpus/components	"corpus/components/tab-rows.contract: selected rows initialize on first visit and survive reordering"	equal
+case	corpus/components	"corpus/components/tab-rows.contract: selected rows initialize on first visit and survive reordering (prerendered)"	unverified	launch.prerendered
 case	corpus/components	"corpus/components/tail-call.contract: tail"	refused	slots.late
 case	corpus/components	"corpus/components/value-prop-fn.contract: value props leave function calls intact"	refused	slots.late
 case	corpus/components	"corpus/components/view-surface-names.contract: explored"	refused	node.Canvas
@@ -688,14 +688,14 @@ case	corpus/typescript	"corpus/typescript/uppercase.contract: 'ᾳ'.toUpperCase(
 case	corpus/typescript	"corpus/typescript/uppercase.contract: 'ὀδυσσεύς'.toUpperCase()"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
 case	corpus/typescript	"corpus/typescript/uppercase.contract: 'i̇'.toUpperCase()"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
 case	corpus/views	"corpus/views/button-without-press.contract: a button without a press handler refuses and the next press runs"	equal
-case	corpus/views	"corpus/views/delete-row-components.contract: component props preserve list admission and the generated action"	refused	layout.positioned-paint-order
-case	corpus/views	"corpus/views/delete-row-components.contract: an enum argument is admitted as its string is"	refused	layout.positioned-paint-order
-case	corpus/views	"corpus/views/delete-row-contexts.contract: delete expands through regions in grouped and cell lists"	refused	layout.positioned-paint-order
-case	corpus/views	"corpus/views/delete-row-contexts.contract: authored attributes override a class's admission and nested lists start their own context"	refused	layout.positioned-paint-order
-case	corpus/views	"corpus/views/delete-row-contexts.contract: an authored grouped swipe takes precedence and a cell still expands delete"	refused	layout.positioned-paint-order
-case	corpus/views	"corpus/views/delete-row-contexts.contract: authored and class attributes override a grouped row's layout"	refused	layout.positioned-paint-order
-case	corpus/views	"corpus/views/delete-row-contexts.contract: delete outside an admitted row generates no button"	refused	layout.positioned-paint-order
-case	corpus/views	"corpus/views/delete-rows.contract: a row's delete button runs its action and respects its lock"	refused	layout.positioned-paint-order
+case	corpus/views	"corpus/views/delete-row-components.contract: component props preserve list admission and the generated action"	refused	list.grouped-cells
+case	corpus/views	"corpus/views/delete-row-components.contract: an enum argument is admitted as its string is"	refused	list.grouped-cells
+case	corpus/views	"corpus/views/delete-row-contexts.contract: delete expands through regions in grouped and cell lists"	refused	list.eager-cross-size
+case	corpus/views	"corpus/views/delete-row-contexts.contract: authored attributes override a class's admission and nested lists start their own context"	refused	list.eager-cross-size
+case	corpus/views	"corpus/views/delete-row-contexts.contract: an authored grouped swipe takes precedence and a cell still expands delete"	refused	list.eager-cross-size
+case	corpus/views	"corpus/views/delete-row-contexts.contract: authored and class attributes override a grouped row's layout"	refused	list.eager-cross-size
+case	corpus/views	"corpus/views/delete-row-contexts.contract: delete outside an admitted row generates no button"	refused	list.eager-cross-size
+case	corpus/views	"corpus/views/delete-rows.contract: a row's delete button runs its action and respects its lock"	refused	list.grouped-cells
 case	corpus/views	"corpus/views/each-empty.contract: empty each"	equal
 case	corpus/views	"corpus/views/nested-regions.contract: regions"	equal
 case	corpus/views	"corpus/views/press-on-child.contract: direct dispatch to a label has no press handler"	equal

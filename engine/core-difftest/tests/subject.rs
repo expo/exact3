@@ -440,7 +440,7 @@ fn judge(p: &Pending, reference: &[String], seed: Seed) -> Disposition {
     })
 }
 
-fn prepare(family: String, scripted: Scripted, index: usize) -> Result<Pending, String> {
+fn prepare(family: String, scripted: Scripted, index: usize) -> Result<Pending, Disposition> {
     let case = &scripted.case;
     let compiled = diff::compile(case).unwrap_or_else(|e| panic!("{}: {e}", case.name));
     let plan = Plan::decode(&compiled.encode()).unwrap();
@@ -453,10 +453,13 @@ fn prepare(family: String, scripted: Scripted, index: usize) -> Result<Pending, 
         );
     }
     if let Some((key, _)) = admission.missing.first_key_value() {
-        return Err(key.clone());
+        return Err(Disposition::Refused(key.clone()));
     }
     if !plan.fetches.is_empty() {
-        return Err("oracle.http".into());
+        return Err(Disposition::Refused("oracle.http".into()));
+    }
+    if case.prerendered {
+        return Err(Disposition::Unverified("launch.prerendered".into()));
     }
     let lean = diff::prepare(case, index).unwrap().lean;
     Ok(Pending {
@@ -506,7 +509,7 @@ fn compare_programs() {
         let name = diff::observe::quote(&scripted.case.name);
         assert!(names.insert(name.clone()), "two cases are named {name}");
         match prepare(family.clone(), scripted, pending.len()) {
-            Err(key) => cases.push((family, name, Disposition::Refused(key))),
+            Err(disposition) => cases.push((family, name, disposition)),
             Ok(p) => {
                 cases.push((family, name, Disposition::Equal));
                 pending.push((cases.len() - 1, p));
@@ -551,6 +554,22 @@ fn compare_programs() {
         std::fs::write(path, &ledger).unwrap();
     }
     assert_eq!(ledger, include_str!("programs.tsv"));
+}
+
+#[test]
+fn an_admitted_prerendered_launch_is_unverified() {
+    let mut case = fixture(
+        "prerendered",
+        include_str!("../../../apps/hello/app.contract"),
+    );
+    case.prerendered = true;
+    let Err(disposition) = prepare("fixtures".into(), scripted(case), 0) else {
+        panic!("prerendered case reached the executable oracle");
+    };
+    assert_eq!(
+        disposition,
+        Disposition::Unverified("launch.prerendered".into())
+    );
 }
 
 /// Each seed corrupts what the core hands the subject in the way a disputed
@@ -996,4 +1015,39 @@ fn native_field_handlers_and_missing_handlers_match_lean_dispatch() {
             Some(&exact_plan::Value::Number(2.))
         );
     }
+}
+
+#[test]
+fn review_mirror_reads_typography_and_pointer_events_before_the_next_row() {
+    let plan = contract::compile(
+        r#"component App
+  view
+    column
+      text "spaced" letter-spacing=2 testId="spaced"
+      text "quiet" pointer-events="none" testId="quiet"
+      text "both" letter-spacing=2 pointer-events="none" testId="both"
+      text "next" testId="next"
+"#,
+    )
+    .unwrap();
+    let mut session = exact_core_link::boot(
+        &plan,
+        1,
+        Default::default(),
+        exact_core_plan::StyleColumn::Web,
+    )
+    .unwrap();
+    let mut mirror = mirror::Mirror::default();
+    mirror
+        .apply(&session.take_revision().unwrap().delta.encode().unwrap())
+        .unwrap();
+    let order = mirror.preorder().unwrap();
+    assert_eq!(
+        order.iter().map(|n| n.1).collect::<Vec<_>>(),
+        ["", "spaced", "quiet", "both", "next"]
+    );
+    assert_eq!(mirror.test_id(order[1].0), Some("spaced"));
+    assert_eq!(mirror.test_id(order[2].0), Some("quiet"));
+    assert_eq!(mirror.test_id(order[3].0), Some("both"));
+    assert_eq!(mirror.test_id(order[4].0), Some("next"));
 }

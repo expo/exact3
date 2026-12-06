@@ -15,18 +15,21 @@ pub(crate) struct CollectionSyntax {
 pub const COMPOSITE_KEY: &str = "composite key";
 
 // Keep the census's rows tied to the enum the parser admits and the declaration reports.
-macro_rules! served_forms {
-    ($($(#[$doc:meta])* $form:ident = $word:literal, $example:literal;)*) => {
-        /// A served collection form beyond a one-field key in key order (LLP 1198.001): the
-        /// admission rows whose words the parser reads and whose examples the census parses.
+macro_rules! collection_forms {
+    ($($(#[$doc:meta])* $form:ident = $word:literal $([$($tail:literal),+])?, $example:literal;)*) => {
+        /// Additional collection forms. The parser reads the words and the census parses each example.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum ServedForm { $($(#[$doc])* $form),* }
-        impl ServedForm {
+        pub enum CollectionForm { $($(#[$doc])* $form),* }
+        impl CollectionForm {
             /// Every row, in declaration order.
             pub const ALL: &[Self] = &[$(Self::$form),*];
             /// The word that admits the form where the parser reads it.
             pub const fn word(self) -> &'static str {
                 match self { $(Self::$form => $word),* }
+            }
+            /// The remaining words the parser reads after the first.
+            pub const fn tail(self) -> &'static [&'static str] {
+                match self { $(Self::$form => &[$($($tail),+)?]),* }
             }
             /// A declaration that uses this form and no other.
             pub const fn example(self) -> &'static str {
@@ -36,13 +39,15 @@ macro_rules! served_forms {
     };
 }
 
-served_forms! {
+collection_forms! {
     /// `key (a, b)`: a two-field key, opened after `key`.
     CompositeKey = "(", "collection items: Item key (id, tag) from get()\n  order (id, tag)\n";
     /// `order served`: the rows in the order the reply holds them.
     ServedOrder = "served", "collection items: Item key id from get()\n  order served\n";
     /// `<field> from "<pointer>"`: a field read at a JSON Pointer inside its row.
     MappedField = "from", "collection items: Item key id from get()\n  order (id)\n  name from \"/meta/name\"\n";
+    /// An account owns these rows and they remain sealed after sign-out.
+    AccountPartition = "partition" ["account", "keep-sealed"], "collection items: Item key id origin\n  order (id)\n  partition account keep-sealed\n";
 }
 
 /// One argument of a source line.
@@ -112,6 +117,13 @@ pub struct CollectionFieldPath {
     pub pointer_span: Span,
 }
 
+/// An origin partition sealed for its account at sign-out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CollectionPartition {
+    /// The partition clause's range.
+    pub span: Span,
+}
+
 /// One collection and its single order (LLP 1172.026.006): its rows are the origin's, or a
 /// declared source's when it is served.
 #[derive(Debug, Clone, PartialEq)]
@@ -142,6 +154,8 @@ pub struct CollectionDecl {
     pub origin_span: Span,
     /// A served collection's source; none for an origin collection.
     pub served: Option<ServedFrom>,
+    /// Whether the origin belongs to an account.
+    pub partition: Option<CollectionPartition>,
     /// The authored first key field.
     pub key_span: Span,
     /// Per-field JSON Pointer mappings declared inside a served collection block.
@@ -149,9 +163,9 @@ pub struct CollectionDecl {
 }
 
 impl CollectionDecl {
-    /// The served forms the declaration uses. Every field and every row is named, so a field
+    /// The additional forms the declaration uses. Every field and every row is named, so a field
     /// added for a new form is classified here, as a row, before the crate compiles.
-    pub fn forms(&self) -> Vec<ServedForm> {
+    pub fn forms(&self) -> Vec<CollectionForm> {
         let Self {
             name: _,
             shape: _,
@@ -166,15 +180,17 @@ impl CollectionDecl {
             span: _,
             origin_span: _,
             served: _,
+            partition,
             key_span: _,
             field_paths,
         } = self;
-        let uses = |form: &ServedForm| match form {
-            ServedForm::CompositeKey => second_key.is_some(),
-            ServedForm::ServedOrder => *order_served,
-            ServedForm::MappedField => !field_paths.is_empty(),
+        let uses = |form: &CollectionForm| match form {
+            CollectionForm::CompositeKey => second_key.is_some(),
+            CollectionForm::ServedOrder => *order_served,
+            CollectionForm::MappedField => !field_paths.is_empty(),
+            CollectionForm::AccountPartition => partition.is_some(),
         };
-        ServedForm::ALL.iter().copied().filter(uses).collect()
+        CollectionForm::ALL.iter().copied().filter(uses).collect()
     }
 }
 

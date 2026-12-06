@@ -18,6 +18,12 @@ pub struct BoxStyle {
     /// Declares a direction, or a text alignment.
     directed: bool,
     aligned: bool,
+    computed_block_offset: bool,
+    computed_limit: bool,
+    /// A size, margin, padding or border that can change after mount: a root carrying
+    /// one cannot be proven to keep the viewport's geometry.
+    computed_root_edge: bool,
+    grid_columns: Option<u32>,
 }
 
 pub struct BindingUse<'a> {
@@ -25,6 +31,7 @@ pub struct BindingUse<'a> {
     pub style: Option<(P, Option<V>)>,
     /// Whether this box, text or paint declaration can change after mount.
     pub computed: Option<bool>,
+    pub computed_block_offset: bool,
     pub text: bool,
     /// The declaration is authored, not a default the compiler wrote.
     pub written: bool,
@@ -37,6 +44,7 @@ pub struct BoxKind {
     pub control: bool,
     pub field: bool,
     pub image: bool,
+    pub metadata: bool,
 }
 impl BoxStyle {
     /// Check declarations in wire order, before constructing the retained layout.
@@ -47,7 +55,8 @@ impl BoxStyle {
         mut gap: impl FnMut(alloc::string::String),
     ) -> Self {
         let mut result = Self {
-            leaf: kind.text || kind.image,
+            // A Head carries metadata, not boxes: nothing is laid out or painted under it.
+            leaf: kind.text || kind.image || kind.metadata,
             text: kind.text,
             button: kind.button,
             captioned: kind.button || kind.button_box,
@@ -59,6 +68,7 @@ impl BoxStyle {
         }
         let mut styles = alloc::collections::BTreeMap::new();
         for b in bindings {
+            result.computed_block_offset |= b.computed_block_offset;
             if let Some(computed) = b.computed {
                 if styles
                     .insert(b.name, computed)
@@ -68,6 +78,8 @@ impl BoxStyle {
                 }
             }
             if let Some((p, v)) = b.style {
+                result.computed_limit |= p.limit().is_some() && b.computed == Some(true);
+                result.computed_root_edge |= b.computed == Some(true) && viewport_edge(p);
                 if p == P::COLOR {
                     result.literal_colour = Some(matches!(v, Some(V::Color(_))));
                 }
@@ -96,6 +108,9 @@ impl BoxStyle {
                 }
             }
         }
+        if kind.metadata {
+            result.style.display = crate::style_ir::Display::None;
+        }
         if kind.image && !result.sized_image() {
             gap("layout.image-intrinsics".into());
         }
@@ -113,6 +128,9 @@ impl BoxStyle {
     }
 
     pub fn apply(&mut self, property: P, value: V) {
+        if let (P::GRID_COLUMNS, V::GridColumns(id)) = (property, value) {
+            self.grid_columns = Some(id);
+        }
         self.style.apply_box(property, value);
     }
 
@@ -152,39 +170,101 @@ pub fn caption_gaps(
 /// unpositioned boxes of its stacking context, and the scene orders a box among its
 /// siblings only: under a parent that is neither a root nor positioned, a later box
 /// outside that parent would paint over it.
+pub enum PositionedGap {
+    PaintOrder,
+    ViewportGeometry { constrained: bool },
+}
+
 pub fn paint_gaps(
     boxes: &[BoxStyle],
     layout_parent: impl Fn(usize) -> Option<usize>,
-    mut gap: impl FnMut(usize),
+    mut gap: impl FnMut(usize, PositionedGap),
 ) {
     for (node, b) in boxes.iter().enumerate() {
         if !b.style.relative {
             continue;
         }
-        if let Some(p) = layout_parent(node) {
-            if layout_parent(p).is_some() && !boxes[p].style.relative {
-                gap(node);
-            }
+        let geometry = viewport_containing_block(boxes, node, &layout_parent);
+        if matches!(
+            geometry,
+            Some(PositionedGap::ViewportGeometry { constrained: true })
+        ) || layout_parent(node)
+            .is_some_and(|p| layout_parent(p).is_some() && !boxes[p].style.relative)
+        {
+            gap(node, geometry.unwrap_or(PositionedGap::PaintOrder));
         }
     }
 }
 
+/// The declarations the viewport geometry test reads of a root.
+fn viewport_edge(p: P) -> bool {
+    matches!(p, P::WIDTH | P::HEIGHT | P::PADDING | P::BORDER)
+        || p.margin_side().is_some()
+        || p.padding_side().is_some()
+        || p.border_width_side().is_some()
+        || p.border_style_side().is_some()
+}
+
+/// The solvers use the viewport for an absolute box with no positioned ancestor.
+/// The current engine uses the document root. This gap is geometry, independent
+/// of the ranks the scene can express for either layout.
+fn viewport_containing_block(
+    boxes: &[BoxStyle],
+    node: usize,
+    parent: impl Fn(usize) -> Option<usize>,
+) -> Option<PositionedGap> {
+    if boxes[node].style.position != 2 {
+        return None;
+    }
+    let mut at = parent(node);
+    for _ in 0..=super::MAX_LAYOUT_DEPTH {
+        let id = at?;
+        let root = &boxes[id];
+        let style = &root.style;
+        if style.relative {
+            return None;
+        }
+        at = parent(id);
+        if at.is_none() {
+            // An edge or limit that can change after mount cannot be proven to keep
+            // the viewport's geometry, even along a chain of only children.
+            let constrained =
+                root.computed_limit || root.computed_root_edge || style.limits != [[V::Auto; 2]; 2];
+            let viewport = !constrained
+                && style.width == V::Percent(10_000)
+                && style.height == V::Percent(10_000)
+                && style.margin == [V::Length(0); 4]
+                && style.padding == [V::Length(0); 4]
+                && style.painted_border() == [0.; 4];
+            return (!viewport).then_some(PositionedGap::ViewportGeometry { constrained });
+        }
+    }
+    None
+}
+
 /// The boxes a solver refuses, where the plan states them, under the key the
-/// solver's refusal carries across the seam: a grid with more in-flow children than
-/// the grid solver has tracks, and an absolutely positioned box with its own
+/// solver's refusal carries across the seam: a grid whose auto-placement exceeds an
+/// axis's track limit, and an absolutely positioned box with its own
 /// block-axis alignment in a block, which no block frame aligns. Children a region
 /// repeats are counted when they are made, by the solver.
 pub fn solver_gaps(
     boxes: &[BoxStyle],
     layout_parent: impl Fn(usize) -> Option<usize>,
+    grid_columns: impl Fn(u32) -> Option<usize>,
     mut gap: impl FnMut(&'static str),
 ) {
-    use super::{driver::LayoutRefusalKey as Key, GRID_TRACK_LIMIT};
+    use super::driver::LayoutRefusalKey as Key;
     use crate::style_ir::Display;
     let mut in_flow = alloc::vec![0usize; boxes.len()];
     for (node, b) in boxes.iter().enumerate() {
         let parent = layout_parent(node);
         let absolute = b.style.position == 2;
+        if b.style.position == 1
+            && b.computed_block_offset
+            && parent.is_some_and(|p| boxes[p].style.height == V::Auto)
+        {
+            gap("layout.positioned-percent-block-offset");
+        }
         if let Some(p) = parent.filter(|_| !absolute && b.style.display != Display::None) {
             in_flow[p] += 1;
         }
@@ -196,10 +276,24 @@ pub fn solver_gaps(
         }
     }
     for (node, b) in boxes.iter().enumerate() {
-        if b.style.display == Display::Grid && in_flow[node] > GRID_TRACK_LIMIT {
-            gap(Key::GridTrackLimit.key());
+        if b.style.display == Display::Grid {
+            // The admitted grid subset auto-flows in rows and can declare columns.
+            let columns = b.grid_columns.and_then(&grid_columns).unwrap_or(0);
+            if grid_track_limit(in_flow[node], [columns, 0], 0) {
+                gap(Key::GridTrackLimit.key());
+            }
         }
     }
+}
+
+fn grid_track_limit(children: usize, mut tracks: [usize; 2], minor: usize) -> bool {
+    if children != 0 {
+        tracks[minor] = tracks[minor].max(1);
+        tracks[1 - minor] = tracks[1 - minor].max(children.div_ceil(tracks[minor]));
+    }
+    tracks
+        .into_iter()
+        .any(|count| count > super::GRID_TRACK_LIMIT)
 }
 
 /// Check a validated acyclic tree, including parents with repeated children.
@@ -291,6 +385,7 @@ mod tests {
             control: false,
             field: false,
             image: false,
+            metadata: false,
         };
         BoxStyle::inspect(kind, true, core::iter::empty(), |_| {}).style
     }
@@ -300,7 +395,7 @@ mod tests {
         parent: impl Fn(usize) -> Option<usize>,
     ) -> Vec<&'static str> {
         let mut keys = Vec::new();
-        solver_gaps(boxes, parent, |key| keys.push(key));
+        solver_gaps(boxes, parent, |_| None, |key| keys.push(key));
         keys
     }
 
@@ -325,6 +420,15 @@ mod tests {
         let mut block = vec![boxed(&[])];
         block.extend((0..=limit).map(|_| boxed(&[])));
         assert!(solver_keys(&block, |node| (node != 0).then_some(0)).is_empty());
+    }
+
+    #[test]
+    fn auto_placement_wraps_on_the_explicit_tracks_of_the_minor_axis() {
+        let limit = super::super::GRID_TRACK_LIMIT;
+        for (tracks, minor) in [([2, 0], 0), ([0, 2], 1)] {
+            assert!(!grid_track_limit(limit * 2, tracks, minor));
+            assert!(grid_track_limit(limit * 2 + 1, tracks, minor));
+        }
     }
 
     #[test]

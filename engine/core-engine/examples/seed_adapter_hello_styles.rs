@@ -7,6 +7,9 @@ fn main() {
         property_mask: 128,
         styles: Some(&exact_core_plan::StyleUnit {
             borders: Some(exact_core_plan::read_border),
+            grid: None,
+            typography: None,
+            insets: None,
             named: Some(exact_core_plan::NAMED_STYLES),
             bind: Some(exact_core_plan::bind_style),
             paint: Some(&exact_core_plan::paint::FIXED),

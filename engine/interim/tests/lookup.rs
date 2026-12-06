@@ -227,3 +227,57 @@ fn seeded_a_lookup_returning_only_the_first_list_items_node_is_refused() {
     );
     assert!(!feed.wrong.is_empty());
 }
+
+#[test]
+fn inspection_joins_each_compiled_node_to_its_own_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    let source = r#"use Badge from "./badge.contract"
+component App
+  view
+    column
+      Badge(label="a")
+      Badge(label="b")
+      Badge(label="c")
+"#;
+    let declaration =
+        "component Badge\n  props\n    label: string\n  view\n    text label testId=label\n";
+    std::fs::write(&entry, source).unwrap();
+    std::fs::write(dir.path().join("badge.contract"), declaration).unwrap();
+    let (plan, _) = contract::compile_path_mapped(&entry).unwrap();
+    assert_eq!(plan.component_defs.len(), 1);
+    let mut engine = Interim::new(&entry, 1).unwrap();
+    engine.open("/").unwrap();
+    let mut first = None;
+    for (use_id, id) in ["a", "b", "c"].into_iter().enumerate() {
+        let Answered::Node(Some(node)) =
+            engine.sync(Question::Find { test_id: id.into() }).unwrap()
+        else {
+            panic!("the driver did not find {id}");
+        };
+        let Answered::Site(site) = engine.sync(Question::Site { node }).unwrap() else {
+            panic!("inspection did not find {id}");
+        };
+        let Answered::Texts(files) = engine.sync(Question::Sources).unwrap() else {
+            panic!("inspection did not name the sources");
+        };
+        assert_eq!(files[site.source.file as usize], "badge.contract");
+        assert_eq!(
+            &declaration[site.source.start as usize..site.source.end as usize],
+            "text label testId=label"
+        );
+        let use_site = site.instance.expect("compiled instance location");
+        let matches = |site: &ComponentUseSource| {
+            site.use_id as usize == use_id
+                && files[site.source.file as usize] == "app.contract"
+                && source.get(site.source.start as usize..site.source.end as usize)
+                    == Some(format!("Badge(label=\"{id}\")").as_str())
+        };
+        assert!(matches(&use_site), "{id}: {use_site:?}");
+        if let Some(first) = &first {
+            assert!(!matches(first), "first-use inspection seed escaped");
+        } else {
+            first = Some(use_site);
+        }
+    }
+}

@@ -50,6 +50,12 @@ struct Lease {
 }
 
 impl<S: Store> Engine<'_, S> {
+    /// Reads one settled window at a head already checked by the paged port.
+    pub(crate) fn read_at_head(&self, demand: &Demand, head: u64) -> Result<View, Refusal> {
+        let reader = Reader::new(self, demand)?;
+        self.fence(run::read(&reader, demand, None, false, head))
+    }
+
     /// Opens one lease under the native caller's default grant.
     pub fn open(&mut self, demand: Demand) -> Result<Receipt, Refusal> {
         self.open_for(0, demand)

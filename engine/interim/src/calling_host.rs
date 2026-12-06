@@ -72,8 +72,36 @@ impl<S: Answering> Calling<S> {
         viewport: Viewport,
         links: SelectedLinks<S>,
     ) -> Result<Self, String> {
-        let platform: std::rc::Rc<dyn StyledPlatform> = platform.into();
         let plan = links.decode_plan(plan)?;
+        Self::from_styled_program::<INPUTS>(plan.into(), session, platform, viewport, links)
+    }
+
+    /// [`Self::from_styled_plan_selected`] of a plan an origin admitted, with
+    /// the account classification requirement its admission computed: the
+    /// boot reads it and computes none ([`exact_runner::Program::admitted`]).
+    #[inline(always)]
+    pub fn from_styled_plan_admitted<const INPUTS: bool>(
+        plan: &[u8],
+        needs_account_classification: bool,
+        session: u64,
+        platform: Box<dyn StyledPlatform>,
+        viewport: Viewport,
+        links: SelectedLinks<S>,
+    ) -> Result<Self, String> {
+        let plan = links.decode_plan(plan)?;
+        let program = exact_runner::Program::admitted(plan, needs_account_classification);
+        Self::from_styled_program::<INPUTS>(program, session, platform, viewport, links)
+    }
+
+    #[inline(always)]
+    fn from_styled_program<const INPUTS: bool>(
+        plan: exact_runner::Program,
+        session: u64,
+        platform: Box<dyn StyledPlatform>,
+        viewport: Viewport,
+        links: SelectedLinks<S>,
+    ) -> Result<Self, String> {
+        let platform: std::rc::Rc<dyn StyledPlatform> = platform.into();
         Interim::planned(
             plan,
             session,

@@ -9,22 +9,44 @@ license.workspace = true
 description = "Terminal host: CoreEngine + exact-scene painted into character cells, headless or in a terminal"
 publish = false
 
+[features]
+default = []
+# Runtime dynamic link admission (`Host::boot` via `exact_core_link::terminal()`).
+# Product-linked terminal binaries omit this feature so `exact-core-link` and the
+# runtime style parser are never linked (P9).
+dynamic-links = ["dep:exact-core-link"]
+# Headless `vt100` terminal emulator harness for verification tests.
+vt = ["dep:vt100"]
+# Markdown inline/block styling via `exact-markdown`.
+markdown = ["dep:exact-markdown"]
+# PNG file decoding and kitty/iTerm2 base64 inline image encoding.
+png-images = ["dep:png", "dep:base64"]
+# Stateless TypeScript/JS module carrier over `ibex3` (`exact_terminal::IbexModule`).
+ibex = ["dep:exact-js-api", "dep:exact-js-ibex", "dep:exact-js-value"]
+
 [dependencies]
+exact-core = { path = "../../engine/core" }
 exact-core-engine = { path = "../../engine/core-engine" }
-exact-core-link = { path = "../../engine/core-link" }
+exact-core-eval = { path = "../../engine/core-eval" }
+exact-core-fetch = { path = "../../engine/core-fetch" }
+exact-core-layout = { path = "../../engine/core-layout" }
+exact-core-link = { path = "../../engine/core-link", optional = true }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-engine-api = { path = "../../engine/api" }
-exact-markdown = { path = "../../markdown" }
+exact-js-api = { path = "../../js/api", optional = true }
+exact-js-ibex = { path = "../../js/ibex", optional = true }
+exact-js-value = { path = "../../js/value", optional = true }
+exact-markdown = { path = "../../markdown", optional = true }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }
 exact-style-api = { path = "../../engine/style/api" }
-base64 = "0.22"
-png = "0.17"
+base64 = { version = "0.22", optional = true }
+png = { version = "0.17", optional = true }
 smol_str = "0.2.2"
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
 vte = "0.15"
-vt100 = "0.15"
+vt100 = { version = "0.15", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -33,3 +55,4 @@ signal-hook = { version = "0.3", default-features = false }
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
+exact-terminal = { path = ".", features = ["dynamic-links", "vt", "markdown", "png-images", "ibex"] }

@@ -4,7 +4,7 @@ use super::*;
 #[allow(unused_imports)]
 use crate::vocab::no_std_prelude::*;
 
-impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn action(&mut self, id: ActionsId, params: &[Value]) -> Result<(), ActionError> {
         self.invoke(id, params, Context::default(), |_, _| Ok(()))
             .map(drop)

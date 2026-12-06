@@ -9,6 +9,8 @@ pub use origin::{OriginLinks, ProjectedOrigin};
 mod pages;
 mod point;
 mod reclaim;
+mod served_page;
+pub use served_page::{Checkpoint, PagedCollection, PreparedPages, ServedPages};
 pub mod storage;
 pub use window::View;
 mod tickets;
@@ -21,7 +23,7 @@ use exact_collection_api::{
     DescriptorError, Durability, RecordEdit, Refusal, Resume, Row, SourceId, SourceState, Span,
     Ticket, Value,
 };
-use exact_store_api::{Batch as StoreBatch, Refusal as StoreRefusal, Store};
+use exact_store_api::{Batch as StoreBatch, Refusal as StoreRefusal, Store, StoreRead};
 use std::{
     cell::{Cell, RefCell},
     ops::Deref,
@@ -269,10 +271,55 @@ enum Prepared {
     Commit(StoreBatch, Ack, reclaim::Jobs, tickets::TicketEdits),
 }
 
+/// A checked collection open and its pending layout changes.
+pub struct PreparedOpen<'a> {
+    schema: &'a Descriptor<'a>,
+    jobs: reclaim::Jobs,
+    layout: Option<(CollectionId, StoreBatch)>,
+}
+
+impl<'a> PreparedOpen<'a> {
+    pub fn flat(
+        schema: &'a Descriptor<'a>,
+        store: &dyn StoreRead,
+    ) -> Result<Self, DescriptorError> {
+        schema.validate()?;
+        Self::read::<false>(schema, store)
+    }
+
+    fn read<const ALLOW_LOCAL: bool>(
+        schema: &'a Descriptor<'a>,
+        store: &dyn StoreRead,
+    ) -> Result<Self, DescriptorError> {
+        served_page::check_flat_sources(schema, store)?;
+        let jobs = reclaim::load(schema, store)
+            .map_err(|(id, error)| DescriptorError::OpenStore(id, error))?;
+        let layout = layout::prepare::<ALLOW_LOCAL>(schema, store)?;
+        Ok(Self {
+            schema,
+            jobs,
+            layout,
+        })
+    }
+
+    pub fn take_layout(&mut self) -> Option<StoreBatch> {
+        self.layout.take().map(|(_, batch)| batch)
+    }
+
+    /// Install the prepared layout using the writable handle from the same lease.
+    pub fn attach<S: Store>(self, mut store: S) -> Result<Engine<'a, S>, DescriptorError> {
+        if let Some((id, batch)) = self.layout {
+            store
+                .commit(&batch, exact_store_api::Durability::Strict)
+                .map_err(|e| DescriptorError::OpenStore(id, store_refusal(e)))?;
+        }
+        Ok(Engine::from_store(self.schema, store, self.jobs, None))
+    }
+}
+
 impl<'a, S: Store> Engine<'a, S> {
     pub fn new(schema: &'a Descriptor<'a>, store: S) -> Result<Self, DescriptorError> {
-        schema.validate()?;
-        Self::open_partition::<false>(schema, store)
+        PreparedOpen::flat(schema, &store)?.attach(store)
     }
 
     /// Opens a native partition with resident collections owned by the caller.
@@ -281,17 +328,7 @@ impl<'a, S: Store> Engine<'a, S> {
         store: S,
     ) -> Result<Self, DescriptorError> {
         schema.validate_with_local_collections()?;
-        Self::open_partition::<true>(schema, store)
-    }
-
-    fn open_partition<const ALLOW_LOCAL: bool>(
-        schema: &'a Descriptor<'a>,
-        mut store: S,
-    ) -> Result<Self, DescriptorError> {
-        let jobs = reclaim::load(schema, &store)
-            .map_err(|(id, error)| DescriptorError::OpenStore(id, error))?;
-        layout::open::<_, ALLOW_LOCAL>(schema, &mut store)?;
-        Ok(Self::from_store(schema, store, jobs, None))
+        PreparedOpen::read::<true>(schema, &store)?.attach(store)
     }
 
     fn from_store(

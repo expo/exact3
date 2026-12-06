@@ -3,13 +3,16 @@ use super::State;
 use crate::{Carries, Provenance, Resolved};
 use exact_engine_api::{Answered, Question};
 use exact_session_host::selection::{
-    Absence, Found, Identity, Place, PresentedNode, Query, Selection, Target,
+    Absence, Identity, Place, PresentedNode, Query, Selected, Selection, SourceIdentity,
+    StaleSelection, Target,
 };
 
 struct Edit {
     after: (usize, usize),
     digest: u64,
     mount: Option<Identity>,
+    caller_graph: Option<String>,
+    plan_digest: Option<[u8; 32]>,
 }
 
 #[derive(Default)]
@@ -28,13 +31,24 @@ impl History {
         self.0.last().and_then(|edit| edit.mount.as_ref())
     }
 
-    pub(super) fn push(&mut self, after: (usize, usize), mount: Option<Identity>) {
+    fn push(
+        &mut self,
+        after: (usize, usize),
+        mount: Option<Identity>,
+        caller_graph: Option<String>,
+        plan_digest: Option<[u8; 32]>,
+    ) {
         let prior = self.0.last().map_or(0, |edit| edit.digest);
         let digest = crate::digest(prior, format!("{after:?} {mount:?}").as_bytes());
+        let digest = caller_graph.as_deref().map_or(digest, |revision| {
+            crate::digest(digest, revision.as_bytes())
+        });
         self.0.push(Edit {
             after,
             digest,
             mount,
+            caller_graph,
+            plan_digest,
         });
     }
 
@@ -57,6 +71,33 @@ impl History {
 }
 
 impl<E: Carries + Resolved + Provenance> State<E> {
+    pub(super) fn locate_mounted(
+        &self,
+        mut place: exact_session_host::SourcePosition,
+        revision: &str,
+    ) -> Result<crate::api::Answer, crate::api::Refused> {
+        let refuse = |message| crate::api::Refused::new(crate::api::Code::EditRefused, message);
+        if revision.starts_with("contract:") {
+            let current = self
+                .engine
+                .development_locations()
+                .and_then(|(table, _)| table.contract_revision());
+            if current != Some(revision) {
+                return Err(refuse(format!(
+                    "{}: the source differs from the mounted publication; reopen the app",
+                    place.file
+                )));
+            }
+        } else if !revision.is_empty() {
+            self.authored()
+                .map_err(refuse)?
+                .verify(revision, &place.file)
+                .map_err(refuse)?;
+        }
+        place.resolve_column(|file| self.authored().ok()?.text(file));
+        Ok(crate::api::Answer::Located(self.engine.mounted_at(&place)))
+    }
+
     pub(super) fn style_selection(
         &mut self,
     ) -> Result<(String, crate::edit::SelectedSite), exact_diag::Diagnostic> {
@@ -73,7 +114,10 @@ impl<E: Carries + Resolved + Provenance> State<E> {
             .app
             .as_deref()
             .ok_or_else(|| no_selection("The session holds no app"))?;
-        selected_site(app, selected, file, &site, None)
+        let held = self.mounted_identity(&selected).map_err(no_selection)?;
+        let (label, mut site) = selected_site(app, selected, file, &site, None)?;
+        site.held = Some(held);
+        Ok((label, site))
     }
 
     pub(super) fn show(
@@ -105,67 +149,138 @@ impl<E: Carries + Resolved + Provenance> State<E> {
         Ok(Some((texts, selection)))
     }
 
+    fn shifted_selection(
+        &self,
+    ) -> Result<Option<(Identity, Option<&str>, Option<[u8; 32]>)>, StaleSelection> {
+        let Some(recorded) = self.selection.0.last() else {
+            return Ok(None);
+        };
+        let Some(mut identity) = recorded.mount.clone() else {
+            return Ok(None);
+        };
+        let mut caller_graph = recorded.caller_graph.as_deref();
+        let edits = self
+            .source_shifts
+            .partition_point(|(after, _)| *after <= recorded.after.1);
+        for (_, shift) in &self.source_shifts[edits..] {
+            // An edit made through this selection proved it at the edit's own sources,
+            // which may differ from the recorded ones only in comments.
+            if let Some((held, graph)) = shift.held() {
+                identity = held.clone();
+                caller_graph = graph.as_deref();
+            }
+            caller_graph = caller_graph.map(|revision| shift.advance_graph(revision));
+            shift.apply(&mut identity)?;
+        }
+        Ok(Some((identity, caller_graph, recorded.plan_digest)))
+    }
+
     pub(super) fn select(&mut self, query: Query) -> Result<Selection, String> {
         let current = self.selection.current();
+        let mut changed_graph = None;
+        let mut plan_digest = None;
         let (target, held) = match query {
             Query::Select(target) => (Some(target), None),
             Query::Current => {
-                let Some(identity) = current else {
-                    return Ok(Selection::unselected());
+                let (mut identity, caller_graph, selected_plan) = match self.shifted_selection() {
+                    Ok(Some(held)) => held,
+                    Ok(None) => return Ok(Selection::unselected()),
+                    Err(stale) => return Ok(Selection::Stale(stale)),
                 };
-                let mut identity = identity.clone();
-                let cursor = self
-                    .selection
-                    .0
-                    .last()
-                    .expect("a held selection has an event")
-                    .after
-                    .1;
-                let edits = self
-                    .source_shifts
-                    .partition_point(|(after, _)| *after <= cursor);
-                for (_, shift) in &self.source_shifts[edits..] {
-                    if let Err(stale) = shift.apply(&mut identity) {
-                        return Ok(Selection::Stale(stale));
-                    }
-                }
+                plan_digest = selected_plan;
                 let sources = self.authored()?;
-                let place = match sources.resolve(&identity) {
+                let changed =
+                    caller_graph.filter(|revision| *revision != sources.contract_revision());
+                if let Some((revision, caller)) = changed.zip(identity.call.as_ref()) {
+                    changed_graph = Some(StaleSelection::use_changed(
+                        &caller.place,
+                        revision,
+                        sources.contract_revision(),
+                    ));
+                }
+                identity.place = match sources.resolve(&identity) {
                     Ok(place) => place,
                     Err(stale) => return Ok(Selection::Stale(stale)),
                 };
-                (None, Some((identity.keys, place)))
+                (None, Some(identity))
             }
             Query::Deselect => {
                 if current.is_some() {
                     self.selection
-                        .push((self.journal.len(), self.between.len()), None);
+                        .push((self.journal.len(), self.between.len()), None, None, None);
                 }
                 return Ok(Selection::unselected());
             }
         };
-        let picked = self.selected_node(target.as_ref(), held.as_ref())?;
+        let picked =
+            self.selected_node(target.as_ref(), held.as_ref(), changed_graph, plan_digest)?;
         if target.is_some() {
             if let Selection::Mounted(selected) = &picked {
-                let identity = self
-                    .authored()?
-                    .identity(
-                        selected.place.clone(),
-                        selected
-                            .node
-                            .keys
-                            .clone()
-                            .expect("a selected node has row keys"),
-                        selected.node.test_id.as_deref(),
-                    )
-                    .ok_or("the declaration's source is absent; reopen the app")?;
-                if self.selection.current() != Some(&identity) {
-                    self.selection
-                        .push((self.journal.len(), self.between.len()), Some(identity));
+                let (identity, caller_graph) = self.mounted_identity(selected)?;
+                let plan_digest = identity
+                    .use_id
+                    .and_then(|_| self.engine.development_locations())
+                    .map(|(table, _)| table.plan_digest());
+                if !self.selection.0.last().is_some_and(|last| {
+                    last.mount.as_ref() == Some(&identity)
+                        && last.caller_graph == caller_graph
+                        && last.plan_digest == plan_digest
+                }) {
+                    self.selection.push(
+                        (self.journal.len(), self.between.len()),
+                        Some(identity),
+                        caller_graph,
+                        plan_digest,
+                    );
                 }
             }
         }
         Ok(picked)
+    }
+
+    /// The authored identity of a mounted selection at the current sources, with the
+    /// graph revision its caller was proved against.
+    pub(super) fn mounted_identity(
+        &self,
+        selected: &Selected,
+    ) -> Result<(Identity, Option<String>), String> {
+        let sources = self.authored()?;
+        let mut identity = sources
+            .identity(
+                selected.place.clone(),
+                selected
+                    .node
+                    .keys
+                    .clone()
+                    .expect("a selected node has row keys"),
+                selected.node.test_id.as_deref(),
+            )
+            .ok_or("the declaration's source is absent; reopen the app")?;
+        identity.use_id = selected.node.use_id;
+        if let Some(use_id) = identity.use_id {
+            let caller = self
+                .engine
+                .development_locations()
+                .and_then(|locations| caller_place(locations, use_id))
+                .and_then(|place| sources.caller(place))
+                .ok_or("the component use has no authored site; reopen the app")?;
+            identity.call = Some(caller);
+            identity.enclosing = self.enclosing_callers(use_id)?;
+        }
+        let caller_graph = identity
+            .use_id
+            .map(|_| sources.contract_revision().to_owned());
+        Ok((identity, caller_graph))
+    }
+
+    fn enclosing_callers(&self, use_id: u32) -> Result<Option<Vec<SourceIdentity>>, String> {
+        let sources = self.authored()?;
+        Ok(self.engine.enclosing_callers(use_id).and_then(|places| {
+            places
+                .into_iter()
+                .map(|place| sources.caller(place))
+                .collect()
+        }))
     }
 
     fn authored(&self) -> Result<&crate::authored::Sources, String> {
@@ -179,13 +294,37 @@ impl<E: Carries + Resolved + Provenance> State<E> {
     fn selected_node(
         &mut self,
         target: Option<&Target>,
-        held: Option<&(Vec<String>, Place)>,
+        held: Option<&Identity>,
+        changed_graph: Option<StaleSelection>,
+        plan_digest: Option<[u8; 32]>,
     ) -> Result<Selection, String> {
         while self.engine.run() != exact_engine_api::Verdict::Idle {}
         self.absorb(None);
-        let scene = self.engine.scene();
-        let (keys, place) = if let Some(target) = target {
-            let mut candidates = scene.iter().filter(|node| target.matches(node));
+        let Some(locations) = self.engine.development_locations() else {
+            return Ok(Selection::Absent {
+                reason: Absence::NotMounted,
+            });
+        };
+        let (table, _) = locations;
+        let use_id = match held {
+            Some(identity) => {
+                match self.held_use(identity, locations, changed_graph, plan_digest)? {
+                    Ok(id) => id,
+                    Err(stale) => return Ok(Selection::Stale(stale)),
+                }
+            }
+            None => None,
+        };
+        #[cfg(test)]
+        if self.seed_selection_rescan {
+            let _ = self.engine.resolved()?;
+        }
+        let scene = self.engine.selection_scene();
+        let (keys, place, use_id) = if let Some(target) = target {
+            let mut candidates = scene
+                .iter()
+                .map(|(node, _)| node)
+                .filter(|node| target.matches(node));
             let picked = match (candidates.next(), candidates.next()) {
                 (None, _) => {
                     return Ok(Selection::Absent {
@@ -199,84 +338,127 @@ impl<E: Carries + Resolved + Provenance> State<E> {
                 }
                 (Some(picked), None) => picked,
             };
-            let node = picked
-                .node
-                .ok_or("no engine node; open a development build")?;
-            let (file, site) = self.site_of(node)?;
+            let at = table
+                .get(0, picked.site)
+                .ok_or("node has no authored site; open a development build")?;
+            let [start, end] = at.range;
+            let place = Place {
+                file: at.path.clone(),
+                start,
+                end,
+            };
             let keys = picked
                 .keys
                 .clone()
                 .ok_or("the selected node has no row keys; reopen the app")?;
-            (keys, Place::at(file, &site))
+            (keys, place, picked.use_id)
         } else {
-            held.expect("a current read carries a declaration").clone()
+            let held = held.expect("a current read carries a declaration");
+            (held.keys.clone(), held.place.clone(), use_id)
         };
-        let mut sites = std::collections::BTreeMap::new();
-        let matching: Vec<_> = scene
-            .iter()
-            .filter(|node| {
-                node.keys.as_ref() == Some(&keys)
-                    && sites
-                        .entry(node.site)
-                        .or_insert_with(|| {
-                            let (file, site) = self.site_of(node.node?).ok()?;
-                            Some(Place::at(file, &site))
-                        })
-                        .as_ref()
-                        == Some(&place)
+        let sites: std::collections::HashSet<_> = table
+            .node_locations()
+            .filter_map(|(id, at)| {
+                #[cfg(test)]
+                self.count_selection_work(0);
+                (at.path == place.file && at.range == [place.start, place.end]).then_some(id)
             })
             .collect();
-        let picked = match self.authored_node(&matching)? {
-            Ok(node) => node.clone(),
-            Err(reason) => return Ok(Selection::Absent { reason }),
-        };
-        let node = picked
-            .node
-            .ok_or("no engine node; open a development build")?;
-        let (file, site) = self.site_of(node)?;
-        let revision = self.authored()?.revision().to_owned();
-        Selection::from_read(
-            Ok(Found {
-                node: picked,
-                file,
-                site,
-                source_revision: revision,
-                identity: None,
-            }),
-            self.seen.presented,
-        )
-    }
-    /// Several rows of one declaration can be emitted together, as with button shorthand.
-    /// A generated descendant represents its closest matching authored ancestor.
-    fn authored_node<'a>(
-        &self,
-        matching: &[&'a exact_engine_api::Mounted],
-    ) -> Result<Result<&'a exact_engine_api::Mounted, Absence>, String> {
-        match matching {
-            [] => return Ok(Err(Absence::NotMounted)),
-            [node] => return Ok(Ok(node)),
-            _ => {}
-        }
-        let Some(tables) = self.engine.resolved()? else {
-            return Ok(Err(Absence::Ambiguous));
-        };
-        let ids: std::collections::HashSet<_> =
-            matching.iter().filter_map(|node| node.node).collect();
-        let mut nested = std::collections::HashSet::new();
-        for item in tables.items {
-            let node = item.node.node;
-            if ids.contains(&node) || nested.contains(&node) {
-                nested.extend(item.children);
+        let mut picked = None;
+        let mut matching_ancestry = std::collections::HashSet::new();
+        // Preorder lets a generated descendant inherit the match of its authored ancestor.
+        for (node, parent) in scene {
+            #[cfg(test)]
+            self.count_selection_work(1);
+            let matches = node.use_id == use_id
+                && node.keys.as_ref() == Some(&keys)
+                && sites.contains(&node.site);
+            let nested = parent.is_some_and(|id| matching_ancestry.contains(&id));
+            if nested || matches {
+                matching_ancestry.extend(node.node);
+            }
+            if matches && !nested && picked.replace(node).is_some() {
+                return Ok(Selection::Absent {
+                    reason: Absence::Ambiguous,
+                });
             }
         }
-        let mut roots = matching
-            .iter()
-            .copied()
-            .filter(|node| node.node.is_some_and(|n| !nested.contains(&n)));
-        Ok(match (roots.next(), roots.next()) {
-            (Some(one), None) => Ok(one),
-            _ => Err(Absence::Ambiguous),
-        })
+        let Some(node) = picked else {
+            return Ok(Selection::Absent {
+                reason: Absence::NotMounted,
+            });
+        };
+        if node.node.is_none() {
+            return Err("the node has no mounted identity; rebuild with development sites".into());
+        }
+        Ok(Selection::Mounted(Selected {
+            node,
+            place,
+            source_revision: self.authored()?.revision().to_owned(),
+            presented_revision: self.seen.presented,
+        }))
+    }
+
+    fn held_use(
+        &self,
+        held: &Identity,
+        locations: crate::DevelopmentLocations<'_>,
+        changed_graph: Option<StaleSelection>,
+        plan_digest: Option<[u8; 32]>,
+    ) -> Result<Result<Option<u32>, StaleSelection>, String> {
+        let Some(caller) = &held.call else {
+            return Ok(Ok(held.use_id));
+        };
+        if changed_graph.is_none()
+            && plan_digest == Some(locations.0.plan_digest())
+            && held
+                .use_id
+                .and_then(|id| caller_place(locations, id))
+                .as_ref()
+                == Some(&caller.place)
+        {
+            return Ok(Ok(held.use_id));
+        }
+        let sources = self.authored()?;
+        let stale = changed_graph.unwrap_or_else(|| {
+            StaleSelection::use_changed(
+                &caller.place,
+                &caller.revision,
+                sources
+                    .file_revision(&caller.place.file)
+                    .unwrap_or("missing"),
+            )
+        });
+        let Some(uses) = locations.1 else {
+            return Ok(Err(stale));
+        };
+        let mut matching = uses.calls().enumerate().filter_map(|(id, (path, range))| {
+            #[cfg(test)]
+            self.count_selection_work(0);
+            (path == std::path::Path::new(&caller.place.file)
+                && range == [caller.place.start, caller.place.end])
+            .then_some(id as u32)
+        });
+        let (Some(id), None) = (matching.next(), matching.next()) else {
+            return Ok(Err(stale));
+        };
+        let current = self.enclosing_callers(id)?;
+        let saved = held.enclosing.as_deref();
+        if !saved.zip(current.as_ref()).is_some_and(|(saved, current)| {
+            saved.len() == current.len()
+                && saved.iter().zip(current).all(|(old, new)| {
+                    if old.revision == new.revision {
+                        old.place == new.place
+                    } else {
+                        old.place.file == new.place.file
+                            && old.slice.is_some()
+                            && old.slice == new.slice
+                    }
+                })
+        }) {
+            return Ok(Err(stale));
+        }
+        Ok(Ok(Some(id)))
     }
 
     pub(super) fn read_selected(
@@ -311,7 +493,7 @@ impl<E: Carries + Resolved + Provenance> State<E> {
                 .style_trace(expected.node, property)
                 .map(Read::StyleTrace);
         }
-        let (file, site) = self.site_of(expected.node)?;
+        let (file, site, _) = self.site_of(expected.node)?;
         Ok(Read::Inspected { file, site })
     }
 
@@ -327,14 +509,26 @@ impl<E: Carries + Resolved + Provenance> State<E> {
                     "no node has test id `{target}`; inspect a mounted test id"
                 ));
             };
-            let (file, site) = self.site_of(node)?;
+            let (file, site, _) = self.site_of(node)?;
             Ok((file, site, self.authored()?.revision().into()))
         })();
         self.absorb(None);
         result
     }
 
-    fn site_of(&mut self, node: u32) -> Result<(String, exact_engine_api::Site), String> {
+    #[cfg(test)]
+    fn count_selection_work(&self, dimension: usize) {
+        let mut work = self.selection_work.get();
+        work[dimension] += 1;
+        self.selection_work.set(work);
+    }
+
+    fn site_of(
+        &mut self,
+        node: u32,
+    ) -> Result<(String, exact_engine_api::Site, Option<Place>), String> {
+        #[cfg(test)]
+        self.count_selection_work(2);
         let Ok(Answered::Site(site)) = self.engine.sync(Question::Site { node }) else {
             return Err("node has no authored site; open a development build".into());
         };
@@ -345,6 +539,37 @@ impl<E: Carries + Resolved + Provenance> State<E> {
             .get(site.source.file as usize)
             .ok_or("the site's source is absent; reopen the app")?
             .clone();
-        Ok((file, site))
+        let call = site
+            .instance
+            .as_ref()
+            .map(|call| {
+                let source = &call.source;
+                Ok::<_, String>(Place {
+                    file: files
+                        .get(source.file as usize)
+                        .ok_or("the caller's source is absent; reopen the app")?
+                        .clone(),
+                    start: source.start,
+                    end: source.end,
+                })
+            })
+            .transpose()?;
+        Ok((file, site, call))
     }
+}
+
+fn caller_place((table, uses): crate::DevelopmentLocations<'_>, id: u32) -> Option<Place> {
+    let id = exact_plan::ComponentUsesId(id);
+    let (path, [start, end]) = match uses {
+        Some(uses) => uses.get(id)?,
+        None => {
+            let at = table.component_use(id)?;
+            (std::path::Path::new(&at.path), at.range)
+        }
+    };
+    Some(Place {
+        file: path.to_str()?.into(),
+        start,
+        end,
+    })
 }

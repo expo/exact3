@@ -9,7 +9,7 @@ publishes = "cache:apple-resident"
 gate = false
 platform = "macos"
 
-paths = ["apple", "engine", "scene", "session/ios"]
+paths = ["apple", "engine", "scene", "session/ios", "toolchain/device"]
 
 requires = ["xcrun --sdk iphonesimulator --show-sdk-path"]
 

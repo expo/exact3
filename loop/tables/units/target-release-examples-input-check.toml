@@ -1,8 +1,8 @@
-prepare = '''cargo build -p exact-apple-tool --release --examples --config apple/tool/release.toml && cargo rustc -p exact-apple-session --release --lib --crate-type staticlib --config apple/tool/release.toml && cargo rustc -p exact-apple-development --release --lib --crate-type staticlib --config apple/tool/release.toml'''
-check = "target/release/examples/input-check"
-measured_ms = 155
-budget_ms = 400
-readings_ms = [123, 155, 145, 132, 131]
+prepare = '''cargo run -p exact-apple-tool -- prebuild host'''
+check = '''cargo run -p exact-apple-tool -- test host'''
+measured_ms = 2590
+budget_ms = 5200
+readings_ms = [2485, 2571, 2474, 2590, 2565]
 
 builds = "Preparation compiles shared artifacts or selects generated inputs consumed by this check."
 

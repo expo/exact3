@@ -212,6 +212,30 @@ impl<'a> StoreDirectory for &'a WrongFactory {
         ))
     }
 
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut exact_store_api::Admission<'_>,
+    ) -> Result<Option<(Self::Handle, Epoch)>, Refusal> {
+        Ok(self
+            .directories
+            .open_next_when(dir, admit)?
+            .map(|(memory, epoch)| {
+                (
+                    Wrong {
+                        defect: self.defect,
+                        directories: &self.directories,
+                        dir: dir.to_owned(),
+                        memory,
+                        visiting: Cell::new(false),
+                        after_get: Default::default(),
+                        reclaimed: Cell::new(0),
+                    },
+                    epoch,
+                )
+            }))
+    }
+
     fn close(&self, store: Self::Handle) -> Result<(), Refusal> {
         self.directories.close(store.memory)
     }

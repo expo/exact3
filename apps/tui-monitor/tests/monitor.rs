@@ -1,24 +1,29 @@
 //! End-to-end `Vt` verification of `apps/tui-monitor` over deterministic demo data.
 
-use exact_terminal::{After, CallHandler, Host, Key, Mode, Vt};
+use exact_terminal::{After, CallHandler, Key, Mode, Vt};
 use std::time::{Duration, Instant};
 use tui_monitor::{
-    parse_ps_output, terminal_contract_path, MonitorHost, ProcInfo, ProcSource, Readout,
+    parse_ps_output, terminal_contract_path, terminal_links, MonitorHost, ProcInfo, ProcSource,
+    Readout,
 };
 
-fn boot_with_host(data: MonitorHost, cols: usize, rows: usize) -> Host<MonitorHost> {
+fn boot_with_host(
+    data: MonitorHost,
+    cols: usize,
+    rows: usize,
+) -> terminal_links::TerminalHost<MonitorHost> {
     let plan = contract::compile_path_terminal(&terminal_contract_path()).unwrap_or_else(|errs| {
         panic!("compile apps/tui-monitor/terminal.contract failed: {errs:?}")
     });
-    Host::boot(plan, "/", data, (), Mode::Fullscreen, cols, rows)
+    terminal_links::boot(plan, "/", data, (), Mode::Fullscreen, cols, rows)
         .expect("boot apps/tui-monitor on CoreEngine")
 }
 
-fn boot_demo(cols: usize, rows: usize) -> Host<MonitorHost> {
+fn boot_demo(cols: usize, rows: usize) -> terminal_links::TerminalHost<MonitorHost> {
     boot_with_host(MonitorHost::demo(), cols, rows)
 }
 
-fn render(host: &mut Host<MonitorHost>) -> (Vt, String) {
+fn render(host: &mut terminal_links::TerminalHost<MonitorHost>) -> (Vt, String) {
     let mut vt = Vt::new(host);
     vt.render(host);
     let screen = vt.text(false);
@@ -32,7 +37,7 @@ fn line_idx(screen: &str, needle: &str) -> usize {
         .unwrap_or_else(|| panic!("`{needle}` on screen:\n{screen}"))
 }
 
-fn press(host: &mut Host<MonitorHost>, key: Key) {
+fn press(host: &mut terminal_links::TerminalHost<MonitorHost>, key: Key) {
     let _ = host.handle_key(key).expect("handle key");
 }
 

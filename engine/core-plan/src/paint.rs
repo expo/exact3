@@ -15,6 +15,8 @@ pub enum PaintValue {
     Current,
     Pair([u32; 2]),
     Fit(u32),
+    Index(Option<i32>),
+    Opacity(u32),
     Role(u8),
     Points(u32),
     Em(u32),
@@ -44,6 +46,8 @@ pub struct PaintInputs<'a> {
     pub tint: Option<Tint>,
     pub corners: [[f32; 2]; 4],
     pub placeholder: Option<[u32; 2]>,
+    pub z_index: Option<i32>,
+    pub opacity: Option<f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -96,6 +100,22 @@ fn corner_percent(out: &mut PaintInputs, bits: [u32; 2], i: usize, basis: Basis)
     });
 }
 impl PaintOp {
+    pub fn z_index(value: Option<i32>) -> Self {
+        Self {
+            field: PaintField::ZIndex,
+            value: PaintValue::Index(value),
+            apply: |out, [bits, present], _, _| out.z_index = (present != 0).then_some(bits as i32),
+        }
+    }
+
+    pub fn opacity(bits: u32) -> Self {
+        Self {
+            field: PaintField::Opacity,
+            value: PaintValue::Opacity(bits),
+            apply: |out, [bits, _], _, _| out.opacity = Some(f32::from_bits(bits)),
+        }
+    }
+
     pub fn background(pair: [u32; 2]) -> Self {
         Self {
             field: PaintField::Background,
@@ -177,6 +197,10 @@ struct Scalar {
 enum Source {
     Fixed(Op),
     Choice(u16, Vec<Op>),
+    Regional {
+        ordinal: u16,
+        ops: core::ops::Range<usize>,
+    },
 }
 
 impl Op {
@@ -184,7 +208,11 @@ impl Op {
         match declaration {
             Declaration::Paint(op) => {
                 let mut index = match op.field {
-                    PaintField::Background | PaintField::ObjectFit | PaintField::Tint => 0,
+                    PaintField::Background
+                    | PaintField::ObjectFit
+                    | PaintField::Tint
+                    | PaintField::ZIndex
+                    | PaintField::Opacity => 0,
                     PaintField::Border(i) | PaintField::Corner(i) if i < 4 => i,
                     _ => return None,
                 };
@@ -195,7 +223,9 @@ impl Op {
                         index += usize::from(matches!(op.field, PaintField::Border(_)));
                         [id.into(), 0]
                     }
-                    PaintValue::Fit(n)
+                    PaintValue::Index(z) => [z.unwrap_or_default() as u32, z.is_some().into()],
+                    PaintValue::Opacity(n)
+                    | PaintValue::Fit(n)
                     | PaintValue::Em(n)
                     | PaintValue::Points(n)
                     | PaintValue::Percent(n) => [n, 0],
@@ -207,7 +237,7 @@ impl Op {
                 }))
             }
             Declaration::Shadows(s) => Some(Self::Shadows(s)),
-            Declaration::EmptyShadow => Some(Self::Empty),
+            Declaration::EmptyShadow | Declaration::Clear => Some(Self::Empty),
             Declaration::PlaceholderColour(pair) => Some(Self::Scalar(Scalar {
                 apply: |out, pair, _, _| out.placeholder = Some(pair),
                 index: 0,
@@ -222,7 +252,7 @@ pub struct PaintRows {
     /// A clear bit proves that the declaration has no paint. Collisions use the map.
     declarations: u64,
     entries: HashMap<u32, Box<[Source]>>,
-    choices: BTreeMap<(u32, u16), Choices>,
+    regional: Option<Box<Regional>>,
     read: for<'a> fn(
         &'a PaintRows,
         u32,
@@ -238,8 +268,9 @@ impl PaintRows {
         field: u16,
         value: &exact_plan::Value,
     ) -> Option<u32> {
-        let map = self.choices.get(&(declaration, field))?;
+        let map = self.regional.as_ref()?.choices.get(&(declaration, field))?;
         match value {
+            exact_plan::Value::Option(None) => map.none,
             exact_plan::Value::Number(n) => map.numbers.get(&n.to_bits()).copied(),
             s => s.as_str().and_then(|s| map.strings.get(s).copied()),
         }
@@ -254,17 +285,17 @@ pub const FIXED: PaintUnit = fixed_with::<0>();
 pub const BOUND: PaintUnit = bound_with::<0>();
 /// [`FIXED`] for a plan that declares the rows with no unit `ROWS` names
 /// ([`crate::unread_rows`]): the walk passes each by.
-pub const fn fixed_with<const ROWS: u16>() -> PaintUnit {
+pub const fn fixed_with<const ROWS: u32>() -> PaintUnit {
     PaintUnit {
         prepare: prepare::<false, ROWS>,
         bind: None,
     }
 }
 /// [`BOUND`] for a plan that declares the rows with no unit `ROWS` names.
-pub const fn bound_with<const ROWS: u16>() -> PaintUnit {
+pub const fn bound_with<const ROWS: u32>() -> PaintUnit {
     PaintUnit {
         prepare: prepare::<true, ROWS>,
-        bind: Some(bind),
+        bind: Some(bind::<ROWS>),
     }
 }
 
@@ -299,7 +330,21 @@ fn read<'a, const BOUND: bool>(
                 };
                 op
             }
-            Source::Choice(..) => unreachable!("fixed paint contains only literals"),
+            Source::Regional { ordinal, ops } if BOUND => {
+                let Some(op) = row.properties.style_choice(*ordinal).and_then(|i| {
+                    rows.regional
+                        .as_ref()?
+                        .ops
+                        .get(ops.clone())?
+                        .get(i as usize)
+                }) else {
+                    continue;
+                };
+                op
+            }
+            Source::Choice(..) | Source::Regional { .. } => {
+                unreachable!("fixed paint contains only literals")
+            }
         };
         match op {
             Op::Scalar(op) => (op.apply)(&mut out, op.value, op.index, Basis { size, row }),
@@ -310,8 +355,51 @@ fn read<'a, const BOUND: bool>(
     Some(out)
 }
 
+type Literal<'a> = exact_core::style_ir::literal::Literal<'a>;
+
+#[derive(Default)]
+struct Regional {
+    choices: BTreeMap<(u32, u16), Choices>,
+    ops: Vec<Op>,
+}
+impl Regional {
+    fn add(&mut self, declaration: u32, ordinal: u16, choices: Choices, ops: Vec<Op>) -> Source {
+        let start = self.ops.len();
+        self.ops.extend(ops);
+        self.choices.insert((declaration, ordinal), choices);
+        Source::Regional {
+            ordinal,
+            ops: start..self.ops.len(),
+        }
+    }
+}
+impl PaintRows {
+    pub(crate) fn has_regional(&self) -> bool {
+        self.regional.is_some()
+    }
+
+    pub(crate) fn regional_choice(
+        &self,
+        declaration: u32,
+        ordinal: u16,
+        value: Literal<'_>,
+    ) -> Option<u32> {
+        let choices = self
+            .regional
+            .as_ref()?
+            .choices
+            .get(&(declaration, ordinal))?;
+        match value {
+            Literal::Number(n) => choices.numbers.get(&n.to_bits()),
+            Literal::Str(s) => choices.strings.get(s),
+            Literal::Bool(_) => None,
+        }
+        .copied()
+    }
+}
 #[derive(Default)]
 struct Choices {
+    none: Option<u32>,
     numbers: BTreeMap<u64, u32>,
     strings: BTreeMap<String, u32>,
 }
@@ -329,6 +417,7 @@ impl crate::BoundStyle for Choices {
             return Err(exact_core::CoreFault::InvalidPlan);
         };
         let index = match value {
+            exact_plan::Value::Option(None) => self.none.as_ref(),
             exact_plan::Value::Number(n) => self.numbers.get(&n.to_bits()),
             s => s.as_str().and_then(|s| self.strings.get(s)),
         }
@@ -336,13 +425,21 @@ impl crate::BoundStyle for Choices {
         turn.set_style_choice(site, field, *index)
     }
 }
-fn choices(p: &Plan, b: &exact_plan::BindingsRow, parse: StyleLink) -> Option<(Choices, Vec<Op>)> {
+fn choices<const ROWS: u32>(
+    p: &Plan,
+    b: &exact_plan::BindingsRow,
+    parse: StyleLink,
+) -> Option<(Choices, Vec<Op>)> {
     let mut keys = Choices::default();
     let mut declarations = Vec::new();
-    for (v, d) in crate::forms(p, b, parse)? {
+    for (v, d) in crate::guarded_forms::<ROWS>(p, b, parse)? {
         if !matches!(
             d,
-            Declaration::Paint(_) | Declaration::Shadows(_) | Declaration::EmptyShadow
+            Declaration::Paint(_)
+                | Declaration::Shadows(_)
+                | Declaration::EmptyShadow
+                | Declaration::PlaceholderColour(_)
+                | Declaration::Clear
         ) {
             return None;
         }
@@ -356,6 +453,7 @@ fn choices(p: &Plan, b: &exact_plan::BindingsRow, parse: StyleLink) -> Option<(C
             });
         let i = u32::try_from(i).ok()?;
         match v {
+            exact_plan::Value::Option(None) => keys.none = Some(i),
             exact_plan::Value::Number(n) => {
                 keys.numbers.insert(n.to_bits(), i);
             }
@@ -372,21 +470,21 @@ fn choices(p: &Plan, b: &exact_plan::BindingsRow, parse: StyleLink) -> Option<(C
             .collect::<Option<_>>()?,
     ))
 }
-fn bind(
+fn bind<const ROWS: u32>(
     p: &Plan,
     b: &exact_plan::BindingsRow,
     parse: StyleLink,
 ) -> Option<Box<dyn crate::BoundStyle>> {
-    Some(Box::new(choices(p, b, parse)?.0))
+    Some(Box::new(choices::<ROWS>(p, b, parse)?.0))
 }
 
 /// Each declaration has one winning operand per physical field. Repeated mounts share
 /// the constants. A bound row holds its selected alternative in the committed reader.
 /// `ROWS` are the rows with no unit the plan may declare, the bits of
 /// [`crate::UNREAD_ROWS`] its product selects.
-fn prepare<const BOUND: bool, const ROWS: u16>(p: &Plan, parse: StyleLink) -> Option<PaintRows> {
+fn prepare<const BOUND: bool, const ROWS: u32>(p: &Plan, parse: StyleLink) -> Option<PaintRows> {
     let mut rows = HashMap::new();
-    let mut choice_maps = BTreeMap::new();
+    let mut regional = None::<Box<Regional>>;
     for (i, node) in p.nodes.iter().enumerate() {
         let mut winners = BTreeMap::new();
         for id in node.bindings.iter() {
@@ -399,9 +497,14 @@ fn prepare<const BOUND: bool, const ROWS: u16>(p: &Plan, parse: StyleLink) -> Op
             let source = if let Some(v) = crate::literal_value(p, &b) {
                 parse(p, &b, &v).and_then(Op::from).map(Source::Fixed)
             } else if BOUND {
-                choices(p, &b, parse).map(|(keys, ops)| {
-                    choice_maps.insert((i as u32, b.id), keys);
-                    Source::Choice(b.id, ops)
+                choices::<ROWS>(p, &b, parse).map(|(choices, ops)| {
+                    if node.arm.is_some() {
+                        regional
+                            .get_or_insert_with(Default::default)
+                            .add(i as u32, b.id, choices, ops)
+                    } else {
+                        Source::Choice(b.id, ops)
+                    }
                 })
             } else {
                 None
@@ -418,7 +521,7 @@ fn prepare<const BOUND: bool, const ROWS: u16>(p: &Plan, parse: StyleLink) -> Op
     (!rows.is_empty()).then(|| PaintRows {
         declarations: rows.keys().fold(0, |bits, &id| bits | declaration_bit(id)),
         entries: rows,
-        choices: choice_maps,
+        regional,
         read: read::<BOUND>,
     })
 }
@@ -427,6 +530,7 @@ fn prepare<const BOUND: bool, const ROWS: u16>(p: &Plan, parse: StyleLink) -> Op
 /// own bound choices, so reading it can never observe a later edit's operand.
 pub struct Reader<'a> {
     pub(crate) list_generations: Option<&'a alloc::collections::BTreeMap<exact_core::SlotId, u32>>,
+    pub(crate) windows: Option<&'a crate::state::Windows>,
     pub(crate) core: &'a exact_core::CoreSession,
     pub(crate) paint: Option<&'a PaintRows>,
 }
@@ -438,6 +542,9 @@ impl core::ops::Deref for Reader<'_> {
 }
 impl<'a> Reader<'a> {
     pub fn list_generation(&self, id: exact_core::SlotId) -> Option<u32> {
+        if let Some(windows) = self.windows {
+            return windows.generation(self.core, id);
+        }
         self.list_generations?.get(&id).copied()
     }
     pub fn paint(

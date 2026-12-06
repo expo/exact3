@@ -18,6 +18,14 @@ impl StoreDirectory for Shared {
         SqliteDirectory.open_next(dir)
     }
 
+    fn open_next_when(
+        &self,
+        dir: &std::path::Path,
+        admit: &mut exact_store_api::Admission<'_>,
+    ) -> Result<Option<(Self::Handle, Epoch)>, Refusal> {
+        SqliteDirectory.open_next_when(dir, admit)
+    }
+
     fn close(&self, store: Self::Handle) -> Result<(), Refusal> {
         SqliteDirectory.close(store)
     }

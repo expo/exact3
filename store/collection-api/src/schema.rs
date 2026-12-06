@@ -19,6 +19,9 @@ pub enum DescriptorError {
     MissingOwner(CollectionId),
     OwnershipChanged(CollectionId),
     OpenStore(CollectionId, Refusal),
+    PagedOwnershipChanged(CollectionId),
+    PagedSourceOwnershipChanged(SourceId),
+    OpenSource(SourceId, Refusal),
 }
 
 impl fmt::Display for DescriptorError {
@@ -59,6 +62,15 @@ impl fmt::Display for DescriptorError {
                 f,
                 "collection {id} has conflicting local or sourced ownership. Change the declaration to match the store. Nothing was written."
             ),
+            Self::PagedOwnershipChanged(id) => {
+                write!(f, "migrate collection {id} before changing its paged ownership or declaration")
+            }
+            Self::PagedSourceOwnershipChanged(id) => {
+                write!(f, "migrate source {id} before changing its paged ownership")
+            }
+            Self::OpenSource(id, refusal) => {
+                write!(f, "source {id} open failed ({})", refusal.remedy())
+            }
             Self::OpenStore(id, refusal) => {
                 write!(f, "collection {id} open failed ({})", refusal.remedy())
             }

@@ -9,7 +9,7 @@ pub use exact_js_ibex::IbexAppCarrier;
 
 const MAX_CALL_ROUNDS: usize = 64;
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     /// Open a session-owned [`IbexAppCarrier`] for this engine's compiled plan and precompiled
@@ -25,7 +25,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
 
 /// Drain pending non-HTTP app calls from `engine`, answer each via precompiled `ibex3`
 /// bytecode in `carrier`, and deliver every [`exact_engine_api::Reply`] back into `engine`.
-pub fn drive_ibex_calls<const EDITS: bool, const ROUTES: bool, const SELECT: u16>(
+pub fn drive_ibex_calls<const EDITS: bool, const ROUTES: bool, const SELECT: u32>(
     engine: &mut CoreEngine<true, EDITS, ROUTES, SELECT>,
     carrier: &mut IbexAppCarrier,
 ) -> Vec<Verdict> {

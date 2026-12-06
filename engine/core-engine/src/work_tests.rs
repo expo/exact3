@@ -104,8 +104,17 @@ fn host_work_bounds_cover_cold_blocked_idle_and_recovery() {
 
 #[test]
 fn a_changed_label_reaches_the_host_at_one_node() {
+    changed_label("");
+}
+
+#[test]
+fn a_changed_label_keeps_the_positioned_scene_rows() {
+    changed_label(" position=\"relative\" z-index=2");
+}
+
+fn changed_label(position: &str) {
     for nodes in [8, 64] {
-        let source = format!("component App\n  state name = \"#112233\"\n  action edit(value: string)\n    name = value\n  view\n    view\n      text \"edit\" testId=\"edit\" input=edit aria-label=name\n{}", "      text \"retained\" aria-label=\"retained\"\n".repeat(nodes - 2));
+        let source = format!("component App\n  state name = \"#112233\"\n  action edit(value: string)\n    name = value\n  view\n    view\n      text \"edit\" testId=\"edit\" input=edit aria-label=name{position}\n{}", "      text \"retained\" aria-label=\"retained\"\n".repeat(nodes - 2));
         let plan = contract::compile(&source).unwrap();
         let mut outputs = Vec::new();
         for seed in [false, true] {
@@ -167,6 +176,12 @@ fn a_changed_label_reaches_the_host_at_one_node() {
             assert_eq!(edit.labels[0].node, node);
             scene.apply(&edit).unwrap();
             assert_eq!(scene.row::<exact_scene::Label>(node).unwrap().1, "#345678");
+            if !position.is_empty() {
+                assert_eq!(
+                    scene.row::<exact_scene::PaintOrder>(node).unwrap().0.rank,
+                    4
+                );
+            }
             assert_eq!(scene.tables().sides.labels.len(), nodes - 1);
             edit.header.generation = 0;
             outputs.push(format!("{edit:?}"));
@@ -828,6 +843,127 @@ fn a_member_reply_counts_the_aggregate_at_the_engine_boundary() {
                 (count + 1, 1, count)
             }
         );
+    }
+}
+
+#[cfg(all(exact_native, debug_assertions))]
+#[test]
+fn label_projection_shares_stacking_inputs_until_opacity_changes() {
+    // Law: an accepted label edit, with its publication and acknowledgement, copies no
+    // retained stacking input, whatever the number of retained rows: the count holds every
+    // entry inserted into a map and every entry a clone of a map copies. One seed publishes
+    // the same edit by a full projection, which writes each of the retained + 1 inputs
+    // again; the other copies the whole map during the turn and drops the copy, so the turn
+    // still publishes the map it held.
+    for retained in [8, 64] {
+        for (seed, copy) in [
+            (Seed::None, false),
+            (Seed::FullProjection, false),
+            (Seed::None, true),
+        ] {
+            let source = include_str!("../tests/fixtures/opacity-label.contract").to_owned()
+                + &"      view opacity=(dim ? 0.75 : 1) width=32 height=1\n".repeat(retained);
+            let plan = contract::compile(&source).unwrap();
+            let mut engine = CoreEngine::new(
+                &plan,
+                7,
+                test_host(Viewport {
+                    width: 320.,
+                    height: 640.,
+                    font: 16.,
+                }),
+            )
+            .unwrap();
+            let present = |engine: &mut CoreEngine| {
+                let r = engine.take_revision().unwrap().unwrap();
+                assert_eq!(
+                    engine.acknowledge(Acknowledgement::new(
+                        7,
+                        r.header.revision,
+                        r.header.generation
+                    )),
+                    Verdict::Accepted
+                );
+            };
+            let find = |engine: &mut CoreEngine, test_id: &str| {
+                let Answered::Node(Some(node)) = engine
+                    .sync(Question::Find {
+                        test_id: test_id.into(),
+                    })
+                    .unwrap()
+                else {
+                    panic!("missing {test_id}")
+                };
+                node
+            };
+            engine.open("/").unwrap();
+            present(&mut engine);
+            let held = engine
+                .last
+                .as_ref()
+                .unwrap()
+                .stacking_inputs
+                .clone()
+                .unwrap();
+            assert_eq!(held.len(), retained + 1);
+            assert_eq!(engine.sites.stacking_written.get(), retained as u64 + 1);
+            engine.seed = seed;
+            engine.sites.copy_stacking = copy;
+            let before = engine.sites.stacking_written.get();
+            let node = find(&mut engine, "edit");
+            let start = Instant::now();
+            assert_eq!(
+                engine.post(Event::Text {
+                    node,
+                    text: "after".into()
+                }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
+            present(&mut engine);
+            let elapsed = start.elapsed();
+            let copied = engine.sites.stacking_written.get() - before;
+            println!(
+                "{retained} retained, full projection seed {}, copy seed {copy}: {copied} stacking inputs copied in {} ns",
+                seed == Seed::FullProjection,
+                elapsed.as_nanos()
+            );
+            let next = engine
+                .last
+                .as_ref()
+                .unwrap()
+                .stacking_inputs
+                .as_ref()
+                .unwrap();
+            let kept = std::rc::Rc::ptr_eq(&held, next);
+            if seed == Seed::FullProjection {
+                assert_eq!(copied, retained as u64 + 1);
+                continue;
+            }
+            assert!(kept, "the turn publishes the map it held");
+            if copy {
+                assert_eq!(copied, retained as u64 + 1);
+                continue;
+            }
+            assert_eq!(copied, 0);
+
+            let node = find(&mut engine, "lighten");
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            present(&mut engine);
+            let next = engine
+                .last
+                .as_ref()
+                .unwrap()
+                .stacking_inputs
+                .as_ref()
+                .unwrap();
+            assert!(
+                held.as_ref() != next.as_ref(),
+                "opacity must replace the map"
+            );
+            in_place_equals_rebuild(&mut engine);
+        }
     }
 }
 

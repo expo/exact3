@@ -129,7 +129,7 @@ impl CollectionLinks {
 
     /// A development host resolves entries as it loads each admitted plan.
     pub fn for_plan(declaration: &Declaration) -> Self {
-        if declaration.projected_order().is_some() {
+        if declaration.has_projected_order() {
             return Self::FLAT.with_projected_order();
         }
         let links = if declaration.has_mapped_fields() {
@@ -151,7 +151,7 @@ impl CollectionLinks {
         if self.decode_mapped.is_some() != declaration.has_mapped_fields()
             || self.window.is_some() != (declaration.has_composite_key() || served_order)
             || self.ranked.is_some() != served_order
-            || self.has_projected_order() != declaration.projected_order().is_some()
+            || self.has_projected_order() != declaration.has_projected_order()
         {
             return Err(format!(
                 "collection {:?}: regenerate its product links from the admitted plan",

@@ -18,10 +18,8 @@ pub(crate) fn from_manifest(
     app_root: &Path,
     file: &File,
     plan: &mut Plan,
+    sources: &crate::sources::Sources,
 ) -> Result<(), Vec<CompileError>> {
-    if !app_root.join("app.json").is_file() && !app_root.join(".shells/app.json").is_file() {
-        return Ok(());
-    }
     let refused = |id: &str, message: String| {
         vec![CompileError {
             pass: "app",
@@ -32,7 +30,16 @@ pub(crate) fn from_manifest(
             related: Box::new([]),
         }]
     };
-    let manifest = Manifest::read(app_root).map_err(|m| refused("app-manifest", m))?;
+    let declared =
+        app_root.join("app.json").is_file() || app_root.join(".shells/app.json").is_file();
+    let manifest = declared
+        .then(|| Manifest::read(app_root))
+        .transpose()
+        .map_err(|m| refused("app-manifest", m))?;
+    crate::manifest::auth::check_build(path, app_root, file, plan, manifest.as_ref(), sources)?;
+    let Some(manifest) = manifest else {
+        return Ok(());
+    };
     if !plan.app_id.is_empty() && plan.app_id != manifest.id {
         return Err(refused(
             "app-identity",

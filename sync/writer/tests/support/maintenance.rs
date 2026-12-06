@@ -147,9 +147,18 @@ impl StoreDirectory for ReservedSqlite {
     }
 
     fn open_next(&self, path: &Path) -> Result<(Self::Handle, u64), exact_store_api::Refusal> {
-        let (handle, epoch) = SqliteDirectory.open_next(path)?;
-        SqliteDirectory.close(handle)?;
-        self.open(path, epoch).map(|handle| (handle, epoch))
+        let accept =
+            &mut |_: &dyn exact_store_api::StoreRead| exact_store_api::OpenDecision::Accept;
+        self.open_next_when(path, accept)
+            .map(|opened| opened.expect("an accepting admission returns a handle"))
+    }
+
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut exact_store_api::Admission<'_>,
+    ) -> Result<Option<(Self::Handle, u64)>, exact_store_api::Refusal> {
+        SqliteDirectory::open_next_reserved_when(dir, admit)
     }
 
     fn close(&self, handle: Self::Handle) -> Result<(), exact_store_api::Refusal> {

@@ -6,7 +6,13 @@ use super::DriverText;
 use crate::no_std_prelude::*;
 use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
-use exact_core::layout_seam::{native_button_size, FontSize, LayoutKind, Measurement, TextSource};
+use exact_core::{
+    layout_seam::{
+        native_button_size, FontSize, LayoutDriver, LayoutKind, MeasureFont, Measurement,
+        TextSource,
+    },
+    style_ir::{ComputedStyle, TypographyRows},
+};
 use exact_layout::*;
 
 pub(crate) struct CoreLeaf {
@@ -41,13 +47,16 @@ impl CoreLeaf {
             first_line: Rc::default(),
         }
     }
-}
 
-impl MeasureLeaf for CoreLeaf {
-    fn natural_block_is_final(&self) -> bool {
-        true
-    }
-    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+    fn measure_with(
+        &self,
+        known: [Option<LayoutUnit>; 2],
+        typography: Option<&TypographyRows>,
+    ) -> Result<LeafMetrics, LeafFailure> {
+        let font = MeasureFont {
+            size: self.font,
+            typography,
+        };
         let u = LayoutUnit::from_raw;
         match self.kind {
             LayoutKind::Button => {
@@ -136,7 +145,7 @@ impl MeasureLeaf for CoreLeaf {
                     self.asked.set(self.asked.get() + 1);
                     let measurer = self.measurer.borrow();
                     let m = measurer
-                        .field_receipt(multiline, self.font, w)
+                        .field_receipt(multiline, font, w)
                         .map_err(|_| LeafFailure::InvalidReply)?
                         .0;
                     if m.width < 0 || m.height < 0 || m.baseline < 0 || m.baseline > m.height {
@@ -179,11 +188,12 @@ impl MeasureLeaf for CoreLeaf {
                 // A line within one layout unit of its offer fits (LLP 1186, the
                 // solvers' `exact_layout_unit::fits`): the host is asked at the offer
                 // and that allowance, and the box keeps the offered width.
+                // The hostless grid answers from the text's retained summary.
                 let offer = w.raw().saturating_add(1);
                 let m = self
                     .text
-                    .measure(&measurer, self.font, offer)
-                    .unwrap_or_else(|| measurer.receipt(&self.text, self.font, offer).map(|r| r.0))
+                    .measure(&measurer, font, offer)
+                    .unwrap_or_else(|| measurer.receipt(&self.text, font, offer).map(|r| r.0))
                     .map_err(|_| LeafFailure::InvalidReply)?;
                 if m.width < 0 || m.height < 0 || m.baseline < 0 || m.baseline > m.height {
                     return Err(LeafFailure::InvalidReply);
@@ -212,11 +222,10 @@ impl MeasureLeaf for CoreLeaf {
         } else {
             self.asked.set(self.asked.get() + 2);
             let measurer = self.measurer.borrow();
-            let (mut nat, pts) = self
-                .text
-                .measure(&measurer, self.font, i32::MAX)
+            let summary = |width| self.text.measure(&measurer, font, width);
+            let (mut nat, pts) = summary(i32::MAX)
                 .map(|r| r.map(|m| (m, None)))
-                .unwrap_or_else(|| measurer.unwrapped(&self.text, self.font, i32::MAX))
+                .unwrap_or_else(|| measurer.unwrapped(&self.text, font, i32::MAX))
                 .map_err(|_| LeafFailure::InvalidReply)?;
             if let Some(p) = pts {
                 // Ceil float unwrapped width onto the 1/64 px grid so a fit-content
@@ -227,10 +236,8 @@ impl MeasureLeaf for CoreLeaf {
                     }
                 }
             }
-            let min = self
-                .text
-                .measure(&measurer, self.font, 0)
-                .unwrap_or_else(|| measurer.min_content(&self.text, self.font))
+            let min = summary(0)
+                .unwrap_or_else(|| measurer.min_content(&self.text, font))
                 .map_err(|_| LeafFailure::InvalidReply)?;
             if nat.width < 0
                 || nat.height < 0
@@ -258,5 +265,119 @@ impl MeasureLeaf for CoreLeaf {
             max_content: u(nat.height),
         };
         Ok(out)
+    }
+}
+
+impl MeasureLeaf for CoreLeaf {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
+
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        self.measure_with(known, None)
+    }
+}
+
+pub(crate) type Typography = fn(CoreLeaf, &ComputedStyle) -> Rc<dyn MeasureLeaf>;
+
+pub(crate) fn enable_typography(driver: &mut super::CoreLayoutDriver) {
+    driver.typography = Some(|base, style| match style.measurement_typography() {
+        Some(typography) => Rc::new(TypographicLeaf { base, typography }),
+        None => Rc::new(base),
+    });
+}
+
+/// Select the extended measurement payload for a product with typography declarations.
+pub fn with_typography(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String> {
+    let mut driver = (driver as Box<dyn core::any::Any>)
+        .downcast::<super::CoreLayoutDriver>()
+        .map_err(|_| "typography requires the core layout driver")?;
+    enable_typography(&mut driver);
+    Ok(driver)
+}
+
+struct TypographicLeaf {
+    base: CoreLeaf,
+    typography: TypographyRows,
+}
+
+/// The leaf a node with these measurement typography rows is given.
+#[cfg(test)]
+pub(crate) fn styled(base: CoreLeaf, typography: TypographyRows) -> Rc<dyn MeasureLeaf> {
+    Rc::new(TypographicLeaf { base, typography })
+}
+
+impl MeasureLeaf for TypographicLeaf {
+    fn natural_block_is_final(&self) -> bool {
+        self.base.natural_block_is_final()
+    }
+
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        self.base.measure_with(known, Some(&self.typography))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_core::{
+        layout_seam::{Constraints, SessionInputs, TextRequest},
+        style_ir::{StyleOperand, StylePropId, StyleValue},
+    };
+
+    #[test]
+    fn plain_text_leaf_attaches_only_measurement_typography() {
+        assert_eq!(std::mem::size_of::<FontSize>(), 24);
+        assert!(std::mem::size_of::<CoreLeaf>() < std::mem::size_of::<TypographicLeaf>());
+        let measure = |declaration| {
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let captured = seen.clone();
+            let measure = Rc::new(move |r: &TextRequest<'_>| {
+                captured.borrow_mut().push(r.typography);
+                [10., 20., 15.]
+            });
+            let mut session = SessionInputs {
+                measure: Some(measure),
+                ..SessionInputs::from(1)
+            }
+            .session();
+            session.set_layout_driver(Some(
+                with_typography(crate::driver_block_without_inline()).unwrap(),
+            ));
+            session
+                .turn(|turn| {
+                    let id = turn.layout_node(
+                        "text",
+                        None,
+                        LayoutKind::Text,
+                        Constraints::new(100 * 64, 100 * 64),
+                        Default::default(),
+                    )?;
+                    if let Some((property, value)) = declaration {
+                        turn.set_style_value(id, property, Some(StyleOperand::Value(value)))?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            let requests = seen.borrow();
+            assert!(!requests.is_empty());
+            assert!(requests.iter().all(|r| *r == requests[0]));
+            requests[0]
+        };
+        let plain = measure(None);
+        assert_eq!(plain, TypographyRows::default());
+        let decorated = measure(Some((StylePropId::TEXT_DECORATION, StyleValue::Keyword(1))));
+        assert_eq!(plain, decorated);
+        let spaced = measure(Some((
+            StylePropId::LETTER_SPACING,
+            StyleValue::Factor(2.0f32.to_bits()),
+        )));
+        assert_eq!(
+            spaced,
+            TypographyRows {
+                spacing: 2.0f32.to_bits(),
+                ..plain
+            }
+        );
     }
 }

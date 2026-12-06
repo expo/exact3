@@ -9,7 +9,7 @@ platform = "macos"
 
 hourly_seconds = 158.91
 
-paths = ["apple", "apps/hello", "apps/notes", "apps/apple-alerts", "apps/apple-appearance", "apps/apple-fields", "apps/apple-images", "apps/apple-list", "apps/apple-navigation", "apps/apple-tabs", "apps/apple-text", "apps/apple-vectors", "apps/product-tabs", "apps/caltrain"]
+paths = ["apple", "apps/hello", "apps/notes", "apps/apple-alerts", "apps/apple-appearance", "apps/apple-fields", "apps/apple-images", "apps/apple-list", "apps/apple-navigation", "apps/apple-tabs", "apps/apple-text", "apps/apple-vectors", "apps/product-tabs", "apps/caltrain", "toolchain/device"]
 
 requires = ["xcrun --sdk iphoneos --show-sdk-path", "xcrun --sdk iphonesimulator --show-sdk-path"]
 

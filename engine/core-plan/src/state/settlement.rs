@@ -4,7 +4,7 @@ use super::*;
 #[allow(unused_imports)]
 use crate::vocab::no_std_prelude::*;
 
-impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub(super) fn settle(
         &mut self,
         context: &Context<Value>,
@@ -306,107 +306,142 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
             turn.table_work().count(|c| c.bindings_run += runs as u64);
             let mut region_reads = None;
             if let Some(region) = &state.region {
+                use exact_core_regions::template::Sole;
                 let mut changed: BTreeSet<usize> = candidate.changes.keys().copied().collect();
                 if clock_changed {
                     changed.insert(clock);
                 }
+                let windows = if const { SELECT & crate::WINDOWS != 0 } {
+                    region.windows()
+                } else {
+                    None
+                };
+                let outer = windows.filter(|_| !locals.is_empty()).map(|windows| {
+                    locals
+                        .iter()
+                        .filter(|(address, _)| windows.write_owner(address).is_none())
+                        .map(|(address, values)| (address.clone(), values.clone()))
+                        .collect()
+                });
+                let outer = outer.as_ref().unwrap_or(&locals);
                 let touched = match &region.rows {
                     Some((k, rows)) => {
-                        !locals.is_empty() || (k.fns.reads_any)(rows.as_ref(), &changed)
+                        !outer.is_empty() || (k.fns.reads_any)(rows.as_ref(), &changed)
                     }
-                    None => {
-                        !locals.is_empty() || changed.iter().any(|id| region.reads.contains(id))
-                    }
+                    None => !outer.is_empty() || changed.iter().any(|id| region.reads.contains(id)),
                 };
-                if touched {
+                if touched || windows.is_some() {
                     let mut image = Image::<DATA>::new(state, &candidate.changes);
                     image.questions = Some(&questions);
-                    let program = region.links.kept.map(|links| rows::Program {
+                    let base = region.links.kept.map(|links| rows::Program {
                         member_questions: if DATA && !questions.is_empty() {
                             state.data.as_deref().map(|book| (book, &questions))
                         } else {
                             None
                         },
                         links,
-                        program: region.program.as_ref(),
+                        program: region.program::<SELECT>(),
                         theme: state.theme,
                         positions: region.positions,
                         publish: &publish_row,
+                        hook: None,
+                        enclosing: &[],
                     });
-                    let kept = match (&region.rows, &program) {
-                        (Some((k, rows)), Some(program)) => (k.fns.turn)(
-                            rows.as_ref(),
-                            program,
-                            &self.plan,
-                            turn,
-                            region.position.parent,
-                            &mut image,
+                    let sites = windows.map(|windows| {
+                        core::cell::RefCell::new(windows.sites(
+                            base.expect("window link"),
                             &changed,
-                            &region.live,
                             &locals,
-                        )
-                        .map_err(|e| match e {
-                            rows::Failure::Trap(e) => {
-                                refuse(region_refusal(&self.plan, e), CoreFault::InvalidPlan)
-                            }
-                            rows::Failure::Fault(f) => f,
-                        })?
-                        .map(|patch| (*k, patch)),
-                        _ => None,
-                    };
-                    let mut change = match kept {
-                        Some((_k, patch)) => {
-                            #[cfg(test)]
-                            {
-                                runs += (_k.fns.rendered)(patch.as_ref());
-                            }
-                            RegionChange::Rows(patch)
-                        }
-                        None => {
-                            let (rows, live, kept) = region
-                                .whole(
-                                    &self.plan,
-                                    program.as_ref(),
-                                    state.theme,
-                                    &mut image,
-                                    &locals,
-                                )
-                                .map_err(|e| {
-                                    refuse(region_refusal(&self.plan, e), CoreFault::InvalidPlan)
-                                })?;
-                            let mut live = live;
-                            turn.table_work().count(|c| {
-                                c.rows_rendered += rows.len() as u64;
-                                c.bindings_run += rendered_fields(&rows);
-                            });
-                            #[cfg(test)]
-                            {
-                                runs += work_tests::subtree_size(&rows);
-                            }
-                            (region.links.reconcile)(
+                            region.rows.as_ref().map(|(_, kept)| kept.as_ref()),
+                        ))
+                    });
+                    if let Some(sites) = &sites {
+                        sites.borrow_mut().prepare_budget(turn.table_work());
+                    }
+                    let program = base.map(|mut program| {
+                        program.hook = sites.as_ref().map(|sites| sites as &dyn rows::WindowHook);
+                        program
+                    });
+                    let whole;
+                    if touched {
+                        let kept = match (&region.rows, &program) {
+                            (Some((k, rows)), Some(program)) => (k.fns.turn)(
+                                rows.as_ref(),
+                                program,
+                                &self.plan,
                                 turn,
                                 region.position.parent,
-                                rows,
+                                &mut image,
+                                &changed,
                                 &region.live,
-                                &mut live,
-                                &publish_row,
-                            )?;
-                            let kept = kept.map(|(links, mut k)| {
-                                (links.fns.placed)(k.as_mut(), turn, region.position.parent);
-                                (links, k)
-                            });
-                            RegionChange::Whole {
-                                reads: core::mem::take(&mut image.reads),
-                                live,
-                                rows: kept,
+                                outer,
+                            )
+                            .map_err(|e| match e {
+                                rows::Failure::Trap(e) => {
+                                    refuse(region_refusal(&self.plan, e), CoreFault::InvalidPlan)
+                                }
+                                rows::Failure::Fault(f) => f,
+                            })?
+                            .map(|patch| (*k, patch)),
+                            _ => None,
+                        };
+                        whole = kept.is_none();
+                        let change = match kept {
+                            Some((_k, patch)) => {
+                                #[cfg(test)]
+                                {
+                                    runs += (_k.fns.rendered)(patch.as_ref());
+                                }
+                                RegionChange::Rows(patch)
                             }
-                        }
-                    };
-                    journal.append(&mut image.journal);
-                    if let RegionChange::Whole { reads, .. } = &mut change {
-                        reads.extend(image.reads.iter().copied());
+                            None => {
+                                if let Some(sites) = &sites {
+                                    sites.borrow_mut().begin();
+                                }
+                                let (change, rendered) = region
+                                    .render_whole::<DATA, SELECT>(
+                                        &self.plan,
+                                        program.as_ref(),
+                                        state.theme,
+                                        &mut image,
+                                        outer,
+                                        turn,
+                                        sites.as_ref(),
+                                        &publish_row,
+                                    )
+                                    .map_err(|e| region_fault(&self.plan, e, &mut refuse))?;
+                                if cfg!(test) {
+                                    runs += rendered;
+                                }
+                                change
+                            }
+                        };
+                        region_reads = Some(change);
+                    } else {
+                        whole = false;
                     }
-                    region_reads = Some(change);
+                    if let Some(sites) = sites {
+                        let (change, rendered) = region
+                            .finish_windows::<DATA, SELECT>(
+                                &self.plan,
+                                base.expect("window link"),
+                                &mut image,
+                                outer,
+                                turn,
+                                sites,
+                                &mut region_reads,
+                                whole,
+                            )
+                            .map_err(|e| region_fault(&self.plan, e, &mut refuse))?;
+                        if cfg!(test) {
+                            runs += rendered;
+                        }
+                        if !change.is_empty() {
+                            region_reads =
+                                Some(RegionChange::WithWindows(Box::new((region_reads, change))));
+                        }
+                    }
+                    journal.append(&mut image.journal);
                 }
             }
             if let Some(columns) = state.columns::<SELECT>() {
@@ -489,15 +524,31 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
             }
         }
         let (prepared, written) = result.map_err(|v| refusal.unwrap_or(ActionError::Core(v)))?;
-        install::<DATA>(state, &mut self.mounted, &mut self.journal, prepared);
+        let commit =
+            || install::<DATA, SELECT>(state, &mut self.mounted, &mut self.journal, prepared);
+        #[cfg(test)]
+        work_tests::count_install(commit);
+        #[cfg(not(test))]
+        commit();
         Ok(self.rested(written))
+    }
+}
+
+fn region_fault(
+    plan: &Plan,
+    failure: rows::Failure,
+    refuse: &mut impl FnMut(ActionError, CoreFault) -> CoreFault,
+) -> CoreFault {
+    match failure {
+        rows::Failure::Trap(trap) => refuse(region_refusal(plan, trap), CoreFault::InvalidPlan),
+        rows::Failure::Fault(fault) => fault,
     }
 }
 
 /// A region's refusal as its turn reports it. A row slot's refused value is the refusal
 /// a root slot's write has, naming the slot: a number that is not finite, or a value of
 /// another kind (LLP 1190 C10).
-fn region_refusal(plan: &Plan, e: Trap) -> ActionError {
+pub(super) fn region_refusal(plan: &Plan, e: Trap) -> ActionError {
     match e {
         Trap::SlotValue { slot, typed } => {
             let cause = if typed {

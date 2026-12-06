@@ -139,6 +139,8 @@ fn next_writer_syncs_new_numbered_names_and_their_ancestors_once() {
         assert_eq!(read.first_log(), Some(2));
         drop(engine);
         drop(disk);
+        // A slot or the reserved log found empty may hold a name never made durable.
+        let empty = (0..=2).any(|n| fs::metadata(path.join(n.to_string())).unwrap().len() == 0);
 
         let (handle, epoch) = if next {
             dir.open_next(&path).unwrap()
@@ -146,13 +148,14 @@ fn next_writer_syncs_new_numbered_names_and_their_ancestors_once() {
             (dir.open(&path, 2).unwrap(), 2)
         };
         assert_eq!(epoch, 2);
-        handle.take_io().directory_syncs
+        (handle.take_io().directory_syncs, empty)
     };
-    let raised = count("raised", false);
-    let next = count("next", true);
+    let (raised, _) = count("raised", false);
+    let (next, empty) = count("next", true);
     assert_eq!(
-        next, raised,
-        "directory syncs on an already-named reservation"
+        next,
+        raised + u64::from(empty),
+        "directory syncs on an already-named reservation: one only for a name found empty"
     );
     println!("directory syncs: {new_names} with new names, {next} with existing names, {raised} on raised open");
 }

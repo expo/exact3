@@ -22,7 +22,18 @@ impl Operands for Mounted {
         self.paint.as_ref()
     }
     fn values(&self) -> Option<&dyn exact_core::style_ir::literal::Baked> {
-        self.values.as_deref()
+        (self.values.is_some() || self.paint.as_ref().is_some_and(|p| p.has_regional()))
+            .then_some(self)
+    }
+}
+impl exact_core::style_ir::literal::Baked for Mounted {
+    fn get(&self, p: StylePropId, written: bool, value: Literal<'_>) -> Option<StyleValue> {
+        self.values.as_ref()?.get(p, written, value)
+    }
+    fn paint(&self, declaration: u32, ordinal: u16, value: Literal<'_>) -> Option<u32> {
+        self.paint
+            .as_ref()?
+            .regional_choice(declaration, ordinal, value)
     }
 }
 #[inline(never)]
@@ -52,6 +63,10 @@ impl exact_core::style_ir::literal::Baked for Values {
             _ => None,
         }
         .copied()
+    }
+
+    fn paint(&self, _: u32, _: u16, _: Literal<'_>) -> Option<u32> {
+        None
     }
 }
 
@@ -150,7 +165,7 @@ pub fn prepare_guarded(
     prepare_with::<{ crate::GUARD_CALLS }>(p, links)
 }
 
-fn prepare_with<const SELECT: u16>(
+fn prepare_with<const SELECT: u32>(
     p: &Plan,
     links: Links,
 ) -> Option<Box<dyn exact_core::style_ir::literal::Baked>> {

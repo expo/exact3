@@ -65,7 +65,7 @@ fn carried_bool(row: &exact_core::scene_delta::TextNode, prop: PropId) -> bool {
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -122,12 +122,68 @@ where
     /// [`TerminalCompanion`] metadata (LLP 1211 D3).
     pub fn take_revision_with_terminal(
         &mut self,
+        previous: Option<&TerminalCompanion>,
     ) -> Result<Option<(Revision, TerminalCompanion)>, String> {
-        let Some(rev) = self.take_revision()? else {
-            return Ok(None);
+        #[cfg(not(exact_native))]
+        let was_ready = self
+            .session
+            .as_ref()
+            .is_some_and(|s| self.publication.ready(s.core()));
+        if let Some(rev) = self.take_revision()? {
+            let companion = self.extract_terminal_companion(rev.header.revision);
+            return Ok(Some((rev, companion)));
+        }
+        #[cfg(not(exact_native))]
+        if was_ready && previous.is_some_and(|prev| self.has_terminal_opacity_change(prev)) {
+            let roots = self
+                .last
+                .as_ref()
+                .map(|proj| proj.tables.roots.clone())
+                .unwrap_or_default();
+            let rev = self.scene.empty_delta(&roots)?;
+            let session = self.session.as_mut().expect("a booted session");
+            session
+                .taken(&mut self.publication, Some(rev.header.revision))
+                .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
+            let companion = self.extract_terminal_companion(rev.header.revision);
+            return Ok(Some((rev, companion)));
+        }
+        Ok(None)
+    }
+
+    #[cfg(not(exact_native))]
+    fn has_terminal_opacity_change(&self, previous: &TerminalCompanion) -> bool {
+        let Some(session) = self.session.as_ref() else {
+            return false;
         };
-        let companion = self.extract_terminal_companion(rev.header.revision);
-        Ok(Some((rev, companion)))
+        let reader = session.style_reader();
+        let Some(updates) = reader
+            .pending_updates()
+            .or_else(|| reader.pending_change().map(|c| c.updated))
+        else {
+            return false;
+        };
+        for row in &updates {
+            let Some(node_num) = self.numbers.held(row.id) else {
+                continue;
+            };
+            let Some(prev) = previous.nodes.get(&node_num) else {
+                continue;
+            };
+            let Some((_, site)) = self.sites.site(session.core(), row.id) else {
+                continue;
+            };
+            let frame = reader.host_frame(row);
+            let next = reader
+                .paint(site.declaration, row, [frame[2], frame[3]])
+                .and_then(|paint| paint.opacity)
+                .or_else(|| reader.computed_style(row.id).map(|style| style.opacity()))
+                .unwrap_or(1.0);
+            if next.to_bits() != prev.opacity.to_bits() {
+                return true;
+            }
+        }
+        false
     }
 
     /// Drain host commands emitted by committed actions (`close`, `openURL`,
@@ -263,12 +319,18 @@ where
         let reader = session.style_reader();
         let raw_reader = session.reader();
         let mut nodes = BTreeMap::new();
-        let item_ids: Vec<u32> = self
+        let items: Vec<(u32, [f32; 2])> = self
             .last
             .as_ref()
-            .map(|proj| proj.tables.items.iter().map(|i| i.node.node).collect())
+            .map(|proj| {
+                proj.tables
+                    .items
+                    .iter()
+                    .map(|i| (i.node.node, [i.node.width, i.node.height]))
+                    .collect()
+            })
             .unwrap_or_default();
-        for node_num in item_ids {
+        for (node_num, box_size) in items {
             let Some(slot_id) = self.numbers.resolve(&raw_reader, node_num) else {
                 continue;
             };
@@ -347,6 +409,12 @@ where
                 meta.white_space = style.white_space();
                 meta.text_overflow = style.text_overflow();
             }
+            if let Some(opacity) = site_info
+                .and_then(|(_, site)| reader.paint(site.declaration, &row, box_size))
+                .and_then(|paint| paint.opacity)
+            {
+                meta.opacity = opacity;
+            }
             if let Some(ext) = reader.reader_extended(slot_id) {
                 if let Some(scroll) = ext.scroll {
                     meta.content_bottom = Some(scroll.overflow_bottom as f32 / 64.0);
@@ -359,5 +427,130 @@ where
             open_modals,
             nodes,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_engine_api::{Acknowledgement, Engine, Metrics, StyledPlatform, Verdict, Viewport};
+
+    struct Cell;
+    impl StyledPlatform for Cell {
+        fn measure(&self, _r: &exact_scene::text::Measurement<'_>) -> Metrics {
+            Metrics {
+                width: 24.,
+                height: 16.,
+                baseline: 12.,
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_companion_emits_paint_opacity_and_boots_typography_with_grid() {
+        let source = "\
+component App
+  state dim = true
+  state lift = false
+  action onKey(k: string)
+    if k == \"t\"
+      dim = !dim
+    if k == \"z\"
+      lift = !lift
+  view
+    column display=\"grid\" grid-template-columns=\"80px 1fr\" keydown=onKey
+      text \"dim\" testId=\"dim\" opacity=(dim ? 0.5 : 0.9) white-space=\"nowrap\"
+      view
+        view z-index=(lift ? 2 : 1)
+          text \"static\"
+";
+        let plan = contract::compile(source).unwrap();
+        let mut engine: CoreEngine = CoreEngine::open_terminal(
+            plan,
+            1,
+            Box::new(Cell),
+            Viewport {
+                width: 640.,
+                height: 384.,
+                font: 16.,
+            },
+            exact_core_link::terminal(),
+        )
+        .unwrap();
+        engine.open("/").unwrap();
+        let (rev1, comp1) = engine.take_revision_with_terminal(None).unwrap().unwrap();
+        let dim1 = comp1
+            .nodes
+            .values()
+            .find(|m| m.test_id.as_deref() == Some("dim"))
+            .expect("dim node in terminal companion");
+        assert!((dim1.opacity - 0.5).abs() < 1e-3, "got {}", dim1.opacity);
+        assert_eq!(dim1.white_space, 1);
+
+        let mut snapshot = exact_scene::Snapshot::default();
+        snapshot.apply(&rev1).unwrap();
+        assert_eq!(
+            engine.acknowledge(Acknowledgement {
+                session: rev1.header.session,
+                generation: rev1.header.generation,
+                revision: rev1.header.revision,
+            }),
+            Verdict::Accepted
+        );
+
+        // Changing only z-index on a statically positioned child leaves scene and opacity equal.
+        assert!(engine.dispatch_terminal_key(None, None, "z").unwrap());
+        assert!(engine
+            .take_revision_with_terminal(Some(&comp1))
+            .unwrap()
+            .is_none());
+
+        assert!(engine.dispatch_terminal_key(None, None, "t").unwrap());
+        let (rev2, comp2) = engine
+            .take_revision_with_terminal(Some(&comp1))
+            .unwrap()
+            .expect("computed opacity change must publish a terminal revision");
+        assert!(rev2.header.revision > rev1.header.revision);
+        assert_eq!(comp2.revision, rev2.header.revision);
+        let dim2 = comp2
+            .nodes
+            .values()
+            .find(|m| m.test_id.as_deref() == Some("dim"))
+            .expect("dim node in second terminal companion");
+        assert!((dim2.opacity - 0.9).abs() < 1e-3, "got {}", dim2.opacity);
+
+        snapshot.apply(&rev2).unwrap();
+        assert_eq!(
+            engine.acknowledge(Acknowledgement {
+                session: rev2.header.session,
+                generation: rev2.header.generation,
+                revision: rev2.header.revision,
+            }),
+            Verdict::Accepted
+        );
+        assert!(engine
+            .take_revision_with_terminal(Some(&comp2))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn terminal_admission_refuses_ordinary_absolute_child_under_constrained_root() {
+        let source = "\
+component App
+  view
+    column width=\"100%\" height=\"100%\" max-height=\"10lh\"
+      view position=\"absolute\" bottom=0
+        text \"foot\"
+";
+        let plan = contract::compile(source).unwrap();
+        let admission = exact_core_link::terminal().admit(&plan).unwrap();
+        assert!(
+            admission
+                .missing
+                .contains_key("layout.positioned-viewport-geometry"),
+            "expected layout.positioned-viewport-geometry refusal, got {:?}",
+            admission.missing
+        );
     }
 }

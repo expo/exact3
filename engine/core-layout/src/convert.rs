@@ -179,6 +179,11 @@ impl CoreLayoutDriver {
             leaf_sizing,
             ..Default::default()
         };
+        // A declared template with no linked resolver is refused, never laid out as none.
+        if let Some(id) = style.grid_columns() {
+            let columns = self.columns.as_ref().ok_or(CoreFault::MalformedStyle)?;
+            out.grid.columns = columns(id).ok_or(CoreFault::MalformedStyle)?;
+        }
         // The block solver reads a positioned box's own alignment from the item's.
         out.grid_item.align_self = GridAlignment::Standard(out.align_self);
         if kind == LayoutKind::ButtonBox && self.buttons.is_some() {

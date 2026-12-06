@@ -93,6 +93,12 @@ impl Cells {
     }
 }
 
+pub(crate) fn authored(program: &dyn Any) -> &dyn Any {
+    program
+        .downcast_ref::<Cells>()
+        .map_or(program, |cells| cells.program.as_ref())
+}
+
 /// A region's original entries continue to render the authored bindings. Only
 /// a region with a cell row links this final application of its implied fields.
 pub(crate) fn select(
@@ -119,9 +125,10 @@ pub(crate) fn select(
         links,
         fields,
     });
-    links.render = |erased, p, scope, previous, writes| {
+    links.render = |erased, p, scope, previous, writes, hook| {
         let cells = Cells::get(erased)?;
-        let (mut nodes, live) = (cells.links.render)(&*cells.program, p, scope, previous, writes)?;
+        let (mut nodes, live) =
+            (cells.links.render)(&*cells.program, p, scope, previous, writes, hook)?;
         cells.apply(&mut nodes);
         Ok((nodes, live))
     };

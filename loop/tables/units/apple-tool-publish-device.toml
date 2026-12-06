@@ -9,7 +9,7 @@ publishes = "cache:apple-device"
 gate = false
 platform = "macos"
 
-paths = ["apple", "engine", "scene"]
+paths = ["apple", "engine", "scene", "toolchain/device"]
 
 requires = ["xcrun --sdk iphoneos --show-sdk-path"]
 

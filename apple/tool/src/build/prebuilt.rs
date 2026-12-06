@@ -467,6 +467,8 @@ pub(super) fn input_key(
         "Cargo.toml",
         "Cargo.lock",
         "rust-toolchain.toml",
+        "toolchain/device/release.toml",
+        catalogue::REMAP_WRAPPER,
     ]));
     let mut hash = Sha256::new();
     hash.update((membership.len() as u64).to_le_bytes());
@@ -889,9 +891,21 @@ fn step(name: &str, status: BuildStatus, reason: impl Into<String>) -> BuildStep
 }
 
 fn prepare_for(kind: ResidentKind, mut stage: impl FnMut(&str) -> Result<()>) -> Result<Prepared> {
+    let workspace_root = root();
     let recipe = Recipe::new(kind);
-    let identity = || recipe.key(|file| fs::read(file));
-    let Identity { key, sdk } = identity()?;
+    let env: BTreeMap<_, _> = std::env::vars_os().collect();
+    let read =
+        catalogue::ReadFiles::with_cargo_home(&workspace_root, cargo_home(&workspace_root, &env));
+    let wrapper_source = workspace_root.join(catalogue::REMAP_WRAPPER);
+    read.watch(&wrapper_source).map_err(|e| e.to_string())?;
+    let wrapper_bytes = catalogue::DeviceWrapper::read(&workspace_root)?;
+    let Identity { key, sdk } = recipe.key(|file| {
+        if file == wrapper_source {
+            Ok(wrapper_bytes.clone())
+        } else {
+            read.read(file)
+        }
+    })?;
     let selection = recipe.selection(sdk, recipe.ordinary_swift_selection());
     let cache = cache()?;
     fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
@@ -923,13 +937,19 @@ fn prepare_for(kind: ResidentKind, mut stage: impl FnMut(&str) -> Result<()>) ->
         });
     };
     let pending = &building.pending;
-    let work = building.owner.work_path(&root(), &key);
+    let work = building.owner.work_path(&workspace_root, &key);
     workspace(&work)?;
     let _work = Building(work.clone());
     stage("compile")?;
-    let mut rust_args = rust_archive_args(
+    let directory = format!("target/skelios/{}", recipe.archive());
+    let wrapper = catalogue::DeviceWrapper::publish(
+        &workspace_root,
+        &workspace_root.join(&directory),
+        &wrapper_bytes,
+    )?;
+    let mut rust_args = rust_archive_in(
         catalogue::target(true),
-        recipe.archive(),
+        &directory,
         "exact-apple-development",
     );
     rust_args.extend(strings(&[
@@ -939,7 +959,16 @@ fn prepare_for(kind: ResidentKind, mut stage: impl FnMut(&str) -> Result<()>) ->
     if kind == ResidentKind::Calls {
         rust_args.extend(strings(&["--features", "app-calls"]));
     }
-    let archive = if catalogue::compile_resident(&mut rust_args)? {
+    let frozen_home = read.freeze_cargo_home(&work)?;
+    let (archive, fresh, inputs) = catalogue::compile_resident_in(
+        &workspace_root,
+        rust_args,
+        &wrapper,
+        &key,
+        &work,
+        frozen_home.as_deref(),
+    )?;
+    let archive_step = if fresh {
         step(
             ARCHIVE,
             BuildStatus::Reused,
@@ -963,7 +992,10 @@ fn prepare_for(kind: ResidentKind, mut stage: impl FnMut(&str) -> Result<()>) ->
         false,
         false,
         Some(("host", &work, kind)),
-        BuildAction::RecordSwift(&mut swift),
+        BuildAction::RecordSwift {
+            selection: &mut swift,
+            archive: Some(&archive),
+        },
         None,
     )?;
     if selection["swift flag selection"] != swift {
@@ -988,18 +1020,34 @@ fn prepare_for(kind: ResidentKind, mut stage: impl FnMut(&str) -> Result<()>) ->
         digest(&fs::read(&product.executable).map_err(|e| e.to_string())?),
     )
     .map_err(|e| e.to_string())?;
-    // A source edit during construction cannot publish an executable under an earlier key.
-    if identity()?.key != key {
-        return Err("development host inputs changed during rebuild; retry open ios".into());
-    }
+    commit_inputs(inputs, &key, &read, || {
+        Ok(recipe.key(|file| fs::read(file))?.key)
+    })?;
     building.publish(&host)?;
 
     Ok(Prepared {
         host,
         key,
         selection,
-        steps: [archive, link],
+        steps: [archive_step, link],
     })
+}
+
+/// A source edit during construction can neither publish an executable under an earlier key
+/// nor leave intermediates that a retry under that key would reuse, even an edit undone
+/// before this check.
+fn commit_inputs(
+    inputs: catalogue::ResidentInputs,
+    key: &str,
+    read: &catalogue::ReadFiles,
+    current: impl FnOnce() -> Result<String>,
+) -> Result<()> {
+    read.unchanged()?;
+    read.configured(&inputs.configuration)?;
+    if current()? != key {
+        return Err("development host inputs changed during rebuild; retry open ios".into());
+    }
+    inputs.verify()
 }
 
 pub(super) fn stamp(session: &str, out: &Path, source: &Path) -> Result<Publication> {
@@ -1079,7 +1127,10 @@ pub(super) fn stamp_with<'a>(
             false,
             false,
             Some(("host", &host, kind)),
-            BuildAction::RecordSwift(&mut swift_selection),
+            BuildAction::RecordSwift {
+                selection: &mut swift_selection,
+                archive: None,
+            },
             Some(&canvas),
         )?;
         let recipe = Recipe::new(kind);

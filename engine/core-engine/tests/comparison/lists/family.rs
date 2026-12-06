@@ -44,6 +44,9 @@ fn properties() -> Vec<(u16, String, Vec<Value>)> {
         .into_iter()
         .map(|prop| {
             let mut values = match prop.kind() {
+                PropKind::Str if prop == PropId::ViewportFit => {
+                    vec![Value::str("auto"), Value::str("cover")]
+                }
                 PropKind::Str => vec![Value::str("a"), Value::str("b")],
                 PropKind::Bool => vec![Value::Bool(false), Value::Bool(true)],
                 PropKind::Int | PropKind::Float => vec![Value::Number(2.), Value::Number(3.)],

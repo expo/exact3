@@ -9,16 +9,15 @@ name = "exact-vim"
 path = "src/main.rs"
 
 [dependencies]
-exact-js-api = { path = "../../js/api" }
-exact-js-ibex = { path = "../../js/ibex" }
-exact-js-value = { path = "../../js/value" }
 exact-plan = { path = "../../plan" }
-exact-terminal = { path = "../../host/terminal" }
+exact-terminal = { path = "../../host/terminal", features = ["ibex"] }
 
 [build-dependencies]
 contract = { path = "../../contract/cli" }
+exact-core-link = { path = "../../engine/core-link" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
+exact-terminal = { path = "../../host/terminal", features = ["vt"] }

@@ -11,7 +11,7 @@ const PANEL: &str = "display=(e.id == top(nav).id ? \"flex\" : \"none\")";
 /// The fixture's page with `declaration` on each panel in place of [`PANEL`].
 fn page(declaration: &str) -> Plan {
     let source = include_str!("fixtures/products/panel.contract");
-    assert!(source.contains(PANEL));
+    assert_eq!(source.matches(PANEL).count(), 1);
     let source = source.replace(PANEL, declaration);
     let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{declaration}: {e:?}"));
     Plan::decode(&plan.encode()).unwrap()
@@ -49,24 +49,29 @@ fn refused(plan: &Plan) -> Vec<String> {
 const COMPUTED: [&str; 2] = ["regions.style-binding.computed", "style-binding.computed"];
 
 /// The dynamic loader admits a panel shown by its route's top entry, whole. Each seed is
-/// that page with one thing changed, and is refused by the keys of a computed style: a
-/// guard that calls a function the block does not name, the block's call guarding a style
-/// it does not name, a guard with a third result, and a word that is neither of the two.
+/// that page with a guard calling an unsupported function, the block's call guarding
+/// an unsupported style, or a reachable word outside the bound-display domain.
 #[test]
 fn a_panel_shown_by_its_route_is_admitted_and_each_other_call_is_refused() {
     assert_eq!(refused(&page(PANEL)), [""; 0]);
+    let nested =
+        "display=(e.id == top(nav).id ? \"flex\" : (e.name == \"cart\" ? \"none\" : \"flex\"))";
+    assert!(refused(&page(nested)).is_empty());
     let seeds = [
         "display=(e.name.includes(\"home\") ? \"flex\" : \"none\")",
         "width=(e.id == top(nav).id ? 10 : 20)",
-        "display=(e.id == top(nav).id ? \"flex\" : (e.name == \"cart\" ? \"none\" : \"grid\"))",
     ];
     for seed in seeds {
         assert_eq!(refused(&page(seed)), COMPUTED, "{seed}");
     }
     // The two words are a flex box shown and a box hidden: the same guard choosing a
     // grid is refused by its value, as a bound grid is under any guard.
-    let grid = "display=(e.id == top(nav).id ? \"grid\" : \"none\")";
-    assert_eq!(refused(&page(grid)), COMPUTED[1..], "{grid}");
+    for grid in [
+        "display=(e.id == top(nav).id ? \"grid\" : \"none\")",
+        "display=(e.id == top(nav).id ? \"flex\" : (e.name == \"cart\" ? \"none\" : \"grid\"))",
+    ] {
+        assert_eq!(refused(&page(grid)), COMPUTED[1..], "{grid}");
+    }
     // So is one that unsets `display`, and one that is no word of it, on a kept row and on
     // a plan without regions, where an invalid value is else an admitted diagnostic.
     for words in [["unset", "none"], ["flex", "unset"]] {
@@ -83,10 +88,12 @@ fn a_panel_shown_by_its_route_is_admitted_and_each_other_call_is_refused() {
     assert_eq!(refused(&plain("flex", "none")), [""; 0]);
     // The selection is the plan's: the generator finds the guard in the admitted page and
     // in no seed.
-    assert_eq!(
-        exact_core_plan::guard_calls(&page(PANEL)),
-        exact_core_plan::GUARD_CALLS
-    );
+    for admitted in [PANEL, nested] {
+        assert_eq!(
+            exact_core_plan::guard_calls(&page(admitted)),
+            exact_core_plan::GUARD_CALLS
+        );
+    }
     for seed in seeds {
         assert_eq!(exact_core_plan::guard_calls(&page(seed)), 0, "{seed}");
     }
@@ -137,7 +144,7 @@ fn the_generator_selects_the_block_only_for_a_plan_whose_guard_calls() {
         let mask = links
             .lines()
             .find_map(|line| line.trim().strip_prefix("property_mask: "))
-            .and_then(|mask| mask.trim_end_matches(',').parse::<u16>().ok());
+            .and_then(|mask| mask.trim_end_matches(',').parse::<u32>().ok());
         mask.unwrap_or_else(|| panic!("{links}"))
     };
     let block = exact_core_plan::GUARD_CALLS;
@@ -169,7 +176,7 @@ fn the_generator_selects_the_block_only_for_a_plan_whose_guard_calls() {
 #[test]
 fn a_product_shows_the_panel_its_route_selects() {
     const LINKS: Links = include!("fixtures/products/panel.expr");
-    const SELECT: u16 = LINKS.selection();
+    const SELECT: u32 = LINKS.selection();
     let plan = page(PANEL);
     let emitted = exact_core_link::emit(&plan).unwrap();
     if let Some(dir) = std::env::var_os("EXACT_CORE_LINK_OUTPUT") {

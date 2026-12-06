@@ -6,24 +6,26 @@
 //! answered, if any, for the host to deliver. It has no thread, channel or clock; [`Worker`]
 //! runs it on its own thread.
 //!
-//! A launch is a new writer: the store gives it the next epoch and its handle in one call,
-//! [`StoreDirectory::open_next`], under one exclusive lease. A reopen inside one launch, after a host failure fenced the handle, drops the old
+//! A launch is a new writer: the store gives it the next epoch and its handle under
+//! one exclusive lease, after checking admission. A reopen
+//! inside one launch, after a host failure fenced the handle, drops the old
 //! handle first, opens at the same epoch and opens the origin again if it was open; on a
 //! store that holds the origin neither writes anything.
 #![forbid(unsafe_code)]
 
-use exact_collection::Engine;
+use exact_collection::{Engine, PreparedOpen};
 pub use exact_collection::{OriginLinks, ProjectedOrigin};
 use exact_collection_api::origin::{check_catalog, StoreWhy};
-use exact_collection_api::{Descriptor, DescriptorError};
+use exact_collection_api::{CollectionId, Descriptor, SourceId};
 use exact_collection_door::{
     CollectionOp, CollectionReply, CollectionWork, Edit, EditDelivery, EditReply, OriginPort,
     OriginRefusal, ReplaceRefusal,
 };
-use exact_store_api::{Epoch, Refusal, Store, StoreDirectory};
+use exact_store_api::{Epoch, OpenDecision, Refusal, Store, StoreDirectory, StoreRead};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub mod paged;
 mod served;
 mod worker;
 pub use worker::{
@@ -83,7 +85,7 @@ pub struct Partition<'a> {
 /// fn remedy(why: exact_partition_writer::Refused) {
 ///     use exact_partition_writer::Refused::*;
 ///     match why {
-///         Store(_) | Partition(_) | Origin(_) | ReadLimit(_) | Full | Ended => {}
+///         Store(_) | Partition(_) | Origin(_) | ReadLimit(_) | Full | Ended | MigrationRequired | SourceMigrationRequired(_) | NotServed => {}
 ///     }
 /// }
 /// ```
@@ -103,6 +105,9 @@ pub enum Refused {
     Full,
     /// The worker takes no work: its launch has not succeeded, or it stopped.
     Ended,
+    MigrationRequired,
+    SourceMigrationRequired(SourceId),
+    NotServed,
 }
 
 /// The most rows one read returns: a presented run holds up to 256 (LLP 1172.026.006 §5).
@@ -122,6 +127,14 @@ impl fmt::Display for Refused {
             }
             Self::Full => f.write_str("one of this kind is unanswered; post after its answer"),
             Self::Ended => f.write_str("the writer is not running; post after its launch"),
+            Self::MigrationRequired => f.write_str(
+                "migrate the collection before changing its declaration or switching between \
+                 flat and paged writes",
+            ),
+            Self::SourceMigrationRequired(id) => {
+                write!(f, "migrate source {id} before changing its paged ownership")
+            }
+            Self::NotServed => f.write_str("select a collection served by a source"),
         }
     }
 }
@@ -200,26 +213,32 @@ impl<'a, D: StoreDirectory, C> Writer<'a, D, C> {
     /// touched, and the path is made absolute, so a reopen opens the same directory
     /// whatever the working directory is by then.
     pub fn launch(directory: D, path: &Path, partition: Partition<'a>) -> Result<Self, Refused> {
-        let Partition {
-            schema,
-            app_id,
-            name,
-            origin_links,
-        } = partition;
-        // The origin's admission computes the collection's id; only a collection it
-        // refuses because a source is assigned to it looks for that source.
-        let mut lookups = served::Lookups::default();
-        let served = match check_catalog(schema, app_id, name, origin_links.is_some()) {
-            Ok(_) => None,
-            Err(OriginRefusal::SourceAssigned) => {
-                let served = served::Served::of(schema, app_id, name, &mut lookups);
-                Some(served.ok_or(Refused::Partition(OriginRefusal::SourceAssigned))?)
+        let (selection, _lookups) = select(partition)?;
+        let path = absolute_path(path)?;
+        // Keep the native handle out of intermediate results in debug builds.
+        let opened = open_next_checked(&directory, &path, |store| match selection {
+            Selection::Served(_) => {
+                let mut prepared =
+                    PreparedOpen::flat(partition.schema, store).map_err(served::open_error)?;
+                let decision = prepared
+                    .take_layout()
+                    .map_or(OpenDecision::Accept, OpenDecision::Commit);
+                Ok((Some(prepared), decision))
             }
-            Err(why) => return Err(Refused::Partition(why)),
+            Selection::Origin(id) => {
+                let layout = store
+                    .read(&exact_collection::layout::layout_key(id))
+                    .map_err(Refused::Store)?;
+                if layout.is_some_and(|bytes| !bytes.is_empty()) {
+                    return Err(Refused::MigrationRequired);
+                }
+                Ok((None, OpenDecision::Accept))
+            }
+        });
+        let (handle, epoch, prepared) = match opened {
+            Ok(opened) => opened,
+            Err(why) => return Err(why),
         };
-        let refused = |e: std::io::Error| Refused::Store(Refusal::HostFailure(e.to_string()));
-        let path = std::path::absolute(path).map_err(refused)?;
-        let (handle, epoch) = directory.open_next(&path).map_err(Refused::Store)?;
         let mut writer = Self {
             directory,
             path,
@@ -231,13 +250,16 @@ impl<'a, D: StoreDirectory, C> Writer<'a, D, C> {
             edit: None,
             replace: None,
             opened: false,
-            served: served.map(served::Part::new),
+            served: match selection {
+                Selection::Served(served) => Some(served::Part::new(served)),
+                Selection::Origin(_) => None,
+            },
             #[cfg(test)]
-            served_lookups: lookups.0,
+            served_lookups: _lookups.0,
             #[cfg(test)]
             seed: tests::Seed::None,
         };
-        writer.engine = Some(writer.origin(handle)?);
+        writer.engine = Some(writer.origin(handle, prepared)?);
         Ok(writer)
     }
 
@@ -256,8 +278,14 @@ impl<'a, D: StoreDirectory, C> Writer<'a, D, C> {
     /// and is left as it was; any refusal leaves the writer fenced.
     pub fn reopen(&mut self) -> Result<(), Refused> {
         self.engine = None;
-        let handle = self.directory.open(&self.path, self.epoch);
-        let mut engine = self.origin(handle.map_err(Refused::Store)?)?;
+        let handle = match self.directory.open(&self.path, self.epoch) {
+            Ok(handle) => handle,
+            Err(why) => return Err(Refused::Store(why)),
+        };
+        let mut engine = match self.origin(handle, None) {
+            Ok(engine) => engine,
+            Err(why) => return Err(why),
+        };
         if self.opened && self.served.is_none() {
             let Partition { app_id, name, .. } = self.partition;
             OriginPort::open(&mut engine, app_id, name).map_err(Refused::Origin)?;
@@ -289,7 +317,11 @@ impl<'a, D: StoreDirectory, C> Writer<'a, D, C> {
 
     /// The partition's engine on `handle`: the origin port, or a served collection's
     /// source port.
-    fn origin(&self, handle: D::Handle) -> Result<Engine<'a, D::Handle>, Refused> {
+    fn origin(
+        &self,
+        handle: D::Handle,
+        prepared: Option<PreparedOpen<'a>>,
+    ) -> Result<Engine<'a, D::Handle>, Refused> {
         let Partition {
             schema,
             app_id,
@@ -297,14 +329,13 @@ impl<'a, D: StoreDirectory, C> Writer<'a, D, C> {
             origin_links,
         } = self.partition;
         match self.served {
-            // A store that refuses the open's reads for now is the store's refusal, not the
-            // catalog's.
-            Some(_) => Engine::new(schema, handle).map_err(|why| match why {
-                DescriptorError::OpenStore(_, why) if served::passing(&why) => {
-                    Refused::Origin(served::port(why))
-                }
-                _ => Refused::Partition(OriginRefusal::Descriptor),
-            }),
+            Some(_) => {
+                let prepared = match prepared {
+                    Some(prepared) => prepared,
+                    None => PreparedOpen::flat(schema, &handle).map_err(served::open_error)?,
+                };
+                prepared.attach(handle).map_err(served::open_error)
+            }
             None => Engine::new_origin_selected(schema, handle, app_id, name, origin_links)
                 .map_err(Refused::Partition),
         }
@@ -738,6 +769,66 @@ fn host_failed(reply: &CollectionReply) -> bool {
         _ => return false,
     };
     *why == OriginRefusal::Store(StoreWhy::ReopenStore)
+}
+
+enum Selection {
+    Origin(CollectionId),
+    Served(served::Served),
+}
+
+fn select(partition: Partition<'_>) -> Result<(Selection, served::Lookups), Refused> {
+    let Partition {
+        schema,
+        app_id,
+        name,
+        origin_links,
+    } = partition;
+    // The origin's admission computes the collection's id; only a collection it
+    // refuses because a source is assigned to it looks for that source.
+    let mut lookups = served::Lookups::default();
+    let selection = match check_catalog(schema, app_id, name, origin_links.is_some()) {
+        Ok(collection) => Selection::Origin(collection.id),
+        Err(OriginRefusal::SourceAssigned) => {
+            let served = served::Served::of(schema, app_id, name, &mut lookups);
+            Selection::Served(served.ok_or(Refused::Partition(OriginRefusal::SourceAssigned))?)
+        }
+        Err(why) => return Err(Refused::Partition(why)),
+    };
+    Ok((selection, lookups))
+}
+
+fn absolute_path(path: &Path) -> Result<PathBuf, Refused> {
+    std::path::absolute(path).map_err(|why| Refused::Store(Refusal::HostFailure(why.to_string())))
+}
+
+fn open_next_checked<D: StoreDirectory, T>(
+    directory: &D,
+    path: &Path,
+    mut prepare: impl FnMut(&dyn StoreRead) -> Result<(T, OpenDecision), Refused>,
+) -> Result<(D::Handle, Epoch, T), Refused> {
+    let mut admission = None;
+    let opened = directory
+        .open_next_when(path, &mut |store| match prepare(store) {
+            Ok((prepared, decision)) => {
+                admission = Some(Ok(prepared));
+                decision
+            }
+            Err(why) => {
+                admission = Some(Err(why));
+                OpenDecision::Reject
+            }
+        })
+        .map_err(Refused::Store)?;
+    if let Some((handle, epoch)) = opened {
+        if let Some(Ok(prepared)) = admission {
+            return Ok((handle, epoch, prepared));
+        }
+    } else if let Some(Err(why)) = admission {
+        return Err(why);
+    }
+    Err(Refused::Store(Refusal::CannotRecover(
+        "use a store directory that honors the launch admission result".into(),
+    )))
 }
 
 /// Whether a reopen refused with `why` can succeed later: the store was busy or failed.

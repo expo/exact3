@@ -45,7 +45,7 @@ impl From<Carrying> for AppCarriers {
             process,
             select_startup: |_| Ok(crate::startup::start_process_app),
             origin: Some(crate::origin::start),
-            prepare_collection: Some(crate::origin::PreparedCollection::compile),
+            prepare_collection: Some(crate::origin::PreparedCollection::compile_in),
             module: None,
             collection: None,
         }
@@ -85,7 +85,7 @@ impl AppCarriers {
     /// Link the writer-backed engine for a development host serving collection plans.
     pub fn with_collection_module(mut self) -> Self {
         self.origin = Some(crate::origin::start);
-        self.prepare_collection = Some(crate::origin::PreparedCollection::compile);
+        self.prepare_collection = Some(crate::origin::PreparedCollection::compile_in);
         self.collection = Some(crate::origin::start_module);
         self
     }

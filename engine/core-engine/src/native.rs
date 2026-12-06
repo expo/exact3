@@ -1,7 +1,7 @@
 //! Native scene readers consume the same published properties as the other hosts.
 use super::publication::{insert, side};
 use exact_core::{
-    scene_delta::{Properties, ReaderProjection, StringProperty},
+    scene_delta::{columns::Value, Properties, ReaderProjection, StringProperty, Text},
     scene_names::{HostRow, NodeNumbers},
     style_ir::Display,
 };
@@ -285,84 +285,237 @@ pub(super) fn needs_dialogs(plan: &exact_plan::Plan) -> bool {
         .iter()
         .filter(|b| b.kind == exact_plan::BindingKind::Prop)
         .any(|b| {
-            b.id == PropId::AccessibilityRole as u16 && {
-                let mut alert = false;
-                let closed =
-                    exact_core_plan::closed_words(plan, &b, |word| alert |= word == "alertdialog");
-                alert || !closed
-            }
+            let word = if b.id == PropId::AccessibilityRole as u16 {
+                "alertdialog"
+            } else if b.id == PropId::SemanticTag as u16 {
+                "dialog"
+            } else {
+                return false;
+            };
+            let mut possible = false;
+            let closed = exact_core_plan::closed_words(plan, &b, |value| possible |= value == word);
+            possible || !closed
         })
 }
 
-type Dialogs = std::collections::BTreeMap<u32, Option<String>>;
+type NativeTables = exact_core_plan::native_tables::NativeTables;
 
-pub(super) fn dialog_entry(host: &HostRow) -> Result<Option<Option<String>>, String> {
-    let properties = &host.row.properties;
-    let alert = properties
-        .string(StringProperty::RoleTokens)
-        .is_some_and(|s| s == "alertdialog");
-    if alert {
-        let label = properties
-            .owned(StringProperty::Label)
-            .map_err(|e| format!("{e:?}"))?;
-        Ok(Some(label))
-    } else {
-        Ok(None)
-    }
+/// The dialog facts a node contributes: whether it is a dialog's root, its id where an
+/// authored close command can name it, and its authored part columns.
+#[derive(Clone)]
+pub(super) struct DialogEntry {
+    root: Option<DialogRoot>,
+    id: Option<String>,
+    part: Option<(Properties, bool)>,
 }
 
-pub(super) fn dialog(host: &HostRow, dialogs: &mut Dialogs) -> Result<(), String> {
-    if let Some(label) = dialog_entry(host)? {
-        dialogs.insert(host.node, label);
-    }
-    Ok(())
+/// The dialogs a projection holds, kept by node so a revision updates the rows it changes.
+#[derive(Clone, Default)]
+pub(super) struct Dialogs {
+    roots: BTreeMap<u32, DialogRoot>,
+    ids: BTreeMap<u32, String>,
+    /// Each authored id's nodes; a close command resolves to the first.
+    targets: BTreeMap<String, BTreeSet<u32>>,
+    parts: BTreeMap<u32, (Properties, bool)>,
 }
 
-pub(super) fn dialog_parts(tables: &mut exact_scene::Tables, dialogs: &Dialogs) {
-    use exact_scene::{Dialog, DialogPart};
-    tables.sides.dialogs.clear();
-    tables.sides.dialogparts.clear();
-    if dialogs.is_empty() {
-        return;
+#[derive(Clone)]
+struct DialogRoot {
+    id: Option<Text>,
+    label: Option<String>,
+    kind: u32,
+    commanded: bool,
+    closes: u32,
+}
+
+impl Dialogs {
+    pub fn entry(
+        host: &HostRow,
+        pressed: bool,
+        links: Option<NativeTables>,
+    ) -> Result<DialogEntry, String> {
+        let props = &host.row.properties;
+        let alert = props
+            .string(StringProperty::RoleTokens)
+            .is_some_and(|s| s == "alertdialog");
+        let commanded = props
+            .string(StringProperty::SemanticTag)
+            .is_some_and(|s| s == "dialog");
+        let mut entry = DialogEntry {
+            root: None,
+            id: None,
+            part: None,
+        };
+        if alert || commanded {
+            let label = props
+                .owned(StringProperty::Label)
+                .map_err(|e| format!("{e:?}"))?;
+            let closes = links
+                .and_then(|l| l.dialog)
+                .map_or(Ok(1), |read| read(props))?;
+            let kind = if alert {
+                if closes == 2 {
+                    2
+                } else {
+                    0
+                }
+            } else {
+                1
+            };
+            entry.root = Some(DialogRoot {
+                id: props.string(StringProperty::Id),
+                label,
+                kind,
+                commanded,
+                closes,
+            });
+        }
+        if links.is_some_and(|l| l.dialog_part.is_some()) {
+            entry.id = props
+                .owned(StringProperty::Id)
+                .map_err(|e| format!("{e:?}"))?;
+            if props.carried().is_some() {
+                entry.part = Some((props.clone(), pressed));
+            }
+        }
+        Ok(entry)
     }
-    let items: std::collections::BTreeMap<_, _> =
-        tables.items.iter().map(|i| (i.node.node, i)).collect();
-    for (&node, label) in dialogs {
-        let mut lines = Vec::new();
-        let mut stack: Vec<_> = items[&node].children.iter().copied().rev().collect();
-        while let Some(child) = stack.pop() {
-            if dialogs.contains_key(&child) {
-                continue;
-            }
-            let item = items[&child];
-            if item.node.kind == Kind::Button as u32 {
-                side(&mut tables.sides, DialogPart::new(child, node, 4, 0));
-                continue;
-            }
-            if item.node.kind == Kind::Text as u32 {
-                if let Some((_, text)) = tables
-                    .sides
-                    .texts
-                    .get(&u64::from(child))
-                    .filter(|(_, s)| !s.is_empty())
-                {
-                    let part = if label.is_none() && lines.is_empty() {
-                        1
-                    } else {
-                        2
-                    };
-                    lines.push(text.clone());
-                    side(&mut tables.sides, DialogPart::new(child, node, part, 0));
+
+    pub fn visit(
+        &mut self,
+        host: &HostRow,
+        pressed: bool,
+        links: Option<NativeTables>,
+    ) -> Result<(), String> {
+        let entry = Self::entry(host, pressed, links)?;
+        self.apply(host.node, entry);
+        Ok(())
+    }
+
+    /// The node's held facts replaced by its entry.
+    pub fn apply(&mut self, node: u32, entry: DialogEntry) {
+        self.remove(node);
+        if let Some(root) = entry.root {
+            self.roots.insert(node, root);
+        }
+        if let Some(id) = entry.id {
+            self.targets.entry(id.clone()).or_default().insert(node);
+            self.ids.insert(node, id);
+        }
+        if let Some(part) = entry.part {
+            self.parts.insert(node, part);
+        }
+    }
+
+    pub fn remove(&mut self, node: u32) {
+        self.roots.remove(&node);
+        self.parts.remove(&node);
+        if let Some(id) = self.ids.remove(&node) {
+            if let Some(nodes) = self.targets.get_mut(&id) {
+                nodes.remove(&node);
+                if nodes.is_empty() {
+                    self.targets.remove(&id);
                 }
             }
-            stack.extend(item.children.iter().copied().rev());
         }
-        let (title, _) = exact_kernel::confirmation::alert_text(label.as_deref(), &lines);
-        insert(
-            &mut tables.sides,
-            Dialog::new(node, 0, 0, 1),
-            title.unwrap_or_default(),
-        );
+    }
+
+    /// The dialog, part and close-command rows, replacing those the tables held.
+    pub fn publish(
+        &self,
+        tables: &mut exact_scene::Tables,
+        links: Option<NativeTables>,
+    ) -> Result<(), String> {
+        use exact_scene::{Dialog, DialogPart, Invocation};
+        tables.sides.dialogs.clear();
+        tables.sides.dialogparts.clear();
+        tables.sides.invocations.clear();
+        if self.roots.is_empty() {
+            return Ok(());
+        }
+        let items: BTreeMap<_, _> = tables.items.iter().map(|i| (i.node.node, i)).collect();
+        let command = exact_scene::native_command("close")?;
+        for (&node, (props, _)) in &self.parts {
+            if items[&node].node.kind != Kind::Button as u32 {
+                continue;
+            }
+            if let Some(id) = close_id(props) {
+                let target = id.with_str(|id| {
+                    self.targets
+                        .get(id)
+                        .and_then(|nodes| nodes.first().copied())
+                        .filter(|node| self.roots.get(node).is_some_and(|root| !root.commanded))
+                        .ok_or_else(|| {
+                            format!("commandfor `{id}` must resolve to its enclosing alert; give the alert a distinct id")
+                        })
+                })?;
+                side(&mut tables.sides, Invocation::new(node, target, command));
+            }
+        }
+        for (&node, root) in &self.roots {
+            let mut lines = Vec::new();
+            let mut stack: Vec<_> = items[&node].children.iter().copied().rev().collect();
+            while let Some(child) = stack.pop() {
+                if self.roots.contains_key(&child) {
+                    continue;
+                }
+                let item = items[&child];
+                let authored = self.parts.get(&child);
+                let (part, destructive) = authored
+                    .zip(links.and_then(|l| l.dialog_part))
+                    .map_or(Ok((None, false)), |((props, _), read)| read(props))?;
+                if item.node.kind == Kind::Button as u32 {
+                    let closes = authored
+                        .and_then(|(props, _)| close_id(props))
+                        .is_some_and(|id| root.id.as_ref() == Some(&id));
+                    let style = if destructive {
+                        2
+                    } else {
+                        u32::from(closes && !authored.is_some_and(|(_, pressed)| *pressed))
+                    };
+                    side(&mut tables.sides, DialogPart::new(child, node, 4, style));
+                    continue;
+                }
+                let mut fallback = None;
+                if item.node.kind == Kind::Text as u32 {
+                    if let Some((_, text)) = tables
+                        .sides
+                        .texts
+                        .get(&u64::from(child))
+                        .filter(|(_, s)| !s.is_empty())
+                    {
+                        fallback = Some(if root.label.is_none() && lines.is_empty() {
+                            1
+                        } else {
+                            2
+                        });
+                        lines.push(text.clone());
+                    }
+                }
+                if let Some(part) = part.or(fallback) {
+                    side(&mut tables.sides, DialogPart::new(child, node, part, 0));
+                }
+                stack.extend(item.children.iter().copied().rev());
+            }
+            let (title, _) = exact_kernel::confirmation::alert_text(root.label.as_deref(), &lines);
+            insert(
+                &mut tables.sides,
+                Dialog::new(node, root.kind, u32::from(root.commanded), root.closes),
+                title.unwrap_or_default(),
+            );
+        }
+        Ok(())
+    }
+}
+
+fn close_id(props: &Properties) -> Option<Text> {
+    let columns = props.carried()?;
+    match (
+        columns.get(PropId::Command as u16)?,
+        columns.get(PropId::Commandfor as u16)?,
+    ) {
+        (Value::Str(command), Value::Str(id)) if *command == "close" => Some(id.clone()),
+        _ => None,
     }
 }
 
@@ -373,6 +526,7 @@ pub(super) fn field(
     site: Site,
     control: Option<&str>,
     source: &exact_core::scene_delta::TextNode,
+    linked: Option<exact_core_plan::native_tables::NativeTables>,
 ) -> Result<(), String> {
     use exact_scene::{field_capitalization, field_content, field_keyboard, field_returnkey};
     if kind == Kind::Field {
@@ -384,7 +538,7 @@ pub(super) fn field(
             "password" => "current-password",
             _ => "on",
         };
-        let row = FieldHints {
+        let mut row = FieldHints {
             node,
             capitalization: field_capitalization(if special { "none" } else { "sentences" })?,
             keyboard: field_keyboard(keyboard)?,
@@ -397,6 +551,9 @@ pub(super) fn field(
             dark: site.placeholder_colour.unwrap_or_default()[1],
             ..FieldHints::default()
         };
+        if let Some(read) = linked.and_then(|rows| rows.field) {
+            read(&source.properties, &ty, &mut row)?;
+        }
         let placeholder = source
             .properties
             .owned(StringProperty::Placeholder)

@@ -15,6 +15,11 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// Build-time generated product links for `apps/tui-git/terminal.contract`.
+pub mod terminal_links {
+    include!(concat!(env!("OUT_DIR"), "/terminal_links.rs"));
+}
+
 /// Maximum diff or preview lines returned in one snapshot; the tail is replaced by a marker.
 const MAX_DIFF_LINES: usize = 1000;
 

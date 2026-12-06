@@ -2,23 +2,32 @@
 //! retirement, slash-command completion, level filtering, the inspector modal,
 //! fullscreen boot, file ingestion, and clean exit.
 
-use exact_terminal::{CallHandler, Decoder, Host, Key, Mode, TermInput, Vt};
-use tui_log::{terminal_contract_path, LogData, Options, INLINE_LOG};
+use exact_terminal::{CallHandler, Decoder, Key, Mode, TermInput, Vt};
+use tui_log::{terminal_contract_path, terminal_links, LogData, Options, INLINE_LOG};
 
-fn boot_inline(data: &LogData, cols: usize, rows: usize) -> Host<LogData, ()> {
+fn boot_inline(
+    data: &LogData,
+    cols: usize,
+    rows: usize,
+) -> terminal_links::TerminalHost<LogData, ()> {
     let plan = contract::compile_path_terminal(&terminal_contract_path())
         .unwrap_or_else(|errs| panic!("compile apps/tui-log/terminal.contract failed: {errs:?}"));
-    Host::boot(plan, "/", data.clone(), (), Mode::Inline, cols, rows).expect("boot inline tui-log")
+    terminal_links::boot(plan, "/", data.clone(), (), Mode::Inline, cols, rows)
+        .expect("boot inline tui-log")
 }
 
-fn boot_fullscreen(data: &LogData, cols: usize, rows: usize) -> Host<LogData, ()> {
+fn boot_fullscreen(
+    data: &LogData,
+    cols: usize,
+    rows: usize,
+) -> terminal_links::TerminalHost<LogData, ()> {
     let plan = contract::compile_path_terminal(&terminal_contract_path())
         .unwrap_or_else(|errs| panic!("compile apps/tui-log/terminal.contract failed: {errs:?}"));
-    Host::boot(plan, "/", data.clone(), (), Mode::Fullscreen, cols, rows)
+    terminal_links::boot(plan, "/", data.clone(), (), Mode::Fullscreen, cols, rows)
         .expect("boot fullscreen tui-log")
 }
 
-fn submit_prompt(host: &mut Host<LogData, ()>, text: &str) {
+fn submit_prompt(host: &mut terminal_links::TerminalHost<LogData, ()>, text: &str) {
     let prompt = host
         .find_by_test_id("prompt")
         .expect("prompt input mounted");
@@ -28,7 +37,7 @@ fn submit_prompt(host: &mut Host<LogData, ()>, text: &str) {
     host.press_node(send).expect("press send");
 }
 
-fn drain(host: &mut Host<LogData, ()>, vt: &mut Vt, data: &LogData) {
+fn drain(host: &mut terminal_links::TerminalHost<LogData, ()>, vt: &mut Vt, data: &LogData) {
     for _ in 0..8 {
         assert!(
             host.transcript().len() <= INLINE_LOG,
@@ -42,7 +51,7 @@ fn drain(host: &mut Host<LogData, ()>, vt: &mut Vt, data: &LogData) {
     }
 }
 
-fn type_bytes(host: &mut Host<LogData, ()>, bytes: &[u8]) {
+fn type_bytes(host: &mut terminal_links::TerminalHost<LogData, ()>, bytes: &[u8]) {
     let mut decoder = Decoder::new();
     for ev in decoder.feed(bytes) {
         if let TermInput::Key(k) = ev {

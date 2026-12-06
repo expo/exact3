@@ -7,7 +7,7 @@ use crate::vocab::no_std_prelude::*;
 use exact_core::layout_seam::Constraints;
 use exact_core::{CoreSession, SlotId};
 
-impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Take the layout release queue at shutdown, leaving the session ready to drop.
     pub fn take_layout_retirement(&mut self) -> Option<exact_core::layout_seam::LayoutRetirement> {
         self.core.take_layout_retirement()
@@ -54,6 +54,24 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
         body: exact_core::style_ir::BodyFont,
         points: [f32; 2],
     ) -> Result<(), super::ActionError> {
+        self.resize_sample_using(roots, space, body, points, |_| Ok(()))
+    }
+
+    pub fn resize_sample_using(
+        &mut self,
+        roots: &[SlotId],
+        space: Constraints,
+        body: exact_core::style_ir::BodyFont,
+        points: [f32; 2],
+        change: impl FnOnce(&mut exact_core::Turn<'_>) -> Result<(), exact_core::CoreFault>,
+    ) -> Result<(), super::ActionError> {
+        let edit = move |turn: &mut exact_core::Turn<'_>| {
+            change(turn)?;
+            turn.set_body_font(roots, body)?;
+            roots
+                .iter()
+                .try_for_each(|&id| turn.constrain_root(id, space))
+        };
         let previous = if DATA {
             self.state
                 .as_mut()
@@ -63,10 +81,7 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
             None
         };
         let Some(previous) = previous else {
-            return self
-                .core
-                .resize_session(roots, space, body)
-                .map_err(super::ActionError::Core);
+            return self.core.turn(edit).map_err(super::ActionError::Core);
         };
         let result = self.settle(
             &Default::default(),
@@ -83,12 +98,7 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
                     ..Default::default()
                 })
             },
-            |turn, _| {
-                turn.set_body_font(roots, body)?;
-                roots
-                    .iter()
-                    .try_for_each(|&id| turn.constrain_root(id, space))
-            },
+            |turn, _| edit(turn),
         );
         if result.is_err() {
             self.state

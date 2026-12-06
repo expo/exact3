@@ -401,40 +401,9 @@ pub fn style(name: &str) -> bool {
         Some(AttrTarget::Styles(_) | AttrTarget::Flex | AttrTarget::Shorthand)
     )
 }
-/// Look up an attribute as written, routed by its value where one name is
-/// two things: `resize` is CSS's property for a string, and given an action
-/// (an `Ident` or a `Call`, never valid CSS there) the element resize event,
-/// ResizeObserver's.
-pub fn attr_valued(name: &str, value: &contract_syntax::Expr) -> Option<AttrTarget> {
-    use contract_syntax::Expr;
-    if name == "resize" && matches!(value, Expr::Ident(..) | Expr::Call(..)) {
-        return Some(AttrTarget::Handler("resize"));
-    }
-    // No `::marker` (CSS Lists 3 §3): every list is already `list-style: none`, so the
-    // reset a stylesheet writes on a `ul` is taken and writes nothing (`lint::unknown_attr`
-    // names the bullet for any other value).
-    if matches!(name, "list-style" | "list-style-type")
-        && matches!(value, Expr::Str(v, _) if v.trim().eq_ignore_ascii_case("none"))
-    {
-        return Some(AttrTarget::Styles(&[]));
-    }
-    // A list of rows of its author's own drawing (`grouped::style`, `cells::rows`) takes
-    // none of the platform's list look: CSS's `appearance: none` on its box.
-    if name == "listStyle" && matches!(value, Expr::Str(v, _) if v == "none") {
-        return Some(AttrTarget::Styles(&[StyleId::Appearance]));
-    }
-    attr(name)
-}
-/// The style rows an attribute writes: its own, a shorthand's longhands,
-/// none for a prop or a handler.
-pub fn rows(a: &contract_syntax::Attr) -> Vec<StyleId> {
-    match attr_valued(&a.name, &a.value) {
-        Some(AttrTarget::Styles(ids)) => ids.to_vec(),
-        Some(AttrTarget::Shorthand) => crate::shorthands::rows(&a.name).to_vec(),
-        Some(AttrTarget::Flex) => vec![StyleId::FlexGrow, StyleId::FlexShrink, StyleId::FlexBasis],
-        _ => Vec::new(),
-    }
-}
+mod valued;
+pub(crate) use valued::requires_authored_value;
+pub use valued::{attr_valued, rows};
 
 /// Look up an attribute.
 pub fn attr(name: &str) -> Option<AttrTarget> {

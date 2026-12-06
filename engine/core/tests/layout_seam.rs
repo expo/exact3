@@ -214,7 +214,12 @@ fn intrinsic_horizontal_flex_uses_actual_content_constraints() {
     use std::{cell::RefCell, rc::Rc};
     struct Instrument(Rc<RefCell<Vec<i32>>>);
     impl GridMeasure for Instrument {
-        fn measure(&self, text: &str, _: i32, width: i32) -> Result<Measurement, CoreFault> {
+        fn measure(
+            &self,
+            text: &str,
+            _: MeasureFont<'_>,
+            width: i32,
+        ) -> Result<Measurement, CoreFault> {
             self.0.borrow_mut().push(width);
             Ok(Measurement {
                 width: text.len() as i32 * 64,
@@ -290,7 +295,12 @@ fn intrinsic_horizontal_flex_uses_actual_content_constraints() {
 fn baseline_alone_crosses_the_boundary_and_reaches_the_host() {
     struct Font;
     impl GridMeasure for Font {
-        fn measure(&self, text: &str, _: i32, _: i32) -> Result<Measurement, CoreFault> {
+        fn measure(
+            &self,
+            text: &str,
+            _: MeasureFont<'_>,
+            _: i32,
+        ) -> Result<Measurement, CoreFault> {
             Ok(Measurement {
                 width: 512,
                 height: 1024,
@@ -444,11 +454,16 @@ fn host_measurer_can_drop_a_retained_text_handle() {
     }
     struct Host(Rc<HostState>);
     impl GridMeasure for Host {
-        fn measure(&self, text: &str, size: i32, width: i32) -> Result<Measurement, CoreFault> {
+        fn measure(
+            &self,
+            text: &str,
+            font: MeasureFont<'_>,
+            width: i32,
+        ) -> Result<Measurement, CoreFault> {
             drop(self.0.retained.borrow_mut().take());
             self.0.calls.set(self.0.calls.get() + 1);
             self.0.bytes.set(self.0.bytes.get() + text.len());
-            Monospace.measure(text, size, width)
+            Monospace.measure(text, font, width)
         }
     }
 

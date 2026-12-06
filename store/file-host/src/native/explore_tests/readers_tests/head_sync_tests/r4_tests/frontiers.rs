@@ -249,7 +249,8 @@ impl History {
 
     pub fn reboot(&self, image: &Image) -> Self {
         let root = materialize(image);
-        let host = plain_host().with_draws(self.host.draws.get());
+        let host =
+            plain_host().with_draws(self.host.draws.load(std::sync::atomic::Ordering::Relaxed));
         let mut h = Self::from_tree(root, host);
         h.floors = self.floors;
         h.steps = self.steps;

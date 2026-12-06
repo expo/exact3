@@ -283,6 +283,24 @@ impl Publisher {
         self.publish(roots, change, false).map(Some)
     }
 
+    /// Publish an empty delta revision against the acknowledged base when
+    /// companion-only terminal metadata changes with identical scene tables.
+    #[cfg(not(exact_core_no_std))]
+    pub(crate) fn empty_delta(&mut self, roots: &[u32]) -> Result<Revision, String> {
+        if !self.based() {
+            return Err("a change needs an acknowledged base; publish whole".into());
+        }
+        self.publish(
+            roots,
+            Change {
+                items: Vec::new(),
+                rows: Sides::default(),
+                removals: Vec::new(),
+            },
+            false,
+        )
+    }
+
     fn publish(
         &mut self,
         roots: &[u32],

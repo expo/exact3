@@ -179,3 +179,94 @@ fn canvas_resident_defines_follow_plan_status_and_inert() {
         }
     }
 }
+
+#[test]
+fn canvas_archives_use_the_snapshot_with_a_workspace_wrapper_configured() {
+    use std::{env, process::Command};
+
+    const CHILD: &str = "EXACT_TEST_CANVAS_WRAPPER";
+    if env::var_os(CHILD).is_none() {
+        let output = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "build::canvas::tests::canvas_archives_use_the_snapshot_with_a_workspace_wrapper_configured",
+            ])
+            .env(CHILD, "1")
+            .env("RUSTC_WORKSPACE_WRAPPER", "/usr/bin/env")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let workspace = env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("canvas-wrapper-{}", std::process::id()));
+    fs::create_dir(&workspace).unwrap();
+    let _cleanup = prebuilt::Building(workspace.clone());
+    fs::create_dir_all(workspace.join("toolchain/device")).unwrap();
+    for input in [catalogue::RELEASE_CONFIG, catalogue::REMAP_WRAPPER] {
+        fs::copy(root().join(input), workspace.join(input)).unwrap();
+    }
+    let manifest = workspace.join("Cargo.toml");
+    fs::write(&manifest, "[package]\nname = 'canvas-probe'\nversion = '0.0.0'\n[lib]\npath = 'lib.rs'\ncrate-type = ['staticlib']\n").unwrap();
+    let source = workspace.join("wrapper-source.rs");
+    fs::write(
+        &source,
+        r#"
+#[no_mangle]
+pub extern "C" fn canvas_source() -> *const u8 { file!().as_ptr() }
+"#,
+    )
+    .unwrap();
+    fs::write(workspace.join("lib.rs"), format!("include!({source:?});\n")).unwrap();
+    let version = run("rustc", &strings(&["-vV"])).unwrap();
+    let host = version
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .unwrap();
+    let wrapper = workspace.join(catalogue::REMAP_WRAPPER);
+    let original = fs::read(&wrapper).unwrap();
+    let configuration = Configuration::for_plan(
+        &contract::compile("component App\n  view\n    text \"Canvas\"\n").unwrap(),
+    );
+    for kind in [ResidentKind::Canvas, ResidentKind::CanvasCalls] {
+        fs::write(&wrapper, &original).unwrap();
+        let target = workspace.join(kind.calls().to_string());
+        let mut args = cargo_args(
+            &["build", "--message-format=json-render-diagnostics"],
+            host,
+            &target,
+            &manifest,
+            &configuration.rust_flags(kind, true),
+        )
+        .unwrap();
+        if !kind.calls() {
+            let mut seed = Command::new("cargo");
+            seed.env_remove("RUSTC_WRAPPER");
+            let refusal = catalogue::run_recipe_command(&workspace, seed, "cargo", &args)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refusal.contains("toolchain/device/remap-rustc /usr/bin/env ")
+                    && (refusal.contains("env: illegal option -- p")
+                        || refusal.contains("env: unrecognized option '--print'")),
+                "{refusal}"
+            );
+        }
+        let cargo = catalogue::device_cargo(&workspace, &target, &mut args).unwrap();
+        fs::write(&wrapper, "#!/bin/sh\necho live wrapper >&2\nexit 73\n").unwrap();
+        let output = catalogue::run_recipe_command(&workspace, cargo, "cargo", &args).unwrap();
+        let archive = product_archive(&output, &manifest).unwrap();
+        let bytes = fs::read(archive).unwrap();
+        let remapped = b"exact3/wrapper-source.rs";
+        assert!(bytes
+            .windows(remapped.len())
+            .any(|window| window == remapped));
+    }
+}

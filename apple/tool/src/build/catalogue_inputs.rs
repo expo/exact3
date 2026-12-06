@@ -225,15 +225,22 @@ struct FileState {
     changed: (i64, i64),
     modified: (i64, i64),
     size: u64,
+    link: (u64, u64, i64, i64),
 }
 
 fn file_state(path: &Path) -> io::Result<Option<FileState>> {
+    let link = match fs::symlink_metadata(path) {
+        Ok(meta) => (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
     match fs::metadata(path) {
         Ok(meta) => Ok(Some(FileState {
             identity: (meta.dev(), meta.ino()),
             changed: (meta.ctime(), meta.ctime_nsec()),
             modified: (meta.mtime(), meta.mtime_nsec()),
             size: meta.len(),
+            link,
         })),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
@@ -288,18 +295,39 @@ impl Snapshot {
     }
 
     fn verify_files<'a>(&self, files: impl IntoIterator<Item = &'a PathBuf>) -> Result<()> {
+        match self.changed(files)? {
+            Some(file) => Err(format!(
+                "archive input {} changed; rerun its publisher",
+                file.display()
+            )
+            .into()),
+            None => Ok(()),
+        }
+    }
+
+    /// The first file whose identity, change or modification time or size moved since its
+    /// watch. A write moves the change time even when it restores the bytes and the mtime.
+    fn changed<'a>(
+        &self,
+        files: impl IntoIterator<Item = &'a PathBuf>,
+    ) -> Result<Option<&'a PathBuf>> {
         for file in files {
             let after = file_state(file)
                 .map_err(|error| format!("check archive input {}: {error}", file.display()))?;
             if after != self.files[file] {
-                return Err(format!(
-                    "archive input {} changed; rerun its publisher",
-                    file.display()
-                )
-                .into());
+                return Ok(Some(file));
             }
         }
-        Ok(())
+        Ok(None)
+    }
+
+    pub(super) fn first_changed(&self) -> Result<Option<PathBuf>> {
+        Ok(self.changed(self.files.keys())?.cloned())
+    }
+
+    /// The watched files that were present when watched.
+    pub(super) fn present(&self) -> impl Iterator<Item = &Path> {
+        (self.files.iter()).filter_map(|(path, state)| state.as_ref().map(|_| path.as_path()))
     }
 
     #[cfg(test)]
@@ -311,6 +339,7 @@ impl Snapshot {
 pub(super) struct Settings {
     pub(super) hash: Hash,
     pub(super) bypass: Option<&'static str>,
+    wrapper: Vec<u8>,
     sysroot: PathBuf,
     host: String,
 }
@@ -321,6 +350,7 @@ pub(super) struct Inputs {
     pub(super) bypass: Option<&'static str>,
     pub(super) snapshot: Snapshot,
     pub(super) loader: Vec<PathBuf>,
+    pub(super) wrapper: Vec<u8>,
     packages: BTreeMap<String, ArchiveInputs>,
     covered: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
     common_files: BTreeSet<PathBuf>,
@@ -433,6 +463,7 @@ impl Inputs {
         let Settings {
             hash: common,
             mut bypass,
+            wrapper,
             sysroot,
             host,
         } = settings(workspace, sdk, &read_file, cargo_home.clone(), &loader)?;
@@ -475,6 +506,7 @@ impl Inputs {
                 bypass,
                 snapshot: snapshot.into_inner(),
                 loader,
+                wrapper,
                 packages: BTreeMap::new(),
                 covered: BTreeMap::new(),
                 common_files,
@@ -744,6 +776,7 @@ impl Inputs {
             bypass,
             snapshot,
             loader,
+            wrapper,
             packages,
             covered,
             common_files,
@@ -994,11 +1027,12 @@ pub(super) fn settings(
     let mut hash = Sha256::new();
     frame(&mut hash, b"apple-archive-v6");
     let mut release = Vec::new();
+    let mut wrapper = Vec::new();
     for file in [
         "Cargo.toml",
         "rust-toolchain.toml",
         RELEASE_CONFIG,
-        "apple/tool/remap-rustc",
+        REMAP_WRAPPER,
     ] {
         frame(&mut hash, file.as_bytes());
         let bytes = read(&workspace.join(file)).map_err(|e| format!("read {file}: {e}"))?;
@@ -1013,6 +1047,8 @@ pub(super) fn settings(
         }
         if file == RELEASE_CONFIG {
             release = bytes;
+        } else if file == REMAP_WRAPPER {
+            wrapper = bytes;
         }
     }
     let sdk_path = sdk_tool("xcrun", &strings(&["--sdk", sdk, "--show-sdk-path"]))?;
@@ -1099,6 +1135,7 @@ pub(super) fn settings(
     Ok(Settings {
         hash: hash.finalize().into(),
         bypass,
+        wrapper,
         sysroot: sysroot.into(),
         host,
     })
@@ -1226,7 +1263,7 @@ fn config_bypass(bytes: &[u8], tool_roots: [&Path; 2], release: bool) -> Option<
             return Some("external Cargo build directory");
         }
         let wrapper = build.get("rustc-wrapper");
-        if (release && wrapper.and_then(toml::Value::as_str) != Some("tool/remap-rustc"))
+        if (release && wrapper.and_then(toml::Value::as_str) != Some("device/remap-rustc"))
             || (!release && wrapper.is_some())
             || build.contains_key("rustc-workspace-wrapper")
         {

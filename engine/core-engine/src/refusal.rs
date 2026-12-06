@@ -83,8 +83,8 @@ impl Reason {
         )
     }
 
-    pub(super) fn key<const SELECT: u16>(&self) -> &'static str {
-        if SELECT & exact_core_plan::LISTS != 0 {
+    pub(super) fn key<const SELECT: u32>(&self) -> &'static str {
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
             if let Self::Action(ActionRefusal {
                 error: ActionError::Trap(trap),
                 ..

@@ -291,7 +291,7 @@ fn recipe(
         "--target-dir",
         directory,
         "--config",
-        "apple/tool/release.toml",
+        "toolchain/device/release.toml",
     ]);
     let mut flags: Vec<&str> = Vec::new();
     if links.is_some() {
@@ -331,10 +331,23 @@ fn recipe(
 fn archive(
     out: &Path,
     options: Options,
-    (catalogue, piece): (&str, &str),
+    selected: (&str, &str),
     links: &Option<String>,
 ) -> Result<PathBuf> {
-    let (_, library) = admit(options.development, catalogue, piece)?;
+    let (_, library) = admit(options.development, selected.0, selected.1)?;
+    let (cargo, args) = command(out, options, selected, links)?;
+    let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
+    artifact_archive(&messages, library)
+        .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
+}
+
+pub(super) fn command(
+    out: &Path,
+    options: Options,
+    (catalogue, piece): (&str, &str),
+    links: &Option<String>,
+) -> Result<(std::process::Command, Vec<String>)> {
+    admit(options.development, catalogue, piece)?;
     let text = |path: PathBuf| {
         path.into_os_string()
             .into_string()
@@ -348,16 +361,19 @@ fn archive(
         }
         None => None,
     };
-    let args = recipe(
-        &text(out.join(DIRECTORY))?,
+    let directory = out.join(DIRECTORY);
+    let mut args = recipe(
+        &text(directory.clone())?,
         catalogue::target(options.simulator),
         options.development,
         catalogue,
         piece,
         generated.as_deref(),
     );
-    artifact_archive(&run("cargo", &args)?, library)
-        .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
+    Ok((
+        catalogue::device_cargo(&root(), &directory, &mut args)?,
+        args,
+    ))
 }
 
 /// The chosen static library, where Cargo's own messages say it wrote it.

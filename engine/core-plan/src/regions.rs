@@ -3,12 +3,48 @@ use super::support::{Field, Lower};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::vocab::no_std_prelude::*;
+use core::any::Any;
+use exact_core::keyed::{instances::Instances, schedule::Interval, tree::Node};
+use exact_core::{CoreFault, SlotId, Turn};
 use exact_core_regions::template::Template;
-use exact_plan::Plan;
+use exact_plan::{NodesId, Plan, Value};
+
+pub(crate) type RegionTemplate = fn(
+    &Plan,
+    Option<&'static crate::StyleUnit>,
+    Option<&'static crate::ColumnLink>,
+) -> Result<Template, &'static str>;
+
+/// The keyed region operations; a product without a region names none.
+#[derive(Clone, Copy)]
+pub struct RegionLinks {
+    pub shape: crate::RegionShape,
+    /// The child interval the plan's outer regions share, which places the marker.
+    pub interval: fn(&Plan) -> Option<Interval<NodesId>>,
+    pub lower: fn(
+        &Plan,
+        crate::BodyLink,
+        Option<&'static crate::StyleUnit>,
+        Option<&'static crate::ColumnLink>,
+        Option<RegionTemplate>,
+    ) -> Result<Box<dyn Any>, String>,
+    pub attach: fn(&mut Turn<'_>, SlotId) -> Result<(), CoreFault>,
+    pub reconcile: fn(
+        &mut Turn<'_>,
+        SlotId,
+        Vec<Node<Value>>,
+        &Instances<Value>,
+        &mut Instances<Value>,
+        &crate::Repeated<'_>,
+    ) -> Result<(), CoreFault>,
+    pub render: crate::RegionRender,
+    /// A plan whose regions are all conditional links no kept rows.
+    pub kept: Option<crate::KeptLinks>,
+}
 
 /// The template of a plan's regions. `ROWS` are the rows with no unit an arm may declare:
 /// the bits of [`crate::UNREAD_ROWS`] its product selects.
-fn shape<const LISTS: bool, const ROWS: u16>(
+pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
     p: &Plan,
     unit: Option<&'static crate::StyleUnit>,
     columns: Option<&'static crate::ColumnLink>,
@@ -30,32 +66,17 @@ fn shape<const LISTS: bool, const ROWS: u16>(
                     .or(Err("regions.style-binding.computed"));
             }
             match crate::rule_of(b, columns) {
-                Some(Lower::ControlType | Lower::PlaceholderColour) => Ok(None),
-                // A paint row's literal is the host's: an arm publishes none.
-                // On terminal plans, a computed paint row with closed alternatives publishes its choice index.
-                Some(Lower::Paint(id)) => {
+                Some(Lower::ControlType) => Ok(None),
+                Some(Lower::PlaceholderColour) => super::literal_value(p, b)
+                    .map(|_| None)
+                    .ok_or("regions.style-binding.computed"),
+                Some(Lower::Paint(ordinal)) => {
                     if super::literal_value(p, b).is_some() {
-                        Ok(None)
-                    } else if p.surface == "terminal" {
-                        let unit = unit.ok_or("regions.style-binding.computed")?;
-                        if unit.paint.and_then(|paint| paint.bind).is_none() {
-                            return Err("regions.style-binding.computed");
-                        }
-                        super::code::guarded_values::<ROWS>(p, b, |v| {
-                            let decl = (unit.parse)(p, b, &v)?;
-                            matches!(
-                                decl,
-                                crate::Declaration::Paint(_)
-                                    | crate::Declaration::Shadows(_)
-                                    | crate::Declaration::EmptyShadow
-                            )
-                            .then_some(())
-                        })
-                        .ok_or("regions.style-binding.computed")?;
-                        Ok(Some(Field::HostStyle(id)))
-                    } else {
-                        Err("regions.style-binding.computed")
+                        return Ok(None);
                     }
+                    unit.and_then(|unit| unit.prepare(p, b, true))
+                        .map(|_| Some(Field::HostStyle(ordinal)))
+                        .ok_or("regions.style-binding.computed")
                 }
                 Some(rule) => {
                     let f = rule.field(b.written).ok_or("regions.arm-bindings")?;
@@ -85,7 +106,7 @@ fn shape<const LISTS: bool, const ROWS: u16>(
     )
 }
 
-pub(super) fn check<const LISTS: bool, const ROWS: u16>(
+pub(super) fn check<const LISTS: bool, const ROWS: u32>(
     p: &Plan,
     styles: Option<&'static crate::StyleUnit>,
     columns: Option<&'static crate::ColumnLink>,
@@ -93,42 +114,44 @@ pub(super) fn check<const LISTS: bool, const ROWS: u16>(
     shape::<LISTS, ROWS>(p, styles, columns).map(drop)
 }
 
-pub(super) fn lower<const LISTS: bool, const ROWS: u16>(
+pub(super) fn lower<const ROWS: u32>(
     p: &Plan,
     body: crate::BodyLink,
     styles: Option<&'static crate::StyleUnit>,
     columns: Option<&'static crate::ColumnLink>,
-) -> Result<Box<dyn core::any::Any>, String> {
-    Ok(Box::new(
-        shape::<LISTS, ROWS>(p, styles, columns)?.lower_forest(p, body)?,
-    ))
+    template: Option<RegionTemplate>,
+) -> Result<Box<dyn Any>, String> {
+    let template = template.unwrap_or(shape::<false, ROWS>)(p, styles, columns)?;
+    Ok(Box::new(template.lower_forest(p, body)?))
 }
 
 impl crate::RegionLinks {
     /// This link for a plan that declares the rows with no unit `ROWS` names. Not the
     /// panel link's, whose lowering wraps this one ([`crate::tab_regions_with`]).
-    pub(crate) const fn with_rows<const ROWS: u16>(self) -> Self {
+    pub(crate) const fn with_rows<const ROWS: u32>(self) -> Self {
         Self {
             shape: check::<false, ROWS>,
-            lower: lower::<false, ROWS>,
+            lower: lower::<ROWS>,
             ..self
         }
     }
 }
 
 impl crate::Links {
-    pub(super) fn selected_regions<const SELECT: u16>(
+    pub(super) fn selects_list_shape<const SELECT: u32>(self, p: &Plan) -> bool {
+        SELECT & self.property_mask & crate::LISTS != 0
+            && p.nodes
+                .iter()
+                .any(|n| n.node_type == crate::vocab::NodeType::List as u8)
+    }
+
+    pub(super) fn selected_regions<const SELECT: u32>(
         self,
         p: &Plan,
     ) -> Option<crate::RegionLinks> {
         let mut region = self.regions?;
-        if SELECT & self.property_mask & crate::LISTS != 0
-            && p.nodes
-                .iter()
-                .any(|n| n.node_type == crate::vocab::NodeType::List as u8)
-        {
+        if self.selects_list_shape::<SELECT>(p) {
             region.shape = check::<true, SELECT>;
-            region.lower = lower::<true, SELECT>;
         }
         Some(region)
     }

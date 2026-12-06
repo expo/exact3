@@ -74,6 +74,7 @@ paths = [
     "tools/browser/cargo.rs",
     "vendor/taffy",
     # Workspace resolution opens these manifests without compiling their source.
+    "android/hello/Cargo.toml",
     "android/session/Cargo.toml",
     "android/shell/Cargo.toml",
     "android/tool/Cargo.toml",

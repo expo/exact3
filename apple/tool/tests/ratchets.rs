@@ -422,20 +422,14 @@ fn check_field_submit_product(
 #[test]
 #[ignore = "the gate row prepares optimized host products before running this check"]
 fn hello_links_no_scroll_clock_collection_or_timer() {
-    catalogue::check();
-    let product = tools::tool(
-        &root(),
-        "input-check",
-        &[
-            "-p",
-            "exact-apple-tool",
-            "--release",
-            "--examples",
-            "--config",
-            "apple/tool/release.toml",
-        ],
-    );
-    let output = std::process::Command::new(product).output().unwrap();
+    // The row's preparation built these through the device wrapper snapshot. The same
+    // commands find them fresh, and Cargo's records say where they are.
+    let inputs = build::prebuild_host().unwrap_or_else(|error| panic!("{error}"));
+    let output = std::process::Command::new(&inputs.check)
+        .arg(&inputs.session)
+        .arg(&inputs.development)
+        .output()
+        .unwrap();
     let log = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
@@ -574,6 +568,8 @@ fn only_a_catalogue_for_lists_and_timers_exports_their_entries() {
     eprintln!("{count} Apple catalogue objects each define one selected runner; refused both seeds on each");
 }
 
+// input-check runs the catalogue check on Cargo's archives; this crate runs its unit tests.
+#[allow(dead_code)]
 #[path = "ratchet_inputs/catalogue.rs"]
 mod catalogue;
 

@@ -2,6 +2,27 @@
 //! the end of the repeated site even when it is empty or has a trailing sibling.
 use super::*;
 use crate::splices::{coalesce_splices, PendingSplices, TurnSplices};
+impl Turn<'_> {
+    /// Positions from the root to this node in the turn's candidate child orders.
+    pub fn document_order(&self, mut id: SlotId) -> Result<Vec<u32>, CoreFault> {
+        let mut order = Vec::new();
+        loop {
+            let node = self.session.layout.output(id).ok_or(CoreFault::StaleSlot)?;
+            let Some(parent) = node.parent else { break };
+            let children = self
+                .session
+                .keyed
+                .parents
+                .get(parent.bits())
+                .ok_or(CoreFault::InvalidPlan)?;
+            order.push(children.rank_rendered(id)?);
+            id = parent;
+        }
+        order.reverse();
+        Ok(order)
+    }
+}
+
 impl Collections {
     pub(crate) fn children(&mut self, p: SlotId) -> &mut CountedOrderTree {
         if self.parents.get(p.bits()).is_none() {

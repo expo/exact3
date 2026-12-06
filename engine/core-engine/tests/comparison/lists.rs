@@ -157,6 +157,73 @@ fn compare(source: &str, inputs: &[Input]) -> Result<(), String> {
 }
 
 #[test]
+fn a_window_in_an_arm_scrolls_and_is_remade_beside_a_sibling_region() {
+    for count in [0, 32] {
+        let source = format!(
+            r#"component App
+  state shown = true
+  action toggle
+    shown = not shown
+  view
+    column
+      button height=24 aria-label="Toggle" testId="toggle" press=toggle
+      if shown
+        list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list"
+          for i in range({count}) key=i
+            view height=24 testId=`item-${{i}}`
+      if not shown
+        view height=24 testId="empty"
+"#
+        );
+        compare(
+            &source,
+            &[
+                Input::Scroll(ScrollMotion::End),
+                Input::Edit("toggle"),
+                Input::Edit("toggle"),
+                Input::Scroll(ScrollMotion::End),
+                Input::Scroll(ScrollMotion::Start),
+            ],
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn a_window_row_changes_conditional_height_in_place() {
+    let source = r#"component App
+  state tall = false
+  action toggle
+    tall = not tall
+  view
+    column
+      list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list"
+        for i in range(32) key=i
+          column testId=`item-${i}`
+            if tall and i == 2
+              match first([48])
+                case some(height)
+                  view height=48 testId=`tall-${height}`
+                case none
+                  view height=8
+            else
+              view height=24
+      button height=24 aria-label="Toggle" testId="toggle" press=toggle
+"#;
+    compare(
+        source,
+        &[
+            Input::Scroll(ScrollMotion::Start),
+            Input::Edit("toggle"),
+            Input::Scroll(ScrollMotion::Start),
+            Input::Edit("toggle"),
+            Input::Scroll(ScrollMotion::End),
+        ],
+    )
+    .unwrap();
+}
+
+#[test]
 fn eager_list_and_keyed_rows_publish_and_scroll() {
     let inputs = [
         Input::Scroll(ScrollMotion::End),
@@ -972,13 +1039,16 @@ fn the_platform_cell_inset_follows_the_authored_row_inside_the_wrapper() {
 fn an_unimplemented_window_policy_names_the_authored_repair() {
     fn check(src: &str, key: &str, repair: &str) {
         let p = contract::compile(src).unwrap_or_else(|e| panic!("{src}: {e}"));
-        let admission = exact_core_link::admit(&p).unwrap();
+        check_plan(&p, key, repair);
+    }
+    fn check_plan(p: &Plan, key: &str, repair: &str) {
+        let admission = exact_core_link::admit(p).unwrap();
         assert!(
             admission.missing.contains_key(key),
             "{key}: {:?}",
             admission.missing
         );
-        let reason = exact_core_plan::require_supported::<{ u16::MAX }>(&admission).unwrap_err();
+        let reason = exact_core_plan::require_supported::<{ u32::MAX }>(&admission).unwrap_err();
         assert!(reason.contains(repair), "{reason}");
     }
     for (opt, key, repair) in [
@@ -1038,7 +1108,34 @@ fn an_unimplemented_window_policy_names_the_authored_repair() {
             key, repair,
         );
     }
-    check("component App\n  state shown = true\n  view\n    view\n      if shown\n        list virtualized=true height=96\n          for i in range(32) key=i\n            view height=24\n","list.window-template","one outer keyed loop");
+    let nested = "        column height=48\n          list virtualized=true height=24\n            for j in range(3) key=j\n              view height=24\n";
+    check(
+        &format!("component App\n  view\n    list listStyle=\"none\" virtualized=true height=96 width=120\n      for i in range(10) key=i\n{nested}"),
+        "list.nested-window",
+        "eager list inside a windowed row",
+    );
+    // The compiler already rejects a static sibling inside the port. Seed one
+    // in the plan to exercise the core's refusal of the same invalid shape.
+    let mut plan = contract::compile(
+        "component App\n  view\n    list virtualized=true height=96\n      for i in range(32) key=i\n        view height=24\n",
+    )
+    .unwrap();
+    let mut sibling = plan.node(exact_plan::NodesId(1));
+    sibling.arm = None;
+    sibling.parent = Some(exact_plan::NodesId(0));
+    sibling.order = plan.regions[0].order + 1;
+    plan.nodes.to_mut().push(sibling);
+    check_plan(&plan, "list.window-content", "one keyed loop");
+    // Two flow roots in a row: the compiler rejects them too, so the second root is
+    // seeded in the plan.
+    let mut plan = contract::compile(
+        "component App\n  view\n    list virtualized=true height=96\n      for i in range(32) key=i\n        view height=24\n",
+    )
+    .unwrap();
+    let second = plan.node(exact_plan::NodesId(1));
+    assert!(second.arm.is_some() && second.parent.is_none());
+    plan.nodes.to_mut().push(second);
+    check_plan(&plan, "list.row-root", "one flow root");
 }
 
 #[test]
@@ -1057,14 +1154,17 @@ fn the_generated_window_product_publishes_the_same_edge_and_mounted_rows() {
     let mut run = Run::default();
     open(&mut run, &mut core, &mut reference);
     assert_eq!(run.class(), 0, "{:?}", run.every);
-    for motion in [ScrollMotion::End, ScrollMotion::Start] {
-        assert_eq!(
-            step(&mut reference, Input::Scroll(motion)),
-            Verdict::Accepted
-        );
-        assert_eq!(step(&mut core, Input::Scroll(motion)), Verdict::Accepted);
+    for input in [
+        Input::Scroll(ScrollMotion::End),
+        Input::Edit("toggle"),
+        Input::Edit("toggle"),
+        Input::Scroll(ScrollMotion::Start),
+        Input::Scroll(ScrollMotion::End),
+    ] {
+        assert_eq!(step(&mut reference, input), Verdict::Accepted);
+        assert_eq!(step(&mut core, input), Verdict::Accepted);
         run.checkpoint("window", &mut core, &mut reference);
-        assert_eq!(run.class(), 0, "{:?}", run.every);
+        assert_eq!(run.class(), 0, "{input:?}: {:?}", run.every);
     }
 }
 
@@ -1346,3 +1446,36 @@ mod family;
 
 #[path = "lists/work.rs"]
 mod work;
+
+#[path = "lists/retained.rs"]
+mod retained;
+
+#[test]
+fn review_resize_reflows_synthetic_list_wrappers_beside_stacking_content() {
+    let plan = contract::compile(
+        r#"component App
+  state rows = range(16)
+  view
+    column
+      list listStyle="none" virtualized=true estimated-item-height=24 height=96 width="100%" testId="list"
+        for i in rows key=i
+          view height=24 width="100%" testId=`row-${i}`
+      view opacity=0.5 width=32 height=24
+"#,
+    )
+    .unwrap();
+    let (mut host, _) = hosts(&plan, false).unwrap();
+    host.engine.open("/").unwrap();
+    assert_eq!(host.receive().unwrap(), Some(Verdict::Accepted));
+    let row = generated::find(&mut host, "row-0").unwrap();
+    assert_eq!(host.scene.item(row).unwrap().node.width, VIEWPORT.width);
+    assert_eq!(
+        host.engine.resize(Viewport {
+            width: 240.,
+            ..VIEWPORT
+        }),
+        Verdict::Accepted
+    );
+    assert_eq!(host.receive().unwrap(), Some(Verdict::Accepted));
+    assert_eq!(host.scene.item(row).unwrap().node.width, 240.);
+}

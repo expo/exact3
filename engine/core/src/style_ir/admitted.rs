@@ -21,6 +21,9 @@ fn candidates() -> Vec<StyleValue> {
         V::HeadingWeight,
         V::Em(0.875f32.to_bits()),
         V::Points(12.123f32.to_bits()),
+        // A declared column template, which the driver resolves by its ID, and a count.
+        V::GridColumns(1),
+        V::Integer(2),
     ];
     out.extend([Display::Block, Display::Flex, Display::None, Display::Grid].map(V::Display));
     out.extend([FlexDirection::Row, FlexDirection::Column].map(V::FlexDirection));
@@ -53,7 +56,7 @@ pub fn layout_values() -> Vec<(StylePropId, StyleValue)> {
     let kind = crate::layout_seam::LayoutKind::Container;
     let body = BodyFont::default();
     let work = TokenWork::default();
-    let Ok(base) = plain.compute(&state, &inline, None, column, kind, body, &work) else {
+    let Ok(base) = plain.compute(&state, &inline, None, column, kind, body, &work, None) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -74,7 +77,7 @@ pub fn layout_values() -> Vec<(StylePropId, StyleValue)> {
                 continue;
             };
             let site = StyleSite::new(program);
-            let styled = site.compute(&state, &inline, None, column, kind, body, &work);
+            let styled = site.compute(&state, &inline, None, column, kind, body, &work, None);
             if styled.is_ok_and(|styled| !styled.layout_equal(&base)) {
                 out.push((property, value));
             }

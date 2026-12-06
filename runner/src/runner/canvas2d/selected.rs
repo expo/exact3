@@ -47,7 +47,7 @@ impl<D: DataSource> Runner<D> {
     /// and later updates go to the same owner. The remainder goes to the GPU consumer.
     pub fn boot_with_canvas_draws(
         links: impl Into<RunnerSelection<D>>,
-        plan: Plan,
+        plan: impl Into<crate::Program>,
         data: D,
         kernel: Kernel,
         viewport: crate::Viewport,

@@ -477,6 +477,34 @@ pub(super) fn allocation_work(f: impl FnOnce()) -> (usize, usize) {
     ALLOCATIONS.with(|c| c.replace(None)).unwrap()
 }
 
+thread_local! {
+    static INSTALL_ALLOCATIONS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn count_install(install: impl FnOnce()) {
+    INSTALL_ALLOCATIONS.with(|probe| {
+        if let Some(total) = probe.get() {
+            probe.set(Some(total + allocations(install)));
+        } else {
+            install();
+        }
+    });
+}
+
+#[test]
+#[cfg(target_pointer_width = "64")]
+fn the_window_payload_keeps_the_region_and_prepared_sizes() {
+    use std::mem::size_of;
+    // `Prepared` holds the committed actions' host commands, 24 bytes.
+    let (region, prepared) = if cfg!(debug_assertions) {
+        (344, 344)
+    } else {
+        (328, 328)
+    };
+    assert_eq!(size_of::<MountedRegion>(), region);
+    assert_eq!(size_of::<Prepared>(), prepared);
+}
+
 /// Installing a committed turn moves prepared records and allocates nothing;
 /// the seed inserts a subscription after the commit, as the earlier install did.
 #[test]
@@ -497,17 +525,94 @@ fn install_after_commit_allocates_nothing() {
             region_reads: None,
             names: s.mounted.names.clone(),
             lines: vec!["router push refused: seeded".into()],
+            commands: Vec::new(),
         };
         s.journal.reserve(1);
         let journal = &mut s.journal;
         let n = allocations(|| {
-            install::<true>(state, &mut s.mounted, journal, prepared);
+            install::<true, { u32::MAX }>(state, &mut s.mounted, journal, prepared);
             if seed {
                 state.graph.readers[3].insert(7);
             }
         });
         assert_eq!(n == 0, !seed, "{n} allocations");
     }
+    for keyed in [false, true] {
+        let body = r#"if shown
+  list virtualized=true estimated-item-height=24 height=96 width=120 testId=name
+    for i in range(32) key=i
+      view height=24 testId=`item-${i}`
+"#;
+        let mut source = "component App\n  state shown = false\n  state name = \"list\"\n  action show\n    shown = true\n  action rename\n    name = \"renamed\"\n  view\n    column position=\"relative\"\n".to_owned();
+        if keyed {
+            source.push_str(
+                "      for group in [1] key=group\n        column position=\"relative\"\n",
+            );
+        }
+        let indent = if keyed { "          " } else { "      " };
+        for line in body.lines() {
+            source.push_str(&format!("{indent}{line}\n"));
+        }
+        source.push_str(&format!(
+            "{indent}else\n{indent}  button press=show aria-label=\"Show\" testId=\"show\" height=24\n"
+        ));
+        let p = compile(&source);
+        let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 250 * 64)).unwrap();
+        assert!(s.target("list").is_none());
+        let show = s.target("show").unwrap();
+        INSTALL_ALLOCATIONS.with(|probe| probe.set(Some(0)));
+        s.dispatch(show, EventKind::Press, None).unwrap();
+        assert_eq!(
+            INSTALL_ALLOCATIONS.with(|probe| probe.replace(None)),
+            Some(0),
+            "keyed={keyed}"
+        );
+        let port = s.target("list").unwrap();
+        assert!(s.target("show").is_none());
+        assert_eq!(s.window_position(port), Some((0., 672.)));
+        assert!(s.target("item-0").is_some());
+        assert!(s.target("item-31").is_none());
+        s.action(ActionsId(1), &[]).unwrap();
+        assert_eq!(s.target("renamed"), Some(port));
+    }
+    let p = compile(
+        r#"component App
+  state keys = [0, 1]
+  action retire
+    keys = [0]
+  view
+    main navigationKey="none" navigationBack="back" position="relative"
+      row role="tablist"
+        button height=24 role="tab" aria-controls="panel" press=retire aria-label="Panel"
+      for key in keys key=key
+        column position="relative"
+          button height=24 aria-label="Retire" testId=`key-${key}` press=retire
+          if key == 0
+            column position="static" role="tabpanel" id="panel"
+              view navigationKey="none" height=12
+            list virtualized=true estimated-item-height=24 height=96 width=120 testId="window"
+              for i in range(32) key=i
+                view height=24
+"#,
+    );
+    let links = crate::Links {
+        regions: Some(crate::tab_regions_with::<0>()),
+        columns: Some(&crate::TAB_COLUMNS),
+        ..crate::DYNAMIC
+    };
+    let mut s =
+        crate::boot_selected(&p, 1, Constraints::new(120 * 64, 250 * 64), "/", 0., links).unwrap();
+    let keep = s.target("key-0").unwrap();
+    let retire = s.target("key-1").unwrap();
+    let window = s.target("window").unwrap();
+    INSTALL_ALLOCATIONS.with(|probe| probe.set(Some(0)));
+    let result = s.dispatch(retire, EventKind::Press, None);
+    let count = INSTALL_ALLOCATIONS.with(|probe| probe.replace(None));
+    result.unwrap();
+    assert_eq!(s.target("key-0"), Some(keep));
+    assert!(s.target("key-1").is_none());
+    assert_eq!(s.target("window"), Some(window));
+    assert_eq!(count, Some(0), "retiring a keyed tab fact");
 }
 
 /// After each guard switch the binding reads exactly the taken branch, and
@@ -558,6 +663,12 @@ impl Session {
         self.invoke(id, params, Context::default(), before_settlement)
             .map(drop)
     }
+}
+
+pub(crate) fn abort_action(session: &mut Session, id: ActionsId) -> ActionError {
+    session
+        .action_with(id, &[], |_, _| Err(CoreFault::BudgetExceeded))
+        .unwrap_err()
 }
 
 /// Kept rows, their text and everything the session retains, equal a cold boot of the same
@@ -786,6 +897,193 @@ fn a_grow_and_a_shrink_at_the_regions_limit_fit() {
     }
 }
 
+#[test]
+fn list_free_rows_keep_owned_slots_out_of_cell_subscriptions() {
+    let p = compile(
+        r#"component App
+  state label = "root"
+  view
+    column
+      for i in [1, 2] key=i
+        Row(i=i, label=label)
+
+component Row
+  props
+    i: number
+    label: string
+  state local = "before"
+  action change
+    local = "after"
+  view
+    button press=change aria-label="Change" testId=`change-${i}`
+      text label + local testId=`text-${i}`
+"#,
+    );
+    let links = crate::Links {
+        property_mask: crate::DYNAMIC.property_mask & !crate::WINDOWS,
+        ..crate::DYNAMIC
+    };
+    let mut s = crate::boot_selected(&p, 1, Default::default(), "/", 0., links).unwrap();
+    let owned: BTreeSet<_> = p
+        .slots
+        .iter()
+        .enumerate()
+        .filter_map(|(i, slot)| slot.owner.is_some().then_some(i))
+        .collect();
+    assert!(!owned.is_empty());
+    let state = s.state.as_ref().unwrap();
+    let (link, kept) = state.region.as_ref().unwrap().rows.as_ref().unwrap();
+    assert!(!(link.fns.reads_any)(kept.as_ref(), &owned));
+    assert!((link.fns.reads_any)(kept.as_ref(), &BTreeSet::from([0])));
+    let change = s.target("change-1").unwrap();
+    s.dispatch(change, EventKind::Press, None).unwrap();
+    assert_eq!(
+        s.reader().get(s.target("text-1").unwrap()).unwrap().text,
+        "rootafter"
+    );
+    assert_eq!(
+        s.reader().get(s.target("text-2").unwrap()).unwrap().text,
+        "rootbefore"
+    );
+}
+
+#[test]
+fn replacing_a_keyed_tab_fact_installs_without_allocating() {
+    let p = compile(
+        r#"component App
+  state keys = range(11)
+  action replace
+    keys = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11]
+  view
+    main navigationKey="none" navigationBack="back" position="relative"
+      row role="tablist"
+        button height=24 role="tab" aria-controls="panel" aria-label="Panel" press=replace testId="replace"
+      for key in keys key=key
+        column position="relative"
+          button height=24 role="tab" aria-controls="panel" aria-label="Key" testId=`key-${key}`
+          if key == 0
+            column position="static" role="tabpanel" id="panel"
+              view navigationKey="none" height=12
+"#,
+    );
+    let links = crate::Links {
+        regions: Some(crate::tab_regions_without_windows::<0>()),
+        columns: Some(&crate::TAB_COLUMNS),
+        ..crate::DYNAMIC
+    };
+    let mut s = crate::boot_selected(&p, 1, Default::default(), "/", 0., links).unwrap();
+    let kept = s.target("key-9").unwrap();
+    assert!(s.target("key-10").is_some());
+    let replace = s.target("replace").unwrap();
+    INSTALL_ALLOCATIONS.with(|probe| probe.set(Some(0)));
+    let result = s.dispatch(replace, EventKind::Press, None);
+    let count = INSTALL_ALLOCATIONS.with(|probe| probe.replace(None));
+    result.unwrap();
+    assert_eq!(s.target("key-9"), Some(kept));
+    assert!(s.target("key-10").is_none());
+    assert!(s.target("key-11").is_some());
+    assert_eq!(count, Some(0));
+}
+
+#[test]
+fn revealing_press_sites_at_a_retained_tab_address_installs_without_allocating() {
+    let p = compile(
+        r#"component App
+  state shown = false
+  state label = "old"
+  action toggle
+    shown = not shown
+  action hit
+    label = "pressed"
+  view
+    main navigationKey="none" navigationBack="back" position="relative"
+      row role="tablist"
+        button height=24 role="tab" aria-controls="panel" aria-label="Panel" press=toggle testId="toggle"
+      for i in [1] key=i
+        column position="relative" testId="occurrence"
+          column position="static" role="tabpanel" id="panel" testId="panel"
+            column navigationKey="none"
+              text label testId="label"
+              button height=12 aria-label="Existing" press=hit testId="existing"
+              if shown
+                for j in range(32) key=j
+                  button height=12 aria-label="Hit" press=hit testId=`hit-${j}`
+"#,
+    );
+    let links = crate::Links {
+        regions: Some(crate::tab_regions_without_windows::<0>()),
+        columns: Some(&crate::TAB_COLUMNS),
+        ..crate::DYNAMIC
+    };
+    let mut s = crate::boot_selected(&p, 1, Default::default(), "/", 0., links).unwrap();
+    let occurrence = s.target("occurrence").unwrap();
+    let panel = s.target("panel").unwrap();
+    let toggle = s.target("toggle").unwrap();
+    let existing = s.target("existing").unwrap();
+    assert!(s.target("hit-31").is_none());
+    INSTALL_ALLOCATIONS.with(|probe| probe.set(Some(0)));
+    let result = s.dispatch(toggle, EventKind::Press, None);
+    let count = INSTALL_ALLOCATIONS.with(|probe| probe.replace(None));
+    result.unwrap();
+    assert_eq!(count, Some(0));
+    assert_eq!(s.target("occurrence"), Some(occurrence));
+    assert_eq!(s.target("panel"), Some(panel));
+    assert_eq!(s.target("existing"), Some(existing));
+    for i in 0..32 {
+        assert!(s.target(&format!("hit-{i}")).is_some());
+    }
+    let hit = s.target("hit-31").unwrap();
+    s.dispatch(hit, EventKind::Press, None).unwrap();
+    assert_eq!(
+        s.reader().get(s.target("label").unwrap()).unwrap().text,
+        "pressed"
+    );
+}
+
+/// Revealing 32 press sites in a mounted window row installs the window's grown
+/// instances, prepared before the commit, without allocating.
+#[test]
+fn revealing_press_sites_in_a_window_row_installs_without_allocating() {
+    let p = compile(
+        r#"component App
+  state shown = false
+  state label = "old"
+  action toggle
+    shown = not shown
+  action hit
+    label = "pressed"
+  view
+    column position="relative"
+      button height=24 aria-label="Toggle" press=toggle testId="toggle"
+      text label testId="label"
+      for g in [1] key=g
+        list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="window"
+          for i in range(4) key=i
+            column
+              button height=12 aria-label="Existing" press=hit testId=`existing-${i}`
+              if shown and i == 0
+                for j in range(32) key=j
+                  button height=1 aria-label="Hit" press=hit testId=`hit-${j}`
+"#,
+    );
+    let mut s = crate::boot(&p, 1, Default::default()).unwrap();
+    let toggle = s.target("toggle").unwrap();
+    let existing = s.target("existing-0").unwrap();
+    assert!(s.target("hit-31").is_none());
+    INSTALL_ALLOCATIONS.with(|probe| probe.set(Some(0)));
+    let result = s.dispatch(toggle, EventKind::Press, None);
+    let count = INSTALL_ALLOCATIONS.with(|probe| probe.replace(None));
+    result.unwrap();
+    assert_eq!(count, Some(0));
+    assert_eq!(s.target("existing-0"), Some(existing));
+    let hit = s.target("hit-31").unwrap();
+    s.dispatch(hit, EventKind::Press, None).unwrap();
+    assert_eq!(
+        s.reader().get(s.target("label").unwrap()).unwrap().text,
+        "pressed"
+    );
+}
+
 /// Keyed regions nested more than one level deep are kept at every depth: a change read
 /// only by one leaf renders only that leaf occurrence, a local write inside a depth-2 leaf
 /// renders only that leaf, and edits at every depth (and refused edits) equal a cold boot.
@@ -928,4 +1226,144 @@ component Leaf
         ls.reader().get(child).unwrap().text.try_string().unwrap(),
         "g2:s2:b:1"
     );
+}
+
+/// Installing a keyed rows turn moves what was staged and allocates nothing: a handler
+/// revealed in a row, rows appended past the room the order has and into it, rows cut from
+/// the end, and the order reversed. The seed stages the readers and the order again inside
+/// install, after the commit, and the probe counts what that allocates.
+#[test]
+fn keyed_rows_install_without_allocating() {
+    let p = compile(
+        r#"component App
+  state items = [1, 2, 3]
+  state open = 0
+  action reveal
+    open = 2
+  action grow
+    items = [1, 2, 3, 4, 5, 6, 7]
+  action more
+    items = [1, 2, 3, 4, 5, 6, 7, 8]
+  action most
+    items = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+  action cut
+    items = [1, 2, 3, 4]
+  action flip
+    items = [4, 3, 2, 1]
+  view
+    column
+      for item in items key=item
+        column
+          text `${item}`
+          if open == item
+            button height=24 aria-label="Reveal" press=reveal testId=`press-${item}`
+"#,
+    );
+    for seed in [false, true] {
+        let mut s = crate::boot(&p, 1, Default::default()).unwrap();
+        if seed {
+            let region = s.state.as_mut().unwrap().region.as_mut().unwrap();
+            rows::kept(region.rows.as_mut().unwrap().1.as_mut()).seed_stage_late();
+        }
+        let mut counts = Vec::new();
+        for action in 0..6 {
+            INSTALL_ALLOCATIONS.with(|probe| probe.set(Some(0)));
+            s.action(ActionsId(action), &[]).unwrap();
+            counts.push(
+                INSTALL_ALLOCATIONS
+                    .with(|probe| probe.replace(None))
+                    .unwrap(),
+            );
+        }
+        assert!(s.target("press-2").is_some());
+        let shown = |s: &Session| {
+            let scene = s.reader();
+            let column = scene.node_at(0).unwrap().id;
+            let order = scene.child_order(column);
+            (0..order.len())
+                .map(|i| {
+                    let row = scene.child_order(order.get(i).unwrap());
+                    let text = scene.get(row.get(0).unwrap()).unwrap().text;
+                    text.try_string().unwrap()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&s), ["4", "3", "2", "1"]);
+        eprintln!("seed={seed}: install allocations {counts:?}");
+        assert_eq!(counts.iter().all(|&n| n == 0), !seed, "{counts:?}");
+    }
+}
+
+/// Cost law: a press that reveals a handler in one of n window-free tab occurrences stages
+/// the instances by copying at most 8·(log2 n + 2) index nodes, at 1,250 and at 10,000
+/// occurrences, and renders one occurrence. The seed stages by copying every index node,
+/// as an index that is not persistent does, and the same check refuses it.
+#[test]
+fn revealing_one_tab_occurrences_handler_copies_only_its_paths() {
+    let source = |n: usize| {
+        format!(
+            r#"component App
+  view
+    main navigationKey="none" navigationBack="back" position="relative" width=240 height=480
+      row role="tablist"
+        button height=24 role="tab" aria-controls="panel" aria-label="P"
+      column position="relative"
+        for i in range({n}) key=i
+          Row(i=i)
+
+component Row
+  props
+    i: number
+  state open = false
+  action show
+    open = true
+  view
+    column height=1
+      button height=1 aria-label="Show" press=show testId=`show-${{i}}`
+      if open
+        button height=1 aria-label="Shown" press=show testId=`shown-${{i}}`
+      if i == 0
+        column position="static" role="tabpanel" id="panel" height=12
+          view navigationKey="none" height=12
+"#
+        )
+    };
+    let links = crate::Links {
+        regions: Some(crate::TAB_REGIONS),
+        columns: Some(&crate::TAB_COLUMNS),
+        ..crate::DYNAMIC
+    };
+    for seed in [false, true] {
+        let mut refused = 0;
+        for n in [1_250usize, 10_000] {
+            let p = compile(&source(n));
+            let space = Constraints::new(240 * 64, 480 * 64);
+            let mut s = crate::boot_selected(&p, 1, space, "/", 0., links).unwrap();
+            fn region(s: &mut Session) -> &mut MountedRegion {
+                s.state.as_mut().unwrap().region.as_mut().unwrap()
+            }
+            if seed {
+                crate::tabs::kept_rows(region(&mut s).rows.as_mut().unwrap().1.as_mut())
+                    .seed_copy_live();
+            }
+            let before = region(&mut s).live.clone();
+            let work = s.core().table_work().read();
+            assert_eq!(s.keeps_rows(), Some(true));
+            let show = s.target(&format!("show-{}", n / 2)).unwrap();
+            s.dispatch(show, EventKind::Press, None).unwrap();
+            assert!(s.target(&format!("shown-{}", n / 2)).is_some());
+            let copied = region(&mut s).live.copied_from(&before);
+            let rendered = s.core().table_work().read().rows_rendered - work.rows_rendered;
+            let log = (usize::BITS - n.leading_zeros()) as usize;
+            let bound = 8 * (log + 2);
+            eprintln!("{n} occurrences seed={seed}: {copied} index nodes copied (bound {bound}), {rendered} rows rendered");
+            if copied > bound {
+                refused += 1;
+            }
+            if cfg!(debug_assertions) {
+                assert_eq!(rendered, 1, "{n}");
+            }
+        }
+        assert_eq!(refused, if seed { 2 } else { 0 }, "seed={seed}");
+    }
 }

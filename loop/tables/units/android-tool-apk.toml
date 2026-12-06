@@ -1,13 +1,13 @@
-check = "cargo test -p exact-android-tool --lib hourly_builds_and_verifies_both_apks -- --ignored --nocapture"
+check = "cargo test --locked -p exact-android-tool --test apk -- --include-ignored --nocapture"
 builds = "Cargo links the Android Hello library and compiles its plan before the SDK packages it."
 exclusive = ["build:android-tool-apk"]
-hourly_seconds = 203.62
+hourly_seconds = 2134.47
 
 gate = false
 platform = "macos"
 
-package = "exact-android-tool"
+package = "exact-android-hello"
 
-paths = ["android/tool", "android/ledger.toml", "android/session", "apps/hello", "rust-toolchain.toml"]
+paths = ["android/tool", "android/ledger.toml", "android/hello", "android/session", "apps/hello", "apps/apple-list", "toolchain/device", "rust-toolchain.toml"]
 
 reason = "Build the Hello and reference release APKs with the installed Android SDK and verify their signatures, alignment, manifests and size ledgers."

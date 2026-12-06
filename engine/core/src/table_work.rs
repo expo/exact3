@@ -20,6 +20,18 @@ pub struct TableCounters {
     /// whose item is compared with the reply's. With them, each element of a list the
     /// reply's door reads.
     pub rows_visited: u64,
+    /// Mounted survivors whose items window realization compared.
+    pub window_item_comparisons: u64,
+    /// Mounted windows reached by a turn through their port, owner or cell subscription.
+    pub ports_visited: u64,
+    /// Entries put in or consumed from the affected windows' document order.
+    pub port_schedule_entries: u64,
+    /// Window subscriber entries staged for insertion or removal.
+    pub port_subscriber_entries: u64,
+    /// Cells a window's subscription staging compared between its old and new reads.
+    pub port_subscriber_cells: u64,
+    /// Window slot and path registry entries staged for insertion or removal.
+    pub port_registry_entries: u64,
     /// Scene nodes a publication built from the session's rows.
     pub sites_projected: u64,
     /// Scene nodes projected, outside a publication, to judge a scroll by a change not yet

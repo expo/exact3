@@ -131,6 +131,28 @@ pub(super) fn progress(p: &Plan, n: &exact_plan::NodesRow) -> Option<LayoutKind>
     })
 }
 
+/// A `progress` written with `start` or `end` is timed: the reference's clock shows the
+/// live fraction of the interval while both instants make one, and clears both otherwise.
+/// The core keeps no such clock, so each is refused by name.
+pub(super) fn timed_progress(
+    p: &Plan,
+    n: &exact_plan::NodesRow,
+    missing: &mut impl FnMut(String, usize),
+) {
+    if n.node_type != NodeType::Control as u8
+        || !literal_prop(p, n, PropId::Type).is_some_and(|id| p.str(id) == "progress")
+    {
+        return;
+    }
+    for b in n.bindings.iter().map(|id| p.binding(id)) {
+        for (prop, key) in [(PropId::Start, "start"), (PropId::End, "end")] {
+            if b.kind == BindingKind::Prop && b.id == prop as u16 {
+                missing(format!("value.prop.{key}"), 1);
+            }
+        }
+    }
+}
+
 fn may_emit_none(mut code: &[u8]) -> bool {
     use exact_plan::Operand;
     while let Some((&tag, rest)) = code.split_first() {

@@ -118,7 +118,7 @@ pub(super) type Fault =
     std::rc::Rc<std::cell::RefCell<Option<Box<dyn FnMut(&NativeOp) -> Option<io::ErrorKind>>>>>;
 
 #[cfg(feature = "powercut-native")]
-pub(super) type Trace = std::rc::Rc<std::cell::RefCell<Vec<NativeOp>>>;
+pub(super) type Trace = std::sync::Arc<std::sync::Mutex<Vec<NativeOp>>>;
 
 #[derive(Default)]
 pub(super) struct Names {
@@ -157,7 +157,7 @@ pub(super) struct Names {
     pub calls: Option<crate::ReadTrace>,
     /// A check's own sequence of identities, shared like `fail`; zero draws from the kernel.
     #[cfg(any(test, feature = "observe"))]
-    pub draws: std::rc::Rc<std::cell::Cell<u64>>,
+    pub draws: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 impl NativeNames for Names {
     type Name = PathBuf;
@@ -218,7 +218,7 @@ impl Names {
     fn record(&mut self, operation: impl FnOnce() -> io::Result<NativeOp>) -> io::Result<()> {
         #[cfg(feature = "powercut-native")]
         if let Some(trace) = &self.trace {
-            trace.borrow_mut().push(operation()?);
+            trace.lock().unwrap().push(operation()?);
             return Ok(());
         }
         #[cfg(test)]
@@ -485,12 +485,14 @@ impl Names {
     pub fn draw(&mut self) -> io::Result<u128> {
         loop {
             #[cfg(any(test, feature = "observe"))]
-            if self.draws.get() != 0 {
+            if self.draws.load(std::sync::atomic::Ordering::Relaxed) != 0 {
                 let mut b = [0; 16];
                 for half in b.chunks_exact_mut(8) {
                     // SplitMix64: a check's identities differ and repeat run to run.
-                    let x = self.draws.get().wrapping_add(0x9E37_79B9_7F4A_7C15);
-                    self.draws.set(x);
+                    let x = self
+                        .draws
+                        .fetch_add(0x9E37_79B9_7F4A_7C15, std::sync::atomic::Ordering::Relaxed);
+                    let x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
                     let mut z = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
                     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
                     half.copy_from_slice(&(z ^ (z >> 31)).to_le_bytes());

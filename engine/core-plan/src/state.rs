@@ -23,6 +23,7 @@ use support::Field;
 
 mod list;
 pub use list::WindowFeedback;
+pub(crate) use list::Windows;
 mod mount;
 mod selection;
 pub use selection::{direct, needs_session};
@@ -64,6 +65,7 @@ enum RegionChange {
         rows: Option<(crate::KeptLinks, Box<dyn core::any::Any>)>,
     },
     Rows(Box<dyn core::any::Any>),
+    WithWindows(Box<dyn core::any::Any>),
 }
 #[derive(Default)]
 struct State {
@@ -92,7 +94,7 @@ struct State {
     commands: Vec<(String, Vec<Value>)>,
 }
 impl State {
-    fn columns<const SELECT: u16>(&self) -> Option<&'static crate::ColumnLink> {
+    fn columns<const SELECT: u32>(&self) -> Option<&'static crate::ColumnLink> {
         if SELECT & crate::CARRIED != 0 {
             self.columns
         } else {
@@ -104,9 +106,9 @@ impl State {
 /// Only the stateful mount installs a state and its destructor. A static session
 /// carries no concrete state through its own destruction or through a reader.
 #[derive(Default)]
-struct MountedState<const SELECT: u16>(Option<Box<dyn core::any::Any>>);
+struct MountedState<const SELECT: u32>(Option<Box<dyn core::any::Any>>);
 
-impl<const SELECT: u16> MountedState<SELECT> {
+impl<const SELECT: u32> MountedState<SELECT> {
     fn as_ref(&self) -> Option<&State> {
         if SELECT & crate::STATEFUL == 0 {
             return None;
@@ -121,7 +123,7 @@ impl<const SELECT: u16> MountedState<SELECT> {
     }
 }
 
-pub struct Session<const DATA: bool = true, const SELECT: u16 = { u16::MAX }> {
+pub struct Session<const DATA: bool = true, const SELECT: u32 = { u32::MAX }> {
     core: CoreSession,
     styles: Option<Box<dyn crate::baked::Operands>>,
     /// Shared with whoever else holds it: the session borrows nothing from its caller.
@@ -142,7 +144,7 @@ pub(crate) mod scheduled;
 mod settlement;
 mod turns;
 
-impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// What the session retains beyond its slots, as text two sessions of the same state
     /// agree on: each binding's reads and its readers, the mounted region's reads and its
     /// kept occurrences with their items, reads and bytes. Development builds only.
@@ -165,12 +167,16 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
                 Some((k, rows)) => (k.fns.describe)(rows.as_ref(), &mut out),
                 None => writeln!(out, "region reads {:?}", region.reads).unwrap(),
             }
+            if let Some(windows) = self.windows() {
+                windows.describe(&mut out);
+            }
         }
         out
     }
     pub fn style_reader(&self) -> crate::paint::Reader<'_> {
         crate::paint::Reader {
             list_generations: self.list_generations(),
+            windows: self.windows(),
             core: &self.core,
             paint: self.styles.as_ref().and_then(|s| s.paint()),
         }
@@ -192,7 +198,7 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
     #[doc(hidden)]
     pub fn row_fields(&self, id: SlotId) -> &[(Field, Option<Value>)] {
         let region = self.state.as_ref().and_then(|s| s.region.as_ref());
-        region.map_or(&[], |r| r.live.fields(id))
+        region.map_or(&[], |r| self.instances(r, id).fields(id))
     }
     pub fn slot(&self, id: SlotsId) -> Option<&Value> {
         if self.plan.slots.get(id.0 as usize)?.owner.is_some() {
@@ -273,7 +279,12 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
         let exact_core::keyed::Scalar::Utf8(key) = key else {
             return None;
         };
-        r.live.site(key)
+        self.instances(r, id).site(key)
+    }
+    fn instances<'a>(&'a self, region: &'a MountedRegion, id: SlotId) -> &'a Instances<Value> {
+        self.windows()
+            .and_then(|windows| windows.instances(&self.core, id))
+            .unwrap_or(&region.live)
     }
     pub fn dispatch(
         &mut self,
@@ -392,15 +403,34 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
 }
 
 impl MountedRegion {
+    fn windows(&self) -> Option<&Windows> {
+        Some(
+            &self
+                .program
+                .downcast_ref::<list::forest::Payload>()?
+                .windows,
+        )
+    }
+
+    fn program<const SELECT: u32>(&self) -> &dyn core::any::Any {
+        if const { SELECT & crate::WINDOWS != 0 } {
+            if let Some(payload) = self.program.downcast_ref::<list::forest::Payload>() {
+                return payload.program.as_ref();
+            }
+        }
+        self.program.as_ref()
+    }
+
     /// Render every occurrence: one at a time when the region is the root's only keyed
     /// content, so that each is kept, and through the whole render otherwise.
-    fn whole<const DATA: bool>(
+    fn whole<const DATA: bool, const SELECT: u32>(
         &self,
         p: &Plan,
         program: Option<&rows::Program<'_>>,
         theme: Option<crate::ThemeLink>,
         image: &mut Image<'_, DATA>,
         locals: &LocalWrites<Value>,
+        hook: &mut exact_core_regions::template::Hook<'_>,
     ) -> Result<
         (
             Vec<exact_core::keyed::tree::Node<Value>>,
@@ -409,7 +439,9 @@ impl MountedRegion {
         ),
         Trap,
     > {
-        let keyed = program.and_then(|k| Some((k, (k.links.rows)(self.program.as_ref())?)));
+        let keyed = program
+            .filter(|_| self.rows.is_some())
+            .and_then(|k| Some((k, (k.links.rows)(k.program)?)));
         match keyed {
             Some((program, region)) => {
                 let mut live = Instances::default();
@@ -419,13 +451,139 @@ impl MountedRegion {
                 Ok((nodes, live, Some((program.links, rows))))
             }
             None => {
-                let (mut nodes, live) =
-                    (self.links.render)(self.program.as_ref(), p, image, &self.live, locals)?;
+                let (mut nodes, live) = (self.links.render)(
+                    self.program::<SELECT>(),
+                    p,
+                    image,
+                    &self.live,
+                    locals,
+                    hook,
+                )?;
                 if let Some(theme) = theme {
                     (theme.rows)(p, &mut nodes);
                 }
                 Ok((nodes, live, None))
             }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_whole<const DATA: bool, const SELECT: u32>(
+        &self,
+        plan: &Plan,
+        program: Option<&rows::Program<'_>>,
+        theme: Option<crate::ThemeLink>,
+        image: &mut Image<'_, DATA>,
+        writes: &LocalWrites<Value>,
+        turn: &mut Turn<'_>,
+        sites: Option<&core::cell::RefCell<list::forest::Sites<'_>>>,
+        publish: &crate::Repeated<'_>,
+    ) -> Result<(RegionChange, usize), rows::Failure> {
+        use exact_core_regions::template::Sole;
+        let sites = if const { SELECT & crate::WINDOWS != 0 } {
+            sites
+        } else {
+            None
+        };
+        let (nodes, mut live, kept) = {
+            let mut sites = sites
+                .filter(|_| self.rows.is_none())
+                .map(|sites| sites.borrow_mut());
+            let mut hook = sites.as_deref_mut().map(|sites| sites as &mut dyn Sole);
+            self.whole::<DATA, SELECT>(plan, program, theme, image, writes, &mut hook)?
+        };
+        turn.table_work().count(|count| {
+            count.rows_rendered += nodes.len() as u64;
+            count.bindings_run += rendered_fields(&nodes);
+        });
+        #[cfg(test)]
+        let rendered = work_tests::subtree_size(&nodes);
+        #[cfg(not(test))]
+        let rendered = 0;
+        if let Some(sites) = sites {
+            sites
+                .borrow_mut()
+                .place(turn, self.position.parent, nodes, &self.live, &mut live)?;
+        } else {
+            (self.links.reconcile)(
+                turn,
+                self.position.parent,
+                nodes,
+                &self.live,
+                &mut live,
+                publish,
+            )?;
+        }
+        let rows = kept.map(|(links, mut rows)| {
+            (links.fns.placed)(rows.as_mut(), turn, self.position.parent);
+            (links, rows)
+        });
+        Ok((
+            RegionChange::Whole {
+                reads: core::mem::take(&mut image.reads),
+                live,
+                rows,
+            },
+            rendered,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_windows<const DATA: bool, const SELECT: u32>(
+        &self,
+        plan: &Plan,
+        base: rows::Program<'_>,
+        image: &mut Image<'_, DATA>,
+        writes: &LocalWrites<Value>,
+        turn: &mut Turn<'_>,
+        sites: core::cell::RefCell<list::forest::Sites<'_>>,
+        change: &mut Option<RegionChange>,
+        mut whole: bool,
+    ) -> Result<(list::forest::Changes, usize), rows::Failure> {
+        let mut asked = writes.clone();
+        let mut rendered = 0;
+        loop {
+            let mut ready = sites
+                .borrow_mut()
+                .ready(whole, plan, turn, image, change.as_ref())?;
+            ready.openings.retain(|site, _| !asked.contains_key(site));
+            if ready.openings.is_empty() {
+                return Ok((sites.into_inner().stage_ready(ready, turn)?, rendered));
+            }
+            asked.append(&mut ready.openings);
+            sites.borrow_mut().preserve(ready);
+            let program = rows::Program {
+                hook: Some(&sites),
+                ..base
+            };
+            let (outer, count) = self.render_whole::<DATA, SELECT>(
+                plan,
+                Some(&program),
+                program.theme,
+                image,
+                &asked,
+                turn,
+                Some(&sites),
+                program.publish,
+            )?;
+            *change = Some(outer);
+            rendered += count;
+            whole = true;
+        }
+    }
+
+    fn install_region(&mut self, change: RegionChange) {
+        match change {
+            RegionChange::Whole { reads, live, rows } => {
+                self.reads = reads;
+                self.live = live;
+                self.rows = rows;
+            }
+            RegionChange::Rows(patch) => {
+                let (kept, rows) = self.rows.as_mut().expect("kept region");
+                (kept.fns.install)(rows.as_mut(), patch, &mut self.live);
+            }
+            RegionChange::WithWindows(_) => unreachable!("outer region change"),
         }
     }
 }
@@ -450,7 +608,7 @@ struct ActionIntents {
     commands: Vec<(String, Vec<Value>)>,
     head: Option<usize>,
 }
-fn install<const DATA: bool>(
+fn install<const DATA: bool, const SELECT: u32>(
     state: &mut State,
     sites: &mut Sites,
     journal: &mut Vec<String>,
@@ -487,18 +645,29 @@ fn install<const DATA: bool>(
     if let (true, Some(data)) = (DATA, &mut state.data) {
         data.settled_failures();
     }
-    match (&mut state.region, prepared.region_reads) {
-        (Some(r), Some(RegionChange::Whole { reads, live, rows })) => {
-            r.reads = reads;
-            r.live = live;
-            r.rows = rows;
+    let mut region_reads = prepared.region_reads;
+    if const { SELECT & crate::WINDOWS != 0 } {
+        if let Some(RegionChange::WithWindows(change)) = region_reads {
+            let (outer, change) = *change
+                .downcast::<(Option<RegionChange>, list::forest::Changes)>()
+                .expect("window changes");
+            let payload = state
+                .region
+                .as_mut()
+                .unwrap()
+                .program
+                .downcast_mut::<list::forest::Payload>()
+                .expect("mounted windows");
+            change.install(&mut payload.windows);
+            region_reads = outer;
         }
-        (Some(r), Some(RegionChange::Rows(patch))) => {
-            if let Some((k, rows)) = &mut r.rows {
-                (k.fns.install)(rows.as_mut(), patch, &mut r.live);
-            }
-        }
-        _ => {}
+    }
+    if let Some(change) = region_reads {
+        state
+            .region
+            .as_mut()
+            .expect("mounted region")
+            .install_region(change);
     }
 }
 
@@ -771,10 +940,10 @@ pub fn boot_product<const DATA: bool>(
     now_ms: f64,
     links: crate::Links,
 ) -> Result<Session<DATA>, String> {
-    boot_linked::<DATA, { u16::MAX }>(p, id, space, location, now_ms, links)
+    boot_linked::<DATA, { u32::MAX }>(p, id, space, location, now_ms, links)
 }
 
-pub fn boot_linked<const DATA: bool, const SELECT: u16>(
+pub fn boot_linked<const DATA: bool, const SELECT: u32>(
     p: impl crate::IntoPlan,
     id: impl Into<exact_core::layout_seam::SessionInputs>,
     space: Constraints,
@@ -801,13 +970,13 @@ fn launchable(now_ms: f64, links: crate::Links) -> Result<(), String> {
 /// plan, the links and the selection, so a product that admitted its plan when it was
 /// built boots without inspecting it again, and no count is paired with another plan.
 /// The plan is shared by reference count with each session it boots.
-pub struct Admitted<const DATA: bool, const SELECT: u16> {
+pub struct Admitted<const DATA: bool, const SELECT: u32> {
     plan: Rc<Plan>,
     links: crate::Links,
     used: crate::Counts,
 }
 
-impl<const DATA: bool, const SELECT: u16> Admitted<DATA, SELECT> {
+impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
     /// Admit `p` under `links`, refusing a construct the links do not support.
     pub fn new(p: impl crate::IntoPlan, links: crate::Links) -> Result<Self, String> {
         let plan = p.into_plan();
@@ -846,6 +1015,7 @@ impl<const DATA: bool, const SELECT: u16> Admitted<DATA, SELECT> {
         let points = inputs
             .viewport_points
             .unwrap_or([space.width as f32 / 64., space.height as f32 / 64.]);
+        let insets = inputs.insets;
         let mut session = Session {
             plan: self.plan.clone(),
             now_ms,
@@ -863,7 +1033,27 @@ impl<const DATA: bool, const SELECT: u16> Admitted<DATA, SELECT> {
             mounted: Sites::default(),
         };
         let core = &mut session.core;
-        core.set_layout_factory(links.layout);
+        if let Some(enable) = links.styles.and_then(|unit| unit.insets) {
+            enable(core, insets);
+        }
+        let driver = if let Some(factory) = links.layout {
+            let driver = match links.styles.and_then(|unit| unit.grid) {
+                Some(grid) => (grid.configure)(p, factory)?,
+                None => factory(),
+            };
+            let typography = links.styles.and_then(|unit| unit.typography);
+            Some(
+                match typography
+                    .filter(|_| links.product.is_some() || crate::measures_typography(p))
+                {
+                    Some(attach) => attach(driver)?,
+                    None => driver,
+                },
+            )
+        } else {
+            None
+        };
+        core.set_layout_driver(driver);
         let (order, marker) = translate::schedule(p, links.regions);
         let stateful = needs_session(p, used, links.opcodes);
         if SELECT & crate::MOUNTED_STYLE != 0 {
@@ -942,5 +1132,7 @@ pub use delivered::{
     delivered_interval, delivered_regions, delivered_rows, delivered_tabs, delivering, delivers,
     DeliveredRegion, DELIVERED,
 };
+#[cfg(test)]
+mod budget_tests;
 #[cfg(test)]
 mod landed_tests;

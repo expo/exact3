@@ -8,11 +8,11 @@ use exact_core_plan::{
 #[test]
 fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     let mut failures = vec![];
-    let mut bits = 0u16;
+    let mut bits = 0u32;
     macro_rules! pair {
         ($name:literal, $bit:expr, $key:literal) => {{
             #[inline(never)]
-            fn compare(bits: &mut u16, failures: &mut Vec<String>) {
+            fn compare(bits: &mut u32, failures: &mut Vec<String>) {
                 const WITH: Links = include!(concat!(env!("OUT_DIR"), "/", $name, ".with.rs"));
                 const WITHOUT: Links =
                     include!(concat!(env!("OUT_DIR"), "/", $name, ".without.rs"));
@@ -84,7 +84,7 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("lists", LISTS, "node.List");
     // The plan of the router's pair declares a tab, and the links without a router have none.
     pair!("routes", TABS, "routes.unlinked");
-    assert_eq!(bits, u16::from(u8::MAX) | LISTS | TABS);
+    assert_eq!(bits, u32::from(u8::MAX) | LISTS | TABS);
     pair!("button-frame", 0, "layout.button-frame-unlinked");
     pair!("flex", 0, "layout.solver.flex");
     pair!("grid", 0, "layout.solver.grid");

@@ -1273,4 +1273,8 @@
 {"command":"cargo test -p tui-log","seconds":0.3,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p tui-monitor","seconds":0.4,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-vim","seconds":0.3,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"prepare: cargo run -p exact-apple-tool -- prebuild host && cargo run -p exact-apple-tool -- prebuild device\ncheck: cargo test -p exact-apple-tool --test ratchets -- --ignored","seconds":158.726237916,"build_seconds":0.261297667,"evidence":"measured"}
+{"command":"prepare: cargo run -p exact-apple-tool -- prebuild host\ncheck: cargo run -p exact-apple-tool -- test host","seconds":11.575324167,"build_seconds":0.471382209,"evidence":"measured"}
+{"command":"cargo test --locked -p exact-android-tool --test apk -- --include-ignored --nocapture","seconds":2134.47,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test -p exact-js-ibex","seconds":7.032,"build_seconds":0.0,"evidence":"measured"}
+{"command":"cargo test -p tui-fire","seconds":0.2,"build_seconds":0.0,"evidence":"apportioned"}

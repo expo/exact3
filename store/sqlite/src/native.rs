@@ -3,8 +3,9 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use exact_store_api::{
-    validate_key, Batch, Bound, Durability, Epoch, Range, Refusal, Space, Store, StoreDirectory,
-    Value, MAX_KEY_BYTES, RESERVED_PREFIX as EPOCH_KEY,
+    validate_key, Admission, Batch, Bound, Durability, EmptyStore, Epoch, OpenDecision, Range,
+    Refusal, Space, Store, StoreDirectory, StoreRead, Value, MAX_KEY_BYTES,
+    RESERVED_PREFIX as EPOCH_KEY,
 };
 use rusqlite::types::ValueRef;
 use rusqlite::TransactionBehavior::Immediate;
@@ -75,6 +76,15 @@ impl SqliteDirectory {
         open_selected(dir, Some(epoch), OpenMode::Reserved, |_| {})
     }
 
+    /// As `open_next_when`, with the room `open_exclusive` reserves for edits, the
+    /// returned handle keeping the lease the check ran under.
+    pub fn open_next_reserved_when(
+        dir: &Path,
+        admit: &mut Admission<'_>,
+    ) -> Result<Option<(Sqlite, Epoch)>, Refusal> {
+        open_next_checked(dir, OpenMode::Reserved, admit)
+    }
+
     /// Opens a shareable connection for callers that need concurrent SQLite snapshots.
     /// An exclusive directory lease, including one from `open_next`, still returns Busy.
     pub fn open_shared(dir: &Path, epoch: Epoch) -> Result<Sqlite, Refusal> {
@@ -97,6 +107,14 @@ impl StoreDirectory for SqliteDirectory {
         Ok((store, epoch))
     }
 
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut Admission<'_>,
+    ) -> Result<Option<(Sqlite, Epoch)>, Refusal> {
+        open_next_checked(dir, OpenMode::Exclusive, admit)
+    }
+
     fn close(&self, store: Sqlite) -> Result<(), Refusal> {
         let Sqlite { db, mut lease, .. } = store;
         close(db).and(lease.release())
@@ -105,7 +123,7 @@ impl StoreDirectory for SqliteDirectory {
     /// The caller closes all handles before destroying the directory.
     fn destroy(&self, dir: &Path) -> Result<(), Refusal> {
         kind::before_sqlite(dir)?;
-        let mut lease = match Lease::open(dir) {
+        let mut lease = match Lease::open(dir, true) {
             Ok(lease) => lease,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(io_refusal(error)),
@@ -148,12 +166,26 @@ fn open_selected(
     mode: OpenMode,
     stage: impl Fn(&str),
 ) -> Result<Sqlite, Refusal> {
-    open_with_reserve(dir, requested, mode, stage, |db| {
-        let mut reserved = -1;
-        db.file_control(Some("main"), FileControl::ReserveBytes(&mut reserved))
-            .refusal()?;
-        Ok(reserved)
-    })
+    open_with_reserve(dir, requested, mode, stage, reserved)
+}
+
+fn open_next_checked(
+    dir: &Path,
+    mode: OpenMode,
+    admit: &mut Admission<'_>,
+) -> Result<Option<(Sqlite, Epoch)>, Refusal> {
+    let opened = open_admitted(dir, None, mode, |_| {}, reserved, Some(admit))?;
+    Ok(opened.map(|store| {
+        let epoch = store.epoch;
+        (store, epoch)
+    }))
+}
+
+fn reserved(db: &Connection) -> Result<i32, Refusal> {
+    let mut reserved = -1;
+    db.file_control(Some("main"), FileControl::ReserveBytes(&mut reserved))
+        .refusal()?;
+    Ok(reserved)
 }
 
 fn open_with_reserve(
@@ -163,16 +195,47 @@ fn open_with_reserve(
     stage: impl Fn(&str),
     reserve: impl FnOnce(&Connection) -> Result<i32, Refusal>,
 ) -> Result<Sqlite, Refusal> {
+    open_admitted(dir, requested, mode, stage, reserve, None)
+        .map(|opened| opened.expect("an unchecked open cannot decline"))
+}
+
+fn open_admitted(
+    dir: &Path,
+    requested: Option<Epoch>,
+    mode: OpenMode,
+    stage: impl Fn(&str),
+    reserve: impl FnOnce(&Connection) -> Result<i32, Refusal>,
+    mut admit: Option<&mut Admission<'_>>,
+) -> Result<Option<Sqlite>, Refusal> {
     let stage = |name: &str| {
         #[cfg(test)]
         tests::opening::observe_stage(name);
         stage(name);
     };
     kind::before_sqlite(dir)?;
-    fs::create_dir_all(dir).map_err(io_refusal)?;
     let path = dir.join(FILE);
-    let mut lease = Lease::open(dir).map_err(io_refusal)?;
-    let prepare = || {
+    let mut empty = None;
+    let mut lease = match Lease::open(dir, false) {
+        Ok(lease) => lease,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            if let Some(check) = admit.as_mut() {
+                stage("lease absent");
+                if !path.try_exists().map_err(io_refusal)? {
+                    let decision = check(&EmptyStore);
+                    if matches!(decision, OpenDecision::Reject)
+                        && !path.try_exists().map_err(io_refusal)?
+                    {
+                        return Ok(None);
+                    }
+                    empty = Some(decision);
+                }
+            }
+            Lease::create(dir)?
+        }
+        Err(error) => return Err(io_refusal(error)),
+    };
+    let mut layout = None;
+    let mut prepare = || {
         let version = store_version(&path)?;
         if let Some(version) = version {
             check_format(APPLICATION_ID, version)?;
@@ -186,9 +249,28 @@ fn open_with_reserve(
             }
         }
         validate_staging(dir)?;
+        if let Some(check) = admit.as_mut() {
+            let decision = if exists {
+                // The check reads a store whose tables and epoch the open accepts.
+                let reader = admission_reader(&path)?;
+                check_schema(&reader)?;
+                let (recorded, _) = read_epoch(&reader)?;
+                if requested.is_none() {
+                    next_epoch(recorded)?;
+                }
+                check(&SqliteRead(&reader))
+            } else {
+                empty.take().unwrap_or_else(|| check(&EmptyStore))
+            };
+            match decision {
+                OpenDecision::Reject => return Ok(None),
+                OpenDecision::Accept => {}
+                OpenDecision::Commit(batch) => layout = Some(batch),
+            }
+        }
         // For an exclusive existing store, settle the epoch before changing any files.
         if exists && mode != OpenMode::Shared {
-            return Ok(false);
+            return Ok(Some(false));
         }
         remove_files(dir, STAGED.into_iter().rev())?;
         if !exists {
@@ -219,17 +301,19 @@ fn open_with_reserve(
                 }
             }
             let staged = connect(&dir.join(STAGED[0]), RW | OpenFlags::SQLITE_OPEN_CREATE)?;
-            create(staged, dir, requested.unwrap_or(1), &stage)?;
+            create(staged, dir, requested.unwrap_or(1), layout.take(), &stage)?;
+            sync_published(dir)?;
+        } else {
+            sync_directory(dir)?;
         }
-        sync_directory(dir)?;
-        Ok(!exists)
+        Ok(Some(!exists))
     };
     let created = if mode == OpenMode::Shared {
         let created = match lease.claim(LeaseMode::Exclusive) {
             Ok(()) => {
                 let result = prepare();
                 lease.release()?;
-                result?
+                result?.expect("a shared open has no admission check")
             }
             Err(Refusal::Busy) => false,
             Err(error) => return Err(error),
@@ -238,24 +322,47 @@ fn open_with_reserve(
         created
     } else {
         lease.claim(LeaseMode::Exclusive)?;
-        prepare()?
+        let Some(created) = prepare()? else {
+            return Ok(None);
+        };
+        created
     };
     if !path.try_exists().map_err(io_refusal)? {
         return Err(Refusal::Busy);
     }
-    let mut db = connect(&path, RW)?;
+    let opened = attach(
+        dir,
+        &path,
+        (requested, mode, created),
+        &stage,
+        reserve,
+        layout,
+        lease,
+    );
+    // A store this open published is found by a reopen: running out of space now is no
+    // definite refusal.
+    match opened {
+        Err(error) if created => Err(published(error)),
+        opened => opened.map(Some),
+    }
+}
+
+/// The open past its lease and preparation: the database checked, its epoch advanced.
+fn attach(
+    dir: &Path,
+    path: &Path,
+    (requested, mode, created): (Option<Epoch>, OpenMode, bool),
+    stage: &impl Fn(&str),
+    reserve: impl FnOnce(&Connection) -> Result<i32, Refusal>,
+    layout: Option<Batch>,
+    lease: Lease,
+) -> Result<Sqlite, Refusal> {
+    let mut db = connect(path, RW)?;
     // Closing a raw descriptor on POSIX can drop SQLite's locks in this process.
     let application = scalar::<i32>(&db, "PRAGMA application_id")? as u32;
     let version = scalar::<i32>(&db, "PRAGMA user_version")? as u32;
     check_format(application, version)?;
-    const SCHEMA: &str = "SELECT count(*)=2 AND count(CASE WHEN type='table' AND
-        ((name='kv' AND sql=?1) OR (name='bodies' AND sql=?2)) THEN 1 END)=2 FROM sqlite_schema";
-    let valid: bool = db
-        .query_row(SCHEMA, [CREATE_KEYS, CREATE_BODIES], |row| row.get(0))
-        .refusal()?;
-    if !valid {
-        return Err(damaged("store schema is missing or damaged"));
-    }
+    check_schema(&db)?;
     let page_size = scalar::<u32>(&db, "PRAGMA page_size")?;
     let frame = FRAME_HEADER + u64::from(page_size);
     let wal_limit = WAL_HEADER + MAX_WAL_PAGES * frame;
@@ -264,25 +371,14 @@ fn open_with_reserve(
     } else {
         0
     };
-    let reserved = reserve(&db)?;
-    let usable = i64::from(page_size) - i64::from(reserved);
-    if reserved < 0 || usable <= 0 {
-        return Err(damaged("store page has invalid reserved bytes"));
-    }
-    // SQLite database file format §1.6, index b-tree leaf and interior cells.
-    let local_payload = (usable - 12) * 64 / 255 - 23;
-    if local_payload <= 0 {
-        return Err(damaged("store page has no local payload"));
-    }
+    let local_payload = local_payload(page_size, reserve(&db)?)?;
     stage("reading recorded epoch");
     let (recorded, _) = read_epoch(&db)?;
     stage("recorded epoch read");
     let epoch = match (requested, created) {
         (Some(epoch), _) => epoch,
         (None, true) => 1,
-        (None, false) => recorded
-            .checked_add(1)
-            .ok_or_else(|| damaged("the epoch cannot advance"))?,
+        (None, false) => next_epoch(recorded)?,
     };
     let advance = advancing(epoch, recorded)?;
     if mode != OpenMode::Shared && !created {
@@ -297,10 +393,17 @@ fn open_with_reserve(
     set_journal(&db, "PRAGMA journal_mode=WAL", "wal")?;
     if advance {
         stage("admitting epoch write");
-        let tx = admitted(&mut db, dir, wal_limit.max(edit_limit), None)?;
+        let (limit, edit) = match &layout {
+            Some(batch) => (wal_limit, Some((edit_limit, batch))),
+            None => (wal_limit.max(edit_limit), None),
+        };
+        let tx = admitted(&mut db, dir, limit, edit)?;
         stage("rereading recorded epoch");
         let (recorded, stamp) = read_epoch(&tx)?;
         if advancing(epoch, recorded)? {
+            if let Some(batch) = layout {
+                write_entries(&tx, &batch, local_payload)?;
+            }
             stage("writing next epoch");
             write_epoch(&tx, epoch, stamp)?;
         }
@@ -315,10 +418,56 @@ fn open_with_reserve(
         failure: None,
         wal_limit,
         edit_limit,
-        local_payload: local_payload as usize,
+        local_payload,
         dir: dir.to_owned(),
         lease,
     })
+}
+
+/// The store's two tables, as this format makes them.
+fn check_schema(db: &Connection) -> Result<(), Refusal> {
+    const SCHEMA: &str = "SELECT count(*)=2 AND count(CASE WHEN type='table' AND
+        ((name='kv' AND sql=?1) OR (name='bodies' AND sql=?2)) THEN 1 END)=2 FROM sqlite_schema";
+    let valid: bool = db
+        .query_row(SCHEMA, [CREATE_KEYS, CREATE_BODIES], |row| row.get(0))
+        .refusal()?;
+    match valid {
+        true => Ok(()),
+        false => Err(damaged("store schema is missing or damaged")),
+    }
+}
+
+fn next_epoch(recorded: Epoch) -> Result<Epoch, Refusal> {
+    recorded
+        .checked_add(1)
+        .ok_or_else(|| damaged("the epoch cannot advance"))
+}
+
+/// A refusal once a reopen may find the store: space is no longer a definite answer, and
+/// the outcome is unknown.
+fn published(error: Refusal) -> Refusal {
+    match error {
+        Refusal::Full => Refusal::HostFailure(
+            "the store's name is published and the store may be found on reopen: out of space"
+                .into(),
+        ),
+        error => error,
+    }
+}
+
+fn admission_reader(path: &Path) -> Result<Connection, Refusal> {
+    // The directory lease excludes writers. This VFS and exclusive locking mode
+    // keep the WAL index in memory, even when the last writer left no index file.
+    let vfs = if cfg!(windows) {
+        "win32-none"
+    } else {
+        "unix-none"
+    };
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let db = Connection::open_with_flags_and_vfs(path, flags, vfs).refusal()?;
+    db.execute_batch("PRAGMA locking_mode=EXCLUSIVE")
+        .refusal()?;
+    Ok(db)
 }
 
 fn connect(path: &Path, flags: OpenFlags) -> Result<Connection, Refusal> {
@@ -331,8 +480,27 @@ fn connect(path: &Path, flags: OpenFlags) -> Result<Connection, Refusal> {
     Ok(db)
 }
 
+fn local_payload(page_size: u32, reserved: i32) -> Result<usize, Refusal> {
+    let usable = i64::from(page_size) - i64::from(reserved);
+    if reserved < 0 || usable <= 0 {
+        return Err(damaged("store page has invalid reserved bytes"));
+    }
+    // SQLite database file format §1.6, index b-tree leaf and interior cells.
+    let payload = (usable - 12) * 64 / 255 - 23;
+    usize::try_from(payload)
+        .ok()
+        .filter(|&bytes| bytes > 0)
+        .ok_or_else(|| damaged("store page has no local payload"))
+}
+
 /// Makes the staged database a store and publishes it.
-fn create(db: Connection, dir: &Path, epoch: Epoch, stage: impl Fn(&str)) -> Result<(), Refusal> {
+fn create(
+    db: Connection,
+    dir: &Path,
+    epoch: Epoch,
+    layout: Option<Batch>,
+    stage: impl Fn(&str),
+) -> Result<(), Refusal> {
     stage("created");
     let tx = db.unchecked_transaction().refusal()?;
     tx.execute_batch(CREATE_KEYS).refusal()?;
@@ -344,6 +512,10 @@ fn create(db: Connection, dir: &Path, epoch: Epoch, stage: impl Fn(&str)) -> Res
     let format = format!("PRAGMA user_version={FORMAT}");
     tx.execute_batch(&format).refusal()?;
     write_epoch(&tx, epoch, 0)?;
+    if let Some(batch) = layout {
+        let page_size = scalar::<u32>(&tx, "PRAGMA page_size")?;
+        write_entries(&tx, &batch, local_payload(page_size, reserved(&tx)?)?)?;
+    }
     stage("uncommitted");
     tx.commit().refusal()?;
     stage("committed");
@@ -378,13 +550,17 @@ struct Lease {
 }
 
 impl Lease {
-    fn open(dir: &Path) -> io::Result<Self> {
-        // Keep the lease inode across destroy. Keep the store outside containers
-        // shared with extensions on iOS (LLP 1172.026.004.002 P3).
+    fn create(dir: &Path) -> Result<Self, Refusal> {
+        fs::create_dir_all(dir).map_err(io_refusal)?;
+        Self::open(dir, true).map_err(io_refusal)
+    }
+
+    fn open(dir: &Path, create: bool) -> io::Result<Self> {
+        // Keep the lease inode across destroy and across successive writers.
         let file = OpenOptions::new()
             .read(true)
             .write(true)
-            .create(true)
+            .create(create)
             .truncate(false)
             .open(dir.join(LOCK))?;
         Ok(Self { file, held: false })
@@ -455,6 +631,29 @@ fn sync_directory(dir: &Path) -> Result<(), Refusal> {
     open_directory(dir)
         .and_then(|file| file.sync_all())
         .map_err(io_refusal)
+}
+
+/// The directory sync after the staged database's rename: the store may be found on
+/// reopen whatever it answers, so running out of space is of unknown outcome.
+fn sync_published(dir: &Path) -> Result<(), Refusal> {
+    #[cfg(test)]
+    if let Some(error) = tests::opening::published_sync_fault() {
+        return Err(unknown_outcome(error));
+    }
+    open_directory(dir)
+        .and_then(|file| file.sync_all())
+        .map_err(unknown_outcome)
+}
+
+/// Running out of space once the store may be found is of unknown outcome; every other
+/// failure keeps its own refusal.
+fn unknown_outcome(error: io::Error) -> Refusal {
+    let reason =
+        format!("the store's name is published and the store may be found on reopen: {error}");
+    match io_refusal(error) {
+        Refusal::Full => Refusal::HostFailure(reason),
+        refusal => refusal,
+    }
 }
 
 fn open_directory(dir: &Path) -> io::Result<File> {
@@ -538,28 +737,44 @@ fn check_format(application: u32, version: u32) -> Result<(), Refusal> {
     }
 }
 
-impl Store for Sqlite {
-    fn get(&self, key: &[u8]) -> Result<Option<Value>, Refusal> {
-        validate_key(key).and_then(|()| read(&self.db, key))
+struct SqliteRead<'a>(&'a Connection);
+
+impl StoreRead for SqliteRead<'_> {
+    fn read(&self, key: &[u8]) -> Result<Option<Value>, Refusal> {
+        validate_key(key).and_then(|()| read(self.0, key))
     }
 
-    fn get_many(&self, keys: &[&[u8]]) -> Result<Vec<Option<Value>>, Refusal> {
+    fn read_many(&self, keys: &[&[u8]]) -> Result<Vec<Option<Value>>, Refusal> {
         keys.iter().try_for_each(|key| validate_key(key))?;
-        if self.db.transaction_state(Some("main")).refusal()? != TransactionState::None {
-            return read_many(&self.db, keys);
+        if self.0.transaction_state(Some("main")).refusal()? != TransactionState::None {
+            return read_many(self.0, keys);
         }
-        let tx = self.db.unchecked_transaction().refusal()?;
+        let tx = self.0.unchecked_transaction().refusal()?;
         let values = read_many(&tx, keys)?;
         tx.commit().refusal()?;
         Ok(values)
     }
 
-    fn range(&self, range: Range<'_>, visit: &mut Visitor<'_>) -> Result<(), Refusal> {
+    fn visit(&self, range: Range<'_>, visit: &mut Visitor<'_>) -> Result<(), Refusal> {
         if !range.has_entries()? {
             return Ok(());
         }
         let sql = RANGE_SQL[usize::from(range.reverse)];
-        visit_rows(&self.db, sql, range, visit)
+        visit_rows(self.0, sql, range, visit)
+    }
+}
+
+impl Store for Sqlite {
+    fn get(&self, key: &[u8]) -> Result<Option<Value>, Refusal> {
+        SqliteRead(&self.db).read(key)
+    }
+
+    fn get_many(&self, keys: &[&[u8]]) -> Result<Vec<Option<Value>>, Refusal> {
+        SqliteRead(&self.db).read_many(keys)
+    }
+
+    fn range(&self, range: Range<'_>, visit: &mut Visitor<'_>) -> Result<(), Refusal> {
+        SqliteRead(&self.db).visit(range, visit)
     }
 
     fn commit(&mut self, batch: &Batch, durability: Durability) -> Result<(), Refusal> {
@@ -623,39 +838,41 @@ impl Sqlite {
                 recorded,
             });
         }
-        {
-            let mut inline = tx.prepare_cached(PUT_INLINE).refusal()?;
-            let mut delete = tx.prepare_cached(DELETE).refusal()?;
-            for (key, value) in batch.entries() {
-                match value {
-                    // A long key may spill even with a reference. Empty values stay inline.
-                    Some(value)
-                        if value.is_empty()
-                            || record_bytes(key.len(), value.len()) <= self.local_payload =>
-                    {
-                        // Check the old cell under the write lock, including writes
-                        // from other handles at the same epoch.
-                        if inline.execute(params![key, value]).refusal()? == 0 {
-                            let id = old_id(&tx, key)?
-                                .ok_or_else(|| damaged("expected a body reference"))?;
-                            execute(&tx, PUT, params![key, value])?;
-                            retire_body(&tx, id)?;
-                        }
-                    }
-                    Some(value) => write_body(&tx, key, value)?,
-                    None => {
-                        if let Some(id) = delete_key(&mut delete, key)? {
-                            retire_body(&tx, id)?;
-                        }
-                    }
-                }
-            }
-        }
+        write_entries(&tx, batch, self.local_payload)?;
         if durability == Durability::Strict {
             write_epoch(&tx, self.epoch, stamp)?;
         }
         tx.commit().refusal()
     }
+}
+
+fn write_entries(tx: &Transaction<'_>, batch: &Batch, local_payload: usize) -> Result<(), Refusal> {
+    let mut inline = tx.prepare_cached(PUT_INLINE).refusal()?;
+    let mut delete = tx.prepare_cached(DELETE).refusal()?;
+    for (key, value) in batch.entries() {
+        match value {
+            // A long key may spill even with a reference. Empty values stay inline.
+            Some(value)
+                if value.is_empty() || record_bytes(key.len(), value.len()) <= local_payload =>
+            {
+                // Check the old cell under the write lock, including writes
+                // from other handles at the same epoch.
+                if inline.execute(params![key, value]).refusal()? == 0 {
+                    let id =
+                        old_id(tx, key)?.ok_or_else(|| damaged("expected a body reference"))?;
+                    execute(tx, PUT, params![key, value])?;
+                    retire_body(tx, id)?;
+                }
+            }
+            Some(value) => write_body(tx, key, value)?,
+            None => {
+                if let Some(id) = delete_key(&mut delete, key)? {
+                    retire_body(tx, id)?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn write_body(tx: &Transaction<'_>, key: &[u8], value: &[u8]) -> Result<(), Refusal> {
@@ -915,3 +1132,62 @@ fn io_refusal(error: io::Error) -> Refusal {
 #[cfg(test)]
 #[path = "native/tests/mod.rs"]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn checked_open_reads_committed_wal_without_touching_files() {
+    use rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE;
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (mut store, epoch) = SqliteDirectory.open_next(dir).unwrap();
+    store
+        .db
+        .set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .unwrap();
+    let batch = Batch::new([exact_store_api::Operation::Put(
+        b"key".to_vec(),
+        b"value".to_vec(),
+    )])
+    .unwrap();
+    store.commit(&batch, Durability::Strict).unwrap();
+    drop(store);
+    fs::remove_file(dir.join(SIDECARS[1])).unwrap();
+    let snapshot = || {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (entry.file_name(), fs::read(entry.path()).unwrap())
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = snapshot();
+    assert!(dir.join(WAL).exists());
+    let mut called = false;
+    let refused = SqliteDirectory
+        .open_next_when(dir, &mut |store| {
+            called = true;
+            assert_eq!(
+                store.read(b"key").unwrap().as_deref(),
+                Some(b"value".as_slice())
+            );
+            assert_eq!(SqliteDirectory.open_next(dir).err(), Some(Refusal::Busy));
+            OpenDecision::Reject
+        })
+        .unwrap();
+    assert!(called && refused.is_none());
+    assert_eq!(snapshot(), before);
+    let (store, next) = SqliteDirectory
+        .open_next_when(dir, &mut |store| {
+            assert_eq!(store.read(b"key").unwrap(), Some(b"value".to_vec()));
+            OpenDecision::Accept
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(next, epoch + 1);
+    assert_eq!(
+        store.get(b"key").unwrap().as_deref(),
+        Some(b"value".as_slice())
+    );
+}

@@ -4,22 +4,34 @@ use std::{collections::BTreeSet, path::Path};
 
 #[path = "../../core-link/src/style.rs"]
 mod dynamic_style;
+#[path = "../../core-link/src/grid.rs"]
+mod grid;
 
 /// The dynamic loader's links, for this crate's own tests.
 pub(crate) const DYNAMIC: Links = Links {
     product: None,
     opcodes: exact_core_eval::supports,
-    property_mask: PROPERTY_WORDS | LISTS | UNREAD_ROWS | GUARD_CALLS | NATIVE_BAR | TABS,
+    property_mask: PAINT_ORDER
+        | PROPERTY_WORDS
+        | LISTS
+        | UNREAD_ROWS
+        | GUARD_CALLS
+        | NATIVE_BAR
+        | TABS
+        | WINDOWS,
     style_column: Some(StyleColumn::Web),
     layout: Some(exact_core_layout::driver_all_without_inline),
     body: exact_core_eval::lower,
     run: Some(exact_core_eval::run),
     styles: Some(&StyleUnit {
         borders: Some(exact_core::layout_seam::read_border),
+        grid: Some(grid::LINK),
+        typography: Some(exact_core_layout::with_typography),
+        insets: Some(exact_core::layout_seam::enable_insets),
         named: Some(NAMED_STYLES),
         metric: Some(dynamic_style::metric),
         baked: Some(baked::prepare_guarded),
-        paint: Some(const { &paint::bound_with::<UNREAD_ROWS>() }),
+        paint: Some(const { &paint::bound_with::<{ UNREAD_ROWS | GUARD_CALLS }>() }),
         parse: dynamic_style::parse,
         bind: Some(bind_painted_style),
     }),
@@ -30,6 +42,7 @@ pub(crate) const DYNAMIC: Links = Links {
     fetches: None,
     theme: Some(THEME),
     columns: Some(&COLUMNS),
+    native: Some(const { &native_tables::NativeTables::select::<{ u8::MAX }>() }),
 };
 
 pub(crate) fn admit(plan: &Plan) -> Result<Admission, String> {
@@ -430,14 +443,14 @@ fn each_schema_property_reaches_its_wire_disposition() {
 #[test]
 fn boot_takes_admission_only_from_the_plan_it_admitted() {
     let p = std::rc::Rc::new(hello());
-    let admitted = Admitted::<true, { u16::MAX }>::new(&p, DYNAMIC).unwrap();
+    let admitted = Admitted::<true, { u32::MAX }>::new(&p, DYNAMIC).unwrap();
     let mut other = Plan::clone(&p);
     other.kernel_schema_digest ^= 1;
     let space = Constraints::new(640, 640);
-    let refused = boot_linked::<true, { u16::MAX }>(&other, 1, space, "/", 0., DYNAMIC);
+    let refused = boot_linked::<true, { u32::MAX }>(&other, 1, space, "/", 0., DYNAMIC);
     let why = refused.err().expect("the changed digest is refused");
     assert!(why.contains("schema digest"), "{why}");
-    let refused = Admitted::<true, { u16::MAX }>::new(&other, DYNAMIC);
+    let refused = Admitted::<true, { u32::MAX }>::new(&other, DYNAMIC);
     assert_eq!(refused.err().as_deref(), Some(why.as_str()));
     assert!(std::ptr::eq(admitted.plan(), &*p));
     admitted.boot(1, space, "/", 0.).unwrap();
@@ -492,5 +505,5 @@ component App
     let vp_report = admit(&vp).unwrap();
     assert!(vp_report.missing.is_empty(), "{:?}", vp_report.missing);
     let space = Constraints::new(640, 640);
-    boot_linked::<true, { u16::MAX }>(&vp, 1, space, "/", 0., DYNAMIC).unwrap();
+    boot_linked::<true, { u32::MAX }>(&vp, 1, space, "/", 0., DYNAMIC).unwrap();
 }

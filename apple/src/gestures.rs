@@ -8,7 +8,10 @@ use exact_motion::gesture::{
     EdgeDistances, GestureEventKind, GestureId, GestureProgramEvent, GestureRuntime, HapticCue,
     HapticKind, PointerPhase, PointerSample, ProgramId, ScrollAxes,
 };
-use exact_motion::{Change, Engine, Property, Value};
+use exact_motion::{
+    Change, Engine, Property, SpringConfig, TimingFunction, Transition, TransitionProperty,
+    Transitions, Value,
+};
 
 /// Scroll arbitration bitmask returned to UIKit's `UIGestureRecognizerDelegate`.
 pub const SCROLL_ALLOW_SIMULTANEOUS: u32 = 1 << 0;
@@ -74,11 +77,61 @@ impl AppleGestureSession {
         ok
     }
 
-    /// Registers a validated Contract `gesture="..."` DSL declaration on `node`.
+    /// Registers a validated Contract `gesture="..."` DSL declaration on `node`,
+    /// seeding unobserved transform/opacity slots and a default critically-damped
+    /// iOS spring so UIKit views animate immediately out of the box.
     pub fn register_dsl(&mut self, node: u64, dsl: &str) -> Result<Vec<ProgramId>, String> {
+        let now = self.engine.now();
+        for (prop, val) in [
+            (Property::Translate, Value::new(0.0, 0.0)),
+            (Property::Scale, Value::new(1.0, 0.0)),
+            (Property::Rotate, Value::new(0.0, 0.0)),
+            (Property::Opacity, Value::new(1.0, 0.0)),
+        ] {
+            if self.engine.value(node, prop).is_none() {
+                let _ = self.observe(node, prop, val, now);
+            }
+        }
+        let spring = Transition::new(
+            TransitionProperty::All,
+            0.0,
+            TimingFunction::Spring(SpringConfig {
+                stiffness: 300.0,
+                damping: 32.0,
+                mass: 1.0,
+            }),
+        );
+        let _ = self.engine.set_transitions(node, Transitions(vec![spring]));
         self.runtime
             .register_dsl(node, dsl)
             .map_err(|e| e.to_string())
+    }
+
+    /// Advances the session's `Engine` to `now_s` and samples `[tx, ty, scale, rotate_deg, opacity]`
+    /// for `node`, returning `true` while a hold or spring animation is still active.
+    pub fn sample_transform(&mut self, node: u64, now_s: f64) -> ([f64; 5], bool) {
+        let t = now_s.max(self.engine.now());
+        let _ = self.engine.advance(t);
+        let _ = self.engine.frame();
+        let tr = self
+            .engine
+            .value(node, Property::Translate)
+            .unwrap_or(Value::new(0.0, 0.0));
+        let sc = self
+            .engine
+            .value(node, Property::Scale)
+            .unwrap_or(Value::new(1.0, 0.0));
+        let rot = self
+            .engine
+            .value(node, Property::Rotate)
+            .unwrap_or(Value::new(0.0, 0.0));
+        let op = self
+            .engine
+            .value(node, Property::Opacity)
+            .unwrap_or(Value::new(1.0, 0.0));
+        let active = self.engine.settle_time().is_some()
+            || Property::ALL.iter().any(|p| self.engine.is_held(node, *p));
+        ([tr.x, tr.y, sc.x, rot.x, op.x], active)
     }
 
     /// Unregisters a gesture program, cancelling any active hold cleanly.
@@ -341,6 +394,27 @@ pub unsafe extern "C" fn exact_gesture_detach_node(raw: *mut c_void, node: u64) 
     }
 }
 
+/// Advances the session's motion engine to `now_s` and writes `[tx, ty, scale, rotate_deg, opacity]`
+/// into `out5`; returns `true` while a hold or spring is still active (`CADisplayLink` needed).
+///
+/// # Safety
+/// `raw` must be a live handle and `out5` valid for 5 `f64`s.
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_sample_transform(
+    raw: *mut c_void,
+    node: u64,
+    now_s: f64,
+    out5: *mut f64,
+) -> bool {
+    if raw.is_null() || out5.is_null() {
+        return false;
+    }
+    let session = &mut *raw.cast::<AppleGestureSession>();
+    let (vals, active) = session.sample_transform(node, now_s);
+    core::slice::from_raw_parts_mut(out5, 5).copy_from_slice(&vals);
+    active
+}
+
 /// Drains up to `cap` queued haptic kinds (`0=Selection,1=Light,2=Medium,3=Commit`) into `out_kinds`.
 ///
 /// # Safety
@@ -432,14 +506,36 @@ mod tests {
             )
             .unwrap();
         assert_eq!(st_end, BRIDGE_STATE_ENDED);
+        // Spring animates after release (active == true) and settles cleanly at detent 600.0!
+        let (mid, mid_active) = s.sample_transform(10, 0.12);
+        assert!(
+            mid_active,
+            "spring should still be active right after release"
+        );
+        assert!(mid[1] > 300.0 && mid[1] <= 650.0, "mid ty = {}", mid[1]);
+        let (settled, still_active) = s.sample_transform(10, 2.0);
+        assert!(!still_active, "spring should settle cleanly by 2.0s");
+        assert!(
+            (settled[1] - 600.0).abs() < 1e-3,
+            "settled ty = {}",
+            settled[1]
+        );
 
-        // 3. C-ABI round-trip smoke test (create -> register_dsl -> scroll_arbitration -> free).
+        // 3. C-ABI round-trip smoke test (create -> register_dsl -> sample_transform -> free).
         unsafe {
             let raw = exact_gesture_session_create();
             assert!(!raw.is_null());
             let dsl = b"swipe(right, knee=64, scroll=block)";
             let pid = exact_gesture_register_dsl(raw, 20, dsl.as_ptr(), dsl.len());
             assert!(pid > 0);
+            let mut out = [0.0f64; 5];
+            assert!(!exact_gesture_sample_transform(
+                raw,
+                20,
+                0.0,
+                out.as_mut_ptr()
+            ));
+            assert_eq!(out, [0.0, 0.0, 1.0, 0.0, 1.0]);
             assert_eq!(
                 exact_gesture_scroll_arbitration(raw, 1, 2),
                 SCROLL_BLOCK_INTERCEPT

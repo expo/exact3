@@ -168,16 +168,16 @@ pub(super) fn prepare(
         )
         .into());
     }
-    let output = run(
-        "cargo",
-        &cargo_args(
-            &["build", "--message-format=json-render-diagnostics"],
-            target,
-            &target_dir,
-            &manifest,
-            &flags,
-        )?,
+    let mut args = cargo_args(
+        &["build", "--message-format=json-render-diagnostics"],
+        target,
+        &target_dir,
+        &manifest,
+        &flags,
     )?;
+    let workspace = root();
+    let cargo = catalogue::device_cargo(&workspace, &target_dir, &mut args)?;
+    let output = catalogue::run_recipe_command(&workspace, cargo, "cargo", &args)?;
     let archive = out.join("libexact_canvas_product.a");
     fs::copy(product_archive(&output, &manifest)?, &archive)
         .map_err(|e| format!("stage the Canvas product archive: {e}"))?;
@@ -287,7 +287,7 @@ fn cargo_args(
             .to_str()
             .ok_or("canvas manifest path is not UTF-8")?,
         "--config",
-        "apple/tool/release.toml",
+        catalogue::RELEASE_CONFIG,
         "--config",
         &format!("build.rustflags={flags}"),
     ]));
@@ -307,9 +307,10 @@ impl Options {
         let kind = ResidentKind::for_plan(&plan.encode(), true)?;
         let (manifest, _) = write_shim(app, out, kind, false)?;
         let flags = Configuration::for_plan(plan).rust_flags(kind, self.development);
-        let args = cargo_args(&["build"], target, target_dir, &manifest, &flags)?;
-        let mut command = std::process::Command::new("cargo");
-        command.current_dir(root()).args(args);
+        let workspace = root();
+        let mut args = cargo_args(&["build"], target, target_dir, &manifest, &flags)?;
+        let mut command = catalogue::device_cargo(&workspace, target_dir, &mut args)?;
+        command.current_dir(workspace).args(args);
         Ok(command)
     }
 }
@@ -339,14 +340,16 @@ pub fn typecheck_caltrain_canvas_inputs(compiler: &Path) -> Result<()> {
     };
     let mut failures = Vec::new();
     for (name, case) in [("clockless", clockless), ("seek clock", configuration)] {
-        let args = cargo_args(
+        let mut args = cargo_args(
             &["check"],
             catalogue::target(true),
             compiler,
             &manifest,
             &case.rust_flags(kind, true),
         )?;
-        match run("cargo", &args) {
+        let workspace = root();
+        let cargo = catalogue::device_cargo(&workspace, compiler, &mut args)?;
+        match catalogue::run_recipe_command(&workspace, cargo, "cargo", &args) {
             Ok(_) => eprintln!("Caltrain {name} type-check passed"),
             Err(error) => failures.push(format!("Caltrain {name}: {error}")),
         }

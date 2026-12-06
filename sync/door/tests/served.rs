@@ -198,6 +198,17 @@ impl StoreDirectory for Directory {
             .map(|(file, epoch)| (self.wrap(file), epoch))
     }
 
+    fn open_next_when(
+        &self,
+        dir: &Path,
+        admit: &mut exact_store_api::Admission<'_>,
+    ) -> Result<Option<(Self::Handle, Epoch)>, Refusal> {
+        Ok(self
+            .inner
+            .open_next_when(dir, admit)?
+            .map(|(file, epoch)| (self.wrap(file), epoch)))
+    }
+
     fn close(&self, file: File) -> Result<(), Refusal> {
         self.inner.close(file.inner)
     }

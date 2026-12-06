@@ -10,6 +10,7 @@ use super::{Align, Direction, Display, FlexDirection, StylePropId as P, StyleVal
 /// The selected product's additional typed constants, shared by its mounted rows.
 pub trait Baked {
     fn get(&self, property: P, written: bool, value: Literal<'_>) -> Option<V>;
+    fn paint(&self, declaration: u32, ordinal: u16, value: Literal<'_>) -> Option<u32>;
 }
 
 fn fixed(n: f64, scale: f64) -> Option<i32> {
@@ -284,7 +285,7 @@ pub fn value_in(
             "baseline" => Align::Baseline,
             _ => return None,
         })),
-        (P::WHITE_SPACE, Literal::Str(s)) => ["normal", "nowrap", "pre", "pre-wrap", "pre-line"]
+        (P::WHITE_SPACE, Literal::Str(s)) => ["normal", "pre-wrap", "nowrap", "pre-line", "pre"]
             .iter()
             .position(|&word| word == s)
             .map(|i| V::Keyword(i as u16)),

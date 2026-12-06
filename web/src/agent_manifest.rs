@@ -6,8 +6,8 @@ use exact_diag::Diagnostic;
 use exact_op::Envelope;
 
 use crate::{
-    assets, build_for, census,
-    diagnostic::{refusal, INPUT, IO},
+    assets, build_for, build_record, census,
+    diagnostic::{refusal, usage, INPUT, IO},
     drawing, output, Build, ColdEntries,
 };
 
@@ -17,11 +17,23 @@ pub const SIDECAR_PATH: &str = ".well-known/exact-agent.json";
 /// Build a static web publication with the opt-in `.well-known/exact-agent.json` sidecar
 /// (LLP 1213.001 D3). Emits zero extra HTML, CSS, or JavaScript bytes in route documents.
 pub fn build_with_agent_manifest(options: &Build) -> Envelope {
+    build_recorded_with_agent_manifest(options, None)
+}
+
+/// Build a recorded static web publication with the opt-in `.well-known/exact-agent.json` sidecar
+/// (LLP 1216.002 D1). Refuses fragment builds fail-closed (`P13`).
+pub fn build_recorded_with_agent_manifest(
+    options: &Build,
+    recording: Option<&build_record::Recording<'_>>,
+) -> Envelope {
+    if options.fragment.is_some() {
+        return usage("--agent-manifest cannot be combined with --fragment");
+    }
     let mut census = census::Census::default();
     census.agent_manifest = true;
     build_for(
         options,
-        None,
+        recording,
         ColdEntries::Automatic,
         drawing::Transport::Worker,
         &mut census,

@@ -46,14 +46,18 @@ fn the_composite_order_remedy_preserves_both_key_fields() {
 }
 
 // Each row's example parses to that form alone, with its word written where the parser reads it.
-fn census(rows: &[(ServedForm, &str)]) -> Vec<String> {
+fn census(rows: &[(CollectionForm, &str)]) -> Vec<String> {
     let mut failures = Vec::new();
     for &(form, example) in rows {
         match crate::parse(example) {
             Err(error) => failures.push(format!("{form:?}: {}", error.message)),
             Ok(file) => {
                 let forms = file.collections()[0].forms();
-                if forms != [form] || !example.contains(form.word()) {
+                if forms != [form]
+                    || !std::iter::once(form.word())
+                        .chain(form.tail().iter().copied())
+                        .all(|word| example.contains(word))
+                {
                     failures.push(format!("{form:?}: its example uses {forms:?}"));
                 }
             }
@@ -63,13 +67,13 @@ fn census(rows: &[(ServedForm, &str)]) -> Vec<String> {
 }
 
 #[test]
-fn served_form_census() {
-    let rows: Vec<_> = (ServedForm::ALL.iter())
+fn collection_form_census() {
+    let rows: Vec<_> = (CollectionForm::ALL.iter())
         .map(|&form| (form, form.example()))
         .collect();
     assert_eq!(census(&rows), Vec::<String>::new());
     // A new form is a new row: the count moves with its example.
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 4);
     let flat = "collection items: Item key id from get()\n  order (id)\n";
     assert_eq!(crate::parse(flat).unwrap().collections()[0].forms(), []);
 }
@@ -79,8 +83,8 @@ fn seeded_a_row_whose_example_is_not_its_form_alone_fails_the_census() {
     let both = "collection items: Item key id from get()\n  order served\n  name from \"/a\"\n";
     let origin = "collection items: Item key id origin\n  order served\n";
     let rows = [
-        (ServedForm::MappedField, both),
-        (ServedForm::ServedOrder, origin),
+        (CollectionForm::MappedField, both),
+        (CollectionForm::ServedOrder, origin),
     ];
     assert_eq!(
         census(&rows),
@@ -97,7 +101,7 @@ fn a_keyword_names_a_field_in_every_served_form() {
     let decl = crate::parse(source).unwrap().collections()[0].clone();
     assert_eq!(
         decl.forms(),
-        [ServedForm::CompositeKey, ServedForm::MappedField]
+        [CollectionForm::CompositeKey, CollectionForm::MappedField]
     );
     assert_eq!(
         (decl.order.as_str(), decl.field_paths[0].field.as_str()),

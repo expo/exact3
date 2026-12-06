@@ -1,7 +1,7 @@
 //! Interactive `tui-monitor [--demo]` full-screen process and system monitor.
 
-use exact_terminal::{Host, Mode};
-use tui_monitor::MonitorHost;
+use exact_terminal::Mode;
+use tui_monitor::{terminal_links, MonitorHost};
 
 const PLAN_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/terminal.plan"));
 
@@ -21,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         MonitorHost::live()
     };
-    let mut host = Host::boot(plan, "/", data, (), Mode::Fullscreen, cols, rows)?;
+    let mut host = terminal_links::boot(plan, "/", data, (), Mode::Fullscreen, cols, rows)?;
     #[cfg(unix)]
     exact_terminal::term::run_interactive(&mut host)?;
     Ok(())

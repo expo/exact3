@@ -14,6 +14,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// Build-time generated product links for `apps/tui-log/terminal.contract`.
+pub mod terminal_links {
+    include!(concat!(env!("OUT_DIR"), "/terminal_links.rs"));
+}
+
 /// Maximum mounted inline transcript entries before scrollback retirement advances.
 pub const INLINE_LOG: usize = 32;
 

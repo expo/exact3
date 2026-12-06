@@ -297,7 +297,7 @@ fn absolutely_positioned_boxes_lay_out_alike_in_both_engines() {
 
 /// The programs this family admits on each catalogue: default, native, fields, native
 /// with typography, images.
-const PINNED: [Option<usize>; 5] = [Some(929); 5];
+const PINNED: [Option<usize>; 5] = [Some(951); 5];
 
 /// A turn that would change an absolute column's content, a centred button box's text
 /// and a gap column's items, and also sets a heading level the core refuses at commit,

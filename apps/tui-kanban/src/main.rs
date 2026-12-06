@@ -1,8 +1,8 @@
 //! `tui-kanban [board.json]` — interactive full-screen Kanban board.
 
-use exact_terminal::{Host, Mode};
+use exact_terminal::Mode;
 use std::path::PathBuf;
-use tui_kanban::Kanban;
+use tui_kanban::{terminal_links, Kanban};
 
 const PLAN_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/terminal.plan"));
 
@@ -17,7 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     #[cfg(not(unix))]
     let (cols, rows) = (100, 30);
-    let mut host = Host::boot(
+    let mut host = terminal_links::boot(
         plan,
         "/",
         Kanban::open(file),

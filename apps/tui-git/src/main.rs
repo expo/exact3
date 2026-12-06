@@ -1,7 +1,7 @@
 //! `tui-git [repo-path]` — interactive split-pane Git status, diff, and log TUI.
 
-use exact_terminal::{Host, Mode};
-use tui_git::GitTui;
+use exact_terminal::Mode;
+use tui_git::{terminal_links, GitTui};
 
 const PLAN_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/terminal.plan"));
 
@@ -21,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     #[cfg(not(unix))]
     let (cols, rows) = (100, 30);
-    let mut host = Host::boot(
+    let mut host = terminal_links::boot(
         plan,
         "/",
         GitTui::starting_at(target),

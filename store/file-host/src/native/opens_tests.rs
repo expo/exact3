@@ -945,7 +945,10 @@ fn repeated_session(
     let (old_session, _) = log.chain().unwrap().copied_end.unwrap();
     log.ids.session = old_session;
     v.session = old_session;
-    host.attach(v, epoch, false)
+    let handle = host.read_handle(v, epoch)?;
+    let opened = handle.disk.settle_open(false);
+    let opened = handle.disk.settle(false, opened)?;
+    Ok((handle, opened))
 }
 
 /// The old session's floor must survive before a writer with its same identity starts.

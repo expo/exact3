@@ -229,6 +229,7 @@ fn secure_platform_reply_cells() {
             | Answered::SelectionRead(_)
             | Answered::SelectionStale(_)
             | Answered::Mounted(_)
+            | Answered::Located(_)
             | Answered::TokenSet(_)
             | Answered::StyleSet(_)
             | Answered::Style(_)

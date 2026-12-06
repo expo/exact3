@@ -25,14 +25,31 @@ public final class ExactGestureBridge implements AutoCloseable {
     public static final int HAPTIC_CONFIRM = 16;
 
     private final double scaledTouchSlopPx;
+    private long nativeHandle;
     private boolean closed;
 
     public ExactGestureBridge(double scaledTouchSlopPx) {
+        this(scaledTouchSlopPx, 0L);
+    }
+
+    private ExactGestureBridge(double scaledTouchSlopPx, long nativeHandle) {
         this.scaledTouchSlopPx =
                 Double.isFinite(scaledTouchSlopPx) && scaledTouchSlopPx > 0.0
                         ? scaledTouchSlopPx
                         : 4.0;
+        this.nativeHandle = nativeHandle;
         this.closed = false;
+    }
+
+    /**
+     * Opens a session-scoped native Rust {@code AndroidGestureSession} backed by {@link ExactJni}.
+     */
+    public static ExactGestureBridge openNative(double scaledTouchSlopPx) {
+        double slop =
+                Double.isFinite(scaledTouchSlopPx) && scaledTouchSlopPx > 0.0
+                        ? scaledTouchSlopPx
+                        : 4.0;
+        return new ExactGestureBridge(slop, ExactJni.gestureSessionCreate(slop));
     }
 
     public double scaledTouchSlopPx() {
@@ -41,6 +58,57 @@ public final class ExactGestureBridge implements AutoCloseable {
 
     public boolean isClosed() {
         return closed;
+    }
+
+    public int registerDsl(long nodeId, String dsl) {
+        long handle = requireOpenHandle();
+        return ExactJni.gestureRegisterDsl(handle, nodeId, dsl);
+    }
+
+    public int scrollArbitration(int gestureId, int scrollerAxes) {
+        long handle = requireOpenHandle();
+        return ExactJni.gestureScrollArbitration(handle, gestureId, scrollerAxes);
+    }
+
+    public int stepPointer(
+            int pointerId,
+            int phase,
+            double x,
+            double y,
+            double timeS,
+            double leadingEdge,
+            double trailingEdge,
+            long[] hitNodes) {
+        long handle = requireOpenHandle();
+        return ExactJni.gestureStepPointer(
+                handle, pointerId, phase, x, y, timeS, leadingEdge, trailingEdge, hitNodes);
+    }
+
+    public int advance(double nowS) {
+        long handle = requireOpenHandle();
+        return ExactJni.gestureAdvance(handle, nowS);
+    }
+
+    public double nextDeadline() {
+        long handle = requireOpenHandle();
+        return ExactJni.gestureNextDeadline(handle);
+    }
+
+    public void detachNode(long nodeId) {
+        long handle = requireOpenHandle();
+        ExactJni.gestureDetachNode(handle, nodeId);
+    }
+
+    public int[] takeHaptics() {
+        long handle = requireOpenHandle();
+        return ExactJni.gestureTakeHaptics(handle);
+    }
+
+    private long requireOpenHandle() {
+        if (closed || nativeHandle == 0L) {
+            throw new IllegalStateException("gesture bridge is closed or detached from JNI");
+        }
+        return nativeHandle;
     }
 
     /**
@@ -83,6 +151,14 @@ public final class ExactGestureBridge implements AutoCloseable {
 
     @Override
     public void close() {
+        if (closed) {
+            return;
+        }
         closed = true;
+        long handle = nativeHandle;
+        nativeHandle = 0L;
+        if (handle != 0L) {
+            ExactJni.gestureSessionDestroy(handle);
+        }
     }
 }

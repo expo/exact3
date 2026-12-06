@@ -38,10 +38,11 @@ use no_std_prelude::*;
 mod convert;
 mod leaf;
 mod state;
-mod terminal;
+pub mod templates;
 mod text_edit;
 mod undo;
 mod unmount;
+pub use leaf::with_typography;
 use leaf::CoreLeaf;
 pub use terminal::driver_terminal;
 use text_edit::{DriverText, TextEdit};
@@ -319,6 +320,8 @@ pub struct CoreLayoutDriver {
     captions_before: Option<Vec<(SlotId, SlotId)>>,
     /// An unmount some of whose box's children are still to be made roots.
     unmounting: Option<Box<unmount::Unmounting>>,
+    columns: Option<templates::Columns>,
+    typography: Option<leaf::Typography>,
 }
 
 /// Asserts that the driver has no unmount unfinished (LLP 1186 §3.1).
@@ -525,6 +528,8 @@ impl CoreLayoutDriver {
             captions: Vec::new(),
             captions_before: None,
             unmounting: None,
+            columns: None,
+            typography: None,
         }
     }
 
@@ -698,7 +703,11 @@ impl CoreLayoutDriver {
             self.asked.clone(),
         );
         let first_line = leaf.first_line.clone();
-        (Rc::new(leaf), first_line)
+        let leaf: Rc<dyn MeasureLeaf> = match self.typography {
+            Some(attach) => attach(leaf, style),
+            None => Rc::new(leaf),
+        };
+        (leaf, first_line)
     }
 
     /// A box's computed style and the solvers' style of it, each shared with the boxes
@@ -1061,8 +1070,10 @@ impl LayoutDriver for CoreLayoutDriver {
         }
         let key = meta.key.ok_or(CoreFault::StaleSlot)?;
         let kind = meta.kind;
-        let font_changed =
-            Self::is_measured_leaf(kind) && font_size(kind, &meta.style) != font_size(kind, style);
+        let font_changed = Self::is_measured_leaf(kind)
+            && (font_size(kind, &meta.style) != font_size(kind, style)
+                || (self.typography.is_some()
+                    && meta.style.measurement_typography() != style.measurement_typography()));
         let text_copy = if font_changed {
             Some(meta.text.clone())
         } else {
@@ -1484,3 +1495,5 @@ fn rows_with_buttons(grid: bool) -> Box<dyn LayoutDriver> {
     );
     Box::new(CoreLayoutDriver::new(reg, Some(buttons)))
 }
+
+pub mod terminal;
