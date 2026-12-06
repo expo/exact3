@@ -5,12 +5,44 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
+import { readManifest } from './app.mjs';
 import { backendPreflight } from './agent-test.mjs';
 import { failedTests } from '../../host/web-js/conform-steps.mjs';
 import { serveBuildTree } from '../../host/web/serve.mjs';
 import { suiteBrowser } from './launch.mjs';
 
 const closedTarget = 'Target page, context or browser has been closed';
+
+test('manifest schema accepts legacy scope and a complete PKCE selection', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-auth-schema-'));
+  const fixture = resolve(import.meta.dir, '../../contract/tests/fixtures/account');
+  const { auth: pkce } = JSON.parse(readFileSync(resolve(fixture, 'app.json')));
+  const cases = JSON.parse(readFileSync(resolve(fixture, 'pkce-cases.json')));
+  const read = auth => {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Auth', app: { id: 'test.exact.auth', name: 'Auth' }, auth }));
+    return readManifest(dir, 'auth').auth;
+  };
+  try {
+    expect(read({ scope: 'atproto' })).toEqual({ scope: 'atproto' });
+    expect(read(pkce)).toEqual(pkce);
+    expect(() => read({ ...pkce, scope: 'atproto' })).toThrow('auth.scope');
+    expect(() => read({ ...pkce, callback: undefined })).toThrow('auth:');
+    for (const [field, valid, value] of cases) {
+      const keys = field === 'endpoint' ? ['issuer', 'authorizationEndpoint', 'tokenEndpoint'] : [field];
+      for (const key of keys) {
+        const check = () => read({ ...pkce, [key]: value });
+        if (valid) expect(check()[key]).toEqual(value);
+        else expect(check).toThrow(`auth.${key}`);
+      }
+    }
+    for (const value of ['https:/oauth', 'ftp:/oauth', 'wss:/oauth', 'mailto:/oauth', 'javascript:/oauth', 'app://oauth', 'app:/', 'app:/oauth#fragment', 'app:/oauth\n']) {
+      expect(() => read({ ...pkce, callback: value })).toThrow('auth.callback');
+    }
+    for (const value of ['', '..', 'a/b', 'a\\b', 'Uppercase', 'exact.presence.token', 'a'.repeat(65)]) {
+      expect(() => read({ ...pkce, secret: value })).toThrow('auth.secret');
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('an unavailable optional backend is a note and a required Snapback backend refuses with a fix', async () => {
   const dist = mkdtempSync(resolve(tmpdir(), 'exact-backend-'));

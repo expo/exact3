@@ -1,4 +1,4 @@
-//! End-to-end tests for Contract vNext Slice 5 (`LLP 1216.000` D6, `LLP 1213` §2.3, `LLP 1172.014`):
+//! End-to-end tests for Contract vNext Slice 5 (`LLP 1217.000` D6, `LLP 1213` §2.3, `LLP 1172.014`):
 //! - Compile-time `budget(...)` checking with `P19` causal blame (0 B runtime cost)
 //! - Unified `action ... when <cond> expose(...)` -> runtime guard + MCP/WebMCP manifest +
 //!   static refusal of UI choreography and ephemeral viewport state (`LLP 1213` §2.3)

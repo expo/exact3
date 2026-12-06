@@ -22,6 +22,8 @@ macro_rules! pick {
 mod abandoned;
 #[doc(hidden)]
 pub mod authored;
+mod provenance;
+pub use provenance::{DevelopmentLocations, Provenance};
 mod board;
 #[cfg(test)]
 mod calls_tests;
@@ -53,8 +55,9 @@ pub use carried::{
 use directories::{canonical_destination, ignore_session_root, socket_at, under_session_root};
 pub use directories::{default_dir, id, socket};
 pub use hosts::Hosts;
-use startup::start_chosen;
+use startup::{app_calls, start_chosen};
 pub use startup::{start_app, start_app_verifying, start_app_with_data};
+use test_driver::CompileMode;
 /// What serves `verify` (LLP 1172.025 A8): given the app's directory and the walk's depth and
 /// states, the receipt as a handle's verdict. It
 /// is given nothing of the session's own state, so a walk cannot move its checkpoint.
@@ -290,77 +293,6 @@ impl<S: SessionCalls> Resolved for Calling<S> {
     }
 }
 
-impl<S: SessionCalls> Provenance for Calling<S> {
-    fn detail(&self, turn: u64) -> Option<exact_engine_interim::Detail> {
-        (**self).detail(turn).cloned()
-    }
-    fn declared(&self, kind: exact_engine_interim::Declaration, name: &str) -> Option<String> {
-        (**self).declared(kind, name).map(|p| p.to_string())
-    }
-    fn place(&self, source: exact_engine_api::Source) -> Option<String> {
-        (**self).place(source).map(|p| p.to_string())
-    }
-    fn mounted(&self, sites: &[u64]) -> Vec<exact_engine_api::Mounted> {
-        (**self).mounted(sites)
-    }
-    fn scene(&self) -> Vec<exact_engine_api::Mounted> {
-        (**self).scene()
-    }
-    fn located(&mut self, kind: u8, id: u64) -> Option<String> {
-        (**self).located(kind, id).map(|p| p.to_string())
-    }
-    fn excluded(&self, test_id: &str) -> Option<Vec<exact_engine_interim::Exclusion>> {
-        (**self).excluded(test_id)
-    }
-}
-
-/// What an engine's development provenance adds to its turn records, for the record's
-/// reader (LLP 1172.025 A3): read only, so reading it moves nothing.
-pub trait Provenance {
-    /// Turn `turn`'s detail; none where the engine keeps none.
-    fn detail(&self, turn: u64) -> Option<exact_engine_interim::Detail>;
-    /// `file:line:col` of the slot, resource or action `name`.
-    fn declared(&self, kind: exact_engine_interim::Declaration, name: &str) -> Option<String>;
-    /// `file:line:col` of a source range's start.
-    fn place(&self, source: exact_engine_api::Source) -> Option<String>;
-    /// Every node of the current scene these plan sites made, with its row keys.
-    fn mounted(&self, sites: &[u64]) -> Vec<exact_engine_api::Mounted>;
-    /// Every node of the current scene.
-    fn scene(&self) -> Vec<exact_engine_api::Mounted>;
-    /// `file:line:col` of plan node `id` (kind 0) or plan region `id` (kind 2).
-    fn located(&mut self, kind: u8, id: u64) -> Option<String>;
-    /// The regions that keep out each node whose test id is this literal; none when the
-    /// plan declares no such node.
-    fn excluded(&self, test_id: &str) -> Option<Vec<exact_engine_interim::Exclusion>>;
-}
-
-impl<S: Answering> Provenance for Interim<S>
-where
-    Interim<S>: Engine<Capability = exact_engine_interim::Capability>,
-{
-    fn detail(&self, turn: u64) -> Option<exact_engine_interim::Detail> {
-        Interim::detail(self, turn).cloned()
-    }
-    fn declared(&self, kind: exact_engine_interim::Declaration, name: &str) -> Option<String> {
-        Interim::declared(self, kind, name).map(|p| p.to_string())
-    }
-    fn place(&self, source: exact_engine_api::Source) -> Option<String> {
-        Interim::place(self, source).map(|p| p.to_string())
-    }
-    fn mounted(&self, sites: &[u64]) -> Vec<exact_engine_api::Mounted> {
-        Interim::mounted(self, sites)
-    }
-    fn scene(&self) -> Vec<exact_engine_api::Mounted> {
-        Interim::scene(self)
-    }
-    fn located(&mut self, kind: u8, id: u64) -> Option<String> {
-        Interim::located(self, kind, id).map(|p| p.to_string())
-    }
-    fn excluded(&self, test_id: &str) -> Option<Vec<exact_engine_interim::Exclusion>> {
-        Interim::excluded(self, test_id)
-    }
-}
-
 /// The value `property` resolves to on `node` in a scene's tables: `#rrggbbaa` for
 /// `text_color`, in the light scheme; `<n>px` for `row_gap`, the space the scene leaves
 /// between the node's first two children; none where the node sets or has none.
@@ -514,6 +446,7 @@ struct Begun {
     app: Option<PathBuf>,
     verifier: Option<Verifier>,
     test_faults: Option<test_faults::Faults>,
+    compile_mode: CompileMode,
     dir: PathBuf,
     hosts: Hosts,
     inbox: mpsc::Receiver<Msg>,
@@ -547,6 +480,7 @@ impl Begun {
             app,
             verifier,
             test_faults,
+            compile_mode: _,
             dir,
             hosts,
             inbox,
@@ -633,6 +567,7 @@ where
         app,
         verifier: None,
         test_faults: None,
+        compile_mode: CompileMode::Development,
         dir,
         hosts,
         inbox,

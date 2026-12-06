@@ -1,0 +1,23 @@
+shape Account
+  state: string
+  subject: string
+shape Note
+  subject: string
+component App
+  state who = ""
+  action pick
+    who = account.subject
+  resource account = exactAccount() as shape Account
+  resource notes = notesFor(account.subject) as shape Note
+  resource gated = signedInNotes() when account.state == "signed-in" as shape Note
+  derive owner = notes.subject
+  resource shared = sharedNotes(owner) as shape Note
+  resource picked = pickedNotes(who) as shape Note
+  resource publicNote = publicNotes() as shape Note
+  view
+    column
+      text notes.subject
+      text gated.subject
+      text shared.subject
+      text picked.subject
+      text publicNote.subject

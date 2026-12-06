@@ -619,7 +619,7 @@ fn admitted_over(s: Shape, base: Vec<Value>, edits: &[(Vec<Step>, Option<u64>)])
         pending: SlotsId(0),
         current: SlotsId(1),
         failure: SlotsId(2),
-        sites: vec![],
+        sites: Default::default(),
         entities: vec![],
         served: None,
     };

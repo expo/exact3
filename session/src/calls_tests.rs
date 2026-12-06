@@ -4,6 +4,7 @@
 //! carrier runs in `tests/calls_cli.rs`.
 use crate::api::{Answer, Called, Op};
 use crate::state::State;
+use crate::test_driver::CompileMode::Development;
 use exact_engine_api::{Answered, Event, Question, Verdict};
 use exact_engine_calls::AppSources;
 use exact_engine_carrier::Adapter;
@@ -246,8 +247,14 @@ fn opened(
     let dir = std::env::temp_dir().join(format!("exact-calls-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let hosts = crate::Hosts::default();
-    let started =
-        crate::start_chosen(&dir, app, (hosts, None, None, None), carrying, calls).unwrap();
+    let started = crate::start_chosen(
+        &dir,
+        app,
+        (hosts, None, None, None, Development),
+        carrying,
+        calls,
+    )
+    .unwrap();
     assert!(matches!(started, crate::Started::New(_)));
     let client = crate::client::Client::connect(&dir).unwrap();
     let opened = client.call(Op::Open("/".into())).unwrap();
@@ -441,7 +448,7 @@ fn two_residents_and_a_restart_refuse_another_constructions_saved_reply() {
         let crate::Started::New(resident) = crate::start_chosen(
             directory,
             &app,
-            (Default::default(), None, None, None),
+            (Default::default(), None, None, None, Development),
             carrying,
             by_plan,
         )

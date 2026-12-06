@@ -55,8 +55,8 @@ extension SessionView {
     else {
       throw NSError(domain: "invalid node or child range; republish valid scene records", code: 1)
     }
-    var (geometry, replaced, generations, reordered, movedChildren) = (
-      [UInt32](), [UInt32](), [UInt32](), [UInt32](), [UInt32]()
+    var (geometry, replaced, generations, reordered, movedChildren, viewlessReordered) = (
+      [UInt32](), [UInt32](), [UInt32](), [UInt32](), [UInt32](), [UInt32]()
     )
     var (oldChildren, gates) = ([UInt32: [UInt32]](), Set<UInt32>())
     #if COLOUR_SCOPES
@@ -117,7 +117,11 @@ extension SessionView {
       }
       let oldKids = snapshot.children(n.node)
       if oldKids != children {
-        if views[n.node] != nil { oldChildren[n.node] = oldKids }
+        if views[n.node] != nil {
+          oldChildren[n.node] = oldKids
+        } else {
+          viewlessReordered.append(n.node)
+        }
         reordered += oldKids + children
       }
     }
@@ -278,12 +282,14 @@ extension SessionView {
     touched.formUnion(revision.presented)
     addVectorTouched(&touched, revision, snapshot)
     #if APPEARANCE
-      if !revision.stacking.isEmpty { hasPaintOrder = true }
-      reordered +=
-        revision.stacking.map(\.node)
-        + revision.removals.filter { $0.table == SceneTable.paintorder.rawValue }.map {
-          UInt32(truncatingIfNeeded: $0.key)
-        }
+      if whole { paintOrderNodes.removeAll(keepingCapacity: true) }
+      for s in revision.stacking { paintOrderNodes.insert(s.node) }
+      let droppedStack = revision.removals.compactMap {
+        $0.table == SceneTable.paintorder.rawValue ? UInt32(truncatingIfNeeded: $0.key) : nil
+      }
+      droppedStack.forEach { paintOrderNodes.remove($0) }
+      removed.forEach { paintOrderNodes.remove($0) }
+      reordered += revision.stacking.map(\.node) + droppedStack
     #endif
     for r in revision.removals
     where r.table != SceneTable.node.rawValue && r.table != SceneTable.entry.rawValue {
@@ -350,9 +356,9 @@ extension SessionView {
     var (ordered, tailOrdered) = (whole ? frames : [UInt32](), [UInt32]())
     let skipOrder = seeded("skips-order")
     if !whole && !containers.isEmpty {
-      var dirtyDirect: [UInt32: Set<UInt32>] = [:]
-      if !hasPaintOrder && !skipOrder {
-        for id in replaced + movedChildren {
+      var (dirtyDirect, stacked) = ([UInt32: Set<UInt32>](), Set<Int64>())
+      if !skipOrder {
+        for id in replaced + movedChildren + viewlessReordered {
           var (cur, at) = (id, snapshot.parent(id))
           while at >= 0 {
             if views[UInt32(at)] != nil {
@@ -361,6 +367,11 @@ extension SessionView {
             }
             (cur, at) = (UInt32(at), snapshot.parent(at))
           }
+        }
+        for id in paintOrderNodes {
+          var at = snapshot.parent(id)
+          while at >= 0 && views[UInt32(at)] == nil { at = snapshot.parent(at) }
+          stacked.insert(at >= 0 ? at : -1)
         }
       }
       func expand(_ roots: [UInt32], into out: inout [UInt32]) {
@@ -376,7 +387,7 @@ extension SessionView {
           continue
         }
         let (cid, kids) = (UInt32(c), snapshot.children(UInt32(c)))
-        if !hasPaintOrder && !skipOrder, let old = oldChildren[cid], !kids.isEmpty {
+        if !skipOrder && !stacked.contains(c), let old = oldChildren[cid], !kids.isEmpty {
           let dirty = dirtyDirect[cid] ?? []
           let pos = Dictionary(
             uniqueKeysWithValues: old.enumerated().map { ($0.element, $0.offset) })
@@ -385,16 +396,14 @@ extension SessionView {
             (k, last) = (k + 1, p)
           }
           if k == kids.count { continue }
-          if kids[k...].allSatisfy({ dirty.contains($0) || (pos[$0] ?? -1) < last }) {
-            expand(Array(kids[k...]), into: &tailOrdered)
-            continue
-          }
           while m > 0 && !dirty.contains(kids[m - 1]), let p = pos[kids[m - 1]], p < next {
             (m, next) = (m - 1, p)
           }
-          if m < kids.count
-            && kids[0..<m].allSatisfy({ dirty.contains($0) || (pos[$0] ?? old.count) > next })
-          {
+          if k > 0 && kids.count - k <= m {
+            expand(Array(kids[k...]), into: &tailOrdered)
+            continue
+          }
+          if m < kids.count {
             expand(Array(kids[0..<m]), into: &ordered)
             continue
           }
@@ -642,19 +651,21 @@ extension SessionView {
       scrollInsets.remove(id)
     #endif
     #if NAVIGATION && BACK_GUARDS
-      if let view = views.removeValue(forKey: id) { retireNavigationView(view) }
+      if let view = views.removeValue(forKey: id) { retireNavigationView(id, view) }
       #if APPEARANCE
         if let layer = layers.removeValue(forKey: id) {
           paintCache.removeValue(forKey: ObjectIdentifier(layer))
-          if !keepsDepartingAttachment(layer) { layer.removeFromSuperlayer() }
+          if !keepsDepartingAttachment(layer) { poolRemovedLayer(layer) }
         }
       #endif
     #else
-      views.removeValue(forKey: id)?.removeFromSuperview()
+      if let view = views.removeValue(forKey: id), !poolRemovedView(id, view) {
+        view.removeFromSuperview()
+      }
       #if APPEARANCE
         if let layer = layers.removeValue(forKey: id) {
           paintCache.removeValue(forKey: ObjectIdentifier(layer))
-          layer.removeFromSuperlayer()
+          poolRemovedLayer(layer)
         }
       #endif
     #endif
@@ -713,7 +724,7 @@ extension SessionView {
     case .layer:
       #if APPEARANCE
         if views[id] != nil { remove(id) }
-        let item = layers[id] ?? CALayer()
+        let item = layers[id] ?? takePooledLayer() ?? CALayer()
         (layers[id], item.frame) = (item, n.frame)
       #else
         preconditionFailure("UIKit layer tier needs its generated platform projection")
@@ -765,6 +776,10 @@ extension SessionView {
       let view: UIView
       if let held = views[id] {
         view = held
+      } else if let pooled = takePooledView(type) {
+        (view, views[id], pooled.tag) = (pooled, pooled, Int(id))
+        worked("created", id)
+        if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
       } else {
         #if BUTTON
           view = type == SceneButton.self ? SceneButton(type: .system) : type.init()
@@ -800,6 +815,7 @@ extension SessionView {
     controlFace(id)
     vectorFace(id)
     hrefFace(id)
+    gestureFace(id)
     imageFace(id)
     #if APPEARANCE
       if let layer = layers[id], views[id] == nil && layer.superlayer == nil { mount(id) }

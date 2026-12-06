@@ -376,7 +376,7 @@ pub(super) fn check_placements(
             if id == 0 {
                 self.read
             } else {
-                expanded.instances[id as usize].span
+                expanded.instances[id as usize].span.unwrap_or(self.read)
             }
         }
     }

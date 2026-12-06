@@ -12,3 +12,6 @@ mod control_names;
 
 #[path = "behavior/conditional_attribute_selection.rs"]
 mod conditional_attribute_selection;
+
+#[path = "../../tests/account.rs"]
+mod account;

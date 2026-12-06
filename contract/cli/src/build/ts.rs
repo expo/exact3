@@ -72,7 +72,7 @@ pub(super) fn build(
         "app_dir": parent(module),
         "contract_dts": types,
         "sources": plan.sources.iter().map(|row| plan.str(row.name)).filter(|name|
-            !exact_plan::runner_owned_source(name)
+            !exact_plan::host_owned_source(name)
             && plan.module_named(name).is_none() && plan.fetch_named(name).is_none()
         ).collect::<Vec<_>>(),
         "dep_root": options.dep_root,

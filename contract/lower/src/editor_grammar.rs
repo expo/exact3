@@ -8,7 +8,7 @@ use crate::vocab;
 use contract_syntax::HOST_COMMANDS;
 use serde_json::{json, Value};
 
-/// Authoritative Contract structural and expression keywords (`LLP 1216.000` D1/D2).
+/// Authoritative Contract structural and expression keywords (`LLP 1217.000` D1/D2).
 pub const KEYWORDS: &[&str] = &[
     "action",
     "api",
@@ -159,7 +159,7 @@ pub fn generate_textmate_grammar() -> Value {
 }
 
 /// Generates a structured Tree-sitter `grammar.js` module directly from the live
-/// compiler tables (`P11`/`P15`, `LLP 1209.009` D3, `LLP 1216.000` D1), paired with
+/// compiler tables (`P11`/`P15`, `LLP 1209.009` D3, `LLP 1217.000` D1), paired with
 /// [`generate_treesitter_scanner`] for indentation blocks.
 pub fn generate_treesitter_grammar() -> String {
     let tags: Vec<&str> = vocab::tags().into_iter().map(|(n, _)| n).collect();
@@ -176,7 +176,7 @@ pub fn generate_treesitter_grammar() -> String {
             .join(", ")
     };
     format!(
-        "// Generated from Exact 3 compiler tables (LLP 1209.009 D3, LLP 1216.000 D1, P11/P15).\n\
+        "// Generated from Exact 3 compiler tables (LLP 1209.009 D3, LLP 1217.000 D1, P11/P15).\n\
 module.exports = grammar({{\n\
   name: 'contract',\n\
   externals: $ => [$._newline, $._indent, $._dedent],\n\
@@ -233,9 +233,9 @@ module.exports = grammar({{\n\
 }
 
 /// Generates the external Tree-sitter indentation scanner (`scanner.c`) matching Contract's
-/// bracket-aware indentation rules (`LLP 1216.000` D1).
+/// bracket-aware indentation rules (`LLP 1217.000` D1).
 pub fn generate_treesitter_scanner() -> &'static str {
-    r#"// Generated external indent scanner for Contract (LLP 1216.000 D1).
+    r#"// Generated external indent scanner for Contract (LLP 1217.000 D1).
 #include <tree_sitter/parser.h>
 #include <stdint.h>
 #include <stdlib.h>

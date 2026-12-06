@@ -276,7 +276,7 @@ impl Execution {
             .iter()
             .map(|row| plan.str(row.name))
             .filter(|name| {
-                !exact_plan::runner_owned_source(name)
+                !exact_plan::host_owned_source(name)
                     && plan.module_named(name).is_none()
                     && plan.fetch_named(name).is_none()
             })
@@ -346,5 +346,45 @@ impl Execution {
             res.map(|(bytes, _)| bytes)
                 .map_err(|why| why.to_call_failure(&asked.source)),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_bundle_selects_app_exports_beside_host_account_sources() {
+        if Tools::resolve().is_err() {
+            return;
+        }
+        let app = tempfile::tempdir().unwrap();
+        std::fs::write(
+            app.path().join("app.ts"),
+            "export const appSource = () => ({state: 'local'});\n",
+        )
+        .unwrap();
+        let plan = contract::compile(
+            "shape Account\n  state: string\ncomponent App\n  resource account = exactAccount() as shape Account\n  resource own = appSource() as shape Account\n  view\n    text account.state + own.state\n",
+        )
+        .unwrap()
+        .encode();
+        for mode in [
+            BuildMode::Release,
+            BuildMode::Development {
+                skip_typecheck: false,
+            },
+        ] {
+            let options = Options {
+                mode,
+                ..Options::default()
+            };
+            let deadline = Deadline::new(options.bundle_timeout);
+            let execution = Execution::build(app.path(), &plan, &options, &deadline).unwrap();
+            assert_eq!(
+                execution.carrier.source_names().collect::<Vec<_>>(),
+                ["appSource"]
+            );
+        }
     }
 }

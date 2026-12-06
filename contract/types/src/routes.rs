@@ -706,6 +706,7 @@ pub(super) fn pages_source(
             }
         });
     }
+    crate::account::other(source, field.span)?;
     let list = Ty::List(Box::new(Ty::String));
     record_source(ct, source, params, list, field.span)
 }

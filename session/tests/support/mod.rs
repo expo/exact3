@@ -818,8 +818,26 @@ impl exact_session::Provenance for Stub {
     fn mounted(&self, sites: &[u64]) -> Vec<exact_engine_api::Mounted> {
         self.0.mounted(sites)
     }
+    fn mounted_at(
+        &self,
+        at: &exact_session_host::SourcePosition,
+    ) -> Option<exact_session_host::Located> {
+        exact_session::Provenance::mounted_at(&self.0, at)
+    }
+    fn enclosing_callers(&self, use_id: u32) -> Option<Vec<exact_session_host::selection::Place>> {
+        exact_session::Provenance::enclosing_callers(&self.0, use_id)
+    }
+    fn development_locations(&self) -> Option<exact_session::DevelopmentLocations<'_>> {
+        None
+    }
+    fn plain_mounts(&self) -> Option<Vec<(u64, Vec<String>)>> {
+        None
+    }
     fn scene(&self) -> Vec<exact_engine_api::Mounted> {
         self.0.scene()
+    }
+    fn selection_scene(&self) -> Vec<exact_engine_interim::SelectionMount> {
+        self.0.selection_scene()
     }
     fn located(&mut self, kind: u8, id: u64) -> Option<String> {
         self.0.located(kind, id).map(|p| p.to_string())

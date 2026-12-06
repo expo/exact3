@@ -15,9 +15,9 @@ function windowRows(node,row){
       /*control.retry-before*/windowBand(node,state);/*control.retry-after*/
       /*control.queue-edge*//*control.report-scroll*/
     });};
-    state={rail,node,port,pitch,slots:new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*control.item-selection*/
+    state={rail,node,port,pitch,slots:new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*control.item-selection*//*control.recycle-selection*/
       /*control.make-extent*//*control.scroll-record*//*control.edge-margin*/
-      close(){/*control.keep-leading*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*control.fragment-close*/}
+      close(){/*control.keep-leading*//*control.close-scopes*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*control.fragment-close*/}
     };
     const observer=new ResizeObserver(/*control.resize*/);
     /*control.measured-port*/
@@ -31,13 +31,13 @@ function windowRows(node,row){
   }
   if(state.next===rows)return;
   const before=state.next||[],keys=state.keys,changed=[];
-  for(let i=0;i<rows.length;i++){
+  /*control.discover-open*/for(let i=0;i<rows.length;i++){
     /*control.work-discover*/
     if(keys.get(rows[i].key)!==i)changed.push(i);
   }
   for(let i=rows.length;i<before.length;i++)changed.push(i);
   for(const i of changed)if(i<before.length)keys.delete(before[i].key);
-  for(const i of changed)if(i<rows.length)keys.set(rows[i].key,i);
+  for(const i of changed)if(i<rows.length)keys.set(rows[i].key,i);/*control.discover-close*/
   state.next=rows;
   /*control.mark-keys*//*control.reuse-heights*/
   state.shorter||=rows.length<before.length;
@@ -50,10 +50,11 @@ function windowRows(node,row){
 function windowRemoveSlot(state,i,slot){
   if(!slot)return;
   /*control.work-leave*/
-  patch(slot,[]);
+  /*control.slot-scope-drop*/patch(slot,[]);
   /*control.unobserve*/
   slot.remove();
   state.slots.delete(i);
+  /*control.clear-stub*/
 }
 /*control.item-runtime*/function windowOutside(first,end,keepFirst,keepEnd,visit){
   for(let i=end-1;i>=Math.max(first,keepEnd);i--)visit(i);
@@ -97,7 +98,7 @@ function windowBand(node,state/*control.fragment-argument*//*control.placement-a
   if(!changed&&first===state.first&&end===state.end/*control.same-pins*//*control.same-offset*/)return;
   const leave=i=>{
     /*control.keep-pin*/
-    windowRemoveSlot(state,i,slots.get(i));
+    /*control.leave-slot*/
   };
   if(changed){
     const wanted=Array.from({length:end-first},(_,i)=>first+i)/*control.merge-pins*/;
@@ -112,20 +113,17 @@ function windowBand(node,state/*control.fragment-argument*//*control.placement-a
     /*control.work-publish*/
     state.rows=rows;
   }else{
-    windowOutside(state.first,state.end,first,end,leave);
+    /*control.pool-init*/windowOutside(state.first,state.end,first,end,leave);
     /*control.leave-pins*/
     /*control.enter-band*/i=>{
       /*control.skip-pin*/
-      const fragment=document.createDocumentFragment();
-      patch(fragment,[windowSlot(state,i)]);
-      const slot=fragment.firstElementChild;
-      let next=slots.get(i+1)||null;/*control.order-leading-pin*/
+      /*control.enter-slot*/let next=slots.get(i+1)||null;/*control.order-leading-pin*/
       /*control.order-pins*/
       rail.insertBefore(slot,next);
       slots.set(i,slot);
       /*control.work-enter*/
       /*control.observe-crossing*/
-    }/*control.finish-band*/
+    }/*control.finish-band*//*control.pool-drain*/
     /*control.reset-rail-slots*/
   }
   state.first=first;
@@ -133,7 +131,7 @@ function windowBand(node,state/*control.fragment-argument*//*control.placement-a
   /*control.save-pins*/
   if(/*control.fragment-write*/offset!==actual)/*control.scroll-owner*/
 }
-function windowDropTree(node){/*control.disconnect-intersection*/
+function windowDropTree(node){/*control.disconnect-intersection*//*control.drop-node-scope*/
   const state=windowLists.get(node);
   if(state){state.close();windowLists.delete(node);}
   for(const child of node.children??node._slots?.values()??[])windowDropTree(child);

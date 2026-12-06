@@ -29,6 +29,14 @@ pub(crate) fn record<S: Sink>(
         }
         row(sink, Href::new(n.id, external.into()), || href.into())?;
     }
+    if let Some(raw) = n.props.str(PropId::Dataset).filter(|s| s.contains("\"exact-gesture\"")) {
+        if let Some(spec) = serde_json::from_str::<serde_json::Value>(raw)
+            .ok()
+            .and_then(|v| v.get("exact-gesture")?.as_str().map(str::to_owned))
+        {
+            row(sink, Gesture::new(n.id), || spec)?;
+        }
+    }
     if let Some(value) = n.props.str(PropId::ViewportFit) {
         let cover = match value {
             "cover" => 1,

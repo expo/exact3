@@ -415,7 +415,7 @@ fn hand_built(
         sites.push(site);
     }
     sites.sort_by_key(|s| (s.action.0, s.statement_offset));
-    declaration.sites = sites;
+    declaration.sites = sites.into();
     let plan = builder.finish().unwrap();
     let bytes = CollectionPlan::encode(&plan, &[declaration])?;
     CollectionPlan::decode(&bytes, exact_plan::collection::Admission::Open)?;

@@ -700,7 +700,7 @@ impl Parser<'_> {
         self.expect_punct(":")?;
         let ret = self.type_expr()?;
         self.expect_punct("=")?;
-        // LLP 1116.017 D2 / LLP 1216.000 D5: indented body may hold `let` bindings
+        // LLP 1116.017 D2 / LLP 1217.000 D5: indented body may hold `let` bindings
         // ending in one result expression, or a single indented expression.
         let body = if matches!(self.peek_kind(), TokenKind::Newline)
             && matches!(self.peek2(), TokenKind::Indent)
@@ -722,7 +722,7 @@ impl Parser<'_> {
         })
     }
 
-    /// `style Name[(params)]` then lines of `attr=value` (LLP 1017 P6, LLP 1216.000 D5 §3).
+    /// `style Name[(params)]` then lines of `attr=value` (LLP 1017 P6, LLP 1217.000 D5 §3).
     fn style(&mut self) -> R<StyleDecl> {
         let span = self.expect_word("style")?;
         let name = self.named_ident(span)?;
@@ -844,7 +844,7 @@ impl Parser<'_> {
     fn type_expr(&mut self) -> R<TypeExpr> {
         // `action` is a keyword everywhere else; as a prop type it names an
         // action reference (LLP 1004 D3), optionally annotated with parameter types
-        // (`action`, `action()`, `action(string)` — LLP 1216.000 D1/D3).
+        // (`action`, `action()`, `action(string)` — LLP 1217.000 D1/D3).
         if self.at_ident("action") {
             let span = self.next().span;
             if self.eat_punct("(") {
@@ -956,7 +956,7 @@ impl Parser<'_> {
                     TypeExpr::BoundedList(Box::new(ty), maximum, span)
                 };
             } else if self.eat_punct("?") {
-                // `T?` absence syntax (LLP 1216.000 F4).
+                // `T?` absence syntax (LLP 1217.000 F4).
                 ty = TypeExpr::Option(Box::new(ty), span);
             } else {
                 break;

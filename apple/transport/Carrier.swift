@@ -9,6 +9,23 @@ private func carrierText(_ get: (UnsafeMutablePointer<Int>) -> UnsafePointer<UIn
   }
   return String(decoding: UnsafeBufferPointer(start: p, count: n), as: UTF8.self)
 }
+#if !CARRIER_CHECK && !DEVELOPMENT
+  private struct PreloadKey: Hashable {
+    let url: String
+    let headers: [String]
+  }
+  private final class PreloadEntry {
+    var task: URLSessionDataTask?
+    var done = false
+    var response: HTTPURLResponse?
+    var body = Data()
+    var message: String?
+    var kind: UInt32 = 0
+  }
+  private final class CollectedLaunchRequests {
+    var items: [(String, [(String, String)])] = []
+  }
+#endif
 public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   private var engine: UnsafeMutableRawPointer?, changed: (() -> Void)?
   let queue: DispatchQueue
@@ -22,6 +39,10 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
   private var requests: [Int: UnsafeMutableRawPointer] = [:]
   private var bodies: [Int: Data] = [:], responses: [Int: HTTPURLResponse] = [:],
     refusals: [Int: String] = [:]
+  #if !CARRIER_CHECK && !DEVELOPMENT
+    private var preloadsByKey: [PreloadKey: PreloadEntry] = [:]
+    private var preloadsByTask: [Int: PreloadEntry] = [:]
+  #endif
   #if CARRIER_CHECK || DEVELOPMENT
     public var origin = ""
     public var didPump: ((Bool, Double) -> Void)?, didDeliver: (() -> Void)?
@@ -81,10 +102,69 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     if let observer = observer { CFRunLoopObserverInvalidate(observer) }
     observer = nil
     wire.async { [self] in
+      #if !CARRIER_CHECK && !DEVELOPMENT
+        preloadsByKey.removeAll()
+        preloadsByTask.removeAll()
+      #endif
       client.invalidateAndCancel()
       client = nil
     }
   }
+  #if !CARRIER_CHECK && !DEVELOPMENT
+    public func preload(planURL: URL?, location: String) {
+      guard let planURL else { return }
+      wire.async { [self] in
+        guard !closed, let client, let data = try? Data(contentsOf: planURL), !data.isEmpty else {
+          return
+        }
+        let collected = CollectedLaunchRequests()
+        let loc = Array(location.utf8)
+        data.withUnsafeBytes { rawPlan in
+          loc.withUnsafeBufferPointer { rawLoc in
+            exact_carrier_launch_requests(
+              rawPlan.bindMemory(to: UInt8.self).baseAddress, data.count, rawLoc.baseAddress,
+              rawLoc.count, Unmanaged.passUnretained(collected).toOpaque()
+            ) { ctx, u, uLen, h, hLen in
+              guard let ctx, let u else { return }
+              let url = String(decoding: UnsafeBufferPointer(start: u, count: uLen), as: UTF8.self)
+              var pairs: [(String, String)] = []
+              if let h, hLen > 0 {
+                let parts = UnsafeBufferPointer(start: h, count: hLen).split(
+                  separator: 0, omittingEmptySubsequences: false)
+                var i = 0
+                while i + 1 < parts.count {
+                  let k = String(decoding: parts[i], as: UTF8.self)
+                  let v = String(decoding: parts[i + 1], as: UTF8.self)
+                  if !k.isEmpty { pairs.append((k, v)) }
+                  i += 2
+                }
+              }
+              Unmanaged<CollectedLaunchRequests>.fromOpaque(ctx).takeUnretainedValue().items.append(
+                (url, pairs))
+            }
+          }
+        }
+        for (address, hdrs) in collected.items {
+          guard let url = URL(string: address),
+            ["https", "http"].contains(url.scheme?.lowercased() ?? "")
+          else { continue }
+          let key = PreloadKey(
+            url: address, headers: hdrs.map { "\($0.0.lowercased()):\($0.1)" }.sorted())
+          guard preloadsByKey[key] == nil else { continue }
+          var req = URLRequest(url: url)
+          req.httpMethod = "GET"
+          for (k, v) in hdrs { req.addValue(v, forHTTPHeaderField: k) }
+          let task = client.dataTask(with: req)
+          let entry = PreloadEntry()
+          entry.task = task
+          preloadsByKey[key] = entry
+          preloadsByTask[task.taskIdentifier] = entry
+          bodies[task.taskIdentifier] = Data()
+          task.resume()
+        }
+      }
+    }
+  #endif
   public func pump() {
     guard !closed, let engine else { return }
     #if CARRIER_CHECK || DEVELOPMENT
@@ -164,15 +244,55 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       }
       return false
     }
-    var request = URLRequest(url: url)
-    request.httpMethod = carrierText { exact_carrier_method(raw, $0) }
+    let method = carrierText { exact_carrier_method(raw, $0) }
+    var hdrs: [(String, String)] = []
     for i in 0..<exact_carrier_header_count(raw) {
-      request.addValue(
-        carrierText { exact_carrier_header_value(raw, i, $0) },
-        forHTTPHeaderField: carrierText { exact_carrier_header_name(raw, i, $0) })
+      hdrs.append(
+        (
+          carrierText { exact_carrier_header_name(raw, i, $0) },
+          carrierText { exact_carrier_header_value(raw, i, $0) }
+        ))
     }
     var n = 0
     let bytes = exact_carrier_request_body(raw, &n)
+    #if !CARRIER_CHECK && !DEVELOPMENT
+      if method == "GET" && n == 0 {
+        let key = PreloadKey(
+          url: address, headers: hdrs.map { "\($0.0.lowercased()):\($0.1)" }.sorted())
+        if let entry = preloadsByKey.removeValue(forKey: key) {
+          if entry.done {
+            guard admission.withLock({ live.contains(ticket) }) else {
+              exact_carrier_release(raw)
+              return false
+            }
+            let (resp, body, msg, kind) = (entry.response, entry.body, entry.message, entry.kind)
+            queue.async { [self] in
+              defer { exact_carrier_release(raw) }
+              guard !closed, retire(ticket) else { return }
+              finish(raw, resp, body, msg, kind)
+              changed?()
+            }
+            return true
+          } else if let task = entry.task {
+            preloadsByTask.removeValue(forKey: task.taskIdentifier)
+            guard admission.withLock({ live.contains(ticket) }) else {
+              task.cancel()
+              bodies.removeValue(forKey: task.taskIdentifier)
+              responses.removeValue(forKey: task.taskIdentifier)
+              refusals.removeValue(forKey: task.taskIdentifier)
+              exact_carrier_release(raw)
+              return false
+            }
+            tasks[ticket] = task
+            requests[task.taskIdentifier] = raw
+            return true
+          }
+        }
+      }
+    #endif
+    var request = URLRequest(url: url)
+    request.httpMethod = method
+    for (k, v) in hdrs { request.addValue(v, forHTTPHeaderField: k) }
     if n > 0 { request.httpBody = Data(bytes: bytes!, count: n) }
     let task = client.dataTask(with: request)
     guard
@@ -234,7 +354,20 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     _ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?
   ) {
     let id = task.taskIdentifier
-    guard let raw = requests.removeValue(forKey: id) else { return }
+    guard let raw = requests.removeValue(forKey: id) else {
+      #if !CARRIER_CHECK && !DEVELOPMENT
+        if let entry = preloadsByTask.removeValue(forKey: id) {
+          entry.task = nil
+          entry.done = true
+          entry.body = bodies.removeValue(forKey: id) ?? Data()
+          entry.response = responses.removeValue(forKey: id)
+          let refusal = refusals.removeValue(forKey: id)
+          entry.message = refusal ?? error?.localizedDescription
+          entry.kind = refusal != nil ? 1 : (error as NSError?)?.code == NSURLErrorTimedOut ? 2 : 0
+        }
+      #endif
+      return
+    }
     let ticket = exact_carrier_ticket(raw)
     tasks.removeValue(forKey: ticket)
     let body = bodies.removeValue(forKey: id) ?? Data()

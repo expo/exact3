@@ -35,10 +35,12 @@ pub(crate) fn check_tag(tag: &str, attrs: &[Attr]) -> Result<(), LowerError> {
     Ok(())
 }
 
-pub(crate) fn check_value(prop: PropId, value: &Expr, span: Span) -> Result<(), LowerError> {
-    let Some((allowed, _)) = prop.image_hint() else {
-        return Ok(());
-    };
+pub(crate) fn check_value(
+    prop: PropId,
+    allowed: &[&str],
+    value: &Expr,
+    span: Span,
+) -> Result<(), LowerError> {
     fn valid(e: &Expr, allowed: &[&str]) -> bool {
         match e {
             Expr::Str(s, _) => allowed.iter().any(|v| s.eq_ignore_ascii_case(v)),

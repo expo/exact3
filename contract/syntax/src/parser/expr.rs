@@ -226,7 +226,7 @@ impl Parser<'_> {
             // `xs.map(f)`: the web's method call, directly after the name.
             let next = self.peek().span;
             // `Enum.Variant(args…)` or `Namespace.Shape(field=…)` / `Namespace.fn(args…)`
-            // (`LLP 1196` D2b / `LLP 1216.000` D5 §2).
+            // (`LLP 1196` D2b / `LLP 1217.000` D5 §2).
             if let Expr::Ident(ref ns_name, _) = e {
                 if ns_name.starts_with(|c: char| c.is_ascii_uppercase()) {
                     let ns_name = ns_name.clone();
@@ -289,7 +289,7 @@ impl Parser<'_> {
                 && next.line == span.line
                 && next.col == span.col + field.chars().count() as u32
             {
-                // @ref LLP 1116.015 D2 / LLP 1216.000 D2/D5 — method calls on values.
+                // @ref LLP 1116.015 D2 / LLP 1217.000 D2/D5 — method calls on values.
                 if crate::idioms::is_method(&field) || Self::is_vnext_method(&field) {
                     let below = self.last;
                     self.next();
@@ -333,7 +333,7 @@ impl Parser<'_> {
             self.record_expression(start, &mut e);
         }
         // Closed effect lifecycle predicate: `x is Ok | Pending | Failed | Idle | Cancelled`
-        // (`LLP 1216.000` D4).
+        // (`LLP 1217.000` D4).
         if self.at_ident("is")
             && matches!(self.peek2(), TokenKind::Ident(s)
                 if matches!(s.as_str(), "Ok" | "Pending" | "Failed" | "Idle" | "Cancelled"))

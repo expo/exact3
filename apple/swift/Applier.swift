@@ -99,9 +99,10 @@ final class SessionView: UIView {
     func acceptanceSuite<T: AnyObject>(_: T.Type) -> T? { acceptanceSuites.first { $0 is T } as? T }
   #endif
   var viewport = CGSize.zero, font = Float(UIFont.preferredFont(forTextStyle: .body).pointSize)
-  var bodyFont: UIFont?, typographyCache: AnyObject?, inkCache: [UInt64: UIColor] = [:]
+  var bodyFont: UIFont?, typographyCache: AnyObject?, recyclePool: AnyObject?,
+    inkCache: [UInt64: UIColor] = [:]
   var mountedRoots: [UInt32] = [], entryByNode: [UInt32: ExactSceneEntry] = [:],
-    hasPaintOrder = false
+    paintOrderNodes = Set<UInt32>()
   var accessCustom = Set<UInt32>(), containerAccess = Set<ObjectIdentifier>()
   #if VIEWPORT
     var viewportInsets = UIEdgeInsets.zero, viewportUpdatePending = false
@@ -533,8 +534,8 @@ final class SessionView: UIView {
     #endif
     detachAllGestureBridges()
     views.values.forEach { $0.removeFromSuperview() }
-    (views, bodyFont, typographyCache, inkCache) = ([:], nil, nil, [:])
-    (mountedRoots, accessCustom, containerAccess) = ([], [], [])
+    (views, bodyFont, typographyCache, recyclePool, inkCache) = ([:], nil, nil, nil, [:])
+    (mountedRoots, accessCustom, containerAccess, paintOrderNodes) = ([], [], [], [])
     #if SCROLL && VIEWPORT
       scrollInsets = ViewportScrollInsets()
     #endif

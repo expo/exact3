@@ -9,13 +9,20 @@ pub fn main() {
         Ok(args) => {
             let envelope = match parse(&args) {
                 Ok(options) => match exact_cli::build_why::revision() {
-                    Ok(revision) => exact_static_web::build_recorded(
-                        &options.build,
-                        Some(&exact_static_web::build_record::Recording {
+                    Ok(revision) => {
+                        let recording = exact_static_web::build_record::Recording {
                             toolchain: &revision,
                             previous: options.previous.as_deref(),
-                        }),
-                    ),
+                        };
+                        if options.agent_manifest {
+                            exact_static_web::build_recorded_with_agent_manifest(
+                                &options.build,
+                                Some(&recording),
+                            )
+                        } else {
+                            exact_static_web::build_recorded(&options.build, Some(&recording))
+                        }
+                    }
                     Err(message) => exact_static_web::usage(message),
                 },
                 Err(message) => exact_static_web::usage(message),
@@ -48,6 +55,7 @@ pub fn main() {
 pub(super) struct Options {
     build: exact_static_web::Build,
     previous: Option<PathBuf>,
+    agent_manifest: bool,
 }
 
 pub(super) fn parse(args: &[String]) -> Result<Options, String> {
@@ -63,11 +71,13 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
     let mut previous = None;
     let mut development = false;
     let mut json = false;
+    let mut agent_manifest = false;
     let mut i = 2;
     while i < args.len() {
         match args[i].as_str() {
             "--dev" if !development => development = true,
             "--json" if !json => json = true,
+            "--agent-manifest" if !agent_manifest => agent_manifest = true,
             flag @ ("--out" | "--fragment" | "--previous") => {
                 i += 1;
                 let value = args
@@ -87,6 +97,9 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
         }
         i += 1;
     }
+    if agent_manifest && fragment.is_some() {
+        return Err("--agent-manifest cannot be combined with --fragment".into());
+    }
     Ok(Options {
         build: exact_static_web::Build {
             app: PathBuf::from(app),
@@ -95,5 +108,6 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
             fragment,
         },
         previous: previous.map(PathBuf::from),
+        agent_manifest,
     })
 }

@@ -49,13 +49,13 @@ pub struct EntryTermination {
 
 /// Check the running plan and the same auxiliary entries the manifest build admits.
 pub fn check_app_termination(plan: &Plan, app: &Path) -> AppTermination {
-    check_app(plan, app, true, CaptureSites::Mapped)
+    check_app(plan, app, true, CaptureSites::Verification)
 }
 
 /// Seed the body coverage check with a pass that skips the render bindings.
 #[doc(hidden)]
 pub fn check_app_termination_omitting_bindings(plan: &Plan, app: &Path) -> AppTermination {
-    check_app(plan, app, false, CaptureSites::Mapped)
+    check_app(plan, app, false, CaptureSites::Verification)
 }
 
 /// Seed an auxiliary entry compile that does not return a source map.
@@ -184,7 +184,7 @@ fn warnings(check: Check<'_>, (sites, sources): (&Sites, &Sources)) -> Vec<Compi
 }
 
 fn source_map(path: &Path, plan: &Plan) -> Result<SourceMap, String> {
-    let (mapped, map) = crate::compile_path_mapped(path).map_err(|error| {
+    let (mapped, map) = crate::compile_path_for_verification(path).map_err(|error| {
         format!(
             "The mapped compile failed. Resolve the diagnostic and run exact verify again. {error}"
         )

@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+mod account;
 mod actions;
 mod activities;
 pub use activities::option_type as activity_option_type;
@@ -241,13 +242,13 @@ pub struct Shapes {
     pub route_param_kinds: BTreeMap<(String, String), contract_syntax::RouteParamKindAst>,
     /// Shape name → fields in order.
     pub map: BTreeMap<String, Vec<(String, Ty)>>,
-    /// Shape name → field name → default expression (`LLP 1216.000` D5 §2).
+    /// Shape name → field name → default expression (`LLP 1217.000` D5 §2).
     pub shape_defaults: BTreeMap<String, BTreeMap<String, Expr>>,
     /// Span → resolved shape name for shape-inferred `{ ... }` record literals.
     pub(crate) resolved_records: Arc<std::sync::Mutex<BTreeMap<Span, String>>>,
     /// Declared `style` parameter signatures: name → `(param_name, ty, has_default)`.
     pub style_params: BTreeMap<String, Vec<(String, Ty, bool)>>,
-    /// Declared `source` return shapes: source name → resolved return `Ty` (`LLP 1216.000` D5).
+    /// Declared `source` return shapes: source name → resolved return `Ty` (`LLP 1217.000` D5).
     pub source_shapes: BTreeMap<String, Ty>,
     /// Declared payload-bearing `enum`s: name → variants `(variant, [(field, ty)])`.
     pub tagged_enums: BTreeMap<String, Vec<TaggedEnumVariant>>,
@@ -563,10 +564,9 @@ pub(crate) fn record_source(
     result: Ty,
     span: Span,
 ) -> Result<(), TypeError> {
-    // The runner fills each reader's own shape for the sources it answers, so
-    // their uses are not one signature; the plan's source table still names
-    // them (LLP 1030 D7), with the first reader's row.
-    if exact_plan::runner_owned_source(source) {
+    // Runner sources and the host account reader each fill their reader's shape.
+    // The source table names the source with the first reader's signature.
+    if source == "exactAccount" || exact_plan::runner_owned_source(source) {
         ct.sources
             .entry(source.to_string())
             .or_insert((params, result));
@@ -1272,7 +1272,7 @@ pub fn check_declarations(
 /// Check a file: shared declarations, then every component. The first
 /// refusal, as [`check_all`] orders them.
 pub fn check(file: &File, style_attr: fn(&str) -> bool) -> Result<Checked<'_>, TypeError> {
-    check_with_sites(file, false, style_attr, None).map_err(|mut all| all.swap_remove(0))
+    check_with_sites(file, (false, true), style_attr, None).map_err(|mut all| all.swap_remove(0))
 }
 
 /// Check a file and report every independent refusal (at most
@@ -1285,12 +1285,21 @@ pub fn check_all(
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> Result<Checked<'_>, Vec<TypeError>> {
-    check_with_sites(file, mapped, style_attr, strings)
+    check_with_sites(file, (mapped, true), style_attr, strings)
+}
+
+/// Check with declaration provenance and ownership identities, omitting caller spans.
+pub fn check_all_for_verification(
+    file: &File,
+    style_attr: fn(&str) -> bool,
+    strings: Option<Arc<strings::Strings>>,
+) -> Result<Checked<'_>, Vec<TypeError>> {
+    check_with_sites(file, (true, false), style_attr, strings)
 }
 
 fn check_with_sites(
     file: &File,
-    capture_sites: bool,
+    (capture_sites, capture_callers): (bool, bool),
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> Result<Checked<'_>, Vec<TypeError>> {
@@ -1302,6 +1311,7 @@ fn check_with_sites(
         }]);
     }
     let mut shapes = check_declarations(file, strings).map_err(|e| vec![e])?;
+    account::partition(file).map_err(|e| vec![e])?;
     shapes.style_attr = Some(style_attr);
     // A call naming both a host command and an action in its component's
     // scope, refused before anything expands (LLP 1089 D1).
@@ -1356,7 +1366,11 @@ fn check_with_sites(
     // child's own declarations, lifted in — what lowering will lower.
     // A use that cannot be expanded is refused and left out; the rest of the
     // root is still checked, what it lacked reading as `?`.
-    let (mut expanded, refused) = contract_syntax::expand_checked(&called, capture_sites);
+    let (mut expanded, refused) = if capture_callers {
+        contract_syntax::expand_checked(&called, capture_sites)
+    } else {
+        contract_syntax::inline::expand_checked_for_verification(&called)
+    };
     for e in refused {
         sink.push(TypeError {
             id: e.id,
@@ -1396,7 +1410,7 @@ fn check_with_sites(
 /// root inlines them, so an error in a child is reported in its own terms.
 fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
     // Bounded child components may own `resource`, `mutation`, `task`, and
-    // `persist` (`LLP 1191` S4b, `LLP 1216.000` D3/D4); loop-placed uses inside
+    // `persist` (`LLP 1191` S4b, `LLP 1217.000` D3/D4); loop-placed uses inside
     // `for` are refused with `type-child-resource` / `type-persist-child` during
     // expansion. Check every child standalone in its own scope here.
     for c in file.components.iter().skip(1) {

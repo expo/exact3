@@ -744,7 +744,7 @@ impl<'a> Layout<'a> {
     }
 }
 
-/// Format Contract vNext source directly over the lossless green/red CST (`LLP 1216.000` D1),
+/// Format Contract vNext source directly over the lossless green/red CST (`LLP 1217.000` D1),
 /// preserving all comments and literal spellings without `attributes_only` or `fmt-tree-change`.
 pub fn format_vnext(src: &str) -> Result<String, crate::SyntaxError> {
     // Validate parse first so malformed source is never rewritten.

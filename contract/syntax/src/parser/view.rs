@@ -302,7 +302,7 @@ impl Parser<'_> {
             }
             children = self.view_rest()?;
         }
-        // LLP 1017.001 / LLP 1216.000 D1: primary `button` and `link` positional
+        // LLP 1017.001 / LLP 1217.000 D1: primary `button` and `link` positional
         // argument is its visible text child, not a prop on the pressable itself.
         if matches!(word.as_str(), "button" | "link") && positional.len() == 1 {
             if self.view_depth >= 256 {

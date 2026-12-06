@@ -711,20 +711,8 @@ pub(crate) fn check_pins(text: &str, axes: &[(String, Vec<String>)]) -> Result<(
     Ok(())
 }
 
-/// The app's colours as `theme` entries, for the passes that read them
-/// before lowering (the lint, the one-scheme warning): the inline block, or
-/// the design's tokens at their default values.
-/// The design's tokens bound for the lint, each of its kind with its first
-/// tuple's value (a type or family token's family as stack 0, which no row
-/// the lint checks reads), and the kinds the style checks ask (`MEASURES`):
-/// a length token stands in a length row as the build reads it. A design
-/// that does not fold binds every name as a colour, as before.
-pub(crate) fn lint_scope(
-    file: &File,
-) -> (
-    exact_kernel::style::theme::ThemeScope,
-    Vec<(String, forma::Kind)>,
-) {
+/// The design and its packages folded for admission and linting before lowering.
+pub(crate) fn lint_folding(file: &File) -> Option<forma::Folding> {
     let mut params = crate::params::tokens(file);
     let unkinded = crate::params::declared(&params).1;
     let mut i = 0;
@@ -743,12 +731,35 @@ pub(crate) fn lint_scope(
         (None, true) => None,
         (design, _) => packages::merge(design, &file.package_designs).0,
     };
-    let folding = design.and_then(|mut d| {
+    design.and_then(|mut d| {
         crate::params::add_to(&mut d, &params, &crate::params::identities(file));
         stand_in_profiles(&mut d);
         forma::check_design(d, &vocab()).ok()
-    });
+    })
+}
+
+/// Bind default token values and the kinds and tuple values style checks read.
+pub(crate) fn lint_scope(
+    file: &File,
+) -> (
+    exact_kernel::style::theme::ThemeScope,
+    Vec<(String, forma::Kind)>,
+) {
+    lint_scope_folded(file, lint_folding(file).as_ref())
+}
+
+/// [`lint_scope`] of a design already folded by [`lint_folding`].
+pub(crate) fn lint_scope_folded(
+    file: &File,
+    folding: Option<&forma::Folding>,
+) -> (
+    exact_kernel::style::theme::ThemeScope,
+    Vec<(String, forma::Kind)>,
+) {
     let Some(folding) = folding else {
+        // No design: no measures or scale either, whatever an earlier compile bound.
+        MEASURES.with(|m| m.borrow_mut().clear());
+        crate::scale::declare(Vec::new());
         let theme = theme_decl(file);
         let entries: Vec<String> = theme
             .iter()

@@ -7,6 +7,8 @@ use super::*;
 use contract_lower::LoweredPlan;
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 
+type FinalizeAccount<'a> = dyn FnMut(&mut Plan) -> Result<(), contract_lower::LowerError> + 'a;
+
 pub(crate) fn compile_path_warned(
     path: &Path,
     src: &str,
@@ -79,7 +81,7 @@ pub(crate) fn compile_loaded(
 /// profile, whether its target carries the collection port, and whether components inline.
 type Target = (CaptureSites, bool, contract_lower::Profile, bool, bool);
 
-fn compile_loaded_lowered(
+pub(crate) fn compile_loaded_lowered(
     path: &Path,
     app_root: &Path,
     file: File,
@@ -140,30 +142,6 @@ fn compile_loaded_lowered(
     };
     retained::keep_paths(sources.paths());
     let strings = strings::load(&app_root, path).map_err(joined)?;
-    let target = (capture, profile, port, inline);
-    let compiled = match warned {
-        Some(warned) => {
-            let mut own = grants::check(&file, &app_root, strings.as_deref());
-            own.extend(shortcut_warnings(&file, &app_root));
-            let fallbacks = contract_lower::var_tokens::fallback_warning(&sources.var_fallbacks);
-            own.extend(fallbacks.map(CompileError::warning));
-            let compiled =
-                compile_file_lowered(&file, Some(&app_root), strings, target, Some(&mut own));
-            warned.extend(own.into_iter().map(|e| sources.resolve(e)));
-            compiled
-        }
-        None => compile_file_lowered(&file, Some(&app_root), strings, target, None),
-    };
-    let (lowered, sites) = compiled.map_err(|all| {
-        joined(
-            all.into_iter()
-                .map(|e| sources.resolve(e))
-                .collect::<Vec<_>>(),
-        )
-    })?;
-    if !surface.is_empty() {
-        return Err(surface);
-    }
     let finish = |plan: &mut Plan| -> Result<(), Vec<CompileError>> {
         let placed = package_views::placed(plan);
         for v in views.iter().filter(|v| placed.contains(&v.tag)) {
@@ -177,21 +155,80 @@ fn compile_loaded_lowered(
             );
         }
         native::implementation_imports(path, &app_root, plan)?;
-        reach::from_manifest(path, &app_root, &file, plan)
+        reach::from_manifest(path, &app_root, &file, plan, &sources)
     };
+    let mut finalization_errors = None;
+    let mut finish_account = |plan: &mut Plan| {
+        finish(plan).map_err(|errors| {
+            finalization_errors = Some(errors);
+            contract_lower::LowerError {
+                id: "lower-account-admission",
+                message: "the account plan did not pass app admission".into(),
+                span: Span::default(),
+            }
+        })
+    };
+    let target = (capture, profile, port, inline);
+    let compiled = match warned {
+        Some(warned) => {
+            let mut own = grants::check(&file, &app_root, strings.as_deref());
+            own.extend(shortcut_warnings(&file, &app_root));
+            let fallbacks = contract_lower::var_tokens::fallback_warning(&sources.var_fallbacks);
+            own.extend(fallbacks.map(CompileError::warning));
+            let compiled = compile_file_lowered(
+                &file,
+                Some(&app_root),
+                strings,
+                target,
+                Some(&mut own),
+                Some(&mut finish_account),
+            );
+            warned.extend(own.into_iter().map(|e| sources.resolve(e)));
+            compiled
+        }
+        None => compile_file_lowered(
+            &file,
+            Some(&app_root),
+            strings,
+            target,
+            None,
+            Some(&mut finish_account),
+        ),
+    };
+    if let Some(errors) = finalization_errors {
+        return Err(joined(errors));
+    }
+    let (lowered, sites) = compiled.map_err(|mut all| {
+        if all.iter().any(|e| e.id == "type-child-resource") {
+            if let Some(error) = manifest::auth::missing_imported_account(&app_root, &file) {
+                all.insert(0, error);
+            }
+        }
+        joined(
+            all.into_iter()
+                .map(|e| sources.resolve(e))
+                .collect::<Vec<_>>(),
+        )
+    })?;
+    if !surface.is_empty() {
+        return Err(surface);
+    }
     let lowered = match lowered {
         LoweredPlan::Ordinary(mut plan) => {
             finish(&mut plan)?;
             LoweredPlan::Ordinary(plan)
         }
-        LoweredPlan::Collection(collection, envelope) => {
+        LoweredPlan::Collection(collection, envelope)
+            if collection.account_partition().is_none() =>
+        {
             let mut plan = collection.plan().clone();
             finish(&mut plan)?;
             match plan == *collection.plan() {
                 true => LoweredPlan::Collection(collection, envelope),
-                false => enveloped(path, plan, &collection, &envelope)?,
+                false => enveloped(path, plan, &collection, envelope)?,
             }
         }
+        account => account,
     };
     Ok((lowered, sites.map(|sites| SourceMap::new(sites, sources))))
 }
@@ -201,7 +238,7 @@ fn enveloped(
     path: &Path,
     plan: Plan,
     collection: &CollectionPlan,
-    original: &[u8],
+    original: Vec<u8>,
 ) -> Result<LoweredPlan, Vec<CompileError>> {
     let refused = |e: exact_plan::collection::Error| CompileError {
         pass: "lower",
@@ -214,7 +251,7 @@ fn enveloped(
     let declaration = collection.declaration();
     if original.get(4..12) == Some(&SERVED_PAGED_DIGEST.to_le_bytes()) {
         let (_, paging) =
-            CollectionPlan::decode_paged(original, Admission::Open).map_err(refused)?;
+            CollectionPlan::decode_paged(&original, Admission::Open).map_err(refused)?;
         let (collection, envelope) =
             CollectionPlan::from_plan_paged(plan, declaration.clone(), &paging).map_err(refused)?;
         return Ok(LoweredPlan::Collection(collection, envelope));
@@ -254,6 +291,7 @@ pub(crate) fn compile_file_once(
         strings,
         (capture, profile, false, false),
         warned,
+        None,
     )
     .map(ordinary)
 }
@@ -271,6 +309,7 @@ pub(crate) fn compile_file_inline(
         strings,
         (capture, profile, false, true),
         None,
+        None,
     )
     .map(ordinary)
 }
@@ -283,6 +322,7 @@ fn compile_file_lowered(
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
     (capture, profile, port, inline): (CaptureSites, contract_lower::Profile, bool, bool),
     warned: Option<&mut Vec<CompileError>>,
+    finalize_account: Option<&mut FinalizeAccount<'_>>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     let mapped = capture.is_mapped();
     // Each pass runs on what the one before it accepted, and reports all of
@@ -310,22 +350,35 @@ fn compile_file_lowered(
     // expansion when the program is what they were checked from
     // (`retained`); any other build checks them.
     let held = strings.clone();
-    let checked = match retained::reuse(file, &held, mapped) {
+    let verification = capture == CaptureSites::Verification;
+    let reused = if verification {
+        None
+    } else {
+        retained::reuse(file, &held, mapped)
+    };
+    let checked = match reused {
         Some((types, expanded)) if !retained::verifying() => contract_types::Checked {
             file,
             types,
             expanded,
         },
         reused => {
-            let fresh =
+            let fresh = if verification {
+                contract_types::check_all_for_verification(
+                    file,
+                    contract_lower::tags::style,
+                    strings,
+                )
+            } else {
                 contract_types::check_all(file, mapped, contract_lower::tags::style, strings)
-                    .map_err(|all| {
-                        // Reused types where checking again refuses: stale.
-                        if reused.is_some() {
-                            retained::refused_fresh();
-                        }
-                        with_lint(each(all, hint))
-                    })?;
+            }
+            .map_err(|all| {
+                // Reused types where checking again refuses: stale.
+                if reused.is_some() {
+                    retained::refused_fresh();
+                }
+                with_lint(each(all, hint))
+            })?;
             if let Some((types, expanded)) = &reused {
                 retained::verify((&fresh.types, &fresh.expanded), (types, expanded));
             }
@@ -338,11 +391,16 @@ fn compile_file_lowered(
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
     let result = match analysis {
-        Ok(analysis) => match (port, inline) {
-            (true, _) => contract_lower::lower_with_collection_port_captured(
+        Ok(analysis) => match (port, inline, finalize_account) {
+            (true, _, Some(finalize)) => {
+                contract_lower::lower_with_collection_port_finalizing_account(
+                    &checked, &analysis, asset_root, capture, finalize,
+                )
+            }
+            (true, _, None) => contract_lower::lower_with_collection_port_captured(
                 &checked, &analysis, asset_root, capture,
             ),
-            (false, true) => contract_lower::lower_all_inline(
+            (false, true, _) => contract_lower::lower_all_inline(
                 &checked,
                 &analysis,
                 asset_root,
@@ -351,7 +409,7 @@ fn compile_file_lowered(
                 warned.as_ref().map(|_| &mut lower_warnings),
             )
             .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites)),
-            (false, false) => contract_lower::lower_all(
+            (false, false, _) => contract_lower::lower_all(
                 &checked,
                 &analysis,
                 asset_root,

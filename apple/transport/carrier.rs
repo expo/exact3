@@ -163,6 +163,45 @@ pub unsafe extern "C" fn exact_carrier_deliver(
     *len = bytes.len();
     bytes.as_ptr()
 }
+/// # Safety
+/// `plan` and `url` are readable for their lengths; `emit` borrows each resolved GET URL
+/// and NUL-delimited header pairs (`name\0value\0...`) for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn exact_carrier_launch_requests(
+    plan: *const u8,
+    plan_len: usize,
+    url: *const u8,
+    url_len: usize,
+    context: *mut c_void,
+    emit: extern "C" fn(*mut c_void, *const u8, usize, *const u8, usize),
+) {
+    if plan.is_null() || plan_len == 0 || url.is_null() {
+        return;
+    }
+    let bytes = slice::from_raw_parts(plan, plan_len);
+    let Ok(location) = std::str::from_utf8(slice::from_raw_parts(url, url_len)) else {
+        return;
+    };
+    for req in exact_loader::launch::requests(bytes, location) {
+        if req.method != "GET" || !req.body.is_empty() {
+            continue;
+        }
+        let mut headers = Vec::new();
+        for (name, value) in &req.headers {
+            headers.extend_from_slice(name.as_bytes());
+            headers.push(0);
+            headers.extend_from_slice(value.as_bytes());
+            headers.push(0);
+        }
+        emit(
+            context,
+            req.url.as_ptr(),
+            req.url.len(),
+            headers.as_ptr(),
+            headers.len(),
+        );
+    }
+}
 #[path = "tests/bridge.rs"]
 mod checks;
 
@@ -185,6 +224,17 @@ mod registry {
                 #[no_mangle]
                 pub unsafe extern "C" fn exact_links_requests(raw: *mut c_void) {
                     (*raw.cast::<ArchiveRegistry>()).select_requests();
+                }
+            }
+        };
+        (@one request requests_account => requests) => {
+            pub mod requests_account {
+                use super::*;
+                /// # Safety
+                /// Selection is exclusive and belongs to this archive's constructor.
+                #[no_mangle]
+                pub unsafe extern "C" fn exact_links_requests_account(raw: *mut c_void) {
+                    (*raw.cast::<ArchiveRegistry>()).select_account_requests();
                 }
             }
         };

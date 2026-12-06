@@ -1,9 +1,9 @@
-# LLP 1216: Contract before 1.0: syntax, complexity, diary evidence, and novel directions
+# LLP 1217: Contract before 1.0: syntax, complexity, diary evidence, and novel directions
 
 **Type:** Research
 **Status:** Recorded, 2026-12-06
 **Systems:** `contract/`, `plan/`, `semantics/`, `engine/core/`, `web/`, `cli/`, `studio/`, `forma/`, `session/verify/`, `store/operation/`
-**Related:** LLP 0000, LLP 1035.005.002, LLP 1035.005.003, LLP 1115, LLP 1116.015, LLP 1116.016, LLP 1156.005, LLP 1156.006, LLP 1156.007, LLP 1172 (P1, P9, P10, P11, P12, P13, P15, P17, P18, P19), LLP 1172.005, LLP 1172.007, LLP 1172.008, LLP 1172.010, LLP 1172.011, LLP 1172.013, LLP 1172.014, LLP 1172.016, LLP 1172.020, LLP 1172.024, LLP 1172.025, LLP 1177.004, LLP 1177.014, LLP 1177.015, LLP 1177.020, LLP 1185.001, LLP 1191, LLP 1196, LLP 1203.002, LLP 1206, LLP 1207, LLP 1208, LLP 1209.008, LLP 1209.009, LLP 1212, LLP 1213, LLP 1215.002; sub-RFC LLP 1216.000
+**Related:** LLP 0000, LLP 1035.005.002, LLP 1035.005.003, LLP 1115, LLP 1116.015, LLP 1116.016, LLP 1156.005, LLP 1156.006, LLP 1156.007, LLP 1172 (P1, P9, P10, P11, P12, P13, P15, P17, P18, P19), LLP 1172.005, LLP 1172.007, LLP 1172.008, LLP 1172.010, LLP 1172.011, LLP 1172.013, LLP 1172.014, LLP 1172.016, LLP 1172.020, LLP 1172.024, LLP 1172.025, LLP 1177.004, LLP 1177.014, LLP 1177.015, LLP 1177.020, LLP 1185.001, LLP 1191, LLP 1196, LLP 1203.002, LLP 1206, LLP 1207, LLP 1208, LLP 1209.008, LLP 1209.009, LLP 1212, LLP 1213, LLP 1215.002; sub-RFC LLP 1217.000
 
 ## Summary
 
@@ -17,7 +17,7 @@ Ahead of Exact 3's major public release and the 1.0 RC1 stability freeze ([LLP 1
 
 **Central finding:** Contract is inverted today. Underneath sits a tight, principled core (~54 Plan opcodes, mechanized Lean operational semantics, static-first web lowering, and ~12 authoring forms used in 90–100% of apps). Above it sits a ~291K-line compiler, a 3,396-line grammar, 591 diagnostic IDs, 20 top-level forms (8 unused in `apps/`), 17 component sections (7 unused in `apps/`), 100 view tags (64 unused in `apps/`), four drifting sub-dialects (app, test, `operation`, and string-embedded `gesture="..."`), and proprietary vocabulary that drives 8 of the top 11 benchmark refusals. Meanwhile, the constructs every real app needs — encapsulated components owning their own effects, complete async failure and cancellation lifecycles, everyday bounded expressions, composable styles, and a lossless concrete syntax tree (CST) — remain incomplete.
 
-Because **removals and structural reshapes are only practical before 1.0** while additive conveniences remain compatible afterward, the pre-1.0 window is best spent on four irreversible moves: (1) shrinking the core grammar and moving domain vocabularies into `P15`-table packages, (2) fixing the real structural syntax collision (separating element attributes from children with parenthesized calls over a lossless CST, while deciding explicitly between repaired indentation and braces), (3) unifying fractured sub-dialects into one bounded expression language with capability tiers, and (4) closing component ownership and total effect lifecycles. [LLP 1216.000](1216.000-contract-vnext-core-consolidation-and-syntax.rfc.md) turns this research into a concrete, phased RFC proposal with explicit decision forks.
+Because **removals and structural reshapes are only practical before 1.0** while additive conveniences remain compatible afterward, the pre-1.0 window is best spent on four irreversible moves: (1) shrinking the core grammar and moving domain vocabularies into `P15`-table packages, (2) fixing the real structural syntax collision (separating element attributes from children with parenthesized calls over a lossless CST, while deciding explicitly between repaired indentation and braces), (3) unifying fractured sub-dialects into one bounded expression language with capability tiers, and (4) closing component ownership and total effect lifecycles. [LLP 1217.000](1217.000-contract-vnext-core-consolidation-and-syntax.rfc.md) turns this research into a concrete, phased RFC proposal with explicit decision forks.
 
 ---
 
@@ -311,9 +311,9 @@ A lossless CST with stable node identities (`notes/Notes.view/main/button#press`
 
 ---
 
-## 6. Unresolved directional forks carried into LLP 1216.000
+## 6. Unresolved directional forks carried into LLP 1217.000
 
-Six decisions involve genuine trade-offs where empirical evidence or product preference settles the choice. [LLP 1216.000](1216.000-contract-vnext-core-consolidation-and-syntax.rfc.md) proposes a clear default for each while surfacing the four highest-impact forks (`F1`–`F4`) explicitly for owner decision:
+Six decisions involve genuine trade-offs where empirical evidence or product preference settles the choice. [LLP 1217.000](1217.000-contract-vnext-core-consolidation-and-syntax.rfc.md) proposes a clear default for each while surfacing the four highest-impact forks (`F1`–`F4`) explicitly for owner decision:
 
 | Fork | Options | Core trade-off |
 |---|---|---|

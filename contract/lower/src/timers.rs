@@ -236,7 +236,7 @@ impl Lowerer<'_> {
 }
 
 /// Evaluate a constant numeric delay or expand a bounded conditional over literal millisecond
-/// delays (up to 16 branches) for `after(expr, action)` (`LLP 1216.000` D4).
+/// delays (up to 16 branches) for `after(expr, action)` (`LLP 1217.000` D4).
 fn expand_bounded_delay(expr: &Expr, allow_branches: bool) -> Option<Vec<(Option<Expr>, f64)>> {
     if let Some(n) = eval_const_number(expr) {
         return Some(vec![(None, n)]);

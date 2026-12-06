@@ -1,4 +1,4 @@
-//! Contract vNext syntax parsing (`LLP 1216.000` D1, D3, D5, F1, F4):
+//! Contract vNext syntax parsing (`LLP 1217.000` D1, D3, D5, F1, F4):
 //! - Option A′ parenthesized element calls `tag(pos, k=v, shorthand)` + `link("Text", ...)`
 //! - Inline component header parameters with defaults `component C(a: T = def)`
 //! - Multi-line grouped `use { A, B as C } from "..."` and namespace `use "..." as Alias`
@@ -155,7 +155,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// Parse optional inline component header parameters `(a: T, b: U = default,)` (`LLP 1216.000` D1/D3).
+    /// Parse optional inline component header parameters `(a: T, b: U = default,)` (`LLP 1217.000` D1/D3).
     pub(super) fn parse_component_header_params(&mut self) -> R<Vec<Param>> {
         if !self.eat_punct("(") {
             return Ok(Vec::new());
@@ -342,7 +342,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// Right-associative nullish coalescing `a ?? b` (`LLP 1216.000` D5 / F4).
+    /// Right-associative nullish coalescing `a ?? b` (`LLP 1217.000` D5 / F4).
     /// Lowers directly to `Expr::Match` so `T? ?? T -> T` and `T? ?? T? -> T?`
     /// with zero new opcodes and full `P11` parity.
     pub(super) fn coalesce(&mut self) -> R<Expr> {
@@ -435,7 +435,7 @@ impl Parser<'_> {
         Ok(expr)
     }
 
-    /// `if let var = opt` in an action statement block (`LLP 1216.000` D5).
+    /// `if let var = opt` in an action statement block (`LLP 1217.000` D5).
     pub(super) fn stmt_if_let(&mut self, span: Span, action: Span) -> R<Stmt> {
         self.expect_word("let")?;
         let var = self.named_ident(span)?;
@@ -461,7 +461,7 @@ impl Parser<'_> {
         })
     }
 
-    /// `if let var = opt` in a view block (`LLP 1216.000` D5).
+    /// `if let var = opt` in a view block (`LLP 1217.000` D5).
     pub(super) fn node_if_let(&mut self, span: Span, out: &mut Vec<Node>) -> R<()> {
         self.expect_word("let")?;
         let var = self.named_ident(span)?;
@@ -531,7 +531,7 @@ impl Parser<'_> {
     }
 
     /// Parse a pure `let name = expr` binding inside a view block, lowered to a single-evaluation
-    /// `Node::Match(some(expr))` wrapping the remaining siblings (`LLP 1216.000` D5 §1).
+    /// `Node::Match(some(expr))` wrapping the remaining siblings (`LLP 1217.000` D5 §1).
     #[inline(never)]
     pub(super) fn view_let_binding(&mut self, out: &mut Vec<Node>, allow_empty: bool) -> R<()> {
         let lspan = self.next().span;
@@ -693,7 +693,7 @@ impl Parser<'_> {
                 let value = if self.eat_punct("=") {
                     self.expr()?
                 } else if self.at_punct(",") || self.at_punct(")") {
-                    // Prop shorthand `testId` means `testId=testId` (LLP 1216.000 D1/D3).
+                    // Prop shorthand `testId` means `testId=testId` (LLP 1217.000 D1/D3).
                     let mut v = Expr::Ident(name.clone(), span);
                     self.record_expression(start, &mut v);
                     v
@@ -718,7 +718,7 @@ impl Parser<'_> {
         res
     }
 
-    /// Whether `field` is a bounded collection method added in Contract vNext (`LLP 1216.000` D2/D5).
+    /// Whether `field` is a bounded collection method added in Contract vNext (`LLP 1217.000` D2/D5).
     pub(super) fn is_vnext_method(field: &str) -> bool {
         matches!(
             field,
@@ -832,7 +832,7 @@ impl Parser<'_> {
         }
     }
 
-    /// Lower pure zero-opcode math helpers `abs(x)` and `clamp(x, lo, hi)` (`LLP 1216.000` D5).
+    /// Lower pure zero-opcode math helpers `abs(x)` and `clamp(x, lo, hi)` (`LLP 1217.000` D5).
     pub(super) fn desugar_math_call(&mut self, name: &str, args: Vec<Expr>, span: Span) -> Expr {
         match name {
             "abs" if args.len() == 1 => {
@@ -876,7 +876,7 @@ impl Parser<'_> {
         }
     }
 
-    /// Parse `parseJson<T>(text)` (`LLP 1216.000` D5 §1), carrying `T` in a phantom typed argument.
+    /// Parse `parseJson<T>(text)` (`LLP 1217.000` D5 §1), carrying `T` in a phantom typed argument.
     #[inline(never)]
     pub(super) fn parse_json_expr(&mut self, span: Span) -> R<Expr> {
         self.expect_punct("<")?;
@@ -896,7 +896,7 @@ impl Parser<'_> {
         Ok(Expr::Call(crate::PARSE_JSON_CALL.into(), args, span))
     }
 
-    /// Parse a shape-inferred record literal `{ field: expr, shorthand, }` (`LLP 1216.000` D5 §2).
+    /// Parse a shape-inferred record literal `{ field: expr, shorthand, }` (`LLP 1217.000` D5 §2).
     pub(super) fn record_literal_expression(&mut self, span: Span) -> R<Expr> {
         self.bracket_depth += 1;
         let res = (|| {
@@ -932,7 +932,7 @@ impl Parser<'_> {
     }
 
     /// Parse a style row inside a parameterized `style Name(params)` block, allowing expressions
-    /// (`LLP 1216.000` D5 §3).
+    /// (`LLP 1217.000` D5 §3).
     pub(super) fn style_expr_line(&mut self, owner: &str) -> R<Vec<Attr>> {
         let mut attrs = Vec::new();
         while !matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
@@ -964,7 +964,7 @@ impl Parser<'_> {
         Ok(attrs)
     }
 
-    /// Collapsed typed vNext test steps (`LLP 1216.000` D2/D6):
+    /// Collapsed typed vNext test steps (`LLP 1217.000` D2/D6):
     /// - `advance <ms>` / `advance settle` / `advance data` -> `Step::Clock`
     /// - `replay <seed>` -> `Step::Seed`
     /// - `world viewport=1200x800` | `world locale="fr-FR"` | `world seed=42` | `world time-zone="..."`
@@ -1053,7 +1053,7 @@ impl Parser<'_> {
         }
     }
 
-    /// Parse `budget(js=0, timers=0, requests<=N, offline=true)` (`LLP 1216.000` D6).
+    /// Parse `budget(js=0, timers=0, requests<=N, offline=true)` (`LLP 1217.000` D6).
     pub(super) fn budget_decl(&mut self) -> R<BudgetDecl> {
         let span = self.expect_word("budget")?;
         self.expect_punct("(")?;
@@ -1148,7 +1148,7 @@ impl Parser<'_> {
     }
 
     /// Parse `action name(params) [when cond] [expose(...)]` into `c`, desugaring unified
-    /// affordance projection (`LLP 1216.000` D6) onto `c.tools` + `Tool::derive` derives.
+    /// affordance projection (`LLP 1217.000` D6) onto `c.tools` + `Tool::derive` derives.
     pub(super) fn action_into(&mut self, c: &mut Component) -> R<()> {
         let span = self.expect_word("action")?;
         let name = self.named_ident(span)?;

@@ -5,6 +5,8 @@
 
 use std::path::Path;
 
+pub(crate) mod auth;
+pub use auth::AuthManifest;
 mod widgets;
 pub use widgets::{Configuration, Parameter, Widget};
 mod activities;
@@ -181,6 +183,7 @@ impl Manifest {
         };
         manifest.widgets()?;
         manifest.live_activities()?;
+        manifest.auth()?;
         Ok(manifest)
     }
 

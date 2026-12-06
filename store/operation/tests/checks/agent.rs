@@ -684,3 +684,144 @@ fn seeded_delegation_policy_refuses_unauthorized_writes() {
     );
     assert_eq!(eval.changes().count(), 0);
 }
+
+#[test]
+fn seeded_nonce_receipt_fails_closed_with_zero_alloc() {
+    use exact_operation::{
+        authorize_and_evaluate_with_nonce, dry_run_authorized_with_nonce, dry_run_with_nonce,
+        probe_affordances_with_nonce, verify_receipt_with_nonce,
+    };
+
+    assert_eq!(core::mem::size_of::<Evaluation<u32>>(), 3_616);
+
+    let rename_bytes = rename_note_form();
+    let rename_form = Form::decode(&rename_bytes).unwrap();
+    let mut store = MemStore::new();
+    store.insert(
+        0,
+        1,
+        [
+            (0, OwnedValue::Text("Alpha".into())),
+            (1, OwnedValue::Text("open".into())),
+        ],
+    );
+    let args = [Value::Int(1), Value::Text("Beta")];
+    let policy = DelegationPolicy {
+        ceiling: EffectCeiling::RequireReceiptForWrites,
+        allowed_collections: Some(&[0]),
+        max_changed_rows: 4,
+        max_changed_fields: 4,
+    };
+    let mut eval = Evaluation::new();
+
+    // 1. None nonce matches LLP 1213.000 dry_run digest byte-for-byte with 0 heap allocations.
+    let legacy = without_alloc(|| dry_run(&rename_form, &args, &&store, &mut eval).unwrap());
+    let none_nonce = without_alloc(|| {
+        dry_run_with_nonce(&rename_form, &args, &&store, None, &mut eval).unwrap()
+    });
+    assert_eq!(legacy, none_nonce);
+
+    // 2. Domain separation: Some(0) != None, and Some(0) != Some(1).
+    let epoch0 = without_alloc(|| {
+        dry_run_authorized_with_nonce(&rename_form, &args, &&store, &policy, Some(0), &mut eval)
+            .unwrap()
+            .unwrap()
+    });
+    let epoch1 = without_alloc(|| {
+        dry_run_with_nonce(&rename_form, &args, &&store, Some(1), &mut eval).unwrap()
+    });
+    assert_ne!(epoch0.receipt, none_nonce.receipt);
+    assert_ne!(epoch0.receipt, epoch1.receipt);
+
+    // 3. probe_affordances_with_nonce produces the identical nonce-bound receipt.
+    let candidates = [Candidate {
+        id: 7,
+        form: &rename_form,
+        arguments: &args,
+    }];
+    let mut probed = [ProbeEntry {
+        id: 0,
+        affordance: Affordance::Fault,
+    }];
+    let count = without_alloc(|| {
+        probe_affordances_with_nonce(
+            &candidates,
+            &&store,
+            Some(&policy),
+            Some(0),
+            &mut eval,
+            &mut probed,
+        )
+        .unwrap()
+    });
+    assert_eq!(count, 1);
+    assert_eq!(
+        probed[0].affordance,
+        Affordance::Ready {
+            effect: EffectClass::Mutating,
+            changes: true,
+            changed_rows: 1,
+            changed_fields: 1,
+            receipt: epoch0.receipt,
+        }
+    );
+
+    // 4. Matching nonce validates; mismatched nonce clears proposed changes fail-closed.
+    let valid = without_alloc(|| {
+        verify_receipt_with_nonce(
+            &rename_form,
+            &args,
+            &&store,
+            epoch0.receipt,
+            Some(0),
+            &mut eval,
+        )
+        .unwrap()
+    });
+    assert_eq!(valid, ReceiptCheck::Valid(epoch0));
+    assert_eq!(eval.changes().count(), 1);
+
+    let drifted = without_alloc(|| {
+        verify_receipt_with_nonce(
+            &rename_form,
+            &args,
+            &&store,
+            epoch0.receipt,
+            Some(1),
+            &mut eval,
+        )
+        .unwrap()
+    });
+    assert_eq!(
+        drifted,
+        ReceiptCheck::Drifted {
+            actual_verdict: Verdict::Changed,
+            actual_changed_rows: 1,
+            actual_changed_fields: 1,
+        }
+    );
+    assert_eq!(eval.changes().count(), 0);
+
+    // 5. authorize_and_evaluate_with_nonce refuses epoch mismatch fail-closed and clears changes.
+    let denied = without_alloc(|| {
+        authorize_and_evaluate_with_nonce(
+            &rename_form,
+            &args,
+            &&store,
+            &policy,
+            Some(epoch0.receipt),
+            Some(1),
+            &mut eval,
+        )
+        .unwrap()
+    });
+    assert_eq!(
+        denied,
+        Err(DelegationDenial::ReceiptDrifted {
+            actual_verdict: Verdict::Changed,
+            actual_changed_rows: 1,
+            actual_changed_fields: 1,
+        })
+    );
+    assert_eq!(eval.changes().count(), 0);
+}

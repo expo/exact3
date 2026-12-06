@@ -9,7 +9,7 @@ impl Parser<'_> {
     /// `mutation NAME as shape T [latest | queue | parallel | drop] [refreshes a, b] [then action]`
     /// with optional indented `on ok[(v)]`, `on failed[(e)]`, `on cancelled` lifecycle blocks.
     /// Clauses after `as shape T` may appear in any order, on the same line or continued indented
-    /// lines (`LLP 1216.000` D4/D5).
+    /// lines (`LLP 1217.000` D4/D5).
     pub(super) fn mutation(&mut self) -> R<(MutationDecl, Vec<Action>)> {
         let span = self.expect_word("mutation")?;
         let name = self.named_ident(span)?;
@@ -450,7 +450,7 @@ impl Parser<'_> {
         };
         self.newline()?;
         // Direct statement body (e.g., `task sync when online\n  send m = api()`)
-        // lowers to an immediate one-shot task (`after(1, __task_NAME)`) (`LLP 1216.000` D4).
+        // lowers to an immediate one-shot task (`after(1, __task_NAME)`) (`LLP 1217.000` D4).
         if matches!(self.peek_kind(), TokenKind::Indent)
             && matches!(self.peek2(), TokenKind::Ident(w)
                 if matches!(w.as_str(), "send" | "refresh" | "cancel"))
@@ -494,7 +494,7 @@ impl Parser<'_> {
                 }
             };
             p.expect_punct("(")?;
-            // `every(frame, a)` or `every(frame)` (`LLP 1073` D1, `LLP 1216.000` D4).
+            // `every(frame, a)` or `every(frame)` (`LLP 1073` D1, `LLP 1217.000` D4).
             let frame = p.at_ident("frame")
                 && matches!(p.peek2(), TokenKind::Punct("," | ")"));
             let ms = if kind == TaskKind::Change {

@@ -6,6 +6,7 @@ use contract_lower::{CaptureSites, Declared, Origin, Profile, Sites};
 use contract_syntax::Span;
 use sha2::{Digest, Sha256};
 use std::io::Write;
+use std::path::Path;
 
 #[path = "component_costs.rs"]
 mod component_costs;
@@ -27,9 +28,10 @@ pub fn paint_row(a: &contract_syntax::Attr) -> bool {
 /// Compiler-owned locations for plan nodes and named declarations.
 /// Source files resolve through each span's identity, including slot fills and
 /// declarations imported separately from their component call sites.
+#[derive(Clone)]
 pub struct SourceMap {
-    sites: Sites,
-    sources: Sources,
+    sites: std::sync::Arc<Sites>,
+    sources: std::sync::Arc<Sources>,
 }
 
 /// Compile for web publication with source ranges and surface signatures.
@@ -59,13 +61,40 @@ pub fn plan_digest(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// Revision of the authored Contract files, in public path order.
+pub fn contract_revision<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> [u8; 32] {
+    let files: std::collections::BTreeMap<_, _> = files.into_iter().collect();
+    let mut digest = Sha256::new();
+    for (path, text) in files {
+        for bytes in [path.as_bytes(), text.as_bytes()] {
+            digest.update((bytes.len() as u64).to_le_bytes());
+            digest.update(bytes);
+        }
+    }
+    digest.finalize().into()
+}
+
+/// Wire spelling for a Contract source graph revision on a mounted-site request.
+pub fn contract_revision_label(revision: &[u8; 32]) -> String {
+    format!(
+        "contract:{}",
+        revision
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    )
+}
+
 impl SourceMap {
     pub(crate) fn parts(&self) -> (&Sites, &Sources) {
         (&self.sites, &self.sources)
     }
 
     pub(crate) fn new(sites: Sites, sources: Sources) -> Self {
-        Self { sites, sources }
+        Self {
+            sites: sites.into(),
+            sources: sources.into(),
+        }
     }
 
     /// The source files and their bytes as the compiler read them, in load order.
@@ -114,7 +143,7 @@ impl SourceMap {
         &mut self,
         moves: &[(std::path::PathBuf, std::path::PathBuf)],
     ) -> Result<(), String> {
-        self.sources.relocate(moves)
+        std::sync::Arc::make_mut(&mut self.sources).relocate(moves)
     }
 
     /// Whether the source as compiled says `w` where it says it was
@@ -178,8 +207,12 @@ impl SourceMap {
     }
 
     fn at(&self, out: &mut Vec<u8>, span: Span) {
+        Self::at_file(out, span, &self.sources.path(span).to_string_lossy());
+    }
+
+    fn at_file(out: &mut Vec<u8>, span: Span, file: &str) {
         out.extend_from_slice(b"\"file\":");
-        quote(out, &self.sources.path(span).to_string_lossy());
+        quote(out, file);
         write!(
             out,
             ",\"line\":{},\"col\":{},\"end_col\":{}",
@@ -199,6 +232,7 @@ impl SourceMap {
         let mut lexical = Vec::new();
         let mut at = node.instance;
         while let Some(parent) = instances[at as usize].parent {
+            instances[at as usize].span?;
             lexical.push((at, parent, false));
             at = parent;
         }
@@ -222,6 +256,7 @@ impl SourceMap {
                         None => break None,
                     }
                 };
+                instances[lexical_step.unwrap_or(x) as usize].span?;
                 steps.push(match lexical_step {
                     Some(call) => (call, x, false),
                     None => (x, x, true),
@@ -233,7 +268,12 @@ impl SourceMap {
         (steps != lexical).then_some(steps)
     }
 
-    fn declarations(&self, out: &mut Vec<u8>, declarations: &[Declared]) {
+    fn declarations(
+        &self,
+        out: &mut Vec<u8>,
+        declarations: &[Declared],
+        public: bool,
+    ) -> Result<(), String> {
         out.push(b'{');
         for (i, declaration) in declarations.iter().enumerate() {
             if i != 0 {
@@ -241,7 +281,11 @@ impl SourceMap {
             }
             quote(out, &declaration.name);
             out.extend_from_slice(b":{");
-            self.at(out, declaration.span);
+            if public {
+                Self::at_file(out, declaration.span, self.public_name(declaration.span)?);
+            } else {
+                self.at(out, declaration.span);
+            }
             out.extend_from_slice(b",\"component\":");
             quote(
                 out,
@@ -253,6 +297,7 @@ impl SourceMap {
             out.push(b'}');
         }
         out.push(b'}');
+        Ok(())
     }
 
     /// The assignment identified by action index and relative StoreSlot offset.
@@ -268,6 +313,38 @@ impl SourceMap {
     pub fn node(&self, node: usize) -> Option<(&std::path::Path, (Span, Span))> {
         let site = self.sites.nodes.get(node)?;
         Some((self.sources.path(site.span), (site.span, site.end)))
+    }
+
+    /// The shared definition holding the plan node, when its component was compiled once.
+    pub fn node_component(&self, node: usize) -> Option<exact_plan::ComponentDefsId> {
+        self.sites.nodes.get(node)?.component_def
+    }
+
+    /// The attribute that authored the plan node's base style row.
+    pub fn written_style(
+        &self,
+        node: usize,
+        row: exact_kernel::StyleId,
+    ) -> Option<&contract_lower::Written> {
+        let (_, origin) = self
+            .sites
+            .nodes
+            .get(node)?
+            .rows
+            .iter()
+            .find(|(id, _)| *id == row)?;
+        origin
+            .written()
+            .filter(|w| self.written_there(&mut Default::default(), w))
+    }
+
+    /// The source and full authored extent of a compiled use in plan order.
+    pub fn component_use(
+        &self,
+        id: exact_plan::ComponentUsesId,
+    ) -> Option<(&std::path::Path, (Span, Span))> {
+        let (span, end) = *self.sites.component_uses.get(id.0 as usize)?;
+        Some((self.sources.path(span), (span, end)))
     }
 
     /// Where plan region `region` was declared: its `if`, `for` or `match`, first token and
@@ -312,11 +389,14 @@ impl SourceMap {
         let mut related = Vec::new();
         if let Some(node) = node {
             let mut instance = node.instance as usize;
-            while let Some(parent) = self.sites.instances[instance].parent {
+            while let Some((parent, span)) = self.sites.instances[instance]
+                .parent
+                .zip(self.sites.instances[instance].span)
+            {
                 let call = &self.sites.instances[instance];
                 related.push(RelatedLocation {
-                    span: call.span,
-                    file: Some(self.sources.path(call.span).to_path_buf()),
+                    span,
+                    file: Some(self.sources.path(span).to_path_buf()),
                     note: format!("`{}` is instantiated here", call.component),
                 });
                 instance = parent as usize;
@@ -384,11 +464,9 @@ impl SourceMap {
         let mut copies = Vec::with_capacity(self.sites.instances.len());
         let mut copy_ids = std::collections::HashMap::<(Span, usize), usize>::new();
         for instance in &self.sites.instances {
-            let id = instance.parent.map(|p| {
+            let id = instance.parent.zip(instance.span).map(|(p, span)| {
                 let next = copy_ids.len() + 1;
-                *copy_ids
-                    .entry((instance.span, copies[p as usize]))
-                    .or_insert(next)
+                *copy_ids.entry((span, copies[p as usize])).or_insert(next)
             });
             copies.push(id.unwrap_or(0));
         }
@@ -426,13 +504,17 @@ impl SourceMap {
             out.extend_from_slice(b",\"chain\":[");
             let mut instance = node.instance as usize;
             let mut first = true;
-            while let Some(parent) = self.sites.instances[instance].parent {
+            while let Some((parent, span)) = self.sites.instances[instance]
+                .parent
+                .zip(self.sites.instances[instance].span)
+                .filter(|_| node.component_def.is_none())
+            {
                 if !first {
                     out.push(b',');
                 }
                 first = false;
                 out.push(b'{');
-                self.at(&mut out, self.sites.instances[instance].span);
+                self.at(&mut out, span);
                 out.extend_from_slice(b",\"component\":");
                 quote(&mut out, &self.sites.instances[parent as usize].component);
                 out.push(b'}');
@@ -442,14 +524,24 @@ impl SourceMap {
             // The chain as a page's walk up its tree meets it, where that differs: a slot's host is a step, a
             // component that only renders another none (stage 15 D3). Written once in `walks`, each node naming
             // its own by index (`walk`): the copies of a component share theirs.
-            if let Some(steps) = self.steps(i, &copies) {
+            if let Some(steps) = node
+                .component_def
+                .is_none()
+                .then(|| self.steps(i, &copies))
+                .flatten()
+            {
                 // (Each step once in `walk_steps`, each walk a list of their indices: hosts and calls repeat.)
                 let walk: Vec<usize> = steps
                     .into_iter()
                     .map(|(call, at, slot)| {
                         let mut step = Vec::new();
                         step.push(b'{');
-                        self.at(&mut step, self.sites.instances[call as usize].span);
+                        self.at(
+                            &mut step,
+                            self.sites.instances[call as usize]
+                                .span
+                                .expect("walk step has a caller span"),
+                        );
                         step.extend_from_slice(b",\"component\":");
                         quote(&mut step, &self.sites.instances[at as usize].component);
                         if slot {
@@ -567,16 +659,53 @@ impl SourceMap {
             }
             out.push(b']');
         }
-        out.extend_from_slice(b",\"slots\":");
-        self.declarations(&mut out, &self.sites.slots);
-        out.extend_from_slice(b",\"derives\":");
-        self.declarations(&mut out, &self.sites.derives);
-        out.extend_from_slice(b",\"resources\":");
-        self.declarations(&mut out, &self.sites.resources);
-        out.extend_from_slice(b",\"actions\":");
-        self.declarations(&mut out, &self.sites.actions);
+        self.write_declarations(&mut out, false)
+            .expect("the full map retains the compiler's paths");
+        if !self.sites.component_uses.is_empty() {
+            out.extend_from_slice(b",\"component_uses\":[");
+            for (i, &(span, end)) in self.sites.component_uses.iter().enumerate() {
+                if i != 0 {
+                    out.push(b',');
+                }
+                out.push(b'{');
+                self.at(&mut out, span);
+                write!(
+                    out,
+                    ",\"end_line\":{},\"extent_col\":{}}}",
+                    end.line, end.end_col
+                )
+                .unwrap();
+            }
+            out.push(b']');
+        }
         out.push(b'}');
         String::from_utf8(out).expect("JSON serialization is UTF-8")
+    }
+
+    /// Only the declarations an engine's journal needs at open.
+    pub fn declarations_json(&self) -> Result<String, String> {
+        let mut out = vec![b'{'];
+        self.write_declarations(&mut out, true)?;
+        out.push(b'}');
+        Ok(String::from_utf8(out).expect("JSON serialization is UTF-8"))
+    }
+
+    fn write_declarations(&self, out: &mut Vec<u8>, public: bool) -> Result<(), String> {
+        let sections = [
+            ("slots", &self.sites.slots),
+            ("derives", &self.sites.derives),
+            ("resources", &self.sites.resources),
+            ("actions", &self.sites.actions),
+        ];
+        for (i, (kind, declarations)) in sections.into_iter().enumerate() {
+            if !public || i != 0 {
+                out.push(b',');
+            }
+            quote(out, kind);
+            out.push(b':');
+            self.declarations(out, declarations, public)?;
+        }
+        Ok(())
     }
 }
 
@@ -594,26 +723,97 @@ pub struct DevelopmentLocation {
     /// Line and column of each end: `[line, col, end_line, end_col]`.
     pub position: [u32; 4],
 }
+/// Byte ranges for compiled uses, sharing one public path per source file.
+#[derive(Default)]
+pub struct ComponentLocations {
+    paths: Vec<std::path::PathBuf>,
+    ranges: Vec<UseLocation>,
+}
+
+type FileRange = (u32, [u32; 2]);
+
+struct UseLocation {
+    call: FileRange,
+    enclosing: Option<Box<[FileRange]>>,
+}
+
+impl ComponentLocations {
+    /// Read the public path and byte offsets of a compiled use.
+    pub fn get(&self, id: exact_plan::ComponentUsesId) -> Option<(&Path, [u32; 2])> {
+        let (file, range) = self.ranges.get(id.0 as usize)?.call;
+        Some((&self.paths[file as usize], range))
+    }
+
+    /// The authored extent of each compiled use, in use order.
+    pub fn calls(&self) -> impl Iterator<Item = (&Path, [u32; 2])> {
+        self.ranges.iter().map(|use_site| {
+            let (file, range) = use_site.call;
+            (self.paths[file as usize].as_path(), range)
+        })
+    }
+
+    /// The enclosing callers, innermost first, when the call has one authored expansion.
+    pub fn enclosing(
+        &self,
+        id: exact_plan::ComponentUsesId,
+    ) -> Option<impl Iterator<Item = (&Path, [u32; 2])>> {
+        let enclosing = self.ranges.get(id.0 as usize)?.enclosing.as_deref()?;
+        Some(
+            enclosing
+                .iter()
+                .map(|&(file, range)| (self.paths[file as usize].as_path(), range)),
+        )
+    }
+}
+
 /// One lookup for source-backed and delivered development sessions.
-pub struct DevelopmentTable(std::collections::BTreeMap<(u8, u64), DevelopmentLocation>);
+pub struct DevelopmentTable {
+    plan_digest: [u8; 32],
+    entries: std::collections::BTreeMap<(u8, u64), DevelopmentLocation>,
+    contract_revision: Option<String>,
+}
+const COMPONENT_USE_SITE: u8 = 8;
+const CONTRACT_REVISION: u8 = 9;
+
 impl DevelopmentTable {
+    /// The plan identity validated when this table was read.
+    pub fn plan_digest(&self) -> [u8; 32] {
+        self.plan_digest
+    }
+
     /// The location of plan node `id` (kind 0), write `id` (kind 1) or region `id` (kind 2).
     pub fn get(&self, kind: u8, id: u64) -> Option<&DevelopmentLocation> {
-        self.0.get(&(kind, id))
+        self.entries.get(&(kind, id))
+    }
+
+    /// The Contract source revision captured by this development publication.
+    pub fn contract_revision(&self) -> Option<&str> {
+        self.contract_revision.as_deref()
+    }
+
+    /// Every node's authored site, in plan order.
+    pub fn node_locations(&self) -> impl Iterator<Item = (u64, &DevelopmentLocation)> {
+        self.entries
+            .range((0, 0)..(1, 0))
+            .map(|(&(_, id), location)| (id, location))
+    }
+
+    /// Where this use of a shared component body was authored.
+    pub fn component_use(&self, id: exact_plan::ComponentUsesId) -> Option<&DevelopmentLocation> {
+        self.get(COMPONENT_USE_SITE, id.0.into())
     }
     /// Nodes whose complete compiler extent contains this one-based source position.
     /// The smallest containing extent wins; an enclosing view is not the producer
     /// of a declaration's inner line. Expanded copies at that same extent all stay.
     pub fn nodes_at(&self, path: &str, line: u32, col: u32) -> Vec<(u64, &DevelopmentLocation)> {
+        if line == 0 || col == 0 {
+            return Vec::new();
+        }
         let matches: Vec<_> = self
-            .0
-            .iter()
-            .filter_map(|(&(kind, id), site)| {
+            .node_locations()
+            .filter_map(|(id, site)| {
                 let [first, left, last, right] = site.position;
-                (kind == 0
-                    && site.path == path
-                    && (first, left) <= (line, col)
-                    && (line, col) < (last, right))
+                (site.path == path && (first, left) <= (line, col) && (line, col) < (last, right))
                     .then_some((id, site))
             })
             .collect();
@@ -624,7 +824,7 @@ impl DevelopmentTable {
             .collect()
     }
 }
-fn public_path(path: &str) -> bool {
+pub(crate) fn public_path(path: &str) -> bool {
     let path = path.strip_prefix("exact:").unwrap_or(path);
     !path.is_empty()
         && !path.contains(['\\', ':', '\0'])
@@ -639,15 +839,37 @@ impl SourceMap {
         plan: &[u8],
         _app: &std::path::Path,
     ) -> Result<Vec<u8>, String> {
+        self.development_table_with_uses(plan, true)
+    }
+
+    /// Encode the ordinary development sites, optionally including the component call sites.
+    pub fn development_table_with_uses(&self, plan: &[u8], uses: bool) -> Result<Vec<u8>, String> {
+        self.encode_sites(plan, uses, true)
+    }
+
+    /// Encode declaration provenance for verification without caller or revision records.
+    pub fn verification_table(&self, plan: &[u8]) -> Result<Vec<u8>, String> {
+        self.encode_sites(plan, false, false)
+    }
+
+    fn encode_sites(&self, plan: &[u8], uses: bool, revision: bool) -> Result<Vec<u8>, String> {
         let mut out = b"XST\x01".to_vec();
         out.extend_from_slice(&Sha256::digest(plan));
         let nodes = (0..self.sites.nodes.len()).map(|id| (0, id as u64));
         let writes = self.sites.writes.iter().map(|(pc, _)| (1, *pc));
         let regions = (0..self.sites.region_spans.len()).map(|id| (2, id as u64));
+        let count = if uses {
+            self.sites.component_uses.len()
+        } else {
+            0
+        };
+        let uses = (0..count).map(|id| (COMPONENT_USE_SITE, id as u64));
         let styles = self.style_sites(plan)?;
+        let mut line_starts = std::collections::HashMap::<u32, Vec<usize>>::new();
         let ordinary = nodes
             .chain(writes)
             .chain(regions)
+            .chain(uses)
             .map(|(kind, id)| (kind, id, None));
         for (kind, id, style) in
             ordinary.chain(styles.into_iter().map(|(k, i, s, e)| (k, i, Some((s, e)))))
@@ -658,59 +880,171 @@ impl SourceMap {
                 match kind {
                     0 => self.node(id as usize),
                     1 => self.write(id),
+                    COMPONENT_USE_SITE => {
+                        self.component_use(exact_plan::ComponentUsesId(id as u32))
+                    }
                     _ => self.region(id as usize),
                 }
                 .ok_or("development sites: missing source range; rebuild the mapped plan")?
                 .1
             };
-            let path = self
-                .sources
-                .home(span.source_id as usize)
-                .filter(|p| public_path(p))
-                .ok_or("development sites: source needs a public identity; name its package")?;
-            let text = &self.sources.texts[span.source_id as usize];
-            let offset = |line: u32, col: u32| -> Result<u32, String> {
-                let start = std::iter::once(0)
-                    .chain(text.match_indices('\n').map(|(i, _)| i + 1))
-                    .nth(
-                        line.checked_sub(1)
-                            .ok_or("development sites: invalid line")?
-                            as usize,
-                    )
-                    .ok_or("development sites: invalid line")?;
-                let at = start
-                    .checked_add(
-                        col.checked_sub(1)
-                            .ok_or("development sites: invalid column")?
-                            as usize,
-                    )
-                    .filter(|at| *at <= text.len())
-                    .ok_or("development sites: invalid offset")?;
-                u32::try_from(at)
-                    .map_err(|_| "development sites: source exceeds u32 offsets".into())
-            };
+            let at = self.development_location(span, end, &mut line_starts)?;
             out.push(kind);
             out.extend_from_slice(&id.to_le_bytes());
             out.extend_from_slice(
-                &u32::try_from(path.len())
+                &u32::try_from(at.path.len())
                     .map_err(|_| "development sites: path too long")?
                     .to_le_bytes(),
             );
-            out.extend_from_slice(path.as_bytes());
-            for n in [
-                offset(span.line, span.col)?,
-                offset(end.line, end.end_col)?,
-                span.line,
-                span.col,
-                end.line,
-                end.end_col,
-            ] {
+            out.extend_from_slice(at.path.as_bytes());
+            for n in at.range.into_iter().chain(at.position) {
                 out.extend_from_slice(&n.to_le_bytes());
             }
+        }
+        if revision {
+            let files = self
+                .compiled_sources()
+                .enumerate()
+                .filter_map(|(i, (path, text))| {
+                    if path.extension().is_none_or(|ext| ext != "contract")
+                        || matches!(
+                            self.sources.origins[i],
+                            crate::Origin::Builtin | crate::Origin::Pinned(_)
+                        )
+                    {
+                        return None;
+                    }
+                    Some((self.sources.home(i)?, text))
+                });
+            out.push(CONTRACT_REVISION);
+            out.extend_from_slice(&contract_revision(files));
         }
         out.extend_from_slice(&Sha256::digest(&out));
         Ok(out)
     }
+    /// Whether lowering enabled caller capture, even when the plan has no uses.
+    pub fn captures_callers(&self) -> bool {
+        self.sites.captures_callers()
+    }
+
+    /// The number of caller extents captured during lowering.
+    pub fn component_use_count(&self) -> usize {
+        self.sites.component_uses.len()
+    }
+
+    /// The total caller records in the inline expansion and compiled use tables.
+    pub fn caller_record_count(&self) -> usize {
+        self.component_use_count()
+            + self
+                .sites
+                .instances
+                .iter()
+                .filter(|instance| instance.parent.is_some() && instance.span.is_some())
+                .count()
+    }
+
+    /// Translate caller extents before the compiler's sources are dropped.
+    pub fn component_locations(&self) -> Result<ComponentLocations, String> {
+        let mut table = ComponentLocations::default();
+        if self.sites.component_uses.is_empty() {
+            return Ok(table);
+        }
+        let instances = &self.sites.instances;
+        let mut expansions = std::collections::BTreeMap::new();
+        for instance in instances {
+            if let Some(span) = instance.span {
+                expansions
+                    .entry(span)
+                    .and_modify(|parent| *parent = None)
+                    .or_insert(instance.parent);
+            }
+        }
+        let mut files = std::collections::HashMap::new();
+        let mut lines = Default::default();
+        let mut location = |span: Span, end: Span| -> Result<FileRange, String> {
+            let file = match files.entry(span.source_id) {
+                std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let path = self.public_name(span)?;
+                    let index = table.paths.len() as u32;
+                    table.paths.push(path.into());
+                    *entry.insert(index)
+                }
+            };
+            let range = self.source_range(span, end, &mut lines)?;
+            Ok((file, range))
+        };
+        for &(span, end) in &self.sites.component_uses {
+            let call = location(span, end)?;
+            let enclosing = (|| {
+                let mut parent = expansions.get(&span).copied().flatten()?;
+                let mut enclosing = Vec::new();
+                while let Some(outer) = instances[parent as usize].parent {
+                    let span = instances[parent as usize].span?;
+                    let end = self.sites.extents.get(&span).copied().unwrap_or(span);
+                    enclosing.push(location(span, end).ok()?);
+                    parent = outer;
+                }
+                Some(enclosing.into_boxed_slice())
+            })();
+            table.ranges.push(UseLocation { call, enclosing });
+        }
+        Ok(table)
+    }
+
+    fn public_name(&self, span: Span) -> Result<&str, String> {
+        self.sources
+            .home(span.source_id as usize)
+            .filter(|p| public_path(p))
+            .ok_or_else(|| {
+                "development sites: source needs a public identity; name its package".into()
+            })
+    }
+
+    fn development_location(
+        &self,
+        span: Span,
+        end: Span,
+        line_starts: &mut std::collections::HashMap<u32, Vec<usize>>,
+    ) -> Result<DevelopmentLocation, String> {
+        Ok(DevelopmentLocation {
+            path: self.public_name(span)?.into(),
+            range: self.source_range(span, end, line_starts)?,
+            position: [span.line, span.col, end.line, end.end_col],
+        })
+    }
+
+    fn source_range(
+        &self,
+        span: Span,
+        end: Span,
+        line_starts: &mut std::collections::HashMap<u32, Vec<usize>>,
+    ) -> Result<[u32; 2], String> {
+        let text = &self.sources.texts[span.source_id as usize];
+        let starts = line_starts.entry(span.source_id).or_insert_with(|| {
+            std::iter::once(0)
+                .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+                .collect()
+        });
+        let offset = |line: u32, col: u32| -> Result<u32, String> {
+            let start = starts
+                .get(
+                    line.checked_sub(1)
+                        .ok_or("development sites: invalid line")? as usize,
+                )
+                .ok_or("development sites: invalid line")?;
+            let at = start
+                .checked_add(
+                    col.checked_sub(1)
+                        .ok_or("development sites: invalid column")? as usize,
+                )
+                .filter(|at| *at <= text.len())
+                .ok_or("development sites: invalid offset")?;
+            u32::try_from(at).map_err(|_| "development sites: source exceeds u32 offsets".into())
+        };
+        Ok([offset(span.line, span.col)?, offset(end.line, end.end_col)?])
+    }
+
     /// Validate before lookup; the reader needs neither a compiler nor source files.
     #[inline(never)]
     pub fn read_development_table(bytes: &[u8], plan: &[u8]) -> Result<DevelopmentTable, String> {
@@ -718,7 +1052,8 @@ impl SourceMap {
         if bytes.len() < 68 || &bytes[..4] != b"XST\x01" {
             return Err(invalid.into());
         }
-        if bytes[4..36] != Sha256::digest(plan)[..] {
+        let plan_digest: [u8; 32] = bytes[4..36].try_into().map_err(|_| invalid)?;
+        if plan_digest[..] != Sha256::digest(plan)[..] {
             return Err(
                 "development sites: plan digest mismatch; rebuild the development bundle".into(),
             );
@@ -743,7 +1078,7 @@ impl SourceMap {
             for value in &mut n {
                 *value = u32::from_le_bytes(take(input, 4)?.try_into().ok()?);
             }
-            if kind > 7
+            if kind > COMPONENT_USE_SITE
                 || !public_path(&path)
                 || n[0] > n[1]
                 || n[2..].contains(&0)
@@ -760,13 +1095,23 @@ impl SourceMap {
                 },
             ))
         };
-        while !input.is_empty() {
+        let mut contract_revision = None;
+        while let Some(&kind) = input.first() {
+            if kind == CONTRACT_REVISION {
+                let revision = input[1..].try_into().map_err(|_| invalid)?;
+                contract_revision = Some(contract_revision_label(revision));
+                break;
+            }
             let (key, site) = read(&mut input).ok_or(invalid)?;
             if entries.insert(key, site).is_some() {
                 return Err(invalid.into());
             }
         }
-        Ok(DevelopmentTable(entries))
+        Ok(DevelopmentTable {
+            plan_digest,
+            entries,
+            contract_revision,
+        })
     }
 }
 
@@ -920,11 +1265,11 @@ mod portable_tests {
         let (writers, failures) = style_writers(&plan, &table);
         assert!(writers > 0 && failures.is_empty());
         let key = *table
-            .0
+            .entries
             .keys()
             .find(|(kind, _)| (3..=5).contains(kind))
             .unwrap();
-        table.0.remove(&key).unwrap();
+        table.entries.remove(&key).unwrap();
         let (seeded_writers, failures) = style_writers(&plan, &table);
         assert_eq!(seeded_writers, writers);
         assert_eq!(failures.len(), 1, "{failures:?}");
@@ -968,7 +1313,7 @@ mod portable_tests {
             let bytes = map.development_table(&plan.encode(), &app).unwrap();
             let table = SourceMap::read_development_table(&bytes, &plan.encode()).unwrap();
             assert!(table
-                .0
+                .entries
                 .values()
                 .any(|s| s.path == "site-kit/index.contract"));
             assert_eq!(compare(&map, &table, &app), Ok(()));
@@ -1033,8 +1378,10 @@ mod portable_tests {
             let table = SourceMap::read_development_table(&bytes, &plan).unwrap();
             assert_eq!(compare(&map, &table, &directory), Ok(()));
             let mut shifted = bytes.clone();
+            let locations_end = shifted.len() - 32 - 33;
+            assert_eq!(shifted[locations_end], CONTRACT_REVISION);
             let mut at = 36;
-            while at < shifted.len() - 32 {
+            while at < locations_end {
                 let len = u32::from_le_bytes(shifted[at + 9..at + 13].try_into().unwrap()) as usize;
                 at += 13 + len;
                 for start in [at, at + 4] {
@@ -1043,6 +1390,7 @@ mod portable_tests {
                 }
                 at += 24;
             }
+            assert_eq!(at, locations_end);
             resign(&mut shifted);
             let shifted = SourceMap::read_development_table(&shifted, &plan).unwrap();
             assert!(

@@ -350,7 +350,7 @@ impl Lowerer<'_> {
         let expanded = closedby.as_deref().unwrap_or(expanded);
         let numeric = controls::range_attrs(tag, control, expanded);
         let expanded = numeric.as_deref().unwrap_or(expanded);
-        // @ref LLP 1084 D1, D3, LLP 1216.000 D2 §4 — a grouped list's sheet,
+        // @ref LLP 1084 D1, D3, LLP 1217.000 D2 §4 — a grouped list's sheet,
         // before its author's rows, and its sections' shape. A non-virtualized
         // `list` containing `section` children structurally derives `inset-grouped`
         // without overloading CSS `appearance`.
@@ -659,7 +659,7 @@ impl Lowerer<'_> {
                 );
             };
             // @ref LLP 1116.007 D3.1 — a symbol by another spelling is its role.
-            let role = (prop == exact_kernel::PropId::ImageSource)
+            let role = (values::prop_syntax(tag, prop) == values::PropSyntax::Symbol)
                 .then(|| crate::symbols::roles(first))
                 .flatten();
             let first = role.as_ref().unwrap_or(first);
@@ -1259,6 +1259,7 @@ impl Lowerer<'_> {
                 origins.as_deref().expect("site origins"),
                 look_sites,
             );
+            site.component_def = self.components.active_def;
             site.omitted = if look_omissions.is_empty() {
                 omitted_readers
             } else {

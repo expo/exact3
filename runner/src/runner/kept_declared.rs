@@ -381,11 +381,15 @@ impl<D: DataSource> Runner<D> {
     /// is asked again at launch. An entry kept for another request (another declaration,
     /// arguments or `with` parameters), or a resource whose gate is closed, shows the
     /// placeholder, and the entry stays for the landing reply to replace. A private session or
-    /// a launch with a presence secret locked shows none.
+    /// a launch with a presence secret locked shows none. A locked launch still forgets an
+    /// account-scoped row's entry, and holds the image's other entries, unshown, so that any
+    /// image the host takes next (after a write to forget an entry the boot found obsolete, or
+    /// this one) keeps them.
     fn seed_kept_declared(&mut self, seeded: &[bool]) {
-        if !self.keeping.modules || self.store.opened_locked() {
+        if !self.keeping.modules {
             return;
         }
+        let locked = self.store.opened_locked();
         let image = D::kept_entry().map_or_else(Vec::new, |kept| (kept.image)(&mut self.data));
         #[cfg(debug_assertions)]
         let counts = D::kept_entry().and_then(|kept| (kept.counts)(&self.data));
@@ -396,14 +400,29 @@ impl<D: DataSource> Runner<D> {
             self.store.count_reads_into(counts.reads.clone());
         }
         // Only this plan's kept resources' entries reach the store (the door refuses an image
-        // holding any other).
+        // holding any other). An account-scoped row's answer can be another account's at this
+        // launch: an entry kept for one is forgotten, never seeded (`kept::account_scoped`).
         let names = kept_image_names(&self.plan);
-        for (name, bytes) in image.into_iter().filter(|(name, _)| names.contains(name)) {
+        let account: Vec<String> = (kept_declared_rows(&self.plan))
+            .filter(|&i| self.account_row(i))
+            .map(|i| kept_name(self.plan.str(self.resource_row(i).name)))
+            .collect();
+        let image: Vec<_> = (image.into_iter())
+            .filter(|(name, _)| names.contains(name))
+            .collect();
+        for (name, bytes) in image {
+            if account.contains(&name) {
+                self.store.forget_unread_kept(&name);
+                continue;
+            }
             #[cfg(debug_assertions)]
             if let Some(counts) = &counts {
                 counts.seeds.set(counts.seeds.get() + 1);
             }
             self.store.seed_kept(&name, bytes);
+        }
+        if locked {
+            return;
         }
         let rows: Vec<usize> = kept_declared_rows(&self.plan).collect();
         for i in rows {
@@ -457,10 +476,11 @@ impl<D: DataSource> Runner<D> {
     /// Keep resource `i`'s landed answer under the key of the request that fetched it,
     /// replacing the entry kept for any other: one entry a resource. A stream's message or a
     /// `no-store` reply is not kept, and leaves the entry as it was; a private session, or one
-    /// whose launch began with a presence secret locked, keeps nothing.
+    /// whose launch began with a presence secret locked, keeps nothing, and neither does an
+    /// account-scoped row, whose answer can be another account's at the next launch.
     fn keep_declared(&mut self, i: usize, args: &[Value], value: &Value, whole: bool) {
         self.answered_waiting(i, args, false);
-        if !whole || !self.keeping.modules || self.store.opened_locked() {
+        if !whole || !self.keeping.modules || self.store.opened_locked() || self.account_row(i) {
             return;
         }
         let name = kept_name(self.plan.str(self.resource_row(i).name));
@@ -510,3 +530,7 @@ impl<D: DataSource> Runner<D> {
 #[cfg(test)]
 #[path = "kept_key_tests.rs"]
 mod key_tests;
+
+#[cfg(test)]
+#[path = "kept_account_tests.rs"]
+mod account_tests;

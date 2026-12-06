@@ -396,3 +396,43 @@ fn an_ios_build_refuses_the_reached_package_at_its_authored_use() {
         );
     }
 }
+
+#[test]
+fn origin_registry_selects_only_the_envelope_and_order_the_product_uses() -> Result<()> {
+    let fixture = include_str!("../../../../contract/tests/fixtures/account/app.contract");
+    let manifest = include_str!("../../../../contract/tests/fixtures/account/app.json");
+    assert_eq!(fixture.matches("order (id)").count(), 1);
+    for (source, account, projected) in [
+        (ORIGIN.into(), false, false),
+        (fixture.into(), true, false),
+        (
+            fixture.replace("order (id)", "order (title desc)"),
+            true,
+            true,
+        ),
+    ] {
+        let app = App::new("origin-links", &source);
+        if account {
+            fs::write(app.0.join("app.json"), manifest).unwrap();
+        }
+        let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
+        let ((header, swift), _) = crate::selection::swift_origin_registry(&compiled.envelope)?;
+        for (needed, link) in [
+            (projected, "projected"),
+            (account && !projected, "account"),
+            (account && projected, "account_projected"),
+        ] {
+            assert_eq!(
+                header.contains(&format!("void exact_origin_links_{link}(void *);")),
+                needed,
+                "{header}"
+            );
+            assert_eq!(
+                swift.contains(&format!("exact_origin_links_{link}(links)")),
+                needed,
+                "{swift}"
+            );
+        }
+    }
+    Ok(())
+}

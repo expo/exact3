@@ -82,14 +82,15 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
         #endif
       }
       if view is SceneBox || view is UILabel,
-        node.flags & (SceneFlag.pressable | SceneFlag.editable) == 0
+        node.flags & (SceneFlag.pressable | SceneFlag.editable) == 0 && !hasGestureBridge(view)
       {
         return nil
       }
     }
   #endif
   if let box = view as? SceneBox, let host = box.host, let n = host.snapshot?.node(UInt32(box.tag)),
-    n.flags & (SceneFlag.pressable | SceneFlag.editable) == 0 && !host.seeded("box-swallows-press")
+    n.flags & (SceneFlag.pressable | SceneFlag.editable) == 0 && !hasGestureBridge(box)
+      && !host.seeded("box-swallows-press")
   {
     return nil
   }
@@ -186,14 +187,22 @@ extension SessionView {
       }
     }
     guard let p: ExactScenePaint = snapshot.row(id, .paint) else {
-      layers.removeValue(forKey: id)?.removeFromSuperlayer()
+      if let layer = layers.removeValue(forKey: id) {
+        paintCache.removeValue(forKey: ObjectIdentifier(layer))
+        poolRemovedLayer(layer)
+      }
+      #if IMAGES
+        (views[id] as? SceneImageView)?.clipCorners(from: nil)
+      #endif
       return
     }
     #if COLOUR_SCOPES
-      let layer = (layers[id] as? ScopedPaintLayer) ?? ScopedPaintLayer()
+      let layer =
+        (layers[id] as? ScopedPaintLayer) ?? (takePooledLayer() as? ScopedPaintLayer)
+        ?? ScopedPaintLayer()
       layer.traitOwner = views[id] ?? placement(id)?.0 ?? self
     #else
-      let layer = layers[id] ?? CALayer()
+      let layer = layers[id] ?? takePooledLayer() ?? CALayer()
     #endif
     layers[id] = layer
     let (frame, scale) = (
@@ -206,6 +215,9 @@ extension SessionView {
       placeLayer(layer, below: view.layer, in: parent)
     }
     paint(p, n.frame.size, on: layer)
+    #if IMAGES
+      (views[id] as? SceneImageView)?.clipCorners(from: layer)
+    #endif
   }
   func mountOrder(_ roots: [UInt32]) -> [UInt32] {
     guard let snapshot = snapshot else { return [] }
@@ -218,7 +230,8 @@ extension SessionView {
       guard seen.insert(id).inserted else { continue }
       result.append(id)
       let raw = snapshot.children(id)
-      if hasPaintOrder && raw.count > 1 {
+      if !paintOrderNodes.isEmpty && raw.count > 1 && raw.contains(where: paintOrderNodes.contains)
+      {
         let children = raw.enumerated().sorted { a, b in
           let x: ExactScenePaintOrder? = snapshot.row(a.element, .paintorder)
           let y: ExactScenePaintOrder? = snapshot.row(b.element, .paintorder)

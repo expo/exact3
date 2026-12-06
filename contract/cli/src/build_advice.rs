@@ -1,8 +1,7 @@
 //! Compilation and advice share a loaded program while retaining separate diagnostics.
 
 use crate::{
-    app_root, compile_loaded, read_source, sources, surface, warning_rank, CompileError,
-    SurfaceFindings, Warned,
+    app_root, read_source, sources, surface, warning_rank, CompileError, SurfaceFindings, Warned,
 };
 use contract_syntax::File;
 use std::path::Path;
@@ -75,7 +74,7 @@ pub fn compile_path_advised(
             ..sources.resolve(e)
         }));
     }
-    let compiled = compile_loaded(
+    let compiled = crate::lowered::compile_loaded(
         path,
         &root,
         file,
@@ -89,8 +88,9 @@ pub fn compile_path_advised(
         warnings.clear();
     }
     warnings.sort_by_key(warning_rank);
+    let compiled = refused.join(compiled);
     Advised {
-        compiled: (refused.join(compiled), warnings),
+        compiled: (compiled, warnings),
         surfaces,
         clocks,
     }

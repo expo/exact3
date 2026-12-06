@@ -295,3 +295,243 @@ fn a_spent_commit_refusal_completes_the_app_call_probes() {
     assert!(results.coverage().starts_with("1 app-call schedules, 1 late, 1 duplicate"));
     assert!(results.violation.is_none(), "{:?}", results.violation);
 }
+
+#[test]
+fn a_shared_failure_view_reads_the_callers_guard_and_names_its_own_id() {
+    let dir = replay::Dir(replay::fresh().unwrap());
+    let app = dir.0.join("app.contract");
+    std::fs::write(
+        &app,
+        r#"shape Item
+  title: string
+source load(id: string) as shape Item
+  url "https://fixture.example/{id}"
+component App
+  resource item = load("a") as shape Item else empty()
+  view
+    column
+      Badge(id="normal")
+      if failed(item)
+        column
+          Badge(id="failure")
+component Badge
+  props
+    id: string
+  view
+    text id testId=id
+"#,
+    )
+    .unwrap();
+    let compiled = Compiled::new(&app).unwrap();
+    let plan = compiled.plan();
+    assert_eq!(plan.component_uses.len(), 2);
+    let target = crate::failure_view::Target::of(plan, "item").unwrap();
+    let mut engine = Interim::compiled(&compiled, crate::SESSION).unwrap();
+    engine.open("/").unwrap();
+    let schema = crate::key::Schema::of(plan);
+    let work = engine.take_work().pop().unwrap();
+    assert!(!crate::failure_view::failure_read(&mut engine, target, schema).unwrap());
+    assert_eq!(
+        engine.deliver(
+            &work.capability,
+            Reply::Failed {
+                kind: exact_engine_api::FailureKind::Network,
+                message: "fixture offline".into()
+            }
+        ),
+        exact_engine_api::Verdict::Accepted
+    );
+    assert!(crate::failure_view::failure_read(&mut engine, target, schema).unwrap());
+    assert_eq!(crate::failure_view::witness(plan, target).as_deref(), Some("failure"));
+}
+
+#[test]
+fn a_shared_failure_view_resolves_its_guard_through_the_call_argument() {
+    let dir = replay::Dir(replay::fresh().unwrap());
+    let app = dir.0.join("app.contract");
+    let source = r#"shape Item
+  title: string
+source load(id: string) as shape Item
+  url "https://fixture.example/{id}"
+component App
+  resource item = load("a") as shape Item else empty()
+  view
+    column
+      Badge(id="normal", show=true)
+      Badge(id="failure", show=failed(item))
+component Badge
+  props
+    id: string
+    show: bool
+  view
+    column
+      GUARD
+"#;
+    for guard in [
+        "if show\n        text id testId=id",
+        concat!(
+            "match some(show)\n",
+            "        case some(flag)\n",
+            "          if flag\n",
+            "            text id testId=id\n",
+            "        case none\n",
+            "          text \"No flag\"",
+        ),
+    ] {
+        std::fs::write(&app, source.replace("GUARD", guard)).unwrap();
+        let compiled = Compiled::new(&app).unwrap();
+        let plan = compiled.plan();
+        assert_eq!(plan.component_uses.len(), 2);
+        let target = crate::failure_view::Target::of(plan, "item").unwrap();
+        let mut engine = Interim::compiled(&compiled, crate::SESSION).unwrap();
+        engine.open("/").unwrap();
+        let schema = crate::key::Schema::of(plan);
+        let work = engine.take_work().pop().unwrap();
+        assert!(!crate::failure_view::failure_read(&mut engine, target, schema).unwrap());
+        assert_eq!(
+            engine.deliver(
+                &work.capability,
+                Reply::Failed {
+                    kind: exact_engine_api::FailureKind::Network,
+                    message: "fixture offline".into()
+                }
+            ),
+            exact_engine_api::Verdict::Accepted
+        );
+        assert!(crate::failure_view::failure_read(&mut engine, target, schema).unwrap());
+        assert_eq!(
+            crate::failure_view::witness(plan, target).as_deref(),
+            Some("failure"),
+            "{guard}"
+        );
+    }
+}
+
+#[test]
+fn complete_failure_reproduction_and_program_expansion_omit_caller_records() {
+    use exact_session::api::{Answer, Op};
+    use exact_session::client::Client;
+    use exact_session::test_driver::CompileMode;
+
+    for count in [50, 400] {
+        let dir = replay::Dir(replay::fresh().unwrap());
+        let entry = dir.0.join("app.contract");
+        let mut source = String::from(
+            r#"shape Item
+  title: string
+source load() as shape Item
+  url "https://fixture.example/"
+component App
+  resource item = load() as shape Item else empty()
+  view
+    column
+      if item.title == "Loaded"
+        if failed(item)
+          text "Failed" testId="failure"
+"#,
+        );
+        for id in 0..count {
+            source += &format!("      Badge(id=\"badge-{id}\")\n");
+        }
+        source += "component Badge\n  props\n    id: string\n  view\n    text id testId=id\n";
+        std::fs::write(&entry, source).unwrap();
+        let start = Instant::now();
+        let (_, expanded) = crate::verification_program(&dir.0).unwrap();
+        let (_, development) = contract::load_program(&entry).unwrap();
+        assert_eq!(expanded.instances.len(), count + 1);
+        assert_eq!(expanded.root, development.root);
+        for (verified, authored) in expanded.instances.iter().zip(development.instances.iter()) {
+            assert_eq!(verified.component, authored.component);
+            assert_eq!(verified.parent, authored.parent);
+        }
+        assert_eq!(development.instances.iter().filter(|i| i.span.is_some()).count(), count);
+        let expanded_callers = expanded.instances.iter().filter(|i| i.span.is_some()).count();
+        assert_eq!(expanded_callers, 0, "verification program expansions omit caller spans");
+
+        let compiled = Compiled::for_verification(&entry).unwrap();
+        let plan = compiled.plan();
+        assert_eq!(plan.component_uses.len(), count);
+        let projection = Projection::new(plan).unwrap();
+        let journal = Journal::default();
+        let context = walk::Context::new("", &journal, &projection, plan);
+        let options = Options { depth: 0, budget: 1, ..Options::default() };
+        let make = || Interim::compiled(&compiled, crate::SESSION);
+        let walked =
+            walk::walk(&make, &mut World::new(None), &["/".into()], &context, &options).unwrap();
+        assert_eq!(walked.requests.candidates.len(), 5);
+        let candidate = &walked.requests.candidates[0];
+        let counts = std::cell::RefCell::new(Vec::new());
+        let read = |client: &Client| {
+            let mut callers = 0;
+            let mut declaration = None;
+            for id in 0..count {
+                let Answer::PublishedSite(Ok((file, site, _))) = client
+                    .call(Op::PublishedSite(format!("badge-{id}")))
+                    .map_err(|error| error.message)?
+                else {
+                    return Err(format!("badge-{id} has no declaration"));
+                };
+                assert_eq!(file, "app.contract");
+                assert_eq!(*declaration.get_or_insert(site.source.clone()), site.source);
+                callers += usize::from(site.instance.is_some());
+            }
+            counts.borrow_mut().push(callers);
+            Ok(())
+        };
+        let carrying = exact_session::built_carrier();
+        for (seeded, expected) in [(false, [0, 0]), (true, [count, 0])] {
+            counts.borrow_mut().clear();
+            let base = |path: &[walk::Input], panics| {
+                if seeded {
+                    replay::replay_observed(
+                        &dir.0,
+                        carrying.clone(),
+                        (path, panics),
+                        ("", &journal),
+                        (None, CompileMode::Development),
+                        read,
+                    )
+                } else {
+                    replay::replay(
+                        &dir.0,
+                        carrying.clone(),
+                        (path, panics),
+                        ("", &journal),
+                        None,
+                        read,
+                    )
+                }
+            };
+            let replayed = candidate
+                .reproduce_observed(&base, &dir.0, carrying.clone(), &context, candidate.kind, read)
+                .unwrap();
+            assert!(serde_json::to_value(replayed).unwrap()["test_contract"]
+                .as_str()
+                .unwrap()
+                .contains("expect tree has"));
+            let actual = counts.borrow();
+            assert_eq!(actual.as_slice(), expected);
+            let accepted = expanded_callers + actual.iter().sum::<usize>() == 0;
+            assert_eq!(accepted, !seeded);
+            println!("{count} uses: {expanded_callers} expansion, {} base and {} witness caller records in {:?}",
+                actual[0], actual[1], start.elapsed());
+        }
+    }
+}
+
+#[test]
+fn verify_refuses_an_origin_collection_app_naming_the_tests_that_reach_its_writer() {
+    let dir = replay::Dir(replay::fresh().unwrap());
+    let fixture =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/origin-notes");
+    for name in ["app.contract", "app.json"] {
+        std::fs::copy(fixture.join(name), dir.0.join(name)).unwrap();
+    }
+    let refused = crate::verify(&dir.0, &Options::default(), exact_session::built_carrier(), None);
+    let Err(crate::Refusal::NoApp(message)) = refused else {
+        panic!("an origin collection app is refused before the walk");
+    };
+    assert!(message.contains("lower-collection-port"), "{message}");
+    assert!(message.contains("exact test"), "{message}");
+    assert!(!dir.0.join(".exact/data").exists());
+}

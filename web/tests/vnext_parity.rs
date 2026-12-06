@@ -1,5 +1,5 @@
 //! End-to-end Rust VM + Static Web JS (`P11` & `P9`) parity tests for Contract vNext Slice 2
-//! (`LLP 1216.000` D5): `.reduce`, `pow`, `sqrt`, `parseJson<T>`, `Map<K, V>`, `Set<T>`,
+//! (`LLP 1217.000` D5): `.reduce`, `pow`, `sqrt`, `parseJson<T>`, `Map<K, V>`, `Set<T>`,
 //! composable `style`, conditional handlers, and zero-byte cost on `apps/hello`.
 
 use std::path::PathBuf;

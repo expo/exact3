@@ -215,7 +215,22 @@ export function readManifest(dir, name) {
   let parsed;
   try { parsed = parseManifest(readFileSync(path, 'utf8')); }
   catch (error) { throw new Error(`${path}: ${error.message}`); }
-  const problems = validate(parsed, schema(), '', schema()).filter(p => !/^host\.(ios|macos|android|linux|windows)[.:]/.test(p));
+  const manifestSchema = schema();
+  const authSchema = manifestSchema.properties.auth.oneOf.find(
+    form => form.properties.kind?.enum.includes(parsed?.auth?.kind),
+  );
+  const selected = authSchema
+    ? { ...manifestSchema, properties: { ...manifestSchema.properties, auth: authSchema } }
+    : manifestSchema;
+  const problems = validate(parsed, selected, '', manifestSchema).filter(p => !/^host\.(ios|macos|android|linux|windows)[.:]/.test(p));
+  if (authSchema) {
+    for (const key of ['issuer', 'authorizationEndpoint', 'tokenEndpoint']) {
+      const endpoint = parsed.auth[key];
+      if (typeof endpoint === 'string' && !URL.canParse(endpoint)) {
+        problems.push(`auth.${key}: use an absolute HTTPS URL or a loopback HTTP URL`);
+      }
+    }
+  }
   problems.push(...webHeadProblems(parsed), ...webCspProblems(parsed), ...appIconProblems(parsed, dir), ...shareTargetProblems(parsed), ...protocolHandlerProblems(parsed));
   if (problems.length) throw new Error(`${path} does not conform to tools/browser/app.schema.json:\n  ${problems.join('\n  ')}`);
   return { host: {}, deploy: {}, ...parsed };

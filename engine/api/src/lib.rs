@@ -235,6 +235,22 @@ pub enum Answered {
 pub struct Site {
     pub source: Source,
     pub tokens: Vec<(String, String)>,
+    /// The Contract files captured by the mounted development table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract_revision: Option<String>,
+    /// The use site when this node comes from a shared component body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<ComponentUseSource>,
+}
+
+/// The authored call site of a mounted shared body.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComponentUseSource {
+    pub use_id: u32,
+    pub source: Source,
+    /// The caller's public path in the mounted development table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 /// A node of the current scene, named across turns by the plan site that made it and the
 /// keys of the rows it is in, outermost first; development only. `node` is the engine's
@@ -242,6 +258,8 @@ pub struct Site {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mounted {
     pub site: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_id: Option<u32>,
     pub keys: Option<Vec<String>>,
     pub node: Option<Node>,
     pub test_id: Option<String>,

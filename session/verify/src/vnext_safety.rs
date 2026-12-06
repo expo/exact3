@@ -1,5 +1,5 @@
 //! Zero-annotation UI safety checks and replayable `.test.contract` counterexamples
-//! (`LLP 1216.000` D6).
+//! (`LLP 1217.000` D6).
 //!
 //! Runs four structural checks directly over a compiled [`exact_plan::Plan`] without requiring
 //! author annotations:
@@ -19,7 +19,7 @@ use exact_runner::{
     Viewport,
 };
 
-/// One of the four zero-annotation UI safety properties (`LLP 1216.000` D6).
+/// One of the four zero-annotation UI safety properties (`LLP 1217.000` D6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SafetyProperty {
     /// Cancelled or superseded async replies cannot land stale writes.

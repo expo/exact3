@@ -1,4 +1,4 @@
-//! End-to-end tests for Contract vNext Slice 3 (`LLP 1216.000` D3/D4/D5, `LLP 1191` S4b):
+//! End-to-end tests for Contract vNext Slice 3 (`LLP 1217.000` D3/D4/D5, `LLP 1191` S4b):
 //! `api` transport groups, inferred resource shapes, unordered clauses, scalar `empty(val)`,
 //! closed mutation lifecycle (`latest`, `drop`, `on ok/failed/cancelled`, `cancel`, `is Ok|Pending|Failed|Idle|Cancelled`),
 //! task enhancements (`immediate=true`, bounded dynamic `after(expr)`, inline & direct `send` bodies),

@@ -180,7 +180,7 @@ impl<D: DataSource> Runner<D> {
             // an unqueued send does (`unsent`); `data_ready` scans again.
             let ready = self.data.ready()
                 || self.queues.waiting[m].front().is_some_and(|w| {
-                    exact_plan::runner_owned_source(&w.source) || self.source_ready(&w.source)
+                    exact_plan::host_owned_source(&w.source) || self.source_ready(&w.source)
                 });
             if self.queues.waits(m) && self.idle(m) && ready {
                 self.trace_branch("arm/head");

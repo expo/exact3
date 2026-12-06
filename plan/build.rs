@@ -458,12 +458,6 @@ fn main() {
         .map(|t| format!("Vec<{}Row>", pascal(&t.name)))
         .collect::<Vec<_>>()
         .join(", ");
-    let digest = format_digest::base_digest(value.clone());
-    let extended_digest = format_digest::extended_digest(value.clone());
-    let components_digest = format_digest::components_digest(value.clone());
-    let vnext_digest = format_digest::vnext_digest(value.clone());
-    let vnext_components_digest = format_digest::digest(value);
-
     let mut w = String::new();
     let _ = writeln!(
         w,
@@ -475,47 +469,7 @@ fn main() {
         "use crate::{{Bytes, Code, CodeError, IconPathId, PlanError, StrId}};"
     );
     let _ = writeln!(w);
-    let _ = writeln!(w, "/// Compatibility digest of the base plan format.");
-    let _ = writeln!(w, "pub const FORMAT_DIGEST: u64 = {digest:#018x};");
-    let _ = writeln!(
-        w,
-        "/// Compatibility digest including the optional list-maxima extension."
-    );
-    let _ = writeln!(
-        w,
-        "pub const EXTENDED_FORMAT_DIGEST: u64 = {extended_digest:#018x};"
-    );
-    let _ = writeln!(
-        w,
-        "/// Compatibility digest including the compiled-component extension."
-    );
-    let _ = writeln!(
-        w,
-        "pub const COMPONENTS_FORMAT_DIGEST: u64 = {components_digest:#018x};"
-    );
-    let _ = writeln!(
-        w,
-        "/// Compatibility digest including vNext opcodes/stdlib (`LLP 1216.000`)."
-    );
-    let _ = writeln!(
-        w,
-        "pub const VNEXT_FORMAT_DIGEST: u64 = {vnext_digest:#018x};"
-    );
-    let _ = writeln!(
-        w,
-        "/// Compatibility digest including both compiled-component and vNext extensions."
-    );
-    let _ = writeln!(
-        w,
-        "pub const VNEXT_COMPONENTS_FORMAT_DIGEST: u64 = {vnext_components_digest:#018x};"
-    );
-    let _ = writeln!(w, "/// The format version the digest was computed under.");
-    let _ = writeln!(
-        w,
-        "pub const FORMAT_VERSION: u32 = {};",
-        schema.format_version
-    );
-    let _ = writeln!(w);
+    format_digest::emit_digests(&mut w, value, schema.format_version);
 
     // ---- enums ------------------------------------------------------------
     let mut enums: Vec<(&String, &Vec<String>)> = schema.enums.iter().collect();
@@ -1486,4 +1440,41 @@ fn main() {
     );
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("format.rs");
     std::fs::write(out, w).unwrap();
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccountOrigin {
+    account_origin_frame: [String; 3],
+    account_origin_policies: BTreeMap<String, u8>,
+    account_origin_part: Vec<Field>,
+}
+
+fn generate_account_origin(dir: &Path, table: AccountOrigin, digest: u64) {
+    let [header, blocks @ ..] = table.account_origin_frame.each_ref().map(String::as_str);
+    assert_eq!(header, "digest:u64");
+    let order = blocks.map(|block| match block {
+        "settings:bytes32" => 0,
+        "origin_envelope:bytes32" => 1,
+        _ => panic!("unknown account origin frame block {block}"),
+    });
+    assert_ne!(order[0], order[1]);
+    let policies = table.account_origin_policies;
+    assert_eq!(policies.len(), 1);
+    let mut out = format!(
+        "/// The digest of an account origin envelope.\n\
+         pub const ACCOUNT_ORIGIN_DIGEST: u64 = {digest:#018x};\n\
+         /// Seal an account's sole-copy rows at sign-out.\n\
+         pub const ACCOUNT_POLICY_KEEP_SEALED: u8 = {};\n\
+         const ACCOUNT_BLOCK_ORDER: [usize; 2] = {order:?};\n",
+        policies["keep_sealed"]
+    );
+    collection::write_codec(
+        &mut out,
+        "AccountPartition",
+        &table.account_origin_part,
+        &[],
+    );
+    std::fs::write(dir.join("account_collection.rs"), out)
+        .expect("write the account origin format");
 }

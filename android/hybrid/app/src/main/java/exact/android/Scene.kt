@@ -2,6 +2,7 @@ package exact.android
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.RenderNode
 import android.text.StaticLayout
 import android.util.LruCache
@@ -36,7 +37,16 @@ const val FIT_COVER = 2
 const val FIT_NONE = 3
 const val FIT_SCALE_DOWN = 4
 
-class SceneNode(val id: Int) {
+const val MASK_GEOM = 1 shl 0
+const val MASK_PAINT = 1 shl 1
+const val MASK_TEXT_STYLE = 1 shl 2
+const val MASK_CLIP = 1 shl 3
+const val MASK_SCROLL = 1 shl 4
+const val MASK_CHILDREN = 1 shl 5
+const val MASK_TEXT_STR = 1 shl 6
+const val MASK_META_STR = 1 shl 7
+
+class SceneNode(var id: Int) {
     var generation: Int = 0
     var kind: Int = KIND_BOX
     var role: Int = 0
@@ -96,15 +106,43 @@ class SceneNode(val id: Int) {
     var renderNode: RenderNode? = null
     var renderDirty: Boolean = true
 
-    // Cached StaticLayout for text nodes.
+    // Cached StaticLayout & single-line fast-path metrics for text nodes.
     var cachedLayout: StaticLayout? = null
     var cachedLayoutWidthPx: Int = -1
+    var singleLineState: Int = 0 // 0=unknown, 1=single-line drawText, 2=needs StaticLayout
+    var singleLineWidthPx: Float = 0f
+
+    // Cached BitmapShader for rounded image nodes.
+    var cachedShader: BitmapShader? = null
+    var cachedShaderBmp: Bitmap? = null
+    var cachedShaderW: Float = -1f
+    var cachedShaderH: Float = -1f
+    var cachedShaderFit: Int = -1
 
     val isScrollable: Boolean get() = (flags and FLAG_SCROLLS) != 0
     val isPressable: Boolean get() = (flags and FLAG_PRESSABLE) != 0
     val isEditable: Boolean get() = (flags and FLAG_EDITABLE) != 0 || kind == KIND_FIELD
     val isDisabled: Boolean get() = (flags and FLAG_DISABLED) != 0
     val maxScrollY: Float get() = (contentHeight - height).coerceAtLeast(0f)
+
+    fun reset(newId: Int) {
+        id = newId
+        generation = 0; kind = KIND_BOX; role = 0; flags = 0; parentId = 0
+        x = 0f; y = 0f; width = 0f; height = 0f
+        bgColor = 0; borderTop = 0f; borderRight = 0f; borderBottom = 0f; borderLeft = 0f
+        borderColorTop = 0; borderColorRight = 0; borderColorBottom = 0; borderColorLeft = 0
+        radiusTL = 0f; radiusTR = 0f; radiusBR = 0f; radiusBL = 0f
+        textColor = 0; fontSize = 0f; fontWeight = 400; lineHeight = 0f
+        textAlign = 0; tabularNums = false; opacity = 1f; objectFit = FIT_FILL
+        clipEnabled = false; clipX = 0f; clipY = 0f; clipW = 0f; clipH = 0f
+        contentWidth = 0f; contentHeight = 0f
+        quietLo = Float.POSITIVE_INFINITY; quietHi = Float.NEGATIVE_INFINITY
+        inert = false; children = EMPTY_INTS
+        text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""
+        scrollY = 0f; renderDirty = true
+        cachedLayout = null; cachedLayoutWidthPx = -1; singleLineState = 0; singleLineWidthPx = 0f
+        cachedShader = null; cachedShaderBmp = null; cachedShaderW = -1f; cachedShaderH = -1f; cachedShaderFit = -1
+    }
 
     companion object {
         val EMPTY_INTS = IntArray(0)
@@ -120,9 +158,27 @@ class SceneState {
     val editableIds = HashSet<Int>(8)
     val scrollableIds = HashSet<Int>(8)
     val scrollAncestors = HashSet<Int>(32)
+    var editableChanged: Boolean = true
 
     private val dirtyVisual = ArrayList<Int>(64)
     private val dirtyPos = ArrayList<Int>(64)
+    private val nodePool = ArrayList<SceneNode>(256)
+    private var utf8Scratch = ByteArray(256)
+
+    private fun obtainNode(id: Int): SceneNode {
+        val last = nodePool.size - 1
+        return if (last >= 0) nodePool.removeAt(last).also { it.reset(id) } else SceneNode(id)
+    }
+
+    private fun recycleNode(node: SceneNode) {
+        if (nodePool.size < 512) {
+            node.cachedLayout = null
+            node.cachedShader = null
+            node.cachedShaderBmp = null
+            node.children = SceneNode.EMPTY_INTS
+            nodePool.add(node)
+        }
+    }
 
     fun applyDelta(bytes: ByteArray) {
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -139,7 +195,11 @@ class SceneState {
         val renewedCount = buf.int
         val renewedIds = IntArray(renewedCount) { buf.int }
 
+        editableChanged = whole
+        var scrollableTopologyChanged = whole
+
         if (whole) {
+            for (old in nodes.values) recycleNode(old)
             nodes.clear()
             imageNodesByUrl.clear()
             editableIds.clear()
@@ -148,10 +208,13 @@ class SceneState {
         } else {
             for (id in removedIds) {
                 val old = nodes.remove(id)
-                editableIds.remove(id)
-                scrollableIds.remove(id)
-                if (old != null && old.imageUrl.isNotEmpty()) {
-                    imageNodesByUrl[old.imageUrl]?.remove(id)
+                if (editableIds.remove(id)) editableChanged = true
+                if (scrollableIds.remove(id)) scrollableTopologyChanged = true
+                if (old != null) {
+                    if (old.imageUrl.isNotEmpty()) {
+                        imageNodesByUrl[old.imageUrl]?.remove(id)
+                    }
+                    recycleNode(old)
                 }
             }
         }
@@ -171,12 +234,14 @@ class SceneState {
         val nodeCount = buf.int
         for (i in 0 until nodeCount) {
             val id = buf.int
+            val mask = buf.get().toInt() and 0xFF
             val existing = nodes[id]
             val isNew = existing == null
-            val node = existing ?: SceneNode(id).also { nodes[id] = it }
+            val node = existing ?: obtainNode(id).also { nodes[id] = it }
 
             val oldKind = node.kind
             val oldFlags = node.flags
+            val oldParent = node.parentId
             val oldX = node.x
             val oldY = node.y
             val oldW = node.width
@@ -212,74 +277,98 @@ class SceneState {
             val oldText = node.text
             val oldUrl = node.imageUrl
 
-            node.generation = buf.int
-            node.kind = buf.get().toInt() and 0xFF
-            node.role = buf.get().toInt() and 0xFF
-            node.flags = buf.int
-            node.parentId = buf.int
-            node.x = buf.float
-            node.y = buf.float
-            node.width = buf.float
-            node.height = buf.float
-
-            node.bgColor = buf.int
-            node.borderTop = buf.float
-            node.borderRight = buf.float
-            node.borderBottom = buf.float
-            node.borderLeft = buf.float
-            node.borderColorTop = buf.int
-            node.borderColorRight = buf.int
-            node.borderColorBottom = buf.int
-            node.borderColorLeft = buf.int
-            node.radiusTL = buf.float
-            node.radiusTR = buf.float
-            node.radiusBR = buf.float
-            node.radiusBL = buf.float
-
-            node.textColor = buf.int
-            node.fontSize = buf.float
-            node.fontWeight = buf.short.toInt() and 0xFFFF
-            node.lineHeight = buf.float
-            node.textAlign = buf.get().toInt() and 0xFF
-            node.tabularNums = buf.get().toInt() != 0
-            node.opacity = buf.float
-            node.objectFit = buf.get().toInt() and 0xFF
-
-            node.clipEnabled = buf.get().toInt() != 0
-            node.clipX = buf.float
-            node.clipY = buf.float
-            node.clipW = buf.float
-            node.clipH = buf.float
-
-            node.contentWidth = buf.float
-            node.contentHeight = buf.float
-            node.quietLo = buf.float
-            node.quietHi = buf.float
-            node.inert = buf.get().toInt() != 0
-
-            val childCount = buf.int
-            val newChildren = if (childCount == 0) {
-                SceneNode.EMPTY_INTS
-            } else {
-                IntArray(childCount) { buf.int }
-            }
-            val childrenChanged = isNew || !oldChildren.contentEquals(newChildren)
-            if (childrenChanged) {
-                node.children = newChildren
+            if ((mask and MASK_GEOM) != 0) {
+                node.generation = buf.int
+                node.kind = buf.get().toInt() and 0xFF
+                node.role = buf.get().toInt() and 0xFF
+                node.flags = buf.int
+                node.parentId = buf.int
+                node.x = buf.float
+                node.y = buf.float
+                node.width = buf.float
+                node.height = buf.float
+                node.inert = buf.get().toInt() != 0
             }
 
-            node.text = readUtf8(buf)
-            node.label = readUtf8(buf)
-            node.testId = readUtf8(buf)
-            node.imageUrl = readUtf8(buf)
-            node.placeholder = readUtf8(buf)
+            if ((mask and MASK_PAINT) != 0) {
+                node.bgColor = buf.int
+                node.borderTop = buf.float
+                node.borderRight = buf.float
+                node.borderBottom = buf.float
+                node.borderLeft = buf.float
+                node.borderColorTop = buf.int
+                node.borderColorRight = buf.int
+                node.borderColorBottom = buf.int
+                node.borderColorLeft = buf.int
+                node.radiusTL = buf.float
+                node.radiusTR = buf.float
+                node.radiusBR = buf.float
+                node.radiusBL = buf.float
+            }
 
-            if (node.isEditable) editableIds.add(id) else editableIds.remove(id)
+            if ((mask and MASK_TEXT_STYLE) != 0) {
+                node.textColor = buf.int
+                node.fontSize = buf.float
+                node.fontWeight = buf.short.toInt() and 0xFFFF
+                node.lineHeight = buf.float
+                node.textAlign = buf.get().toInt() and 0xFF
+                node.tabularNums = buf.get().toInt() != 0
+                node.opacity = buf.float
+                node.objectFit = buf.get().toInt() and 0xFF
+            }
+
+            if ((mask and MASK_CLIP) != 0) {
+                node.clipEnabled = buf.get().toInt() != 0
+                node.clipX = buf.float
+                node.clipY = buf.float
+                node.clipW = buf.float
+                node.clipH = buf.float
+            }
+
+            if ((mask and MASK_SCROLL) != 0) {
+                node.contentWidth = buf.float
+                node.contentHeight = buf.float
+                node.quietLo = buf.float
+                node.quietHi = buf.float
+            }
+
+            var childrenChanged = isNew
+            if ((mask and MASK_CHILDREN) != 0) {
+                val childCount = buf.int
+                val newChildren = if (childCount == 0) {
+                    SceneNode.EMPTY_INTS
+                } else {
+                    IntArray(childCount) { buf.int }
+                }
+                childrenChanged = isNew || !oldChildren.contentEquals(newChildren)
+                if (childrenChanged) {
+                    node.children = newChildren
+                }
+            }
+
+            if ((mask and MASK_TEXT_STR) != 0) {
+                node.text = readUtf8(buf)
+            }
+            if ((mask and MASK_META_STR) != 0) {
+                node.label = readUtf8(buf)
+                node.testId = readUtf8(buf)
+                node.imageUrl = readUtf8(buf)
+                node.placeholder = readUtf8(buf)
+            }
+
+            if (node.isEditable) {
+                editableIds.add(id)
+                editableChanged = true
+            } else if (editableIds.remove(id)) {
+                editableChanged = true
+            }
             if (node.isScrollable) {
-                scrollableIds.add(id)
+                if (scrollableIds.add(id) || oldParent != node.parentId) scrollableTopologyChanged = true
                 node.scrollY = node.scrollY.coerceIn(0f, node.maxScrollY)
-            } else {
-                scrollableIds.remove(id)
+            } else if (scrollableIds.remove(id)) {
+                scrollableTopologyChanged = true
+            } else if (oldParent != node.parentId && scrollAncestors.contains(id)) {
+                scrollableTopologyChanged = true
             }
 
             if (isNew ||
@@ -293,6 +382,12 @@ class SceneState {
                 oldW != node.width
             ) {
                 node.cachedLayout = null
+                node.singleLineState = 0
+            }
+
+            if (oldUrl != node.imageUrl || oldW != node.width || oldH != node.height || oldObjectFit != node.objectFit) {
+                node.cachedShader = null
+                node.cachedShaderBmp = null
             }
 
             if (oldUrl != node.imageUrl) {
@@ -346,16 +441,17 @@ class SceneState {
             }
         }
 
-        // Maintain the tiny set of ancestors above any scrollable node so static chrome panels
-        // outside scrollable branches can safely reuse their HWUI RenderNodes across scroll frames.
-        scrollAncestors.clear()
-        for (sid in scrollableIds) {
-            var cur = nodes[sid]?.parentId ?: 0
-            var steps = 0
-            while (cur != 0 && steps < 64) {
-                if (!scrollAncestors.add(cur)) break
-                cur = nodes[cur]?.parentId ?: 0
-                steps++
+        // Maintain the tiny set of ancestors above any scrollable node only when scroll topology changes.
+        if (scrollableTopologyChanged) {
+            scrollAncestors.clear()
+            for (sid in scrollableIds) {
+                var cur = nodes[sid]?.parentId ?: 0
+                var steps = 0
+                while (cur != 0 && steps < 64) {
+                    if (!scrollAncestors.add(cur)) break
+                    cur = nodes[cur]?.parentId ?: 0
+                    steps++
+                }
             }
         }
 
@@ -402,9 +498,11 @@ class SceneState {
     private fun readUtf8(buf: ByteBuffer): String {
         val len = buf.int
         if (len <= 0) return ""
-        val bytes = ByteArray(len)
-        buf.get(bytes)
-        return String(bytes, StandardCharsets.UTF_8)
+        if (len > utf8Scratch.size) {
+            utf8Scratch = ByteArray(len.coerceAtLeast(utf8Scratch.size * 2))
+        }
+        buf.get(utf8Scratch, 0, len)
+        return String(utf8Scratch, 0, len, StandardCharsets.UTF_8)
     }
 }
 

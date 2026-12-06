@@ -53,6 +53,9 @@ check = "cargo test -p exact-agent-mcp"
 seeded = "cargo test -p exact-agent-mcp seeded_"
 interface = "agent/mcp/src/lib.rs"
 ceiling = 1600
+grow = [
+  [1070, "Add verified approval diffs, isolated commit audits, session budgets, cursor-safe queries, exact://context validation, field redaction, and standalone manifest runner (LLP 1216.000/001/002)."],
+]
 
 [[piece]]
 path = "web"
@@ -75,6 +78,8 @@ grow = [
   [15, "Reconcile web ceiling after merging inline emphasis runs from main"],
   [1050, "Compile per-app Web typed route codec, non-precommit protocol, cold/keyed/typed launch sets, reset, and P9 checks (LLP 1212 D4)."],
   [64, "Add opt-in .well-known/exact-agent.json static web sidecar emission and tests (LLP 1213.001 D3)."],
+  [64, "Reconcile web ceiling after merging main and adding lazy composite virtualized list windows, slot scope retirement, and shape-matched DOM slot reuse."],
+  [154, "Add Contract vNext expression opcodes, native mutation failure hooks, and parity tests (LLP 1217.000 D4/D5)."],
 ]
 
 [[piece]]
@@ -86,7 +91,8 @@ ceiling = 7750
 grow = [
   [14, "Add exact fmt and exact check CLI verbs for Beta table-generated editor basics (LLP 1209.009 D3)."],
   [226, "Add exact setup, build, push, symbolicate, and migrate verbs for LLP 1209.002/004/008."],
-  [238, "Add exact edit lossless CST verb, exact check --same-plan/--against/--hot-classify/--strict-vnext, and exact migrate --vnext (LLP 1216.000 D6)."],
+  [14, "Wire opt-in --agent-manifest flag into exact --static-web build (LLP 1216.002 D1)."],
+  [238, "Add exact edit lossless CST verb, exact check --same-plan/--against/--hot-classify/--strict-vnext, and exact migrate --vnext (LLP 1217.000 D6)."],
 ]
 
 [[piece]]
@@ -140,6 +146,14 @@ grow = [
   [42, "Track symlink components using symlink-only metadata and read_link targets so sibling file churn in symlinked target directories never causes false refusals."],
   [3, "Watch toolchain/device/release.toml directory and symlink chain in ReadFiles::read."],
   [44, "Reconcile apple headroom shared with main and move app_product to products.rs to keep build.rs under 1,500 lines."],
+  [30, "Wire Table::Gesture side-table text lookup, SessionView gestureFace, RowRecycle reset, and optional bridge attachment helper (LLP 1215.002)."],
+  [172, "Wire live UIKit transform and CADisplayLink sampling in GestureBridge and on-demand gestures staticlib in apple/tool (LLP 1215.002)."],
+  [24, "Allow gesture-attached SceneBox hit-testing via hasGestureBridge, enable multitouch on attached gesture views, and skip prebuilt catalogue check for on-demand gesture builds (LLP 1215.002)."],
+  [112, "Merging main meets the account lane's 411 qualified lines (account admission, origin start refusals, selection); this pass adds none."],
+  [7, "Check the mounted Contract revision before resolving a native position."],
+  [14, "Merge with main: the native-position revision check and main's Apple growth both used the base's 146 unused lines; this lane's part is 14."],
+  [30, "Clip image views to painted corner geometry and match partial-shape children during virtualized row reuse."],
+  [254, "Add launch-set HTTP preloading in apple/transport, cross-revision view/layer pooling, and per-container stacking prefix/suffix ordering."],
 ]
 
 [[piece]]
@@ -155,7 +169,20 @@ grow = [
     [28, "Check the session directory before attaching and keep each recorded reply with its ticket."],
     [15, "Refuse relative data paths, special files and dangling links before startup creates anything."],
     [170, "Merge main: both sides spent the 246 lines the row held below its base, 157 over; 12 refuse a symbolic link to nothing among a data path's missing ancestors, and 1 lists the VM's logging table among the runtime's statics."],
-    [530, "Add zero-annotation UI safety verifier with replayable .test.contract counterexamples in session/verify/src/vnext_safety.rs and Map/Set symmetry arms (LLP 1216.000 D6)."],
+    [43, "Wire account-scoped origin startup, admission, and carrier handoff after merging main (LLP 1172.026.006)."],
+    [149, "Checked component argument edits keep the authored use through selection and replay."],
+    [186, "Held selections retain the caller revision and typed edits replay their checked declaration addresses."],
+    [119, "Held shared selections check the source graph and verification replay omits caller locations."],
+    [163, "Shared lookup checks publication revisions, refusals name public sources, and verification replay omits caller locations."],
+    [214, "Bind lookup to the active carrier and rebind held selections using their saved caller text."],
+    [108, "Resolve lookups at the mounted carrier and retain proof of enclosing callers across source revisions."],
+    [121, "Prove authored identity across revisions and rebind mounted ordinals in one traversal."],
+    [50, "Check the mounted source snapshot and resolve held callers independently of visibility."],
+    [82, "Bind selections to the mounted plan and preserve verification capture through collection replay."],
+    [143, "Held edits prove their node and keep their own selection, replay cites mounts by the rebuilt plan, and argument edits replay as their splice."],
+    [167, "Merge with main: the held-edit and lookup growth and main's session-path growth both used the base's 246 unused lines; this lane's part is 167."],
+    [97, "Merge with main: thread CompileMode through startup::prepare and PreparedCollection::compile_in, and reconcile the base slack spent by both branches."],
+    [530, "Add zero-annotation UI safety verifier with replayable .test.contract counterexamples in session/verify/src/vnext_safety.rs and Map/Set symmetry arms (LLP 1217.000 D6)."],
 ]
 
 [[piece]]
@@ -205,6 +232,13 @@ grow = [
   [135, "Merge main's core program with the retained windows in shared core-plan files (127 lines), and measure a re-rendered row before a scroll that would be clamped (8 lines); the pass's persistent indexes shrink the piece by about 250 lines of that."],
   [97, "A tab whole render reads untouched windows' panel facts through the hook instead of previewing their rows (84 lines, with the window selection split into its own module), the selection-cells seed (11), and the 32-bit product selection at the merge (2)."],
   [112, "Add product-scoped terminal Links emitter (emit_terminal / emit_terminal_module), terminal image intrinsics/publication admission, and DataPath::released_calls (LLP 1211)."],
+  [201, "Merging main meets the account lane's 437 lines (origin start refusals, account kept and link checks), 34 of them this pass's admitted-plan classification."],
+  [45, "Development lookup joins each shared node to its use and defers the authored locations."],
+  [-70, "Compact caller offsets replace the retained source reader and its lazy cache."],
+  [29, "Resolve mounted positions and absence explanations from the development table."],
+  [79, "Read mounted Contract revisions and retain lexical dependencies and plain mount traversal."],
+  [238, "Merge with main: the development lookup growth and main's Core growth both used the base's 252 unused lines; this lane's part is 238."],
+  [2, "Initialize contract_revision and instance in core-engine DevelopmentSites::node_site."],
 ]
 
 [[piece]]
@@ -466,7 +500,10 @@ check = "cargo test -p exact-loader --no-fail-fast"
 seeded = "cargo test -p exact-loader seeded_"
 interface = "loader/src/lib.rs"
 ceiling = 900
-grow = [[1, "Add no_std + alloc support for core Hello product (LLP 1190 C8)."]]
+grow = [
+  [1, "Add no_std + alloc support for core Hello product (LLP 1190 C8)."],
+  [46, "Add encoded-plan launch-set request derivation helper and unit test."],
+]
 
 [[piece]]
 path = "painted"
@@ -514,6 +551,7 @@ grow = [
   [-4, "Use partition leases for SQLite creation and identify paged source refusals"],
   [143, "Validate checked opens before admission, admit recovered numbered stores, answer unknown outcomes once a store may be published and release the memory registry during empty admission"],
   [80, "Merge of main: this lane's store admission took the base's 80 spare lines, which main's rows also took"],
+  [65, "Add optional 64-bit snapshot-nonce receipt binding entry points in store/operation (LLP 1216.000 D1)."],
 ]
 
 [[piece]]
@@ -881,6 +919,10 @@ check = "cargo test -p exact-android"
 seeded = "cargo test -p exact-android"
 interface = "engine/api/src/lib.rs"
 ceiling = 1400
+grow = [
+  [130, "Support live dark-mode palette switching, single-line text drawing, nested RenderNode caching, and edge-to-edge system bars."],
+  [158, "Add bitmask delta wire encoding, pooled SceneNode/UTF-8 decoding, tactile press ripple overlay, and build-std/version-script release stripping."],
+]
 
 [[piece]]
 path = "android/tool"

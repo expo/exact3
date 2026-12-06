@@ -347,7 +347,7 @@ fn without_submit(seed_unexpected_bit: bool) {
     });
     assert_eq!(
         (bytes.len(), digest),
-        (1059, 361_133_175_060_714_529),
+        (1073, 15_190_012_796_742_784_883),
         "unchanged native scene bytes"
     );
 }

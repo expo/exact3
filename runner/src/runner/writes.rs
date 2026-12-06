@@ -162,7 +162,7 @@ impl<D: DataSource> Runner<D> {
             return;
         };
         let at = self.writes.tick();
-        // The runner's own resources show their facts, never a write.
+        // Host-owned resources show their own answers.
         let showing: Vec<usize> = self
             .declared_refreshes(m)
             .into_iter()
@@ -179,9 +179,7 @@ impl<D: DataSource> Runner<D> {
                     vec![r]
                 }
             })
-            .filter(|r| {
-                !exact_plan::runner_owned_source(self.plan.str(self.resource_row(*r).source))
-            })
+            .filter(|r| !exact_plan::host_owned_source(self.plan.str(self.resource_row(*r).source)))
             .collect();
         // Shown nowhere, it has nothing to wait for
         if showing.is_empty() {
@@ -255,6 +253,9 @@ impl<D: DataSource> Runner<D> {
     /// those still out, in send order. Only a parallel mutation's land out
     /// of send order.
     fn writes_for(&self, i: usize) -> Vec<&WriteRecord> {
+        if exact_plan::host_owned_source(self.plan.str(self.resource_row(i).source)) {
+            return Vec::new();
+        }
         let declared = self.member(i).map_or(i, |m| m.family);
         let mut writes: Vec<&WriteRecord> = (self.writes.records.iter())
             .filter(|r| match &r.landed {
@@ -322,11 +323,7 @@ impl<D: DataSource> Runner<D> {
         let row = self.resource_row(i);
         let source = self.plan.str(row.source).to_string();
         let resource = self.plan.str(row.name).to_string();
-        let writes: Vec<WriteRecord> = if exact_plan::runner_owned_source(&source) {
-            Vec::new()
-        } else {
-            self.writes_for(i).into_iter().cloned().collect()
-        };
+        let writes: Vec<WriteRecord> = self.writes_for(i).into_iter().cloned().collect();
         if writes.is_empty() {
             self.resources[i].overlay = None;
             return answer.clone();
@@ -433,4 +430,100 @@ pub fn refresh_blocked(plan: &Plan, resource: usize, pending: impl Iterator<Item
             .iter()
             .any(|r| plan.mutation_refreshe(r).resource.0 as usize == resource)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Answer, DataError, Overlaid, Request, Response, Store};
+    use exact_kernel::Kernel;
+
+    #[test]
+    fn optimistic_write_never_overlays_or_waits_for_host_account_state() {
+        struct Source;
+
+        impl DataSource for Source {
+            fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
+                assert_eq!(name, "exactAccount");
+                Ok(Value::record(vec![Value::str("signed-in")]))
+            }
+
+            fn answer(
+                &mut self,
+                _: &mut Store,
+                name: &str,
+                args: &[Value],
+            ) -> Result<Answer, DataError> {
+                if name == "save" {
+                    Ok(Answer::Later(Request::get("https://example.test/save")))
+                } else {
+                    self.query(name, args).map(Answer::Now)
+                }
+            }
+
+            fn parse(
+                &mut self,
+                _: &mut Store,
+                name: &str,
+                _: &[Value],
+                _: Outcome,
+            ) -> Result<Answer, DataError> {
+                assert_eq!(name, "save");
+                Ok(Answer::Now(Value::Bool(true)))
+            }
+
+            fn overlay(
+                &mut self,
+                name: &str,
+                _: &[Value],
+                _: &Value,
+                _: &[Write<'_>],
+            ) -> Result<Option<Overlaid>, DataError> {
+                panic!("an app overlay cannot answer {name}");
+            }
+        }
+
+        let plan = contract::compile(
+            r#"shape Account
+  state: string
+component App
+  resource account = exactAccount() as shape Account
+  mutation saved as shape bool refreshes account
+  action save
+    send saved = save()
+  view
+    text account.state
+"#,
+        )
+        .unwrap();
+        let mut runner = Runner::boot(
+            plan,
+            Source,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let signed_in = Value::record(vec![Value::str("signed-in")]);
+        assert_eq!(runner.shown_resource("account"), Some(&signed_in));
+        runner.act("save", vec![]).unwrap();
+        let [send]: [_; 1] = runner.take_requests().try_into().unwrap();
+        assert_eq!(runner.writes().len(), 1);
+        assert_eq!(runner.shown_resource("account"), Some(&signed_in));
+        runner
+            .fulfill(
+                send.ticket,
+                Outcome::Response(Response {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                }),
+            )
+            .unwrap();
+        assert_eq!(runner.shown_resource("account"), Some(&signed_in));
+        assert!(
+            runner.writes().is_empty(),
+            "the write must retire without waiting on the account"
+        );
+    }
 }

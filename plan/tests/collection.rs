@@ -156,7 +156,11 @@ fn notes_with(maxima: bool, served: bool) -> (Plan, Declaration) {
             pending,
             current,
             failure: collection_failure,
-            sites: if served { vec![] } else { sites.into() },
+            sites: if served {
+                Default::default()
+            } else {
+                Vec::from(sites).into()
+            },
             entities: vec![String::new(); 2],
             served: served.then_some(simple_served(FetchesId(0))),
         },

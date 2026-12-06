@@ -10,14 +10,56 @@ use std::path::{Path, PathBuf};
 pub use crate::origin::observed::start_observed_module_collection;
 pub use crate::test_faults::{Failure, Hit};
 
-pub fn parse(app: &Path, source: &str) -> Result<Vec<TestDecl>, String> {
+/// The source records kept by the hostless test session.
+#[derive(Clone, Copy)]
+pub enum CompileMode {
+    Development,
+    Verification,
+}
+
+impl CompileMode {
+    pub(crate) fn compiled(self, app: &Path) -> Result<exact_engine_interim::Compiled, String> {
+        self.compiled_with_refusal(app, |error| error.to_string())
+    }
+
+    pub(crate) fn compiled_with_refusal(
+        self,
+        app: &Path,
+        refuse: impl FnOnce(contract::CompileError) -> String,
+    ) -> Result<exact_engine_interim::Compiled, String> {
+        use exact_engine_interim::Compiled;
+        let entry = app.join("app.contract");
+        match self {
+            Self::Development => Compiled::with_refusal(&entry, refuse),
+            Self::Verification => Compiled::verification_with_refusal(&entry, refuse),
+        }
+    }
+
+    /// Start a source-backed engine with this mode's development records.
+    pub fn engine(self, app: &Path) -> Result<exact_engine_interim::Interim, String> {
+        exact_engine_interim::Interim::compiled(&self.compiled(app)?, crate::identity(app))
+    }
+}
+
+/// Start an isolated replay with the development records selected by its compile mode.
+pub fn start_replay(
+    dir: &Path,
+    app: &Path,
+    carrying: Carrying,
+    mode: CompileMode,
+) -> Result<Started, String> {
+    let options = (Hosts::default(), None, None, None, mode);
+    crate::start_chosen(dir, app, options, carrying, crate::app_calls)
+}
+
+pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl>, String> {
     let tests = contract::tests(source).map_err(|error| error.to_string())?;
     if tests
         .iter()
         .flat_map(|test| &test.steps)
         .any(|s| matches!(s, Step::FailCall { .. }))
     {
-        let declared = crate::interim(app)?.own_app_sources();
+        let declared = mode.engine(app)?.own_app_sources();
         for step in tests.iter().flat_map(|test| &test.steps) {
             if let Step::FailCall { source, span, .. } = step {
                 if !declared.contains(source) {
@@ -48,6 +90,7 @@ pub fn run<T>(
     app: &Path,
     carrying: Carrying,
     test: &TestDecl,
+    mode: CompileMode,
     read: impl FnOnce(&mut Client, TestResult) -> Result<T, String>,
 ) -> Result<(T, Vec<String>), String> {
     if !test.hosts.is_empty() {
@@ -61,9 +104,9 @@ pub fn run<T>(
     let started = crate::start_chosen(
         &dir.0,
         app,
-        (Hosts::default(), None, Some(faults.clone()), None),
+        (Hosts::default(), None, Some(faults.clone()), None, mode),
         carrying,
-        |engine, _| !engine.own_app_sources().is_empty(),
+        crate::app_calls,
     )?;
     let Started::New(handle) = started else {
         return Err("a session already answered at a fresh test directory".into());

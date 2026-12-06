@@ -139,12 +139,16 @@ fn admitted(name: &str, state: &str) -> bool {
     }
 }
 
+/// The host applies these state rows without evaluating a binding.
+pub(crate) fn literal_rows(state: &str) -> bool {
+    !matches!(state, "active" | "disabled" | "checked")
+}
+
 /// Why `state` refuses `row` (its row as written, its span the part's): a
 /// row it takes none of, or, with `values`, a host-known state's computed
 /// value; what the fold refuses and the element lint says alike (the lint,
 /// before a component's params are put in, without `values`).
 pub(crate) fn refusal(state: &str, row: &Attr, values: bool) -> Option<LowerError> {
-    let host = !matches!(state, "disabled" | "checked");
     if !admitted(&row.name, state) {
         let rows: Vec<&str> = match state {
             "disabled" | "checked" => RUNNER_ROWS.to_vec(),
@@ -172,7 +176,7 @@ pub(crate) fn refusal(state: &str, row: &Attr, values: bool) -> Option<LowerErro
     // A look's colour stands in for the node's own, which its subtree takes,
     // so `inherit` and `currentcolor` say nothing there; `:active` refuses
     // them too.
-    let look = host && state != "active";
+    let look = literal_rows(state);
     if look && row.name == "color" {
         if let Expr::Str(value, span) = &row.value {
             if ["inherit", "currentcolor"].contains(&value.trim().to_ascii_lowercase().as_str()) {
@@ -552,7 +556,11 @@ impl Lowerer<'_> {
             let Some(v) = written(name) else { continue };
             let v = match tags::attr(name) {
                 Some(tags::AttrTarget::Prop(prop)) => {
-                    values::aria_bool_literal(name, prop, &v).unwrap_or(v)
+                    if values::prop_syntax(name, prop) == values::PropSyntax::AriaBool {
+                        values::aria_bool_literal(&v).unwrap_or(v)
+                    } else {
+                        v
+                    }
                 }
                 _ => v,
             };

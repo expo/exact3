@@ -100,17 +100,21 @@ pub use source::{
     Native, NativeCall, NativeHandler, Overlaid, PreloadWake, SnapshotModule, Target, Write,
     BACKGROUND,
 };
+#[cfg(test)]
+mod account_tests;
 mod delivery;
 mod links;
 mod request_links;
 #[doc(hidden)]
 pub use collection::ListFeedbackEntry;
+pub use exact_grants::origin_of as request_origin;
 pub use into_view::SeekDriver;
 pub use links::{
-    CanvasLink, FormatLink, GeometryLink, RouterLink, RunnerLinks, RunnerSelection, SurfaceAnswer,
+    account_source, CanvasLink, Classified, FormatLink, GeometryLink, RequestLinks, RouterLink,
+    RunnerLinks, RunnerSelection, SurfaceAnswer,
 };
 pub use reply::ReplyDriver;
-pub use request_links::{RequestEntry, RequestLinks};
+pub use request_links::RequestEntry;
 pub use text_axes::TextAxesLink;
 pub use transport::TransportLinks;
 mod device;
@@ -764,11 +768,12 @@ impl<D: DataSource> Runner<D> {
         let program = plan.into();
         let plan = &*program;
         links
-            .check_data(plan)
+            .check_data(&program)
             .map_err(|message| RunnerError::Data {
                 resource: "plan".into(),
                 error: DataError::Unavailable(message),
             })?;
+        let sources = kept::boot_sources(links, &program);
         viewport.device_pixel_ratio = kernel
             .reported_display_scale()
             .map(f64::from)
@@ -831,37 +836,16 @@ impl<D: DataSource> Runner<D> {
         // A cold boot forgets the kept answers no resource seeds (`kept::obsolete`); an
         // app granting Health forgets them all, at every boot (LLP 1069.008.000 D7).
         let private = crate::device::keeps_no_answers(data.grants());
-        let obsolete_kept = match carried {
-            _ if private => kept::all(snapshot.iter().map(|(name, _)| name)),
-            None => kept::obsolete(plan, snapshot.iter().map(|(name, _)| name)),
-            Some(_) => Vec::new(),
-        };
-        let mut store = Store::new_linked(data.grants(), snapshot, links.grants);
-        for name in &obsolete_kept {
-            store.forget_kept(name);
-        }
-        if let Some(carried) = carried {
-            // Forget incompatible seeds, not just their first use: a pending
-            // replacement must not relabel an old answer on the next reload.
-            for (name, _) in &carried.store {
-                let Some(resource) = name.strip_prefix(Store::KEPT) else {
-                    continue;
-                };
-                let compatible = same_logic
-                    && plan.resources.iter().any(|r| {
-                        plan.str(r.name) == resource
-                            && carried
-                                .store_readers
-                                .iter()
-                                .any(|(n, s)| n == resource && s == plan.str(r.source))
-                    });
-                let transient =
-                    (plan.resources.iter()).any(|r| r.transient && plan.str(r.name) == resource);
-                if private || !compatible || transient {
-                    store.forget_kept(name);
-                }
-            }
-        }
+        let store = kept::boot_store(
+            plan,
+            &sources,
+            snapshot,
+            private,
+            carried,
+            same_logic,
+            data.grants(),
+            links.grants,
+        );
         let store_readers: Vec<bool> = plan
             .resources
             .iter()
@@ -1002,7 +986,7 @@ impl<D: DataSource> Runner<D> {
             refused_unsent: Vec::new(),
             store,
             persist_oversized: Default::default(),
-            keeping: Default::default(),
+            keeping: kept::Keeping::with_sources(sources),
             churn: Default::default(),
             activities: activities::Activities::default(),
             extensions: Default::default(),
@@ -1368,22 +1352,6 @@ impl<D: DataSource> Runner<D> {
         self.now_ms
     }
 
-    /// The plan site a view was instantiated from and the instance path to
-    /// it — the `for` keys and active arms crossed — for `layout <node>`
-    /// (LLP 1035.002 D6). `None` for a view the instance tree does not own.
-    pub fn site_of(&self, view: ViewId) -> Option<(NodesId, Vec<InstanceStep>)> {
-        self.tree.as_ref().and_then(|t| t.site(view))
-    }
-
-    /// [`Self::site_of`] for every view the instance tree owns, in one traversal.
-    pub fn sites_all(&self) -> Vec<(ViewId, NodesId, Vec<InstanceStep>)> {
-        self.tree.as_ref().map_or(vec![], |t| t.sites_all())
-    }
-
-    pub(crate) fn plan_site_of(&self, view: ViewId) -> Option<NodesId> {
-        self.ids.site(view)
-    }
-
     /// The event kinds a view handles, for a host that attaches listeners.
     pub fn handlers_of(&self, view: ViewId) -> Vec<EventKind> {
         let Some(node) = self
@@ -1482,6 +1450,7 @@ mod origin;
 mod pairs;
 #[cfg(test)]
 mod set_capture_tests;
+mod sites;
 #[cfg(test)]
 mod staged_tests;
 #[cfg(test)]

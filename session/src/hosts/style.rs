@@ -43,6 +43,8 @@ impl Held {
             place: selected.as_ref().map(|site| &site.place),
             expect,
             revision: selected.as_ref().map(|site| site.revision.as_str()),
+            component: selected.as_ref().and_then(|site| site.component),
+            call: selected.as_ref().and_then(|site| site.call.as_ref()),
         };
         let edit = if in_place {
             crate::edit::locate(dir, target, property, value, true)
@@ -84,25 +86,7 @@ impl Held {
             let compiled = match crate::edit::mapped(&edit) {
                 Ok(compiled) => compiled,
                 Err(error) => {
-                    let file = error.file.as_deref().unwrap_or(&edit.path);
-                    let text = if file == edit.path {
-                        Some(edit.after.clone())
-                    } else {
-                        std::fs::read_to_string(file).ok()
-                    };
-                    let range = text.map(|text| {
-                        let line = text
-                            .split_inclusive('\n')
-                            .take(error.span.line.saturating_sub(1) as usize)
-                            .map(str::len)
-                            .sum::<usize>();
-                        exact_diag::Range::in_text(
-                            edit.relative(file).unwrap_or(file).to_string_lossy(),
-                            &text,
-                            line + error.span.col.saturating_sub(1) as usize,
-                            line + error.span.end_col.saturating_sub(1) as usize,
-                        )
-                    });
+                    let range = edit.compile_range(&error);
                     return refused(
                         self.at,
                         crate::edit::compile_refusal(error, dir, None),
@@ -132,7 +116,10 @@ impl Held {
             };
             let mut taken = carrier.send_style(record.clone(), checked);
             if matches!(taken.result, Ok(Answered::StyleSet(_))) {
-                let splice = SavedSplice::style(&edit, &place);
+                let splice = match edit.argument_replacement {
+                    Some(_) => SavedSplice::style(&edit, &place).argument(),
+                    None => SavedSplice::style(&edit, &place),
+                };
                 if let Err(refusal) =
                     self.commit_offer(staged, sent, &mut taken, UndoEdit::Splice(splice))
                 {
@@ -265,10 +252,8 @@ impl Held {
         if prior == self.journal.len() {
             return;
         }
+        // Each recorded place moves only when it is in the edited file, a caller's included.
         if let Some((_, Some(identity))) = self.selection.last() {
-            if identity.place.file != place.file {
-                return;
-            }
             let shift = crate::authored::Shift::new(
                 &place.file,
                 before,

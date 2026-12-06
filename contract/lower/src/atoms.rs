@@ -154,7 +154,9 @@ impl Lowerer<'_> {
         locals: u16,
         bindings: &mut Vec<BindingsRow>,
     ) -> Result<(), LowerError> {
-        let Expr::Str(names, _) = &attr.value else {
+        let (values::PropSyntax::Atoms, Expr::Str(names, _)) =
+            (values::prop_syntax(&attr.name, PropId::Atoms), &attr.value)
+        else {
             return err(
                 "lower-attr-type",
                 "`atoms` takes a literal list of `atom` names: `atoms=\"citation mention\"`",

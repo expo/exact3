@@ -110,7 +110,7 @@ fn decode_with(
     shaped(plan, ty, json.as_ref(), "record", 0)
 }
 
-/// Strictly parse and validate a JSON string against closed type `ty` (`LLP 1216.000` D5).
+/// Strictly parse and validate a JSON string against closed type `ty` (`LLP 1217.000` D5).
 /// Returns `None` on malformed JSON, type mismatch, unknown enum variant, or missing required field.
 pub(crate) fn parse_json_value(plan: &Plan, ty: TypesId, text: &str) -> Option<Value> {
     if text.len() > MAX_BYTES {

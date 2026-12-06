@@ -13,6 +13,8 @@ pub enum Target {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Mount {
     pub site: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_id: Option<u32>,
     pub keys: Vec<String>,
 }
 
@@ -32,18 +34,55 @@ pub enum Candidate {
 }
 
 /// The authored identity held across presentations and checkpoints.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Identity {
     pub place: Place,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<SourceIdentity>,
+    /// Enclosing callers when the source map can prove a unique expansion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enclosing: Option<Vec<SourceIdentity>>,
     pub revision: String,
     pub keys: Vec<String>,
     pub anchor: Option<(String, String)>,
+}
+
+impl std::fmt::Debug for Identity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut fields = f.debug_struct("Identity");
+        fields
+            .field("place", &self.place)
+            .field("revision", &self.revision)
+            .field("keys", &self.keys)
+            .field("anchor", &self.anchor);
+        if let Some(id) = self.use_id {
+            fields.field("use_id", &id);
+        }
+        if let Some(call) = &self.call {
+            fields.field("call", call);
+        }
+        fields.finish()
+    }
+}
+
+/// A caller's authored extent in a specific revision of its source file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceIdentity {
+    pub place: Place,
+    pub revision: String,
+    /// The caller text within its saved extent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slice: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Stale {
     #[serde(rename = "selection.stale")]
     Declaration,
+    #[serde(rename = "selection.use-changed")]
+    ComponentUse,
 }
 
 /// The candidate as found in one presented revision.
@@ -98,11 +137,38 @@ pub struct StaleSelection {
 }
 
 impl StaleSelection {
+    pub fn use_changed(caller: &Place, from: &str, to: &str) -> Self {
+        Self {
+            reason: Stale::ComponentUse,
+            file: caller.file.clone(),
+            from_revision: from.into(),
+            to_revision: to.into(),
+        }
+    }
+
+    pub fn message(&self) -> String {
+        let (id, changed) = match self.reason {
+            Stale::Declaration => ("selection.stale", format!("{} changed", self.file)),
+            Stale::ComponentUse => (
+                "selection.use-changed",
+                "the selected component use could not be identified".into(),
+            ),
+        };
+        format!(
+            "{id}: {changed} from {} to {}; select a mounted declaration",
+            self.from_revision, self.to_revision,
+        )
+    }
+
     pub fn new(identity: &Identity, revision: &str) -> Self {
+        Self::at(&identity.place, &identity.revision, revision)
+    }
+
+    pub fn at(place: &Place, from: &str, revision: &str) -> Self {
         Self {
             reason: Stale::Declaration,
-            file: identity.place.file.clone(),
-            from_revision: identity.revision.clone(),
+            file: place.file.clone(),
+            from_revision: from.into(),
             to_revision: revision.into(),
         }
     }
@@ -163,7 +229,11 @@ pub enum Selection {
 
 impl std::fmt::Display for Mount {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "site {} [{}]", self.site, self.keys.join(", "))
+        write!(f, "site {} [{}]", self.site, self.keys.join(", "))?;
+        if let Some(id) = self.use_id {
+            write!(f, " use {id}")?;
+        }
+        Ok(())
     }
 }
 

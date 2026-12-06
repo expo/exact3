@@ -72,7 +72,7 @@ pub(super) fn inline_use(
         unreachable!("inline_use only receives uses")
     };
     // Reserved `key=` resets a component's state when `key` is not a declared prop
-    // (`LLP 1216.000` D3), lowered as a 1-element keyed `Node::Each` region.
+    // (`LLP 1217.000` D3), lowered as a 1-element keyed `Node::Each` region.
     let reset_key = ctx
         .file
         .components
@@ -245,17 +245,12 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     *ctx.counter += 1;
     let n = *ctx.counter;
     let owner = ctx.arms.last().copied().unwrap_or(Owner::Instance);
-    let instance = if ctx.capture_sites {
-        let instance = ctx.instances.len() as u32;
-        ctx.instances.push(Instance {
-            component: name.clone(),
-            parent: Some(ctx.instance),
-            span: *span,
-        });
-        instance
-    } else {
-        0
-    };
+    let instance = ctx.instances.len() as u32;
+    ctx.instances.push(Instance {
+        component: name.clone(),
+        parent: Some(ctx.instance),
+        span: ctx.capture_callers.then_some(*span),
+    });
     for prop in c
         .props
         .iter()
@@ -276,7 +271,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             });
         }
     }
-    // Bounded component ownership (`LLP 1191` S4b, `LLP 1216.000` D3/D4):
+    // Bounded component ownership (`LLP 1191` S4b, `LLP 1217.000` D3/D4):
     // non-device `resource`, `mutation`, `task`, and `persist` are admitted at
     // bounded sites (`each_depth == 0`) and refused inside `for` loops.
     let child_data_resources: Vec<&ResourceDecl> = c
@@ -853,7 +848,7 @@ fn exceeds_site_budget(
 
 /// Lift non-device `resource`, `mutation`, and `task` declarations of a bounded child use
 /// (`each_depth == 0`) into the expanded root with mount-guard fencing (`LLP 1191` S4b,
-/// `LLP 1216.000` D3/D4).
+/// `LLP 1217.000` D3/D4).
 #[allow(clippy::too_many_arguments)]
 fn lift_bounded_effects(
     child_data_resources: &[&ResourceDecl],

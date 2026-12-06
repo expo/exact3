@@ -45,6 +45,18 @@ impl Candidate {
         ctx: &walk::Context<'_>,
         written: Failure,
     ) -> Result<Replayed, String> {
+        self.reproduce_observed(replay, app, carrying, ctx, written, |_| Ok(()))
+    }
+
+    pub(crate) fn reproduce_observed(
+        &self,
+        replay: facts::Replay<'_>,
+        app: &Path,
+        carrying: Carrying,
+        ctx: &walk::Context<'_>,
+        written: Failure,
+        read: impl FnOnce(&exact_session::client::Client) -> Result<(), String>,
+    ) -> Result<Replayed, String> {
         let target = crate::failure_view::Target::of(ctx.plan, &self.work.target)
             .ok_or("the failure target is undeclared")?;
         let witness = crate::failure_view::witness(ctx.plan, target)
@@ -63,12 +75,13 @@ impl Candidate {
         let injection = written.step(self.work.url.clone());
         steps.push(injection.failure_line().expect("the failure has a test word"));
         steps.push(trigger);
-        steps.push(format!("expect tree has {}", replay::quote(witness)));
+        steps.push(format!("expect tree has {}", replay::quote(&witness)));
         let source =
             format!("test \"the failed request is presented\"\n  {}\n", steps.join("\n  "));
-        let tests = test_driver::parse(app, &source)?;
+        let mode = test_driver::CompileMode::Verification;
+        let tests = test_driver::parse(app, &source, mode)?;
         let [test] = tests.as_slice() else { return Err("expected one failure test".into()) };
-        test_driver::run(app, carrying, test, |client, result| {
+        test_driver::run(app, carrying, test, mode, |client, result| {
             if !result.failures.is_empty() {
                 return Err(format!(
                     "failure injection did not run: {}",
@@ -96,6 +109,7 @@ impl Candidate {
             if turns.iter().any(crate::requests::refused_unspent) {
                 return Err("the failure test had a refused turn".into());
             }
+            read(client)?;
             let observed = replay::observe(client, ctx.router)?;
             let checkpoint = client.checkpoint();
             let Answer::Record(record) =

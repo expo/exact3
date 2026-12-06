@@ -181,7 +181,7 @@ pub(crate) fn infer_fields(
 }
 
 /// Seed a contextual expected shape onto `{ ... }` record literals before inference
-/// (`LLP 1216.000` D5 §2), recursively through `some(...)`, list literals, and conditionals.
+/// (`LLP 1217.000` D5 §2), recursively through `some(...)`, list literals, and conditionals.
 pub(crate) fn hint_record_lit(want: &Ty, expr: &Expr, shapes: &Shapes) {
     match (want, expr) {
         (Ty::Option(inner), Expr::Some(e, _)) => hint_record_lit(inner, e, shapes),
@@ -242,7 +242,7 @@ fn shape_matches_fields(shape: &str, args: &[Expr], shapes: &Shapes) -> bool {
         .all(|(f, _)| given.contains(&f.as_str()) || defaults.is_some_and(|d| d.contains_key(f)))
 }
 
-/// Type a shape-inferred record literal `{ field: expr, shorthand }` (`LLP 1216.000` D5 §2).
+/// Type a shape-inferred record literal `{ field: expr, shorthand }` (`LLP 1217.000` D5 §2).
 pub(crate) fn infer_record_lit(
     args: &[Expr],
     span: Span,

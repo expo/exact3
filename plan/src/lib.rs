@@ -984,22 +984,46 @@ impl Plan {
             row.initial = Bytes::default();
             row.initial_args = Bytes::default();
         }
+        plan.retain_named_data();
+        plan
+    }
+
+    /// Remove compiled answers and arguments for the plan's account-scoped resources.
+    pub fn clear_account_initials(&mut self, sources: &[ResourceSource]) {
+        if sources.is_empty() {
+            return;
+        }
+        assert_eq!(self.resources.len(), sources.len());
+        let mut removed = false;
+        for (row, source) in self.resources.iter_mut().zip(sources) {
+            if source.account_scoped() && (row.initial.len != 0 || row.initial_args.len != 0) {
+                row.initial = Bytes::default();
+                row.initial_args = Bytes::default();
+                removed = true;
+            }
+        }
+        if removed {
+            self.retain_named_data();
+        }
+    }
+
+    fn retain_named_data(&mut self) {
+        let old = core::mem::take(&mut self.data);
         let mut data = Vec::new();
         let mut moved = BTreeMap::new();
-        plan.each_bytes_mut(&mut |b: &mut Bytes| {
+        self.each_bytes_mut(&mut |b: &mut Bytes| {
             if b.len == 0 {
                 *b = Bytes::default();
                 return;
             }
             let offset = *moved.entry((b.offset, b.len)).or_insert_with(|| {
                 let at = data.len() as u32;
-                data.extend_from_slice(&self.data[b.offset as usize..(b.offset + b.len) as usize]);
+                data.extend_from_slice(&old[b.offset as usize..(b.offset + b.len) as usize]);
                 at
             });
             b.offset = offset;
         });
-        plan.data = Cow::Owned(data);
-        plan
+        self.data = Cow::Owned(data);
     }
 }
 
@@ -1129,9 +1153,74 @@ pub const RUNNER_OWNED_SOURCES: &[&str] = &[
     "endActivity",
 ];
 
+/// Whether the source is supplied by the host's account subsystem.
+pub fn is_account_source(name: &str) -> bool {
+    matches!(name, "exactAccount" | "exactSignIn" | "exactSignOut")
+}
+
+pub use is_account_source as account_source;
+
 /// Whether the runner answers `name` ([`RUNNER_OWNED_SOURCES`]).
 pub fn runner_owned_source(name: &str) -> bool {
     RUNNER_OWNED_SOURCES.contains(&name)
+}
+
+/// Whether a host supplies this source outside the app's data module.
+pub fn host_owned_source(name: &str) -> bool {
+    runner_owned_source(name) || is_account_source(name)
+}
+
+/// An admitted resource's answer boundary.
+#[derive(Clone, Copy, Debug)]
+pub enum ResourceSource {
+    /// An ordinary app or declared source.
+    Ordinary,
+    /// A fact the runner itself answers.
+    Runner,
+    /// A fact the account host answers.
+    Account,
+    /// A declared fetch that can carry credentials.
+    CredentialedFetch,
+    /// An answer whose request reads account-scoped state.
+    AccountDependent {
+        /// Whether the dependent answer still comes from the host.
+        host_owned: bool,
+    },
+}
+
+impl ResourceSource {
+    /// Classify a source name whose plan has no account-scoped resources.
+    pub fn unscoped(name: &str) -> Self {
+        if runner_owned_source(name) {
+            Self::Runner
+        } else {
+            Self::Ordinary
+        }
+    }
+
+    /// Whether this answer belongs to the running host.
+    pub fn host_owned(self) -> bool {
+        matches!(
+            self,
+            Self::Runner | Self::Account | Self::AccountDependent { host_owned: true }
+        )
+    }
+
+    /// Whether this answer belongs to the current account.
+    pub fn account_scoped(self) -> bool {
+        matches!(
+            self,
+            Self::Account | Self::CredentialedFetch | Self::AccountDependent { .. }
+        )
+    }
+}
+
+/// The public fields a host may project from `exactAccount()`.
+pub fn account_field(name: &str) -> Option<TypeKind> {
+    match name {
+        "state" | "subject" | "error" => Some(TypeKind::String),
+        _ => None,
+    }
 }
 
 impl Plan {

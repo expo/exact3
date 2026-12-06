@@ -84,7 +84,7 @@ fn build_notes(served: bool) -> (Plan, Declaration) {
             pending,
             current,
             failure: collection_failure,
-            sites: Vec::new(),
+            sites: Default::default(),
             entities: vec![String::new(); 2],
             served: served.then_some(ServedPart {
                 source: FetchesId(0),

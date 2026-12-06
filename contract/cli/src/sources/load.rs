@@ -31,11 +31,15 @@ impl Loader<'_> {
             None => contract_text(&key)
                 .map_or_else(|| std::fs::read_to_string(&key), Ok)
                 .map_err(|e| {
-                    vec![name_error(
+                    let public = super::home(&key, &resolved.origin, self.app_root)
+                        .filter(|name| crate::map::public_path(name));
+                    let source = public.as_deref().unwrap_or("the resolved source");
+                    let error = name_error(
                         "contract-use-unreadable",
-                        format!("{described}: {}: {e}", key.display()),
+                        format!("{described}: {source}: {e}"),
                         span,
-                    )]
+                    );
+                    vec![super::unreadable_target(error, public.clone())]
                 })?,
         };
         let used = self.sources.paths.len();
@@ -57,6 +61,7 @@ impl Loader<'_> {
                 &mut self.sources.consulted,
             )
             .map_err(|(id, message)| {
+                let message = public_declaration(message, &key, &resolved.origin, self.app_root);
                 vec![name_error(id, format!("{described}: {message}"), span)]
             })?;
             // One package declares a member of a name (LLP 1133.014 D10 item 1).
@@ -93,4 +98,24 @@ impl Loader<'_> {
         self.cache.insert(key, used);
         Ok(used)
     }
+}
+
+/// A declaration's refusal, naming its files by public paths: a linked package's directory is
+/// where this machine keeps it, and the refusal is reported against the importing file.
+fn public_declaration(
+    message: String,
+    key: &std::path::Path,
+    origin: &crate::resolve::Origin,
+    app_root: &std::path::Path,
+) -> String {
+    let (dir, public) = match origin {
+        crate::resolve::Origin::Package { name, root, .. } => (root.as_path(), name.clone()),
+        _ => (
+            key,
+            super::home(key, origin, app_root)
+                .filter(|name| crate::map::public_path(name))
+                .unwrap_or_else(|| "the module declaration".into()),
+        ),
+    };
+    message.replace(dir.to_string_lossy().as_ref(), &public)
 }

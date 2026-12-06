@@ -17,11 +17,121 @@ uint32_t exact_gesture_step_pointer(void *, uint32_t, uint32_t, double, double, 
 uint32_t exact_gesture_advance(void *, double);\n\
 double exact_gesture_next_deadline(void *);\n\
 void exact_gesture_detach_node(void *, uint64_t);\n\
-size_t exact_gesture_take_haptics(void *, uint32_t *, size_t);\n";
+size_t exact_gesture_take_haptics(void *, uint32_t *, size_t);\n\
+bool exact_gesture_sample_transform(void *, uint64_t, double, double *);\n";
 
 /// Returns `true` when `plan` declares a `gesture="..."` DSL (`exact-gesture` dataset key).
 pub(super) fn plan_uses_gestures(plan: &exact_plan::Plan) -> bool {
     (0..plan.strings.len()).any(|i| plan.str(exact_plan::StrId(i as u32)) == "exact-gesture")
+}
+
+/// Appends optional Swift bridge headers and sources for selected capabilities (`P9`).
+pub(super) fn attach_optional_bridges(
+    ibex_carrier: bool,
+    gestures: bool,
+    root: &std::path::Path,
+    header: &mut String,
+    sources: &mut Vec<std::path::PathBuf>,
+) {
+    if ibex_carrier {
+        header.push_str(IBEX_CARRIER_C_HEADER);
+        sources.push(root.join("apple/swift/IbexCarrier.swift"));
+    }
+    if gestures {
+        header.push_str(GESTURE_BRIDGE_C_HEADER);
+        sources.push(root.join("apple/swift/GestureBridge.swift"));
+    }
+}
+
+/// Selects the prebuilt Rust scene catalogue directory name for an Apple build.
+pub(super) fn scene_catalogue(
+    vectors: bool,
+    scene_admission: bool,
+    native_hints: bool,
+    typography: bool,
+    images: bool,
+) -> String {
+    let base = if vectors && scene_admission {
+        "rust-vectors-admission"
+    } else if vectors && native_hints {
+        "rust-vectors-native"
+    } else if vectors && typography {
+        "rust-vectors-typography"
+    } else if vectors {
+        "rust-vectors"
+    } else if scene_admission {
+        "rust-admission"
+    } else if native_hints {
+        "rust-native"
+    } else if typography {
+        "rust-typography"
+    } else {
+        "rust"
+    };
+    if vectors && images {
+        format!("{base}-images")
+    } else {
+        base.into()
+    }
+}
+
+/// Builds the opt-in `gestures`-enabled staticlib for plans that declare `gesture="..."`
+/// (`LLP 1215.002` D2, P9: default prebuilt catalogues never compile `exact-motion`).
+pub(super) fn gesture_session_archive(
+    target: &str,
+    catalogue: &str,
+    piece: &str,
+) -> crate::Result<std::path::PathBuf> {
+    let dir = format!("target/skelios/{catalogue}-gestures");
+    let package = format!("exact-apple-{}", piece.replace('_', "-"));
+    let feature = if piece == "session" {
+        "gestures"
+    } else {
+        "exact-apple-session/gestures"
+    };
+    let mut args = super::strings(&[
+        "rustc",
+        "--locked",
+        "-p",
+        &package,
+        "--features",
+        feature,
+        "--release",
+        "--lib",
+        "--target",
+        target,
+        "--crate-type",
+        "staticlib",
+        "--target-dir",
+        &dir,
+        "--config",
+        super::catalogue::RELEASE_CONFIG,
+    ]);
+    let mut cfgs = Vec::new();
+    if catalogue.contains("vectors") {
+        cfgs.push("'--cfg','exact_vectors'");
+    }
+    if catalogue.contains("admission") {
+        cfgs.push(
+            "'--cfg','exact_typography','--cfg','exact_native','--cfg','exact_scene_admission'",
+        );
+    } else if catalogue.contains("native") {
+        cfgs.push("'--cfg','exact_typography','--cfg','exact_native'");
+    } else if catalogue.contains("typography") {
+        cfgs.push("'--cfg','exact_typography'");
+    }
+    if catalogue.ends_with("-images") {
+        cfgs.push("'--cfg','exact_vector_images'");
+    }
+    if !cfgs.is_empty() {
+        args.push("--config".into());
+        args.push(format!("build.rustflags=[{}]", cfgs.join(",")));
+    }
+    super::run("cargo", &args)?;
+    Ok(super::root()
+        .join(dir)
+        .join(target)
+        .join(format!("release/libexact_apple_{piece}.a")))
 }
 
 /// Optional Swift host hooks emitted into generated `Links.swift`.
@@ -252,10 +362,14 @@ impl SwiftHooks {
             out.push_str("  @inline(__always) func headingFont(_ id: UInt32) -> UIFont? { nil }\n");
         }
         if self.gestures {
+            out.push_str("  @MainActor func gestureFace(_ id: UInt32) { guard let view = views[id], let s = snapshot else { return }; let dsl: String? = (s.row(id, .gesture) as ExactSceneGesture?).map { _ in stringBytes { exact_snapshot_side_text(s.raw, SceneTable.gesture.rawValue, UInt64(id), $0) } }; ExactGestureBridge.sync(view, nodeId: UInt64(id), dsl: dsl) }\n");
+            out.push_str("  @MainActor func resetRecycledGesture(_ view: UIView) { ExactGestureBridge.detach(view) }\n");
             out.push_str("  @MainActor func syncGestureBridge(_ id: UInt32, dsl: String?) { if let view = views[id] { ExactGestureBridge.sync(view, nodeId: UInt64(id), dsl: dsl) } }\n");
             out.push_str("  @MainActor func detachGestureBridge(_ id: UInt32) { if let view = views[id] { ExactGestureBridge.detach(view) } }\n");
             out.push_str("  @MainActor func detachAllGestureBridges() { views.values.forEach { ExactGestureBridge.detach($0) } }\n");
         } else {
+            out.push_str("  @inline(__always) func gestureFace(_ id: UInt32) {}\n");
+            out.push_str("  @inline(__always) func resetRecycledGesture(_ view: UIView) {}\n");
             out.push_str(
                 "  @inline(__always) func syncGestureBridge(_ id: UInt32, dsl: String?) {}\n",
             );
@@ -509,6 +623,15 @@ impl SwiftHooks {
                 out,
                 "@inline(__always) func isSceneScrollSurface(_ view: UIView) -> Bool {{ {surface} }}"
             );
+            let gesture = if self.gestures {
+                "view.gestureRecognizers?.contains(where: { $0 is ExactGestureBridge }) == true"
+            } else {
+                "false"
+            };
+            let _ = writeln!(
+                out,
+                "@inline(__always) func hasGestureBridge(_ view: UIView) -> Bool {{ {gesture} }}"
+            );
         }
         // The drive entry and the development listener read turn records from the
         // first. Only a development or acceptance product compiles either, so only
@@ -731,6 +854,12 @@ impl SwiftHooks {
             out.push_str(
                 "  @inline(__always) func adoptRecycledViews(_ recycled: RecycledViews) {}\n",
             );
+            out.push_str("  @inline(__always) func poolRemovedView(_ id: UInt32, _ view: UIView) -> Bool { false }\n");
+            out.push_str(
+                "  @inline(__always) func takePooledView(_ type: UIView.Type) -> UIView? { nil }\n",
+            );
+            out.push_str("  @inline(__always) func poolRemovedLayer(_ layer: CALayer) { layer.removeFromSuperlayer() }\n");
+            out.push_str("  @inline(__always) func takePooledLayer() -> CALayer? { nil }\n");
             return;
         }
         let shape_flags = if self.hover {
@@ -742,6 +871,20 @@ impl SwiftHooks {
             out,
             "  @inline(__always) func rowRecycleShapeFlags() -> UInt32 {{ {shape_flags} }}"
         );
+        let poolable_label = if self.typography {
+            "PlainTypographyLabel.self"
+        } else {
+            "PlatformLabel.self"
+        };
+        let _ = writeln!(
+            out,
+            "  @inline(__always) func isPoolableView(_ vt: UIView.Type) -> Bool {{ vt == {poolable_label} || vt == PlatformBox.self || vt == PlatformControl.self }}"
+        );
+        if self.colour_scopes {
+            out.push_str("  @inline(__always) func canPoolLayer(_ layer: CALayer) -> Bool { guard let s = layer as? ScopedPaintLayer else { return false }; s.traitOwner = nil; return true }\n");
+        } else {
+            out.push_str("  @inline(__always) func canPoolLayer(_ layer: CALayer) -> Bool { type(of: layer) == CALayer.self }\n");
+        }
         if self.appearance {
             out.push_str("  @inline(__always) func detachRecycledLayer(_ id: UInt32) -> CALayer? { layers.removeValue(forKey: id) }\n");
             out.push_str("  @inline(__always) func adoptRecycledLayer(_ id: UInt32, _ layer: CALayer) { layers[id] = layer }\n");
@@ -941,21 +1084,42 @@ mod tests {
     #[test]
     fn gesture_bridge_hooks_are_empty_stubs_until_opted_in() {
         let mut plain = String::new();
-        SwiftHooks::default().emit(&mut plain);
+        SwiftHooks {
+            appearance: true,
+            ..SwiftHooks::default()
+        }
+        .emit(&mut plain);
+        assert!(plain
+            .contains("@inline(__always) func hasGestureBridge(_ view: UIView) -> Bool { false }"));
         assert!(plain.contains("@inline(__always) func attachGestureBridge("));
+        assert!(plain.contains("@inline(__always) func gestureFace(_ id: UInt32) {}"));
+        assert!(plain.contains("@inline(__always) func resetRecycledGesture(_ view: UIView) {}"));
         assert!(plain.contains("@inline(__always) func syncGestureBridge("));
         assert!(plain.contains("@inline(__always) func detachAllGestureBridges() {}"));
         assert!(!plain.contains("ExactGestureBridge"));
 
         let mut wired = String::new();
         SwiftHooks {
+            appearance: true,
             gestures: true,
             ..SwiftHooks::default()
         }
         .emit(&mut wired);
         assert!(wired.contains("ExactGestureBridge(nodeId: nodeId, dsl: dsl)"));
+        assert!(wired.contains("func hasGestureBridge(_ view: UIView) -> Bool { view.gestureRecognizers?.contains(where: { $0 is ExactGestureBridge }) == true }"));
+        assert!(wired.contains("ExactSceneGesture?"));
+        assert!(wired.contains("SceneTable.gesture.rawValue"));
         assert!(wired.contains("ExactGestureBridge.sync(view, nodeId: UInt64(id), dsl: dsl)"));
         assert!(wired.contains("ExactGestureBridge.detach(view)"));
         assert!(wired.contains("(bridge as? ExactGestureBridge)?.close()"));
+        assert!(super::GESTURE_BRIDGE_C_HEADER.contains("exact_gesture_sample_transform"));
+        assert_eq!(
+            super::scene_catalogue(false, false, true, true, false),
+            "rust-native"
+        );
+        assert_eq!(
+            super::scene_catalogue(true, false, true, true, true),
+            "rust-vectors-native-images"
+        );
     }
 }

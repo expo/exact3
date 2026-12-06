@@ -10,6 +10,7 @@ use crate::Seed;
 use exact_engine_api::{Engine, Viewport};
 use exact_session::api::{Answer, Code, Op, Range, Refused};
 use exact_session::client::Client;
+use exact_session::test_driver::{self, CompileMode};
 use exact_session::{Carrying, Hosts, Started};
 use std::path::{Path, PathBuf};
 
@@ -38,14 +39,36 @@ pub fn replay(
     (path, panics): (&[Input], bool),
     (router, journal): (&str, &Journal),
     seed: Option<Seed>,
+    read: impl FnOnce(&Client) -> Result<(), String>,
+) -> Result<Reached, String> {
+    replay_observed(
+        app,
+        carrying,
+        (path, panics),
+        (router, journal),
+        (seed, CompileMode::Verification),
+        read,
+    )
+}
+
+pub(crate) fn replay_observed(
+    app: &Path,
+    carrying: Carrying,
+    (path, panics): (&[Input], bool),
+    (router, journal): (&str, &Journal),
+    mode: (Option<Seed>, CompileMode),
+    read: impl FnOnce(&Client) -> Result<(), String>,
 ) -> Result<Reached, String> {
     let named = crate::facts::joined(path);
     if let Some(reached) = journal.ended(&named).filter(|_| panics) {
         return Ok(reached.clone());
     }
     let last = path.len() - panics as usize;
-    with_session(app, carrying, seed, |client| {
+    with_session(app, carrying, mode, |client| {
         let reached = drive(client, path.split_at(last), router, (journal, &named))?;
+        if !panics {
+            read(client)?;
+        }
         Ok((reached, panics))
     })
 }
@@ -53,17 +76,17 @@ pub fn replay(
 pub(crate) fn with_session<T>(
     app: &Path,
     carrying: Carrying,
-    seed: Option<Seed>,
+    (seed, mode): (Option<Seed>, CompileMode),
     run: impl FnOnce(&mut Client) -> Result<(T, bool), String>,
 ) -> Result<T, String> {
     let dir = Dir(fresh()?);
     let started = match seed {
         Some(Seed::RestoresPanic) => {
             let made = app.to_path_buf();
-            let make = move || exact_session::interim(&made).map(crate::seed::Panics);
+            let make = move || mode.engine(&made).map(crate::seed::Panics);
             exact_session::start_for(Some(app), &dir.0, make, Hosts::default())?
         }
-        _ => exact_session::start_app(&dir.0, app, Hosts::default(), carrying)?,
+        _ => test_driver::start_replay(&dir.0, app, carrying, mode)?,
     };
     let Started::New(handle) = started else {
         return Err("a session already answered at a fresh directory".into());

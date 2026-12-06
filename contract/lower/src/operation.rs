@@ -1,4 +1,4 @@
-//! Lowering unified `operation` declarations (`LLP 1203.002`, `LLP 1216.000` D2/F4)
+//! Lowering unified `operation` declarations (`LLP 1203.002`, `LLP 1217.000` D2/F4)
 //! from Contract's shared expression AST into validated `exact_operation::form::Checked`
 //! bytecode (`EXOP`). Linked only when a file declares `operation` (`P9`).
 

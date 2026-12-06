@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::fmt::Write;
 
 fn strip_prose(value: &mut Value) {
     match value {
@@ -70,4 +71,46 @@ pub fn vnext_digest(mut value: Value) -> u64 {
         .expect("format declares tables")
         .retain(|table| table["component_extension"] != true);
     digest(value)
+}
+
+pub fn emit_digests(w: &mut String, value: Value, format_version: u32) {
+    let base = base_digest(value.clone());
+    let extended = extended_digest(value.clone());
+    let components = components_digest(value.clone());
+    let vnext = vnext_digest(value.clone());
+    let vnext_components = digest(value);
+    let _ = writeln!(w, "/// Compatibility digest of the base plan format.");
+    let _ = writeln!(w, "pub const FORMAT_DIGEST: u64 = {base:#018x};");
+    let _ = writeln!(
+        w,
+        "/// Compatibility digest including the optional list-maxima extension."
+    );
+    let _ = writeln!(
+        w,
+        "pub const EXTENDED_FORMAT_DIGEST: u64 = {extended:#018x};"
+    );
+    let _ = writeln!(
+        w,
+        "/// Compatibility digest including the compiled-component extension."
+    );
+    let _ = writeln!(
+        w,
+        "pub const COMPONENTS_FORMAT_DIGEST: u64 = {components:#018x};"
+    );
+    let _ = writeln!(
+        w,
+        "/// Compatibility digest including vNext opcodes/stdlib (`LLP 1217.000`)."
+    );
+    let _ = writeln!(w, "pub const VNEXT_FORMAT_DIGEST: u64 = {vnext:#018x};");
+    let _ = writeln!(
+        w,
+        "/// Compatibility digest including both compiled-component and vNext extensions."
+    );
+    let _ = writeln!(
+        w,
+        "pub const VNEXT_COMPONENTS_FORMAT_DIGEST: u64 = {vnext_components:#018x};"
+    );
+    let _ = writeln!(w, "/// The format version the digest was computed under.");
+    let _ = writeln!(w, "pub const FORMAT_VERSION: u32 = {format_version};");
+    let _ = writeln!(w);
 }

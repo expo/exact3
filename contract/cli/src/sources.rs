@@ -13,12 +13,13 @@ mod tail;
 mod uses;
 pub use tail::GraphBase;
 
-pub(crate) use refused::Refused;
+use refused::{described, unknown, use_error};
+pub(crate) use refused::{name_error, unreadable_target, Refused};
 
-use crate::resolve::{resolve, Origin};
+use crate::resolve::{resolve_reading, Origin, Unreadable};
 use crate::CompileError;
 use contract_syntax::scope::{rescope, Elsewhere, Kind, Scope};
-use contract_syntax::{File, NameSpans, Span, UseDecl, UseName};
+use contract_syntax::{File, NameSpans, Span, UseDecl};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -34,6 +35,7 @@ thread_local! {
     pub(crate) static LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[derive(Clone)]
 pub(crate) struct Sources {
     paths: Vec<PathBuf>,
     /// Where each source came from, by source id (LLP 1091 D10).
@@ -68,6 +70,7 @@ pub(crate) struct Sources {
 
 /// One name a `use` brought: where it is written, and the declaration it
 /// means, by namespace and program-unique name.
+#[derive(Clone)]
 pub(crate) struct Import {
     pub(crate) span: Span,
     pub(crate) kind: Kind,
@@ -143,7 +146,10 @@ impl Sources {
     pub(crate) fn resolve(&self, mut error: CompileError) -> CompileError {
         error.file = Some(self.path(error.span).into());
         for related in error.related.iter_mut() {
-            related.file = Some(self.path(related.span).to_path_buf());
+            // A related location that already names its file is no source of this graph.
+            related
+                .file
+                .get_or_insert_with(|| self.path(related.span).to_path_buf());
         }
         error
     }
@@ -349,6 +355,7 @@ pub fn design_path(root: &Path) -> Option<PathBuf> {
                 || DESIGN_TEXT.with(|texts| {
                     texts
                         .borrow()
+                        .text
                         .as_ref()
                         .is_some_and(|(path, _)| *path == design_key(&beside))
                 })))
@@ -356,11 +363,50 @@ pub fn design_path(root: &Path) -> Option<PathBuf> {
     })
 }
 
+struct DesignOverlay {
+    text: Option<(PathBuf, String)>,
+    verification_entry: Option<PathBuf>,
+}
+
 std::thread_local! {
-    /// A scrub's design text (LLP 1121 stage 4, commit 6), compiled in
-    /// place of the file's while [`with_design_text`] runs.
-    static DESIGN_TEXT: std::cell::RefCell<Option<(PathBuf, String)>> =
-        const { std::cell::RefCell::new(None) };
+    /// The staged design and compile context for the current edit.
+    static DESIGN_TEXT: std::cell::RefCell<DesignOverlay> = const {
+        std::cell::RefCell::new(DesignOverlay { text: None, verification_entry: None })
+    };
+}
+
+pub(super) fn with_verification_edit<R>(app: &Path, run: impl FnOnce() -> R) -> R {
+    struct Restore(Option<PathBuf>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DESIGN_TEXT.with(|overlay| overlay.borrow_mut().verification_entry = self.0.take());
+        }
+    }
+    let previous = DESIGN_TEXT.with(|overlay| {
+        overlay
+            .borrow_mut()
+            .verification_entry
+            .replace(app.to_owned())
+    });
+    let _restore = Restore(previous);
+    run()
+}
+
+/// Run `run` as its caller's compile, outside any verification edit.
+pub(super) fn outside_verification_edit<R>(run: impl FnOnce() -> R) -> R {
+    struct Restore(Option<PathBuf>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DESIGN_TEXT.with(|overlay| overlay.borrow_mut().verification_entry = self.0.take());
+        }
+    }
+    let _restore =
+        Restore(DESIGN_TEXT.with(|overlay| overlay.borrow_mut().verification_entry.take()));
+    run()
+}
+
+pub(super) fn is_verification_edit(app: &Path) -> bool {
+    DESIGN_TEXT.with(|overlay| overlay.borrow().verification_entry.as_deref() == Some(app))
 }
 
 std::thread_local! {
@@ -408,11 +454,11 @@ pub fn with_design_text<R>(path: &Path, text: String, f: impl FnOnce() -> R) -> 
     impl Drop for Restore {
         fn drop(&mut self) {
             let before = self.0.take();
-            DESIGN_TEXT.with(|t| *t.borrow_mut() = before);
+            DESIGN_TEXT.with(|t| t.borrow_mut().text = before);
         }
     }
     let key = design_key(path);
-    let _restore = Restore(DESIGN_TEXT.with(|t| t.replace(Some((key, text)))));
+    let _restore = Restore(DESIGN_TEXT.with(|t| t.borrow_mut().text.replace((key, text))));
     f()
 }
 
@@ -429,7 +475,7 @@ pub(crate) fn design_text(path: &Path) -> Option<String> {
     let key = design_key(path);
     DESIGN_TEXT.with(|texts| {
         let texts = texts.borrow();
-        let (held, text) = texts.as_ref()?;
+        let (held, text) = texts.text.as_ref()?;
         (*held == key).then(|| text.clone())
     })
 }
@@ -439,6 +485,7 @@ pub(crate) fn advance_design_text(path: &Path, text: String) {
     DESIGN_TEXT.with(|current| {
         let mut current = current.borrow_mut();
         let (_, previous) = current
+            .text
             .as_mut()
             .filter(|(path, _)| *path == key)
             .expect("replay holds the current design text");
@@ -825,14 +872,18 @@ impl Loader<'_> {
         from: &Origin,
         index: usize,
     ) -> Result<(), Vec<CompileError>> {
-        let resolved = resolve(
-            &u.path,
-            dir,
-            from,
-            self.app_root,
-            &mut self.sources.consulted,
-        )
-        .map_err(|(id, message)| vec![use_error(id, format!("{}: {message}", described(u)), u)])?;
+        let (root, consulted, mut unreadable) = (self.app_root, &mut self.sources.consulted, None);
+        let resolved = resolve_reading(&u.path, dir, from, root, consulted, &mut unreadable)
+            .map_err(|(id, message)| {
+                let error = use_error(id, format!("{}: {message}", described(u)), u);
+                let target = unreadable
+                    .and_then(|target| match target {
+                        Unreadable::Path(path) => home(&path, from, root),
+                        Unreadable::Export(name) => Some(name),
+                    })
+                    .filter(|name| crate::map::public_path(name));
+                vec![unreadable_target(error, target)]
+            })?;
         if let Origin::Package { name, .. } = &resolved.origin {
             if home(&resolved.key, &resolved.origin, self.app_root).is_none() {
                 let message = format!("{}: {}", described(u), unnamed(name));
@@ -1372,69 +1423,6 @@ fn declarations(file: &File) -> impl Iterator<Item = (Kind, &str)> {
         .chain(file.atoms.iter().map(|s| (Kind::Atom, &*s.name)))
         .chain(file.keyframes.iter().map(|k| (Kind::Keyframes, &*k.name)))
         .chain(file.timelines.iter().map(|t| (Kind::Timeline, &*t.name)))
-}
-
-/// `use A, B from "path"` as a refusal names it.
-fn described(u: &UseDecl) -> String {
-    let names = u
-        .names
-        .iter()
-        .map(|n| n.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("`use {names} from \"{}\"`", u.path)
-}
-
-fn unknown(u: &UseDecl, n: &UseName, from: &Scope) -> CompileError {
-    let mut choices = Vec::new();
-    for (kind, label) in [
-        (Kind::Component, "components"),
-        (Kind::Call, "shapes and functions"),
-        (Kind::Style, "styles"),
-        (Kind::Decoration, "decorations"),
-        (Kind::Atom, "atoms"),
-        (Kind::Keyframes, "keyframes"),
-        (Kind::Timeline, "timelines"),
-    ] {
-        let mut names: Vec<_> = from
-            .names
-            .keys()
-            .filter(|(k, _)| *k == kind)
-            .map(|(_, name)| format!("`{name}`"))
-            .collect();
-        names.sort();
-        if !names.is_empty() {
-            choices.push(format!("{label}: {}", names.join(", ")));
-        }
-    }
-    let available = if choices.is_empty() {
-        "this file declares nothing that can be used".to_owned()
-    } else {
-        format!("available {}", choices.join("; "))
-    };
-    name_error(
-        "contract-use-unknown",
-        format!(
-            "`{}` declares no component, shape, style, function, keyframes, or timeline `{}`; {available}",
-            u.path, n.name
-        ),
-        n.span,
-    )
-}
-
-pub(crate) fn name_error(id: &str, message: String, span: Span) -> CompileError {
-    CompileError {
-        pass: "use",
-        id: id.into(),
-        message,
-        span,
-        file: None,
-        related: Box::new([]),
-    }
-}
-
-fn use_error(id: &str, message: String, u: &UseDecl) -> CompileError {
-    name_error(id, message, u.span)
 }
 
 /// The SHA-256 of a source's text, hex.

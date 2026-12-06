@@ -1471,3 +1471,6 @@ mod order_tests;
 
 #[cfg(test)]
 mod site_tests;
+
+pub(crate) use component::mounted_use;
+pub use scene::MountedSite;
