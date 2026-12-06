@@ -237,6 +237,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map(|s| core::mem::take(&mut s.commands))
             .unwrap_or_default()
     }
+    /// Update or clear a replaced image box's host-reported natural size in points.
+    pub fn set_intrinsic_size(
+        &mut self,
+        id: SlotId,
+        size: Option<(f32, f32)>,
+    ) -> Result<(), exact_core::CoreVerdict> {
+        self.core.turn(|t| t.set_intrinsic_size(id, size))?;
+        Ok(())
+    }
     /// Close an open modal dialog by `id` (for host-driven Escape / backdrop dismiss).
     pub fn close_modal(&mut self, id: &str) -> bool {
         let Some(state) = self.state.as_mut() else {

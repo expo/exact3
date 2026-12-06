@@ -8,10 +8,11 @@ use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
-        native_button_size, FontSize, LayoutDriver, LayoutKind, MeasureFont, Measurement,
-        TextSource,
+        font_size, native_button_size, FontSize, LayoutDriver, LayoutKind, MeasureFont,
+        Measurement, TextSource,
     },
     style_ir::{ComputedStyle, TypographyRows},
+    CoreFault, SlotId,
 };
 use exact_layout::*;
 
@@ -19,6 +20,7 @@ pub(crate) struct CoreLeaf {
     kind: LayoutKind,
     text: DriverText,
     font: FontSize,
+    natural: Option<(f32, f32)>,
     measurer: Rc<RefCell<TextSource>>,
     asked: Rc<Cell<u64>>,
     at_width: Cell<Option<(i32, Measurement)>>,
@@ -29,6 +31,7 @@ pub(crate) struct CoreLeaf {
 }
 
 impl CoreLeaf {
+    #[cfg(test)]
     pub(crate) fn new(
         kind: LayoutKind,
         text: DriverText,
@@ -36,10 +39,22 @@ impl CoreLeaf {
         measurer: Rc<RefCell<TextSource>>,
         asked: Rc<Cell<u64>>,
     ) -> Self {
+        Self::with_natural(kind, text, font, None, measurer, asked)
+    }
+
+    pub(crate) fn with_natural(
+        kind: LayoutKind,
+        text: DriverText,
+        font: FontSize,
+        natural: Option<(f32, f32)>,
+        measurer: Rc<RefCell<TextSource>>,
+        asked: Rc<Cell<u64>>,
+    ) -> Self {
         Self {
             kind,
             text,
             font,
+            natural,
             measurer,
             asked,
             at_width: Cell::new(None),
@@ -106,6 +121,27 @@ impl CoreLeaf {
                     max_content: u(h),
                 };
                 return Ok(m);
+            }
+            LayoutKind::Image => {
+                let Some((w, h)) = self.natural else {
+                    let mut m = LeafMetrics::fixed([
+                        known[0].unwrap_or(LayoutUnit::ZERO),
+                        known[1].unwrap_or(LayoutUnit::ZERO),
+                    ]);
+                    m.has_natural_size = false;
+                    m.contributions = [MinMaxSizes {
+                        min_content: LayoutUnit::ZERO,
+                        max_content: LayoutUnit::ZERO,
+                    }; 2];
+                    return Ok(m);
+                };
+                let iw = LayoutUnit::saturating_from_f64(f64::from(w), Rounding::NearestAway)
+                    .map_err(|_| LeafFailure::InvalidReply)?;
+                let ih = LayoutUnit::saturating_from_f64(f64::from(h), Rounding::NearestAway)
+                    .map_err(|_| LeafFailure::InvalidReply)?;
+                let mut m = LeafMetrics::fixed([iw, ih]);
+                m.ratio = Some(f64::from(w) / f64::from(h));
+                return m.measure(known);
             }
             LayoutKind::AbsentText => {
                 let measurer = self.measurer.borrow();
@@ -270,11 +306,109 @@ impl CoreLeaf {
 
 impl MeasureLeaf for CoreLeaf {
     fn natural_block_is_final(&self) -> bool {
-        true
+        self.kind != LayoutKind::Image
     }
 
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         self.measure_with(known, None)
+    }
+}
+
+impl super::CoreLayoutDriver {
+    pub(crate) fn keeps_line_lengths(&self, kind: LayoutKind) -> bool {
+        matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+            && self.measurer.borrow().uses_default_grid()
+    }
+
+    pub(crate) fn is_measured_leaf(kind: LayoutKind) -> bool {
+        kind.is_text()
+            || matches!(
+                kind,
+                LayoutKind::Button
+                    | LayoutKind::Progress
+                    | LayoutKind::ProgressBar
+                    | LayoutKind::Image
+            )
+    }
+
+    pub(crate) fn make_leaf(
+        &self,
+        kind: LayoutKind,
+        style: &ComputedStyle,
+        text: &DriverText,
+        natural: Option<(f32, f32)>,
+    ) -> (Rc<dyn MeasureLeaf>, Rc<Cell<i32>>) {
+        let leaf = CoreLeaf::with_natural(
+            kind,
+            text.clone(),
+            font_size(kind, style),
+            natural,
+            self.measurer.clone(),
+            self.asked.clone(),
+        );
+        let first_line = leaf.first_line.clone();
+        let leaf: Rc<dyn MeasureLeaf> = match self.typography {
+            Some(attach) => attach(leaf, style),
+            None => Rc::new(leaf),
+        };
+        (leaf, first_line)
+    }
+
+    pub(crate) fn clear_intrinsic(&mut self, id: SlotId) {
+        if self.intrinsic.contains_key(&id) {
+            if self.txn_active && self.intrinsic_before.is_none() {
+                self.intrinsic_before = Some(self.intrinsic.clone());
+            }
+            self.intrinsic.remove(&id);
+        }
+    }
+
+    pub(crate) fn set_image_intrinsic(
+        &mut self,
+        id: SlotId,
+        size: Option<(f32, f32)>,
+    ) -> Result<(), CoreFault> {
+        let Some(meta) = self.nodes.find(&super::slot_key(id)) else {
+            return Ok(());
+        };
+        if meta.kind != LayoutKind::Image {
+            return Err(CoreFault::TypeMismatch);
+        }
+        if let Some((w, h)) = size {
+            if !(w.is_finite() && h.is_finite() && w > 0. && h > 0.) {
+                return Err(CoreFault::MalformedStyle);
+            }
+        }
+        if self.intrinsic.get(&id).copied() == size {
+            return Ok(());
+        }
+        let rebuild = if !meta.is_caption {
+            let key = meta.key.ok_or(CoreFault::StaleSlot)?;
+            Some((key, meta.style.clone(), meta.text.clone()))
+        } else {
+            None
+        };
+        if self.txn_active && self.intrinsic_before.is_none() {
+            self.intrinsic_before = Some(self.intrinsic.clone());
+        }
+        match size {
+            Some(pair) => {
+                self.intrinsic.insert(id, pair);
+            }
+            None => {
+                self.intrinsic.remove(&id);
+            }
+        }
+        if let Some((key, style, text)) = rebuild {
+            let (leaf, cell) = self.make_leaf(LayoutKind::Image, &style, &text, size);
+            self.job.txn_set_leaf(key, Some(leaf));
+            self.nodes
+                .find_mut(&super::slot_key(id))
+                .unwrap()
+                .first_line = Some(cell);
+            self.releafed.push(id);
+        }
+        Ok(())
     }
 }
 

@@ -382,10 +382,12 @@ pub enum LayoutKind {
     /// A pressable carrying an `href` destination: lays out as a container, distinct from
     /// `Container` so clearing `href` restores `ButtonBox` only on pressables.
     Link,
+    /// A replaced image box whose natural size and ratio enter layout when known.
+    Image,
 }
 impl LayoutKind {
     /// Every kind a plan or a wire can mount, in wire order.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Container,
         Self::Text,
         Self::Field,
@@ -398,6 +400,7 @@ impl LayoutKind {
         Self::ProgressBar,
         Self::Metadata,
         Self::Link,
+        Self::Image,
     ];
     pub fn is_text(self) -> bool {
         matches!(
@@ -407,7 +410,7 @@ impl LayoutKind {
     }
     /// Whether boxes of this kind cannot hold layout children.
     pub fn is_leaf(self) -> bool {
-        self.is_text() || matches!(self, Self::Progress | Self::ProgressBar)
+        self.is_text() || matches!(self, Self::Progress | Self::ProgressBar | Self::Image)
     }
     pub(crate) fn wire(n: u32) -> Option<Self> {
         Self::ALL.get(n as usize).copied()

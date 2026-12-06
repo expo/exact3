@@ -19,7 +19,10 @@ pub(crate) mod no_std_prelude {
         vec::Vec,
     };
 }
-use alloc::{collections::BTreeSet, rc::Rc};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
@@ -43,6 +46,7 @@ mod text_edit;
 mod undo;
 mod unmount;
 pub use leaf::with_typography;
+#[cfg(test)]
 use leaf::CoreLeaf;
 pub use terminal::driver_terminal;
 use text_edit::{DriverText, TextEdit};
@@ -318,6 +322,10 @@ pub struct CoreLayoutDriver {
     captions: Vec<(SlotId, SlotId)>,
     /// Those captions as the turn found them, once it first changed them.
     captions_before: Option<Vec<(SlotId, SlotId)>>,
+    /// Host-reported natural sizes of replaced image boxes, in points.
+    intrinsic: BTreeMap<SlotId, (f32, f32)>,
+    /// Those natural sizes as the turn found them, once it first changed them.
+    intrinsic_before: Option<BTreeMap<SlotId, (f32, f32)>>,
     /// An unmount some of whose box's children are still to be made roots.
     unmounting: Option<Box<unmount::Unmounting>>,
     columns: Option<templates::Columns>,
@@ -389,6 +397,7 @@ impl CoreLayoutDriver {
         self.txn_active = false;
         self.styled_before = None;
         self.captions_before = None;
+        self.intrinsic_before = None;
         self.meta_saved.reclaim(self.job.arena());
         self.undo.settle();
         self.poll_releases();
@@ -419,6 +428,9 @@ impl CoreLayoutDriver {
         }
         if let Some(captions) = self.captions_before.take() {
             self.captions = captions;
+        }
+        if let Some(intrinsic) = self.intrinsic_before.take() {
+            self.intrinsic = intrinsic;
         }
         self.undo.settle();
         self.poll_releases();
@@ -527,6 +539,8 @@ impl CoreLayoutDriver {
             styled_before: None,
             captions: Vec::new(),
             captions_before: None,
+            intrinsic: BTreeMap::new(),
+            intrinsic_before: None,
             unmounting: None,
             columns: None,
             typography: None,
@@ -555,6 +569,7 @@ impl CoreLayoutDriver {
     /// own, with its measured leaf and its button rule.
     fn new_box(
         &mut self,
+        id: SlotId,
         kind: LayoutKind,
         style: &ComputedStyle,
         text: &DriverText,
@@ -570,7 +585,8 @@ impl CoreLayoutDriver {
             .txn_insert_shared(parent.or(viewport), box_style.clone());
         let mut first_line = None;
         if Self::is_measured_leaf(kind) {
-            let (leaf, cell) = self.make_leaf(kind, style, text);
+            let natural = self.intrinsic.get(&id).copied();
+            let (leaf, cell) = self.make_leaf(kind, style, text, natural);
             self.job.txn_set_leaf(key, Some(leaf));
             first_line = Some(cell);
         }
@@ -595,7 +611,7 @@ impl CoreLayoutDriver {
         let space = meta.root_space().unwrap_or_default();
         self.save_meta(slot);
         let (key, viewport, shared, first_line) =
-            self.new_box(kind, &style, &text, parent, space)?;
+            self.new_box(slot, kind, &style, &text, parent, space)?;
         self.key_to_slot.insert(key, slot);
         if self.txn_active {
             self.undo.push(DriverUndo::Keyed(key));
@@ -674,40 +690,6 @@ impl CoreLayoutDriver {
         if old != entry && self.txn_active {
             self.undo.push(DriverUndo::ButtonChanged { key, old });
         }
-    }
-
-    fn keeps_line_lengths(&self, kind: LayoutKind) -> bool {
-        matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
-            && self.measurer.borrow().uses_default_grid()
-    }
-
-    fn is_measured_leaf(kind: LayoutKind) -> bool {
-        kind.is_text()
-            || matches!(
-                kind,
-                LayoutKind::Button | LayoutKind::Progress | LayoutKind::ProgressBar
-            )
-    }
-
-    fn make_leaf(
-        &self,
-        kind: LayoutKind,
-        style: &ComputedStyle,
-        text: &DriverText,
-    ) -> (Rc<dyn MeasureLeaf>, Rc<Cell<i32>>) {
-        let leaf = CoreLeaf::new(
-            kind,
-            text.clone(),
-            font_size(kind, style),
-            self.measurer.clone(),
-            self.asked.clone(),
-        );
-        let first_line = leaf.first_line.clone();
-        let leaf: Rc<dyn MeasureLeaf> = match self.typography {
-            Some(attach) => attach(leaf, style),
-            None => Rc::new(leaf),
-        };
-        (leaf, first_line)
     }
 
     /// A box's computed style and the solvers' style of it, each shared with the boxes
@@ -966,7 +948,7 @@ impl LayoutDriver for CoreLayoutDriver {
             .transpose()?;
         let space = root_space.unwrap_or_default();
         let (key, viewport, shared, first_line) =
-            self.new_box(kind, style, &text, parent_key, space)?;
+            self.new_box(id, kind, style, &text, parent_key, space)?;
         let was_root = parent.is_none();
         if was_root {
             self.roots.push(id);
@@ -1099,7 +1081,8 @@ impl LayoutDriver for CoreLayoutDriver {
             }
         }
         if let Some(text) = text_copy {
-            let (leaf, cell) = self.make_leaf(kind, style, &text);
+            let natural = self.intrinsic.get(&id).copied();
+            let (leaf, cell) = self.make_leaf(kind, style, &text, natural);
             self.job.txn_set_leaf(key, Some(leaf));
             self.nodes.find_mut(&slot_key(id)).unwrap().first_line = Some(cell);
             self.releafed.push(id);
@@ -1128,7 +1111,11 @@ impl LayoutDriver for CoreLayoutDriver {
         };
         let leaf = if !meta.is_caption && Self::is_measured_leaf(meta.kind) {
             let key = meta.key.ok_or(CoreFault::StaleSlot)?;
-            Some((key, self.make_leaf(meta.kind, &meta.style, &changed)))
+            let natural = self.intrinsic.get(&id).copied();
+            Some((
+                key,
+                self.make_leaf(meta.kind, &meta.style, &changed, natural),
+            ))
         } else {
             None
         };
@@ -1165,7 +1152,8 @@ impl LayoutDriver for CoreLayoutDriver {
         self.update_button_registration(key, kind, &box_style);
         self.job.txn_set_shared_style(key, box_style);
         let first_line = if Self::is_measured_leaf(kind) {
-            let (leaf, cell) = self.make_leaf(kind, &style, &text);
+            let natural = self.intrinsic.get(&id).copied();
+            let (leaf, cell) = self.make_leaf(kind, &style, &text, natural);
             self.job.txn_set_leaf(key, Some(leaf));
             Some(cell)
         } else {
@@ -1175,6 +1163,15 @@ impl LayoutDriver for CoreLayoutDriver {
         self.nodes.find_mut(&slot_key(id)).unwrap().first_line = first_line;
         self.releafed.push(id);
         Ok(())
+    }
+
+    fn set_intrinsic_size(
+        &mut self,
+        id: SlotId,
+        size: Option<(f32, f32)>,
+    ) -> Result<(), CoreFault> {
+        unmounted!(self, "set_intrinsic_size");
+        self.set_image_intrinsic(id, size)
     }
 
     fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault> {

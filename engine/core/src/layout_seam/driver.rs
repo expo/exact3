@@ -160,6 +160,14 @@ pub trait LayoutDriver: core::any::Any {
     /// One part of the text edit. While it answers `false`, repeat with the same arguments.
     fn set_text(&mut self, id: SlotId, text: &str) -> Result<bool, CoreFault>;
     fn set_kind(&mut self, id: SlotId, kind: LayoutKind) -> Result<(), CoreFault>;
+    /// Update or clear a replaced box's host-reported natural size in points.
+    fn set_intrinsic_size(
+        &mut self,
+        _id: SlotId,
+        _size: Option<(f32, f32)>,
+    ) -> Result<(), CoreFault> {
+        Ok(())
+    }
     fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault>;
 
     /// Revalidate dirty subtrees and invoke `emit` only for nodes whose settled

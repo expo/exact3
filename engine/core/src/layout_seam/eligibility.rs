@@ -8,7 +8,6 @@ pub struct BoxStyle {
     style: ComputedStyle,
     pub text: bool,
     pub button: bool,
-    image: bool,
     leaf: bool,
     literal_colour: Option<bool>,
     /// Sides with a represented colour of their own.
@@ -60,7 +59,6 @@ impl BoxStyle {
             leaf: kind.text || kind.image || kind.metadata,
             text: kind.text,
             button: kind.button,
-            image: kind.image,
             captioned: kind.button || kind.button_box,
             ..Self::default()
         };
@@ -276,12 +274,6 @@ pub fn solver_gaps(
         if absolute && aligned && in_block {
             gap(Key::PositionedBlockAlignment.key());
         }
-        if b.image
-            && !(definite_axis(boxes, &layout_parent, node, false)
-                && definite_axis(boxes, &layout_parent, node, true))
-        {
-            gap("layout.image-intrinsics");
-        }
     }
     for (node, b) in boxes.iter().enumerate() {
         if b.style.display == Display::Grid {
@@ -292,56 +284,6 @@ pub fn solver_gaps(
             }
         }
     }
-}
-
-fn definite_axis(
-    boxes: &[BoxStyle],
-    layout_parent: &impl Fn(usize) -> Option<usize>,
-    node: usize,
-    vertical: bool,
-) -> bool {
-    let mut at = node;
-    for _ in 0..=super::MAX_LAYOUT_DEPTH {
-        let style = &boxes[at].style;
-        let size = if vertical { style.height } else { style.width };
-        if matches!(size, V::Length(_)) {
-            return true;
-        }
-        let (a, b) = if vertical {
-            (style.insets[0], style.insets[2])
-        } else {
-            (style.insets[3], style.insets[1])
-        };
-        let positioned_fill = style.position == 2
-            && matches!(a, V::Length(_) | V::Percent(_))
-            && matches!(b, V::Length(_) | V::Percent(_));
-        if positioned_fill {
-            let mut cb = layout_parent(at);
-            for _ in 0..=super::MAX_LAYOUT_DEPTH {
-                let Some(p) = cb else {
-                    return true;
-                };
-                if boxes[p].style.relative {
-                    at = p;
-                    break;
-                }
-                cb = layout_parent(p);
-            }
-            if cb.is_some() {
-                continue;
-            }
-            return false;
-        }
-        if matches!(size, V::Percent(_)) {
-            let Some(parent) = layout_parent(at) else {
-                return true;
-            };
-            at = parent;
-            continue;
-        }
-        return false;
-    }
-    false
 }
 
 fn grid_track_limit(children: usize, mut tracks: [usize; 2], minor: usize) -> bool {

@@ -759,6 +759,9 @@ impl StyleSite {
         if insets_read != 0 {
             style.set_extension(INSETS_READ, StyleValue::Keyword(insets_read))?;
         }
+        if style.grid_columns().is_some() {
+            style.set_extension(GRID_REM, StyleValue::Points(body.points().to_bits()))?;
+        }
         style.finish_typography(parent)?;
         if style.interactive().is_none()
             && parent.and_then(ComputedStyle::interactive) == Some(false)
@@ -1065,6 +1068,7 @@ impl Default for ComputedStyle {
     }
 }
 const INSETS_READ: StylePropId = StylePropId(0x7fff);
+const GRID_REM: StylePropId = StylePropId(0x7ffe);
 
 impl ComputedStyle {
     pub(crate) fn inset_readers(&self) -> u8 {
@@ -1167,6 +1171,7 @@ impl ComputedStyle {
             && self.grow_bits == other.grow_bits
             && self.flex_basis == other.flex_basis
             && self.grid_columns() == other.grid_columns()
+            && self.grid_rem().to_bits() == other.grid_rem().to_bits()
             && self.measurement_typography() == other.measurement_typography()
             && self.position == other.position
             && self.insets == other.insets
@@ -1201,6 +1206,13 @@ impl ComputedStyle {
         match self.extension(StylePropId::GRID_COLUMNS) {
             Some(StyleValue::GridColumns(id)) => Some(id),
             _ => None,
+        }
+    }
+
+    pub fn grid_rem(&self) -> f32 {
+        match self.extension(GRID_REM) {
+            Some(StyleValue::Points(bits)) => f32::from_bits(bits),
+            _ => 16.,
         }
     }
 

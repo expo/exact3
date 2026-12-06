@@ -209,6 +209,25 @@ impl Turn<'_> {
     pub(crate) fn pressable_link(&mut self, id: SlotId, linked: bool) -> Result<(), CoreFault> {
         self.change_kind(id, LayoutKind::ButtonBox, LayoutKind::Link, linked)
     }
+    pub fn set_intrinsic_size(
+        &mut self,
+        id: SlotId,
+        size: Option<(f32, f32)>,
+    ) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let Some(row) = s.layout.rows.get(id) else {
+                return Ok(());
+            };
+            if row.kind != LayoutKind::Image {
+                return Err(CoreFault::TypeMismatch);
+            }
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_intrinsic_size(id, size)?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
     fn change_kind(
         &mut self,
         id: SlotId,

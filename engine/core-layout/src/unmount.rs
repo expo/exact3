@@ -123,6 +123,7 @@ impl CoreLayoutDriver {
         if old.is_caption {
             self.captions_mut().retain(|&(_, c)| c != id);
         }
+        self.clear_intrinsic(id);
         let captions = self.take_captions(id);
         if self.txn_active {
             self.undo.push(DriverUndo::Remove {

@@ -247,10 +247,10 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
     let key = super::ordinal("node", catalog::NODES, n.node_type.into());
     let rule = crate::support::lookup(&key)
         .or_else(|| {
-            if (p.surface == "terminal" || crate::IMAGE_NODES || ROWS & crate::IMAGES != 0)
-                && key == "node.Image"
-            {
+            if p.surface == "terminal" && key == "node.Image" {
                 Some(crate::support::Lower::Node(LayoutKind::Container))
+            } else if (crate::IMAGE_NODES || ROWS & crate::IMAGES != 0) && key == "node.Image" {
+                Some(crate::support::Lower::Node(LayoutKind::Image))
             } else {
                 None
             }

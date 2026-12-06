@@ -86,6 +86,9 @@ impl CoreLayoutDriver {
             LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::ProgressBar => {
                 LeafSizing::BlockText
             }
+            LayoutKind::Image => LeafSizing::Replaced {
+                ratio_from_host: false,
+            },
             _ => LeafSizing::Intrinsic,
         };
         let mut out = BoxStyle {
@@ -182,7 +185,10 @@ impl CoreLayoutDriver {
         // A declared template with no linked resolver is refused, never laid out as none.
         if let Some(id) = style.grid_columns() {
             let columns = self.columns.as_ref().ok_or(CoreFault::MalformedStyle)?;
-            out.grid.columns = columns(id).ok_or(CoreFault::MalformedStyle)?;
+            let (fixed, auto_repeat) =
+                columns(id, style.grid_rem()).ok_or(CoreFault::MalformedStyle)?;
+            out.grid.columns = fixed;
+            out.grid_container.auto_repeat[0] = auto_repeat;
         }
         // The block solver reads a positioned box's own alignment from the item's.
         out.grid_item.align_self = GridAlignment::Standard(out.align_self);

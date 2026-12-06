@@ -543,7 +543,7 @@ impl Links {
                     }
                     match key {
                         "node.Image" => {
-                            Some(Lower::Node(exact_core::layout_seam::LayoutKind::Container))
+                            Some(Lower::Node(exact_core::layout_seam::LayoutKind::Image))
                         }
                         "prop.imageSource" => Some(Lower::Property(support::Field::String(
                             exact_core::scene_delta::StringProperty::ImageSource,

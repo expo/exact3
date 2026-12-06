@@ -379,6 +379,35 @@ where
             .is_some_and(|item| item.node.generation == target.generation)
     }
 
+    /// Update or clear a replaced image node's host-reported natural size in points.
+    pub fn set_image_intrinsic(&mut self, node: u32, size: Option<(f32, f32)>) -> Verdict {
+        let Some(session) = &mut self.session else {
+            return Verdict::Ended;
+        };
+        let Some(id) = self.numbers.resolve(&session.reader(), node) else {
+            return Verdict::Dropped;
+        };
+        let is_image = self
+            .sites
+            .site(session.core(), id)
+            .is_some_and(|(_, site)| {
+                site.node_type == exact_core_plan::vocab::NodeType::Image as u8
+            });
+        if !is_image {
+            return Verdict::AppRefused;
+        }
+        if let Some((w, h)) = size {
+            if !(w.is_finite() && h.is_finite() && w > 0. && h > 0.) {
+                return Verdict::AppRefused;
+            }
+        }
+        if session.set_intrinsic_size(id, size).is_err() {
+            return Verdict::AppRefused;
+        }
+        self.publication.changed(false);
+        Verdict::Accepted
+    }
+
     fn scroll(
         &mut self,
         node: u32,

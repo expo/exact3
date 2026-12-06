@@ -101,6 +101,13 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
             });
             continue;
         }
+        if row.late {
+            state
+                .graph
+                .source(core, Value::Unit)
+                .map_err(|e| format!("{e:?}"))?;
+            continue;
+        }
         let mut scope = Image::<DATA>::new(&state, &changes);
         let value = if Some(SlotsId(i as u32)) == p.router {
             router.clone().ok_or("missing route table")?
@@ -182,6 +189,20 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
             Derived { slot, alias: None }
         };
         state.derives[index] = Some(derived);
+    }
+    for (i, row) in p.slots.iter().enumerate() {
+        if !row.late {
+            continue;
+        }
+        let mut scope = Image::<DATA>::new(&state, &changes);
+        scope.questions = Some(&questions);
+        let value = evaluator(&lower(p.code(row.init))?, p, &mut scope)
+            .map_err(|e| format!("slot {i}: {e:?}"))?;
+        journal.append(&mut scope.journal);
+        if !value.conforms(p, row.ty) {
+            return Err(format!("slot {i} initializer violates its declared type"));
+        }
+        state.graph.slots[i].value = value;
     }
     for row in &p.actions {
         state.actions.push(lower(p.code(row.body))?);

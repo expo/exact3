@@ -39,6 +39,8 @@ impl CoreLayoutDriver {
             styled_before,
             captions,
             captions_before,
+            intrinsic,
+            intrinsic_before,
             unmounting: _, // Complete before any other call.
             columns: _,
             typography: _,
@@ -105,8 +107,9 @@ impl CoreLayoutDriver {
         );
         let _ = writeln!(
             out,
-            "captions {captions:?} kept {} styles kept {}",
+            "captions {captions:?} kept {} intrinsic {intrinsic:?} kept {} styles kept {}",
             captions_before.is_some(),
+            intrinsic_before.is_some(),
             styled_before.is_some()
         );
         for (kind, computed, solved) in styled {

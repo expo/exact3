@@ -9,11 +9,12 @@ pub fn tracks(text: &str) -> Option<Vec<Track>> {
         return Some(Vec::new());
     }
     let mut result = Vec::new();
-    lower(tracks.css(), &mut result)?;
+    let mut has_auto = false;
+    lower(tracks.css(), &mut result, &mut has_auto)?;
     Some(result)
 }
 
-fn lower(text: &str, result: &mut Vec<Track>) -> Option<()> {
+fn lower(text: &str, result: &mut Vec<Track>, has_auto: &mut bool) -> Option<()> {
     let mut start = 0;
     let mut depth = 0;
     for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
@@ -29,15 +30,41 @@ fn lower(text: &str, result: &mut Vec<Track>) -> Option<()> {
                         return None;
                     }
                     if let Some(args) = function(word, "repeat(") {
-                        let (count, inner) = args.split_once(',')?;
-                        let count = count.parse::<usize>().ok()?;
-                        let mut group = Vec::new();
-                        lower(inner.trim(), &mut group)?;
-                        if count.checked_mul(group.len())? > free {
-                            return None;
-                        }
-                        for _ in 0..count {
-                            result.extend_from_slice(&group);
+                        let (count, inner) = split_top_comma(args)?;
+                        let count = count.trim();
+                        if matches!(count, "auto-fill" | "auto-fit") {
+                            if *has_auto {
+                                return None;
+                            }
+                            *has_auto = true;
+                            let mut group = Vec::new();
+                            let mut nested = true;
+                            lower(inner.trim(), &mut group, &mut nested)?;
+                            if group.is_empty() || group.len() > free {
+                                return None;
+                            }
+                            let fit = count == "auto-fit";
+                            for t in group {
+                                let wrapped = match (fit, t) {
+                                    (false, Track::Size(b)) => Track::AutoFill(b, None),
+                                    (false, Track::MinMax(lo, hi)) => Track::AutoFill(lo, Some(hi)),
+                                    (true, Track::Size(b)) => Track::AutoFit(b, None),
+                                    (true, Track::MinMax(lo, hi)) => Track::AutoFit(lo, Some(hi)),
+                                    _ => return None,
+                                };
+                                result.push(wrapped);
+                            }
+                        } else {
+                            let count = count.parse::<usize>().ok()?;
+                            let mut group = Vec::new();
+                            let mut nested = true;
+                            lower(inner.trim(), &mut group, &mut nested)?;
+                            if count.checked_mul(group.len())? > free {
+                                return None;
+                            }
+                            for _ in 0..count {
+                                result.extend_from_slice(&group);
+                            }
                         }
                     } else {
                         result.push(track(word)?);
@@ -50,18 +77,32 @@ fn lower(text: &str, result: &mut Vec<Track>) -> Option<()> {
     Some(())
 }
 
+fn split_top_comma(s: &str) -> Option<(&str, &str)> {
+    let mut depth = 0usize;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.checked_sub(1)?,
+            ',' if depth == 0 => return Some((&s[..i], &s[i + 1..])),
+            _ => {}
+        }
+    }
+    None
+}
+
 fn function<'a>(word: &'a str, prefix: &str) -> Option<&'a str> {
     word.strip_prefix(prefix)?.strip_suffix(')')
 }
 
 fn track(word: &str) -> Option<Track> {
     if let Some(args) = function(word, "minmax(") {
-        let (min, max) = args.split_once(',')?;
+        let (min, max) = split_top_comma(args)?;
         return Some(Track::MinMax(breadth(min.trim())?, breadth(max.trim())?));
     }
     if let Some(args) = function(word, "fit-content(") {
         return Some(Track::Size(match breadth(args.trim())? {
             Breadth::Px(n) => Breadth::FitPx(n),
+            Breadth::Rem(n) => Breadth::FitRem(n),
             Breadth::Percent(n) => Breadth::FitPercent(n),
             _ => return None,
         }));
@@ -70,6 +111,7 @@ fn track(word: &str) -> Option<Track> {
 }
 
 fn breadth(word: &str) -> Option<Breadth> {
+    let word = function(word, "calc(").map_or(word, str::trim);
     let number = |word: &str| {
         word.parse::<f32>()
             .ok()
@@ -81,6 +123,7 @@ fn breadth(word: &str) -> Option<Breadth> {
         "max-content" => Breadth::MaxContent,
         "0" => Breadth::Px(0.),
         w if w.ends_with("fr") => Breadth::Fr(number(w.strip_suffix("fr")?)?),
+        w if w.ends_with("rem") => Breadth::Rem(number(w.strip_suffix("rem")?)?),
         w if w.ends_with("px") => Breadth::Px(number(w.strip_suffix("px")?)?),
         w if w.ends_with('%') => {
             let percent = number(w.strip_suffix('%')?)?;

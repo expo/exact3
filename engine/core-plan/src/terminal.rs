@@ -31,7 +31,6 @@ pub(crate) fn lookup(key: &str) -> Option<Lower> {
         | "command.scrollIntoView"
         | "command.scrollBy"
         | "command.focus"
-        | "layout.image-intrinsics"
         | "layout.image-paint-order"
         | "layout.positioned-paint-order"
         | "value.prop.href" => Some(Lower::Metadata),

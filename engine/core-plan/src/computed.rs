@@ -392,6 +392,7 @@ fn node_display<const SELECT: u32>(
                     exact_core::layout_seam::LayoutKind::Button
                         | exact_core::layout_seam::LayoutKind::Progress
                         | exact_core::layout_seam::LayoutKind::ProgressBar
+                        | exact_core::layout_seam::LayoutKind::Image
                 )
         }) {
             continue;

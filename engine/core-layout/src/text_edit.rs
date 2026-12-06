@@ -283,7 +283,8 @@ impl CoreLayoutDriver {
                 continue;
             };
             let key = meta.key.ok_or(CoreFault::StaleSlot)?;
-            let (leaf, first_line) = self.make_leaf(meta.kind, &meta.style, &text);
+            let natural = self.intrinsic.get(&id).copied();
+            let (leaf, first_line) = self.make_leaf(meta.kind, &meta.style, &text, natural);
             self.save_meta(id);
             self.job.txn_set_leaf(key, Some(leaf));
             let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
