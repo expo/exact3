@@ -312,8 +312,10 @@ mod tests {
 
     #[test]
     fn hello_uses_zero_non_core_package_items() {
-        let hello = include_str!("../../../apps/hello/app.contract");
-        let file = contract_syntax::parse(hello).expect("parse hello");
+        let hello_path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
+        let hello = std::fs::read_to_string(&hello_path).expect("read apps/hello/app.contract");
+        let file = contract_syntax::parse(&hello).expect("parse hello");
         let non_core = audit_file(&file);
         assert!(
             non_core.is_empty(),
