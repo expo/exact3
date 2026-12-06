@@ -117,7 +117,7 @@ impl Lowerer<'_> {
         {
             return err(
                 "lower-handler-type",
-                "`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`",
+                "`reorderdrop` supplies string and string?, then optionally a `ReorderEvent`",
                 a.span,
             );
         }

@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 pub const KEYWORDS: &[&str] = &[
     "action",
     "api",
+    "app",
     "as",
     "budget",
     "cancel",

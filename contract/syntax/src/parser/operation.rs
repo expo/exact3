@@ -40,7 +40,11 @@ impl Parser<'_> {
         self.bracket_depth = self.bracket_depth.saturating_sub(1);
         header_res?;
         self.newline()?;
-        let steps = self.required_block(span, "operation", |p| p.operation_step())?;
+        let prev = self.in_operation;
+        self.in_operation = true;
+        let steps_res = self.required_block(span, "operation", |p| p.operation_step());
+        self.in_operation = prev;
+        let steps = steps_res?;
         Ok(OperationDecl {
             name,
             params,

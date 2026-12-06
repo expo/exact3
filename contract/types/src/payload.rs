@@ -49,7 +49,7 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
         ("heightrelease", _) => numbers(&["height", "velocity"]),
         ("transformgeometry", _) => numbers(&["bw", "bh", "pw", "ph"]),
         ("transformrelease", _) => numbers(&["x", "y", "scale", "vx", "vy", "vscale"]),
-        ("reorderdrop", _) => vec![("item", "string", ""), ("before", "option<string>", "")],
+        ("reorderdrop", _) => vec![("item", "string", ""), ("before", "string?", "")],
         _ => Vec::new(),
     }
 }

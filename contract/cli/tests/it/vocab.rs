@@ -805,7 +805,9 @@ fn a_content_part_says_its_props_and_what_it_draws() {
         "{out}"
     );
     assert!(
-        out.contains("props label: string, tint: option<string>, press: action, disabled: bool, testId: string"),
+        out.contains(
+            "props label: string, tint: string?, press: action, disabled: bool, testId: string"
+        ),
         "{out}"
     );
     assert!(out.contains("80-point circle"), "{out}");

@@ -113,6 +113,9 @@ impl Parser<'_> {
             let (op, prec) = match self.peek_kind() {
                 TokenKind::Punct("||") => (BinOp::Or, 1),
                 TokenKind::Ident(w) if w == "or" => {
+                    if self.in_operation && matches!(self.peek2(), TokenKind::Str(_)) {
+                        break;
+                    }
                     if self.strict_vnext {
                         return self.err(
                             "syntax-legacy-bool",
@@ -846,6 +849,7 @@ impl Parser<'_> {
                 synth: self.synth,
                 bracket_depth: self.bracket_depth + 1,
                 strict_vnext: self.strict_vnext,
+                in_operation: false,
                 namespaces: std::rc::Rc::clone(&self.namespaces),
                 ..Parser::new(tokens)
             };

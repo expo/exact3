@@ -805,10 +805,7 @@ component App
     let errors = diagnostics(&app.run(&["app.contract", "--json"]), 1);
     assert!(
         errors.iter().any(|e| e["id"] == "contract-module-answers"
-            && e["message"]
-                .as_str()
-                .unwrap()
-                .contains("answers `option<string>`")),
+            && e["message"].as_str().unwrap().contains("answers `string?`")),
         "{errors:?}"
     );
 }

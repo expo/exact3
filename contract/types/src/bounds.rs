@@ -104,7 +104,7 @@ impl Shapes {
         if let Some(inner) = option_in_option(t) {
             return err(
                 "type-option-option",
-                format!("`{t}` holds `option<{inner}>` directly inside an option, and `some(none)` would be `none` on the web: hold the inner option in a record field instead (`shape Maybe` with a field `value: option<{inner}>`)"),
+                format!("`{t}` holds `{inner}?` directly inside an option, and `some(none)` would be `none` on the web: hold the inner option in a record field instead (`shape Maybe` with a field `value: {inner}?`)"),
                 span,
             );
         }

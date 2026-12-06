@@ -175,7 +175,7 @@ fn untyped_literal_in(
     }
     let part = |x: &Expr| untyped_literal_in(x, scope, shapes);
     match e {
-        Expr::None(span) => Some(("none", "an `option<T>`", *span)),
+        Expr::None(span) => Some(("none", "an optional type (`T?`)", *span)),
         Expr::List(items, span) if items.is_empty() => Some(("[]", "a `T[]`", *span)),
         Expr::List(items, _) => items.iter().find_map(part),
         Expr::Some(x, _)

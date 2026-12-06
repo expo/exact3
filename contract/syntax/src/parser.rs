@@ -183,6 +183,8 @@ struct Parser<'src> {
     /// Strict Exact 3 single-spelling (`P17`) enforcement: enabled automatically on files
     /// declaring `app Name` and via [`parse_strict`].
     pub(super) strict_vnext: bool,
+    /// True while parsing an `operation` step (`require cond or "code"`).
+    pub(super) in_operation: bool,
     /// Pre-scanned top-level `use "<path>" as <Alias>` namespace aliases (`LLP 1217.002` N3).
     pub(super) namespaces: std::rc::Rc<std::collections::HashSet<String>>,
 }

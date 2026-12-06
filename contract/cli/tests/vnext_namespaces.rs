@@ -379,7 +379,8 @@ fn seeded_timelines_atoms_routes_symbols_warnings_and_use_fix() {
     let dir = temp_dir("full-matrix");
     std::fs::write(
         dir.join("motion.contract"),
-        r#"timeline scrollClock
+        r#"use "exact/design"
+timeline scrollClock
 
 keyframes pulse
   from opacity=0.4
@@ -389,7 +390,8 @@ keyframes pulse
     .unwrap();
     std::fs::write(
         dir.join("ui.contract"),
-        r##"atom mention
+        r##"use "exact/design"
+atom mention
   prefix="@"
   color="#1d4ed8"
 

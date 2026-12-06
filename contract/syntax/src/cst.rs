@@ -1034,7 +1034,8 @@ enum Context {
     ComponentBody,
     ViewBody,
     DeclBody,
-    MatchBody,
+    MatchViewBody,
+    MatchStmtBody,
     GenericBody,
 }
 
@@ -1250,7 +1251,7 @@ fn classify_line(line: &RawLine, ctx: Context) -> (SyntaxKind, Option<String>, C
         Context::ViewBody => match h {
             "if" | "else" => (SyntaxKind::IfNode, None, Context::ViewBody),
             "for" => (SyntaxKind::ForNode, None, Context::ViewBody),
-            "match" => (SyntaxKind::MatchNode, None, Context::MatchBody),
+            "match" => (SyntaxKind::MatchNode, None, Context::MatchViewBody),
             "let" => (
                 SyntaxKind::LetNode,
                 match s {
@@ -1262,6 +1263,14 @@ fn classify_line(line: &RawLine, ctx: Context) -> (SyntaxKind, Option<String>, C
                 Context::ViewBody,
             ),
             "empty" if s.is_none() => (SyntaxKind::EmptyNode, None, Context::ViewBody),
+            ":" | "::" => (
+                SyntaxKind::DeclItem,
+                Some(format!("{h}{}", s.unwrap_or(""))),
+                Context::DeclBody,
+            ),
+            _ if s == Some("=") || (h == "autofocus" && s.is_none()) => {
+                (SyntaxKind::DeclItem, Some(h.to_string()), Context::DeclBody)
+            }
             _ if h.chars().next().is_some_and(char::is_uppercase) => (
                 SyntaxKind::ComponentUseNode,
                 Some(match (s, t) {
@@ -1276,7 +1285,8 @@ fn classify_line(line: &RawLine, ctx: Context) -> (SyntaxKind, Option<String>, C
                 Context::ViewBody,
             ),
         },
-        Context::MatchBody => (SyntaxKind::MatchArm, None, Context::ViewBody),
+        Context::MatchViewBody => (SyntaxKind::MatchArm, None, Context::ViewBody),
+        Context::MatchStmtBody => (SyntaxKind::MatchArm, None, Context::GenericBody),
         Context::DeclBody => {
             let lbl = match (h, s, t) {
                 ("source", Some(name), _) => Some(format!("source.{name}")),
@@ -1287,7 +1297,7 @@ fn classify_line(line: &RawLine, ctx: Context) -> (SyntaxKind, Option<String>, C
         }
         Context::GenericBody => match h {
             "if" | "else" => (SyntaxKind::IfNode, None, Context::GenericBody),
-            "match" => (SyntaxKind::MatchNode, None, Context::MatchBody),
+            "match" => (SyntaxKind::MatchNode, None, Context::MatchStmtBody),
             "let" => (
                 SyntaxKind::LetNode,
                 match s {

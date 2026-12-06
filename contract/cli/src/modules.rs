@@ -1006,7 +1006,7 @@ pub(crate) fn written(t: &TypeExpr) -> String {
                 .join(", ")
         ),
         TypeExpr::Id(..) => t.to_string(),
-        TypeExpr::Option(t, _) => format!("option<{}>", written(t)),
+        TypeExpr::Option(t, _) => format!("{}?", written(t)),
         TypeExpr::List(t, _) => format!("{}[]", written(t)),
         TypeExpr::BoundedList(..) | TypeExpr::Map(..) | TypeExpr::Set(..) => t.to_string(),
     }

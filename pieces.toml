@@ -97,6 +97,7 @@ grow = [
   [226, "Add exact setup, build, push, symbolicate, and migrate verbs for LLP 1209.002/004/008."],
   [14, "Wire opt-in --agent-manifest flag into exact --static-web build (LLP 1216.002 D1)."],
   [238, "Add exact edit lossless CST verb, exact check --same-plan/--against/--hot-classify/--strict-vnext, and exact migrate --vnext (LLP 1217.000 D6)."],
+  [3, "Pass --root flag to migrate_vnext_with_options in exact migrate (LLP 1217.005 C1.5)."],
 ]
 
 [[piece]]

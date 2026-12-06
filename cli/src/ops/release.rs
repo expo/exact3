@@ -222,7 +222,10 @@ pub fn migrate(request: &Request) -> Outcome {
                 )]);
             }
         };
-        let migrated = match contract_syntax::migrate::migrate_vnext(&src) {
+        let opts = contract_syntax::migrate::MigrateOptions {
+            root: request.flag("root"),
+        };
+        let migrated = match contract_syntax::migrate::migrate_vnext_with_options(&src, opts) {
             Ok(m) => m,
             Err(errs) => {
                 let msg = errs

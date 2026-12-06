@@ -33,6 +33,7 @@ impl<'src> Parser<'src> {
             synth: 0,
             bracket_depth: 0,
             strict_vnext,
+            in_operation: false,
             namespaces,
         }
     }

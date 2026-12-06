@@ -21,7 +21,7 @@ pub(super) fn shape(plan: &Plan) -> Result<(), BakeError> {
                 return Err(BakeError::Lint {
                     site: None,
                     id: "bake-activities-field",
-                    message: format!("`{}`: exactActivities.{name} needs activities: Activity[] or a bool fact; Activity fields are id, kind, state, activityState (string), token (option<string>)", plan.str(resource.name)),
+                    message: format!("`{}`: exactActivities.{name} needs activities: Activity[] or a bool fact; Activity fields are id, kind, state, activityState (string), token (string?)", plan.str(resource.name)),
                 });
             }
         }

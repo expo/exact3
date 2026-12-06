@@ -1189,6 +1189,29 @@ impl Loader<'_> {
             let why = format!("`source {}` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are (LLP 1162.001 D1)", s.name);
             return Err(vec![name_error("contract-source-root", why, s.span)]);
         }
+        // Per-file vocabulary package enforcement (`LLP 1217.005` C1.1): check each
+        // file against its own `vocab_imports` BEFORE `merge()` so an imported library's
+        // `use "exact/svg"` never leaks to exempt `app.contract` or another sibling file.
+        let root_is_app = self
+            .units
+            .first()
+            .is_some_and(|u| u.file.explicit_app.is_some());
+        let mut vocab_errors = Vec::new();
+        for (idx, unit) in self.units.iter().enumerate() {
+            let is_app_origin = matches!(self.sources.origins.get(idx), Some(Origin::App));
+            if (root_is_app && is_app_origin)
+                || unit.file.explicit_app.is_some()
+                || !unit.file.vocab_imports.is_empty()
+            {
+                contract_lower::vocab_packages::enforce_vocab_packages_unconditional(
+                    &unit.file,
+                    &mut vocab_errors,
+                );
+            }
+        }
+        if !vocab_errors.is_empty() {
+            return Err(vocab_errors.into_iter().map(CompileError::from).collect());
+        }
         self.splice_members();
         Ok((self.merge(), scopes))
     }

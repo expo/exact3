@@ -279,7 +279,7 @@ fn an_untyped_none_in_a_derive_is_refused_at_the_literal() {
         let e = &errors[0];
         assert_eq!(e.id, "type-cannot-infer", "{source}\n{errors:?}");
         let (literal, context) = if expr.contains("none") {
-            ("none", "an `option<T>`")
+            ("none", "an optional type (`T?`)")
         } else {
             ("[]", "a `T[]`")
         };
@@ -447,7 +447,7 @@ fn handler_typed_derives_are_checked_before_assignments() {
             .expect("a number option cannot be assigned to a string option");
         assert_eq!(errors.len(), 1, "{source}\n{errors:?}");
         assert_eq!(errors[0].id, "type-assign", "{source}\n{errors:?}");
-        assert!(errors[0].message.contains("option<number>"), "{errors:?}");
+        assert!(errors[0].message.contains("number?"), "{errors:?}");
         let assignment_line = source
             .lines()
             .position(|line| line.trim() == "target = first")

@@ -95,7 +95,8 @@ verbs = 51 # Add `edit` for lossless CST structural edits (LLP 1217.000 D6).
 # +1800 buys `fmt` and `check` (LLP 1209.009 D3): pages, flags and list entries.
 # +3967 buys `setup`, `build`, `push`, `symbolicate`, and `migrate` (LLP 1209.002/004/008).
 # +1997 buys `check --same-plan/--against/--hot-classify/--strict-vnext`, `migrate --vnext/--dry-run`, and `edit` CST verb (LLP 1217.000 D6).
-help_bytes = 41292
+# +97 buys `migrate --root` flag and writes-files/per-file metadata (LLP 1217.005 C1.5).
+help_bytes = 41389
 
 [[flag]]
 name = "json"
@@ -2240,11 +2241,12 @@ flags = [
   { name = "from-exact2", help = "Produce the exact2-to-exact3 migration checklist." },
   { name = "stability-inventory", help = "Emit the P15 1.0 GA stability inventory and OS support policy." },
   { name = "vnext", help = "Rewrite a legacy Contract file to strict Exact 3 vNext syntax in place." },
+  { name = "root", help = "Promote the primary `component` declaration to `app` when running `--vnext`." },
   { name = "dry-run", help = "Preview `--vnext` migration without modifying files." },
 ]
-side_effects = []
+side_effects = ["writes-files"]
 progress = "none"
-cancellation = "instant"
+cancellation = "per-file"
 refusals = []
 output = '''
 {

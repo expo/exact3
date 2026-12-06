@@ -5,8 +5,9 @@ use crate::{Span, SyntaxError};
 
 mod press;
 mod vnext;
+mod vnext_expr;
 
-pub use vnext::migrate_vnext;
+pub use vnext::{migrate_vnext, migrate_vnext_with_options, MigrateOptions};
 
 pub(crate) struct Edit {
     start: Span,

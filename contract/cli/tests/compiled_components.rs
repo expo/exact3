@@ -486,7 +486,10 @@ fn has_components(path: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(path) else {
         return false;
     };
-    let comps = text.lines().filter(|l| l.starts_with("component ")).count();
+    let comps = text
+        .lines()
+        .filter(|l| l.starts_with("app ") || l.starts_with("component "))
+        .count();
     let imports = text.lines().any(|l| l.starts_with("use "));
     comps > 1 || imports
 }

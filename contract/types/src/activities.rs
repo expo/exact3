@@ -26,7 +26,7 @@ pub(crate) fn send(
     }
     let usage = match name {
         "startActivity" => "startActivity(kind, state)",
-        "updateActivity" => "updateActivity(id, state, alert, staleDate): alert is option<string>, staleDate is option<number> (Unix milliseconds)",
+        "updateActivity" => "updateActivity(id, state, alert, staleDate): alert is string?, staleDate is number? (Unix milliseconds)",
         _ => "endActivity(id, finalState, dismissalPolicy): immediate, default, or Unix milliseconds",
     };
     let count = match name {

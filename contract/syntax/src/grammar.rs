@@ -174,6 +174,254 @@ pub fn is_vocab_package(path: &str) -> bool {
     VOCAB_PACKAGES.contains(&path)
 }
 
+/// Vocabulary package owning a language construct or view tag (`P15`, `LLP 1217.000` D2 §1, `LLP 1217.005` C2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum VocabPackage {
+    /// Core Contract language (always available).
+    Core,
+    /// `exact/svg` — SVG vector elements and `fe*` filter primitives.
+    Svg,
+    /// `exact/audio` — `sound`, `sequence`, MIDI, and `<audio>`.
+    Audio,
+    /// `exact/media` — `<video>`, picture-in-picture, media session, wake/orientation lock.
+    Media,
+    /// `exact/apple` — Live Activities and platform-specific Apple extensions.
+    Apple,
+    /// `exact/design` — `decoration`, `atom`, `timeline`, `color-profile`, `font`, `keyframes`, `members`, `params`, `parts`.
+    Design,
+}
+
+impl VocabPackage {
+    /// Canonical package specifier string.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Core => "exact/core",
+            Self::Svg => "exact/svg",
+            Self::Audio => "exact/audio",
+            Self::Media => "exact/media",
+            Self::Apple => "exact/apple",
+            Self::Design => "exact/design",
+        }
+    }
+}
+
+/// Core Contract top-level forms (`<= 10`, `LLP 1217.000` D2 §1).
+/// `app`/`component` share one root/component family; `api`/`source` share one transport family.
+pub const CORE_TOP_LEVEL: &[&str] = &[
+    "use",
+    "app",
+    "routes",
+    "shape",
+    "enum",
+    "fn",
+    "style",
+    "api",
+    "collection",
+    "test",
+];
+
+/// Core Contract component sections (`<= 8`, `LLP 1217.000` D2 §1).
+pub const CORE_SECTIONS: &[&str] = &[
+    "props", "state", "derive", "action", "resource", "mutation", "task", "view",
+];
+
+/// Classify a top-level declaration keyword into its vocabulary package (`P15`).
+pub fn top_level_package(keyword: &str) -> VocabPackage {
+    match classify_top_level(keyword) {
+        Some(
+            TopLevelKind::Use
+            | TopLevelKind::App
+            | TopLevelKind::Component
+            | TopLevelKind::Routes
+            | TopLevelKind::Shape
+            | TopLevelKind::Enum
+            | TopLevelKind::Fn
+            | TopLevelKind::Style
+            | TopLevelKind::Api
+            | TopLevelKind::Source
+            | TopLevelKind::Collection
+            | TopLevelKind::Operation
+            | TopLevelKind::Test
+            | TopLevelKind::Property
+            | TopLevelKind::Theme,
+        ) => VocabPackage::Core,
+        Some(TopLevelKind::Sound) => VocabPackage::Audio,
+        Some(
+            TopLevelKind::Font
+            | TopLevelKind::Decoration
+            | TopLevelKind::Atom
+            | TopLevelKind::Keyframes
+            | TopLevelKind::Timeline
+            | TopLevelKind::ColorProfile
+            | TopLevelKind::Members,
+        )
+        | None => VocabPackage::Design,
+    }
+}
+
+/// Classify a component section keyword into its vocabulary package (`P15`).
+pub fn section_package(keyword: &str) -> VocabPackage {
+    match keyword {
+        "props" | "state" | "derive" | "action" | "resource" | "mutation" | "task" | "view"
+        | "provide" | "inject" | "slot" | "check" | "requires" | "always" | "after" | "never"
+        | "tool" | "budget" | "require" => VocabPackage::Core,
+        "sequence" => VocabPackage::Audio,
+        "members" | "params" | "parts" => VocabPackage::Design,
+        _ => VocabPackage::Design,
+    }
+}
+
+/// Classify any live compiler view tag into its vocabulary package (`None` only for unknown tags).
+pub fn tag_package(tag: &str) -> Option<VocabPackage> {
+    Some(match tag {
+        // Core UI, semantic structure, tables, forms, text, and document head.
+        "view" | "box" | "column" | "row" | "dialog" | "hr" | "main" | "header" | "nav"
+        | "section" | "footer" | "article" | "aside" | "list" | "scroll" | "time" | "text"
+        | "p" | "strong" | "em" | "blockquote" | "ul" | "ol" | "li" | "button" | "link"
+        | "textarea" | "input" | "canvas" | "iframe" | "image" | "select" | "progress"
+        | "option" | "head" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "span" | "code" | "pre"
+        | "table" | "caption" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td" | "dl" | "dt"
+        | "dd" | "label" | "form" | "menu" | "details" | "summary" => VocabPackage::Core,
+        // `exact/audio`
+        "audio" => VocabPackage::Audio,
+        // `exact/media`
+        "video" => VocabPackage::Media,
+        // `exact/svg`
+        "svg" | "symbol" | "marker" | "mask" | "pattern" | "foreignObject" | "filter" | "tspan"
+        | "defs" | "linearGradient" | "radialGradient" | "stop" | "use" | "clipPath" | "g"
+        | "path" | "polyline" | "polygon" | "circle" | "ellipse" | "line" | "rect" => {
+            VocabPackage::Svg
+        }
+        t if t.starts_with("fe") && t.chars().nth(2).is_some_and(|c| c.is_ascii_uppercase()) => {
+            VocabPackage::Svg
+        }
+        _ => return None,
+    })
+}
+
+/// One non-core package item referenced by a parsed Contract file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageUse {
+    /// Owning package (never [`VocabPackage::Core`]).
+    pub package: VocabPackage,
+    /// Kind of construct (`"declaration"`, `"section"`, `"tag"`, `"command"`).
+    pub kind: &'static str,
+    /// Construct name.
+    pub name: String,
+    /// Source location.
+    pub span: crate::Span,
+}
+
+/// Audit a parsed [`File`] and report every non-core vocabulary package item it uses (`P15`).
+pub fn audit_file(file: &File) -> Vec<PackageUse> {
+    let mut out = Vec::new();
+    for s in &file.sounds {
+        out.push(PackageUse {
+            package: VocabPackage::Audio,
+            kind: "declaration",
+            name: "sound".into(),
+            span: s.span,
+        });
+    }
+    for f in &file.fonts {
+        out.push(PackageUse {
+            package: VocabPackage::Design,
+            kind: "declaration",
+            name: "font".into(),
+            span: f.span,
+        });
+    }
+    for d in &file.decorations {
+        out.push(PackageUse {
+            package: VocabPackage::Design,
+            kind: "declaration",
+            name: "decoration".into(),
+            span: d.span,
+        });
+    }
+    for a in &file.atoms {
+        out.push(PackageUse {
+            package: VocabPackage::Design,
+            kind: "declaration",
+            name: "atom".into(),
+            span: a.span,
+        });
+    }
+    for k in &file.keyframes {
+        out.push(PackageUse {
+            package: VocabPackage::Design,
+            kind: "declaration",
+            name: "keyframes".into(),
+            span: k.span,
+        });
+    }
+    for t in &file.timelines {
+        out.push(PackageUse {
+            package: VocabPackage::Design,
+            kind: "declaration",
+            name: "timeline".into(),
+            span: t.span,
+        });
+    }
+    for cp in &file.color_profiles {
+        out.push(PackageUse {
+            package: VocabPackage::Design,
+            kind: "declaration",
+            name: "color-profile".into(),
+            span: cp.span,
+        });
+    }
+    for c in &file.components {
+        for q in &c.sequences {
+            out.push(PackageUse {
+                package: VocabPackage::Audio,
+                kind: "section",
+                name: "sequence".into(),
+                span: q.span,
+            });
+        }
+        for m in &c.members.lines {
+            out.push(PackageUse {
+                package: VocabPackage::Design,
+                kind: "section",
+                name: "members".into(),
+                span: m.span,
+            });
+        }
+        if !c.params.list.is_empty() {
+            out.push(PackageUse {
+                package: VocabPackage::Design,
+                kind: "section",
+                name: "params".into(),
+                span: c.params.list[0].span,
+            });
+        }
+        if !c.anatomy.parts.is_empty() {
+            out.push(PackageUse {
+                package: VocabPackage::Design,
+                kind: "section",
+                name: "parts".into(),
+                span: c.anatomy.parts[0].span,
+            });
+        }
+        for node in crate::Node::walk(&c.view) {
+            if let crate::Node::Element { tag, span, .. } = node {
+                if let Some(pkg) = tag_package(tag) {
+                    if pkg != VocabPackage::Core {
+                        out.push(PackageUse {
+                            package: pkg,
+                            kind: "tag",
+                            name: tag.clone(),
+                            span: *span,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Classify a top-level declaration keyword using the shared `P15` grammar table.
 pub fn classify_top_level(word: &str) -> Option<TopLevelKind> {
     TOP_LEVEL_KEYWORDS

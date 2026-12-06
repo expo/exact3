@@ -4373,7 +4373,7 @@ Its result, when it passes:
 ```text
 exact migrate: Emit the exact2-to-exact3 migration checklist or 1.0 stability inventory.
 
-Usage: exact migrate [path] [--from-exact2] [--stability-inventory] [--vnext] [--dry-run]
+Usage: exact migrate [path] [--from-exact2] [--stability-inventory] [--vnext] [--root] [--dry-run]
 
 Prints the per-store-class exact2 migration checklist (LLP 1209.008 D4), or
 with `--stability-inventory` prints the generated P15 1.0 GA stability inventory
@@ -4385,10 +4385,11 @@ Flags:
   --from-exact2          Produce the exact2-to-exact3 migration checklist.
   --stability-inventory  Emit the P15 1.0 GA stability inventory and OS support policy.
   --vnext                Rewrite a legacy Contract file to strict Exact 3 vNext syntax in place.
+  --root                 Promote the primary `component` declaration to `app` when running `--vnext`.
   --dry-run              Preview `--vnext` migration without modifying files.
 Global flags: --json, --strict, --help.
-Side effects: none.
-Progress: none. Cancellation: instant.
+Side effects: writes-files.
+Progress: none. Cancellation: per-file.
 Refusals: the parser's.
 `exact explain <id>` explains a refusal.
 ```
