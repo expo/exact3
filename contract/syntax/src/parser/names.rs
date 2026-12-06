@@ -265,6 +265,13 @@ impl Parser<'_> {
             && matches!(&self.peek_kind(), TokenKind::Ident(k) if PLATFORM_KEYS.contains(&k.as_str()))
     }
 
+    /// Whether a namespace-qualified module event attribute is ahead, `Pkg.<event>=`
+    /// (`LLP 1217.002` N3).
+    pub(super) fn namespace_attr_ahead(&self) -> bool {
+        self.dotted_name_ahead() == Some(2)
+            && matches!(self.peek_kind(), TokenKind::Ident(k) if self.namespaces.contains(k))
+    }
+
     /// The platform word [`Self::platform_attr_ahead`] saw, through its `=`.
     pub(super) fn platform_attr_name(&mut self) -> (String, Span) {
         let span = self.peek().span;

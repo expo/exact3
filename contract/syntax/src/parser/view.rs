@@ -229,11 +229,19 @@ impl Parser<'_> {
         )
     }
     #[inline(never)]
-    pub(super) fn node_use(&mut self, mut word: String, span: Span, out: &mut Vec<Node>) -> R<()> {
+    pub(super) fn node_use(
+        &mut self,
+        mut word: String,
+        mut span: Span,
+        out: &mut Vec<Node>,
+    ) -> R<()> {
         self.next();
         if self.eat_punct(".") {
-            let (member, _) = self.ident()?;
+            let (member, mspan) = self.ident()?;
             word = format!("{word}.{member}");
+            if mspan.line == span.line {
+                span.end_col = mspan.end_col;
+            }
         }
         self.expect_punct("(")?;
         let args = self.named_args()?;
@@ -263,12 +271,7 @@ impl Parser<'_> {
                     TokenKind::Newline | TokenKind::Eof | TokenKind::Indent | TokenKind::Dedent
                 )
             {
-                return self.err(
-                    "syntax-legacy-attrs",
-                    format!(
-                        "bare space-separated attributes on `{word}` are removed in Exact 3 (`P17`): write `{word}(...)` instead"
-                    ),
-                );
+                return self.err_legacy_attrs(&word, false);
             }
             self.attr_line(&mut positional, &mut attrs, false, Some((&word, span)))?;
         }
@@ -276,26 +279,17 @@ impl Parser<'_> {
         let mut children = Vec::new();
         if matches!(self.peek_kind(), TokenKind::Indent) {
             self.next();
-            // The attribute list may continue on deeper lines that
-            // begin with `name=`; a child never does (LLP 1035.005 D1).
-            // So may a part's block, `::placeholder` (parts.rs).
-            // And a state part's, `:disabled` (states.rs).
             while (!paren_call && self.at_continuation()) || self.at_part() || self.at_state() {
                 if self.at_part() {
-                    self.part(&format!("`{word}`"), false, &mut attrs)?;
+                    self.parse_element_part(&word, false, &mut attrs)?;
                     continue;
                 }
                 if self.at_state() {
-                    self.state_part(&format!("`{word}`"), false, &mut attrs)?;
+                    self.parse_element_state(&word, false, &mut attrs)?;
                     continue;
                 }
                 if self.strict_vnext {
-                    return self.err(
-                        "syntax-legacy-attrs",
-                        format!(
-                            "indented attribute continuations on `{word}` are removed in Exact 3 (`P17`): put attributes inside `{word}(...)`"
-                        ),
-                    );
+                    return self.err_legacy_attrs(&word, true);
                 }
                 self.attr_line(&mut positional, &mut attrs, true, Some((&word, span)))?;
                 self.newline()?;
@@ -305,20 +299,7 @@ impl Parser<'_> {
         // LLP 1017.001 / LLP 1217.000 D1: primary `button` and `link` positional
         // argument is its visible text child, not a prop on the pressable itself.
         if matches!(word.as_str(), "button" | "link") && positional.len() == 1 {
-            if self.view_depth >= 256 {
-                return self.err("syntax-view-depth", "views nest more than 256 sites deep");
-            }
-            children.insert(
-                0,
-                Node::Element {
-                    tag: "text".into(),
-                    positional: vec![positional.remove(0)],
-                    attrs: Vec::new(),
-                    children: Vec::new(),
-                    span,
-                    instance: 0,
-                },
-            );
+            self.wrap_pressable_text(&mut positional, &mut children, span)?;
         }
         let tag = heading(word, span, &mut attrs)?;
         self.record_extent(span);
@@ -330,6 +311,54 @@ impl Parser<'_> {
             span,
             instance: 0,
         });
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn err_legacy_attrs(&self, word: &str, continuation: bool) -> R<()> {
+        let message = if continuation {
+            format!(
+                "indented attribute continuations on `{word}` are removed in Exact 3 (`P17`): put attributes inside `{word}(...)`"
+            )
+        } else {
+            format!(
+                "bare space-separated attributes on `{word}` are removed in Exact 3 (`P17`): write `{word}(...)` instead"
+            )
+        };
+        self.err("syntax-legacy-attrs", message)
+    }
+
+    #[inline(never)]
+    fn parse_element_part(&mut self, word: &str, in_style: bool, attrs: &mut Vec<Attr>) -> R<()> {
+        self.part(&format!("`{word}`"), in_style, attrs)
+    }
+
+    #[inline(never)]
+    fn parse_element_state(&mut self, word: &str, in_style: bool, attrs: &mut Vec<Attr>) -> R<()> {
+        self.state_part(&format!("`{word}`"), in_style, attrs)
+    }
+
+    #[inline(never)]
+    fn wrap_pressable_text(
+        &self,
+        positional: &mut Vec<Expr>,
+        children: &mut Vec<Node>,
+        span: Span,
+    ) -> R<()> {
+        if self.view_depth >= 256 {
+            return self.err("syntax-view-depth", "views nest more than 256 sites deep");
+        }
+        children.insert(
+            0,
+            Node::Element {
+                tag: "text".into(),
+                positional: vec![positional.remove(0)],
+                attrs: Vec::new(),
+                children: Vec::new(),
+                span,
+                instance: 0,
+            },
+        );
         Ok(())
     }
 }

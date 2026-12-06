@@ -95,7 +95,7 @@ impl Parser<'_> {
     /// `<Entity>` or `<Entity, string|number>`.
     fn id_type_args(&mut self) -> R<(String, IdCarrier)> {
         self.expect_punct("<")?;
-        let (entity, _) = self.ident()?;
+        let (entity, _) = self.parse_qualified_type_name()?;
         let carrier = if self.eat_punct(",") {
             let (word, at) = self.ident()?;
             match word.as_str() {
@@ -159,8 +159,13 @@ impl Parser<'_> {
             let arm_span = self.expect_word("case")?;
             let (first, first_span) = self.ident()?;
             let (qualifier, variant) = if self.eat_punct(".") {
-                let (v, _) = self.ident()?;
-                (Some(first), v)
+                let (second, _) = self.ident()?;
+                if self.eat_punct(".") {
+                    let (v, _) = self.ident()?;
+                    (Some(format!("{first}.{second}")), v)
+                } else {
+                    (Some(first), second)
+                }
             } else {
                 (None, first)
             };

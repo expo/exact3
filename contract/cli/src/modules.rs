@@ -1056,6 +1056,7 @@ mod tests {
             options: vec![Field {
                 name: "items".into(),
                 ty: TypeExpr::List(Box::new(TypeExpr::Named("Item".into(), span)), span),
+                default: None,
                 span,
             }],
             words: Vec::new(),

@@ -8,9 +8,11 @@ use std::collections::HashSet;
 /// The types the compiler declares for every program, read from the type
 /// checker's own declarations of an empty file.
 pub(super) fn builtin_types() -> HashSet<String> {
-    contract_types::check_declarations(&File::default(), None)
+    let mut types: HashSet<String> = contract_types::check_declarations(&File::default(), None)
         .map(|shapes| shapes.map.into_keys().collect())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    types.extend(["Map", "Set", "Id"].into_iter().map(str::to_owned));
+    types
 }
 
 /// A call the compiler answers itself: the roster, and the intrinsics the
@@ -41,8 +43,11 @@ pub(super) fn declarations(file: &File) -> impl Iterator<Item = (Kind, &str)> {
         .chain(file.timelines.iter().map(|t| (Kind::Timeline, &*t.name)))
 }
 
-/// `use A, B from "path"` as a refusal names it.
+/// `use A, B from "path"` or `use "path" as Alias` as a refusal names it.
 pub(super) fn described(u: &UseDecl) -> String {
+    if let Some(alias) = &u.namespace {
+        return format!("`use \"{}\" as {alias}`", u.path);
+    }
     let names = u
         .names
         .iter()

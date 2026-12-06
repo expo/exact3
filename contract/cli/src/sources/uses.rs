@@ -9,12 +9,16 @@
 //! said: a name two files declare (which one is meant), a generated name
 //! (`Card__ui` is `Card`, named), a file no specifier reaches.
 
-use super::{compiler_call, digest, name_error, unknown, ByLocal, Import, Loader, Origin, Sources};
+use super::{
+    builtin_types, compiler_call, digest, name_error, unknown, ByLocal, Import, Loader, Origin,
+    Sources,
+};
 use crate::CompileError;
 use crate::RelatedLocation;
-use contract_syntax::scope::{Elsewhere, Kind, Missing, Scope};
-use std::collections::{HashMap, HashSet};
+use contract_syntax::scope::{Elsewhere, Kind, Missing, NamespaceTarget, Scope};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 /// One line a file needs: an existing `use` line rewritten with the names
 /// it lacks (`line`, one-based), or a new one.
@@ -92,6 +96,17 @@ impl Loader<'_> {
                     m.name,
                     files.join(" and ")
                 ));
+            } else if let Some(ns_alias) = unit
+                .file
+                .uses
+                .iter()
+                .zip(&unit.targets)
+                .find_map(|(u, &t)| (t == e.unit).then_some(u.namespace.as_deref()).flatten())
+            {
+                unresolved.push(format!(
+                    "`{}` is declared in `{}`, which is already imported as `{ns_alias}`: write `{ns_alias}.{}`",
+                    m.name, e.file, m.name
+                ));
             } else if let Some(clash) = self.clash(index, e.unit, &m.name) {
                 unresolved.push(clash);
             } else if self.reaches(e.unit, index) {
@@ -116,8 +131,13 @@ impl Loader<'_> {
         }
         let lines: Vec<UseLine> = groups
             .into_iter()
-            .map(
-                |(spec, names)| match unit.file.uses.iter().find(|u| u.path == spec) {
+            .map(|(spec, names)| {
+                match unit
+                    .file
+                    .uses
+                    .iter()
+                    .find(|u| u.path == spec && u.namespace.is_none())
+                {
                     Some(u) => {
                         let mut all: Vec<String> = u
                             .names
@@ -130,15 +150,15 @@ impl Loader<'_> {
                         all.extend(names);
                         UseLine {
                             line: Some(u.span.line),
-                            text: format!("use {} from \"{spec}\"", all.join(", ")),
+                            text: format!("use {{ {} }} from \"{spec}\"", all.join(", ")),
                         }
                     }
                     None => UseLine {
                         line: None,
-                        text: format!("use {} from \"{spec}\"", names.join(", ")),
+                        text: format!("use {{ {} }} from \"{spec}\"", names.join(", ")),
                     },
-                },
-            )
+                }
+            })
             .collect();
         let (first, elsewhere) = &misses[0];
         let others = seen.len() - 1;
@@ -386,19 +406,28 @@ pub(crate) fn apply(src: &str, lines: &[UseLine]) -> String {
         .strip_prefix('\u{feff}')
         .map_or(("", src), |rest| ("\u{feff}", rest));
     let mut out: Vec<String> = src.lines().map(str::to_owned).collect();
-    for l in lines {
-        let Some(n) = l.line.map(|n| n as usize) else {
-            continue;
-        };
-        if let Some(at) = out.get_mut(n.wrapping_sub(1)) {
-            let indent = &at[..at.len() - at.trim_start().len()];
-            // What follows the path's closing quote: `from "` opens it.
-            let tail = at
+    let mut edits: Vec<(usize, &str)> = lines
+        .iter()
+        .filter_map(|l| l.line.map(|n| (n as usize, l.text.as_str())))
+        .collect();
+    edits.sort_by(|a, b| b.0.cmp(&a.0));
+    for (n, text) in edits {
+        let start = n.wrapping_sub(1);
+        if start < out.len() {
+            let indent = out[start][..out[start].len() - out[start].trim_start().len()].to_owned();
+            let mut end = start;
+            while end < out.len() && !out[end].contains("from \"") {
+                end += 1;
+            }
+            if end >= out.len() {
+                end = start;
+            }
+            let tail = out[end]
                 .find("from \"")
-                .and_then(|from| at[from + 6..].find('"').map(|q| from + 6 + q + 1))
-                .map(|end| at[end..].to_owned())
+                .and_then(|from| out[end][from + 6..].find('"').map(|q| from + 6 + q + 1))
+                .map(|q| out[end][q..].to_owned())
                 .unwrap_or_default();
-            *at = format!("{indent}{}{tail}", l.text);
+            out.splice(start..=end, [format!("{indent}{text}{tail}")]);
         }
     }
     let added: Vec<String> = lines
@@ -409,7 +438,13 @@ pub(crate) fn apply(src: &str, lines: &[UseLine]) -> String {
     if !added.is_empty() {
         let last_use = out.iter().rposition(|l| l.trim_start().starts_with("use "));
         let at = match last_use {
-            Some(i) => i + 1,
+            Some(mut i) => {
+                while i + 1 < out.len() && !out[i].contains("from \"") && !out[i].contains("\" as ")
+                {
+                    i += 1;
+                }
+                i + 1
+            }
             None => out
                 .iter()
                 .position(|l| !l.trim_start().starts_with("//"))
@@ -614,11 +649,13 @@ pub(super) type ImportScopes = (UniqueNames, Vec<Scope>);
 impl Loader<'_> {
     pub(super) fn import_scopes(&mut self) -> Result<ImportScopes, Vec<CompileError>> {
         let unique = self.unique_names();
+        let builtins = builtin_types();
         let mut scopes: Vec<Option<Scope>> = (0..self.units.len()).map(|_| None).collect();
         let mut by_local: Vec<Option<ByLocal>> = (0..self.units.len()).map(|_| None).collect();
         self.sources.imports.clear();
+        self.sources.file_imports.clear();
         for index in 0..self.units.len() {
-            self.scope_of(index, &unique, &mut scopes, &mut by_local)
+            self.scope_of(index, &unique, &builtins, &mut scopes, &mut by_local)
                 .map_err(|error| vec![error])?;
         }
         Ok((
@@ -632,6 +669,79 @@ impl Loader<'_> {
 }
 
 impl Loader<'_> {
+    /// Shared program-wide scope tables: `foreign_shapes`, `shapes`, `enums`, `modules`, `builtin_types`.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn scope_tables(
+        &self,
+        unique: &[HashMap<(Kind, String), String>],
+    ) -> (
+        Arc<HashMap<String, Vec<(usize, String)>>>,
+        Arc<HashSet<String>>,
+        Arc<HashSet<String>>,
+        Arc<HashSet<String>>,
+        Arc<HashSet<String>>,
+    ) {
+        let mut foreign_shapes: HashMap<String, Vec<(usize, String)>> = HashMap::new();
+        for (index, unit) in self.units.iter().enumerate() {
+            let shown = self.shown(index);
+            for s in &unit.file.shapes {
+                let generated = unique[index]
+                    .get(&(Kind::Call, s.name.clone()))
+                    .cloned()
+                    .unwrap_or_else(|| s.name.clone());
+                for name in [s.name.clone(), generated] {
+                    foreign_shapes
+                        .entry(name)
+                        .or_default()
+                        .push((index, shown.clone()));
+                }
+            }
+        }
+        let shapes: HashSet<String> = self
+            .units
+            .iter()
+            .enumerate()
+            .flat_map(|(u, unit)| {
+                unit.file
+                    .shapes
+                    .iter()
+                    .filter_map(move |s| unique[u].get(&(Kind::Call, s.name.clone())))
+            })
+            .cloned()
+            .collect();
+        let enums: HashSet<String> = self
+            .units
+            .iter()
+            .enumerate()
+            .flat_map(|(u, unit)| {
+                unit.file
+                    .enums
+                    .iter()
+                    .filter_map(move |e| unique[u].get(&(Kind::Call, e.name.clone())))
+            })
+            .cloned()
+            .collect();
+        let modules: HashSet<String> = self
+            .units
+            .iter()
+            .enumerate()
+            .flat_map(|(u, unit)| {
+                unit.file
+                    .modules
+                    .iter()
+                    .filter_map(move |m| unique[u].get(&(Kind::Call, m.name.clone())))
+            })
+            .cloned()
+            .collect();
+        (
+            Arc::new(foreign_shapes),
+            Arc::new(shapes),
+            Arc::new(enums),
+            Arc::new(modules),
+            Arc::new(builtin_types()),
+        )
+    }
+
     /// A unit's scope: its own declarations and the names its uses bring.
     /// A used file's scope is what can be named from it, its uses included,
     /// so a file can gather a library's names for others (LLP 1091 D3).
@@ -639,6 +749,7 @@ impl Loader<'_> {
         &mut self,
         index: usize,
         unique: &[HashMap<(Kind, String), String>],
+        builtins: &HashSet<String>,
         scopes: &mut [Option<Scope>],
         by_local: &mut [Option<ByLocal>],
     ) -> Result<(), CompileError> {
@@ -648,10 +759,11 @@ impl Loader<'_> {
         let targets = self.units[index].targets.clone();
         for (u, &target) in self.units[index].file.uses.clone().iter().zip(&targets) {
             if !self.declaration_shapes(index, target, u) {
-                self.scope_of(target, unique, scopes, by_local)?;
+                self.scope_of(target, unique, builtins, scopes, by_local)?;
             }
         }
         let mut names = unique[index].clone();
+        let mut namespaces: BTreeMap<String, Arc<NamespaceTarget>> = BTreeMap::new();
         let uses = self.units[index].file.uses.clone();
         for (u, &target) in uses.iter().zip(&targets) {
             // These imports read direct shape declarations, so reciprocal
@@ -670,15 +782,119 @@ impl Loader<'_> {
                 .or(by_local[target].as_ref())
                 .expect("a used file is indexed with its scope");
             if let Some(alias) = &u.namespace {
-                for ((kind, local_name), to) in &from.names {
-                    let key = (*kind, format!("{alias}.{local_name}"));
-                    names.entry(key).or_insert_with(|| to.clone());
+                let alias_span = self.units[index].file.names.name(u.span);
+                let result = (|| -> Result<(), CompileError> {
+                    if namespaces.contains_key(alias) {
+                        return Err(name_error(
+                            "contract-use-duplicate",
+                            format!(
+                                "duplicate namespace alias `{alias}`: choose a distinct alias for `\"{}\"`",
+                                u.path
+                            ),
+                            alias_span,
+                        ));
+                    }
+                    if builtins.contains(alias) {
+                        return Err(name_error(
+                            "contract-use-shadows",
+                            format!(
+                                "`use \"{}\" as {alias}` shadows built-in type `{alias}`: choose another alias",
+                                u.path
+                            ),
+                            alias_span,
+                        ));
+                    }
+                    if unique[index].keys().any(|(_, n)| n == alias) {
+                        return Err(name_error(
+                            "contract-use-shadows",
+                            format!(
+                                "`use \"{}\" as {alias}` shadows a declaration `{alias}` in this file: rename one",
+                                u.path
+                            ),
+                            alias_span,
+                        ));
+                    }
+                    if names.keys().any(|(_, n)| n == alias) {
+                        return Err(name_error(
+                            "contract-use-duplicate",
+                            format!(
+                                "`use \"{}\" as {alias}` collides with an imported name `{alias}` in this file: rename one",
+                                u.path
+                            ),
+                            alias_span,
+                        ));
+                    }
+                    let collections: HashSet<String> = self.units[target]
+                        .file
+                        .collections()
+                        .iter()
+                        .map(|c| c.name.clone())
+                        .collect();
+                    if from.names.is_empty() && !collections.is_empty() {
+                        let first = self.units[target].file.collections()[0].name.as_str();
+                        return Err(name_error(
+                            "contract-use-collection",
+                            format!(
+                                "`{first}` is a collection; `{}` declares only collections, which cannot be imported",
+                                u.path
+                            ),
+                            u.span,
+                        ));
+                    }
+                    let mut restricted_modules = HashMap::new();
+                    for (u_idx, unit) in self.units.iter().enumerate() {
+                        for m in &unit.file.modules {
+                            if m.data_only {
+                                if let Some(to) = unique[u_idx].get(&(Kind::Call, m.name.clone())) {
+                                    if from.names.values().any(|v| v == to) {
+                                        restricted_modules.insert(
+                                            to.clone(),
+                                            (
+                                                m.substitute.contains(r#""bytes":true"#),
+                                                m.declared.clone(),
+                                                m.package.clone(),
+                                            ),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let target_meta = NamespaceTarget {
+                        names: from.names.clone(),
+                        shown: self.shown(target),
+                        specifier: u.path.clone(),
+                        collections,
+                        restricted_modules,
+                        unadmitted: unadmitted_map(&self.sources.texts[target]),
+                        target_unit: target,
+                    };
+                    namespaces.insert(alias.clone(), Arc::new(target_meta));
+                    self.sources.file_imports.push((alias_span, target));
+                    Ok(())
+                })();
+                if let Err(error) = result {
+                    if !self.keep_going {
+                        return Err(error);
+                    }
+                    self.edge_errors.push(error);
                 }
                 continue;
             }
             for n in &u.names {
                 let mut imported = Vec::new();
                 let result = (|| {
+                    if namespaces.contains_key(n.local()) {
+                        return Err(name_error(
+                            "contract-use-duplicate",
+                            format!(
+                                "`use {}` collides with namespace alias `{}` in this file: rename one with `as`",
+                                n.name,
+                                n.local()
+                            ),
+                            n.span,
+                        ));
+                    }
                     let found: Vec<_> = index_of_from
                         .get(n.name.as_str())
                         .cloned()
@@ -794,6 +1010,7 @@ impl Loader<'_> {
         // the modules, the compiler's types) are set by `scope`, shared.
         scopes[index] = Some(Scope {
             names,
+            namespaces,
             // The roster plus the intrinsics (`pending`, `failed`, `path`, `t`).
             roster: Some(compiler_call),
             ..Scope::default()
@@ -809,15 +1026,60 @@ impl Loader<'_> {
         to: usize,
         u: &contract_syntax::UseDecl,
     ) -> bool {
-        [from, to].iter().all(|&i| {
+        let both_decl = [from, to].iter().all(|&i| {
             self.sources.paths[i]
                 .file_name()
                 .is_some_and(|f| f == "exact.json")
-        }) && u
-            .names
-            .iter()
-            .all(|n| self.units[to].file.shapes.iter().any(|s| s.name == n.name))
+        });
+        if !both_decl {
+            return false;
+        }
+        if u.namespace.is_some() {
+            let f = &self.units[to].file;
+            return !f.shapes.is_empty()
+                && f.components.is_empty()
+                && f.fns.is_empty()
+                && f.modules.is_empty()
+                && f.styles.is_empty()
+                && f.enums.is_empty()
+                && f.decorations.is_empty()
+                && f.atoms.is_empty()
+                && f.keyframes.is_empty()
+                && f.timelines.is_empty();
+        }
+        !u.names.is_empty()
+            && u.names
+                .iter()
+                .all(|n| self.units[to].file.shapes.iter().any(|s| s.name == n.name))
     }
+}
+
+fn unadmitted_map(text: &str) -> HashMap<String, (&'static str, &'static str, String)> {
+    let mut map = HashMap::new();
+    let Ok(declaration) = serde_json::from_str::<serde_json::Value>(text) else {
+        return map;
+    };
+    if declaration["kind"] != "module-schema" {
+        return map;
+    }
+    let Some(package) = declaration["name"].as_str() else {
+        return map;
+    };
+    for (section, id) in [
+        ("streams", "contract-module-stream-unsupported"),
+        ("views", "contract-module-view-unsupported"),
+        (
+            "publishedValues",
+            "contract-module-published-value-unsupported",
+        ),
+    ] {
+        if let Some(obj) = declaration[section].as_object() {
+            for name in obj.keys() {
+                map.insert(name.clone(), (id, section, package.to_owned()));
+            }
+        }
+    }
+    map
 }
 
 fn unadmitted_refusal(text: &str, name: &contract_syntax::UseName) -> Option<CompileError> {

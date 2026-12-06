@@ -356,13 +356,23 @@ pub fn compile(src: &str) -> Result<Plan, CompileError> {
     params(&mut file)?;
     vars(&mut file)?;
     if let Some(u) = file.uses.first() {
+        let form = match &u.namespace {
+            Some(alias) => format!("`use \"{}\" as {alias}`", u.path),
+            None => format!(
+                "`use {} from \"{}\"`",
+                u.names
+                    .iter()
+                    .map(|n| n.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                u.path
+            ),
+        };
         return Err(CompileError {
             pass: "use",
             id: "contract-use-unresolved".into(),
             message: format!(
-                "`use {} from \"{}\"` needs this file's own path to resolve: compile it with `contract build <file>` (`compile_path`)",
-                u.names.iter().map(|n| n.name.as_str()).collect::<Vec<_>>().join(", "),
-                u.path
+                "{form} needs this file's own path to resolve: compile it with `contract build <file>` (`compile_path`)"
             ),
             span: u.span,
             file: None,

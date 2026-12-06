@@ -51,6 +51,10 @@ pub(crate) struct Sources {
     pub(crate) origins: Vec<Origin>,
     /// Every name a `use` brought, resolved, for navigation.
     pub(crate) imports: Vec<Import>,
+    /// File-level namespace import edges `(alias_span, target_source_id)` (`LLP 1217.002` N4).
+    pub(crate) file_imports: Vec<(Span, usize)>,
+    /// Unused namespace aliases `(use_span, alias, specifier)` for `warn-unused-import`.
+    pub(crate) unused_imports: Vec<(Span, String, String)>,
     /// Every package a `use` reached, by each name it was reached by (one
     /// directory installed under two names is two), in order.
     pub(crate) packages: Vec<Package>,
@@ -787,6 +791,8 @@ impl<'a> Loader<'a> {
                 declaration_opens: 0,
                 app_design_source: None,
                 imports: Vec::new(),
+                file_imports: Vec::new(),
+                unused_imports: Vec::new(),
                 packages: Vec::new(),
                 consulted: Vec::new(),
                 motion: Vec::new(),
@@ -1055,56 +1061,8 @@ impl Loader<'_> {
         // Every file's references to names it does not see, refused together.
         let mut missing = Vec::new();
         let mut refused: Vec<CompileError> = Vec::new();
-        let mut foreign_shapes: HashMap<String, Vec<(usize, String)>> = HashMap::new();
-        for (index, unit) in self.units.iter().enumerate() {
-            let path = &self.sources.paths[index];
-            let shown = path
-                .strip_prefix(self.app_root)
-                .unwrap_or(path)
-                .display()
-                .to_string();
-            for s in &unit.file.shapes {
-                let generated = unique[index]
-                    .get(&(Kind::Call, s.name.clone()))
-                    .cloned()
-                    .unwrap_or_else(|| s.name.clone());
-                for name in [s.name.clone(), generated] {
-                    let owners = foreign_shapes.entry(name).or_default();
-                    owners.push((index, shown.clone()));
-                }
-            }
-        }
-        let foreign_shapes = Arc::new(foreign_shapes);
-        let unique_of = &unique;
-        let shapes: Arc<HashSet<String>> = Arc::new(
-            self.units
-                .iter()
-                .enumerate()
-                .flat_map(|(u, unit)| {
-                    unit.file
-                        .shapes
-                        .iter()
-                        .map(|s| &s.name)
-                        .chain(unit.file.enums.iter().map(|e| &e.name))
-                        .filter_map(move |name| unique_of[u].get(&(Kind::Call, name.clone())))
-                })
-                .cloned()
-                .collect(),
-        );
-        let modules: Arc<HashSet<String>> = Arc::new(
-            self.units
-                .iter()
-                .enumerate()
-                .flat_map(|(u, unit)| {
-                    unit.file
-                        .modules
-                        .iter()
-                        .filter_map(move |m| unique_of[u].get(&(Kind::Call, m.name.clone())))
-                })
-                .cloned()
-                .collect(),
-        );
-        let builtin_types = Arc::new(builtin_types());
+        let (foreign_shapes, shapes, enums, modules, builtin_types) = self.scope_tables(&unique);
+        self.sources.unused_imports.clear();
         // @ref LLP 1121 D3 — the design's duration and easing tokens are
         // written into each motion row before scoping reads an animation's
         // keyframes name (the root's design, the app's).
@@ -1122,6 +1080,7 @@ impl Loader<'_> {
             scope.elsewhere = Arc::clone(&elsewhere);
             scope.foreign_shapes = Arc::clone(&foreign_shapes);
             scope.shapes = Arc::clone(&shapes);
+            scope.enums = Arc::clone(&enums);
             scope.modules = Arc::clone(&modules);
             scope.builtin_types = Arc::clone(&builtin_types);
             let mut aliases: Vec<_> = scope
@@ -1139,8 +1098,30 @@ impl Loader<'_> {
                 .map(|((_, alias), target)| (alias.clone(), target.clone()))
                 .collect();
             atoms.sort();
+            scope.existing_atoms = atoms.iter().cloned().collect();
             unit.file.atom_scopes.insert(index as u32, atoms);
             rescope(&mut unit.file, scope).map_err(|e| vec![e.into()])?;
+            let lazy_atoms = scope.lazy_atoms.take();
+            if !lazy_atoms.is_empty() {
+                let entry = unit.file.atom_scopes.entry(index as u32).or_default();
+                for (bare, mangled) in lazy_atoms {
+                    if !entry.iter().any(|(b, _)| b == &bare) {
+                        entry.push((bare, mangled));
+                    }
+                }
+                entry.sort();
+            }
+            let used_ns = scope.used_namespaces.borrow();
+            for u in &unit.file.uses {
+                if let Some(alias) = &u.namespace {
+                    if !used_ns.contains(alias) {
+                        self.sources
+                            .unused_imports
+                            .push((u.span, alias.clone(), u.path.clone()));
+                    }
+                }
+            }
+            drop(used_ns);
             // Refusals that are no `use` line's to fix, reported with the rest.
             refused.extend(scope.refused.take().into_iter().map(CompileError::from));
             let misses = scope.missing.take();

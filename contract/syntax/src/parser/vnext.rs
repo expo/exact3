@@ -54,7 +54,7 @@ impl Parser<'_> {
         let mut index = 0usize;
         let allows_positional = POSITIONAL_SLOT_TAGS.contains(&word);
         while !self.at_punct(")") && !matches!(self.peek_kind(), TokenKind::Eof) {
-            let platform = self.platform_attr_ahead();
+            let platform = self.platform_attr_ahead() || self.namespace_attr_ahead();
             if platform
                 || (matches!(self.peek_kind(), TokenKind::Ident(_))
                     && matches!(self.peek2(), TokenKind::Punct("=")))
@@ -207,7 +207,15 @@ impl Parser<'_> {
         if let TokenKind::Str(path) = self.peek_kind().clone() {
             self.next();
             self.validate_use_path(&path, span)?;
-            if crate::grammar::is_vocab_package(&path) && !self.at_ident("as") {
+            if crate::grammar::is_vocab_package(&path) {
+                if self.at_ident("as") {
+                    return self.err(
+                        "syntax-vocab-no-alias",
+                        format!(
+                            "built-in vocabulary package `{path}` cannot take an `as` alias: write `use \"{path}\"`"
+                        ),
+                    );
+                }
                 self.newline()?;
                 return Ok(UseDecl {
                     names: Vec::new(),
@@ -218,6 +226,20 @@ impl Parser<'_> {
             }
             self.expect_word("as")?;
             let (alias, alias_span) = self.ident()?;
+            if !alias.starts_with(|c: char| c.is_ascii_uppercase()) {
+                return Err(SyntaxError {
+                    id: "syntax-namespace-alias-case",
+                    message: format!(
+                        "namespace alias `{alias}` must start with an uppercase letter, as in `use \"{path}\" as {}`",
+                        alias
+                            .chars()
+                            .next()
+                            .map(|c| format!("{}{}", c.to_ascii_uppercase(), &alias[c.len_utf8()..]))
+                            .unwrap_or_else(|| "Alias".into())
+                    ),
+                    span: alias_span,
+                });
+            }
             self.names.names.insert(span, alias_span);
             self.newline()?;
             return Ok(UseDecl {
@@ -270,6 +292,13 @@ impl Parser<'_> {
                 });
             }
         } else {
+            if self.strict_vnext {
+                return Err(SyntaxError {
+                    id: "syntax-legacy-use",
+                    message: "unbraced `use A, B from \"...\"` is removed in Exact 3 (`P17`): write `use { A, B } from \"...\"` or `use \"...\" as Alias`".into(),
+                    span,
+                });
+            }
             loop {
                 let (name, name_span) = self.ident()?;
                 if names.is_empty() {

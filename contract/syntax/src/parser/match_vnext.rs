@@ -75,8 +75,13 @@ impl Parser<'_> {
             TokenKind::Ident(first) if first.starts_with(|c: char| c.is_ascii_uppercase()) => {
                 self.next();
                 let (qualifier, variant) = if self.eat_punct(".") {
-                    let (v, _) = self.ident()?;
-                    (Some(first), v)
+                    let (second, _) = self.ident()?;
+                    if self.eat_punct(".") {
+                        let (v, _) = self.ident()?;
+                        (Some(format!("{first}.{second}")), v)
+                    } else {
+                        (Some(first), second)
+                    }
                 } else {
                     (None, first)
                 };

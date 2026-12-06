@@ -225,8 +225,67 @@ impl Parser<'_> {
             let (field, span) = self.field_name()?;
             // `xs.map(f)`: the web's method call, directly after the name.
             let next = self.peek().span;
-            // `Enum.Variant(args…)` or `Namespace.Shape(field=…)` / `Namespace.fn(args…)`
-            // (`LLP 1196` D2b / `LLP 1217.000` D5 §2).
+            // Pre-scanned file-local namespace references (`LLP 1217.002` N3):
+            // disambiguate 2-dot enums (`Ns.Enum.Variant(...)`), 1-dot calls
+            // (`Ns.NoVariables()`, `Helpers.trim(x)`), and 1-dot members (`Styles.length`,
+            // `Styles.Card`) before method/1-dot-enum heuristics can destroy them.
+            if let Expr::Ident(ref ns_name, _) = e {
+                if self.namespaces.contains(ns_name) {
+                    let ns_name = ns_name.clone();
+                    let touching_call = self.at_punct("(")
+                        && next.line == span.line
+                        && next.col == span.col + field.chars().count() as u32;
+                    if field.starts_with(|c: char| c.is_ascii_uppercase())
+                        && self.at_punct(".")
+                        && matches!(self.peek2(), TokenKind::Ident(v) if v.starts_with(|c: char| c.is_ascii_uppercase()))
+                    {
+                        self.next();
+                        let (variant, vspan) = self.ident()?;
+                        let vnext = self.peek().span;
+                        let vcall = self.at_punct("(")
+                            && vnext.line == vspan.line
+                            && vnext.col == vspan.col + variant.chars().count() as u32;
+                        let args = if vcall {
+                            let below = self.last;
+                            self.next();
+                            self.bracket_depth += 1;
+                            let args = self.call_args();
+                            self.bracket_depth = self.bracket_depth.saturating_sub(1);
+                            let args = args?;
+                            self.built(below.max(self.last), vspan)?;
+                            args
+                        } else {
+                            self.built(self.last, vspan)?;
+                            Vec::new()
+                        };
+                        e = Expr::EnumVariant {
+                            enum_name: format!("{ns_name}.{field}"),
+                            variant,
+                            args,
+                            span: vspan,
+                        };
+                        self.record_expression(start, &mut e);
+                        continue;
+                    }
+                    if touching_call {
+                        let below = self.last;
+                        self.next();
+                        self.bracket_depth += 1;
+                        let args = self.call_args();
+                        self.bracket_depth = self.bracket_depth.saturating_sub(1);
+                        let args = args?;
+                        self.built(below.max(self.last), span)?;
+                        e = Expr::Call(format!("{ns_name}.{field}"), args, span);
+                        self.record_expression(start, &mut e);
+                        continue;
+                    }
+                    self.built(self.last, span)?;
+                    e = Expr::Member(Box::new(e), field, span);
+                    self.record_expression(start, &mut e);
+                    continue;
+                }
+            }
+            // `Enum.Variant(args…)` or `Map.empty()` / `Set.from(...)` (`LLP 1196` D2b / `LLP 1217.000`).
             if let Expr::Ident(ref ns_name, _) = e {
                 if ns_name.starts_with(|c: char| c.is_ascii_uppercase()) {
                     let ns_name = ns_name.clone();
@@ -722,6 +781,8 @@ impl Parser<'_> {
                 in_block: self.in_block,
                 synth: self.synth,
                 bracket_depth: self.bracket_depth + 1,
+                strict_vnext: self.strict_vnext,
+                namespaces: std::rc::Rc::clone(&self.namespaces),
                 ..Parser::new(tokens)
             };
             let mark = self.expression_ranges.len();

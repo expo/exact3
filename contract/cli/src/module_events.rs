@@ -126,8 +126,7 @@ fn take(
         while i < attrs.len() {
             let attr = &attrs[i];
             let event = scopes[attr.span.source_id as usize]
-                .names
-                .get(&(Kind::Call, attr.name.clone()))
+                .lookup(Kind::Call, &attr.name)
                 .and_then(|name| events.get(name));
             let Some(&event) = event else {
                 i += 1;

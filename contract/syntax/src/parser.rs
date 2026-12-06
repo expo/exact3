@@ -181,6 +181,8 @@ struct Parser<'src> {
     /// Strict Exact 3 single-spelling (`P17`) enforcement: enabled automatically on files
     /// declaring `app Name` and via [`parse_strict`].
     pub(super) strict_vnext: bool,
+    /// Pre-scanned top-level `use "<path>" as <Alias>` namespace aliases (`LLP 1217.002` N3).
+    pub(super) namespaces: std::rc::Rc<std::collections::HashSet<String>>,
 }
 
 pub(super) fn tokens_has_top_level_app(tokens: &[Token]) -> bool {
@@ -189,6 +191,26 @@ pub(super) fn tokens_has_top_level_app(tokens: &[Token]) -> bool {
             && matches!(&w[0].kind, TokenKind::Ident(k) if k == "app")
             && matches!(&w[1].kind, TokenKind::Ident(_))
     })
+}
+
+/// Pre-scan top-level `use "<path>" as <Alias>` declarations so expression parsing
+/// disambiguates namespace references without parser heuristics (`LLP 1217.002` N3).
+pub(super) fn scan_top_level_namespaces(tokens: &[Token]) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    for w in tokens.windows(4) {
+        if w[0].span.col == 1
+            && matches!(&w[0].kind, TokenKind::Ident(k) if k == "use")
+            && matches!(&w[1].kind, TokenKind::Str(p) if !crate::grammar::is_vocab_package(p))
+            && matches!(&w[2].kind, TokenKind::Ident(k) if k == "as")
+        {
+            if let TokenKind::Ident(alias) = &w[3].kind {
+                if alias.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    out.insert(alias.clone());
+                }
+            }
+        }
+    }
+    out
 }
 
 type R<T> = Result<T, SyntaxError>;
@@ -209,9 +231,29 @@ impl Parser<'_> {
     }
 
     fn source_ident(&mut self, owner: Span) -> R<String> {
-        let (name, span) = self.ident()?;
+        let (mut name, mut span) = self.ident()?;
+        if name.starts_with(|c: char| c.is_ascii_uppercase()) && self.eat_punct(".") {
+            let (member, mspan) = self.ident()?;
+            name = format!("{name}.{member}");
+            if mspan.line == span.line {
+                span.end_col = mspan.end_col;
+            }
+        }
         self.names.sources.insert(owner, span);
         Ok(name)
+    }
+
+    pub(super) fn parse_qualified_type_name(&mut self) -> R<(String, Span)> {
+        let (name, mut span) = self.ident()?;
+        if name.starts_with(|c: char| c.is_ascii_uppercase()) && self.eat_punct(".") {
+            let (member, mspan) = self.ident()?;
+            if mspan.line == span.line {
+                span.end_col = mspan.end_col;
+            }
+            Ok((format!("{name}.{member}"), span))
+        } else {
+            Ok((name, span))
+        }
     }
 
     fn peek(&self) -> &Token {
@@ -787,9 +829,13 @@ impl Parser<'_> {
             self.next();
             self.unquoted_percent(&aname)?;
             let value = self.attr_value()?;
-            // A `timeline`'s name is a constant too (LLP 1055.002 D2).
+            // A `timeline`'s name is a constant too (LLP 1055.002 D2, LLP 1217.002 N3).
             let timeline = matches!(aname.as_str(), "animation-timeline" | "animationTimeline")
-                && matches!(value, Expr::Ident(..));
+                && match &value {
+                    Expr::Ident(..) => true,
+                    Expr::Member(base, _, _) => matches!(base.as_ref(), Expr::Ident(..)),
+                    _ => false,
+                };
             if !timeline && !matches!(value, Expr::Number(..) | Expr::Str(..) | Expr::Bool(..)) {
                 return Err(SyntaxError {
                     id: "contract-style-literal",
@@ -923,8 +969,12 @@ impl Parser<'_> {
                 TypeExpr::Set(Box::new(inner), span)
             }
             _ if name.starts_with(|c: char| c.is_ascii_uppercase()) && self.eat_punct(".") => {
-                let (member, _) = self.ident()?;
-                TypeExpr::Named(format!("{name}.{member}"), span)
+                let (member, mspan) = self.ident()?;
+                let mut qspan = span;
+                if mspan.line == qspan.line {
+                    qspan.end_col = mspan.end_col;
+                }
+                TypeExpr::Named(format!("{name}.{member}"), qspan)
             }
             _ => TypeExpr::Named(name, span),
         };
@@ -1054,7 +1104,14 @@ impl Parser<'_> {
             self.line_end()?;
             return Ok(Stmt::Let { name, expr, span });
         }
-        let (name, span) = self.ident()?;
+        let (mut name, mut span) = self.ident()?;
+        if self.namespaces.contains(&name) && self.eat_punct(".") {
+            let (member, mspan) = self.ident()?;
+            name = format!("{name}.{member}");
+            if mspan.line == span.line {
+                span.end_col = mspan.end_col;
+            }
+        }
         if self.eat_punct("=") {
             let expr = self.expr()?;
             self.record_extent(span);
@@ -1206,6 +1263,7 @@ impl Parser<'_> {
             (self.peek_kind(), self.peek2()),
             (TokenKind::Ident(_), TokenKind::Punct("="))
         ) || self.platform_attr_ahead()
+            || self.namespace_attr_ahead()
     }
 
     /// One line of an element: `attr=expr` pairs and, on the element's own
@@ -1218,7 +1276,7 @@ impl Parser<'_> {
         element: Option<(&str, Span)>,
     ) -> R<()> {
         while !matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
-            let platform = self.platform_attr_ahead();
+            let platform = self.platform_attr_ahead() || self.namespace_attr_ahead();
             if let (true, _, _) | (_, TokenKind::Ident(_), TokenKind::Punct("=")) =
                 (platform, self.peek_kind().clone(), self.peek2().clone())
             {

@@ -4,12 +4,16 @@
 //! scope before the files are merged, so every later pass sees one flat
 //! namespace in which a name means one declaration.
 
+mod animation;
+mod namespace;
+use animation::{literal_roles, split_top};
+pub use namespace::NamespaceTarget;
+
 use crate::ast::*;
 use crate::parser::SyntaxError;
 use crate::Span;
-use exact_motion::animation::{is_easing, Role, Slots};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Status intrinsics resolve their target before looking up a function.
@@ -106,6 +110,19 @@ pub struct Scope {
     /// The program-unique names that are shapes, not `fn`s: a call of a
     /// shape named `path` is the router's `path()`, as the checker reads it.
     pub shapes: Arc<HashSet<String>>,
+    /// The program-unique names that are payload-bearing `enum` declarations.
+    pub enums: Arc<HashSet<String>>,
+    /// File-private namespace aliases (`use "<path>" as <Alias>`): NEVER copied
+    /// into `names` (`LLP 1217.002` N2).
+    pub namespaces: BTreeMap<String, Arc<NamespaceTarget>>,
+    /// Namespace aliases referenced while rescoping this file (for event-aware
+    /// `warn-unused-import`).
+    pub used_namespaces: RefCell<HashSet<String>>,
+    /// Lazily resolved namespace-qualified atoms `(bare_member, mangled)` for
+    /// this file (`LLP 1217.002` N3).
+    pub lazy_atoms: RefCell<BTreeMap<String, String>>,
+    /// Existing local/named atom aliases (`bare -> mangled`) for collision checks.
+    pub existing_atoms: HashMap<String, String>,
     /// Every file's shapes, by their declared and their generated name, to
     /// the files that declare them (the loader's index and the path a
     /// refusal shows), in the loader's order, shared by every file's scope.
@@ -137,7 +154,7 @@ impl Scope {
     /// shape, the last in the loader's order of the files other than this one.
     pub fn foreign_shape(&self, name: &str) -> Option<&str> {
         if self
-            .get(Kind::Call, name)
+            .lookup(Kind::Call, name)
             .is_some_and(|to| self.shapes.contains(to))
         {
             return None;
@@ -155,6 +172,9 @@ impl Scope {
     /// for later passes to resolve or refuse — and for one another file
     /// declares, recorded in `missing` for the loader to refuse.
     fn resolve(&self, kind: Kind, name: &str, span: Span) -> Result<Option<&str>, SyntaxError> {
+        if let Some((ns, member)) = self.split_qualified(name) {
+            return self.resolve_qualified(kind, ns, member, span);
+        }
         if let Some(to) = self.get(kind, name) {
             return Ok(Some(to));
         }
@@ -170,13 +190,30 @@ impl Scope {
 
     /// A resource's or a `send`'s source: a module name in scope takes its
     /// program-unique name; any other is the data seam's, left as written.
-    fn rename_source(&self, name: &mut String) {
+    fn rename_source(&self, name: &mut String, span: Span) -> Result<(), SyntaxError> {
+        if let Some((ns, member)) = self.split_qualified(name) {
+            if let Some(to) = self.resolve_qualified(Kind::Call, ns, member, span)? {
+                if self.modules.contains(to) {
+                    *name = to.to_owned();
+                } else {
+                    self.refused.borrow_mut().push(SyntaxError {
+                        id: "contract-use-unknown-member",
+                        message: format!(
+                            "`{ns}.{member}` is not a native module source or command"
+                        ),
+                        span,
+                    });
+                }
+            }
+            return Ok(());
+        }
         if let Some(to) = self
             .get(Kind::Call, name)
             .filter(|to| self.modules.contains(*to))
         {
             *name = to.to_owned();
         }
+        Ok(())
     }
 
     fn rename(&self, kind: Kind, name: &mut String, span: Span) -> Result<(), SyntaxError> {
@@ -290,7 +327,7 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         fns,
         // A declared source's name is a source's, which no `use` scopes.
         sources,
-        operations: _,
+        operations,
         explicit_app: _,
         vocab_imports: _,
         modules,
@@ -326,10 +363,34 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         r.params(&mut source.params)?;
         r.ty(&mut source.shape)?;
     }
+    for op in operations {
+        r.params(&mut op.params)?;
+        let mark = r.bind_spanned(op.params.iter().map(|p| (p.name.clone(), p.span)));
+        for step in &mut op.steps {
+            match step {
+                OperationStep::Require { cond, .. } => r.expr(cond)?,
+                OperationStep::Get {
+                    slot, keys, span, ..
+                } => {
+                    r.exprs(keys)?;
+                    r.bind_spanned([(slot.clone(), *span)]);
+                }
+                OperationStep::Set { fields, .. } => {
+                    for (_, expr, _) in fields {
+                        r.expr(expr)?;
+                    }
+                }
+            }
+        }
+        r.unbind(mark);
+    }
     for shape in shapes {
         r.scope.rename(Kind::Call, &mut shape.name, shape.span)?;
         for field in &mut shape.fields {
             r.ty(&mut field.ty)?;
+            if let Some(def) = &mut field.default {
+                r.expr(def)?;
+            }
         }
     }
     for decl in enums {
@@ -350,6 +411,7 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
             if let Some(def) = &mut p.default {
                 r.expr(def)?;
             }
+            r.scope.check_binder_shadow(&p.name, p.span);
             r.locals.push(p.name.clone());
         }
         r.attrs(&mut style.attrs)?;
@@ -377,24 +439,12 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         r.scope.rename(Kind::Call, &mut f.name, f.span)?;
         r.params(&mut f.params)?;
         r.ty(&mut f.ret)?;
-        let mark = r.bind(f.params.iter().map(|p| p.name.clone()));
+        let mark = r.bind_spanned(f.params.iter().map(|p| (p.name.clone(), p.span)));
         r.expr(&mut f.body)?;
         r.unbind(mark);
     }
     if let Some(routes) = routes {
-        for row in &mut routes.rows {
-            for field in &mut row.fields {
-                // `pages=source(args)` names a data source, as a resource
-                // does; only its arguments are Contract.
-                match (&*field.name, &mut field.value) {
-                    ("pages", Expr::Call(source, args, _)) => {
-                        r.source(source);
-                        r.exprs(args)?;
-                    }
-                    _ => r.expr(&mut field.value)?,
-                }
-            }
-        }
+        r.routes_decl(routes)?;
     }
     for test in tests {
         for step in &mut test.steps {
@@ -472,36 +522,41 @@ impl Rewriter<'_> {
         // by those after it; the members the component's other files
         // declare (LLP 1091.002 D5); then the rest.
         let mark = self.locals.len();
-        self.bind_callable(members.props.iter().cloned());
-        self.bind_callable(props.iter().chain(injects.iter()).map(|p| p.name.clone()));
+        self.bind_callable_spanned(members.props.iter().map(|n| (n.clone(), *span)));
+        self.bind_callable_spanned(
+            props
+                .iter()
+                .chain(injects.iter())
+                .map(|p| (p.name.clone(), p.span)),
+        );
         self.params(props)?;
         self.params(injects)?;
         for b in states.iter_mut() {
             self.expr(&mut b.expr)?;
-            self.bind([b.name.clone()]);
+            self.bind_spanned([(b.name.clone(), b.span)]);
         }
         for (name, callable) in &members.outer {
-            self.bind_as([name.clone()], *callable);
+            self.bind_as_spanned([(name.clone(), *span)], *callable);
         }
-        self.bind(
+        self.bind_spanned(
             derives
                 .iter()
-                .map(|b| b.name.clone())
-                .chain(resources.iter().map(|r| r.name.clone()))
-                .chain(mutations.iter().map(|m| m.name.clone())),
+                .map(|b| (b.name.clone(), b.span))
+                .chain(resources.iter().map(|r| (r.name.clone(), r.span)))
+                .chain(mutations.iter().map(|m| (m.name.clone(), m.span))),
         );
-        self.bind_callable(actions.iter().map(|a| a.name.clone()));
+        self.bind_callable_spanned(actions.iter().map(|a| (a.name.clone(), a.span)));
         for b in provides.iter_mut().chain(derives) {
             self.expr(&mut b.expr)?;
         }
         for res in resources {
             self.source(&res.source);
-            self.scope.rename_source(&mut res.source);
+            self.scope.rename_source(&mut res.source, res.span)?;
             // Over a list, the arguments and the key read the element.
             let inner = match &mut res.each {
                 Some(each) => {
                     self.expr(&mut each.list)?;
-                    let inner = self.bind([each.item.clone()]);
+                    let inner = self.bind_spanned([(each.item.clone(), res.span)]);
                     if let Some(key) = &mut each.key {
                         self.expr(key)?;
                     }
@@ -516,6 +571,7 @@ impl Rewriter<'_> {
             self.ty(&mut res.shape)?;
             if let Some(p) = &mut res.placeholder {
                 self.source(&p.source);
+                self.scope.rename_source(&mut p.source, p.span)?;
                 self.exprs(&mut p.args)?;
             }
         }
@@ -524,7 +580,7 @@ impl Rewriter<'_> {
         }
         for a in &mut *actions {
             self.params(&mut a.params)?;
-            let inner = self.bind(a.params.iter().map(|p| p.name.clone()));
+            let inner = self.bind_spanned(a.params.iter().map(|p| (p.name.clone(), p.span)));
             for req in &mut a.requires {
                 self.expr(&mut req.expr)?;
             }
@@ -539,7 +595,7 @@ impl Rewriter<'_> {
                 actions
                     .iter()
                     .find(|a| a.name == *act_name)
-                    .map(|a| self.bind(a.params.iter().map(|p| p.name.clone())))
+                    .map(|a| self.bind_spanned(a.params.iter().map(|p| (p.name.clone(), p.span))))
             } else {
                 None
             };
@@ -580,14 +636,78 @@ impl Rewriter<'_> {
         Ok(())
     }
 
+    fn routes_decl(&mut self, routes: &mut RoutesDecl) -> R {
+        for field in &mut routes.fields {
+            if field.name == "shell" {
+                match &mut field.value {
+                    Expr::Ident(name, span) => self.scope.rename(Kind::Component, name, *span)?,
+                    Expr::Member(base, member, span) => {
+                        if let Expr::Ident(ns, _) = base.as_ref() {
+                            if self.scope.namespaces.contains_key(ns) {
+                                let span = *span;
+                                if let Some(to) = self.scope.resolve_qualified(
+                                    Kind::Component,
+                                    ns,
+                                    member,
+                                    span,
+                                )? {
+                                    field.value = Expr::Ident(to.to_owned(), span);
+                                }
+                            }
+                        }
+                    }
+                    _ => self.expr(&mut field.value)?,
+                }
+            } else {
+                self.expr(&mut field.value)?;
+            }
+        }
+        for row in &mut routes.rows {
+            if let Some(comp) = &mut row.component {
+                self.scope.rename(Kind::Component, comp, row.span)?;
+            }
+            for p in &mut row.path_params {
+                if let RouteParamKindAst::Enum(name) = &mut p.kind {
+                    self.scope.rename_enum_name(name, p.span)?;
+                }
+            }
+            for p in &mut row.query_params {
+                if let RouteParamKindAst::Enum(name) = &mut p.kind {
+                    self.scope.rename_enum_name(name, p.span)?;
+                }
+            }
+            if let Some(guard) = &mut row.guard {
+                self.expr(&mut guard.condition)?;
+            }
+            for field in &mut row.fields {
+                match (&*field.name, &mut field.value) {
+                    ("pages", Expr::Call(source, args, _)) => {
+                        self.source(source);
+                        self.scope.rename_source(source, field.span)?;
+                        self.exprs(args)?;
+                    }
+                    _ => self.expr(&mut field.value)?,
+                }
+            }
+        }
+        for redir in &mut routes.redirects {
+            for p in &mut redir.typed_params {
+                if let RouteParamKindAst::Enum(name) = &mut p.kind {
+                    self.scope.rename_enum_name(name, p.span)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Bring `names` into scope; returns the mark to unbind back to.
-    fn bind(&mut self, names: impl IntoIterator<Item = String>) -> usize {
-        self.bind_as(names, false)
+    fn bind_spanned(&mut self, names: impl IntoIterator<Item = (String, Span)>) -> usize {
+        self.bind_as_spanned(names, false)
     }
 
     /// Bring actions, props or injects into scope.
-    fn bind_callable(&mut self, names: impl IntoIterator<Item = String>) -> usize {
-        self.bind_as(names, true)
+    fn bind_callable_spanned(&mut self, names: impl IntoIterator<Item = (String, Span)>) -> usize {
+        self.bind_as_spanned(names, true)
     }
 
     fn unbind(&mut self, mark: usize) {
@@ -610,9 +730,16 @@ impl Rewriter<'_> {
             .is_some_and(|i| self.callable[i])
     }
 
-    fn bind_as(&mut self, names: impl IntoIterator<Item = String>, callable: bool) -> usize {
+    fn bind_as_spanned(
+        &mut self,
+        names: impl IntoIterator<Item = (String, Span)>,
+        callable: bool,
+    ) -> usize {
         let mark = self.locals.len();
-        self.locals.extend(names);
+        for (name, span) in names {
+            self.scope.check_binder_shadow(&name, span);
+            self.locals.push(name);
+        }
         for name in &self.locals[mark..] {
             *self.bound.entry(name.clone()).or_default() += 1;
         }
@@ -632,6 +759,9 @@ impl Rewriter<'_> {
             if let Some(ty) = &mut p.ty {
                 self.ty(ty)?;
             }
+            if let Some(def) = &mut p.default {
+                self.expr(def)?;
+            }
         }
         Ok(())
     }
@@ -644,35 +774,57 @@ impl Rewriter<'_> {
         }
         match ty {
             TypeExpr::Named(name, _) if PRIMITIVES.contains(&name.as_str()) => Ok(()),
-            // A type is a shape, never a `fn`: a shape this file sees, else
-            // one the compiler declares (`PointerEvent`) or bare `action`,
-            // else a name another file declares, refused.
-            TypeExpr::Named(name, span) => match self.scope.get(Kind::Call, name) {
-                Some(to) if self.scope.shapes.contains(to) => {
-                    self.scope.rename(Kind::Call, name, *span)
-                }
-                _ if self.scope.builtin_types.contains(name.as_str()) || name == "action" => Ok(()),
-                // Nothing of the name here: another file's is refused with the
-                // rest of the file's missing names (§21).
-                None => self.scope.rename(Kind::Call, name, *span),
-                // A `fn` of the name here, which is no type: another file's
-                // shape of the name is not reachable past it by a `use`.
-                Some(_) => {
-                    if let Some(file) = self.scope.foreign_shape(name) {
-                        self.scope.refused.borrow_mut().push(SyntaxError {
-                            id: "contract-use-missing",
-                            message: format!(
-                                "`{name}` is a shape declared in `{file}`, and this file's `{name}` is a `fn`; rename one, then name the shape in a `use` (LLP 1091 D1)"
-                            ),
-                            span: *span,
-                        });
+            // A type is a shape or enum, never a `fn`.
+            TypeExpr::Named(name, span) => {
+                if let Some((ns, member)) = self.scope.split_qualified(name) {
+                    if let Some(to) = self
+                        .scope
+                        .resolve_qualified(Kind::Call, ns, member, *span)?
+                    {
+                        if self.scope.shapes.contains(to) || self.scope.enums.contains(to) {
+                            *name = to.to_owned();
+                        } else {
+                            self.scope.push_not_type(ns, member, *span);
+                        }
                     }
-                    Ok(())
+                    return Ok(());
                 }
-            },
+                match self.scope.get(Kind::Call, name) {
+                    Some(to) if self.scope.shapes.contains(to) || self.scope.enums.contains(to) => {
+                        self.scope.rename(Kind::Call, name, *span)
+                    }
+                    _ if self.scope.builtin_types.contains(name.as_str()) || name == "action" => {
+                        Ok(())
+                    }
+                    None => self.scope.rename(Kind::Call, name, *span),
+                    Some(_) => {
+                        if let Some(file) = self.scope.foreign_shape(name) {
+                            self.scope.refused.borrow_mut().push(SyntaxError {
+                                id: "contract-use-missing",
+                                message: format!(
+                                    "`{name}` is a shape declared in `{file}`, and this file's `{name}` is a `fn`; rename one, then name the shape in a `use` (LLP 1091 D1)"
+                                ),
+                                span: *span,
+                            });
+                        }
+                        Ok(())
+                    }
+                }
+            }
             TypeExpr::Enum(..) => Ok(()),
             TypeExpr::Id(entity, _, span) => {
-                if let Some(to) = self.scope.get(Kind::Call, entity) {
+                if let Some((ns, member)) = self.scope.split_qualified(entity) {
+                    if let Some(to) = self
+                        .scope
+                        .resolve_qualified(Kind::Call, ns, member, *span)?
+                    {
+                        if self.scope.shapes.contains(to) {
+                            *entity = to.to_owned();
+                        } else {
+                            self.scope.push_not_shape(ns, member, *span);
+                        }
+                    }
+                } else if let Some(to) = self.scope.get(Kind::Call, entity) {
                     if self.scope.shapes.contains(to) {
                         self.scope.rename(Kind::Call, entity, *span)?;
                     }
@@ -700,22 +852,24 @@ impl Rewriter<'_> {
         let mark = self.locals.len();
         for stmt in stmts {
             match stmt {
-                Stmt::Let { name, expr, .. } => {
+                Stmt::Let { name, expr, span } => {
                     self.expr(expr)?;
-                    self.bind([name.clone()]);
+                    self.bind_spanned([(name.clone(), *span)]);
                 }
                 Stmt::Assign { expr, .. } => self.expr(expr)?,
                 // A send that answers nothing is a statement (LLP 1133.004 D5).
-                Stmt::Command { name, args, .. } => {
+                Stmt::Command { name, args, span } => {
                     if name != crate::CANCEL_CMD {
                         self.source(name);
-                        self.scope.rename_source(name);
+                        self.scope.rename_source(name, *span)?;
                     }
                     self.exprs(args)?
                 }
-                Stmt::Send { source, args, .. } => {
+                Stmt::Send {
+                    source, args, span, ..
+                } => {
                     self.source(source);
-                    self.scope.rename_source(source);
+                    self.scope.rename_source(source, *span)?;
                     self.exprs(args)?
                 }
                 Stmt::Refresh { .. } => {}
@@ -733,10 +887,10 @@ impl Rewriter<'_> {
                     subject,
                     some,
                     none,
-                    ..
+                    span,
                 } => {
                     self.expr(subject)?;
-                    let inner = self.bind([some.0.clone()]);
+                    let inner = self.bind_spanned([(some.0.clone(), *span)]);
                     self.stmts(&mut some.1)?;
                     self.unbind(inner);
                     self.stmts(none)?;
@@ -798,10 +952,14 @@ impl Rewriter<'_> {
                     list,
                     key,
                     body,
+                    span,
                     ..
                 } => {
                     self.expr(list)?;
-                    let mark = self.bind(std::iter::once(var.clone()).chain(index.clone()));
+                    let mark = self.bind_spanned(
+                        std::iter::once((var.clone(), *span))
+                            .chain(index.clone().map(|i| (i, *span))),
+                    );
                     self.expr(key)?;
                     self.nodes(body)?;
                     self.unbind(mark);
@@ -810,10 +968,11 @@ impl Rewriter<'_> {
                     subject,
                     some,
                     none,
+                    span,
                     ..
                 } => {
                     self.expr(subject)?;
-                    let mark = self.bind([some.0.clone()]);
+                    let mark = self.bind_spanned([(some.0.clone(), *span)]);
                     self.nodes(&mut some.1)?;
                     self.unbind(mark);
                     self.nodes(none)?;
@@ -832,11 +991,22 @@ impl Rewriter<'_> {
     /// or component argument it is a call like any other.
     fn element_attrs(&mut self, canvas: bool, attrs: &mut [Attr]) -> R {
         for a in attrs {
+            if let Some((ns, _)) = self.scope.split_qualified(&a.name) {
+                self.scope
+                    .used_namespaces
+                    .borrow_mut()
+                    .insert(ns.to_owned());
+            }
             match a.name.as_str() {
                 "class" => self.class(&mut a.value)?,
                 "style" if !matches!(a.value, Expr::Str(..)) => {
                     self.style_expr(&mut a.value)?;
                     continue;
+                }
+                "atoms" => {
+                    if let Expr::Str(text, span) = &mut a.value {
+                        self.scope.rewrite_atoms_str(text, *span)?;
+                    }
                 }
                 "animation" | "-exact-exit-animation" => self.animation(&mut a.value, true)?,
                 "animation-name" | "animationName" => self.animation(&mut a.value, false)?,
@@ -860,6 +1030,20 @@ impl Rewriter<'_> {
     fn class(&mut self, value: &mut Expr) -> R {
         match value {
             Expr::Ident(name, span) => self.scope.rename(Kind::Style, name, *span),
+            Expr::Member(base, member, span) => {
+                if let Expr::Ident(ns, _) = base.as_ref() {
+                    if self.scope.namespaces.contains_key(ns) {
+                        let span = *span;
+                        if let Some(to) =
+                            self.scope
+                                .resolve_qualified(Kind::Style, ns, member, span)?
+                        {
+                            *value = Expr::Ident(to.to_owned(), span);
+                        }
+                    }
+                }
+                Ok(())
+            }
             Expr::Ternary(_, yes, no, _) => {
                 self.class(yes)?;
                 self.class(no)
@@ -873,6 +1057,21 @@ impl Rewriter<'_> {
         match value {
             Expr::None(_) => Ok(()),
             Expr::Ident(name, span) => self.scope.rename(Kind::Style, name, *span),
+            Expr::Member(base, member, span) => {
+                if let Expr::Ident(ns, _) = base.as_ref() {
+                    if self.scope.namespaces.contains_key(ns) {
+                        let span = *span;
+                        if let Some(to) =
+                            self.scope
+                                .resolve_qualified(Kind::Style, ns, member, span)?
+                        {
+                            *value = Expr::Ident(to.to_owned(), span);
+                        }
+                        return Ok(());
+                    }
+                }
+                self.expr(value)
+            }
             Expr::Call(name, args, span) => {
                 self.scope.rename(Kind::Style, name, *span)?;
                 self.exprs(args)
@@ -887,6 +1086,40 @@ impl Rewriter<'_> {
                 self.expr(cond)?;
                 self.style_expr(yes)?;
                 self.style_expr(no)
+            }
+            Expr::Match {
+                subject,
+                var,
+                some,
+                none,
+                span,
+            } => {
+                self.expr(subject)?;
+                let mark = self.bind_spanned([(var.clone(), *span)]);
+                self.style_expr(some)?;
+                self.unbind(mark);
+                self.style_expr(none)
+            }
+            Expr::EnumMatch { subject, arms, .. } => {
+                self.expr(subject)?;
+                for arm in arms {
+                    if let Some(q) = &mut arm.qualifier {
+                        self.scope.rename_enum_name(q, arm.span)?;
+                    }
+                    for (or_qual, _) in &mut arm.or_variants {
+                        if let Some(q) = or_qual {
+                            self.scope.rename_enum_name(q, arm.span)?;
+                        }
+                    }
+                    let mark =
+                        self.bind_spanned(arm.bindings.iter().map(|b| (b.clone(), arm.span)));
+                    if let Some(guard) = &mut arm.guard {
+                        self.expr(guard)?;
+                    }
+                    self.style_expr(&mut arm.body)?;
+                    self.unbind(mark);
+                }
+                Ok(())
             }
             other => self.expr(other),
         }
@@ -961,7 +1194,10 @@ impl Rewriter<'_> {
             // renamed keyframes, no rename is right, so the compile is
             // refused (LLP 1091 §20).
             let names: Vec<(usize, &str)> = if shorthand {
-                let roles = literal_roles(&tokens, HOLE);
+                let roles = literal_roles(&tokens, HOLE, |t| {
+                    let bare = t.trim_matches(|c| c == '"' || c == '\'');
+                    self.scope.split_qualified(bare).is_some()
+                });
                 // A computed comma may make more than one animation here, each
                 // with its name: every literal that is always a name.
                 let mut names = Vec::new();
@@ -1057,6 +1293,20 @@ impl Rewriter<'_> {
                 }
                 Ok(())
             }
+            Expr::Member(base, member, span) => {
+                if let Expr::Ident(ns, _) = base.as_ref() {
+                    if self.scope.namespaces.contains_key(ns) {
+                        let span = *span;
+                        if let Some(to) =
+                            self.scope
+                                .resolve_qualified(Kind::Timeline, ns, member, span)?
+                        {
+                            *value = Expr::Str(format!("-exact-clock({to})"), span);
+                        }
+                    }
+                }
+                Ok(())
+            }
             Expr::Str(text, span) => {
                 let Some(name) = text
                     .trim()
@@ -1109,6 +1359,19 @@ impl Rewriter<'_> {
                 if let Some(seen) = self.seen.as_deref_mut() {
                     seen.called.insert(name.clone());
                 }
+                if let Some((ns, member)) = self.scope.split_qualified(name) {
+                    if let Some(to) = self
+                        .scope
+                        .resolve_qualified(Kind::Call, ns, member, *span)?
+                    {
+                        if self.scope.enums.contains(to) {
+                            self.scope.push_enum_called(ns, member, *span);
+                        } else {
+                            *name = to.to_owned();
+                        }
+                    }
+                    return self.exprs(args);
+                }
                 // As the type checker reads a call: this file's `fn` or
                 // shape first, then a binding, then the roster.
                 let declared = self.scope.names.contains_key(&(Kind::Call, name.clone()));
@@ -1140,7 +1403,18 @@ impl Rewriter<'_> {
             Expr::ParseId {
                 entity, expr, span, ..
             } => {
-                if let Some(to) = self.scope.get(Kind::Call, entity) {
+                if let Some((ns, member)) = self.scope.split_qualified(entity) {
+                    if let Some(to) = self
+                        .scope
+                        .resolve_qualified(Kind::Call, ns, member, *span)?
+                    {
+                        if self.scope.shapes.contains(to) {
+                            *entity = to.to_owned();
+                        } else {
+                            self.scope.push_not_shape(ns, member, *span);
+                        }
+                    }
+                } else if let Some(to) = self.scope.get(Kind::Call, entity) {
                     if self.scope.shapes.contains(to) {
                         self.scope.rename(Kind::Call, entity, *span)?;
                     }
@@ -1153,32 +1427,49 @@ impl Rewriter<'_> {
                 span,
                 ..
             } => {
-                if self
-                    .scope
-                    .names
-                    .contains_key(&(Kind::Call, enum_name.clone()))
-                {
-                    self.scope.rename(Kind::Call, enum_name, *span)?;
-                }
+                self.scope.rename_enum_name(enum_name, *span)?;
                 self.exprs(args)
             }
             Expr::EnumMatch { subject, arms, .. } => {
                 self.expr(subject)?;
                 for arm in arms {
                     if let Some(q) = &mut arm.qualifier {
-                        if self.scope.names.contains_key(&(Kind::Call, q.clone())) {
-                            self.scope.rename(Kind::Call, q, arm.span)?;
+                        self.scope.rename_enum_name(q, arm.span)?;
+                    }
+                    for (or_qual, _) in &mut arm.or_variants {
+                        if let Some(q) = or_qual {
+                            self.scope.rename_enum_name(q, arm.span)?;
                         }
                     }
-                    let mark = self.bind(arm.bindings.iter().cloned());
+                    let mark =
+                        self.bind_spanned(arm.bindings.iter().map(|b| (b.clone(), arm.span)));
+                    if let Some(guard) = &mut arm.guard {
+                        self.expr(guard)?;
+                    }
                     self.expr(&mut arm.body)?;
                     self.unbind(mark);
                 }
                 Ok(())
             }
+            Expr::Member(base, member, span) => {
+                if let Expr::Ident(ns, _) = base.as_ref() {
+                    if self.scope.namespaces.contains_key(ns) && !self.local(ns) {
+                        self.scope.push_stray_member(ns, member, *span);
+                        return Ok(());
+                    }
+                }
+                self.expr(base)
+            }
+            Expr::Ident(name, span) => {
+                if self.scope.namespaces.contains_key(name) && !self.local(name) {
+                    self.scope.push_bare_namespace(name, *span);
+                }
+                Ok(())
+            }
             _ => {
+                let espan = e.span();
                 for (child, binds) in e.scoped_operands_mut() {
-                    let mark = self.bind(binds.iter().map(String::from));
+                    let mark = self.bind_spanned(binds.iter().map(|b| (b.to_string(), espan)));
                     self.expr(child)?;
                     self.unbind(mark);
                 }
@@ -1192,150 +1483,4 @@ impl Rewriter<'_> {
 enum Part<'a> {
     Text(&'a mut String),
     Computed,
-}
-
-/// What a computed part of a shorthand may be: any part.
-const ROLES: [Role; 7] = [
-    Role::Time,
-    Role::Easing,
-    Role::Count,
-    Role::Direction,
-    Role::Fill,
-    Role::Play,
-    Role::Name,
-];
-
-/// For each literal part of one animation, whether some reading `motion`
-/// would accept takes it as the name, and whether some takes it as anything
-/// else. A computed part (holding `hole`) whose text says its kind is that
-/// kind; any other may be any kind of value, or empty (no part at all). Read
-/// exactly, at any length, by the slots each prefix can leave filled: those
-/// reachable from the start, and those from which the rest still reads.
-fn literal_roles(tokens: &[(usize, &str)], hole: char) -> Vec<(bool, bool)> {
-    use std::collections::HashSet;
-    // What a computed part's own text settles: a quoted one is a name, a
-    // function's (`steps(${n}, …)`, in any case) an easing. Any other may be
-    // any kind of value — its literal text says nothing for certain (`${x}ms`
-    // may read `items`) — and one that is the value alone may also be empty.
-    let known = |t: &str| {
-        let quoted = t.len() >= 2
-            && ((t.starts_with('"') && t.ends_with('"'))
-                || (t.starts_with('\'') && t.ends_with('\'')));
-        if quoted {
-            Some(Role::Name)
-        } else if t.contains('(') && is_easing(t) {
-            Some(Role::Easing)
-        } else {
-            None
-        }
-    };
-    // The slots after `token` from `state`, each with whether it was the
-    // name: one for a literal, one per kind for an unknown computed part.
-    let step = |state: &Slots, token: &str| -> Vec<(Slots, bool)> {
-        let mut out = Vec::new();
-        if !token.contains(hole) {
-            let mut next = state.clone();
-            if let Some(role) = next.take(token) {
-                out.push((next, role == Role::Name));
-            }
-            return out;
-        }
-        match known(token) {
-            Some(role) => {
-                let mut next = state.clone();
-                if next.fill(role) {
-                    out.push((next, role == Role::Name));
-                }
-            }
-            None => {
-                // Empty: the value adds no part (only a value alone can be).
-                if token.chars().all(|c| c == hole) {
-                    out.push((state.clone(), false));
-                }
-                // A comma in the value ends this animation and begins the
-                // next (`spin 1s ${sep} pulse 1s`); what it adds on either
-                // side is read as more of this kind of guess, so here it is
-                // a fresh animation's slots.
-                out.push((Slots::default(), false));
-                // …and what follows the comma in the same value fills the
-                // next animation's slots.
-                for role in ROLES {
-                    let mut next = Slots::default();
-                    if next.fill(role) {
-                        out.push((next, role == Role::Name));
-                    }
-                }
-                for role in ROLES {
-                    let mut next = state.clone();
-                    if next.fill(role) {
-                        out.push((next, role == Role::Name));
-                    }
-                }
-            }
-        }
-        out
-    };
-    let n = tokens.len();
-    let mut forward: Vec<HashSet<Slots>> = vec![HashSet::new(); n + 1];
-    forward[0].insert(Slots::default());
-    for i in 0..n {
-        let next: HashSet<Slots> = forward[i]
-            .iter()
-            .flat_map(|s| step(s, tokens[i].1).into_iter().map(|(t, _)| t))
-            .collect();
-        forward[i + 1] = next;
-    }
-    // Any slots at the end read: an animation with no name is dropped by
-    // `motion`, not refused.
-    let mut alive: Vec<HashSet<Slots>> = vec![HashSet::new(); n + 1];
-    alive[n] = forward[n].clone();
-    for i in (0..n).rev() {
-        let keep: HashSet<Slots> = forward[i]
-            .iter()
-            .filter(|s| {
-                step(s, tokens[i].1)
-                    .iter()
-                    .any(|(t, _)| alive[i + 1].contains(t))
-            })
-            .cloned()
-            .collect();
-        alive[i] = keep;
-    }
-    (0..n)
-        .map(|i| {
-            let mut roles = (false, false);
-            for s in &alive[i] {
-                for (t, named) in step(s, tokens[i].1) {
-                    if alive[i + 1].contains(&t) {
-                        if named {
-                            roles.0 = true;
-                        } else {
-                            roles.1 = true;
-                        }
-                    }
-                }
-            }
-            roles
-        })
-        .collect()
-}
-
-/// `s` split at `sep` outside parentheses, each piece with its byte offset
-/// (plus `base`), as `motion`'s `split_top_level` splits.
-fn split_top(s: &str, sep: char, base: usize) -> Vec<(usize, &str)> {
-    let mut out = Vec::new();
-    let (mut depth, mut start) = (0i32, 0);
-    for (i, c) in s.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            c if c == sep && depth == 0 => {
-                out.push((base + start, &s[start..i]));
-                start = i + c.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    out.push((base + start, &s[start..]));
-    out
 }

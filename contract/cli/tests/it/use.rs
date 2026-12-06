@@ -369,11 +369,11 @@ fn the_missing_use_lines_are_named_and_written() {
         "{at_app}"
     );
     assert!(
-        at_app.contains("a new line: use Row from \"./shapes.contract\""),
+        at_app.contains("a new line: use { Row } from \"./shapes.contract\""),
         "{at_app}"
     );
     assert!(
-        at_app.contains("a new line: use Icon from \"./icons.contract\""),
+        at_app.contains("a new line: use { Icon } from \"./icons.contract\""),
         "{at_app}"
     );
     assert!(
@@ -382,7 +382,9 @@ fn the_missing_use_lines_are_named_and_written() {
     );
     let at_ui = message("ui.contract");
     assert!(
-        at_ui.contains("change line 3 to `use Row, twice, Muted, rise from \"./shapes.contract\"`"),
+        at_ui.contains(
+            "change line 3 to `use { Row, twice, Muted, rise } from \"./shapes.contract\"`"
+        ),
         "{at_ui}"
     );
     let (written, refused) = contract::fix_uses(&root).unwrap();
@@ -391,9 +393,9 @@ fn the_missing_use_lines_are_named_and_written() {
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
     assert_eq!(
         read("ui.contract"),
-        "// The card.\nuse Icon from \"./icons.contract\"\nuse Row, twice, Muted, rise from \"./shapes.contract\" // its rows\ncomponent Card\n  props\n    row: Row\n  view\n    text `${twice(1)}` class=Muted animation=\"rise 1s\"\n"
+        "// The card.\nuse Icon from \"./icons.contract\"\nuse { Row, twice, Muted, rise } from \"./shapes.contract\" // its rows\ncomponent Card\n  props\n    row: Row\n  view\n    text `${twice(1)}` class=Muted animation=\"rise 1s\"\n"
     );
-    assert!(read("app.contract").starts_with("// The app.\nuse Card from \"./ui.contract\"\nuse Row from \"./shapes.contract\"\nuse Icon from \"./icons.contract\"\ncomponent App\n"));
+    assert!(read("app.contract").starts_with("// The app.\nuse Card from \"./ui.contract\"\nuse { Row } from \"./shapes.contract\"\nuse { Icon } from \"./icons.contract\"\ncomponent App\n"));
     let fixed = contract::compile_path(&root).unwrap().encode();
     // Nothing more to write, and the bytes are the hand-written lines'.
     assert_eq!(contract::fix_uses(&root).unwrap().0.len(), 0);
@@ -459,11 +461,11 @@ fn a_root_that_names_no_file_has_its_lines_written() {
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
     let app = read("app.contract");
     assert!(
-        app.contains("use Pattern from \"./model.contract\"\n")
-            && app.contains("use Row from \"./ui.contract\"\n"),
+        app.contains("use { Pattern } from \"./model.contract\"\n")
+            && app.contains("use { Row } from \"./ui.contract\"\n"),
         "{written:?}"
     );
-    assert!(read("ui.contract").starts_with("use Pattern from \"./model.contract\"\n"));
+    assert!(read("ui.contract").starts_with("use { Pattern } from \"./model.contract\"\n"));
     contract::compile_path(&root).unwrap();
     let unreached: Vec<String> = contract::unreached(&root)
         .iter()
@@ -513,7 +515,7 @@ fn a_file_reached_only_through_a_refused_cycle_is_not_written() {
         "component Icon\n  view\n    text \"i\"\n"
     );
     assert!(
-        read("app.contract").starts_with("use Panel from \"./panel.contract\"\n"),
+        read("app.contract").starts_with("use { Panel } from \"./panel.contract\"\n"),
         "{written:?}"
     );
     assert!(

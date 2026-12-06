@@ -203,7 +203,8 @@ impl Parser<'_> {
                 let qname = self.named_ident(qspan)?;
                 let kind = if self.peek_kind() == &TokenKind::Punct(":") {
                     self.next();
-                    let ty_word = self.named_ident(qspan)?;
+                    let (ty_word, ty_span) = self.parse_qualified_type_name()?;
+                    self.names.names.insert(qspan, ty_span);
                     parse_param_kind(&ty_word)
                 } else {
                     RouteParamKindAst::Text
@@ -256,13 +257,16 @@ impl Parser<'_> {
             }
             _ => None,
         };
-        // Optional screen component binding (UpperCamelCase identifier, not `name=value`).
+        // Optional screen component binding (UpperCamelCase identifier, optionally qualified
+        // `Ns.Screen`, not `name=value`).
         let component = match (self.peek_kind(), self.peek2()) {
             (TokenKind::Ident(w), k2)
                 if w.chars().next().is_some_and(|c| c.is_ascii_uppercase())
                     && k2 != &TokenKind::Punct("=") =>
             {
-                Some(self.named_ident(span)?)
+                let (comp_name, comp_span) = self.parse_qualified_type_name()?;
+                self.names.names.insert(span, comp_span);
+                Some(comp_name)
             }
             _ => None,
         };

@@ -267,6 +267,16 @@ pub(crate) fn compile_loaded_lowered(
             ));
             let fallbacks = contract_lower::var_tokens::fallback_warning(&sources.var_fallbacks);
             own.extend(fallbacks.map(CompileError::warning));
+            for (span, alias, path) in &sources.unused_imports {
+                own.push(CompileError {
+                    pass: "warning",
+                    id: "warn-unused-import".into(),
+                    message: format!("unused namespace import `{alias}` from \"{path}\""),
+                    span: *span,
+                    file: None,
+                    related: Box::new([]),
+                });
+            }
             let compiled = compile_file_lowered(
                 &file,
                 assets,

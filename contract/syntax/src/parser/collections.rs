@@ -66,10 +66,11 @@ impl Parser<'_> {
         let (tuple, pair) = (TUPLE, PAIR);
         let tokens = &self.tokens[self.pos..];
         let ident = |token: &Token| matches!(&token.kind, TokenKind::Ident(_));
-        for (i, header) in tokens.windows(7).enumerate() {
-            let [word, target, colon, shape, tail @ ..] = header else {
-                unreachable!("seven tokens");
-            };
+        for i in 0..tokens.len().saturating_sub(4) {
+            let word = &tokens[i];
+            let target = &tokens[i + 1];
+            let colon = &tokens[i + 2];
+            let shape = &tokens[i + 3];
             let word_is = |token: &Token, expected| matches!(&token.kind, TokenKind::Ident(w) if w == expected);
             if word.span.col != 1
                 || !word_is(word, "collection")
@@ -79,8 +80,24 @@ impl Parser<'_> {
             {
                 continue;
             }
-            let implicit = tail[0].kind == TokenKind::Newline && tail[1].kind == TokenKind::Indent;
-            let fields = &tokens[i + 4 + 2 * usize::from(implicit)..];
+            let mut after_shape = i + 4;
+            if tokens
+                .get(after_shape)
+                .is_some_and(|t| t.kind == TokenKind::Punct("."))
+                && tokens.get(after_shape + 1).is_some_and(ident)
+            {
+                after_shape += 2;
+            }
+            let implicit = tokens
+                .get(after_shape)
+                .is_some_and(|t| t.kind == TokenKind::Newline)
+                && tokens
+                    .get(after_shape + 1)
+                    .is_some_and(|t| t.kind == TokenKind::Indent);
+            let fields_start = after_shape + 2 * usize::from(implicit);
+            let Some(fields) = tokens.get(fields_start..) else {
+                return None;
+            };
             let [key, field, authority, ..] = fields else {
                 return None;
             };
@@ -92,7 +109,7 @@ impl Parser<'_> {
                     .then(|| (field.clone(), None));
             }
             if !origin && field.kind == TokenKind::Punct(tuple) {
-                let [a, comma, b, close] = tokens.get(i + 6..i + 10)? else {
+                let [a, comma, b, close] = tokens.get(fields_start + 2..fields_start + 6)? else {
                     return None;
                 };
                 if let (TokenKind::Ident(a), TokenKind::Ident(b)) = (&a.kind, &b.kind) {
@@ -198,7 +215,7 @@ impl Parser<'_> {
         let span = self.expect_word("collection")?;
         let name = self.named_ident(span)?;
         self.expect_punct(":")?;
-        let (shape, shape_span) = self.ident()?;
+        let (shape, shape_span) = self.parse_qualified_type_name()?;
         let implicit_origin = self.peek_kind() == &TokenKind::Newline;
         if implicit_origin {
             self.newline()?;

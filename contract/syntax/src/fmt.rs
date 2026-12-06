@@ -245,11 +245,16 @@ impl<'a> Layout<'a> {
     }
 
     // Ordinary tokens are already grouped in source order for rendering.
+    // Search by `(line, col)` so widened multi-token spans (e.g. `Parts.ProductCard`)
+    // resolve cleanly to their starting token (`LLP 1217.002` N4).
     fn position(&self, span: Span) -> Option<usize> {
         let line = self.by_line.get(span.line.checked_sub(1)? as usize)?;
-        line.binary_search_by_key(&span, |&i| self.tokens[i].span)
-            .ok()
-            .map(|at| line[at])
+        line.binary_search_by_key(&(span.line, span.col), |&i| {
+            let s = self.tokens[i].span;
+            (s.line, s.col)
+        })
+        .ok()
+        .map(|at| line[at])
     }
 
     fn file(&mut self, file: &File) {
@@ -439,7 +444,13 @@ impl<'a> Layout<'a> {
     fn ty(&mut self, ty: &TypeExpr) -> usize {
         let start = self.position(ty.span()).unwrap();
         match ty {
-            TypeExpr::Named(..) => start + 1,
+            TypeExpr::Named(name, _) => {
+                if name.contains('.') {
+                    start + 3
+                } else {
+                    start + 1
+                }
+            }
             TypeExpr::Enum(..) | TypeExpr::Id(..) => {
                 self.type_angles.insert(self.tokens[start + 1].span);
                 let end = (start + 2..self.tokens.len())
@@ -457,7 +468,23 @@ impl<'a> Layout<'a> {
                     3
                 }
             }
-            TypeExpr::Option(inner, _) | TypeExpr::Set(inner, _) => {
+            TypeExpr::Option(inner, _) => {
+                let end = self.ty(inner);
+                if matches!(&self.tokens[start].kind, TokenKind::Ident(w) if w == "option")
+                    && matches!(
+                        self.tokens.get(start + 1).map(|t| &t.kind),
+                        Some(TokenKind::Punct("<"))
+                    )
+                {
+                    self.type_angles.insert(self.tokens[start + 1].span);
+                    self.type_angles.insert(self.tokens[end].span);
+                    end + 1
+                } else {
+                    // Postfix `T?` (`LLP 1217.000` F4 / `LLP 1217.002` N4).
+                    end + 1
+                }
+            }
+            TypeExpr::Set(inner, _) => {
                 let end = self.ty(inner);
                 self.type_angles.insert(self.tokens[start + 1].span);
                 self.type_angles.insert(self.tokens[end].span);

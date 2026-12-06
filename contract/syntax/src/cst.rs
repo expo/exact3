@@ -1259,7 +1259,10 @@ fn classify_line(line: &RawLine, ctx: Context) -> (SyntaxKind, Option<String>, C
             "empty" if s.is_none() => (SyntaxKind::EmptyNode, None, Context::ViewBody),
             _ if h.chars().next().is_some_and(char::is_uppercase) => (
                 SyntaxKind::ComponentUseNode,
-                Some(h.to_string()),
+                Some(match (s, t) {
+                    (Some("."), Some(member)) => format!("{h}.{member}"),
+                    _ => h.to_string(),
+                }),
                 Context::ViewBody,
             ),
             _ => (
