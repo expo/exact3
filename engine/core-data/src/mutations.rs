@@ -36,11 +36,12 @@ struct Pending {
     seq: u64,
 }
 
-/// Committed work due at the same clock runs by kind, then by mutation index.
+/// Committed work due at the same clock runs by kind, then by index.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Due {
     Then(usize),
     Queue(usize),
+    Timer(usize),
 }
 
 /// Only the host-send root includes the call encoder in a product.

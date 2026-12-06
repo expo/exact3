@@ -285,7 +285,7 @@ fn land(
     ran: &mut Vec<String>,
 ) -> Result<(), String> {
     for _ in 0..exact_runner::TIMER_FIRE_LIMIT {
-        let Some((_, due)) = session.due() else {
+        let Some((_, due)) = session.due().filter(|(at, _)| *at <= session.now()) else {
             return Ok(());
         };
         let (kind, name) = match due {
@@ -293,6 +293,7 @@ fn land(
                 ("then", plan.action(plan.mutations[i].then.unwrap()).name)
             }
             exact_core_plan::Due::Queue(i) => ("queue", plan.mutations[i].name),
+            exact_core_plan::Due::Timer(i) => ("task", plan.action(plan.timers[i].action).name),
         };
         let from = session.core().outcomes().len();
         let result = session
@@ -306,7 +307,7 @@ fn land(
         }
         result?;
     }
-    if session.due().is_none() {
+    if session.due().is_none_or(|(at, _)| at > session.now()) {
         Ok(())
     } else {
         Err("# refused: too many timer fires".into())

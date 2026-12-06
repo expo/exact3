@@ -186,6 +186,9 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     for row in &p.actions {
         state.actions.push(lower(p.code(row.body))?);
     }
+    if const { SELECT & crate::TIMERS != 0 } {
+        timers::init::<DATA>(p, lower, &mut state, &questions)?;
+    }
     let mut links = links;
     let publish_row = crate::field::repeated::<SELECT>(
         links.selected_columns::<SELECT>(),

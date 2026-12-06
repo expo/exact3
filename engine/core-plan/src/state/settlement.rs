@@ -463,6 +463,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 })
                 .map(SlotsId)
                 .collect();
+            let timer_updates = if const { SELECT & crate::TIMERS != 0 } && !state.timers.is_empty()
+            {
+                timers::gate_step::<DATA>(
+                    &self.plan,
+                    state,
+                    &candidate.changes,
+                    Some(&questions),
+                    state.now_ms,
+                )
+                .map_err(|e| refuse(e, CoreFault::InvalidPlan))?
+            } else {
+                Vec::new()
+            };
             let work = if !DATA || (questions.is_empty() && mutation_changes.is_none()) {
                 None
             } else {
@@ -485,6 +498,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     lines,
                     work,
                     commands,
+                    timer_updates,
                 },
                 written,
             ))

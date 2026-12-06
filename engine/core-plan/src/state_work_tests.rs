@@ -526,6 +526,7 @@ fn install_after_commit_allocates_nothing() {
             names: s.mounted.names.clone(),
             lines: vec!["router push refused: seeded".into()],
             commands: Vec::new(),
+            timer_updates: Vec::new(),
         };
         s.journal.reserve(1);
         let journal = &mut s.journal;

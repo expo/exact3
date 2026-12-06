@@ -39,12 +39,24 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
         Verdict::UnknownCapability
     }
     fn issued_deadline(&self) -> Option<Deadline> {
-        None
+        if const { SELECT & exact_core_plan::TIMERS != 0 } {
+            self.session_deadline()
+        } else {
+            None
+        }
     }
-    fn clock_due(&mut self, _: Option<f64>) -> Option<Verdict> {
-        None
+    fn clock_due(&mut self, by_ms: Option<f64>) -> Option<Verdict> {
+        if const { SELECT & exact_core_plan::TIMERS != 0 } {
+            self.run_clock_due(by_ms)
+        } else {
+            None
+        }
     }
-    fn live_due(&mut self, _: f64) {}
+    fn live_due(&mut self, arrival_ms: f64) {
+        if const { SELECT & exact_core_plan::TIMERS != 0 } {
+            self.run_live_due(arrival_ms);
+        }
+    }
     fn released_http(&mut self) -> Vec<Work<Capability>> {
         Vec::new()
     }
@@ -66,60 +78,13 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
         CoreEngine::deliver_reply(self, cap, reply)
     }
     fn issued_deadline(&self) -> Option<Deadline> {
-        let session = self.session.as_ref()?;
-        let (at_ms, _) = session.due()?;
-        Some(Deadline {
-            at_ms,
-            now_ms: session.now(),
-            tolerance_ms: 0.,
-        })
+        self.session_deadline()
     }
     fn clock_due(&mut self, by_ms: Option<f64>) -> Option<Verdict> {
-        let first = self.issued_deadline()?;
-        if by_ms.is_none() && self.clock.is_some() {
-            return None;
-        }
-        let end = by_ms.map_or(first.at_ms.max(first.now_ms), |delta| first.now_ms + delta);
-        if !end.is_finite()
-            || end < first.now_ms
-            || end > exact_core_plan::MAX_CLOCK
-            || first.at_ms > end
-        {
-            return None;
-        }
-        let verdict = self.drive_due(end);
-        let session = self.session.as_mut().unwrap();
-        let remaining = end - session.now();
-        if remaining > 0. {
-            session
-                .advance(remaining)
-                .expect("validated clock interval");
-            self.record(
-                Cause::Event(Event::Clock {
-                    by_ms: Some(remaining),
-                }),
-                Verdict::Accepted,
-                Vec::new(),
-            );
-        }
-        Some(verdict)
+        self.run_clock_due(by_ms)
     }
     fn live_due(&mut self, arrival_ms: f64) {
-        let Some(first) = self.issued_deadline() else {
-            return;
-        };
-        if !(first.at_ms..=exact_core_plan::MAX_CLOCK).contains(&arrival_ms) {
-            return;
-        }
-        let Some(sample) = self.clock.as_mut().map(|clock| clock()) else {
-            return;
-        };
-        let now = if (first.now_ms..=exact_core_plan::MAX_CLOCK).contains(&sample) {
-            sample
-        } else {
-            first.now_ms
-        };
-        self.drive_due(arrival_ms.min(now));
+        self.run_live_due(arrival_ms);
     }
     fn released_http(&mut self) -> Vec<Work<Capability>> {
         CoreEngine::released_http(self)
@@ -139,23 +104,88 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     }
 }
 
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<true, EDITS, ROUTES, SELECT>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
+where
+    Self: DataPath,
 {
+    fn session_deadline(&self) -> Option<Deadline> {
+        let session = self.session.as_ref()?;
+        let (at_ms, _) = session.due()?;
+        Some(Deadline {
+            at_ms,
+            now_ms: session.now(),
+            tolerance_ms: 0.,
+        })
+    }
+
+    fn run_clock_due(&mut self, by_ms: Option<f64>) -> Option<Verdict> {
+        let first = self.session_deadline()?;
+        if by_ms.is_none() && self.clock.is_some() {
+            return None;
+        }
+        let end = by_ms.map_or(first.at_ms.max(first.now_ms), |delta| first.now_ms + delta);
+        if !end.is_finite()
+            || end < first.now_ms
+            || end > exact_core_plan::MAX_CLOCK
+            || first.at_ms > end
+        {
+            return None;
+        }
+        let verdict = self.drive_due(end);
+        if verdict == Verdict::Accepted {
+            let session = self.session.as_mut().unwrap();
+            let remaining = end - session.now();
+            if remaining > 0. {
+                session
+                    .advance(remaining)
+                    .expect("validated clock interval");
+                self.record(
+                    Cause::Event(Event::Clock {
+                        by_ms: Some(remaining),
+                    }),
+                    Verdict::Accepted,
+                    Vec::new(),
+                );
+            }
+        }
+        Some(verdict)
+    }
+
+    fn run_live_due(&mut self, arrival_ms: f64) {
+        let Some(first) = self.session_deadline() else {
+            return;
+        };
+        if !(first.at_ms..=exact_core_plan::MAX_CLOCK).contains(&arrival_ms) {
+            return;
+        }
+        let Some(sample) = self.clock.as_mut().map(|clock| clock()) else {
+            return;
+        };
+        let now = if (first.now_ms..=exact_core_plan::MAX_CLOCK).contains(&sample) {
+            sample
+        } else {
+            first.now_ms
+        };
+        self.drive_due(arrival_ms.min(now));
+    }
+
     fn drive_due(&mut self, end: f64) -> Verdict {
         let mut result = Verdict::Accepted;
-        self.session
+        let live = self.clock.is_some();
+        let completed = self
+            .session
             .as_mut()
             .unwrap()
             .visit_due(end, |session, at, due| {
                 let index = self.forgotten + self.turns.len() as u64;
                 let by = (at - session.now()).max(0.);
                 session.advance(by).expect("validated clock interval");
-                let (verdict, writes) = match session.run_due() {
+                let (verdict, writes) = match session.run_due_at(live, end) {
                     Ok(slots) => {
                         let routed = ROUTES && self.plan.router.is_some_and(|s| slots.contains(&s));
                         if routed {
-                            routing::reproject::<true, ROUTES, SELECT>(
+                            routing::reproject::<DATA, ROUTES, SELECT>(
                                 &self.plan,
                                 session,
                                 self.viewport,
@@ -181,6 +211,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         let action = match due {
                             exact_core_plan::Due::Then(i) => self.plan.mutations[i].then,
                             exact_core_plan::Due::Queue(_) => None,
+                            exact_core_plan::Due::Timer(i) => Some(self.plan.timers[i].action),
                         };
                         let (reason, verdict) = refusal::Reason::delivery(action, error);
                         self.refused.push((index, reason));
@@ -197,13 +228,20 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Cause::Event(Event::Clock { by_ms: Some(by) }),
                     verdict,
                     writes,
-                    session.work_events(),
+                    session.take_work_events(),
                 );
                 verdict == Verdict::Accepted
             });
+        if !completed && result == Verdict::Accepted {
+            result = Verdict::CommitRefused;
+        }
         result
     }
+}
 
+impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<true, EDITS, ROUTES, SELECT>
+{
     pub(super) fn capability(&mut self, record: WorkCapability) -> Capability {
         let (info, stamp) = self
             .reply_epoch

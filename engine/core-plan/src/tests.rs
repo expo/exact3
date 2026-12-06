@@ -18,7 +18,8 @@ pub(crate) const DYNAMIC: Links = Links {
         | GUARD_CALLS
         | NATIVE_BAR
         | TABS
-        | WINDOWS,
+        | WINDOWS
+        | TIMERS,
     style_column: Some(StyleColumn::Web),
     layout: Some(exact_core_layout::driver_all_without_inline),
     body: exact_core_eval::lower,

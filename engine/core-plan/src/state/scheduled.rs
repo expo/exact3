@@ -7,8 +7,8 @@ use crate::vocab::no_std_prelude::*;
 use exact_core_data::{Capability, Due};
 
 #[inline(never)]
-pub(super) fn step<const SELECT: u32>(
-    session: &mut Session<true, SELECT>,
+pub(super) fn step<const DATA: bool, const SELECT: u32>(
+    session: &mut Session<DATA, SELECT>,
     at: f64,
     due: Due,
 ) -> Result<Vec<SlotsId>, ActionError> {
@@ -17,7 +17,7 @@ pub(super) fn step<const SELECT: u32>(
             let id = session.plan.mutations[index]
                 .then
                 .expect("armed continuation");
-            let set_follow = |s: &mut Session<true, SELECT>, armed, time| {
+            let set_follow = |s: &mut Session<DATA, SELECT>, armed, time| {
                 s.state
                     .as_mut()
                     .expect("armed session")
@@ -48,6 +48,7 @@ pub(super) fn step<const SELECT: u32>(
             },
             |_, _| Ok(()),
         ),
+        crate::Due::Timer(index) => timers::step(session, index, false, at),
     }
 }
 
@@ -94,6 +95,7 @@ pub(super) fn deliver<const SELECT: u32>(
                 let id = match due {
                     crate::Due::Then(index) => session.plan.mutations[index].then,
                     crate::Due::Queue(_) => None,
+                    crate::Due::Timer(index) => Some(session.plan.timers[index].action),
                 };
                 receipt.refused.get_or_insert((id, error));
                 return false;

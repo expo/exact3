@@ -26,6 +26,8 @@ fn sides(scene: &mut scene::Scene, identities: &mut scene::Identities, sides: ex
 
 #[path = "comparison/scrolled.rs"]
 mod scrolled;
+#[path = "comparison/timers.rs"]
+mod timers;
 include!("comparison/host.rs");
 
 fn hosts(plan: &Plan, selected: bool) -> Result<(Host<CoreEngine>, Host<Interim>), String> {

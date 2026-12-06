@@ -17,6 +17,7 @@ pub fn needs_session(p: &Plan, usage: &crate::Counts, opcodes: fn(&str) -> bool)
         || !p.resources.is_empty()
         || !p.actions.is_empty()
         || !p.derives.is_empty()
+        || !p.timers.is_empty()
         || usage.keys().any(|key| match key.split_once('.') {
             Some(("prop", name)) => name != "text",
             Some(("opcode", name)) => !matches!(name, "Str" | "Number" | "Return") && opcodes(name),

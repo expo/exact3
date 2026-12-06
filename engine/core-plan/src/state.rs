@@ -93,6 +93,7 @@ struct State {
     route_guards: Vec<(usize, Vec<Step>, usize)>,
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
+    timers: Vec<timers::TimerSlot>,
 }
 impl State {
     fn columns<const SELECT: u32>(&self) -> Option<&'static crate::ColumnLink> {
@@ -143,6 +144,7 @@ mod data;
 pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;
+mod timers;
 mod turns;
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
@@ -598,6 +600,7 @@ struct Prepared {
     lines: Vec<String>,
     work: Option<Box<dyn core::any::Any>>,
     commands: Vec<(String, Vec<Value>)>,
+    timer_updates: Vec<timers::TimerUpdate>,
 }
 
 #[derive(Default)]
@@ -636,6 +639,9 @@ fn install<const DATA: bool, const SELECT: u32>(
         state.commands.push((name, args));
     }
     prepared.candidate.install(&mut state.graph);
+    if const { SELECT & crate::TIMERS != 0 } && !prepared.timer_updates.is_empty() {
+        timers::apply(&mut state.timers, prepared.timer_updates);
+    }
     if let (true, Some(work)) = (DATA, prepared.work) {
         state
             .data

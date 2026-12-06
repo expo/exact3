@@ -415,51 +415,6 @@ impl<const SELECT: u32> Session<true, SELECT> {
             .map_or(0, |d| d.waiting(index))
     }
 
-    pub fn due(&self) -> Option<(f64, crate::Due)> {
-        self.state.as_ref()?.data.as_ref()?.due()
-    }
-
-    /// Visit each eligible item through the cutoff. The visitor runs the item and returns
-    /// whether it committed. A refusing mutation keeps its next arm for the next pass.
-    pub fn visit_due(
-        &mut self,
-        through: f64,
-        mut visit: impl FnMut(&mut Self, f64, crate::Due) -> bool,
-    ) {
-        let mut deferred = Vec::new();
-        while let Some((at, due)) = self.due().filter(|(at, _)| *at <= through) {
-            if !visit(self, at, due) {
-                let index = match due {
-                    crate::Due::Queue(i) | crate::Due::Then(i) => i,
-                };
-                let book = self.state.as_mut().unwrap().data.as_mut().unwrap();
-                if book.defer(index, true) {
-                    deferred.push(index);
-                }
-            }
-        }
-        if !deferred.is_empty() {
-            let book = self.state.as_mut().unwrap().data.as_mut().unwrap();
-            for i in deferred {
-                book.defer(i, false);
-            }
-        }
-    }
-
-    /// Run the first due action or queue head in its own transaction.
-    pub fn run_due(&mut self) -> Result<Vec<SlotsId>, ActionError> {
-        let Some((at, due)) = self.due() else {
-            return Ok(vec![]);
-        };
-        if SELECT & crate::SCHEDULED != 0 && self.state.as_ref().is_some_and(|s| s.schedule) {
-            scheduled::step(self, at, due)
-        } else {
-            Err(ActionError::Core(CoreVerdict::Refused(
-                exact_core::RefusalCause::Fault(CoreFault::InvalidPlan),
-            )))
-        }
-    }
-
     /// Settle the answer at the delivery clock. Schedulers observe its committed work
     /// through `due` and can run it separately.
     pub fn settle_answer(
@@ -554,6 +509,107 @@ impl<const SELECT: u32> Session<true, SELECT> {
                     answer_committed: false,
                 })
             }
+        }
+    }
+}
+
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    pub fn due(&self) -> Option<(f64, crate::Due)> {
+        let state = self.state.as_ref()?;
+        let data = if DATA {
+            state.data.as_ref().and_then(|d| d.due())
+        } else {
+            None
+        };
+        let timer = if const { SELECT & crate::TIMERS != 0 } {
+            timers::due(&state.timers).map(|(at, i)| (at, crate::Due::Timer(i)))
+        } else {
+            None
+        };
+        match (data, timer) {
+            (Some(a), Some(b)) => Some(if a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).is_le() {
+                a
+            } else {
+                b
+            }),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+
+    /// Visit each eligible item through the cutoff. Returns `false` if the per-advance
+    /// timer fire limit was exhausted before all due items ran.
+    pub fn visit_due(
+        &mut self,
+        through: f64,
+        mut visit: impl FnMut(&mut Self, f64, crate::Due) -> bool,
+    ) -> bool {
+        let mut deferred = Vec::new();
+        let mut fires = 0usize;
+        let mut exhausted = false;
+        while let Some((at, due)) = self.due().filter(|(at, _)| *at <= through) {
+            if fires >= timers::FIRE_LIMIT {
+                exhausted = true;
+                break;
+            }
+            fires += 1;
+            if !visit(self, at, due) {
+                match due {
+                    crate::Due::Queue(i) | crate::Due::Then(i) if DATA => {
+                        let book = self.state.as_mut().unwrap().data.as_mut().unwrap();
+                        if book.defer(i, true) {
+                            deferred.push(i);
+                        }
+                    }
+                    _ => break,
+                }
+            }
+        }
+        if DATA && !deferred.is_empty() {
+            let book = self.state.as_mut().unwrap().data.as_mut().unwrap();
+            for i in deferred {
+                book.defer(i, false);
+            }
+        }
+        !exhausted
+    }
+
+    /// Run the first due action, queue head, or timer in its own transaction.
+    pub fn run_due(&mut self) -> Result<Vec<SlotsId>, ActionError> {
+        self.run_due_at(false, self.now_ms)
+    }
+
+    /// Run the first due action, queue head, or timer with explicit live-clock parameters.
+    pub fn run_due_at(&mut self, live: bool, cutoff: f64) -> Result<Vec<SlotsId>, ActionError> {
+        let Some((at, due)) = self.due() else {
+            return Ok(vec![]);
+        };
+        match due {
+            crate::Due::Timer(index) if const { SELECT & crate::TIMERS != 0 } => {
+                timers::step(self, index, live, cutoff)
+            }
+            due if DATA
+                && SELECT & crate::SCHEDULED != 0
+                && self.state.as_ref().is_some_and(|s| s.schedule) =>
+            {
+                scheduled::step(self, at, due)
+            }
+            _ => Err(ActionError::Core(CoreVerdict::Refused(
+                exact_core::RefusalCause::Fault(CoreFault::InvalidPlan),
+            ))),
+        }
+    }
+
+    /// Drained work events for turn records; empty on products without data links.
+    pub fn take_work_events(&mut self) -> Events {
+        if DATA {
+            self.state
+                .as_mut()
+                .and_then(|s| s.data.as_mut())
+                .map_or_else(Events::default, |d| d.take_events())
+        } else {
+            Events::default()
         }
     }
 }

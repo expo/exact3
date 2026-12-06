@@ -418,6 +418,8 @@ pub const LISTS: u32 = 256;
 pub const WINDOWS: u32 = 1 << 16;
 /// A product whose scene catalogue carries image nodes and sources.
 pub const IMAGES: u32 = 1 << 17;
+/// A product whose plan declares interval timers.
+pub const TIMERS: u32 = 1 << 18;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
 /// the bit of each row its plan declares ([`unread_rows`]), and the dynamic loader's hold
 /// them all; an entry compiled without a row's bit holds nothing of the row.
@@ -436,7 +438,7 @@ pub const TABS: u32 = 1 << 13;
 /// The plan needs subtree stacking ranks in the scene.
 pub const PAINT_ORDER: u32 = 1 << 12;
 const _: () = assert!(
-    (UNREAD_ROWS | GUARD_CALLS | NATIVE_BAR | TABS | PAINT_ORDER | WINDOWS | IMAGES)
+    (UNREAD_ROWS | GUARD_CALLS | NATIVE_BAR | TABS | PAINT_ORDER | WINDOWS | IMAGES | TIMERS)
         & (CARRIED
             | SCHEDULED
             | STATEFUL
@@ -448,7 +450,7 @@ const _: () = assert!(
             | LISTS)
         == 0
         && (UNREAD_ROWS | DELIVERED)
-            & (GUARD_CALLS | NATIVE_BAR | TABS | PAINT_ORDER | WINDOWS | IMAGES)
+            & (GUARD_CALLS | NATIVE_BAR | TABS | PAINT_ORDER | WINDOWS | IMAGES | TIMERS)
             == 0
 );
 
@@ -489,6 +491,7 @@ impl Links {
                     | LISTS
                     | WINDOWS
                     | IMAGES
+                    | TIMERS
                     | UNREAD_ROWS
                     | DELIVERED
                     | GUARD_CALLS
@@ -840,6 +843,9 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                 mapped("resources.entry".into(), 1);
             }
         }
+    }
+    if !p.timers.is_empty() && (SELECT & TIMERS == 0 || links.property_mask & TIMERS == 0) {
+        mapped("timers.unlinked".into(), p.timers.len());
     }
     for timer in &p.timers {
         let kind = if timer.frame {

@@ -766,7 +766,7 @@ where
         if self.session.is_none() && matches!(event, Event::Clock { .. }) {
             return Verdict::Ended;
         }
-        if DATA {
+        if DATA || const { SELECT & exact_core_plan::TIMERS != 0 } {
             if let Some(arrival) = queued.arrival_ms {
                 self.live_due(arrival);
             }
