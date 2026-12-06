@@ -150,10 +150,11 @@ structs! {
     EnumMatchArm { qualifier, variant, or_variants, wildcard, guard, bindings, body, span }
     Field { name, ty, default, span }
     Component { name, props, injects, provides, slot, states, persist, derives, resources,
-        mutations, actions, tools, requires, properties, tasks, sequences, view, params, anatomy, members, span }
+        mutations, actions, tools, budgets, requires, properties, tasks, sequences, view, params, anatomy, members, span }
+    BudgetDecl { js, timers, requests, offline, span }
     RequiresClause { expr, span }
     Tool { name, consequence, additive, idempotent, closed, description, action, returns, fails,
-        available, span }
+        available, from_expose, span }
     Members { lines, props, outer }
     Deferred { name, if_action, in_block, error }
     SyntaxError { id, message, span }

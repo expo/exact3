@@ -79,7 +79,7 @@ refusals = [
 # Raised by the hostless verify (LLP 1172.025 A8): one verb, `verify`, its page, its two
 # bounded arguments and its line in the list, inside the help-byte budget's reserve.
 [budget]
-verbs = 50 # Add setup, build, push, symbolicate, and migrate for LLP 1209.002/004/008 release, symbolication, and migration workflows.
+verbs = 51 # Add `edit` for lossless CST structural edits (LLP 1216.000 D6).
 # +1428 buys scroll and clock: two input pages, arguments, named refusals and list entries.
 # +1000 reserves the provenance page and inspection fields.
 # +36 buys `requests` saying it lists app calls (LLP 1172.005 E20).
@@ -94,7 +94,8 @@ verbs = 50 # Add setup, build, push, symbolicate, and migrate for LLP 1209.002/0
 # +1398 buys `dev` (LLP 1199 D1): its page, flags, arguments, refusals and list entry.
 # +1800 buys `fmt` and `check` (LLP 1209.009 D3): pages, flags and list entries.
 # +3967 buys `setup`, `build`, `push`, `symbolicate`, and `migrate` (LLP 1209.002/004/008).
-help_bytes = 39295
+# +1686 buys `check --same-plan/--against/--hot-classify` and `edit` CST verb (LLP 1216.000 D6).
+help_bytes = 40981
 
 [[flag]]
 name = "json"
@@ -1985,13 +1986,20 @@ summary = "Check a Contract file or emit table-generated editor syntax grammars.
 description = """
 Parses and lowers a Contract source file (default `app.contract`) and reports
 save-time JSON diagnostics (LLP 1209.009 D3). Pass `--grammar-textmate` or
-`--grammar-treesitter` to emit compiler-table editor syntax grammars (P11/P15)."""
+`--grammar-treesitter` to emit compiler-table editor syntax grammars (P11/P15),
+or pass `--same-plan`, `--against`, or `--hot-classify` to verify plan identity,
+OTA compatibility, or minimal hot-edit restart class (LLP 1216.000 D6)."""
 handler = "crate::ops::check::run"
 hosts = []
 target = { name = "path", required = false, help = "Contract file to check (default app.contract)." }
 flags = [
   { name = "grammar-textmate", help = "Emit the P15 table-generated TextMate grammar JSON." },
   { name = "grammar-treesitter", help = "Emit the P15 table-generated Tree-sitter grammar.js." },
+]
+args = [
+  { name = "same-plan", type = "path", required = false, help = "Assert byte-identical Plan output against a baseline file." },
+  { name = "against", type = "path", required = false, help = "Check OTA and rollback compatibility against a shipped plan or Contract file." },
+  { name = "hot-classify", type = "path", required = false, help = "Classify the minimal hot-edit restart set against a baseline file." },
 ]
 side_effects = []
 progress = "none"
@@ -2006,7 +2014,46 @@ output = '''
     "file": { "type": ["string", "null"] },
     "ok": { "type": "boolean" },
     "errors": { "type": "integer", "minimum": 0 },
-    "grammar": {}
+    "grammar": {},
+    "report": {}
+  }
+}
+'''
+
+[[operation]]
+verb = "edit"
+summary = "Inspect or apply lossless CST edits by stable node address."
+description = """
+Parses a Contract source file (default `app.contract`) into its lossless CST
+(LLP 1216.000 D6). Pass `--list-addrs` to list stable node addresses, or pass
+`--addr` with `--replace` or `--delete` (and optional `--dry-run`) to apply a
+syntax-verified structural edit preserving all comments and trivia."""
+handler = "crate::ops::edit::run"
+hosts = []
+target = { name = "path", required = false, help = "Contract file to edit (default app.contract)." }
+flags = [
+  { name = "list-addrs", help = "List every stable CST node address in the file." },
+  { name = "dry-run", help = "Return edited text without writing the file." },
+  { name = "delete", help = "Delete the CST node at `--addr`." },
+]
+args = [
+  { name = "addr", type = "string", required = false, help = "Stable CST node address to edit." },
+  { name = "replace", type = "string", required = false, help = "Replacement source text for `--addr`." },
+]
+side_effects = ["writes-files"]
+progress = "none"
+cancellation = "per-file"
+refusals = []
+output = '''
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["file", "addresses", "changed", "text"],
+  "properties": {
+    "file": { "type": "string" },
+    "addresses": { "type": "array", "items": { "type": "string" } },
+    "changed": { "type": "boolean" },
+    "text": { "type": ["string", "null"] }
   }
 }
 '''

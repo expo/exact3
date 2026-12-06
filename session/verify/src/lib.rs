@@ -27,6 +27,7 @@ pub mod symmetry;
 #[cfg(test)]
 mod termination_tests;
 mod urls;
+pub mod vnext_safety;
 mod walk;
 mod world;
 

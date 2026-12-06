@@ -56,6 +56,9 @@ pub struct Tool {
     pub fails: Option<Expr>,
     /// `available when EXPR`: while false, the tool is not offered.
     pub available: Option<Expr>,
+    /// Whether this tool was declared via unified `action ... expose(...)` (`LLP 1216.000` D6),
+    /// which statically enforces `LLP 1213` §2.3 (no UI choreography).
+    pub from_expose: bool,
     /// Where.
     pub span: Span,
 }

@@ -630,6 +630,21 @@ impl TypeExpr {
         }
     }
 }
+/// A compile-time route/component budget (`LLP 1216.000` D6): checked over Plan reachability
+/// with `P19` causal blame, emitting 0 B to the Plan (`P9`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BudgetDecl {
+    /// Maximum client JS capability budget (`0` = static zero-JS route/component).
+    pub js: Option<u32>,
+    /// Maximum timer rows allowed (`0` = zero timers).
+    pub timers: Option<u32>,
+    /// Maximum network requests (resources + fetches) allowed.
+    pub requests: Option<u32>,
+    /// Whether the app/route must be offline-capable (no remote network fetches).
+    pub offline: Option<bool>,
+    /// Where.
+    pub span: Span,
+}
 /// A component.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Component {
@@ -667,6 +682,9 @@ pub struct Component {
     pub sequences: Vec<crate::sequence::Sequence>,
     /// `tool` lines (LLP 1111 D2), the root's only.
     pub tools: Vec<crate::tool::Tool>,
+    /// Compile-time route/component budgets (`budget(js=0, timers=0, requests<=N, offline=true)`,
+    /// `LLP 1216.000` D6). Erased from runtime Plan (`P9`).
+    pub budgets: Vec<BudgetDecl>,
     /// Erased component-level `requires <expr>` preconditions (LLP 1196 D3b).
     pub requires: Vec<RequiresClause>,
     /// Properties declared directly beside/inside the component (LLP 1196 D3b).

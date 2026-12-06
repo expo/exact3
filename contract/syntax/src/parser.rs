@@ -919,53 +919,6 @@ impl Parser<'_> {
         Ok(ty)
     }
 
-    fn action(&mut self) -> R<Action> {
-        let span = self.expect_word("action")?;
-        let name = self.named_ident(span)?;
-        let mut params = Vec::new();
-        if self.eat_punct("(") {
-            while !self.at_punct(")") {
-                let (pname, pspan) = self.ident()?;
-                if let Some(first) = params.iter().find(|p: &&Param| p.name == pname) {
-                    return duplicate("action parameter", &pname, pspan, first.span);
-                }
-                let ty = if self.eat_punct(":") {
-                    Some(self.type_expr()?)
-                } else {
-                    None
-                };
-                params.push(Param {
-                    name: pname,
-                    ty,
-                    default: None,
-                    span: pspan,
-                });
-                if !self.eat_punct(",") {
-                    break;
-                }
-            }
-            self.expect_punct(")")?;
-        }
-        // @ref LLP 1035.005.000 D1 — the body is the one statement of effects.
-        if self.at_ident("writes") {
-            return self.err(
-                "syntax-writes-clause",
-                format!(
-                    "`{name}`'s effects are inferred from its body: delete the `writes` clause"
-                ),
-            );
-        }
-        self.newline()?;
-        let (requires, body) = self.action_body(span)?;
-        Ok(Action {
-            name,
-            params,
-            requires,
-            body,
-            span,
-        })
-    }
-
     fn stmt(&mut self, action: Span) -> R<Stmt> {
         if self.at_ident("if") {
             let span = self.expect_word("if")?;

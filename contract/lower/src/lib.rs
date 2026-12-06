@@ -23,6 +23,7 @@ mod alert_parts;
 pub mod anatomy;
 mod atoms;
 mod box_transform;
+mod budget;
 mod bundled;
 pub use bundled::image_svg_paths;
 mod buttons;
@@ -829,6 +830,7 @@ fn lower_body<'a>(
     }
     l.lower_component_bodies()?;
     l.bake_texts()?;
+    crate::budget::check_budgets(file, l.b.plan(), &mut l.errors);
     // A refusal said after the elements' (none yet): never a plan beside it.
     if !l.errors.is_empty() {
         return Err(Vec::new());

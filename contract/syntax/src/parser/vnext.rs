@@ -1023,4 +1023,300 @@ impl Parser<'_> {
             _ => unreachable!(),
         }
     }
+
+    /// Parse `budget(js=0, timers=0, requests<=N, offline=true)` (`LLP 1216.000` D6).
+    pub(super) fn budget_decl(&mut self) -> R<BudgetDecl> {
+        let span = self.expect_word("budget")?;
+        self.expect_punct("(")?;
+        let mut js = None;
+        let mut timers = None;
+        let mut requests = None;
+        let mut offline = None;
+        self.bracket_depth += 1;
+        let res = (|| {
+            while !self.at_punct(")") && !matches!(self.peek_kind(), TokenKind::Eof) {
+                let (key, kspan) = self.ident()?;
+                let is_le = self.eat_punct("<=");
+                if !is_le {
+                    self.expect_punct("=")?;
+                }
+                match key.as_str() {
+                    "js" | "timers" | "requests" => {
+                        let TokenKind::Number(n) = *self.peek_kind() else {
+                            return self.err(
+                                "syntax-budget",
+                                format!("`budget` `{key}` expects a whole non-negative number"),
+                            );
+                        };
+                        if !n.is_finite() || n.fract() != 0.0 || n < 0.0 || n > u32::MAX as f64 {
+                            return self.err(
+                                "syntax-budget",
+                                format!("`budget` `{key}` expects a whole non-negative number"),
+                            );
+                        }
+                        self.next();
+                        let val = n as u32;
+                        let slot = match key.as_str() {
+                            "js" => &mut js,
+                            "timers" => &mut timers,
+                            _ => &mut requests,
+                        };
+                        if slot.is_some() {
+                            return duplicate("budget constraint", &key, kspan, span);
+                        }
+                        *slot = Some(val);
+                    }
+                    "offline" => {
+                        if is_le {
+                            return self.err(
+                                "syntax-budget",
+                                "`budget` `offline` uses `=`, e.g. `offline=true`",
+                            );
+                        }
+                        let b = match self.peek_kind() {
+                            TokenKind::Ident(w) if w == "true" => true,
+                            TokenKind::Ident(w) if w == "false" => false,
+                            _ => {
+                                return self.err(
+                                    "syntax-budget",
+                                    "`budget` `offline` expects `true` or `false`",
+                                )
+                            }
+                        };
+                        self.next();
+                        if offline.is_some() {
+                            return duplicate("budget constraint", "offline", kspan, span);
+                        }
+                        offline = Some(b);
+                    }
+                    other => {
+                        return Err(SyntaxError {
+                            id: "syntax-budget",
+                            message: format!(
+                                "unknown `budget` key `{other}` (supported: `js`, `timers`, `requests`, `offline`)"
+                            ),
+                            span: kspan,
+                        });
+                    }
+                }
+                if !self.eat_punct(",") {
+                    break;
+                }
+            }
+            self.expect_punct(")")?;
+            Ok(())
+        })();
+        self.bracket_depth = self.bracket_depth.saturating_sub(1);
+        res?;
+        self.newline()?;
+        Ok(BudgetDecl {
+            js,
+            timers,
+            requests,
+            offline,
+            span,
+        })
+    }
+
+    /// Parse `action name(params) [when cond] [expose(...)]` into `c`, desugaring unified
+    /// affordance projection (`LLP 1216.000` D6) onto `c.tools` + `Tool::derive` derives.
+    pub(super) fn action_into(&mut self, c: &mut Component) -> R<()> {
+        let span = self.expect_word("action")?;
+        let name = self.named_ident(span)?;
+        let mut params = Vec::new();
+        if self.eat_punct("(") {
+            while !self.at_punct(")") {
+                let (pname, pspan) = self.ident()?;
+                if let Some(first) = params.iter().find(|p: &&Param| p.name == pname) {
+                    return duplicate("action parameter", &pname, pspan, first.span);
+                }
+                let ty = if self.eat_punct(":") {
+                    Some(self.type_expr()?)
+                } else {
+                    None
+                };
+                params.push(Param {
+                    name: pname,
+                    ty,
+                    default: None,
+                    span: pspan,
+                });
+                if !self.eat_punct(",") {
+                    break;
+                }
+            }
+            self.expect_punct(")")?;
+        }
+        if self.at_ident("writes") {
+            return self.err(
+                "syntax-writes-clause",
+                format!(
+                    "`{name}`'s effects are inferred from its body: delete the `writes` clause"
+                ),
+            );
+        }
+        let mut when_cond: Option<Expr> = None;
+        let mut exposed: Option<crate::tool::Tool> = None;
+        loop {
+            if self.at_ident("when") {
+                let wspan = self.next().span;
+                if when_cond.is_some() {
+                    return duplicate("action `when` clause", "when", wspan, span);
+                }
+                when_cond = Some(self.expr()?);
+                continue;
+            }
+            if self.at_ident("expose") {
+                let espan = self.next().span;
+                if exposed.is_some() {
+                    return duplicate("action `expose` clause", "expose", espan, span);
+                }
+                exposed = Some(self.parse_expose_clause(&name, espan, when_cond.clone())?);
+                continue;
+            }
+            break;
+        }
+        if let (Some(cond), Some(tool)) = (&when_cond, exposed.as_mut()) {
+            if tool.available.is_none() {
+                tool.available = Some(cond.clone());
+            }
+        }
+        self.newline()?;
+        let (requires, mut body) = self.action_body(span)?;
+        // When an action declares `when <cond>`, guard its body with `if <cond>` so UI
+        // triggers and programmatic calls obey the same single availability predicate.
+        if let Some(cond) = when_cond {
+            body = vec![Stmt::If {
+                cond,
+                then: body,
+                otherwise: Vec::new(),
+                span,
+            }];
+        }
+        if let Some(tool) = exposed {
+            for (word, expr) in [
+                ("returns", &tool.returns),
+                ("fails", &tool.fails),
+                ("available", &tool.available),
+            ] {
+                if let Some(expr) = expr {
+                    c.derives.push(Binding {
+                        name: crate::tool::Tool::derive(&tool.name, word),
+                        expr: expr.clone(),
+                        span: tool.span,
+                    });
+                }
+            }
+            c.tools.push(tool);
+        }
+        c.actions.push(Action {
+            name,
+            params,
+            requires,
+            body,
+            span,
+        });
+        Ok(())
+    }
+
+    fn parse_expose_clause(
+        &mut self,
+        action_name: &str,
+        span: Span,
+        when_cond: Option<Expr>,
+    ) -> R<crate::tool::Tool> {
+        use crate::tool::{Consequence, Tool};
+        self.expect_punct("(")?;
+        let mut consequence = None;
+        let mut additive = false;
+        let mut idempotent = false;
+        let mut closed = false;
+        let mut description = None;
+        let mut returns = None;
+        let mut fails = None;
+        let mut available = when_cond;
+        let mut tool_name = action_name.to_string();
+        self.bracket_depth += 1;
+        let res = (|| {
+            while !self.at_punct(")") && !matches!(self.peek_kind(), TokenKind::Eof) {
+                match self.peek_kind().clone() {
+                    TokenKind::Str(s) => {
+                        self.next();
+                        description = Some(s);
+                    }
+                    TokenKind::Ident(w) if matches!(self.peek2(), TokenKind::Punct("=")) => {
+                        self.next();
+                        self.next();
+                        match w.as_str() {
+                            "name" => tool_name = self.str_lit("a tool name")?,
+                            "description" => description = Some(self.str_lit("a description")?),
+                            "returns" => returns = Some(self.expr()?),
+                            "fails" => fails = Some(self.expr()?),
+                            "available" | "when" => available = Some(self.expr()?),
+                            other => {
+                                return self.err(
+                                    "syntax-expose",
+                                    format!("unknown `expose` option `{other}`"),
+                                )
+                            }
+                        }
+                    }
+                    TokenKind::Ident(w) => {
+                        self.next();
+                        match w.as_str() {
+                            "reads" => consequence = Some(Consequence::Reads),
+                            "writes" => consequence = Some(Consequence::Writes),
+                            "destroys" => consequence = Some(Consequence::Destroys),
+                            "additive" => additive = true,
+                            "idempotent" => idempotent = true,
+                            "closed" => closed = true,
+                            other => {
+                                return self.err(
+                                    "syntax-expose",
+                                    format!("unknown `expose` flag `{other}` (use `reads`, `writes`, `destroys`, `additive`, `idempotent`, or `closed`)"),
+                                )
+                            }
+                        }
+                    }
+                    other => {
+                        return self.err(
+                            "syntax-expose",
+                            format!("unexpected {} in `expose(...)`", describe(&other)),
+                        )
+                    }
+                }
+                if !self.eat_punct(",") {
+                    break;
+                }
+            }
+            self.expect_punct(")")?;
+            Ok(())
+        })();
+        self.bracket_depth = self.bracket_depth.saturating_sub(1);
+        res?;
+        let consequence = consequence.ok_or(SyntaxError {
+            id: "syntax-tool-consequence",
+            message: "`expose(...)` needs a consequence: `reads`, `writes`, or `destroys`".into(),
+            span,
+        })?;
+        let description = description.ok_or(SyntaxError {
+            id: "syntax-tool-description",
+            message: "`expose(...)` needs a description string".into(),
+            span,
+        })?;
+        Ok(Tool {
+            name: tool_name,
+            consequence,
+            additive,
+            idempotent,
+            closed,
+            description,
+            action: (action_name.to_string(), span),
+            returns,
+            fails,
+            available,
+            from_expose: true,
+            span,
+        })
+    }
 }

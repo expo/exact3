@@ -358,6 +358,7 @@ fn expand_prepared(
         tasks: source.tasks.clone(),
         sequences: source.sequences.clone(),
         tools: source.tools.clone(),
+        budgets: source.budgets.clone(),
         requires: source.requires.clone(),
         properties: source.properties.clone(),
         view: Vec::new(),

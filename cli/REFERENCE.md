@@ -55,6 +55,7 @@ Verbs:
   dev              Serve the app locally with live reload and interactive platform launch keys.
   fmt              Format a Contract source file without changing literal spelling.
   check            Check a Contract file or emit table-generated editor syntax grammars.
+  edit             Inspect or apply lossless CST edits by stable node address.
   setup            Check host triple and Web, iOS, and Android build readiness.
   build            Build a target app or game release artifact and sidecar symbols.
   push             Publish an E4-checked signed OTA update for a distribution profile.
@@ -3948,14 +3949,20 @@ Its result, when it passes:
 ```text
 exact check: Check a Contract file or emit table-generated editor syntax grammars.
 
-Usage: exact check [path] [--grammar-textmate] [--grammar-treesitter]
+Usage: exact check [path] [--same-plan <path>] [--against <path>] [--hot-classify <path>] [--grammar-textmate] [--grammar-treesitter]
 
 Parses and lowers a Contract source file (default `app.contract`) and reports
 save-time JSON diagnostics (LLP 1209.009 D3). Pass `--grammar-textmate` or
-`--grammar-treesitter` to emit compiler-table editor syntax grammars (P11/P15).
+`--grammar-treesitter` to emit compiler-table editor syntax grammars (P11/P15),
+or pass `--same-plan`, `--against`, or `--hot-classify` to verify plan identity,
+OTA compatibility, or minimal hot-edit restart class (LLP 1216.000 D6).
 
 Hosts: none; it takes no host.
 Target: <path>, optional. Contract file to check (default app.contract).
+Arguments:
+  --same-plan <path>  optional. Assert byte-identical Plan output against a baseline file.
+  --against <path>  optional. Check OTA and rollback compatibility against a shipped plan or Contract file.
+  --hot-classify <path>  optional. Classify the minimal hot-edit restart set against a baseline file.
 Flags:
   --grammar-textmate    Emit the P15 table-generated TextMate grammar JSON.
   --grammar-treesitter  Emit the P15 table-generated Tree-sitter grammar.js.
@@ -3985,13 +3992,77 @@ Its result, when it passes:
     "grammar": {},
     "ok": {
       "type": "boolean"
-    }
+    },
+    "report": {}
   },
   "required": [
     "file",
     "ok",
     "errors",
     "grammar"
+  ],
+  "type": "object"
+}
+```
+
+## `edit`
+
+```text
+exact edit: Inspect or apply lossless CST edits by stable node address.
+
+Usage: exact edit [path] [--addr <string>] [--replace <string>] [--list-addrs] [--dry-run] [--delete]
+
+Parses a Contract source file (default `app.contract`) into its lossless CST
+(LLP 1216.000 D6). Pass `--list-addrs` to list stable node addresses, or pass
+`--addr` with `--replace` or `--delete` (and optional `--dry-run`) to apply a
+syntax-verified structural edit preserving all comments and trivia.
+
+Hosts: none; it takes no host.
+Target: <path>, optional. Contract file to edit (default app.contract).
+Arguments:
+  --addr <string>  optional. Stable CST node address to edit.
+  --replace <string>  optional. Replacement source text for `--addr`.
+Flags:
+  --list-addrs  List every stable CST node address in the file.
+  --dry-run     Return edited text without writing the file.
+  --delete      Delete the CST node at `--addr`.
+Global flags: --json, --strict, --help.
+Side effects: writes-files.
+Progress: none. Cancellation: per-file.
+Refusals: the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "addresses": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "changed": {
+      "type": "boolean"
+    },
+    "file": {
+      "type": "string"
+    },
+    "text": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "file",
+    "addresses",
+    "changed",
+    "text"
   ],
   "type": "object"
 }

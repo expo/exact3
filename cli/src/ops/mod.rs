@@ -3,6 +3,7 @@
 
 pub mod check;
 pub mod dev;
+pub mod edit;
 pub mod explain;
 pub mod fix;
 pub mod fmt;

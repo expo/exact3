@@ -115,7 +115,12 @@ fn collect_type_entities(ty: &TypeExpr, out: &mut BTreeSet<String>) {
         }
         TypeExpr::Option(inner, _)
         | TypeExpr::List(inner, _)
-        | TypeExpr::BoundedList(inner, _, _) => collect_type_entities(inner, out),
+        | TypeExpr::BoundedList(inner, _, _)
+        | TypeExpr::Set(inner, _) => collect_type_entities(inner, out),
+        TypeExpr::Map(k, v, _) => {
+            collect_type_entities(k, out);
+            collect_type_entities(v, out);
+        }
         TypeExpr::Enum(..) | TypeExpr::Named(..) => {}
     }
 }

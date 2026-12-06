@@ -1170,7 +1170,7 @@ fn classify_line(line: &RawLine, ctx: Context) -> (SyntaxKind, Option<String>, C
                 s.map(str::to_string),
                 Context::DeclBody,
             ),
-            "component" | "members" => (
+            "app" | "component" | "members" => (
                 SyntaxKind::ComponentDecl,
                 s.map(str::to_string),
                 Context::ComponentBody,

@@ -119,6 +119,31 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
             "exact check app.contract",
             &[("app.contract", b"component Example\n  view\n    text \"hi\"\n")],
         ),
+        (
+            "exact check app.contract --same-plan base.contract",
+            &[
+                ("base.contract", b"component Example\n  view\n    text \"hi\"\n"),
+                ("app.contract", b"// same plan comment\ncomponent Example\n  view\n    text(\"hi\")\n"),
+            ],
+        ),
+        (
+            "exact check app.contract --against base.contract",
+            &[
+                ("base.contract", b"component Example\n  state count = 0 persist\n  view\n    text \"hi\"\n"),
+                ("app.contract", b"component Example\n  state count = 0 persist\n  state extra = \"ok\"\n  view\n    text \"hi\"\n"),
+            ],
+        ),
+        (
+            "exact check app.contract --hot-classify base.contract",
+            &[
+                ("base.contract", b"component Example\n  view\n    text \"hi\" color=\"#111111\"\n"),
+                ("app.contract", b"component Example\n  view\n    text \"hi\" color=\"#222222\"\n"),
+            ],
+        ),
+        (
+            "exact edit app.contract --list-addrs",
+            &[("app.contract", b"component Example\n  view\n    text \"hi\"\n")],
+        ),
         ("exact check --grammar-textmate", &[]),
         ("exact check --grammar-treesitter", &[]),
         ("exact setup --check", &[]),

@@ -438,6 +438,7 @@ impl Rewriter<'_> {
             tasks,
             sequences,
             tools: _,
+            budgets: _,
             requires,
             properties,
             view,

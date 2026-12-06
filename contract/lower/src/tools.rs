@@ -14,7 +14,7 @@
 use crate::error::{err_one, LowerError};
 use crate::Lowerer;
 use contract_syntax::tool::{Consequence, Tool};
-use contract_syntax::{Component, File, Span, Stmt};
+use contract_syntax::{Component, Expr, File, Span, Stmt, TemplatePart};
 use contract_types::Ty;
 
 /// The commands a call's commit does not run: each moves the person's view
@@ -94,8 +94,37 @@ impl Lowerer<'_> {
                 }
             }
             let mut commands = Vec::new();
-            reach(root, a, &mut vec![false; root.actions.len()], &mut commands);
+            let mut ui_reads = Vec::new();
+            reach(
+                root,
+                a,
+                &mut vec![false; root.actions.len()],
+                &mut commands,
+                &mut ui_reads,
+            );
+            if t.from_expose {
+                if let Some((sym, span)) = ui_reads.first() {
+                    return Err(err_one(
+                        "tool-ui-choreography",
+                        format!(
+                            "exposed action `{}` reads ephemeral UI state `{sym}`: per LLP 1213 §2.3, `expose(...)` is admitted only on state/data actions free of viewport/measurement UI state",
+                            t.name
+                        ),
+                        *span,
+                    ));
+                }
+            }
             for (name, span) in commands {
+                if t.from_expose && SKIPPED.contains(&name.as_str()) {
+                    return Err(err_one(
+                        "tool-ui-choreography",
+                        format!(
+                            "exposed action `{}` invokes UI choreography command `{name}`: per LLP 1213 §2.3, `expose(...)` is admitted only on state/data actions free of ephemeral UI choreography (split focus/scroll/modal side effects into a separate UI action)",
+                            t.name
+                        ),
+                        span,
+                    ));
+                }
                 if SKIPPED.contains(&name.as_str()) || RUN.contains(&name.as_str()) {
                     let pure = matches!(name.as_str(), "preventDefault" | "stopPropagation");
                     if t.consequence == Consequence::Reads && RUN.contains(&name.as_str()) && !pure
@@ -110,6 +139,21 @@ impl Lowerer<'_> {
                         ));
                     }
                     continue;
+                }
+                if t.from_expose
+                    && matches!(
+                        name.as_str(),
+                        "showModal" | "showPopover" | "hidePopover" | "togglePopover"
+                    )
+                {
+                    return Err(err_one(
+                        "tool-ui-choreography",
+                        format!(
+                            "exposed action `{}` invokes UI choreography command `{name}`: per LLP 1213 §2.3, `expose(...)` refuses dialog/popover UI choreography",
+                            t.name
+                        ),
+                        span,
+                    ));
                 }
                 return Err(err_one(
                     "tool-command",
@@ -139,46 +183,163 @@ impl Lowerer<'_> {
     }
 }
 
-/// The commands action `a`'s reach names (module doc), each with its span.
-fn reach(root: &Component, a: usize, seen: &mut Vec<bool>, out: &mut Vec<(String, Span)>) {
+/// The commands action `a`'s reach names (module doc), each with its span,
+/// plus any ephemeral UI state reads (`exactViewport` resources or `measure(...)`).
+fn reach(
+    root: &Component,
+    a: usize,
+    seen: &mut Vec<bool>,
+    out: &mut Vec<(String, Span)>,
+    ui_reads: &mut Vec<(String, Span)>,
+) {
     if std::mem::replace(&mut seen[a], true) {
         return;
     }
     let mut next = Vec::new();
-    walk(root, &root.actions[a].body, &mut next, out);
+    walk(root, &root.actions[a].body, &mut next, out, ui_reads);
     for b in next {
-        reach(root, b, seen, out);
+        reach(root, b, seen, out, ui_reads);
     }
 }
 
-fn walk(root: &Component, body: &[Stmt], next: &mut Vec<usize>, out: &mut Vec<(String, Span)>) {
+fn walk(
+    root: &Component,
+    body: &[Stmt],
+    next: &mut Vec<usize>,
+    out: &mut Vec<(String, Span)>,
+    ui_reads: &mut Vec<(String, Span)>,
+) {
     let action = |name: &str| root.actions.iter().position(|x| x.name == name);
     for s in body {
         match s {
-            Stmt::Command { name, span, .. } => out.push((name.clone(), *span)),
-            Stmt::Send { target, .. } => {
+            Stmt::Command {
+                name, args, span, ..
+            } => {
+                out.push((name.clone(), *span));
+                for arg in args {
+                    scan_ephemeral_ui(root, arg, ui_reads);
+                }
+            }
+            Stmt::Send { target, args, .. } => {
+                for arg in args {
+                    scan_ephemeral_ui(root, arg, ui_reads);
+                }
                 let then = (root.mutations.iter().find(|m| &m.name == target))
                     .and_then(|m| m.then.as_ref())
                     .and_then(|(name, _)| action(name));
                 next.extend(then);
             }
             Stmt::If {
-                then, otherwise, ..
+                cond,
+                then,
+                otherwise,
+                ..
             } => {
-                walk(root, then, next, out);
-                walk(root, otherwise, next, out);
+                scan_ephemeral_ui(root, cond, ui_reads);
+                walk(root, then, next, out, ui_reads);
+                walk(root, otherwise, next, out, ui_reads);
             }
-            Stmt::Match { some, none, .. } => {
-                walk(root, &some.1, next, out);
-                walk(root, none, next, out);
+            Stmt::Match {
+                subject,
+                some,
+                none,
+                ..
+            } => {
+                scan_ephemeral_ui(root, subject, ui_reads);
+                walk(root, &some.1, next, out, ui_reads);
+                walk(root, none, next, out, ui_reads);
             }
             Stmt::Call {
-                action: name, body, ..
+                action: name,
+                args,
+                body,
+                ..
             } => {
+                for arg in args {
+                    scan_ephemeral_ui(root, arg, ui_reads);
+                }
                 next.extend(action(name));
-                walk(root, body, next, out);
+                walk(root, body, next, out, ui_reads);
             }
-            Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Refresh { .. } => {}
+            Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => {
+                scan_ephemeral_ui(root, expr, ui_reads);
+            }
+            Stmt::Refresh { .. } => {}
         }
+    }
+}
+
+fn scan_ephemeral_ui(root: &Component, expr: &Expr, out: &mut Vec<(String, Span)>) {
+    match expr {
+        Expr::Ident(name, span) => {
+            if name == "exactViewport"
+                || root
+                    .resources
+                    .iter()
+                    .any(|r| r.name == *name && r.source == "exactViewport")
+            {
+                out.push((name.clone(), *span));
+            }
+        }
+        Expr::Call(name, args, span) => {
+            if name == "measure" || name == "exactViewport" {
+                out.push((name.clone(), *span));
+            }
+            for arg in args {
+                scan_ephemeral_ui(root, arg, out);
+            }
+        }
+        Expr::Member(inner, _, _)
+        | Expr::Some(inner, _)
+        | Expr::Unary(_, inner, _)
+        | Expr::NamedArg(_, inner, _)
+        | Expr::ParseId { expr: inner, .. }
+        | Expr::Arrow { body: inner, .. }
+        | Expr::Typed(inner, _, _) => scan_ephemeral_ui(root, inner, out),
+        Expr::Binary(_, a, b, _) => {
+            scan_ephemeral_ui(root, a, out);
+            scan_ephemeral_ui(root, b, out);
+        }
+        Expr::Ternary(c, a, b, _) => {
+            scan_ephemeral_ui(root, c, out);
+            scan_ephemeral_ui(root, a, out);
+            scan_ephemeral_ui(root, b, out);
+        }
+        Expr::Match {
+            subject,
+            some,
+            none,
+            ..
+        } => {
+            scan_ephemeral_ui(root, subject, out);
+            scan_ephemeral_ui(root, some, out);
+            scan_ephemeral_ui(root, none, out);
+        }
+        Expr::EnumMatch { subject, arms, .. } => {
+            scan_ephemeral_ui(root, subject, out);
+            for arm in arms {
+                if let Some(g) = &arm.guard {
+                    scan_ephemeral_ui(root, g, out);
+                }
+                scan_ephemeral_ui(root, &arm.body, out);
+            }
+        }
+        Expr::EnumVariant { args, .. } | Expr::List(args, _) => {
+            for arg in args {
+                scan_ephemeral_ui(root, arg, out);
+            }
+        }
+        Expr::Let { value, body, .. } => {
+            scan_ephemeral_ui(root, value, out);
+            scan_ephemeral_ui(root, body, out);
+        }
+        Expr::Template(parts, _) => {
+            for part in parts {
+                if let TemplatePart::Expr(e) = part {
+                    scan_ephemeral_ui(root, e, out);
+                }
+            }
+        }
+        Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(..) => {}
     }
 }

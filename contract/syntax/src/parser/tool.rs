@@ -120,6 +120,7 @@ impl Parser<'_> {
             returns,
             fails,
             available,
+            from_expose: false,
             span,
         });
         Ok(())

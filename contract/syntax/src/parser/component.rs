@@ -87,6 +87,7 @@ impl Parser<'_> {
             tasks: Vec::new(),
             sequences: Vec::new(),
             tools: Vec::new(),
+            budgets: Vec::new(),
             requires: Vec::new(),
             properties: Vec::new(),
             view: Vec::new(),
@@ -229,6 +230,9 @@ impl Parser<'_> {
                         }
                         "always" | "after" | "never" | "check" => {
                             c.properties.push(self.property_decl()?);
+                        }
+                        "budget" => {
+                            c.budgets.push(self.budget_decl()?);
                         }
                         "requires" => {
                             c.requires.push(self.requires_clause()?);
@@ -376,7 +380,7 @@ impl Parser<'_> {
                     c.tasks.push(t);
                 }
             }
-            "action" => c.actions.push(self.action()?),
+            "action" => self.action_into(c)?,
             "task" => {
                 let (t, synth) = self.task()?;
                 c.tasks.push(t);

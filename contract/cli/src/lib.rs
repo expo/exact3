@@ -50,6 +50,8 @@ pub mod native;
 mod orientationlock;
 mod package_views;
 pub mod picker;
+/// Compile-time plan equivalence, OTA compatibility, and hot-edit classification (LLP 1216.000 D6).
+pub mod plan_compat;
 mod resolve;
 mod retained;
 pub mod root;
