@@ -18,6 +18,7 @@ mod decorations;
 mod enums;
 mod expr;
 mod keyframes;
+mod match_vnext;
 mod media_session;
 mod midi;
 mod migration;
@@ -38,6 +39,7 @@ mod steps;
 mod theme;
 mod tool;
 mod view;
+mod vnext;
 pub use steps::{is_launch, same_launch};
 use steps::{launch_word, LAUNCH};
 
@@ -161,6 +163,10 @@ struct Parser<'src> {
     hidden: Vec<Hidden>,
     /// Whether a component was refused before any component parsed.
     first_refused: bool,
+    /// Monotonic counter for parser-generated synthetic binding names.
+    synth: u32,
+    /// Open expression bracket depth (`()`, `[]`, `{}` and `${...}`).
+    bracket_depth: u32,
 }
 
 type R<T> = Result<T, SyntaxError>;
@@ -272,6 +278,18 @@ impl Parser<'_> {
             );
         }
         self.expect_word(w)
+    }
+
+    /// Consume a line break unless the preceding construct (like an indented `match`
+    /// expression or `expr_block`) already ended on a `Dedent`.
+    fn line_end(&mut self) -> R<()> {
+        if matches!(
+            self.tokens.get(self.pos.saturating_sub(1)).map(|t| &t.kind),
+            Some(TokenKind::Dedent)
+        ) {
+            return Ok(());
+        }
+        self.newline()
     }
 
     fn newline(&mut self) -> R<()> {
@@ -653,62 +671,9 @@ impl Parser<'_> {
         Ok(true)
     }
 
-    /// `use A, B as C from "./file.contract"` (LLP 1017 P8, LLP 1091 D2).
-    /// Only a `.contract` file may be used: no TypeScript, no behaviours —
-    /// data comes from the app's data source and formatting from the roster
-    /// or a `fn` (LLP 1004 D4).
+    /// `use` declarations including `use { A, B } from "..."` and `use "..." as Alias`.
     fn use_decl(&mut self) -> R<UseDecl> {
-        let span = self.expect_word("use")?;
-        let mut names = Vec::new();
-        loop {
-            let (name, name_span) = self.ident()?;
-            if names.is_empty() {
-                self.names.names.insert(span, name_span);
-            }
-            let alias = if self.at_ident("as") {
-                self.next();
-                Some(self.ident()?.0)
-            } else {
-                None
-            };
-            names.push(UseName {
-                name,
-                alias,
-                span: name_span,
-            });
-            if !self.eat_punct(",") {
-                break;
-            }
-        }
-        self.expect_word("from")?;
-        let path = match self.peek_kind().clone() {
-            TokenKind::Str(s) => {
-                self.next();
-                s
-            }
-            other => {
-                return self.err(
-                    "syntax-expected-path",
-                    format!("expected a file path in quotes, found {}", describe(&other)),
-                )
-            }
-        };
-        // A relative path names a `.contract` file; `exact:name` and a
-        // package name are resolved by the driver (LLP 1091 D8/D9). Any other
-        // file — TypeScript, JavaScript, JSON — is never Contract's to load.
-        let relative = path.starts_with("./") || path.starts_with("../");
-        let other = [".ts", ".tsx", ".js", ".mjs", ".cjs", ".json"]
-            .iter()
-            .any(|ext| path.ends_with(ext));
-        if (relative && !path.ends_with(".contract")) || other {
-            return Err(SyntaxError {
-                id: "contract-no-imports",
-                message: format!("`use … from \"{path}\"` is not admitted: only a `.contract` file may be used — data comes from the app's Rust data source and formatting from the stdlib roster (LLP 1004 D4)"),
-                span,
-            });
-        }
-        self.newline()?;
-        Ok(UseDecl { names, path, span })
+        self.use_decl_vnext()
     }
 
     /// `fn name(param: type, …): type = expr` (LLP 1017 P5).
@@ -727,6 +692,7 @@ impl Parser<'_> {
             params.push(Param {
                 name: pname,
                 ty: Some(ty),
+                default: None,
                 span: pspan,
             });
             if !self.eat_punct(",") {
@@ -737,27 +703,17 @@ impl Parser<'_> {
         self.expect_punct(":")?;
         let ret = self.type_expr()?;
         self.expect_punct("=")?;
-        // LLP 1116.017 D2: the body may start on the next line, indented: one
-        // expression, as after `= (`.
+        // LLP 1116.017 D2 / LLP 1216.000 D5: indented body may hold `let` bindings
+        // ending in one result expression, or a single indented expression.
         let body = if matches!(self.peek_kind(), TokenKind::Newline)
             && matches!(self.peek2(), TokenKind::Indent)
         {
             self.next();
-            self.next();
-            let body = self.expr()?;
-            self.newline()?;
-            if !matches!(self.peek_kind(), TokenKind::Dedent) {
-                return self.err(
-                    "syntax-expected-expression",
-                    "a `fn`'s body is one expression: wrap a long one in parentheses, `(…`, with the rest of it on the lines under it",
-                );
-            }
-            self.next();
-            body
+            self.expr_block(span)?
         } else {
             self.on_its_line("fn")?;
             let body = self.expr()?;
-            self.newline()?;
+            self.line_end()?;
             body
         };
         Ok(FnDecl {
@@ -870,9 +826,19 @@ impl Parser<'_> {
 
     fn type_expr(&mut self) -> R<TypeExpr> {
         // `action` is a keyword everywhere else; as a prop type it names an
-        // action reference (LLP 1004 D3: children are views over their props).
+        // action reference (LLP 1004 D3), optionally annotated with parameter types
+        // (`action`, `action()`, `action(string)` — LLP 1216.000 D1/D3).
         if self.at_ident("action") {
             let span = self.next().span;
+            if self.eat_punct("(") {
+                while !self.at_punct(")") && !matches!(self.peek_kind(), TokenKind::Eof) {
+                    let _ = self.type_expr()?;
+                    if !self.eat_punct(",") {
+                        break;
+                    }
+                }
+                self.expect_punct(")")?;
+            }
             return Ok(TypeExpr::Named("action".into(), span));
         }
         let (name, span) = self.ident()?;
@@ -920,34 +886,45 @@ impl Parser<'_> {
                 });
                 TypeExpr::List(Box::new(inner), span)
             }
+            _ if name.starts_with(|c: char| c.is_ascii_uppercase()) && self.eat_punct(".") => {
+                let (member, _) = self.ident()?;
+                TypeExpr::Named(format!("{name}.{member}"), span)
+            }
             _ => TypeExpr::Named(name, span),
         };
-        while self.eat_punct("[") {
-            ty = if self.eat_punct("]") {
-                TypeExpr::List(Box::new(ty), span)
-            } else {
-                let at = self.peek().span;
-                let maximum = if matches!(self.peek_kind(), TokenKind::Number(_)) {
-                    self.number_spelling(at)
-                        .parse::<std::num::NonZeroU32>()
-                        .ok()
+        loop {
+            if self.eat_punct("[") {
+                ty = if self.eat_punct("]") {
+                    TypeExpr::List(Box::new(ty), span)
                 } else {
-                    None
+                    let at = self.peek().span;
+                    let maximum = if matches!(self.peek_kind(), TokenKind::Number(_)) {
+                        self.number_spelling(at)
+                            .parse::<std::num::NonZeroU32>()
+                            .ok()
+                    } else {
+                        None
+                    };
+                    let refusal = || {
+                        SyntaxError {
+                            id: "syntax-list-maximum",
+                            message: "a list maximum is a positive integer literal up to 4294967295, as in `number[64]`".into(),
+                            span: at,
+                        }
+                    };
+                    let maximum = maximum.ok_or_else(refusal)?;
+                    self.next();
+                    if !self.eat_punct("]") {
+                        return Err(refusal());
+                    }
+                    TypeExpr::BoundedList(Box::new(ty), maximum, span)
                 };
-                let refusal = || {
-                    SyntaxError {
-                    id: "syntax-list-maximum",
-                    message: "a list maximum is a positive integer literal up to 4294967295, as in `number[64]`".into(),
-                    span: at,
-                }
-                };
-                let maximum = maximum.ok_or_else(refusal)?;
-                self.next();
-                if !self.eat_punct("]") {
-                    return Err(refusal());
-                }
-                TypeExpr::BoundedList(Box::new(ty), maximum, span)
-            };
+            } else if self.eat_punct("?") {
+                // `T?` absence syntax (LLP 1216.000 F4).
+                ty = TypeExpr::Option(Box::new(ty), span);
+            } else {
+                break;
+            }
         }
         Ok(ty)
     }
@@ -970,6 +947,7 @@ impl Parser<'_> {
                 params.push(Param {
                     name: pname,
                     ty,
+                    default: None,
                     span: pspan,
                 });
                 if !self.eat_punct(",") {
@@ -1001,9 +979,12 @@ impl Parser<'_> {
     fn stmt(&mut self, action: Span) -> R<Stmt> {
         if self.at_ident("if") {
             let span = self.expect_word("if")?;
+            if self.at_ident("let") {
+                return self.stmt_if_let(span, action);
+            }
             let cond = self.expr()?;
             self.newline()?;
-            let then = self.required_block(span, "if", |p| p.stmt(action))?;
+            let then = self.required_stmt_block(span, "if", action)?;
             let mut otherwise = Vec::new();
             if self.at_ident("else") {
                 self.next();
@@ -1016,58 +997,13 @@ impl Parser<'_> {
                     return self.err("syntax-else-keyword", "write `else if`");
                 } else {
                     self.after_else("if")?;
-                    otherwise = self.required_block(span, "else", |p| p.stmt(action))?;
+                    otherwise = self.required_stmt_block(span, "else", action)?;
                 }
             }
             return Ok(Stmt::If {
                 cond,
                 then,
                 otherwise,
-                span,
-            });
-        }
-        if self.at_ident("match") {
-            let span = self.expect_word("match")?;
-            let subject = self.expr()?;
-            self.newline()?;
-            let mut some = None;
-            let mut none = None;
-            self.block(|p| {
-                let case_span = p.expect_word("case")?;
-                if p.at_ident("some") {
-                    if some.is_some() {
-                        return duplicate("match arm", "some", case_span, span);
-                    }
-                    p.next();
-                    p.expect_punct("(")?;
-                    let var = p.named_ident(span)?;
-                    p.expect_punct(")")?;
-                    p.case_end(Some(&var), "statements")?;
-                    some = Some((var, p.block(|q| q.stmt(action))?));
-                } else {
-                    p.case_word("none")?;
-                    if none.is_some() {
-                        return duplicate("match arm", "none", case_span, span);
-                    }
-                    p.case_end(None, "statements")?;
-                    none = Some(p.block(|q| q.stmt(action))?);
-                }
-                Ok(())
-            })?;
-            let some = some.ok_or(SyntaxError {
-                id: "contract-match-arms",
-                message: "`match` needs `case some(x)`".into(),
-                span,
-            })?;
-            let none = none.ok_or(SyntaxError {
-                id: "contract-match-arms",
-                message: "`match` needs `case none`".into(),
-                span,
-            })?;
-            return Ok(Stmt::Match {
-                subject,
-                some,
-                none,
                 span,
             });
         }
@@ -1107,14 +1043,14 @@ impl Parser<'_> {
             let (name, span) = self.ident()?;
             self.expect_punct("=")?;
             let expr = self.expr()?;
-            self.newline()?;
+            self.line_end()?;
             return Ok(Stmt::Let { name, expr, span });
         }
         let (name, span) = self.ident()?;
         if self.eat_punct("=") {
             let expr = self.expr()?;
             self.record_extent(span);
-            self.newline()?;
+            self.line_end()?;
             return Ok(Stmt::Assign {
                 target: name,
                 expr,
@@ -1207,6 +1143,16 @@ impl Parser<'_> {
                 self.newline()?;
                 self.record_extent(span);
                 out.push(Node::Children { span });
+                Ok(())
+            }
+            "empty"
+                if matches!(
+                    self.peek2(),
+                    TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof
+                ) =>
+            {
+                self.next();
+                self.newline()?;
                 Ok(())
             }
             "if" => self.node_if(span, out),
@@ -1417,26 +1363,6 @@ impl Parser<'_> {
                 ..at(0).span
             },
         })
-    }
-
-    fn named_args(&mut self) -> R<Vec<Attr>> {
-        let mut out = Vec::new();
-        while !self.at_punct(")") {
-            let (name, span) = self.field_name()?;
-            self.expect_punct("=")?;
-            let value = self.expr()?;
-            out.push(Attr {
-                name,
-                value,
-                span,
-                written: true,
-            });
-            if !self.eat_punct(",") {
-                break;
-            }
-        }
-        self.expect_punct(")")?;
-        Ok(out)
     }
 
     fn call_args(&mut self) -> R<Vec<Expr>> {

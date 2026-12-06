@@ -91,12 +91,6 @@ fn each_refused_form_names_an_edit_that_compiles() {
         ("a === b", "syntax-refused-idiom", "write `==`", "a == b"),
         ("a !== b", "syntax-refused-idiom", "write `!=`", "a != b"),
         (
-            "picked ?? 0",
-            "syntax-refused-idiom",
-            "`match x {",
-            "match picked { case some(v) => v, case none => 0 }",
-        ),
-        (
             "a.localeCompare(b)",
             "syntax-method-call",
             "`a < b` compares by UTF-16 code unit",

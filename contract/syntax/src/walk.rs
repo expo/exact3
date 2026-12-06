@@ -266,14 +266,16 @@ impl Expr {
                 TemplatePart::Expr(e) => Some((e, Binds::NONE)),
                 TemplatePart::Text(_) => None,
             }))
-            .chain(arms.iter().map(|arm| {
-                (
-                    &arm.body,
-                    Binds {
-                        names: &arm.bindings,
-                        index: None,
-                    },
-                )
+            .chain(arms.iter().flat_map(|arm| {
+                let binds = Binds {
+                    names: &arm.bindings,
+                    index: None,
+                };
+                arm.guard
+                    .as_ref()
+                    .into_iter()
+                    .map(move |g| (g, binds))
+                    .chain(std::iter::once((&arm.body, binds)))
             }))
     }
 
@@ -357,14 +359,16 @@ impl Expr {
                 TemplatePart::Expr(e) => Some((e, Binds::NONE)),
                 TemplatePart::Text(_) => None,
             }))
-            .chain(arms.iter_mut().map(|arm| {
-                (
-                    &mut arm.body,
-                    Binds {
-                        names: &arm.bindings,
-                        index: None,
-                    },
-                )
+            .chain(arms.iter_mut().flat_map(|arm| {
+                let binds = Binds {
+                    names: &arm.bindings,
+                    index: None,
+                };
+                arm.guard
+                    .as_mut()
+                    .into_iter()
+                    .map(move |g| (g, binds))
+                    .chain(std::iter::once((&mut arm.body, binds)))
             }))
     }
 

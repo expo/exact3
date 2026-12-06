@@ -122,6 +122,23 @@ pub(crate) fn check_component(
         if let Some(e) = hides_fn(c, p, &ty, "prop", shapes) {
             sink.push(e);
         }
+        if let Some(default_expr) = &p.default {
+            let pure = Scope::default();
+            let have = sink.keep(infer(default_expr, &pure, shapes));
+            if ty != Ty::Unknown
+                && have != Ty::Unknown
+                && !checks::accepts_expr(&ty, default_expr, &have, &pure, shapes)
+            {
+                sink.push(TypeError {
+                    id: "type-prop",
+                    message: format!(
+                        "default for prop `{}` expects `{ty}`, given `{have}`",
+                        p.name
+                    ),
+                    span: default_expr.span(),
+                });
+            }
+        }
         ct.props.push(ty);
     }
     for p in &c.injects {

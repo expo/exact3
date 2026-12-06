@@ -1086,26 +1086,21 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
     }
 }
 
-/// A prop written with a default is told props have none, and the `option` form the refusal
-/// names compiles.
+/// A prop written with a default compiles and fills omitted call sites (`LLP 1216.000` D1/D3),
+/// and the `option` form remains valid too.
 #[test]
-fn a_prop_default_is_refused_naming_the_option_form() {
+fn a_prop_default_compiles_and_fills_omitted_uses() {
     let app = |props: &str, read: &str, pass: &str| {
         format!("component A\n  view\n    Toggle({pass})\ncomponent Toggle\n  props\n    {props}\n  view\n    button \"x\" disabled={read}\n")
     };
-    let e =
-        contract::compile(&app("disabled: bool = false", "disabled", "disabled=true")).unwrap_err();
-    assert_eq!(
-        (e.id.as_str(), e.message.as_str()),
-        ("syntax-expected-newline", "a prop has no default: pass `disabled=<value>` at every use, or declare `disabled: option<bool>`, pass `disabled=none` where it is unset, and read it as `match disabled { case some(v) => v, case none => <default> }`"),
-    );
+    contract::compile(&app("disabled: bool = false", "disabled", "disabled=true")).unwrap();
+    contract::compile(&app("disabled: bool = false", "disabled", "")).unwrap();
     contract::compile(&app(
         "disabled: option<bool>",
         "(match disabled { case some(v) => v, case none => false })",
         "disabled=none",
     ))
     .unwrap();
-    // The other form it names, `disabled=<value>` with a value, compiles too.
     contract::compile(&app("disabled: bool", "disabled", "disabled=true")).unwrap();
 }
 

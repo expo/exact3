@@ -646,6 +646,13 @@ impl Loader<'_> {
                 .as_ref()
                 .or(by_local[target].as_ref())
                 .expect("a used file is indexed with its scope");
+            if let Some(alias) = &u.namespace {
+                for ((kind, local_name), to) in &from.names {
+                    let key = (*kind, format!("{alias}.{local_name}"));
+                    names.entry(key).or_insert_with(|| to.clone());
+                }
+                continue;
+            }
             for n in &u.names {
                 let found: Vec<_> = index_of_from
                     .get(n.name.as_str())

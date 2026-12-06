@@ -23,6 +23,7 @@ pub mod ast;
 pub mod ast_routes;
 mod clock;
 mod colours;
+pub mod cst;
 pub mod fmt;
 pub mod idioms;
 pub mod inline;

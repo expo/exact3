@@ -14,9 +14,17 @@ use contract_types::{Ref, Scope, Ty};
 use exact_plan::asm::Asm;
 use exact_plan::{Opcode, Stdlib, TypesId};
 
-/// Insert canonical number-to-string printing only where a number-carried
-/// `Id<T, number>` meets a string-carried `Id<T, string>` site.
+/// Insert canonical coercions where `have` flows into `want`:
+/// - implicit `T -> T?` lifting (`Opcode::Some`, `LLP 1216.000` F4),
+/// - canonical number-to-string printing where `Id<T, number>` meets `Id<T, string>`.
 pub(crate) fn coerce_id(asm: &mut Asm, have: &Ty, want: &Ty) {
+    if let Ty::Option(inner) = want {
+        if !matches!(have, Ty::Option(_) | Ty::Unknown) && have.unify(inner).is_some() {
+            coerce_id(asm, have, inner);
+            asm.simple(Opcode::Some);
+            return;
+        }
+    }
     if let (Ty::Id(a, IdCarrier::Number), Ty::Id(b, IdCarrier::String)) = (have, want) {
         if a == b {
             asm.call(Stdlib::ToString);
@@ -179,40 +187,69 @@ pub(crate) fn compile_match(
     for (idx, arm) in arms.iter().enumerate() {
         let is_last = idx + 1 == arms.len();
         let next = asm.label();
-        if !is_last {
+        if !is_last && !arm.wildcard {
             asm.load_local(subj_local);
             asm.field(0);
             let vstr = l.b.str(&arm.variant);
             asm.str(vstr);
             asm.simple(Opcode::Eq);
+            for (_, ov) in &arm.or_variants {
+                let matched = asm.label();
+                let check_alt = asm.label();
+                asm.jump_if_false(check_alt);
+                asm.bool(true);
+                asm.jump(matched);
+                asm.place(check_alt);
+                asm.load_local(subj_local);
+                asm.field(0);
+                let ostr = l.b.str(ov);
+                asm.str(ostr);
+                asm.simple(Opcode::Eq);
+                asm.place(matched);
+            }
             asm.jump_if_false(next);
         }
-        let offset = l
-            .types
-            .shapes
-            .enum_variant_offset(&enum_name, &arm.variant)
-            .unwrap_or(1);
-        let fields = variants
-            .iter()
-            .find(|(v, _)| v == &arm.variant)
-            .map(|(_, f)| f.as_slice())
-            .unwrap_or_default();
         let mut inner = scope.clone();
         let mut bound_count = 0u16;
-        let mut bound_entries = Vec::new();
-        for (k, (bname, (_, fty))) in arm.bindings.iter().zip(fields).enumerate() {
-            if bname == "_" {
-                continue;
+        if !arm.wildcard && arm.or_variants.is_empty() {
+            let offset = l
+                .types
+                .shapes
+                .enum_variant_offset(&enum_name, &arm.variant)
+                .unwrap_or(1);
+            let fields = variants
+                .iter()
+                .find(|(v, _)| v == &arm.variant)
+                .map(|(_, f)| f.as_slice())
+                .unwrap_or_default();
+            let mut bound_entries = Vec::new();
+            for (k, (bname, (_, fty))) in arm.bindings.iter().zip(fields).enumerate() {
+                if bname == "_" {
+                    continue;
+                }
+                asm.load_local(subj_local);
+                asm.field(crate::expr::field_operand(offset + k, bname, span)?);
+                asm.bind_local();
+                let slot_idx = crate::next_local(locals, span)?;
+                bound_count += 1;
+                bound_entries.push((bname.clone(), Ref::Local(u32::from(slot_idx)), fty.clone()));
             }
-            asm.load_local(subj_local);
-            asm.field(crate::expr::field_operand(offset + k, bname, span)?);
-            asm.bind_local();
-            let slot_idx = crate::next_local(locals, span)?;
-            bound_count += 1;
-            bound_entries.push((bname.clone(), Ref::Local(u32::from(slot_idx)), fty.clone()));
+            if !bound_entries.is_empty() {
+                inner.push(bound_entries);
+            }
         }
-        if !bound_entries.is_empty() {
-            inner.push(bound_entries);
+        if let Some(guard) = &arm.guard {
+            let guard_pass = asm.label();
+            compile(l, asm, guard, &inner, locals)?;
+            let guard_fail = asm.label();
+            asm.jump_if_false(guard_fail);
+            asm.jump(guard_pass);
+            asm.place(guard_fail);
+            for _ in 0..bound_count {
+                asm.drop_local();
+            }
+            asm.jump(next);
+            asm.place(guard_pass);
         }
         let arm_ty = compile(l, asm, &arm.body, &inner, locals)?;
         if let Some(want) = &want_ty {

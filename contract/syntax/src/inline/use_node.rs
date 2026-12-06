@@ -139,17 +139,21 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     let mut child_subst: BTreeMap<String, Expr> = BTreeMap::new();
     if c.props
         .iter()
-        .any(|p| !args.iter().any(|a| a.name == p.name))
+        .any(|p| p.default.is_none() && !args.iter().any(|a| a.name == p.name))
     {
         ctx.refuse("syntax-missing-prop", c.missing_props_message(args), *span);
     }
     for p in &c.props {
-        let Some(a) = args.iter().find(|a| a.name == p.name) else {
+        let supplied = args.iter().find(|a| a.name == p.name);
+        let value = if let Some(a) = supplied {
+            // The argument is an expression in the parent's scope: substitute the parent's own substitutions first.
+            subst_expr(&a.value, subst)
+        } else if let Some(default_expr) = &p.default {
+            default_expr.clone()
+        } else {
             child_subst.insert(p.name.clone(), absent(*span));
             continue;
         };
-        // The argument is an expression in the parent's scope: substitute the parent's own substitutions first.
-        let value = subst_expr(&a.value, subst);
         // A `none` or `[]` in it is typed by the prop's declaration,
         // not left `?` for the child's reads to trip on.
         let value = match &p.ty {
@@ -272,6 +276,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
                 Param {
                     name: hidden.clone(),
                     ty: prop.ty.clone(),
+                    default: None,
                     span: prop.span,
                 },
                 child_subst[&prop.name].clone(),
@@ -320,6 +325,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
                 Param {
                     name: hidden,
                     ty: None,
+                    default: None,
                     span: prop.span,
                 },
                 arg,

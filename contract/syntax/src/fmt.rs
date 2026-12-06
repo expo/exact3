@@ -74,23 +74,25 @@ fn erase_spans(mut file: File) -> File {
 /// The conditional `:`s and the prefix operators, read from the tokens: every
 /// `?` opens a conditional, whose `:` is the next one at the same bracket
 /// depth; a `-` is prefix where no operand ends before it.
-fn operators(tokens: &[Token]) -> (BTreeSet<Span>, BTreeSet<Span>) {
-    let (mut colons, mut prefixes) = (BTreeSet::new(), BTreeSet::new());
+fn operators(tokens: &[Token]) -> (BTreeSet<Span>, BTreeSet<Span>, BTreeSet<Span>) {
+    let (mut colons, mut prefixes, mut questions) =
+        (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     let mut depth = 0usize;
-    let mut open: Vec<usize> = Vec::new();
+    let mut open: Vec<(usize, Span)> = Vec::new();
     let mut previous: Option<&Token> = None;
     for t in tokens.iter().filter(|t| ordinary(t)) {
         match &t.kind {
             TokenKind::Punct("(" | "[" | "{") => depth += 1,
             TokenKind::Punct(")" | "]" | "}") => {
                 depth = depth.saturating_sub(1);
-                while open.last().is_some_and(|&d| d > depth) {
+                while open.last().is_some_and(|&(d, _)| d > depth) {
                     open.pop();
                 }
             }
-            TokenKind::Punct("?") => open.push(depth),
-            TokenKind::Punct(":") if open.last() == Some(&depth) => {
-                open.pop();
+            TokenKind::Punct("?") => open.push((depth, t.span)),
+            TokenKind::Punct(":") if open.last().is_some_and(|&(d, _)| d == depth) => {
+                let (_, qspan) = open.pop().unwrap();
+                questions.insert(qspan);
                 colons.insert(t.span);
             }
             TokenKind::Punct("!") => {
@@ -123,7 +125,7 @@ fn operators(tokens: &[Token]) -> (BTreeSet<Span>, BTreeSet<Span>) {
         }
         previous = Some(t);
     }
-    (colons, prefixes)
+    (colons, prefixes, questions)
 }
 
 fn ordinary(t: &Token) -> bool {
@@ -158,6 +160,8 @@ struct Layout<'a> {
     attached: BTreeSet<Span>,
     /// A conditional's `:`, spaced as its `?` is: `a ? b : c`.
     ternary_colons: BTreeSet<Span>,
+    /// A conditional's `?` (as distinct from postfix optional type `T?`).
+    ternary_questions: BTreeSet<Span>,
     /// A head that keeps a space before an opening parenthesis, as in
     /// `text (n > 0 ? a : b)` and `order (id)`.
     space_before_paren: BTreeSet<Span>,
@@ -174,7 +178,7 @@ impl<'a> Layout<'a> {
         let mut depth: usize = 0;
         let mut brackets: usize = 0;
         let mut widths: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
-        let (ternary_colons, prefixes) = operators(tokens);
+        let (ternary_colons, prefixes, ternary_questions) = operators(tokens);
         for (i, t) in tokens.iter().enumerate() {
             match &t.kind {
                 TokenKind::Indent => depth += 1,
@@ -233,6 +237,7 @@ impl<'a> Layout<'a> {
             type_angles: BTreeSet::new(),
             attached: BTreeSet::new(),
             ternary_colons,
+            ternary_questions,
             space_before_paren: BTreeSet::new(),
             prefixes,
             breaks: BTreeMap::new(),
@@ -507,7 +512,15 @@ impl<'a> Layout<'a> {
                                 a.name.starts_with(':') || block.is_some_and(|b| a.span.line >= b)
                             });
                         self.attributes.extend(parts.iter().map(|a| a.span));
-                        self.header(*span, &head, false, last_positional);
+                        let is_paren = self
+                            .position(*span)
+                            .and_then(|i| self.tokens.get(i + 1))
+                            .is_some_and(|next| {
+                                matches!(next.kind, TokenKind::Punct("("))
+                                    && next.span.line == span.line
+                                    && next.span.col == span.end_col
+                            });
+                        self.header(*span, &head, is_paren, last_positional);
                     }
                     self.nodes(children);
                 }
@@ -641,6 +654,9 @@ impl<'a> Layout<'a> {
                 || matches!(a, "(" | "[")
                 || (self.prefixes.contains(&previous.span) && !(a == "-" && b == "-"))
                 || a == "."
+                || a == "?."
+                || b == "?."
+                || (b == "?" && !self.ternary_questions.contains(&token.span))
                 || (b == "." && !matches!(previous.kind, TokenKind::Number(_)))
                 || (b == "("
                     && matches!(previous.kind, TokenKind::Ident(_))

@@ -221,43 +221,78 @@ pub(crate) fn infer_match(
         );
     };
     let mut covered: BTreeSet<&str> = BTreeSet::new();
+    let mut wildcard_covered = false;
     let mut result = Ty::Unknown;
     for arm in arms {
-        if let Some(q) = &arm.qualifier {
-            if q != &enum_name {
-                return err(
-                    "type-match-variant",
-                    format!(
-                        "arm names `{q}.{}`, but the match subject is `{enum_name}`",
-                        arm.variant
-                    ),
-                    arm.span,
-                );
-            }
-        }
-        let Some((_, fields)) = variants.iter().find(|(v, _)| v == &arm.variant) else {
-            let choices = variants
-                .iter()
-                .map(|(v, _)| format!("`{v}`"))
-                .collect::<Vec<_>>()
-                .join(", ");
+        if wildcard_covered {
             return err(
-                "type-match-variant",
-                format!(
-                    "`{enum_name}` has no variant `{}`; declared variants: {choices}",
-                    arm.variant
-                ),
+                "type-match-unreachable",
+                "unreachable `match` arm after `_`",
                 arm.span,
             );
+        }
+        if arm.wildcard {
+            if let Some(guard) = &arm.guard {
+                let tg = infer(guard, scope, shapes)?;
+                if tg != Ty::Bool && tg != Ty::Unknown {
+                    return err(
+                        "type-condition",
+                        format!("`match` guard must be a bool, given `{tg}`"),
+                        guard.span(),
+                    );
+                }
+            } else {
+                wildcard_covered = true;
+            }
+            let arm_ty = infer(&arm.body, scope, shapes)?;
+            result = result
+                .unify(&arm_ty)
+                .ok_or_else(|| disagree(e, &result, &arm_ty))?;
+            continue;
+        }
+        let check_variant = |q: Option<&str>, v: &str| -> Result<&[(String, Ty)], TypeError> {
+            if let Some(q) = q {
+                if q != enum_name {
+                    return err(
+                        "type-match-variant",
+                        format!("arm names `{q}.{v}`, but the match subject is `{enum_name}`"),
+                        arm.span,
+                    );
+                }
+            }
+            let Some((_, fields)) = variants.iter().find(|(name, _)| name == v) else {
+                let choices = variants
+                    .iter()
+                    .map(|(name, _)| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return err(
+                    "type-match-variant",
+                    format!("`{enum_name}` has no variant `{v}`; declared variants: {choices}"),
+                    arm.span,
+                );
+            };
+            Ok(fields.as_slice())
         };
-        if !covered.insert(arm.variant.as_str()) {
+        let fields = check_variant(arm.qualifier.as_deref(), &arm.variant)?;
+        if arm.guard.is_none() && !covered.insert(arm.variant.as_str()) {
             return err(
                 "type-match-duplicate",
                 format!("variant `{}` is matched twice", arm.variant),
                 arm.span,
             );
         }
-        if arm.bindings.len() != fields.len() {
+        if !arm.or_variants.is_empty() && !fields.is_empty() && !arm.bindings.is_empty() {
+            return err(
+                "type-match-arity",
+                format!(
+                    "or-pattern variant `{enum_name}.{}` cannot bind payload fields",
+                    arm.variant
+                ),
+                arm.span,
+            );
+        }
+        if arm.or_variants.is_empty() && arm.bindings.len() != fields.len() {
             return err(
                 "type-match-arity",
                 format!(
@@ -268,6 +303,16 @@ pub(crate) fn infer_match(
                 ),
                 arm.span,
             );
+        }
+        for (oq, ov) in &arm.or_variants {
+            let _ = check_variant(oq.as_deref(), ov)?;
+            if arm.guard.is_none() && !covered.insert(ov.as_str()) {
+                return err(
+                    "type-match-duplicate",
+                    format!("variant `{ov}` is matched twice"),
+                    arm.span,
+                );
+            }
         }
         let mut inner = scope.clone();
         let locals: Vec<(String, Ref, Ty)> = arm
@@ -280,25 +325,37 @@ pub(crate) fn infer_match(
         if !locals.is_empty() {
             inner.push(locals);
         }
+        if let Some(guard) = &arm.guard {
+            let tg = infer(guard, &inner, shapes)?;
+            if tg != Ty::Bool && tg != Ty::Unknown {
+                return err(
+                    "type-condition",
+                    format!("`match` guard must be a bool, given `{tg}`"),
+                    guard.span(),
+                );
+            }
+        }
         let arm_ty = infer(&arm.body, &inner, shapes)?;
         result = result
             .unify(&arm_ty)
             .ok_or_else(|| disagree(e, &result, &arm_ty))?;
     }
-    let missing: Vec<String> = variants
-        .iter()
-        .filter(|(v, _)| !covered.contains(v.as_str()))
-        .map(|(v, _)| format!("`{v}`"))
-        .collect();
-    if !missing.is_empty() {
-        return err(
-            "type-match-nonexhaustive",
-            format!(
-                "`match` on `{enum_name}` is missing variant(s): {}",
-                missing.join(", ")
-            ),
-            span,
-        );
+    if !wildcard_covered {
+        let missing: Vec<String> = variants
+            .iter()
+            .filter(|(v, _)| !covered.contains(v.as_str()))
+            .map(|(v, _)| format!("`{v}`"))
+            .collect();
+        if !missing.is_empty() {
+            return err(
+                "type-match-nonexhaustive",
+                format!(
+                    "`match` on `{enum_name}` is missing variant(s): {}",
+                    missing.join(", ")
+                ),
+                span,
+            );
+        }
     }
     Ok(result)
 }

@@ -332,17 +332,22 @@ fn emit(
             some,
             none,
             ..
-        } => compile_opt_match(l, asm, subject, var, some, none, LocalScope { scope, locals })?,
+        } => compile_opt_match(l, asm, e, subject, var, some, none, LocalScope { scope, locals })?,
         Expr::Let {
             name, value, body, ..
         } => compile_let(l, asm, name, value, body, scope, locals)?,
         Expr::Typed(value, ty, span) => {
             let t = compile(l, asm, value, scope, locals)?;
-            contract_types::ascribe(&t, value, ty, &l.types.shapes, *span, scope).map_err(|e| LowerError {
-                id: e.id,
-                message: e.message,
-                span: e.span,
-            })?
+            let ascribed =
+                contract_types::ascribe(&t, value, ty, &l.types.shapes, *span, scope).map_err(
+                    |e| LowerError {
+                        id: e.id,
+                        message: e.message,
+                        span: e.span,
+                    },
+                )?;
+            crate::tagged_enums::coerce_id(asm, &t, &ascribed);
+            ascribed
         }
         Expr::Arrow { span, .. } => {
             return err(
@@ -553,7 +558,9 @@ fn compile_call(
         l.fn_depth += 1;
         let body = compile(l, asm, shared, &inner, locals);
         l.fn_depth -= 1;
-        body?;
+        let have_ret = body?;
+        let ret_ty = l.types.shapes.fns[name].1.clone();
+        crate::tagged_enums::coerce_id(asm, &have_ret, &ret_ty);
         for _ in &f.params {
             *locals -= 1;
             asm.drop_local();
@@ -671,21 +678,21 @@ fn compile_binary(
         }
         _ => {
             let ta = compile(l, asm, a, scope, locals)?;
-            let cross_a_to_str = matches!(op, BinOp::Eq | BinOp::Ne)
-                && matches!(ta, Ty::Id(_, contract_syntax::IdCarrier::Number))
-                && matches!(
-                    contract_types::infer(b, scope, &l.types.shapes),
-                    Ok(Ty::Id(_, contract_syntax::IdCarrier::String))
-                );
-            if cross_a_to_str {
-                asm.call(Stdlib::ToString);
+            let tb_peek = if matches!(op, BinOp::Eq | BinOp::Ne) {
+                contract_types::infer(b, scope, &l.types.shapes).ok()
+            } else {
+                None
+            };
+            if let Some(ref tb_ty) = tb_peek {
+                if let Some(unified) = ta.unify(tb_ty) {
+                    crate::tagged_enums::coerce_id(asm, &ta, &unified);
+                }
             }
             let tb = compile(l, asm, b, scope, locals)?;
-            if matches!(op, BinOp::Eq | BinOp::Ne)
-                && matches!(ta, Ty::Id(_, contract_syntax::IdCarrier::String))
-                && matches!(tb, Ty::Id(_, contract_syntax::IdCarrier::Number))
-            {
-                asm.call(Stdlib::ToString);
+            if matches!(op, BinOp::Eq | BinOp::Ne) {
+                if let Some(unified) = ta.unify(&tb) {
+                    crate::tagged_enums::coerce_id(asm, &tb, &unified);
+                }
             }
             asm.simple(match op {
                 BinOp::Add if ta.is_string() => Opcode::Concat,
@@ -749,12 +756,14 @@ fn compile_ternary(
 fn compile_opt_match(
     l: &mut Lowerer<'_>,
     asm: &mut Asm,
+    e: &Expr,
     subject: &Expr,
     var: &str,
     some: &Expr,
     none: &Expr,
     LocalScope { scope, locals }: LocalScope<'_>,
 ) -> Result<Ty, LowerError> {
+    let want = contract_types::infer(e, scope, &l.types.shapes).ok();
     let bound_ty = match compile(l, asm, subject, scope, locals)? {
         Ty::Option(t) => *t,
         _ => Ty::Unknown,
@@ -772,14 +781,20 @@ fn compile_opt_match(
         bound_ty,
     )]);
     let ta = compile(l, asm, some, &inner, locals)?;
+    if let Some(w) = &want {
+        crate::tagged_enums::coerce_id(asm, &ta, w);
+    }
     *locals -= 1;
     asm.drop_local();
     asm.jump(end);
     asm.place(is_none);
     asm.simple(Opcode::Pop);
     let tb = compile(l, asm, none, scope, locals)?;
+    if let Some(w) = &want {
+        crate::tagged_enums::coerce_id(asm, &tb, w);
+    }
     asm.place(end);
-    Ok(ta.unify(&tb).unwrap_or(Ty::Unknown))
+    Ok(want.unwrap_or_else(|| ta.unify(&tb).unwrap_or(Ty::Unknown)))
 }
 
 #[inline(never)]
@@ -858,6 +873,36 @@ fn record(
         asm.drop_local();
     }
     Ok(ty)
+}
+
+/// Compile a style binding expression, unwrapping an `Option<number|string>` into
+/// raw `number | string | none` so both `:state` clears and `T?` `none`-omitted
+/// attributes (`LLP 1216.000` D5 §2) leave bare `Value::None` on omission and the
+/// bare scalar value when present.
+pub(crate) fn style_code(
+    l: &mut Lowerer<'_>,
+    e: &Expr,
+    scope: &Scope,
+    locals: u16,
+) -> Result<(exact_plan::Code, Ty), LowerError> {
+    let mut asm = Asm::new();
+    let mut locals = locals;
+    let ty = compile(l, &mut asm, e, scope, &mut locals)?;
+    let out_ty = match &ty {
+        Ty::Option(inner)
+            if matches!(**inner, Ty::Number | Ty::String | Ty::Enum(_) | Ty::Unknown) =>
+        {
+            if !matches!(e, Expr::None(_)) {
+                let end = asm.label();
+                asm.jump_if_none(end);
+                asm.simple(Opcode::Unwrap);
+                asm.place(end);
+            }
+            (**inner).clone()
+        }
+        _ => ty,
+    };
+    Ok((l.b.code(asm), out_ty))
 }
 
 /// `sortBy(list, callback, direction?)` (@ref LLP 1116.016 §5): the list

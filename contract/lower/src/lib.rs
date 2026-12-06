@@ -1367,7 +1367,7 @@ impl<'a> Lowerer<'a> {
                     shorthands::computed_list(&a.name, &a.value, &|f| fns.get(f).map(|(_, b)| *b))?;
                     if let Some(sides) = shorthands::sides(&a.name, &a.value)? {
                         for (&row, value) in rows.iter().zip(sides) {
-                            let (code, ty) = self.typed_code(&value, scope, locals)?;
+                            let (code, ty) = expr::style_code(self, &value, scope, locals)?;
                             let side = Attr { value, ..a.clone() };
                             self.check_style(&side, &[row], &ty, font, scope)?;
                             bindings.push(style_row(row, code, a.written));
@@ -1407,7 +1407,7 @@ impl<'a> Lowerer<'a> {
                     )?;
                     self.typed_code(&wire_value, scope, locals)?.0
                 } else {
-                    let (code, ty) = self.typed_code(&a.value, scope, locals)?;
+                    let (code, ty) = expr::style_code(self, &a.value, scope, locals)?;
                     self.check_style(a, rows, &ty, font, scope)?;
                     code
                 };

@@ -73,6 +73,7 @@ pub(crate) fn read(
                 if !names.is_empty() {
                     file.uses.push(UseDecl {
                         names,
+                        namespace: None,
                         path: format!("./{subpath}/exact.json"),
                         span,
                     });

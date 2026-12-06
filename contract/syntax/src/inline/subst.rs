@@ -311,6 +311,7 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
                             })
                         })
                         .collect();
+                    let guard = arm.guard.as_ref().map(|g| subst_expr(g, s));
                     let body = subst_expr(&arm.body, s);
                     for _ in &arm.bindings {
                         s.leave();
@@ -318,6 +319,9 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
                     EnumMatchArm {
                         qualifier: arm.qualifier.clone(),
                         variant: arm.variant.clone(),
+                        or_variants: arm.or_variants.clone(),
+                        wildcard: arm.wildcard,
+                        guard,
                         bindings,
                         body,
                         span: arm.span,

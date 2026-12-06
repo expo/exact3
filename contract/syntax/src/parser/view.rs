@@ -35,25 +35,16 @@ impl Parser<'_> {
         Ok(out)
     }
 
-    fn required_view(&mut self, span: Span, construct: &str) -> R<Vec<Node>> {
-        let body = self.view_block()?;
-        if body.is_empty() {
-            return Err(SyntaxError {
-                id: "syntax-empty-block",
-                message: format!("`{construct}` needs a non-empty indented body"),
-                span,
-            });
-        }
-        Ok(body)
-    }
-
     /// `if cond`, with `else if` and `else` as an action's (@ref LLP 1116.015 D1).
     #[inline(never)]
     pub(super) fn node_if(&mut self, span: Span, out: &mut Vec<Node>) -> R<()> {
         self.next();
+        if self.at_ident("let") {
+            return self.node_if_let(span, out);
+        }
         let cond = self.expr()?;
         self.newline()?;
-        let then = self.required_view(span, "if")?;
+        let then = self.view_block_allow_empty(span, "if")?;
         let mut otherwise = Vec::new();
         if self.at_ident("else") {
             self.next();
@@ -67,7 +58,7 @@ impl Parser<'_> {
                 }
             } else {
                 self.after_else("if")?;
-                otherwise = self.required_view(span, "else")?;
+                otherwise = self.view_block_allow_empty(span, "else")?;
             }
         }
         self.record_extent(span);
@@ -132,6 +123,11 @@ impl Parser<'_> {
         self.next();
         let subject = self.expr()?;
         self.newline()?;
+        let legacy = matches!(self.peek_kind(), TokenKind::Indent)
+            && matches!(self.peek2(), TokenKind::Ident(w) if w == "case");
+        if !legacy && matches!(self.peek_kind(), TokenKind::Indent) {
+            return self.match_view_indented(subject, span, out);
+        }
         let mut some = None;
         let mut none = None;
         if matches!(self.peek_kind(), TokenKind::Indent) {
@@ -223,8 +219,12 @@ impl Parser<'_> {
         )
     }
     #[inline(never)]
-    pub(super) fn node_use(&mut self, word: String, span: Span, out: &mut Vec<Node>) -> R<()> {
+    pub(super) fn node_use(&mut self, mut word: String, span: Span, out: &mut Vec<Node>) -> R<()> {
         self.next();
+        if self.eat_punct(".") {
+            let (member, _) = self.ident()?;
+            word = format!("{word}.{member}");
+        }
         self.expect_punct("(")?;
         let args = self.named_args()?;
         self.newline()?;
@@ -243,7 +243,12 @@ impl Parser<'_> {
         self.next();
         let mut positional = Vec::new();
         let mut attrs = Vec::new();
-        self.attr_line(&mut positional, &mut attrs, false, Some((&word, span)))?;
+        let paren_call = self.at_paren_element_call(span);
+        if paren_call {
+            self.parse_paren_element_args(&word, span, &mut positional, &mut attrs)?;
+        } else {
+            self.attr_line(&mut positional, &mut attrs, false, Some((&word, span)))?;
+        }
         self.newline()?;
         let mut children = Vec::new();
         if matches!(self.peek_kind(), TokenKind::Indent) {
@@ -252,7 +257,7 @@ impl Parser<'_> {
             // begin with `name=`; a child never does (LLP 1035.005 D1).
             // So may a part's block, `::placeholder` (parts.rs).
             // And a state part's, `:disabled` (states.rs).
-            while self.at_continuation() || self.at_part() || self.at_state() {
+            while (!paren_call && self.at_continuation()) || self.at_part() || self.at_state() {
                 if self.at_part() {
                     self.part(&format!("`{word}`"), false, &mut attrs)?;
                     continue;
@@ -266,11 +271,9 @@ impl Parser<'_> {
             }
             children = self.view_rest()?;
         }
-        // LLP 1017.001's primary button argument is its visible text
-        // child, not a prop on the pressable itself. Keeping it as a
-        // real text node gives every host the same visible and
-        // accessible subtree.
-        if word == "button" && positional.len() == 1 {
+        // LLP 1017.001 / LLP 1216.000 D1: primary `button` and `link` positional
+        // argument is its visible text child, not a prop on the pressable itself.
+        if matches!(word.as_str(), "button" | "link") && positional.len() == 1 {
             if self.view_depth >= 256 {
                 return self.err("syntax-view-depth", "views nest more than 256 sites deep");
             }

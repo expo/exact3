@@ -263,6 +263,13 @@ impl Cx<'_, '_> {
                     self.written.push(si);
                     return Ok(());
                 }
+                if !super::checks::can_unify(slot, &t) {
+                    return err(
+                        "type-assign",
+                        super::enums::assignment_error(target, &self.ct.slots[si], expr, &t),
+                        *span,
+                    );
+                }
                 match self.ct.slots[si].unify(&t) {
                     Some(u) => {
                         self.ct.slots[si] = u;

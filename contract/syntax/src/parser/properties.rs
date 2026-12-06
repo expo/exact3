@@ -201,7 +201,7 @@ impl Parser<'_> {
             {
                 requires.push(p.requires_clause()?);
             } else {
-                body.push(p.stmt(action)?);
+                p.stmt_into(action, &mut body)?;
             }
             Ok(())
         })?;

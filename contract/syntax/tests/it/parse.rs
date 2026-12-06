@@ -265,15 +265,29 @@ fn a_template_expression_balances_match_braces_and_string_braces() {
 }
 
 #[test]
-fn a_template_literal_ends_on_its_own_line() {
-    // A `${…}` fragment never holds a line break: the literal that would
-    // carry one is refused before its expression is parsed.
-    let error = parse(
+fn multiline_template_joins_interpolation_and_refuses_unterminated() {
+    // LLP 1216.000 D1 §2: multiline template literals and multiline `${...}`
+    // expressions join across newlines cleanly, while an unclosed backtick is still refused.
+    let file = parse(
         "component A\n  state count = 1\n  state extra = 2\n  view\n    text `total ${count\n+ extra}`\n",
     )
-    .unwrap_err();
+    .unwrap();
+    let Node::Element { positional, .. } = &file.components[0].view[0] else {
+        panic!()
+    };
+    let Expr::Template(parts, _) = &positional[0] else {
+        panic!()
+    };
+    assert!(matches!(
+        &parts[1],
+        TemplatePart::Expr(Expr::Binary(BinOp::Add, ..))
+    ));
+
+    let error =
+        parse("component A\n  state count = 1\n  view\n    text `unterminated\n      line two\n")
+            .unwrap_err();
     assert_eq!(error.id, "syntax-unterminated-template", "{error}");
-    assert_eq!(error.span.line, 5, "{error}");
+    assert_eq!(error.span.line, 4, "{error}");
 }
 
 #[test]

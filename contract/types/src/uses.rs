@@ -191,6 +191,9 @@ fn walk_use(
                 let target_t = &types.components[target];
                 for (i, p) in target_c.props.iter().enumerate() {
                     let Some(arg) = args.iter().find(|a| a.name == p.name) else {
+                        if p.default.is_some() {
+                            continue;
+                        }
                         // At a use the root expands, a missing prop is expansion's refusal.
                         if !actions {
                             continue;

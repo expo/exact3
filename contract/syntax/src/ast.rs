@@ -404,8 +404,10 @@ pub struct SourceLine {
 /// LLP 1091 D1/D2); never anything else (`contract-no-imports`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct UseDecl {
-    /// The names, in order; at least one.
+    /// The names, in order; at least one unless `namespace` is set.
     pub names: Vec<UseName>,
+    /// Optional namespace alias (`use "./file.contract" as Alias`).
+    pub namespace: Option<String>,
     /// The file, relative to this one.
     pub path: String,
     /// Where.
@@ -619,7 +621,7 @@ impl Component {
         let missing = self
             .props
             .iter()
-            .filter(|prop| !args.iter().any(|arg| arg.name == prop.name))
+            .filter(|prop| prop.default.is_none() && !args.iter().any(|arg| arg.name == prop.name))
             .map(|prop| format!("`{}`", prop.name))
             .collect::<Vec<_>>()
             .join(", ");
@@ -748,6 +750,8 @@ pub struct Param {
     pub name: String,
     /// Type, when written (action parameters may omit it).
     pub ty: Option<TypeExpr>,
+    /// Optional default expression (`LLP 1216.000` D1/D3).
+    pub default: Option<Expr>,
     /// Where.
     pub span: Span,
 }
@@ -1383,8 +1387,14 @@ pub enum Expr {
 pub struct EnumMatchArm {
     /// Optional enum qualifier written before `.Variant`.
     pub qualifier: Option<String>,
-    /// Variant name.
+    /// Variant name (or `"_"` when `wildcard` is true).
     pub variant: String,
+    /// Additional `|` alternatives (`A | B => ...`).
+    pub or_variants: Vec<(Option<String>, String)>,
+    /// Whether this arm is a wildcard `_` catch-all.
+    pub wildcard: bool,
+    /// Optional `if guard` expression.
+    pub guard: Option<Expr>,
     /// Bound payload names in positional order.
     pub bindings: Vec<String>,
     /// Arm expression.
@@ -1405,7 +1415,7 @@ pub enum TemplatePart {
 impl Expr {
     pub(crate) fn expression_id(&self) -> Option<NonZeroU32> {
         match self {
-            Self::Let { .. } | Self::Typed(..) => None,
+            Self::Typed(..) => None,
             _ => self.site().expression,
         }
     }
@@ -1435,8 +1445,9 @@ impl Expr {
             | Expr::ParseId { span: s, .. }
             | Expr::EnumVariant { span: s, .. }
             | Expr::EnumMatch { span: s, .. }
-            | Expr::Arrow { span: s, .. } => s.expression = Some(id),
-            Expr::Let { .. } | Expr::Typed(..) => {
+            | Expr::Arrow { span: s, .. }
+            | Expr::Let { span: s, .. } => s.expression = Some(id),
+            Expr::Typed(..) => {
                 unreachable!("the parser emits authored expressions")
             }
         }

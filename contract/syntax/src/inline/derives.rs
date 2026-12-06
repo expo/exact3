@@ -315,6 +315,9 @@ impl Cx<'_> {
                     .map(|arm| EnumMatchArm {
                         qualifier: arm.qualifier.clone(),
                         variant: arm.variant.clone(),
+                        or_variants: arm.or_variants.clone(),
+                        wildcard: arm.wildcard,
+                        guard: arm.guard.as_ref().map(|g| self.place(g, bound, true)),
                         bindings: arm.bindings.clone(),
                         body: self.place(&arm.body, bound, true),
                         span: arm.span,
@@ -391,10 +394,17 @@ fn freshen(e: &Expr, fresh: &mut u32) -> Expr {
                             }
                         })
                         .collect();
+                    let guard = arm
+                        .guard
+                        .as_ref()
+                        .map(|g| renamed_locals(&freshen(g, fresh), &renamed));
                     let body = freshen(&arm.body, fresh);
                     EnumMatchArm {
                         qualifier: arm.qualifier.clone(),
                         variant: arm.variant.clone(),
+                        or_variants: arm.or_variants.clone(),
+                        wildcard: arm.wildcard,
+                        guard,
                         bindings,
                         body: renamed_locals(&body, &renamed),
                         span: arm.span,
@@ -537,6 +547,9 @@ fn map_children(e: &Expr, f: &mut dyn FnMut(&Expr) -> Expr) -> Expr {
                 .map(|arm| EnumMatchArm {
                     qualifier: arm.qualifier.clone(),
                     variant: arm.variant.clone(),
+                    or_variants: arm.or_variants.clone(),
+                    wildcard: arm.wildcard,
+                    guard: arm.guard.as_ref().map(|g| f(g)),
                     bindings: arm.bindings.clone(),
                     body: f(&arm.body),
                     span: arm.span,

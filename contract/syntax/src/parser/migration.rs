@@ -28,6 +28,8 @@ impl<'src> Parser<'src> {
             recovered: Vec::new(),
             hidden: Vec::new(),
             first_refused: false,
+            synth: 0,
+            bracket_depth: 0,
         }
     }
 

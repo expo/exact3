@@ -44,10 +44,16 @@ impl Parser<'_> {
         // Reset with each top-level declaration.
         self.in_block = block;
         let name = self.named_ident(span)?;
+        let header_props = if !block {
+            self.parse_component_header_params()?
+        } else {
+            Vec::new()
+        };
+        let has_header_props = !header_props.is_empty();
         self.newline()?;
         let mut c = Component {
             name,
-            props: Vec::new(),
+            props: header_props,
             injects: Vec::new(),
             provides: Vec::new(),
             slot: false,
@@ -107,27 +113,33 @@ impl Parser<'_> {
                     }
                     match w.as_str() {
                         "props" | "inject" => {
+                            if w == "props" && has_header_props {
+                                return self.err(
+                                    "syntax-duplicate-declaration",
+                                    "component already declares inline header parameters; remove either the header `(...)` or the `props` section",
+                                );
+                            }
                             self.next();
                             self.newline()?;
                             let list = self.block(|p| {
                                 let (name, span) = p.ident()?;
                                 p.expect_punct(":")?;
                                 let ty = p.type_expr()?;
-                                // A default such as `disabled: bool = false` must be
-                                // refused rather than silently accepted.
-                                if p.at_punct("=") {
+                                let default = if w == "props" && p.eat_punct("=") {
+                                    Some(p.expr()?)
+                                } else if p.at_punct("=") {
                                     return p.err(
                                         "syntax-expected-newline",
-                                        match w.as_str() {
-                                            "props" => format!("a prop has no default: pass `{name}=<value>` at every use, or declare `{name}: option<{ty}>`, pass `{name}=none` where it is unset, and read it as `match {name} {{ case some(v) => v, case none => <default> }}`"),
-                                            _ => format!("an inject has no default: a component above `provide`s `{name}`"),
-                                        },
+                                        format!("an inject has no default: a component above `provide`s `{name}`"),
                                     );
-                                }
+                                } else {
+                                    None
+                                };
                                 p.newline()?;
                                 Ok(Param {
                                     name,
                                     ty: Some(ty),
+                                    default,
                                     span,
                                 })
                             })?;
@@ -299,12 +311,20 @@ impl Parser<'_> {
                     None
                 };
                 self.expect_punct("=")?;
-                self.on_its_line(w)?;
-                let expr = self.expr()?;
+                let expr = if w == "derive"
+                    && matches!(self.peek_kind(), TokenKind::Newline)
+                    && matches!(self.peek2(), TokenKind::Indent)
+                {
+                    self.next();
+                    self.expr_block(t.span)?
+                } else {
+                    self.on_its_line(w)?;
+                    self.expr()?
+                };
                 let none = matches!(expr, Expr::None(_));
                 self.type_annotation(w, &name, if none { "as none" } else { "as" })?;
                 let persist = self.persist_word(w, &name)?;
-                self.newline()?;
+                self.line_end()?;
                 if let Some(span) = persist {
                     c.persist.push(Persist {
                         name: name.clone(),

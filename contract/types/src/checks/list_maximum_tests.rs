@@ -26,3 +26,39 @@ fn bounded_list_compatibility_is_directional_at_each_level() {
         }
     }
 }
+
+#[test]
+fn compatibility_preserves_unknowns_nested_types_and_action_wildcards() {
+    let atoms = vec![
+        Ty::Number,
+        Ty::String,
+        Ty::Bool,
+        Ty::Unit,
+        Ty::Unknown,
+        Ty::Record("A".into()),
+        Ty::Record("B".into()),
+        Ty::Action(vec![]),
+    ];
+    let mut types = atoms.clone();
+    for t in &atoms {
+        types.push(Ty::Option(Box::new(t.clone())));
+        types.push(Ty::List(Box::new(t.clone())));
+        types.push(Ty::Action(vec![t.clone()]));
+        types.push(Ty::Option(Box::new(Ty::List(Box::new(t.clone())))));
+        for u in &atoms {
+            types.push(Ty::Action(vec![t.clone(), u.clone()]));
+        }
+    }
+    for a in &types {
+        for b in &types {
+            if let Some(joined) = a.unify(b) {
+                assert!(can_unify(&joined, a), "{joined:?} <- {a:?}");
+                assert!(can_unify(&joined, b), "{joined:?} <- {b:?}");
+            } else {
+                assert!(!can_unify(a, b), "{a:?} / {b:?}");
+            }
+        }
+    }
+    assert!(can_unify(&Ty::Option(Box::new(Ty::Number)), &Ty::Number));
+    assert!(!can_unify(&Ty::Number, &Ty::Option(Box::new(Ty::Number))));
+}

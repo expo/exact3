@@ -192,6 +192,9 @@ impl Parser<'_> {
             arms.push(EnumMatchArm {
                 qualifier,
                 variant,
+                or_variants: Vec::new(),
+                wildcard: false,
+                guard: None,
                 bindings,
                 body,
                 span: arm_span,

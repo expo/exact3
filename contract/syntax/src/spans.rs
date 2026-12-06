@@ -140,13 +140,13 @@ structs! {
     SourceLine { key, words, span }
     ModuleDecl { name, declared, package, extension, kind, options, words, answers, args, raised, hold, budget, handler, live, request, sync, data_only, imported, view_only, substitute, span }
     PlatformWords { platform, package, words }
-    UseDecl { names, path, span }
+    UseDecl { names, namespace, path, span }
     UseName { name, alias, span }
     StyleDecl { name, attrs, span }
     ShapeDecl { name, fields, span }
     EnumDecl { name, variants, span }
     VariantDecl { name, fields, span }
-    EnumMatchArm { qualifier, variant, bindings, body, span }
+    EnumMatchArm { qualifier, variant, or_variants, wildcard, guard, bindings, body, span }
     Field { name, ty, span }
     Component { name, props, injects, provides, slot, states, persist, derives, resources,
         mutations, actions, tools, requires, properties, tasks, sequences, view, params, anatomy, members, span }
@@ -170,7 +170,7 @@ structs! {
     ResourceEach { item, list, key, span }
     Placeholder { source, args, span }
     MutationDecl { name, shape, mode, refreshes, then, span }
-    Param { name, ty, span }
+    Param { name, ty, default, span }
     Action { name, params, requires, body, span }
     Task { name, kind, gate, key, timer, options, span }
     Attr { name, value, span, written }

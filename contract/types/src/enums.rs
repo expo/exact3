@@ -50,6 +50,9 @@ fn accepts(
     match (want, expr) {
         (Ty::Enum(values), Expr::Str(value, _)) => values.contains(value),
         (Ty::Option(inner), Expr::Some(value, _)) => child(inner, value, scope),
+        (Ty::Option(inner), _) if !matches!(have, Ty::Option(_) | Ty::Unknown) => {
+            accepts(inner, expr, have, scope, shapes, writer)
+        }
         (Ty::BoundedList(_, max), Expr::List(values, _)) if values.len() > *max as usize => false,
         (Ty::List(inner) | Ty::BoundedList(inner, _), Expr::List(values, _)) => {
             values.iter().all(|value| {

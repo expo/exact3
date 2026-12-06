@@ -500,15 +500,28 @@ impl<'a> Lowerer<'a> {
             );
         };
         let mut codes = Vec::with_capacity(def.component.props.len());
-        for prop in &def.component.props {
-            let Some(arg) = args.iter().find(|a| a.name == prop.name) else {
-                return err(
-                    "lower-missing-prop",
-                    format!("missing prop `{}` on `{name}`", prop.name),
-                    span,
-                );
+        for (pi, prop) in def.component.props.iter().enumerate() {
+            let value = match args.iter().find(|a| a.name == prop.name) {
+                Some(arg) => &arg.value,
+                None => match &prop.default {
+                    Some(default_expr) => default_expr,
+                    None => {
+                        return err(
+                            "lower-missing-prop",
+                            format!("missing prop `{}` on `{name}`", prop.name),
+                            span,
+                        );
+                    }
+                },
             };
-            codes.push(self.expr_code(&arg.value, scope, locals)?);
+            let want = self.types.components[def.ci].props.get(pi).cloned();
+            let mut asm = exact_plan::asm::Asm::new();
+            let mut local_count = locals;
+            let have = crate::expr::compile(self, &mut asm, value, scope, &mut local_count)?;
+            if let Some(w) = &want {
+                crate::tagged_enums::coerce_id(&mut asm, &have, w);
+            }
+            codes.push(self.b.code(asm));
         }
         self.b.component_use(
             ComponentUsesRow {

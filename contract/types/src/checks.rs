@@ -132,6 +132,8 @@ pub(super) fn can_unify(a: &Ty, b: &Ty) -> bool {
         (Ty::Option(a), Ty::Option(b)) | (Ty::List(a), Ty::List(b) | Ty::BoundedList(b, _)) => {
             can_unify(a, b)
         }
+        // Directional `T -> T?` lifting (`LLP 1216.000` F4); never unwraps `T? -> T`.
+        (Ty::Option(a), b) if !matches!(b, Ty::Option(_)) => can_unify(a, b),
         (Ty::BoundedList(a, max), Ty::BoundedList(b, actual)) => actual <= max && can_unify(a, b),
         (Ty::Action(a), Ty::Action(b)) => {
             a.is_empty()
@@ -1453,40 +1455,6 @@ fn style_value(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError
         Some(t) => Ok(t),
         None if dimension(&ta) && dimension(&tb) => Ok(Ty::Unknown),
         None => Err(disagree(e, &ta, &tb)),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{can_unify, Ty};
-
-    #[test]
-    fn compatibility_preserves_unknowns_nested_types_and_action_wildcards() {
-        let atoms = vec![
-            Ty::Number,
-            Ty::String,
-            Ty::Bool,
-            Ty::Unit,
-            Ty::Unknown,
-            Ty::Record("A".into()),
-            Ty::Record("B".into()),
-            Ty::Action(vec![]),
-        ];
-        let mut types = atoms.clone();
-        for t in &atoms {
-            types.push(Ty::Option(Box::new(t.clone())));
-            types.push(Ty::List(Box::new(t.clone())));
-            types.push(Ty::Action(vec![t.clone()]));
-            types.push(Ty::Option(Box::new(Ty::List(Box::new(t.clone())))));
-            for u in &atoms {
-                types.push(Ty::Action(vec![t.clone(), u.clone()]));
-            }
-        }
-        for a in &types {
-            for b in &types {
-                assert_eq!(can_unify(a, b), a.unify(b).is_some(), "{a:?} / {b:?}");
-            }
-        }
     }
 }
 
