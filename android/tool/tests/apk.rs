@@ -2,6 +2,8 @@
 include!("../src/tool.rs");
 #[path = "../src/delivery_fixture.rs"]
 mod delivery_fixture;
+#[path = "fixtures/modules.rs"]
+mod modules_fixture;
 
 use std::{collections::BTreeMap, fs, path::PathBuf, time::Instant};
 
@@ -405,6 +407,7 @@ fn optional_hello_plans(
                 app: &source,
                 ceiling,
                 delivery: None,
+                modules: Vec::new(),
             };
             build::build_with(Product::Hello, &directory, inputs, link)
         };
@@ -551,6 +554,7 @@ fn hourly_builds_an_opted_in_hello_against_its_delivery_row() {
         app: &source,
         ceiling: ledger.delivery_ceiling(),
         delivery,
+        modules: Vec::new(),
     };
     let sizes = build::build_with(
         Product::Hello,
@@ -565,6 +569,44 @@ fn hourly_builds_an_opted_in_hello_against_its_delivery_row() {
     assert!(
         sizes.plan > bootstrap,
         "the bootstrap is counted with the plan"
+    );
+}
+
+/// An APK built with a resolved notifications `local` slice carries its delivery receiver,
+/// unexported, in the binary manifest `aapt2` linked into the signed APK.
+#[test]
+#[ignore = "requires the Android SDK and JDK"]
+fn hourly_links_module_manifest_fragments_into_the_apk() {
+    let workspace = workspace().unwrap();
+    let output = std::env::var_os("CARGO_TARGET_DIR")
+        .map(|target| workspace.join(target))
+        .unwrap_or_else(std::env::temp_dir);
+    let scratch = tempfile::tempdir_in(output).unwrap();
+    let modules = modules_fixture::notifications_local();
+    build(Product::Reference, scratch.path(), &modules).unwrap();
+    let sdk = sdk::Sdk::resolve(&workspace, false).unwrap();
+    let apk = scratch.path().join(Product::Reference.apk_name());
+    let tree = sdk::run(
+        sdk.command(&sdk.aapt2)
+            .args(["dump", "xmltree", "--file", "AndroidManifest.xml"])
+            .arg(&apk),
+        "dump the APK manifest",
+    )
+    .unwrap();
+    let elements: Vec<&str> = tree.split("E: ").collect();
+    let receiver = elements
+        .iter()
+        .find(|element| {
+            element.starts_with("receiver") && element.contains(modules_fixture::RECEIVER)
+        })
+        .unwrap_or_else(|| panic!("no delivery receiver in the APK manifest:\n{tree}"));
+    assert!(
+        receiver.contains("android:exported(0x01010010)=false"),
+        "{receiver}"
+    );
+    assert!(
+        tree.contains("android.permission.POST_NOTIFICATIONS"),
+        "{tree}"
     );
 }
 
@@ -749,6 +791,7 @@ fn hourly_builds_and_verifies_both_apks() {
         app: Path::new("apps/hello/app.contract"),
         ceiling: ledger.ceiling(Product::Hello),
         delivery: None,
+        modules: Vec::new(),
     };
     let error =
         build::build_with(Product::Hello, scratch.path(), shipped(), old_hello_recipe).unwrap_err();

@@ -437,6 +437,10 @@ pub(super) fn declared_solvers<const SELECT: u32>(p: &Plan) -> (bool, bool) {
         "grid" => grid = true,
         _ => flex |= flexes(word),
     });
+    grid |= p
+        .nodes
+        .iter()
+        .any(|n| crate::sites::table_part(p, &n).is_some());
     if known.is_some() {
         (flex, grid)
     } else {

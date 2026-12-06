@@ -139,7 +139,7 @@ impl<E: SignInEdge> SignInNativeHost<E> {
             None,
         )?;
         if !matches!(admission, Admission::Acquired(_) | Admission::Inherited(_)) {
-            door.cancel_call(ctx.request_id);
+            door.cancel_call(coords, ctx.request_id);
             return Err(DoorError::Busy {
                 resource: "apple-sheet".into(),
             });
@@ -176,7 +176,7 @@ impl<E: SignInEdge> SignInNativeHost<E> {
             None,
         )?;
         if !matches!(admission, Admission::Acquired(_) | Admission::Inherited(_)) {
-            door.cancel_call(ctx.request_id);
+            door.cancel_call(coords, ctx.request_id);
             return Err(DoorError::Busy {
                 resource: "apple-sheet".into(),
             });
@@ -225,7 +225,7 @@ impl<E: SignInEdge> SignInNativeHost<E> {
             None,
         )?;
         if !matches!(admission, Admission::Acquired(_) | Admission::Inherited(_)) {
-            door.cancel_call(ctx.request_id);
+            door.cancel_call(coords, ctx.request_id);
             return Err(DoorError::Busy {
                 resource: "google-sheet".into(),
             });

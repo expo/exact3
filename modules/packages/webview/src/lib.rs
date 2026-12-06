@@ -10,6 +10,9 @@
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
+mod adapter_tests;
+pub mod native;
+#[cfg(test)]
 mod tests;
 
 use exact_module_door::SessionGrants;
@@ -22,8 +25,39 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const PACKAGE_ID: &str = "@exact/webview";
+
+/// Implementation files of each native slice, relative to the package directory and
+/// declared in the slice's `AdapterSources`. Both slices of a target share its profile
+/// helpers, so a standalone build of either slice compiles them.
+pub const ANDROID_EMBED_SOURCES: [&str; 2] = [
+    "android/ExactWebView.kt",
+    "android/ExactWebViewProfileHelpers.kt",
+];
+pub const ANDROID_PARTITIONED_SOURCES: [&str; 2] = [
+    "android/ExactWebViewPartitioned.kt",
+    "android/ExactWebViewProfileHelpers.kt",
+];
+pub const IOS_EMBED_SOURCES: [&str; 2] = [
+    "swift/ExactWebView.swift",
+    "swift/ExactWebViewProfileHelpers.swift",
+];
+pub const IOS_PARTITIONED_SOURCES: [&str; 2] = [
+    "swift/ExactWebViewPartitioned.swift",
+    "swift/ExactWebViewProfileHelpers.swift",
+];
+
+fn adapter_sources(target: Target, paths: &[&str]) -> BundleContribution {
+    BundleContribution::AdapterSources {
+        target,
+        paths: paths.iter().map(|p| (*p).into()).collect(),
+    }
+}
 pub const GRANT_ATTACH: &str = "webview.partition.attach";
 pub const GRANT_ADMIN: &str = "webview.partition.admin";
+
+/// Declared refusal of the `partitioned` slice on Web (LLP 1209.003 D1 row 8,
+/// LLP 1172.008.000 §3.1). The `embed` slice stays supported there.
+pub const WEB_PARTITIONED_REFUSAL: &str = "Web sandboxed iframes expose no persistent storage partitions or partition administration (LLP 1209.003 D1).";
 
 /// Stable persistent partition identity surviving relaunch (LLP 1172.008.000 §3.1).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -76,6 +110,8 @@ pub enum WebViewError {
         expected: String,
         actual: String,
     },
+    NavigationBlocked(String),
+    DeclaredRefusal(String),
     Destroyed,
     Io(String),
 }
@@ -417,7 +453,13 @@ pub fn schema() -> ModuleSchema {
                 shared_rust_core: Some("exact-pkg-webview".into()),
                 host_services: vec![],
                 grants: vec![],
-                contributions: vec![],
+                contributions: vec![
+                    BundleContribution::AndroidPermission {
+                        name: "android.permission.INTERNET".into(),
+                    },
+                    adapter_sources(Target::Android, &ANDROID_EMBED_SOURCES),
+                    adapter_sources(Target::Ios, &IOS_EMBED_SOURCES),
+                ],
                 required_config_keys: vec![],
                 doc: "Basic embedded WebView surface.".into(),
             },
@@ -434,7 +476,10 @@ pub fn schema() -> ModuleSchema {
                         name: GRANT_ADMIN.into(),
                     },
                 ],
-                contributions: vec![],
+                contributions: vec![
+                    adapter_sources(Target::Android, &ANDROID_PARTITIONED_SOURCES),
+                    adapter_sources(Target::Ios, &IOS_PARTITIONED_SOURCES),
+                ],
                 required_config_keys: vec![],
                 doc: "Persistent (appId, partitionId) storage and cross-session partition admin."
                     .into(),
@@ -475,9 +520,12 @@ pub fn schema() -> ModuleSchema {
                     target: Target::Web,
                     supported: true,
                     min_os: None,
-                    refusal_reason: None,
+                    refusal_reason: Some(WEB_PARTITIONED_REFUSAL.into()),
                     binding: Some("SandboxedIframe".into()),
-                    predicates: vec![],
+                    predicates: vec![SupportPredicate {
+                        field: SLICE_PREDICATE.into(),
+                        allowed_values: vec!["embed".into()],
+                    }],
                     receipt_class: ReceiptClass::Unattended,
                 },
                 TargetSupport {
@@ -655,10 +703,17 @@ impl L1Reducer for WebViewReducer {
         &self,
         state: &ReducerState,
         input: &ReducerInput,
-        _env: &StepEnv,
+        env: &StepEnv,
     ) -> (ReducerState, Vec<ReducerEffect>) {
         let mut next = state.clone();
         match input {
+            ReducerInput::Call { request_id, .. } if env.target == Target::Web => (
+                next,
+                vec![ReducerEffect::Reply {
+                    request_id: *request_id,
+                    result: Err(WEB_PARTITIONED_REFUSAL.into()),
+                }],
+            ),
             ReducerInput::Call {
                 request_id,
                 operation,

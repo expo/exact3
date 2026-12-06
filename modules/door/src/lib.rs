@@ -933,14 +933,7 @@ impl ModuleDoor {
                             if let Some(removed) = self.pending_calls.remove(&request_id) {
                                 self.resolved_calls.insert(request_id);
                                 if let Some(lease) = removed.lease {
-                                    for (_, req_id, new_lease) in
-                                        self.leases.release(coordinators, lease, false)
-                                    {
-                                        if let Some(pending) = self.pending_calls.get_mut(&req_id) {
-                                            pending.lease = Some(new_lease);
-                                        }
-                                        woken.push((req_id, new_lease));
-                                    }
+                                    woken = self.release_lease(coordinators, lease, false);
                                 }
                             }
                             self.trace.push(DoorTraceEvent::CallRefused {
@@ -986,15 +979,10 @@ impl ModuleDoor {
             return Err(DoorError::DuplicateResolution { request_id });
         };
         self.resolved_calls.insert(request_id);
-        let mut woken_requests = Vec::new();
-        if let Some(lease) = call.lease {
-            for (_, req_id, new_lease) in self.leases.release(coordinators, lease, mutated) {
-                if let Some(pending) = self.pending_calls.get_mut(&req_id) {
-                    pending.lease = Some(new_lease);
-                }
-                woken_requests.push((req_id, new_lease));
-            }
-        }
+        let woken_requests = match call.lease {
+            Some(lease) => self.release_lease(coordinators, lease, mutated),
+            None => Vec::new(),
+        };
         self.trace.push(DoorTraceEvent::CallCompleted {
             request_id,
             package_id: call.package_id,
@@ -1004,12 +992,43 @@ impl ModuleDoor {
     }
 
     /// Cancels a call immediately without acquiring any held resource lease (LLP 1172.008 E2, E9).
-    pub fn cancel_call(&mut self, request_id: u64) -> bool {
-        let removed_waiter = self.leases.cancel_without_lease(request_id);
-        self.pending_calls.remove(&request_id);
+    /// A queued call leaves the queue. A call that already holds a lease, including one granted
+    /// from the queue that its host has not yet run, releases it here: a cancelled call is
+    /// never completed, so nothing else would. Returns the queued calls that release wakes,
+    /// as `complete_call` does; the caller runs them.
+    pub fn cancel_call(
+        &mut self,
+        coordinators: &mut HostCoordinatorRegistry,
+        request_id: u64,
+    ) -> Vec<(u64, LeaseId)> {
+        self.leases.cancel_without_lease(request_id);
+        let held = self
+            .pending_calls
+            .remove(&request_id)
+            .and_then(|call| call.lease);
         self.trace
             .push(DoorTraceEvent::CallCancelled { request_id });
-        removed_waiter
+        match held {
+            Some(lease) => self.release_lease(coordinators, lease, false),
+            None => Vec::new(),
+        }
+    }
+
+    /// Releases `lease` and hands each lease it frees to the queued call it was granted to.
+    fn release_lease(
+        &mut self,
+        coordinators: &mut HostCoordinatorRegistry,
+        lease: LeaseId,
+        mutated: bool,
+    ) -> Vec<(u64, LeaseId)> {
+        let mut woken = Vec::new();
+        for (_, req_id, new_lease) in self.leases.release(coordinators, lease, mutated) {
+            if let Some(pending) = self.pending_calls.get_mut(&req_id) {
+                pending.lease = Some(new_lease);
+            }
+            woken.push((req_id, new_lease));
+        }
+        woken
     }
 
     /// Creates a stamped callback authority handle bound to `(session, generation, owner, lease_id)` (E4, E9).
@@ -1203,11 +1222,7 @@ impl ModuleDoor {
         self.resolved_calls.insert(request_id);
         match call.lease {
             Some(lease) => {
-                for (_, req_id, new_lease) in self.leases.release(coordinators, lease, false) {
-                    if let Some(pending) = self.pending_calls.get_mut(&req_id) {
-                        pending.lease = Some(new_lease);
-                    }
-                }
+                self.release_lease(coordinators, lease, false);
             }
             // A call still queued for its lease leaves the queue, so it is never granted one.
             None => {
@@ -1225,6 +1240,14 @@ impl ModuleDoor {
 
     pub fn pending_call_count(&self) -> usize {
         self.pending_calls.len()
+    }
+
+    /// Whether `request_id` is a live call holding `lease`: a woken waiter its host has
+    /// neither run nor cancelled. A woken entry that fails this needs no runner.
+    pub fn holds_grant(&self, request_id: u64, lease: LeaseId) -> bool {
+        self.pending_calls
+            .get(&request_id)
+            .is_some_and(|call| call.lease == Some(lease))
     }
 
     pub fn trace(&self) -> &[DoorTraceEvent] {

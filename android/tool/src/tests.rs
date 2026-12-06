@@ -233,9 +233,9 @@ fn android_piece_ceilings_are_independent() {
     let table: toml::Value = toml::from_str(include_str!("../../../pieces.toml")).unwrap();
     let pieces = table["piece"].as_array().unwrap();
     for (path, bound, un_grown) in [
-        // Opt-in delivery and gesture commits grow android (LLP 1172.014, LLP 1215.003).
+        // Opt-in delivery and gesture commits grow android (LLP 1172.014, LLP 1215.003); module manifests grow the tool's.
         ("android", 2636, false),
-        ("android/tool", 1568, false),
+        ("android/tool", 1582, false),
         ("android/hello", 85, true),
         ("android/shell", 3496, true),
     ] {
@@ -434,4 +434,41 @@ fn seeded_delivery_asset_and_exports_are_admitted_only_when_selected() {
     assert!(error.contains("ExactDelivery_nativeOpen"), "{error}");
     println!("seed refused: {error}");
     assert!(crate::verify::exports(&plain_exports, true).is_err());
+}
+
+#[test]
+fn resolved_module_slices_join_the_linked_manifest() {
+    use crate::modules_fixture::{notifications_local, RECEIVER};
+    let manifest = crate::activity::manifest(Product::Reference, &notifications_local()).unwrap();
+    let element = receiver(&manifest, RECEIVER).unwrap();
+    assert!(element.contains(r#"android:exported="false""#), "{element}");
+    assert!(manifest
+        .contains(r#"<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />"#));
+    // Hello reaches no module, so its Activity's manifest is linked unchanged.
+    let hello = crate::activity::manifest(Product::Hello, &[]).unwrap();
+    assert!(!hello.contains("<receiver") && !hello.contains("<uses-permission"));
+}
+
+#[test]
+fn seeded_manifest_without_the_slice_contributions_is_refused() {
+    use crate::modules_fixture::RECEIVER;
+    let manifest = crate::activity::manifest(Product::Reference, &[]).unwrap();
+    assert!(receiver(&manifest, RECEIVER).is_err());
+}
+
+/// The `<receiver>` element naming `class` inside the manifest's `<application>`.
+fn receiver<'a>(manifest: &'a str, class: &str) -> Result<&'a str> {
+    let missing = || format!("the manifest registers no receiver {class}:\n{manifest}");
+    let open = manifest.find("<application").ok_or_else(missing)?;
+    let close = open
+        + manifest[open..]
+            .find("</application>")
+            .ok_or_else(missing)?;
+    let application = &manifest[open..close];
+    let name = application
+        .find(&format!(r#"android:name="{class}""#))
+        .ok_or_else(missing)?;
+    let start = application[..name].rfind("<receiver").ok_or_else(missing)?;
+    let end = start + application[start..].find("/>").ok_or_else(missing)?;
+    Ok(&application[start..end])
 }

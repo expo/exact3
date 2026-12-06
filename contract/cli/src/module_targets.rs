@@ -107,18 +107,30 @@ fn check_target_with(
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
     let mut seen = BTreeSet::new();
+    let mut reported = BTreeSet::new();
     let mut errors = Vec::new();
     let saved = std::cell::LazyCell::new(|| encoded_use(plan, input).unwrap_or_default());
-    for (pkg, name, _, digest) in
-        reached(plan).filter(|(pkg, _, _, digest)| seen.insert((*pkg, *digest)))
+    // Each reached slice is checked: a package can be admitted on a target while one of
+    // its slices is refused there. A package-wide finding is reported once.
+    for (pkg, name, slice, digest) in
+        reached(plan).filter(|(pkg, _, slice, digest)| seen.insert((*pkg, *slice, *digest)))
     {
         let (id, message) = match declaration(pkg, digest)
             .filter(|d| d["kind"] == "module-schema" && d["name"] == pkg)
         {
             Some(decl) => {
-                let Some(why) = decl["targetRefusals"][target].as_str() else { continue };
-                ("contract-module-target-unsupported", format!("`{pkg}` is not supported on `{target}`: {why}"))
+                if let Some(why) = decl["targetRefusals"][target].as_str() {
+                    if !reported.insert((pkg, digest)) {
+                        continue;
+                    }
+                    ("contract-module-target-unsupported", format!("`{pkg}` is not supported on `{target}`: {why}"))
+                } else if let Some(why) = decl["slices"][slice]["targetRefusals"][target].as_str() {
+                    ("contract-module-target-unsupported", format!("`{pkg}` slice `{slice}` is not supported on `{target}`: {why}"))
+                } else {
+                    continue;
+                }
             }
+            None if !reported.insert((pkg, digest)) => continue,
             None => ("contract-use-standard-unavailable", format!("cannot verify `{pkg}`'s compiled declaration; restore it or rebuild from source")),
         };
         let location = match sources {

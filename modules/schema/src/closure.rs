@@ -411,7 +411,7 @@ pub fn solve_closure(
 
             let target_support = provider.targets.iter().find(|t| t.target == plan.target);
             match target_support {
-                Some(ts) if ts.supported => {}
+                Some(ts) if ts.refusal_for_slice(slice_name).is_none() => {}
                 Some(ts) => {
                     errors.push(ClosureError {
                         code: "module.closure.declared-refusal",

@@ -94,6 +94,9 @@
   },
   "slices": {
     "local": {
+      "androidManifestFragments": [
+        "android/AndroidManifest.xml"
+      ],
       "androidPermissions": [
         "android.permission.POST_NOTIFICATIONS"
       ],

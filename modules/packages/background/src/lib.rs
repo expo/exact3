@@ -6,6 +6,9 @@
 //! idempotent `Durable` transfers, and per-hop redirect `net.fetch` grant validation.
 #![forbid(unsafe_code)]
 
+pub mod native;
+#[cfg(all(test, target_os = "macos"))]
+mod swift_tests;
 #[cfg(test)]
 mod tests;
 
@@ -36,9 +39,11 @@ pub struct SyncRegistration {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackgroundError {
+    Destroyed,
     RedirectGrantDenied { hop: usize, url: String },
     InvalidRedirectUrl { hop: usize, url: String },
     InvalidConstraint(String),
+    UnknownTask(String),
 }
 
 /// Validates EVERY redirect hop URL against the session's `net.fetch` origin grants
@@ -122,7 +127,28 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "background.sync".into(),
                 }],
-                contributions: vec![],
+                contributions: vec![
+                    BundleContribution::AndroidPermission {
+                        name: "android.permission.ACCESS_NETWORK_STATE".into(),
+                    },
+                    BundleContribution::AndroidPermission {
+                        name: "android.permission.RECEIVE_BOOT_COMPLETED".into(),
+                    },
+                    // One entry per array element: each task id is its own BGTaskScheduler
+                    // identifier, listed by the app through the named build setting.
+                    BundleContribution::InfoPlist {
+                        key: "BGTaskSchedulerPermittedIdentifiers".into(),
+                        value: "$(EXACT_BACKGROUND_TASK_IDENTIFIERS)".into(),
+                    },
+                    BundleContribution::InfoPlist {
+                        key: "UIBackgroundModes".into(),
+                        value: "fetch".into(),
+                    },
+                    BundleContribution::InfoPlist {
+                        key: "UIBackgroundModes".into(),
+                        value: "processing".into(),
+                    },
+                ],
                 required_config_keys: vec![],
                 doc: "Scheduled background sync registration.".into(),
             },

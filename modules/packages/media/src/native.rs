@@ -214,7 +214,7 @@ impl<E: MediaEdge> MediaNativeHost<E> {
             None,
         )?;
         if !matches!(admission, Admission::Acquired(_) | Admission::Inherited(_)) {
-            door.cancel_call(ctx.request_id);
+            door.cancel_call(coords, ctx.request_id);
             return Err(DoorError::Busy {
                 resource: "microphone".into(),
             });
@@ -287,7 +287,7 @@ impl<E: MediaEdge> MediaNativeHost<E> {
             None,
         )?;
         if !matches!(admission, Admission::Acquired(_) | Admission::Inherited(_)) {
-            door.cancel_call(ctx.request_id);
+            door.cancel_call(coords, ctx.request_id);
             return Err(DoorError::Busy {
                 resource: "camera".into(),
             });

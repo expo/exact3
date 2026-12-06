@@ -144,8 +144,8 @@ step with a large budget | * | layout/api/src/job.rs:1141
 commit_txn with a large budget | * | layout/api/src/incremental/rollback.rs:17
 rollback_txn with a large budget | * | layout/api/src/incremental/rollback.rs:93
 LayoutReleases::step with a large budget | * | layout/api/src/retirement.rs:75
-core driver: commit_step with a large budget | * | engine/core-layout/src/lib.rs:393
-core driver: rollback_step with a large budget | * | engine/core-layout/src/lib.rs:418
+core driver: commit_step with a large budget | * | engine/core-layout/src/lib.rs:398
+core driver: rollback_step with a large budget | * | engine/core-layout/src/lib.rs:424
 paint_order | * | layout/api/src/paint.rs:54
 sticky_constraints | * | layout/api/src/sticky.rs:104
 state_text | * | layout/api/src/incremental/state.rs:22
@@ -204,14 +204,14 @@ core driver: unmount | depth | layout/api/src/incremental.rs:847
 core driver: unmount | roots | engine/core-layout/src/unmount.rs:34
 core driver: unmount | * | layout/api/src/style/order.rs:90
 core driver: place_before | * | layout/api/src/style/order.rs:90
-core driver: set_text | held | engine/core-layout/src/lib.rs:661
-core driver: set_text | chars lines | engine/core-layout/src/lib.rs:1078
-core driver: set_kind | * | engine/core-layout/src/lib.rs:1127
-core driver: mount | chars lines | engine/core-layout/src/lib.rs:857
-core driver: drop of a flush | held | engine/core-layout/src/lib.rs:1284
+core driver: set_text | held | engine/core-layout/src/lib.rs:673
+core driver: set_text | chars lines | engine/core-layout/src/lib.rs:1095
+core driver: set_kind | * | engine/core-layout/src/lib.rs:1144
+core driver: mount | chars lines | engine/core-layout/src/lib.rs:869
+core driver: drop of a flush | held | engine/core-layout/src/lib.rs:1270
 core driver: poll of a flush | chars lines shaping | engine/core/src/layout_seam.rs:244
 core driver: mount | depth | layout/api/src/incremental/children.rs:451
-core driver: mount | * | engine/core-layout/src/lib.rs:952
+core driver: mount | * | engine/core-layout/src/lib.rs:964
 ";
 
 /// The lines of `SITES`: a call's name, the worlds and the site.

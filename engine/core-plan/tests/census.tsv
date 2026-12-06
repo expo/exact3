@@ -26,7 +26,7 @@ plan	product-tabs	app	0	0
 plan	shop	app	4	26	layout.image-paint-order=8 list.row-image=2 node.Image=8 prop.imageSource=8
 plan	studio	app	0	0
 plan	studio	whole.contract	0	0
-plan	web-fixture	app	10	32	handlers.event.submit=1 layout.image-paint-order=3 node.Head=8 node.Image=3 prop.imageSource=3 regions.arm-shape=1 value.prop.semanticTag.table=1 value.prop.semanticTag.td=6 value.prop.semanticTag.th=2 value.prop.semanticTag.tr=4
+plan	web-fixture	app	6	19	handlers.event.submit=1 layout.image-paint-order=3 node.Head=8 node.Image=3 prop.imageSource=3 regions.arm-shape=1
 plan	web-fixture/back-hint	app	0	0
 plan	web-fixture/clock	app	0	0
 plan	web-fixture/counter	app	0	0
@@ -533,10 +533,6 @@ used	types.kind.option	48
 used	types.kind.record	370
 used	types.kind.string	85
 used	value.prop.datetime	10
-used	value.prop.semanticTag.table	1
-used	value.prop.semanticTag.td	6
-used	value.prop.semanticTag.th	2
-used	value.prop.semanticTag.tr	4
 used	value.prop.type	1
 used	value.style.background_color	10
 used	value.style.border_color_bottom	8
@@ -616,10 +612,8 @@ missing	value.style.max_width	1	8
 missing	value.style.row_gap	1	8
 missing	surfaces.mode.positional	1	7
 missing	prop.popover	1	6
-missing	value.prop.semanticTag.td	1	6
 missing	style.position_area	1	4
 missing	table.hatches	1	4
-missing	value.prop.semanticTag.tr	1	4
 missing	header.snapshot_entry	1	3
 missing	style.color_scheme	1	3
 missing	table.icons	1	3
@@ -632,7 +626,6 @@ missing	resource.exactTime	1	2
 missing	send.endActivity	1	2
 missing	send.startActivity	1	2
 missing	style-binding.computed	1	2
-missing	value.prop.semanticTag.th	1	2
 missing	completion.exactActivities	1	1
 missing	completion.exactDelivery	1	1
 missing	completion.updateActivity	1	1
@@ -646,7 +639,6 @@ missing	style-binding.control-inheritance	1	1
 missing	style.accent_color	1	1
 missing	style.touch_action	1	1
 missing	style.transition	1	1
-missing	value.prop.semanticTag.table	1	1
 missing	value.prop.type	1	1
 missing	value.style.height	1	1
 missing	value.style.left	1	1

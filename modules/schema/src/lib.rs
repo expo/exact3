@@ -3,6 +3,7 @@
 //! (LLP 1172.008 E1, E2, E3, E4, E7, E8, E10, E11, E13, E14).
 #![forbid(unsafe_code)]
 
+pub mod android;
 pub mod closure;
 pub mod codegen;
 pub mod digest;
@@ -443,6 +444,20 @@ pub enum BundleContribution {
     AppIntentsMetadata {
         module_name: String,
     },
+    /// The implementation files a slice compiles from on `target`, relative to the
+    /// package directory. A standalone build of the slice compiles exactly these with the
+    /// slice's generated interface, and its `target_impl_digest` hashes exactly these.
+    AdapterSources {
+        target: Target,
+        paths: Vec<String>,
+    },
+    /// An Android library manifest, at `path` in the package directory, whose
+    /// `<application>` children join the application manifest of an app that links the
+    /// slice ([`android::assemble_android_manifest`]).
+    AndroidManifestFragment {
+        path: String,
+        xml: String,
+    },
 }
 
 /// Optional predicate narrowing support on a target (never a Cartesian product, LLP 1172.008 E7).
@@ -467,6 +482,21 @@ pub struct TargetSupport {
     pub predicates: Vec<SupportPredicate>,
     #[serde(default = "default_receipt_class")]
     pub receipt_class: ReceiptClass,
+}
+
+/// Predicate field naming the slices a supported target serves. Any other slice is a
+/// declared refusal on that target, carrying the row's `refusal_reason` (LLP 1172.008 E7).
+pub const SLICE_PREDICATE: &str = "slice";
+
+impl TargetSupport {
+    /// The declared refusal reason for `slice` on this target, or `None` when it is served.
+    pub fn refusal_for_slice(&self, slice: &str) -> Option<String> {
+        let excluded = self
+            .predicates
+            .iter()
+            .any(|p| p.field == SLICE_PREDICATE && !p.allowed_values.iter().any(|v| v == slice));
+        (!self.supported || excluded).then(|| self.refusal_reason.clone().unwrap_or_default())
+    }
 }
 
 const fn default_receipt_class() -> ReceiptClass {
@@ -496,6 +526,18 @@ pub struct SliceDecl {
     pub required_config_keys: Vec<String>,
     #[serde(default)]
     pub doc: String,
+}
+
+impl SliceDecl {
+    /// The implementation files the slice declares for `target`, if it declares them.
+    pub fn adapter_sources(&self, target: Target) -> Option<&[String]> {
+        self.contributions.iter().find_map(|c| match c {
+            BundleContribution::AdapterSources { target: t, paths } if *t == target => {
+                Some(paths.as_slice())
+            }
+            _ => None,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -743,6 +785,22 @@ impl ModuleSchema {
                         message: "duplicate target entry in provider".into(),
                         fix: "declare each target at most once per provider".into(),
                     });
+                }
+                let slice_predicates = ts.predicates.iter().filter(|p| p.field == SLICE_PREDICATE);
+                for pred in slice_predicates {
+                    let unknown = pred
+                        .allowed_values
+                        .iter()
+                        .any(|v| !self.slices.iter().any(|s| &s.name == v));
+                    let no_reason = ts.refusal_reason.as_deref().unwrap_or("").trim().is_empty();
+                    if unknown || no_reason {
+                        errors.push(SchemaError {
+                            code: "module.schema.slice-predicate",
+                            path: format!("providers.{}.targets.{}", p.name, ts.target.as_str()),
+                            message: "a slice predicate must name declared slices and carry the refusal_reason for the slices it excludes".into(),
+                            fix: "list declared slice names and set refusal_reason".into(),
+                        });
+                    }
                 }
                 if ts.supported {
                     if ts

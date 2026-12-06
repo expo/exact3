@@ -349,7 +349,9 @@ fn four_way_reentrant_dispatch_stale_lease_and_lease_free_cancellation() {
         .unwrap();
     assert!(matches!(queued_adm, Admission::Queued(_)));
     assert_eq!(door.leases.queued_len(), 1);
-    assert!(door.cancel_call(queued_ctx.request_id));
+    assert!(door
+        .cancel_call(&mut coords, queued_ctx.request_id)
+        .is_empty());
     assert_eq!(door.leases.queued_len(), 0);
 
     // Complete outer call, releasing lease.
@@ -957,4 +959,73 @@ fn retiring_a_stale_queued_call_leaves_the_lease_queue() {
     door.complete_call(&mut coords, c.request_id, false)
         .unwrap();
     assert_eq!(door.pending_call_count(), 0);
+}
+
+fn admit_outer(door: &mut ModuleDoor, coords: &mut HostCoordinatorRegistry) -> (u64, Admission) {
+    let args = BTreeMap::from([("rate".into(), json!(10))]);
+    let (ctx, adm) = door
+        .admit_call(
+            coords,
+            "@exact/demo",
+            "outerRetained",
+            &args,
+            1,
+            CallOrigin::App,
+            false,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
+    (ctx.request_id, adm)
+}
+
+#[test]
+fn cancelling_a_granted_waiter_before_it_runs_releases_its_lease() {
+    let (mut door, mut coords) = make_door(Target::Ios, Binding::Double);
+    let (holder, adm) = admit_outer(&mut door, &mut coords);
+    assert!(matches!(adm, Admission::Acquired(_)));
+    let (waiter, adm) = admit_outer(&mut door, &mut coords);
+    assert!(matches!(adm, Admission::Queued(_)));
+
+    // The holder settles and the door grants its lease to the waiter.
+    let woken = door.complete_call(&mut coords, holder, false).unwrap();
+    assert_eq!(woken.iter().map(|w| w.0).collect::<Vec<_>>(), vec![waiter]);
+    // The waiter is cancelled before its host runs it.
+    assert!(door.cancel_call(&mut coords, waiter).is_empty());
+    assert_eq!(
+        door.complete_call(&mut coords, waiter, false),
+        Err(DoorError::Cancelled { request_id: waiter })
+    );
+
+    let (third, adm) = admit_outer(&mut door, &mut coords);
+    assert!(
+        matches!(adm, Admission::Acquired(_)),
+        "the cancelled waiter must not keep the lease it was granted: {adm:?}"
+    );
+    door.complete_call(&mut coords, third, false).unwrap();
+    assert_eq!(door.pending_call_count(), 0);
+}
+
+#[test]
+fn cancelling_a_granted_waiter_returns_the_successor_it_wakes() {
+    let (mut door, mut coords) = make_door(Target::Ios, Binding::Double);
+    let (holder, _) = admit_outer(&mut door, &mut coords);
+    let (first, _) = admit_outer(&mut door, &mut coords);
+    let (second, adm) = admit_outer(&mut door, &mut coords);
+    assert!(matches!(adm, Admission::Queued(_)));
+
+    door.complete_call(&mut coords, holder, false).unwrap();
+    let woken = door.cancel_call(&mut coords, first);
+    assert_eq!(woken.iter().map(|w| w.0).collect::<Vec<_>>(), vec![second]);
+    let auth = door.issue_callback_authority(second).unwrap();
+    assert_eq!(auth.lease_id, Some(woken[0].1));
+    assert!(door
+        .complete_call(&mut coords, second, false)
+        .unwrap()
+        .is_empty());
+
+    let (_, adm) = admit_outer(&mut door, &mut coords);
+    assert!(matches!(adm, Admission::Acquired(_)));
 }

@@ -8,6 +8,6 @@ platform = "macos"
 
 package = "exact-android-hello"
 
-paths = ["android/tool", "android/ledger.toml", "android/hello", "android/session", "apps/hello", "apps/apple-list", "toolchain/device", "rust-toolchain.toml"]
+paths = ["android/tool", "android/ledger.toml", "android/hello", "android/session", "apps/hello", "apps/apple-list", "modules/packages/notifications/android/AndroidManifest.xml", "modules/schema", "toolchain/device", "rust-toolchain.toml"]
 
 reason = "Build the Hello and reference release APKs with the installed Android SDK and verify their signatures, alignment, manifests and size ledgers."

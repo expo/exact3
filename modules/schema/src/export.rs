@@ -46,7 +46,18 @@ pub fn export_declaration_json(schema: &ModuleSchema) -> Result<String, String> 
         .iter()
         .map(|s| {
             let mut row = json!({ "linkUnit": s.link_unit, "grants": s.grants });
+            let refused: BTreeMap<_, _> = schema
+                .providers
+                .iter()
+                .flat_map(|p| &p.targets)
+                .filter(|t| t.supported)
+                .filter_map(|t| Some((t.target.as_str(), t.refusal_for_slice(&s.name)?)))
+                .collect();
+            if !refused.is_empty() {
+                row["targetRefusals"] = json!(refused);
+            }
             requirements(&mut row, &s.required_config_keys, &s.contributions);
+            packaging_inputs(&mut row, &s.contributions);
             (&s.name, row)
         })
         .collect();
@@ -152,6 +163,30 @@ fn requirements(row: &mut Value, config: &[String], contributions: &[BundleContr
         .collect();
     if !android.is_empty() {
         row["androidPermissions"] = json!(android);
+    }
+}
+
+/// A slice's per-target implementation files and its Android manifest fragments: what a
+/// standalone build of the slice compiles and packages.
+fn packaging_inputs(row: &mut Value, contributions: &[BundleContribution]) {
+    let mut sources = BTreeMap::new();
+    let mut fragments = BTreeSet::new();
+    for contribution in contributions {
+        match contribution {
+            BundleContribution::AdapterSources { target, paths } => {
+                sources.insert(target.as_str(), paths);
+            }
+            BundleContribution::AndroidManifestFragment { path, .. } => {
+                fragments.insert(path);
+            }
+            _ => {}
+        }
+    }
+    if !sources.is_empty() {
+        row["adapterSources"] = json!(sources);
+    }
+    if !fragments.is_empty() {
+        row["androidManifestFragments"] = json!(fragments);
     }
 }
 

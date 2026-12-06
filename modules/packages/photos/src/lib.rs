@@ -3,6 +3,7 @@
 //! queries with strict Android `MediaStore` URI validation (LLP 1172.008.000 §3.5).
 #![forbid(unsafe_code)]
 
+pub mod native;
 #[cfg(test)]
 mod tests;
 
@@ -25,6 +26,11 @@ pub enum MediaKind {
 pub enum PhotosError {
     Destroyed,
     UnsafeMediaUri(String),
+    UnsupportedMime(String),
+    FileTooLarge { bytes: u64, limit: u64 },
+    SelectionLimitExceeded { count: usize, limit: usize },
+    InvalidAssetId(String),
+    Io(String),
     Cancelled,
 }
 

@@ -291,7 +291,14 @@ impl Template {
                     LayoutKind::Container
                         | LayoutKind::Scroll
                         | LayoutKind::ButtonBox
-                        | LayoutKind::Link,
+                        | LayoutKind::Link
+                        | LayoutKind::Table
+                        | LayoutKind::TableCaption
+                        | LayoutKind::TableHead
+                        | LayoutKind::TableBody
+                        | LayoutKind::TableFoot
+                        | LayoutKind::TableRow
+                        | LayoutKind::TableCell,
                 )
             )
         {

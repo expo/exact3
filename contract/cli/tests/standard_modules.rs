@@ -1103,3 +1103,102 @@ export const read = () => readText();
     );
     assert!(contract::check_plan_target(&with, "web", map.as_ref(), &source).is_ok());
 }
+
+/// A two-slice declaration whose `admin` slice alone is refused on `web`.
+const SLICE_PROBE: &str = r#"{"kind":"module-schema","schemaVersion":1,"name":"@exact/slice-probe","operations":[{"name":"probe","slice":"core","answers":null,"grants":[]},{"name":"wipe","slice":"admin","answers":null,"grants":[]}],"slices":{"core":{"linkUnit":"probe_core","grants":[]},"admin":{"linkUnit":"probe_admin","grants":[],"targetRefusals":{"web":"no admin on the web"}}},"targetRefusals":{}}"#;
+
+#[test]
+fn a_slice_refused_on_a_target_refuses_only_plans_that_reach_it() {
+    let app = App::new("slice-refusal");
+    let root = App::new("slice-refusal-root");
+    root.write("contract/cli/Cargo.toml", "");
+    root.write(
+        "modules/registry/declarations/slice-probe.json",
+        SLICE_PROBE,
+    );
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.slices","name":"Slices"},"packages":["@exact/slice-probe"]}"#,
+    );
+    let source = |names: &str, calls: &str| {
+        format!("use {names} from \"@exact/slice-probe\"\n\ncomponent App\n  action go\n{calls}  view\n    button press=go testId=\"go\"\n      text \"Go\"\n")
+    };
+    let core_only = source("probe", "    probe()\n");
+    let with_admin = source("probe, wipe", "    probe()\n    wipe()\n");
+    let build = |text: &str, target: &str, code: i32| {
+        app.write("app.contract", text);
+        let _ = std::fs::remove_file(app.0.join("out.plan"));
+        diagnostics(
+            &app.run_with_sdk_root(
+                &root.0,
+                &[
+                    "app.contract",
+                    "--target",
+                    target,
+                    "--json",
+                    "-o",
+                    "out.plan",
+                ],
+            ),
+            code,
+        )
+    };
+
+    // A plan reaching only `core` is admitted on the web.
+    assert!(build(&core_only, "web", 0).is_empty());
+    let plan = exact_plan::Plan::decode(&std::fs::read(app.0.join("out.plan")).unwrap()).unwrap();
+    assert_eq!(
+        contract::reached_module_slices(&plan),
+        vec![("@exact/slice-probe".into(), "core".into())]
+    );
+
+    // Reaching `admin` as well is refused on the web, naming the slice, once.
+    let errors = build(&with_admin, "web", 1);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0]["id"], "contract-module-target-unsupported");
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("slice `admin`") && message.contains("no admin on the web"),
+        "{errors:?}"
+    );
+    assert!(!app.0.join("out.plan").exists());
+
+    // The same plan is admitted where the slice is not refused.
+    assert!(build(&with_admin, "ios", 0).is_empty());
+}
+
+#[test]
+fn webview_partition_administration_is_refused_on_the_web() {
+    let app = App::new("webview-partitions");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.partitions","name":"Partitions"},"packages":["@exact/webview"],"grants":["webview.partition.attach","webview.partition.admin"]}"#,
+    );
+    let source = app.write(
+        "app.contract",
+        r#"use deletePartition from "@exact/webview"
+
+component App
+  action wipe
+    deletePartition(partitionId="account-a")
+  view
+    button press=wipe testId="wipe"
+      text "Wipe"
+"#,
+    );
+    let (plan, map) = contract::compile_path_all(&source, true).expect("compile webview");
+    assert_eq!(
+        contract::reached_module_slices(&plan),
+        vec![("@exact/webview".into(), "partitioned".into())]
+    );
+    let refusal = contract::check_plan_target(&plan, "web", map.as_ref(), &source).unwrap_err();
+    assert_eq!(refusal.len(), 1);
+    assert!(
+        refusal[0].message.contains("slice `partitioned`")
+            && refusal[0].message.contains("persistent storage partitions"),
+        "{}",
+        refusal[0].message
+    );
+    assert!(contract::check_plan_target(&plan, "ios", map.as_ref(), &source).is_ok());
+    assert!(contract::check_plan_target(&plan, "android", map.as_ref(), &source).is_ok());
+}

@@ -64,10 +64,33 @@
   },
   "slices": {
     "embed": {
+      "adapterSources": {
+        "android": [
+          "android/ExactWebView.kt",
+          "android/ExactWebViewProfileHelpers.kt"
+        ],
+        "ios": [
+          "swift/ExactWebView.swift",
+          "swift/ExactWebViewProfileHelpers.swift"
+        ]
+      },
+      "androidPermissions": [
+        "android.permission.INTERNET"
+      ],
       "grants": [],
       "linkUnit": "exact_pkg_webview_embed"
     },
     "partitioned": {
+      "adapterSources": {
+        "android": [
+          "android/ExactWebViewPartitioned.kt",
+          "android/ExactWebViewProfileHelpers.kt"
+        ],
+        "ios": [
+          "swift/ExactWebViewPartitioned.swift",
+          "swift/ExactWebViewProfileHelpers.swift"
+        ]
+      },
       "grants": [
         {
           "kind": "capability",
@@ -78,7 +101,10 @@
           "name": "webview.partition.admin"
         }
       ],
-      "linkUnit": "exact_pkg_webview_partitioned"
+      "linkUnit": "exact_pkg_webview_partitioned",
+      "targetRefusals": {
+        "web": "Web sandboxed iframes expose no persistent storage partitions or partition administration (LLP 1209.003 D1)."
+      }
     }
   },
   "streams": {},

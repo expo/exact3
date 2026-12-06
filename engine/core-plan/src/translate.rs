@@ -343,6 +343,8 @@ pub(super) fn scene<const SELECT: u32>(
         }
         let kind = if let Some(progress) = crate::sites::progress(p, &n) {
             progress
+        } else if let Some(part) = crate::sites::table_part(p, &n) {
+            part
         } else {
             match kind {
                 LayoutKind::Text if text.is_none() => LayoutKind::AbsentText,

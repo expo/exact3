@@ -4,7 +4,7 @@
 //! bindings. Qualification receipts never enter this table, breaking any build/receipt cycle.
 
 use crate::digest::target_schema_digest;
-use crate::{ModuleSchema, ReceiptClass, SchemaError, SupportPredicate, Target};
+use crate::{ModuleSchema, ReceiptClass, SchemaError, SupportPredicate, Target, SLICE_PREDICATE};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -62,14 +62,11 @@ impl HostSupportTable {
                 targets.sort_by_key(|t| t.target);
                 for slice in &slices {
                     for ts in &targets {
-                        let status = if ts.supported {
-                            DeclaredSupportStatus::Supported {
+                        let status = match ts.refusal_for_slice(&slice.name) {
+                            None => DeclaredSupportStatus::Supported {
                                 binding: ts.binding.clone().unwrap_or_default(),
-                            }
-                        } else {
-                            DeclaredSupportStatus::DeclaredRefusal {
-                                reason: ts.refusal_reason.clone().unwrap_or_default(),
-                            }
+                            },
+                            Some(reason) => DeclaredSupportStatus::DeclaredRefusal { reason },
                         };
                         let digest =
                             target_schema_digest(schema, &provider.name, &slice.name, ts.target)
@@ -92,7 +89,12 @@ impl HostSupportTable {
                             target: ts.target,
                             status,
                             min_os: ts.min_os.clone(),
-                            predicates: ts.predicates.clone(),
+                            predicates: ts
+                                .predicates
+                                .iter()
+                                .filter(|p| p.field != SLICE_PREDICATE)
+                                .cloned()
+                                .collect(),
                             receipt_class: ts.receipt_class,
                             target_schema_digest: digest,
                         });

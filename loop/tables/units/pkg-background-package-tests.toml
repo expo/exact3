@@ -1,7 +1,7 @@
 check = "cargo test -p exact-pkg-background"
-measured_ms = 299
-budget_ms = 600
-readings_ms = [299, 278, 269, 287, 272]
+measured_ms = 648
+budget_ms = 1300
+readings_ms = [647, 636, 634, 608, 648]
 
 gate = true
 

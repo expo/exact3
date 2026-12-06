@@ -1284,3 +1284,4 @@
 {"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-native-sound --test ring --test output","seconds":0.329,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"bun test modules/packages/clipboard/web/clipboard.test.mjs","seconds":0.073,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"bun test modules/packages/keyboard/web/keyboard-host.test.mjs","seconds":0.275,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-pkg-background --lib swift_tests:: -- --ignored --nocapture","seconds":2.19,"build_seconds":0.0,"evidence":"measured"}

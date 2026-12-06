@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Library manifest merged into the app's: delivers delayed local reminders when their alarm fires. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name="exact.modules.exact_notifications.ExactNotificationDeliveryReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

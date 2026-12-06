@@ -1,29 +1,18 @@
 use crate::build::io;
 use crate::sdk::{run, Sdk};
 use crate::{Product, Result, MIN_SDK, TARGET_SDK};
+use exact_module_schema::{android::assemble_android_manifest, BundleContribution};
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 
-/// Compiles the Activity and `java`, copied beside it, into `classes.dex`.
-pub(crate) fn compile_activity(
-    sdk: &Sdk,
-    stage: &Path,
-    product: Product,
-    java: &[PathBuf],
-) -> Result<()> {
+/// The manifest `product` is linked with: its Activity, plus the permissions and
+/// `<application>` components that `modules`, the contributions of the app's resolved module
+/// slices, declare (LLP 1172.008 E10). With no contributions it is the Activity's alone.
+pub(crate) fn manifest(product: Product, modules: &[BundleContribution]) -> Result<String> {
     let package = product.package();
-    let (label, body) = match product {
-        Product::Hello => ("Hello", r#"System.loadLibrary("hello_android");"#),
-        Product::Reference => (
-            "Reference",
-            r#"android.widget.TextView text = new android.widget.TextView(this);
-        text.setText("Hello world");
-        setContentView(text);"#,
-        ),
-    };
-    let manifest = format!(
+    let base = format!(
         r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}" android:versionCode="1" android:versionName="1">
     <uses-sdk android:minSdkVersion="{MIN_SDK}" android:targetSdkVersion="{TARGET_SDK}" />
     <application android:label="@string/app_name" android:extractNativeLibs="false">
@@ -37,6 +26,29 @@ pub(crate) fn compile_activity(
 </manifest>
 "#
     );
+    assemble_android_manifest(&base, modules)
+}
+
+/// Compiles the Activity and `java`, copied beside it, into `classes.dex`, and links its
+/// resources with the manifest `modules` contribute to.
+pub(crate) fn compile_activity(
+    sdk: &Sdk,
+    stage: &Path,
+    product: Product,
+    java: &[PathBuf],
+    modules: &[BundleContribution],
+) -> Result<()> {
+    let package = product.package();
+    let manifest = manifest(product, modules)?;
+    let (label, body) = match product {
+        Product::Hello => ("Hello", r#"System.loadLibrary("hello_android");"#),
+        Product::Reference => (
+            "Reference",
+            r#"android.widget.TextView text = new android.widget.TextView(this);
+        text.setText("Hello world");
+        setContentView(text);"#,
+        ),
+    };
     let activity = format!(
         "package {package};
 public final class MainActivity extends android.app.Activity {{

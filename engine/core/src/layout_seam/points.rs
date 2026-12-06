@@ -130,3 +130,95 @@ impl crate::CoreSession {
         row.frame()
     }
 }
+
+/// A text's length as `white-space: nowrap` joins it into one line: each run of spaces,
+/// tabs and line breaks is one space, and white space at the line's ends is dropped.
+/// Text can be pushed in parts split at character boundaries.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Collapsed {
+    chars: usize,
+    words: usize,
+    in_word: bool,
+}
+impl Collapsed {
+    pub fn push(&mut self, part: &str) {
+        for c in part.chars() {
+            if matches!(c, ' ' | '\t' | '\n' | '\r') {
+                self.in_word = false;
+            } else {
+                self.chars += 1;
+                self.words += usize::from(!self.in_word);
+                self.in_word = true;
+            }
+        }
+    }
+
+    pub fn length(&self) -> usize {
+        self.chars + self.words.saturating_sub(1)
+    }
+}
+
+/// The grid's lines at one offered width: each line is `advance` per character, wrapped at
+/// `wrap` characters, and clamped to the typography's line count.
+pub(super) struct GridLines {
+    font_size: i32,
+    advance: i32,
+    width: i32,
+    wrap: Option<usize>,
+    pub(super) nowrap: bool,
+    clamp: u32,
+    widest: usize,
+    lines: usize,
+}
+impl GridLines {
+    pub(super) fn new(font: MeasureFont<'_>, width: i32) -> Self {
+        let font_size = font.size.units;
+        let rows = font.typography.copied().unwrap_or_default();
+        // Letter spacing follows every character, in pixels; the grid is in sixty-fourths.
+        let spacing = (f32::from_bits(rows.spacing) * 64.) as i32;
+        let advance = (font_size / 2).saturating_add(spacing).max(1);
+        // `nowrap` and `pre` have no soft wrap opportunity; `nowrap` also joins its lines.
+        let wraps = !matches!(rows.whitespace, WHITE_SPACE_NOWRAP | WHITE_SPACE_PRE);
+        Self {
+            font_size,
+            advance,
+            width,
+            wrap: wraps.then(|| (width / advance).max(1) as usize),
+            nowrap: rows.whitespace == WHITE_SPACE_NOWRAP,
+            clamp: rows.clamp,
+            widest: 0,
+            lines: 0,
+        }
+    }
+
+    /// `count` lines of `length` characters each.
+    pub(super) fn line(&mut self, length: usize, count: usize) -> Result<(), CoreFault> {
+        let wrap = self.wrap.unwrap_or(usize::MAX);
+        self.widest = self.widest.max(length.min(wrap));
+        self.lines = (length.max(1).div_ceil(wrap))
+            .checked_mul(count)
+            .and_then(|n| self.lines.checked_add(n))
+            .ok_or(CoreFault::IntegerOverflow)?;
+        Ok(())
+    }
+
+    pub(super) fn finish(self) -> Result<Measurement, CoreFault> {
+        let lines = match self.clamp {
+            0 => self.lines,
+            clamp => self.lines.min(clamp as usize),
+        };
+        let widest = mul(usize_i32(self.widest)?, self.advance)?;
+        Ok(Measurement {
+            width: match self.wrap {
+                Some(_) => widest.min(self.width),
+                None => widest,
+            },
+            height: mul(usize_i32(lines)?, self.font_size)?,
+            baseline: self.font_size - self.font_size / 4,
+        })
+    }
+}
+
+fn usize_i32(n: usize) -> Result<i32, CoreFault> {
+    i32::try_from(n).map_err(|_| CoreFault::IntegerOverflow)
+}

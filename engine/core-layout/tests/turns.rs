@@ -213,6 +213,17 @@ mod out_of_order {
         refused("`set_text` before the unmount is finished", || {
             let _ = stage.driver.set_text(stage.texts[0], "other");
         });
+        refused(
+            "`set_intrinsic_size` before the unmount is finished",
+            || {
+                let _ = stage
+                    .driver
+                    .set_intrinsic_size(stage.texts[0], Some((1., 2.)));
+            },
+        );
+        refused("`set_table_span` before the unmount is finished", || {
+            let _ = stage.driver.set_table_span(stage.texts[0], false, Some(2));
+        });
     }
 }
 

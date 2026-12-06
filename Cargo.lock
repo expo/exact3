@@ -870,7 +870,9 @@ name = "exact-android-tool"
 version = "0.1.0"
 dependencies = [
  "exact-delivery",
+ "exact-module-schema",
  "exact-piece-table",
+ "exact-pkg-notifications",
  "libc",
  "ring",
  "serde",
@@ -2613,6 +2615,7 @@ dependencies = [
  "exact-grants",
  "exact-module-door",
  "exact-module-doubles",
+ "exact-module-receipts",
  "exact-module-schema",
  "serde",
  "serde_json",
@@ -2940,6 +2943,7 @@ version = "0.1.0"
 dependencies = [
  "exact-module-door",
  "exact-module-doubles",
+ "exact-module-receipts",
  "exact-module-schema",
  "serde",
  "serde_json",
@@ -2982,7 +2986,9 @@ dependencies = [
 name = "exact-pkg-photos"
 version = "0.1.0"
 dependencies = [
+ "exact-module-door",
  "exact-module-doubles",
+ "exact-module-receipts",
  "exact-module-schema",
  "serde",
  "serde_json",
@@ -3194,6 +3200,7 @@ version = "0.1.0"
 dependencies = [
  "exact-module-door",
  "exact-module-doubles",
+ "exact-module-receipts",
  "exact-module-schema",
  "serde",
  "serde_json",

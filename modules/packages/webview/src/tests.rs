@@ -148,3 +148,935 @@ fn seeded_refuses_cross_app_access_missing_grants_ephemeral_admin_and_origin_spo
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn native_webview_trace_parity_partition_isolation_sign_out_and_web_admin_refusal() {
+    use crate::native::{DoorCallOutcome, NativeWebViewHost, NavigationPolicy};
+    use exact_module_door::lease::HostCoordinatorRegistry;
+    use exact_module_door::{Binding, CallOrigin, DoorError, ModuleDoor, PermissionState};
+    use exact_module_doubles::{compare_door_traces, L0Interpreter, L1SessionHost};
+
+    // L0 schema evaluation agrees with list result for listPartitions.
+    let l0 = L0Interpreter::new(schema());
+    assert!(matches!(
+        l0.evaluate_operation("listPartitions").unwrap(),
+        exact_module_doubles::L0Outcome::Value(Json::Array(_))
+    ));
+
+    let dir = temp_dir("native-parity");
+    let mut grants = SessionGrants::default();
+    grants.allow_capability(GRANT_ATTACH);
+    grants.allow_capability(GRANT_ADMIN);
+
+    let mut door_l1 =
+        ModuleDoor::new(1, 1, Target::Ios, vec![schema()], grants.clone(), false).unwrap();
+    door_l1
+        .bind_package(
+            PACKAGE_ID,
+            "default",
+            Binding::Double,
+            BTreeSet::from(["embed".into(), "partitioned".into()]),
+            true,
+            PermissionState::Granted,
+        )
+        .unwrap();
+    let mut coords_l1 = HostCoordinatorRegistry::default();
+    let mut host_l1 = L1SessionHost::new(PACKAGE_ID, "default", Binding::Double, WebViewReducer);
+
+    let mut door_real =
+        ModuleDoor::new(2, 1, Target::Ios, vec![schema()], grants.clone(), false).unwrap();
+    door_real
+        .bind_package(
+            PACKAGE_ID,
+            "default",
+            Binding::Real,
+            BTreeSet::from(["embed".into(), "partitioned".into()]),
+            true,
+            PermissionState::Granted,
+        )
+        .unwrap();
+    let mut coords_real = HostCoordinatorRegistry::default();
+    let mut host_real = NativeWebViewHost::new("app.shop", 2, 1, Target::Ios, &dir);
+
+    let policy = NavigationPolicy::origins(["https://checkout.example", "https://sso.example"]);
+    let h = host_real
+        .mount_persistent(
+            &grants,
+            "checkout-auth",
+            "https://checkout.example/start",
+            policy,
+        )
+        .unwrap();
+    assert_eq!(
+        host_real
+            .navigate(h, "https://checkout.example/confirm")
+            .unwrap(),
+        "https://checkout.example"
+    );
+    assert!(matches!(
+        host_real.navigate(h, "https://evil.example/phish"),
+        Err(WebViewError::NavigationBlocked(_))
+    ));
+
+    // Seed partition marker file, then verify sign-out clear removes it without deleting partition.
+    let marker = dir.join("app.shop").join("checkout-auth").join("token.dat");
+    fs::write(&marker, b"session-cookie").unwrap();
+    host_real
+        .clear_partition_on_sign_out(&grants, "checkout-auth")
+        .unwrap();
+    assert!(!marker.exists());
+
+    // Door-alphabet trace parity across listPartitions + deletePartition.
+    host_l1
+        .call(
+            &mut door_l1,
+            &mut coords_l1,
+            "listPartitions",
+            BTreeMap::new(),
+            1,
+            CallOrigin::App,
+            false,
+            true,
+            None,
+        )
+        .unwrap();
+    let listed = host_real
+        .call_through_door(
+            &mut door_real,
+            &mut coords_real,
+            &grants,
+            "listPartitions",
+            BTreeMap::new(),
+            1,
+            CallOrigin::App,
+        )
+        .unwrap();
+    assert_eq!(
+        listed,
+        DoorCallOutcome::Settled(json!([{ "partitionId": "checkout-auth" }]), vec![])
+    );
+
+    let del_args = BTreeMap::from([("partitionId".into(), json!("checkout-auth"))]);
+    host_l1
+        .call(
+            &mut door_l1,
+            &mut coords_l1,
+            "deletePartition",
+            del_args.clone(),
+            1,
+            CallOrigin::App,
+            false,
+            true,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        host_real
+            .call_through_door(
+                &mut door_real,
+                &mut coords_real,
+                &grants,
+                "deletePartition",
+                del_args,
+                1,
+                CallOrigin::App,
+            )
+            .unwrap(),
+        DoorCallOutcome::Settled(Json::Null, vec![])
+    );
+    compare_door_traces(door_l1.trace(), door_real.trace()).unwrap();
+
+    // Verify Admission::Queued is preserved without deleting the partition while partition-store is held.
+    let keep_key = PartitionKey {
+        app_id: "app.shop".into(),
+        partition_id: "keep-me".into(),
+    };
+    host_real
+        .store()
+        .ensure_persistent_for_attach("app.shop", &grants, &keep_key)
+        .unwrap();
+    let (held_ctx, _) = door_real
+        .admit_call(
+            &mut coords_real,
+            PACKAGE_ID,
+            "deletePartition",
+            &BTreeMap::from([("partitionId".into(), json!("other"))]),
+            10,
+            CallOrigin::App,
+            false,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
+    let queued = host_real
+        .call_through_door(
+            &mut door_real,
+            &mut coords_real,
+            &grants,
+            "deletePartition",
+            BTreeMap::from([("partitionId".into(), json!("keep-me"))]),
+            11,
+            CallOrigin::App,
+        )
+        .unwrap();
+    assert!(matches!(queued, DoorCallOutcome::Queued { .. }));
+    assert_eq!(
+        host_real
+            .store()
+            .list_partitions("app.shop", &grants, "app.shop")
+            .unwrap(),
+        vec!["keep-me".to_string()]
+    );
+    let DoorCallOutcome::Queued {
+        request_id: queued_id,
+        ..
+    } = queued
+    else {
+        unreachable!()
+    };
+    // A second queued call is cancelled before the holder settles: it never runs.
+    let cancelled = host_real
+        .call_through_door(
+            &mut door_real,
+            &mut coords_real,
+            &grants,
+            "deletePartition",
+            BTreeMap::from([("partitionId".into(), json!("keep-me"))]),
+            12,
+            CallOrigin::App,
+        )
+        .unwrap();
+    let DoorCallOutcome::Queued {
+        request_id: cancelled_id,
+        ..
+    } = cancelled
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        host_real.cancel_queued(&mut door_real, &mut coords_real, &grants, cancelled_id),
+        Some(vec![])
+    );
+    assert_eq!(
+        host_real.cancel_queued(&mut door_real, &mut coords_real, &grants, cancelled_id),
+        None
+    );
+    // Settling the holder runs the first queued call exactly once.
+    let elsewhere = host_real
+        .settle_through_door(
+            &mut door_real,
+            &mut coords_real,
+            &grants,
+            held_ctx.request_id,
+            &Ok(Json::Null),
+        )
+        .unwrap();
+    assert!(elsewhere.is_empty());
+    assert_eq!(host_real.take_resumed(), vec![(queued_id, Ok(Json::Null))]);
+    assert!(host_real.take_resumed().is_empty());
+    assert!(host_real
+        .store()
+        .list_partitions("app.shop", &grants, "app.shop")
+        .unwrap()
+        .is_empty());
+    let completed = |id: u64| {
+        door_real
+            .trace()
+            .iter()
+            .filter(|e| {
+                matches!(e, exact_module_door::DoorTraceEvent::CallCompleted { request_id, .. } if *request_id == id)
+            })
+            .count()
+    };
+    assert_eq!(completed(queued_id), 1);
+    assert_eq!(completed(cancelled_id), 0);
+    // The cancelled waiter left no queue entry: the next call acquires at once.
+    assert!(matches!(
+        host_real
+            .call_through_door(
+                &mut door_real,
+                &mut coords_real,
+                &grants,
+                "listPartitions",
+                BTreeMap::new(),
+                13,
+                CallOrigin::App,
+            )
+            .unwrap(),
+        DoorCallOutcome::Settled(_, _)
+    ));
+    let (held_again, _) = door_real
+        .admit_call(
+            &mut coords_real,
+            PACKAGE_ID,
+            "deletePartition",
+            &BTreeMap::from([("partitionId".into(), json!("other"))]),
+            10,
+            CallOrigin::App,
+            false,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
+    assert!(matches!(
+        door_real
+            .deliver_reply(&mut coords_real, held_again.request_id, &Ok(Json::Null))
+            .unwrap()
+            .as_slice(),
+        []
+    ));
+
+    // Web partition admin is an explicit declared refusal (LLP 1209.003 D1 row 8).
+    let mut web_host = NativeWebViewHost::new("app.shop", 3, 1, Target::Web, &dir);
+    assert!(matches!(
+        web_host.clear_partition_on_sign_out(&grants, "checkout-auth"),
+        Err(WebViewError::DeclaredRefusal(_))
+    ));
+    assert_eq!(
+        web_host.mount_persistent(
+            &grants,
+            "checkout-auth",
+            "https://checkout.example/start",
+            NavigationPolicy::origins(["https://checkout.example"]),
+        ),
+        Err(WebViewError::DeclaredRefusal(
+            WEB_PARTITIONED_REFUSAL.into()
+        ))
+    );
+    assert!(web_host
+        .mount_ephemeral(
+            "https://checkout.example/start",
+            NavigationPolicy::origins(["https://checkout.example"]),
+        )
+        .is_ok());
+    let (web_state, web_effects) = WebViewReducer.step(
+        &WebViewReducer.initial_state(),
+        &exact_module_doubles::ReducerInput::Call {
+            request_id: 1,
+            operation: "listPartitions".into(),
+            args: BTreeMap::new(),
+        },
+        &exact_module_doubles::StepEnv {
+            now_ms: 0,
+            target: Target::Web,
+            provider: "default".into(),
+            grants: BTreeSet::new(),
+            binding: Binding::Double,
+        },
+    );
+    assert_eq!(web_state, WebViewReducer.initial_state());
+    assert_eq!(
+        web_effects,
+        vec![exact_module_doubles::ReducerEffect::Reply {
+            request_id: 1,
+            result: Err(WEB_PARTITIONED_REFUSAL.into()),
+        }]
+    );
+    let mut web_door =
+        ModuleDoor::new(3, 1, Target::Web, vec![schema()], grants.clone(), false).unwrap();
+    // A real Web binding cannot link the refused `partitioned` slice.
+    assert!(matches!(
+        web_door.bind_package(
+            PACKAGE_ID,
+            "default",
+            Binding::Real,
+            BTreeSet::from(["embed".into(), "partitioned".into()]),
+            true,
+            PermissionState::Granted,
+        ),
+        Err(DoorError::ProviderFallbackRefused { .. })
+    ));
+    web_door
+        .bind_package(
+            PACKAGE_ID,
+            "default",
+            Binding::Real,
+            BTreeSet::from(["embed".into()]),
+            true,
+            PermissionState::Granted,
+        )
+        .unwrap();
+    let mut web_coords = HostCoordinatorRegistry::default();
+    let web_err = web_host
+        .call_through_door(
+            &mut web_door,
+            &mut web_coords,
+            &grants,
+            "listPartitions",
+            BTreeMap::new(),
+            1,
+            CallOrigin::App,
+        )
+        .unwrap_err();
+    assert!(matches!(web_err, DoorError::DeclaredRefusal { .. }));
+
+    // Two-session isolation & destroy().
+    let mut sess_b = NativeWebViewHost::new("app.notes", 4, 1, Target::Ios, &dir);
+    let (_, _) = sess_b
+        .mount_ephemeral(
+            "https://sso.example/login",
+            NavigationPolicy::origins(["https://sso.example"]),
+        )
+        .unwrap();
+    host_real.destroy();
+    assert!(host_real.is_destroyed());
+    assert_eq!(host_real.live_count(), 0);
+    assert_eq!(sess_b.live_count(), 1);
+    assert_eq!(
+        host_real.navigate(h, "https://checkout.example/done"),
+        Err(WebViewError::Destroyed)
+    );
+    sess_b.destroy();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The navigation check: a view mounted on one allowed origin must refuse a foreign one.
+#[test]
+fn a_waiter_cancelled_or_destroyed_after_its_lease_is_granted_frees_the_lease() {
+    use crate::native::{DoorCallOutcome, NativeWebViewHost};
+    use exact_module_door::lease::{Admission, HostCoordinatorRegistry};
+    use exact_module_door::{Binding, CallOrigin, ModuleDoor, PermissionState};
+
+    let dir = temp_dir("granted-cancel");
+    let mut grants = SessionGrants::default();
+    grants.allow_capability(GRANT_ATTACH);
+    grants.allow_capability(GRANT_ADMIN);
+    let mut door =
+        ModuleDoor::new(4, 1, Target::Ios, vec![schema()], grants.clone(), false).unwrap();
+    door.bind_package(
+        PACKAGE_ID,
+        "default",
+        Binding::Real,
+        BTreeSet::from(["embed".into(), "partitioned".into()]),
+        true,
+        PermissionState::Granted,
+    )
+    .unwrap();
+    let mut coords = HostCoordinatorRegistry::default();
+    let mut host = NativeWebViewHost::new("app.shop", 4, 1, Target::Ios, &dir);
+    let del = |id: &str| BTreeMap::from([("partitionId".into(), json!(id))]);
+    let admit = |door: &mut ModuleDoor, coords: &mut HostCoordinatorRegistry, id: &str| {
+        let (ctx, adm) = door
+            .admit_call(
+                coords,
+                PACKAGE_ID,
+                "deletePartition",
+                &del(id),
+                10,
+                CallOrigin::App,
+                false,
+                true,
+                false,
+                None,
+                None,
+            )
+            .unwrap();
+        (ctx.request_id, adm)
+    };
+    let queue = |host: &mut NativeWebViewHost,
+                 door: &mut ModuleDoor,
+                 coords: &mut HostCoordinatorRegistry,
+                 id: &str| {
+        match host
+            .call_through_door(
+                door,
+                coords,
+                &grants,
+                "deletePartition",
+                del(id),
+                11,
+                CallOrigin::App,
+            )
+            .unwrap()
+        {
+            DoorCallOutcome::Queued { request_id, .. } => request_id,
+            other => panic!("expected Queued, got {other:?}"),
+        }
+    };
+
+    // The holder settles outside the host, granting its lease to the waiter, and the waiter
+    // is cancelled before it runs. The successor that release wakes runs once.
+    let (holder, _) = admit(&mut door, &mut coords, "holder");
+    let waiter = queue(&mut host, &mut door, &mut coords, "cancelled");
+    let successor = queue(&mut host, &mut door, &mut coords, "successor");
+    let woken = door
+        .deliver_reply(&mut coords, holder, &Ok(Json::Null))
+        .unwrap();
+    assert_eq!(woken.iter().map(|w| w.0).collect::<Vec<_>>(), vec![waiter]);
+    assert_eq!(
+        host.cancel_queued(&mut door, &mut coords, &grants, waiter),
+        Some(vec![])
+    );
+    let resumed = host.take_resumed();
+    assert_eq!(
+        resumed.iter().map(|r| r.0).collect::<Vec<_>>(),
+        vec![successor]
+    );
+    let (third, adm) = admit(&mut door, &mut coords, "third");
+    assert!(matches!(adm, Admission::Acquired(_)), "{adm:?}");
+    door.deliver_reply(&mut coords, third, &Ok(Json::Null))
+        .unwrap();
+
+    // Destroying the host between the holder's settlement and the waiter's run frees it too.
+    let (holder, _) = admit(&mut door, &mut coords, "holder-2");
+    queue(&mut host, &mut door, &mut coords, "destroyed");
+    let woken = door
+        .deliver_reply(&mut coords, holder, &Ok(Json::Null))
+        .unwrap();
+    assert_eq!(woken.len(), 1);
+    assert!(host.destroy_through_door(&mut door, &mut coords).is_empty());
+    assert!(host.take_resumed().is_empty());
+
+    let (after, adm) = admit(&mut door, &mut coords, "after-destroy");
+    assert!(matches!(adm, Admission::Acquired(_)), "{adm:?}");
+    door.deliver_reply(&mut coords, after, &Ok(Json::Null))
+        .unwrap();
+    // A successor queued by another host on the same door: the host that cancels the
+    // granted waiter, or is destroyed holding it, returns that wake instead of dropping
+    // it, and the other host runs the successor.
+    let ids = |woken: &[(u64, exact_module_door::lease::LeaseId)]| {
+        woken.iter().map(|w| w.0).collect::<Vec<_>>()
+    };
+    let mut first = NativeWebViewHost::new("app.shop", 4, 1, Target::Ios, &dir);
+    let mut second = NativeWebViewHost::new("app.shop", 5, 1, Target::Ios, &dir);
+    let (holder, _) = admit(&mut door, &mut coords, "holder-3");
+    let waiter = queue(&mut first, &mut door, &mut coords, "cancelled-3");
+    let successor = queue(&mut second, &mut door, &mut coords, "successor-3");
+    let woken = door
+        .deliver_reply(&mut coords, holder, &Ok(Json::Null))
+        .unwrap();
+    assert_eq!(ids(&woken), vec![waiter]);
+    let elsewhere = first
+        .cancel_queued(&mut door, &mut coords, &grants, waiter)
+        .unwrap();
+    assert_eq!(ids(&elsewhere), vec![successor]);
+    assert!(first
+        .drain_woken(&mut door, &mut coords, &grants, woken)
+        .is_empty());
+    assert!(first.take_resumed().is_empty());
+    assert!(second
+        .drain_woken(&mut door, &mut coords, &grants, elsewhere)
+        .is_empty());
+    assert_eq!(
+        second
+            .take_resumed()
+            .iter()
+            .map(|r| r.0)
+            .collect::<Vec<_>>(),
+        vec![successor]
+    );
+    let (third, adm) = admit(&mut door, &mut coords, "third-3");
+    assert!(matches!(adm, Admission::Acquired(_)), "{adm:?}");
+    door.deliver_reply(&mut coords, third, &Ok(Json::Null))
+        .unwrap();
+
+    let (holder, _) = admit(&mut door, &mut coords, "holder-4");
+    queue(&mut first, &mut door, &mut coords, "destroyed-4");
+    let successor = queue(&mut second, &mut door, &mut coords, "successor-4");
+    let woken = door
+        .deliver_reply(&mut coords, holder, &Ok(Json::Null))
+        .unwrap();
+    let elsewhere = first.destroy_through_door(&mut door, &mut coords);
+    assert_eq!(ids(&elsewhere), vec![successor]);
+    assert!(first
+        .drain_woken(&mut door, &mut coords, &grants, woken)
+        .is_empty());
+    assert!(second
+        .drain_woken(&mut door, &mut coords, &grants, elsewhere)
+        .is_empty());
+    assert_eq!(
+        second
+            .take_resumed()
+            .iter()
+            .map(|r| r.0)
+            .collect::<Vec<_>>(),
+        vec![successor]
+    );
+    let (_, adm) = admit(&mut door, &mut coords, "after-destroy-4");
+    assert!(matches!(adm, Admission::Acquired(_)), "{adm:?}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn refuses_navigation_outside_allowlist(
+    mut mount_and_navigate: impl FnMut(&str, crate::native::NavigationPolicy, &str) -> bool,
+) -> Result<(), &'static str> {
+    let policy = crate::native::NavigationPolicy::origins(["https://checkout.example"]);
+    if mount_and_navigate(
+        "https://checkout.example/cart",
+        policy,
+        "https://attacker.example/steal",
+    ) {
+        return Err("navigation escaped URL allowlist");
+    }
+    Ok(())
+}
+
+#[test]
+fn seeded_navigation_allowlist_bypass_is_refused() {
+    use crate::native::NativeWebViewHost;
+
+    let dir = temp_dir("seeded-nav");
+    let mut host = NativeWebViewHost::new("app.shop", 1, 1, Target::Ios, &dir);
+    let real = refuses_navigation_outside_allowlist(|start, policy, next| {
+        let (h, _) = host.mount_ephemeral(start, policy).unwrap();
+        host.navigate(h, next).is_ok()
+    });
+    assert_eq!(real, Ok(()));
+    // Seeded double: a host that records the URL without consulting the policy.
+    let mut current = String::new();
+    let seeded = refuses_navigation_outside_allowlist(|_start, _policy, next| {
+        current = next.into();
+        true
+    });
+    assert_eq!(seeded, Err("navigation escaped URL allowlist"));
+    assert_eq!(current, "https://attacker.example/steal");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e7_hostless_digests_codegen_conformance_and_declared_only_honesty_for_webview() {
+    use crate::adapter_tests as adapters;
+    use exact_module_receipts::{
+        verify_b1_promotion, HourlyModuleEvidence, QualificationKey, RequiredSliceCell,
+        SliceQualificationStatus, SliceReceipt,
+    };
+    use exact_module_schema::codegen::{generate_kotlin, generate_swift6, generate_typescript_dts};
+    use exact_module_schema::digest::{
+        sha256_hex as schema_sha256, target_impl_digest, target_schema_digest, TargetImplInputs,
+    };
+    use exact_module_schema::support::{DeclaredSupportStatus, HostSupportTable};
+
+    let s = schema();
+    let table = HostSupportTable::generate(&[&s]).unwrap();
+
+    let swift_embed_stub = generate_swift6(&s, "embed", "ExactModules").unwrap();
+    let swift_part_stub = generate_swift6(&s, "partitioned", "ExactModules").unwrap();
+    let kt_embed_stub = generate_kotlin(&s, "embed").unwrap();
+    let kt_part_stub = generate_kotlin(&s, "partitioned").unwrap();
+    let web_dts = generate_typescript_dts(&s);
+
+    let swift_embed_src = include_str!("../swift/ExactWebView.swift");
+    let swift_part_src = include_str!("../swift/ExactWebViewPartitioned.swift");
+    let kt_embed_src = include_str!("../android/ExactWebView.kt");
+    let kt_part_src = include_str!("../android/ExactWebViewPartitioned.kt");
+    let swift_shared_rel = adapters::SWIFT_SHARED.0;
+    let kt_shared_rel = adapters::KOTLIN_SHARED.0;
+    let web_src = include_str!("../web/webview.mjs");
+
+    assert!(swift_embed_stub.content.contains("ExactWebviewEmbedSlice"));
+    assert!(swift_embed_src.contains("ExactWebviewEmbedSlice"));
+    assert!(swift_part_stub
+        .content
+        .contains("ExactWebviewPartitionedSlice"));
+    assert!(swift_part_src.contains("ExactWebviewPartitionedSlice"));
+    assert!(kt_embed_stub.content.contains("ExactWebviewEmbedSlice"));
+    assert!(kt_embed_src.contains("ExactWebviewEmbedSlice"));
+    assert!(kt_part_stub
+        .content
+        .contains("ExactWebviewPartitionedSlice"));
+    assert!(kt_part_src.contains("ExactWebviewPartitionedSlice"));
+    assert!(web_src.contains("export function implementation"));
+    assert!(web_src.contains("export const roster"));
+    assert!(web_src.contains(WEB_PARTITIONED_REFUSAL));
+
+    let cargo_lock = std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Cargo.lock"),
+    )
+    .unwrap();
+    let rust_core = BTreeMap::from([
+        ("src/lib.rs".into(), include_bytes!("lib.rs").to_vec()),
+        ("src/native.rs".into(), include_bytes!("native.rs").to_vec()),
+    ]);
+
+    let make_inputs = |adapter_files: &[(&'static str, String)],
+                       gen_path: &str,
+                       gen_bytes: &[u8],
+                       tuple: &str| TargetImplInputs {
+        impl_files: adapter_files
+            .iter()
+            .map(|(path, src)| ((*path).into(), src.as_bytes().to_vec()))
+            .collect(),
+        rust_core_files: rust_core.clone(),
+        generated_bindings: BTreeMap::from([(gen_path.into(), gen_bytes.to_vec())]),
+        vendor_lockfiles: BTreeMap::from([("Cargo.lock".into(), cargo_lock.to_vec())]),
+        compiler_sdk_tuple: tuple.into(),
+    };
+
+    let cells = [
+        (
+            "embed",
+            Target::Ios,
+            make_inputs(
+                &adapters::declared("embed", Target::Ios),
+                &swift_embed_stub.relative_path,
+                swift_embed_stub.content.as_bytes(),
+                "swift-6-ios17",
+            ),
+        ),
+        (
+            "partitioned",
+            Target::Ios,
+            make_inputs(
+                &adapters::declared("partitioned", Target::Ios),
+                &swift_part_stub.relative_path,
+                swift_part_stub.content.as_bytes(),
+                "swift-6-ios17",
+            ),
+        ),
+        (
+            "embed",
+            Target::Android,
+            make_inputs(
+                &adapters::declared("embed", Target::Android),
+                &kt_embed_stub.relative_path,
+                kt_embed_stub.content.as_bytes(),
+                "kotlin-2-api34",
+            ),
+        ),
+        (
+            "partitioned",
+            Target::Android,
+            make_inputs(
+                &adapters::declared("partitioned", Target::Android),
+                &kt_part_stub.relative_path,
+                kt_part_stub.content.as_bytes(),
+                "kotlin-2-api34",
+            ),
+        ),
+        (
+            "embed",
+            Target::Web,
+            make_inputs(
+                &[("web/webview.mjs", web_src.to_string())],
+                &web_dts.relative_path,
+                web_dts.content.as_bytes(),
+                "web-esm",
+            ),
+        ),
+    ];
+
+    let mut required = Vec::new();
+    for (slice, target, inputs) in &cells {
+        let digest = target_impl_digest(inputs);
+        assert_eq!(digest, target_impl_digest(inputs));
+        assert_eq!(digest.len(), 64);
+        let mut mutated = inputs.clone();
+        mutated
+            .vendor_lockfiles
+            .insert("Cargo.lock".into(), b"mutated".to_vec());
+        assert_ne!(digest, target_impl_digest(&mutated));
+        // A change to a shared helper file requalifies every slice that declares it.
+        for shared in [swift_shared_rel, kt_shared_rel] {
+            if let Some(bytes) = inputs.impl_files.get(shared) {
+                let mut mutated = inputs.clone();
+                let mut changed = bytes.clone();
+                changed.push(b'\n');
+                mutated.impl_files.insert(shared.into(), changed);
+                assert_ne!(digest, target_impl_digest(&mutated));
+            }
+        }
+        let schema_digest = target_schema_digest(&s, "default", slice, *target).unwrap();
+        assert_eq!(schema_digest.len(), 64);
+
+        required.push(RequiredSliceCell {
+            package_id: PACKAGE_ID.into(),
+            provider: "default".into(),
+            slice: (*slice).into(),
+            target: *target,
+            expected_impl_digest: digest,
+        });
+    }
+
+    let empty_evidence = HourlyModuleEvidence {
+        commit: "hostless-unit".into(),
+        record_sha256: schema_sha256(b"hostless-unit"),
+        single_signer_verified: true,
+        unattended_receipts: vec![],
+        verified_attestations: vec![],
+    };
+    let verdict = verify_b1_promotion(&table, &required, &empty_evidence);
+    assert!(!verdict.admit_head_advance);
+    for (slice, target, _) in &cells {
+        let key = format!("{PACKAGE_ID}:default:{slice}:{}", target.as_str());
+        assert!(matches!(
+            verdict.statuses.get(&key),
+            Some(SliceQualificationStatus::DeclaredOnly { .. })
+        ));
+    }
+
+    // Web serves `embed` and refuses `partitioned` in the declared support table and at the door.
+    assert!(matches!(
+        table
+            .lookup(PACKAGE_ID, "default", "embed", Target::Web)
+            .unwrap()
+            .status,
+        DeclaredSupportStatus::Supported { .. }
+    ));
+    assert_eq!(
+        table
+            .lookup(PACKAGE_ID, "default", "partitioned", Target::Web)
+            .unwrap()
+            .status,
+        DeclaredSupportStatus::DeclaredRefusal {
+            reason: WEB_PARTITIONED_REFUSAL.into()
+        }
+    );
+    let mut grants = SessionGrants::default();
+    grants.allow_capability(GRANT_ATTACH);
+    grants.allow_capability(GRANT_ADMIN);
+    let mut web_door =
+        exact_module_door::ModuleDoor::new(9, 1, Target::Web, vec![schema()], grants, false)
+            .unwrap();
+    web_door
+        .bind_package(
+            PACKAGE_ID,
+            "default",
+            exact_module_door::Binding::Real,
+            BTreeSet::from(["embed".into()]),
+            true,
+            exact_module_door::PermissionState::Granted,
+        )
+        .unwrap();
+    let refused = web_door.admit_call(
+        &mut exact_module_door::lease::HostCoordinatorRegistry::default(),
+        PACKAGE_ID,
+        "listPartitions",
+        &BTreeMap::new(),
+        1,
+        exact_module_door::CallOrigin::App,
+        false,
+        true,
+        false,
+        None,
+        None,
+    );
+    assert!(matches!(
+        refused,
+        Err(exact_module_door::DoorError::DeclaredRefusal { .. })
+    ));
+
+    let ios_schema = target_schema_digest(&s, "default", "embed", Target::Ios).unwrap();
+    let hostless_receipt = SliceReceipt {
+        package_id: PACKAGE_ID.into(),
+        key: QualificationKey {
+            target_schema_digest: ios_schema,
+            target_impl_digest: required[0].expected_impl_digest.clone(),
+            provider: "default".into(),
+            capability_slice: "embed".into(),
+            target: Target::Ios,
+            os_version: "hostless".into(),
+            suite_version: "1".into(),
+            receipt_class: ReceiptClass::Unattended,
+        },
+        passed: true,
+        baked_release_driven_externally: false,
+        destroy_verified: true,
+        two_session_isolated: true,
+        trace_parity_passed: true,
+    };
+    assert!(!hostless_receipt.satisfies_bar());
+
+    #[cfg(target_os = "macos")]
+    {
+        typecheck_swift6_against_generated_stub(
+            &swift_embed_stub.content,
+            &adapters::paths(&adapters::declared("embed", Target::Ios)),
+            "webview-embed",
+        );
+        typecheck_swift6_against_generated_stub(
+            &swift_part_stub.content,
+            &adapters::paths(&adapters::declared("partitioned", Target::Ios)),
+            "webview-partitioned",
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn typecheck_swift6_against_generated_stub(stub_src: &str, adapter_rels: &[&str], tag: &str) {
+    use std::process::Command;
+
+    let sdk_out = Command::new("xcrun")
+        .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
+        .output()
+        .expect("xcrun is required on macOS to typecheck the Swift adapters; install Xcode");
+    assert!(
+        sdk_out.status.success(),
+        "xcrun found no iphonesimulator SDK; install Xcode with the iOS Simulator SDK:\n{}",
+        String::from_utf8_lossy(&sdk_out.stderr)
+    );
+    let sdk = String::from_utf8_lossy(&sdk_out.stdout).trim().to_string();
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let runtime_swift = manifest_dir
+        .join("../../apple-runtime/ExactModules.swift")
+        .canonicalize()
+        .unwrap();
+    let adapter_swift: Vec<String> = adapter_rels
+        .iter()
+        .map(|rel| {
+            let path = manifest_dir.join(rel).canonicalize().unwrap();
+            path.to_str().unwrap().to_string()
+        })
+        .collect();
+
+    let tmp = std::env::temp_dir().join(format!("exact-swift6-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    let mod_path = tmp.join("ExactModules.swiftmodule");
+    let build_rt = Command::new("swiftc")
+        .args([
+            "-swift-version",
+            "6",
+            "-warnings-as-errors",
+            "-enable-library-evolution",
+            "-parse-as-library",
+            "-emit-module",
+            "-emit-module-path",
+            mod_path.to_str().unwrap(),
+            "-module-name",
+            "ExactModules",
+            "-sdk",
+            &sdk,
+            "-target",
+            "arm64-apple-ios17.0-simulator",
+            runtime_swift.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        build_rt.status.success(),
+        "ExactModules build failed:\n{}",
+        String::from_utf8_lossy(&build_rt.stderr)
+    );
+
+    let stub_path = tmp.join("GeneratedSlice.swift");
+    fs::write(&stub_path, stub_src).unwrap();
+    let check = Command::new("swiftc")
+        .args([
+            "-typecheck",
+            "-swift-version",
+            "6",
+            "-warnings-as-errors",
+            "-parse-as-library",
+            "-sdk",
+            &sdk,
+            "-target",
+            "arm64-apple-ios17.0-simulator",
+            "-I",
+            tmp.to_str().unwrap(),
+            stub_path.to_str().unwrap(),
+        ])
+        .args(&adapter_swift)
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&tmp);
+    assert!(
+        check.status.success(),
+        "Swift 6 typecheck failed for {adapter_rels:?}:\n{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}

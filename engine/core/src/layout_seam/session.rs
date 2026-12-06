@@ -252,6 +252,27 @@ impl Turn<'_> {
             Ok(())
         })
     }
+    /// Set a table cell's `colspan` (`row == false`) or `rowspan` (`row == true`); no-op on other kinds.
+    pub fn set_table_span(
+        &mut self,
+        id: SlotId,
+        row_span: bool,
+        span: Option<u32>,
+    ) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let Some(row) = s.layout.rows.get(id) else {
+                return Ok(());
+            };
+            if row.kind != LayoutKind::TableCell {
+                return Ok(());
+            }
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_table_span(id, row_span, span)?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
     fn change_kind(
         &mut self,
         id: SlotId,

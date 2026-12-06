@@ -18,7 +18,7 @@ fn run() -> Result<()> {
                 _ => return Err(format!("unsupported Android product {product:?}; {USAGE}")),
             };
             let directory = Path::new(directory);
-            let sizes = build(product, directory)?;
+            let sizes = build(product, directory, &[])?;
             println!("{} {sizes:?}", directory.join(product.apk_name()).display());
         }
         _ => return Err(format!("unsupported Android arguments {args:?}; {USAGE}")),

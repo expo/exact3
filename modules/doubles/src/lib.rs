@@ -410,7 +410,7 @@ impl<R: L1Reducer> L1SessionHost<R> {
         input: ReducerInput,
     ) -> Result<Vec<ReducerEffect>, DoorError> {
         if let ReducerInput::Cancel { request_id } = &input {
-            door.cancel_call(*request_id);
+            door.cancel_call(coordinators, *request_id);
             self.pending_callbacks.remove(request_id);
         }
         if let ReducerInput::Gap {

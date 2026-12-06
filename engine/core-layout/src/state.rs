@@ -43,6 +43,9 @@ impl CoreLayoutDriver {
             intrinsic_before,
             viewport_space,
             viewport_space_before,
+            tables,
+            tables_before,
+            terminal_tables: _,
             unmounting: _, // Complete before any other call.
             columns: _,
             typography: _,
@@ -109,10 +112,11 @@ impl CoreLayoutDriver {
         );
         let _ = writeln!(
             out,
-            "captions {captions:?} kept {} intrinsic {intrinsic:?} kept {} viewport {viewport_space:?} kept {} styles kept {}",
+            "captions {captions:?} kept {} intrinsic {intrinsic:?} kept {} viewport {viewport_space:?} kept {} tables {tables:?} kept {} styles kept {}",
             captions_before.is_some(),
             intrinsic_before.is_some(),
             viewport_space_before.is_some(),
+            tables_before.is_some(),
             styled_before.is_some()
         );
         for (kind, computed, solved) in styled {

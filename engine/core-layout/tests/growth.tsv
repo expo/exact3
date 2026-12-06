@@ -36,11 +36,11 @@ GROWS	step with a large budget	children:of-the-edited-box	children	2000	26789757
 GROWS	step with a large budget	children:last	children	2000	26769750	107110936	26769750	107110936	13390.20	75	extrapolated below	whole: block.layout	layout/api/src/job.rs:1141	11	163296
 GROWS	step with a large budget	children:first	children	2000	26769968	107217320	26769968	107217320	13407.89	78	extrapolated below	whole: block.layout	layout/api/src/job.rs:1141	11	163596
 GROWS	step with a large budget	children:middle	children	2000	26769685	107267638	26769685	107267638	13416.33	79	extrapolated below	whole: block.layout	layout/api/src/job.rs:1141	11	163546
-GROWS	core driver: rollback_step with a large budget	held-boundaries	boundaries	2000	14186389	56630402	14186389	56630402	7074.00	135	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:418	13	103557
-lead	core driver: poll of a flush with a large budget	held-boundaries	boundaries	2000	93337	101650	14186389	56630402	7074.00	135	extrapolated below	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:418	13	28495
+GROWS	core driver: rollback_step with a large budget	held-boundaries	boundaries	2000	14186389	56630402	14186389	56630402	7074.00	135	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:424	13	103557
+lead	core driver: poll of a flush with a large budget	held-boundaries	boundaries	2000	93337	101650	14186389	56630402	7074.00	135	extrapolated below	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:424	13	28495
 GROWS	paint_order	column-containers	containers	500	3555321	14189265	3555321	14189265	7089.30	139	extrapolated below	reads	layout/api/src/paint.rs:54	26	207741
-GROWS	core driver: rollback_step with a large budget	sparse-keys	boxes	2000	14166416	56649500	14166416	56649500	7080.51	140	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:418	8	67581
-lead	core driver: poll of a flush with a large budget	sparse-keys	boxes	2000	95484	95359	14166416	56649500	7080.51	140	extrapolated below	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:418	8	27080
+GROWS	core driver: rollback_step with a large budget	sparse-keys	boxes	2000	14166416	56649500	14166416	56649500	7080.51	140	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:424	8	67581
+lead	core driver: poll of a flush with a large budget	sparse-keys	boxes	2000	95484	95359	14166416	56649500	7080.51	140	extrapolated below	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:424	8	27080
 GROWS	LayoutReleases::step with a large budget	column-containers	containers	500	5264686	23279550	65712587	262317278	12009.91	144	extrapolated below	whole	layout/api/src/retirement.rs:75	26	274902
 GROWS	step with a large budget	chars:one-script	characters	50000	185397216	740280672	185397216	740280672	3699.22	152	extrapolated below	whole: block.layout	layout/api/src/job.rs:1141	27	128520
 lead	FragmentArena::poll_lines with a large budget	chars:one-script	characters	50000	125526	125326	185397216	740280672	3699.22	152	extrapolated below	in the sweep: step with a large budget	layout/api/src/job.rs:1141	27	20291
@@ -76,10 +76,10 @@ lead	FragmentArena::poll_lines with a large budget	chars:long-word	characters	50
 lead	LayoutReleases::step with a large budget	chars:long-word	characters	50000	16915	16614	190655737	763400599	3818.30	329	extrapolated below	in the sweep: step with a large budget	layout/api/src/job.rs:1141	27	16725
 lead	txn_remove_begin	column-pieces	pieces	500	11232	13861	1363446	4883177	2346.49	345	extrapolated below	in the sweep: LayoutCheckpoints::poll	layout/columns/src/lib.rs:1061	26	11214
 lead	rollback_txn	column-pieces	pieces	500	91918	104380	1376162	5501696	2750.36	363	extrapolated below	in the sweep: LayoutCheckpoints::poll	layout/columns/src/lib.rs:1061	26	45978
-GROWS	core driver: commit_step with a large budget	sparse-keys	boxes	2000	5520085	22122330	14166416	56649500	2767.04	366	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:393	8	32824
+GROWS	core driver: commit_step with a large budget	sparse-keys	boxes	2000	5520085	22122330	14166416	56649500	2767.04	366	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:398	8	32824
 GROWS	state_text	chars:directional-marks	characters	20000	43100101	171915642	43100101	171915642	2146.93	390	extrapolated below	reads	layout/api/src/incremental/state.rs:22	27	227206
 lead	FragmentArena::poll_lines	chars:directional-marks	characters	20000	110361	110636	43100101	171915642	2146.93	390	extrapolated below	in the sweep: state_text	layout/api/src/incremental/state.rs:22	27	23814
-GROWS	core driver: commit_step with a large budget	held-boundaries	boundaries	2000	4988448	19925984	14186389	56630402	2489.59	397	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:393	13	43501
+GROWS	core driver: commit_step with a large budget	held-boundaries	boundaries	2000	4988448	19925984	14186389	56630402	2489.59	397	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:398	13	43501
 GROWS	step	column-pieces	pieces	500	1252942	5174693	1252942	5174693	2614.50	403	extrapolated below	plain: columns.layout	layout/columns/src/lib.rs:1061	26	68799
 GROWS	LayoutReleases::step with a large budget	held-boundaries	boundaries	2000	5869742	24166455	69142071	278135310	3049.45	403	extrapolated below	whole	layout/api/src/retirement.rs:75	13	51730
 lead	start	column-pieces	pieces	500	13946	13847	1252942	5174693	2614.50	403	extrapolated below	in the sweep: step	layout/columns/src/lib.rs:1061	26	13721
@@ -115,7 +115,7 @@ GROWS	commit_txn with a large budget	held-boundaries	boundaries	2000	3599460	143
 GROWS	commit_txn with a large budget	depth	levels	500	916845	3323742	916845	3323742	1604.60	551	measured	whole:txn_insert_shared	layout/api/src/incremental/rollback.rs:17	6	26120
 GROWS	paint_order	flex-lines	lines	2000	3550882	14159238	3550882	14159238	1768.06	557	extrapolated below	reads	layout/api/src/paint.rs:54	11	31232
 GROWS	paint_order	flex-children	children	2000	3551731	14169715	3551731	14169715	1769.66	558	extrapolated below	reads	layout/api/src/paint.rs:54	11	31245
-GROWS	core driver: commit_step with a large budget	depth:over-held-rows	levels	250	483634	1734976	483634	1734976	1668.46	559	measured	whole:core-driver	engine/core-layout/src/lib.rs:393	6	78427
+GROWS	core driver: commit_step with a large budget	depth:over-held-rows	levels	250	483634	1734976	483634	1734976	1668.46	559	measured	whole:core-driver	engine/core-layout/src/lib.rs:398	6	78427
 GROWS	commit_txn with a large budget	depth:over-held-rows	levels	250	483991	1712303	1166421	4402052	1637.75	565	measured	whole:txn_set_style	layout/api/src/incremental/rollback.rs:17	6	86099
 GROWS	LayoutReleases::step with a large budget	column-pieces	pieces	500	826277	3249762	12254096	48726611	1615.66	607	measured	whole	layout/api/src/retirement.rs:75	26	61509
 GROWS	paint_order	grid-children	children	2000	3552612	14609643	3552612	14609643	1842.84	614	extrapolated below	reads	layout/api/src/paint.rs:54	11	31312
@@ -149,20 +149,20 @@ GROWS	commit_txn with a large budget	column-pieces	pieces	500	520635	2080077	122
 GROWS	sticky_constraints	column-containers	containers	500	523558	2064246	3555321	14189265	1027.13	963	measured	reads	layout/api/src/sticky.rs:104	26	36967
 GROWS	paint_order	floats	floats	500	519913	2038879	519913	2038879	1012.64	974	measured	reads	layout/api/src/paint.rs:54	11	21989
 GROWS	paint_order	fonts	styled spans	1000	1024410	4070950	1024410	4070950	1015.51	975	extrapolated below	reads	layout/api/src/paint.rs:54	11	21502
-GROWS	core driver: commit_step with a large budget	flex-children	children	2000	1998889	7919470	1998889	7919470	986.76	987	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:393	11	24728
+GROWS	core driver: commit_step with a large budget	flex-children	children	2000	1998889	7919470	1998889	7919470	986.76	987	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:398	11	24728
 GROWS	commit_txn with a large budget	flex-children	children	2000	1996154	8055329	1996154	8055329	1009.86	1013	extrapolated below	whole:txn_insert	layout/api/src/incremental/rollback.rs:17	11	23028
-GROWS	core driver: rollback_step with a large budget	depth:over-held-rows	levels	250	293271	977533	293271	977533	912.35	1024	extrapolated	whole:core-driver	engine/core-layout/src/lib.rs:418	6	70888
-lead	core driver: poll of a flush with a large budget	depth:over-held-rows	levels	250	172333	173229	293271	977533	912.35	1024	extrapolated	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:418	6	61053
+GROWS	core driver: rollback_step with a large budget	depth:over-held-rows	levels	250	293271	977533	293271	977533	912.35	1024	extrapolated	whole:core-driver	engine/core-layout/src/lib.rs:424	6	70888
+lead	core driver: poll of a flush with a large budget	depth:over-held-rows	levels	250	172333	173229	293271	977533	912.35	1024	extrapolated	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:424	6	61053
 GROWS	rollback_txn with a large budget	column-pieces	pieces	500	455119	1781702	1222005	4842762	884.39	1116	measured	whole:txn_reparent	layout/api/src/incremental/rollback.rs:93	26	43988
-GROWS	core driver: rollback_step with a large budget	flex-children	children	2000	1720695	6776903	1720695	6776903	842.70	1144	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:418	11	23643
-lead	core driver: poll of a flush with a large budget	flex-children	children	2000	88024	87973	1720695	6776903	842.70	1144	extrapolated below	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:418	11	17900
+GROWS	core driver: rollback_step with a large budget	flex-children	children	2000	1720695	6776903	1720695	6776903	842.70	1144	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:424	11	23643
+lead	core driver: poll of a flush with a large budget	flex-children	children	2000	88024	87973	1720695	6776903	842.70	1144	extrapolated below	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:424	11	17900
 GROWS	rollback_txn with a large budget	flex-children	children	2000	1756791	7100879	1756791	7100879	890.68	1150	extrapolated below	whole:txn_reparent	layout/api/src/incremental/rollback.rs:93	11	22562
 lead	LayoutCheckpoints::poll with a large budget	flex-children	children	2000	446744	446236	1756791	7100879	890.68	1150	extrapolated below	in the sweep: rollback_txn with a large budget	layout/api/src/incremental/rollback.rs:93	11	25288
-GROWS	core driver: commit_step with a large budget	children:first	children	2000	1725800	6856227	1725800	6856227	855.07	1151	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:393	11	23796
+GROWS	core driver: commit_step with a large budget	children:first	children	2000	1725800	6856227	1725800	6856227	855.07	1151	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:398	11	23796
 GROWS	rollback_txn with a large budget	flex-lines	lines	2000	1722766	6897324	1722766	6897324	862.43	1161	extrapolated below	whole:txn_reparent	layout/api/src/incremental/rollback.rs:93	11	22537
 lead	LayoutCheckpoints::poll with a large budget	flex-lines	lines	2000	428387	442989	1722766	6897324	862.43	1161	extrapolated below	in the sweep: rollback_txn with a large budget	layout/api/src/incremental/rollback.rs:93	11	25370
-GROWS	core driver: commit_step with a large budget	children:of-the-edited-box	children	2000	1726716	6944579	1726716	6944579	869.64	1164	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:393	11	24508
-GROWS	core driver: commit_step with a large budget	children:middle	children	2000	1679820	6683222	1679820	6683222	833.90	1184	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:393	11	23521
+GROWS	core driver: commit_step with a large budget	children:of-the-edited-box	children	2000	1726716	6944579	1726716	6944579	869.64	1164	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:398	11	24508
+GROWS	core driver: commit_step with a large budget	children:middle	children	2000	1679820	6683222	1679820	6683222	833.90	1184	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:398	11	23521
 GROWS	commit_txn with a large budget	children:last	children	2000	1646934	6502352	1646934	6502352	809.24	1200	extrapolated below	whole:txn_remove	layout/api/src/incremental/rollback.rs:17	11	21405
 GROWS	commit_txn with a large budget	children:middle	children	2000	1642472	6493092	1642472	6493092	808.44	1205	extrapolated below	whole:txn_set_style	layout/api/src/incremental/rollback.rs:17	11	21606
 GROWS	rollback_txn with a large budget	depth	levels	500	429218	1641804	429218	1641804	808.39	1206	measured	whole:txn_remove	layout/api/src/incremental/rollback.rs:93	6	19177
@@ -170,18 +170,18 @@ lead	LayoutCheckpoints::poll with a large budget	depth	levels	500	258633	193525	
 GROWS	commit_txn with a large budget	column-containers	containers	500	424142	1638763	424142	1638763	809.75	1211	measured	whole:txn_remove	layout/api/src/incremental/rollback.rs:17	26	40436
 GROWS	commit_txn with a large budget	floats	floats	500	424034	1638459	424034	1638459	809.62	1211	measured	whole:txn_set_style	layout/api/src/incremental/rollback.rs:17	11	28100
 GROWS	rollback_txn with a large budget	refusal:under-a-deep-chain	levels	500	419130	1635792	419130	1635792	811.11	1216	measured	whole:txn_remove	layout/api/src/incremental/rollback.rs:93	6	17912
-GROWS	core driver: commit_step with a large budget	children:last	children	2000	1633720	6490673	1633720	6490673	809.49	1217	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:393	11	23096
+GROWS	core driver: commit_step with a large budget	children:last	children	2000	1633720	6490673	1633720	6490673	809.49	1217	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:398	11	23096
 GROWS	commit_txn with a large budget	children:first	children	2000	1632173	6497707	1632173	6497707	810.92	1220	extrapolated below	whole:txn_remove	layout/api/src/incremental/rollback.rs:17	11	21655
 GROWS	commit_txn with a large budget	children:of-the-edited-box	children	2000	1632927	6504271	1632927	6504271	811.89	1220	extrapolated below	whole:txn_set_style	layout/api/src/incremental/rollback.rs:17	11	22070
-GROWS	core driver: rollback_step with a large budget	children:first	children	2000	1605564	6414540	1605564	6414540	801.50	1244	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:418	11	23195
-lead	core driver: poll of a flush with a large budget	children:first	children	2000	121813	121813	1605564	6414540	801.50	1244	extrapolated below	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:418	11	19860
-GROWS	core driver: rollback_step with a large budget	children:of-the-edited-box	children	2000	1606286	6425209	1606286	6425209	803.15	1245	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:418	11	23593
-lead	core driver: poll of a flush with a large budget	children:of-the-edited-box	children	2000	121817	121618	1606286	6425209	803.15	1245	extrapolated below	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:418	11	20286
-GROWS	core driver: commit_step with a large budget	sibling-overlays	overlays	2000	1573993	6260232	1573993	6260232	781.04	1265	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:393	13	22178
-GROWS	core driver: rollback_step with a large budget	depth	levels	500	387317	1502703	387317	1502703	743.59	1323	measured	whole:core-driver	engine/core-layout/src/lib.rs:418	6	22741
-lead	core driver: poll of a flush with a large budget	depth	levels	500	98891	98941	387317	1502703	743.59	1323	measured	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:418	6	24630
-GROWS	core driver: rollback_step with a large budget	children:middle	children	2000	1477379	5874121	1477379	5874121	732.79	1348	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:418	11	22535
-lead	core driver: poll of a flush with a large budget	children:middle	children	2000	118740	115732	1477379	5874121	732.79	1348	extrapolated below	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:418	11	18279
+GROWS	core driver: rollback_step with a large budget	children:first	children	2000	1605564	6414540	1605564	6414540	801.50	1244	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:424	11	23195
+lead	core driver: poll of a flush with a large budget	children:first	children	2000	121813	121813	1605564	6414540	801.50	1244	extrapolated below	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:424	11	19860
+GROWS	core driver: rollback_step with a large budget	children:of-the-edited-box	children	2000	1606286	6425209	1606286	6425209	803.15	1245	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:424	11	23593
+lead	core driver: poll of a flush with a large budget	children:of-the-edited-box	children	2000	121817	121618	1606286	6425209	803.15	1245	extrapolated below	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:424	11	20286
+GROWS	core driver: commit_step with a large budget	sibling-overlays	overlays	2000	1573993	6260232	1573993	6260232	781.04	1265	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:398	13	22178
+GROWS	core driver: rollback_step with a large budget	depth	levels	500	387317	1502703	387317	1502703	743.59	1323	measured	whole:core-driver	engine/core-layout/src/lib.rs:424	6	22741
+lead	core driver: poll of a flush with a large budget	depth	levels	500	98891	98941	387317	1502703	743.59	1323	measured	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:424	6	24630
+GROWS	core driver: rollback_step with a large budget	children:middle	children	2000	1477379	5874121	1477379	5874121	732.79	1348	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:424	11	22535
+lead	core driver: poll of a flush with a large budget	children:middle	children	2000	118740	115732	1477379	5874121	732.79	1348	extrapolated below	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:424	11	18279
 GROWS	rollback_txn with a large budget	children:last	children	2000	1418367	5571757	1418367	5571757	692.23	1395	extrapolated below	whole:txn_reparent	layout/api/src/incremental/rollback.rs:93	11	20640
 lead	LayoutCheckpoints::poll with a large budget	children:last	children	2000	304189	328340	1418367	5571757	692.23	1395	extrapolated below	in the sweep: rollback_txn with a large budget	layout/api/src/incremental/rollback.rs:93	11	25133
 lead	LayoutCheckpoints::poll with a large budget	floats	floats	500	399540	542103	399540	1403999	669.64	1396	measured	in the sweep: rollback_txn with a large budget	layout/api/src/incremental/rollback.rs:93	11	25596
@@ -194,19 +194,19 @@ GROWS	rollback_txn with a large budget	sibling-overlays	overlays	2000	1388103	55
 lead	LayoutCheckpoints::poll with a large budget	sibling-overlays	overlays	2000	461278	464579	1388103	5534905	691.13	1438	extrapolated below	in the sweep: rollback_txn with a large budget	layout/api/src/incremental/rollback.rs:93	13	25146
 GROWS	rollback_txn with a large budget	children:middle	children	2000	1373644	5475981	1373644	5475981	683.72	1453	extrapolated below	whole:txn_reparent	layout/api/src/incremental/rollback.rs:93	11	20844
 lead	LayoutCheckpoints::poll with a large budget	children:middle	children	2000	425304	435718	1373644	5475981	683.72	1453	extrapolated below	in the sweep: rollback_txn with a large budget	layout/api/src/incremental/rollback.rs:93	11	21199
-GROWS	core driver: rollback_step with a large budget	children:last	children	2000	1349537	5355058	1349537	5355058	667.59	1476	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:418	11	21624
-lead	core driver: poll of a flush with a large budget	children:last	children	2000	87924	88048	1349537	5355058	667.59	1476	extrapolated below	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:418	11	18104
+GROWS	core driver: rollback_step with a large budget	children:last	children	2000	1349537	5355058	1349537	5355058	667.59	1476	extrapolated below	whole:core-driver	engine/core-layout/src/lib.rs:424	11	21624
+lead	core driver: poll of a flush with a large budget	children:last	children	2000	87924	88048	1349537	5355058	667.59	1476	extrapolated below	in the sweep: core driver: rollback_step with a large budget	engine/core-layout/src/lib.rs:424	11	18104
 GROWS	rollback_txn with a large budget	children:of-the-edited-box	children	2000	1348733	5376926	1348733	5376926	671.37	1480	extrapolated below	whole:txn_set_shared_style	layout/api/src/incremental/rollback.rs:93	11	20690
 lead	LayoutCheckpoints::poll with a large budget	children:of-the-edited-box	children	2000	142266	152349	1348733	5376926	671.37	1480	extrapolated below	in the sweep: rollback_txn with a large budget	layout/api/src/incremental/rollback.rs:93	11	22348
 GROWS	LayoutReleases::step with a large budget	roots	roots	1000	677856	2670990	677856	2670990	664.38	1484	measured	whole	layout/api/src/retirement.rs:75	26	30714
 GROWS	sticky_constraints	sparse-keys	boxes	2000	1276021	5079831	8523223	34012070	633.97	1564	extrapolated below	reads	layout/api/src/sticky.rs:104	8	14902
-GROWS	core driver: commit_step with a large budget	depth	levels	500	323108	1253496	387317	1502703	620.26	1591	measured	whole:core-driver	engine/core-layout/src/lib.rs:393	6	16917
-GROWS	core driver: commit_step with a large budget	roots	roots	1000	599878	2368496	599878	2368496	589.54	1678	measured	whole:core-driver	engine/core-layout/src/lib.rs:393	26	25660
-lead	core driver: rollback_step with a large budget	roots	roots	1000	16467	15493	599878	2368496	589.54	1678	measured	in the sweep: core driver: commit_step with a large budget	engine/core-layout/src/lib.rs:393	26	15232
+GROWS	core driver: commit_step with a large budget	depth	levels	500	323108	1253496	387317	1502703	620.26	1591	measured	whole:core-driver	engine/core-layout/src/lib.rs:398	6	16917
+GROWS	core driver: commit_step with a large budget	roots	roots	1000	599878	2368496	599878	2368496	589.54	1678	measured	whole:core-driver	engine/core-layout/src/lib.rs:398	26	25660
+lead	core driver: rollback_step with a large budget	roots	roots	1000	16467	15493	599878	2368496	589.54	1678	measured	in the sweep: core driver: commit_step with a large budget	engine/core-layout/src/lib.rs:398	26	15232
 GROWS	sticky_constraints	held-boundaries	boundaries	2000	855901	3954768	6821874	30630544	516.48	2279	measured	reads	layout/api/src/sticky.rs:104	13	15257
 GROWS	sticky_constraints	sibling-overlays	overlays	2000	856071	3392919	7158715	28593779	422.81	2340	measured	reads	layout/api/src/sticky.rs:104	13	15031
-lead	core driver: poll of a flush with a large budget	sibling-overlays	overlays	2000	93457	93582	852797	3380063	421.21	2349	measured	in the sweep: core driver: commit_step with a large budget	engine/core-layout/src/lib.rs:393	13	28220
-lead	core driver: rollback_step with a large budget	sibling-overlays	overlays	2000	16247	16296	852797	3380063	421.21	2349	measured	in the sweep: core driver: commit_step with a large budget	engine/core-layout/src/lib.rs:393	13	16121
+lead	core driver: poll of a flush with a large budget	sibling-overlays	overlays	2000	93457	93582	852797	3380063	421.21	2349	measured	in the sweep: core driver: commit_step with a large budget	engine/core-layout/src/lib.rs:398	13	28220
+lead	core driver: rollback_step with a large budget	sibling-overlays	overlays	2000	16247	16296	852797	3380063	421.21	2349	measured	in the sweep: core driver: commit_step with a large budget	engine/core-layout/src/lib.rs:398	13	16121
 GROWS	commit_txn with a large budget	roots	roots	1000	417753	1641769	417753	1641769	408.01	2427	measured	whole:first-layout	layout/api/src/incremental/rollback.rs:17	26	20311
 GROWS	LayoutReleases::step with a large budget	refusal:under-a-deep-chain	levels	500	200619	760960	200619	760960	373.56	2639	extrapolated	whole	layout/api/src/retirement.rs:75	6	14829
 GROWS	txn_remove_begin	refusal:under-a-deep-chain	levels	500	190343	717677	190343	717677	351.56	2803	extrapolated	kept:txn_remove	layout/api/src/style.rs:985	6	14042
@@ -399,7 +399,7 @@ GROWS	core driver: unmount	roots	roots	1000	21714	51842	173386	636563	10.04	9841
 GROWS	the poll that ends a revalidation	shaping-runs	runs	10000	94224	399657	162776	399657	10.18	98966	extrapolated	kept:txn_reparent: block.layout	-	27	39021
 GROWS	LayoutReleases::step with a large budget	chars:neutral-bidi	characters	50000	484957	1887292	167100057	668345905	9.35	105091	measured	whole	layout/api/src/retirement.rs:75	27	17319
 GROWS	LayoutReleases::step with a large budget	glyph-run	glyphs	50000	484513	1886943	199998533	799802914	9.35	105135	measured	whole	layout/api/src/retirement.rs:75	27	16919
-GROWS	core driver: drop of a flush	held-boundaries	boundaries	2000	28299	84809	479422	515250	9.42	105171	extrapolated	core-driver	engine/core-layout/src/lib.rs:1284	13	9916
+GROWS	core driver: drop of a flush	held-boundaries	boundaries	2000	28299	84809	479422	515250	9.42	105171	extrapolated	core-driver	engine/core-layout/src/lib.rs:1270	13	9916
 GROWS	commit_txn with a large budget	grid-tracks	tracks	1000	46785	73860	113701	344701	9.03	106619	extrapolated	whole:txn_set_shared_style	layout/api/src/incremental/rollback.rs:17	26	37969
 GROWS	commit_txn	grid-tracks	tracks	1000	46344	73419	113150	344175	9.03	106668	extrapolated	kept:txn_set_shared_style	layout/api/src/incremental.rs:59	26	37578
 lead	txn_insert	fallback-runs	runs	10000	11563	11463	153491	413774	8.68	107567	extrapolated	in the sweep: LayoutCheckpoints::poll	layout/block/src/shaper.rs:321	27	11337
@@ -437,7 +437,7 @@ lead	txn_set_shared_style	shaping-runs	runs	10000	12733	12709	162923	399424	7.88
 lead	txn_set_style	shaping-runs	runs	10000	13132	13157	162848	399299	7.88	116214	extrapolated	in the sweep: LayoutCheckpoints::poll	-	27	13006
 GROWS	step with a large budget	chars:only-whitespace	characters	50000	445016	1649255	445016	1649255	8.03	119128	measured	whole: block.layout	layout/api/src/job.rs:1141	27	43645
 lead	LayoutReleases::step with a large budget	chars:only-whitespace	characters	50000	16619	16644	445016	1649255	8.03	119128	measured	in the sweep: step with a large budget	layout/api/src/job.rs:1141	27	16470
-GROWS	core driver: set_text	held-boundaries	boundaries	2000	27651	76909	100173	125042	8.21	120439	extrapolated	core-driver	engine/core-layout/src/lib.rs:661	13	11477
+GROWS	core driver: set_text	held-boundaries	boundaries	2000	27651	76909	100173	125042	8.21	120439	extrapolated	core-driver	engine/core-layout/src/lib.rs:673	13	11477
 lead	LayoutReleases::step	fallback-runs	runs	10000	17327	17590	199925	413774	7.13	122239	extrapolated	in the sweep: LayoutCheckpoints::poll	layout/block/src/shaper.rs:321	27	17003
 lead	drop of a drained owner	fallback-runs	runs	10000	9548	9474	199925	413774	7.13	122239	extrapolated	in the sweep: LayoutCheckpoints::poll	layout/block/src/shaper.rs:321	27	9149
 GROWS	drain_releases	column-pieces	pieces	500	10504	22117	1252942	5174693	7.74	128308	extrapolated	plain	layout/columns/src/lib.rs:1154	26	10573
@@ -463,13 +463,13 @@ lead	retire	roots	roots	1000	9608	9533	23110	42795	6.56	149878	extrapolated	in t
 lead	the poll that ends a revalidation	roots	roots	1000	16325	16116	23110	42795	6.56	149878	extrapolated	in the sweep: LayoutCheckpoints::poll	layout/api/src/incremental/revalidate.rs:110	26	15556
 lead	the call that ends a commit	roots	roots	1000	10937	10868	23110	42795	6.56	149878	extrapolated	in the sweep: LayoutCheckpoints::poll	layout/api/src/incremental/revalidate.rs:110	26	10843
 GROWS	LayoutCheckpoints::poll with a large budget	roots	roots	1000	23112	42795	23112	42795	6.56	149893	extrapolated	whole:mark_dirty: no frame	layout/api/src/incremental/revalidate.rs:110	26	21224
-GROWS	core driver: mount	sparse-keys	boxes	2000	28800	66308	28800	66308	6.25	157358	extrapolated	core-driver	engine/core-layout/src/lib.rs:952	8	17356
-GROWS	core driver: mount	roots	roots	1000	20035	38603	20035	38603	6.19	159331	extrapolated	core-driver	engine/core-layout/src/lib.rs:952	26	17343
+GROWS	core driver: mount	sparse-keys	boxes	2000	28800	66308	28800	66308	6.25	157358	extrapolated	core-driver	engine/core-layout/src/lib.rs:964	8	17356
+GROWS	core driver: mount	roots	roots	1000	20035	38603	20035	38603	6.19	159331	extrapolated	core-driver	engine/core-layout/src/lib.rs:964	26	17343
 GROWS	core driver: set_text	sparse-keys	boxes	2000	24228	61076	111205	139306	6.14	160886	extrapolated	core-driver	-	8	11232
 GROWS	intern_calc	calc-values	values	2000	21279	57339	21279	57339	6.01	164848	extrapolated	kept:intern_calc	layout/api/src/incremental.rs:342	26	9744
 GROWS	LayoutReleases::step	held-boundaries	boundaries	2000	45559	69971	479422	515250	4.07	236583	extrapolated	kept:txn_set_leaf	-	13	33645
-GROWS	core driver: mount	sibling-overlays	overlays	2000	23182	47900	23182	47900	4.12	239110	extrapolated	core-driver	engine/core-layout/src/lib.rs:952	13	17142
-GROWS	core driver: mount	held-boundaries	boundaries	2000	22966	47674	22966	47674	4.12	239259	extrapolated	core-driver	engine/core-layout/src/lib.rs:952	13	17348
+GROWS	core driver: mount	sibling-overlays	overlays	2000	23182	47900	23182	47900	4.12	239110	extrapolated	core-driver	engine/core-layout/src/lib.rs:964	13	17142
+GROWS	core driver: mount	held-boundaries	boundaries	2000	22966	47674	22966	47674	4.12	239259	extrapolated	core-driver	engine/core-layout/src/lib.rs:964	13	17348
 GROWS	txn_reparent	sparse-keys	boxes	2000	25303	48249	371990	386801	3.82	256867	extrapolated	kept:txn_reparent	layout/api/src/style/order.rs:90	8	13410
 GROWS	txn_reparent	children:last	children	2000	26686	49307	350699	365835	3.77	260162	extrapolated	kept:txn_reparent	layout/api/src/style/order.rs:90	11	10723
 GROWS	core driver: place_before	children:last	children	2000	27129	49700	96170	96320	3.76	260616	extrapolated	core-driver	layout/api/src/style/order.rs:90	11	11141
@@ -482,12 +482,12 @@ lead	txn_remove_step	refusal:end-of-a-wide-level	children	2000	9426	9476	22890	3
 GROWS	txn_reparent	grid-children	children	2000	26423	39888	485570	512559	2.24	435825	extrapolated	kept:txn_reparent	layout/api/src/style/order.rs:90	11	10524
 GROWS	txn_set_text	sparse-keys	boxes	2000	13516	26317	107927	121124	2.13	464378	extrapolated	kept:txn_set_text	layout/api/src/pages.rs:298	8	10173
 GROWS	txn_set_leaf	sparse-keys	boxes	2000	13613	26392	193539	193539	2.13	465128	extrapolated	kept:txn_set_leaf	layout/api/src/pages.rs:298	8	10195
-GROWS	core driver: mount	children:middle	children	2000	17417	29842	17417	29842	2.07	476486	extrapolated	core-driver	engine/core-layout/src/lib.rs:952	11	17398
+GROWS	core driver: mount	children:middle	children	2000	17417	29842	17417	29842	2.07	476486	extrapolated	core-driver	engine/core-layout/src/lib.rs:964	11	17398
 GROWS	txn_set_text	lines	lines	20000	51436	174961	190072	231174	2.06	480747	extrapolated	kept:txn_set_text	layout/api/src/incremental.rs:693	27	10048
-GROWS	core driver: mount	children:last	children	2000	17417	29692	17417	29692	2.05	482284	extrapolated	core-driver	engine/core-layout/src/lib.rs:952	11	17173
-GROWS	core driver: mount	children:of-the-edited-box	children	2000	17480	29754	17480	29754	2.05	482293	extrapolated	core-driver	engine/core-layout/src/lib.rs:952	11	17248
-GROWS	core driver: mount	children:first	children	2000	17492	29716	17492	29716	2.04	484251	extrapolated	core-driver	engine/core-layout/src/lib.rs:952	11	17498
-GROWS	core driver: mount	flex-children	children	2000	17404	29517	17404	29517	2.02	488714	extrapolated	core-driver	engine/core-layout/src/lib.rs:952	11	17116
+GROWS	core driver: mount	children:last	children	2000	17417	29692	17417	29692	2.05	482284	extrapolated	core-driver	engine/core-layout/src/lib.rs:964	11	17173
+GROWS	core driver: mount	children:of-the-edited-box	children	2000	17480	29754	17480	29754	2.05	482293	extrapolated	core-driver	engine/core-layout/src/lib.rs:964	11	17248
+GROWS	core driver: mount	children:first	children	2000	17492	29716	17492	29716	2.04	484251	extrapolated	core-driver	engine/core-layout/src/lib.rs:964	11	17498
+GROWS	core driver: mount	flex-children	children	2000	17404	29517	17404	29517	2.02	488714	extrapolated	core-driver	engine/core-layout/src/lib.rs:964	11	17116
 GROWS	core driver: unmount	children:last	children	2000	22995	34902	350847	366008	1.98	494317	extrapolated	core-driver	layout/api/src/style/order.rs:90	11	12124
 GROWS	txn_remove_begin	children:first	children	2000	22016	33597	486388	501199	1.93	508683	extrapolated	kept:txn_remove	layout/api/src/style/order.rs:90	11	11158
 GROWS	mark_dirty	sparse-keys	boxes	2000	10756	21933	35217	58421	1.86	533042	extrapolated	kept:mark_dirty	layout/api/src/pages.rs:298	8	9285
@@ -3041,15 +3041,15 @@ site	beyond	layout/api/src/incremental/revalidate.rs:39	93256	drop of a revalida
 site	beyond	layout/block/src/shaper.rs:321	95302	the poll that ends a revalidation	fallback-runs	runs
 site	beyond	engine/core-layout/src/unmount.rs:34	98412	core driver: unmount	roots	roots
 site	beyond	-	98966	the poll that ends a revalidation	shaping-runs	runs
-site	beyond	engine/core-layout/src/lib.rs:1284	105171	core driver: drop of a flush	held-boundaries	boundaries
+site	beyond	engine/core-layout/src/lib.rs:1270	105171	core driver: drop of a flush	held-boundaries	boundaries
 site	beyond	layout/api/src/incremental.rs:59	106668	commit_txn	grid-tracks	tracks
 site	beyond	-	109611	the call that ends a commit	grid-tracks	tracks
 site	beyond	-	116030	LayoutCheckpoints::poll	shaping-runs	runs
 site	beyond	-	116128	LayoutCheckpoints::poll with a large budget	shaping-runs	runs
-site	beyond	engine/core-layout/src/lib.rs:661	120439	core driver: set_text	held-boundaries	boundaries
+site	beyond	engine/core-layout/src/lib.rs:673	120439	core driver: set_text	held-boundaries	boundaries
 site	beyond	-	134388	the call that ends a rollback	children:of-the-edited-box	children
 site	beyond	layout/api/src/incremental/revalidate.rs:110	149878	LayoutCheckpoints::poll	roots	roots
-site	beyond	engine/core-layout/src/lib.rs:952	157358	core driver: mount	sparse-keys	boxes
+site	beyond	engine/core-layout/src/lib.rs:964	157358	core driver: mount	sparse-keys	boxes
 site	beyond	-	160886	core driver: set_text	sparse-keys	boxes
 site	beyond	layout/api/src/incremental.rs:342	164848	intern_calc	calc-values	values
 site	beyond	-	236583	LayoutReleases::step	held-boundaries	boundaries
@@ -3067,11 +3067,11 @@ site	beyond	layout/api/src/job.rs:455	12049089	drain_releases after a cancel at 
 site	beyond	-	15380792	the poll that ends a revalidation	chars:long-word	characters
 site	columns	layout/columns/src/lib.rs:1061	403	step	column-pieces	pieces
 site	offered	layout/api/src/job.rs:1141	1	step with a large budget	depth:over-held-rows	levels
-site	offered	engine/core-layout/src/lib.rs:418	135	core driver: rollback_step with a large budget	held-boundaries	boundaries
+site	offered	engine/core-layout/src/lib.rs:424	135	core driver: rollback_step with a large budget	held-boundaries	boundaries
 site	offered	layout/api/src/retirement.rs:75	144	LayoutReleases::step with a large budget	column-containers	containers
 site	offered	layout/api/src/incremental/rollback.rs:17	180	commit_txn with a large budget	sparse-keys	boxes
 site	offered	layout/api/src/incremental/rollback.rs:93	211	rollback_txn with a large budget	depth:over-held-rows	levels
-site	offered	engine/core-layout/src/lib.rs:393	366	core driver: commit_step with a large budget	sparse-keys	boxes
+site	offered	engine/core-layout/src/lib.rs:398	366	core driver: commit_step with a large budget	sparse-keys	boxes
 site	read	layout/api/src/incremental/state.rs:22	1	state_text	calc-values	values
 site	read	layout/api/src/paint.rs:54	139	paint_order	column-containers	containers
 site	read	layout/api/src/sticky.rs:104	963	sticky_constraints	column-containers	containers

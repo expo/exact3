@@ -53,9 +53,7 @@ pub fn preflight() -> Result<()> {
     sdk::Sdk::resolve(&workspace()?, true).map(|_| ())
 }
 
-pub fn build(product: Product, directory: &Path) -> Result<Sizes> {
-    build::build(product, directory)
-}
+pub use build::build;
 
 fn workspace() -> Result<std::path::PathBuf> {
     Path::new(env!("CARGO_MANIFEST_DIR"))

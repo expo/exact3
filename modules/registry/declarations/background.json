@@ -124,6 +124,10 @@
   },
   "slices": {
     "sync": {
+      "androidPermissions": [
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.RECEIVE_BOOT_COMPLETED"
+      ],
       "grants": [
         {
           "kind": "capability",

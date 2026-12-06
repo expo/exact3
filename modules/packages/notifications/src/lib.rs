@@ -8,6 +8,9 @@
 //! taps lacking a `navigate` field.
 #![forbid(unsafe_code)]
 
+pub mod native;
+#[cfg(all(test, target_os = "macos"))]
+mod swift_tests;
 #[cfg(test)]
 mod tests;
 
@@ -19,6 +22,11 @@ use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 
 pub const PACKAGE_ID: &str = "@exact/notifications";
+
+/// The `local` slice's Android library manifest, declaring the receiver that posts a
+/// delayed reminder when its alarm fires. An app linking `local` merges it into its
+/// application manifest (`exact_module_schema::android::assemble_android_manifest`).
+pub const ANDROID_MANIFEST_PATH: &str = "android/AndroidManifest.xml";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -56,6 +64,7 @@ pub struct LocalNotification {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NotificationActionEvent {
     pub notification_id: String,
     pub action_id: String,
@@ -85,6 +94,7 @@ pub enum NotificationError {
     Destroyed,
     InvalidTrigger(String),
     InvalidChannel(String),
+    InvalidTapUrl(String),
     InvalidVapidKey,
     NotSubscribed,
 }
@@ -259,9 +269,7 @@ impl NotificationCenterCore {
         if self.destroyed {
             return Err(NotificationError::Destroyed);
         }
-        let _ = self
-            .action_stream
-            .push(serde_json::to_value(event).unwrap_or(Json::Null));
+        let _ = self.action_stream.push(action_stream_item(&event));
         Ok(())
     }
 
@@ -322,6 +330,13 @@ impl NotificationCenterCore {
     }
 }
 
+/// The one wire shape of an `actions` stream item on every target: a JSON string holding
+/// `{"notificationId","actionId","foreground","navigate","data"}` in that key order.
+/// The Web module builds the same bytes with `JSON.stringify` (`actionStreamItem`).
+pub fn action_stream_item(event: &NotificationActionEvent) -> Json {
+    Json::String(serde_json::to_string(event).expect("action event serializes"))
+}
+
 pub fn schema() -> ModuleSchema {
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
@@ -371,6 +386,10 @@ pub fn schema() -> ModuleSchema {
                 contributions: vec![
                     BundleContribution::AndroidPermission {
                         name: "android.permission.POST_NOTIFICATIONS".into(),
+                    },
+                    BundleContribution::AndroidManifestFragment {
+                        path: ANDROID_MANIFEST_PATH.into(),
+                        xml: include_str!("../android/AndroidManifest.xml").into(),
                     },
                     BundleContribution::CooperativeDelegate {
                         protocol: "UNUserNotificationCenterDelegate".into(),
@@ -668,6 +687,20 @@ impl L1Reducer for NotificationsReducer {
                         result: Ok(Json::Null),
                     }],
                 )
+            }
+            // The stimulus carries a typed action event; the emitted item is derived through
+            // the same `action_stream_item` encoding the native host uses.
+            ReducerInput::Stimulus { kind, payload } if kind == "actions" => {
+                match serde_json::from_value::<NotificationActionEvent>(payload.clone()) {
+                    Ok(event) => (
+                        next,
+                        vec![ReducerEffect::EmitStream {
+                            stream_name: "actions".into(),
+                            item: action_stream_item(&event),
+                        }],
+                    ),
+                    Err(_) => (next, vec![]),
+                }
             }
             _ => (next, vec![]),
         }

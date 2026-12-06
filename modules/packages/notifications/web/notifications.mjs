@@ -1,0 +1,277 @@
+// `@exact/notifications` Web ES module (`local` Beta slice, LLP 1209.003 D1/D2).
+// Session-scoped local reminder scheduling via ServiceWorker / Notification API
+// with validated tap-to-URL routing and deterministic `destroy()` cleanup (P12).
+
+export const PACKAGE_ID = "@exact/notifications";
+export const SLICE_NAME = "local";
+
+const originHost = (origin) => {
+  try {
+    return new URL(origin).host;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The one wire shape of an `actions` stream item on every target: a JSON string with keys
+ * `notificationId, actionId, foreground, navigate, data` in that order (Rust
+ * `action_stream_item` produces the same bytes).
+ */
+export function actionStreamItem({ notificationId, actionId, foreground = true, navigate = null, data = null }) {
+  return JSON.stringify({ notificationId, actionId, foreground, navigate, data });
+}
+
+export function validateTapUrl(raw, { allowedSchemes = ["https", "exact-notes"], allowedOrigins = [] } = {}) {
+  if (typeof raw !== "string") {
+    throw new Error("invalid tapUrl: expected a URL string");
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.length > 2048) {
+    throw new Error("invalid tapUrl: URL must be 1..=2048 characters");
+  }
+  if (/[\x00-\x1f\x7f\\\s]/.test(trimmed)) {
+    throw new Error("invalid tapUrl: URL must not contain whitespace, backslashes, or control chars");
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("invalid tapUrl: malformed URL");
+  }
+  const scheme = parsed.protocol.replace(/:$/, "").toLowerCase();
+  if (scheme === "javascript" || scheme === "data" || scheme === "file" || scheme === "vbscript") {
+    throw new Error(`invalid tapUrl: forbidden scheme ${scheme}`);
+  }
+  const schemes = new Set(allowedSchemes.map((s) => s.toLowerCase()));
+  if (!schemes.has(scheme)) {
+    throw new Error(`invalid tapUrl: scheme ${scheme} is not in allowlist`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("invalid tapUrl: embedded credentials are forbidden");
+  }
+  if (parsed.host === "") {
+    throw new Error("invalid tapUrl: URL must include a non-empty host");
+  }
+  if (allowedOrigins.length > 0) {
+    // http(s) URLs have a real origin; custom schemes (`exact-notes://host/...`) have the
+    // opaque origin "null", so their host is matched against the allowlist entries' hosts.
+    const web = scheme === "http" || scheme === "https";
+    const allowed = web
+      ? allowedOrigins.includes(parsed.origin)
+      : allowedOrigins.some((origin) => originHost(origin) === parsed.host);
+    if (!allowed) {
+      throw new Error(`invalid tapUrl: ${web ? `origin ${parsed.origin}` : `host ${parsed.host}`} is outside session allowlist`);
+    }
+  }
+  if (parsed.pathname.split("/").includes("..")) {
+    throw new Error("invalid tapUrl: path traversal segments are forbidden");
+  }
+  return parsed.toString();
+}
+
+export function createNotificationsSession({
+  sessionId,
+  generation = 1,
+  allowedSchemes = ["https", "exact-notes"],
+  allowedOrigins = [],
+  serviceWorker = null,
+  notificationCtor = typeof Notification === "function" ? Notification : null,
+  onTapUrl = null,
+} = {}) {
+  if (!Number.isInteger(sessionId) || sessionId < 0) {
+    throw new Error("sessionId must be a non-negative integer");
+  }
+  let destroyed = false;
+  const timers = new Map();
+  const active = new Map();
+  const deliveredTaps = [];
+
+  const ensureAlive = () => {
+    if (destroyed) {
+      throw new Error(`@exact/notifications session ${sessionId} is destroyed`);
+    }
+  };
+
+  const tagPrefix = `exact.${sessionId}.${generation}.`;
+  const scopedTag = (id) => `${tagPrefix}${id}`;
+
+  const closeServiceWorkerNotifications = async (matches) => {
+    if (!serviceWorker || typeof serviceWorker.getNotifications !== "function") return;
+    for (const shown of await serviceWorker.getNotifications()) {
+      if (typeof shown.tag === "string" && matches(shown.tag)) shown.close();
+    }
+  };
+
+  const clearTimer = (id) => {
+    const timer = timers.get(id);
+    if (timer === undefined) return;
+    (timer.repeating ? globalThis.clearInterval : globalThis.clearTimeout)(timer.handle);
+    timers.delete(id);
+  };
+
+  const deliverNow = async (reminder) => {
+    if (destroyed) return;
+    const tag = scopedTag(reminder.id);
+    const options = {
+      body: reminder.body ?? "",
+      tag,
+      data: {
+        notificationId: reminder.id,
+        sessionId,
+        generation,
+        tapUrl: reminder.tapUrl ?? null,
+        payload: reminder.data ?? null,
+      },
+    };
+    if (serviceWorker && typeof serviceWorker.showNotification === "function") {
+      await serviceWorker.showNotification(reminder.title, options);
+      if (destroyed) {
+        await closeServiceWorkerNotifications((t) => t === tag);
+        return;
+      }
+      active.set(reminder.id, { reminder, handle: null, via: "service-worker" });
+    } else if (notificationCtor) {
+      const handle = new notificationCtor(reminder.title, options);
+      handle.onclick = () => {
+        dispatchTap(reminder.id, "default");
+      };
+      active.set(reminder.id, { reminder, handle, via: "notification" });
+    } else {
+      active.set(reminder.id, { reminder, handle: null, via: "memory" });
+    }
+  };
+
+  const scheduleLocal = async (reminder) => {
+    ensureAlive();
+    if (!reminder || typeof reminder.id !== "string" || reminder.id.length === 0 || reminder.id.length > 128) {
+      throw new Error("invalid id: reminder id must be 1..=128 chars");
+    }
+    if (typeof reminder.title !== "string" || reminder.title.length > 512) {
+      throw new Error("invalid title: title must be <= 512 chars");
+    }
+    if (reminder.repeats && (reminder.delayMs ?? 0) < 60_000) {
+      throw new Error("invalid trigger: repeating reminder requires delayMs >= 60000");
+    }
+    const tapUrl =
+      reminder.tapUrl != null
+        ? validateTapUrl(reminder.tapUrl, { allowedSchemes, allowedOrigins })
+        : null;
+    const normalized = { ...reminder, tapUrl };
+    clearTimer(reminder.id);
+    if (reminder.delayMs && reminder.delayMs > 0) {
+      // A repeating reminder fires every `delayMs` until cancelled or destroyed.
+      const repeating = reminder.repeats === true;
+      const fire = () => {
+        if (!repeating) timers.delete(reminder.id);
+        void deliverNow(normalized);
+      };
+      const handle = repeating
+        ? globalThis.setInterval(fire, reminder.delayMs)
+        : globalThis.setTimeout(fire, reminder.delayMs);
+      timers.set(reminder.id, { handle, repeating });
+      active.set(reminder.id, { reminder: normalized, handle: null, via: "pending-timer" });
+    } else {
+      await deliverNow(normalized);
+    }
+    return scopedTag(reminder.id);
+  };
+
+  const cancelLocal = (id) => {
+    ensureAlive();
+    clearTimer(id);
+    const entry = active.get(id);
+    if (entry?.via === "service-worker") {
+      void closeServiceWorkerNotifications((t) => t === scopedTag(id));
+    }
+    if (entry?.handle && typeof entry.handle.close === "function") {
+      entry.handle.close();
+    }
+    return active.delete(id);
+  };
+
+  const dispatchTap = (id, actionId = "default", navigateOverride = null) => {
+    ensureAlive();
+    const entry = active.get(id);
+    const rawUrl = navigateOverride ?? entry?.reminder?.tapUrl ?? null;
+    const tapUrl =
+      rawUrl != null ? validateTapUrl(rawUrl, { allowedSchemes, allowedOrigins }) : null;
+    const event = {
+      notificationId: id,
+      actionId,
+      tapUrl,
+      data: entry?.reminder?.data ?? null,
+    };
+    deliveredTaps.push(event);
+    if (typeof onTapUrl === "function") {
+      onTapUrl(event);
+    }
+    return event;
+  };
+
+  const destroy = () => {
+    destroyed = true;
+    for (const id of Array.from(timers.keys())) {
+      clearTimer(id);
+    }
+    for (const entry of active.values()) {
+      if (entry.handle && typeof entry.handle.close === "function") {
+        entry.handle.close();
+      }
+    }
+    active.clear();
+    deliveredTaps.length = 0;
+    return closeServiceWorkerNotifications((t) => t.startsWith(tagPrefix));
+  };
+
+  return {
+    packageId: PACKAGE_ID,
+    sliceName: SLICE_NAME,
+    sessionId,
+    generation,
+    scopedTag,
+    scheduleLocal,
+    cancelLocal,
+    dispatchTap,
+    scheduledIds: () => Array.from(active.keys()).sort(),
+    taps: () => [...deliveredTaps],
+    isDestroyed: () => destroyed,
+    destroy,
+  };
+}
+
+/**
+ * Web host extension entry point loaded by `host/web-js/build.mjs` (`ext-<name>.js`).
+ * Session-scoped with zero process-wide mutable state (P12) and zero test-only methods (P9).
+ */
+export function implementation(context = {}) {
+  const cfg = context.config ?? {};
+  const session = createNotificationsSession({
+    sessionId: Number.isInteger(cfg.sessionId) ? cfg.sessionId : 0,
+    generation: Number.isInteger(cfg.generation) ? cfg.generation : 1,
+    allowedSchemes: Array.isArray(cfg.allowedSchemes) ? cfg.allowedSchemes : ["https", "exact-notes"],
+    allowedOrigins: Array.isArray(cfg.allowedOrigins) ? cfg.allowedOrigins : [],
+    serviceWorker: cfg.serviceWorker ?? null,
+    onTapUrl: (event) => {
+      if (typeof context.emit === "function") {
+        // The host's emit takes the event's argument list; anything else raises it with none.
+        context.emit("actions", [
+          actionStreamItem({
+            notificationId: event.notificationId,
+            actionId: event.actionId,
+            foreground: true,
+            navigate: event.tapUrl,
+            data: event.data,
+          }),
+        ]);
+      }
+    },
+  });
+  return {
+    scheduleLocal: (args) => session.scheduleLocal(args),
+    cancelLocal: ({ id } = {}) => session.cancelLocal(id),
+    // Routes a tap the page's service worker forwarded from `notificationclick`.
+    dispatchTap: ({ id, actionId = "default" } = {}) => session.dispatchTap(id, actionId),
+    destroy: () => session.destroy(),
+  };
+}

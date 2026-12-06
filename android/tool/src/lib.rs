@@ -5,6 +5,9 @@ mod delivery_fixture;
 #[cfg(test)]
 mod delivery_tests;
 #[cfg(test)]
+#[path = "../tests/fixtures/modules.rs"]
+mod modules_fixture;
+#[cfg(test)]
 mod sdk_tests;
 #[cfg(test)]
 mod tests;

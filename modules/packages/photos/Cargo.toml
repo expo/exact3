@@ -5,7 +5,11 @@ edition = "2021"
 publish = false
 
 [dependencies]
+exact-module-door = { path = "../../door" }
 exact-module-doubles = { path = "../../doubles" }
 exact-module-schema = { path = "../../schema" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
+exact-module-receipts = { path = "../../receipts" }

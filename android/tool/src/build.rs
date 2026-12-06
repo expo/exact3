@@ -3,6 +3,7 @@ use crate::delivery::{self, Delivery};
 use crate::ledger::Ledger;
 use crate::sdk::{run, Sdk, RUST_TARGET};
 use crate::{verify, Product, Result, Sizes, LIBRARY, PAGE, PLAN};
+use exact_module_schema::BundleContribution;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -17,7 +18,10 @@ const HELLO_MANIFEST: &str = "android/hello/Cargo.toml";
 const DEVICE_RECIPE: &str = "toolchain/device/release.toml";
 const REMAP_WRAPPER: &str = "toolchain/device/remap-rustc";
 
-pub(crate) fn build(product: Product, directory: &Path) -> Result<Sizes> {
+/// Builds `product`'s signed APK in `directory`, with the contributions of the app's resolved
+/// module slices merged into its manifest. Hello's app reaches no module operation, so its
+/// callers pass an empty slice and its manifest bytes are unchanged.
+pub fn build(product: Product, directory: &Path, modules: &[BundleContribution]) -> Result<Sizes> {
     let app = Path::new("apps/hello/app.contract");
     let workspace = crate::workspace()?;
     let delivery = delivery::inputs(&workspace, product, &app_directory(&workspace, app))?;
@@ -32,6 +36,7 @@ pub(crate) fn build(product: Product, directory: &Path) -> Result<Sizes> {
         app,
         ceiling,
         delivery,
+        modules: modules.to_vec(),
     };
     build_with(product, directory, inputs, move |workspace, sdk, plan| {
         if opted {
@@ -43,11 +48,13 @@ pub(crate) fn build(product: Product, directory: &Path) -> Result<Sizes> {
 }
 
 /// What an APK is built from: Hello's app, compiled into the plan that is both linked and
-/// signed, the ceiling the signed bytes stay under, and what the app's `delivery.json` adds.
+/// signed, the ceiling the signed bytes stay under, what the app's `delivery.json` adds, and
+/// the contributions of the app's resolved module slices, merged into its manifest.
 pub(crate) struct Inputs<'a> {
     pub(crate) app: &'a Path,
     pub(crate) ceiling: Sizes,
     pub(crate) delivery: Option<Delivery>,
+    pub(crate) modules: Vec<BundleContribution>,
 }
 
 fn app_directory(workspace: &Path, app: &Path) -> PathBuf {
@@ -66,6 +73,7 @@ pub(crate) fn build_with(
         app,
         ceiling,
         delivery,
+        modules,
     }: Inputs,
     link: impl FnOnce(&Path, &Sdk, &Path) -> Result<(PathBuf, String)>,
 ) -> Result<Sizes> {
@@ -79,7 +87,7 @@ pub(crate) fn build_with(
     )?;
     let stage = stage.path();
     let java: Vec<_> = delivery.iter().map(|opted| opted.java.clone()).collect();
-    compile_activity(&sdk, stage, product, &java)?;
+    compile_activity(&sdk, stage, product, &java, &modules)?;
     let mut files = vec!["classes.dex"];
     if matches!(product, Product::Hello) {
         prepare_hello(&workspace, &sdk, stage, app, delivery.is_some(), link)?;
