@@ -43,8 +43,14 @@ platform=$(ls -d "$sdk"/platforms/android-* | sort -V | tail -1)
 ndk=$(ls -d "$sdk"/ndk/* | sort -V | tail -1)
 clang="$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android29-clang"
 kotlinc="${KOTLINC:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc}"
-kotlin_stdlib="/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/lib/kotlin-stdlib.jar"
+if [ ! -x "$kotlinc" ] && command -v kotlinc >/dev/null 2>&1; then
+    kotlinc=$(command -v kotlinc)
+fi
+kotlin_stdlib="${KOTLIN_STDLIB:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/lib/kotlin-stdlib.jar}"
 r8_jar="${R8_JAR:-/Applications/Android Studio.app/Contents/plugins/android/lib/r8.jar}"
+if [ ! -f "$r8_jar" ] && [ -f "$sdk/cmdline-tools/latest/lib/r8.jar" ]; then
+    r8_jar="$sdk/cmdline-tools/latest/lib/r8.jar"
+fi
 android_jar="$platform/android.jar"
 
 stage="$root/target/android/stage-$pkg"
@@ -56,14 +62,19 @@ cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev -p contr
     build "$app_dir/app.contract" -o "$stage/assets/app.plan"
 
 echo "[2/5] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
-rustflags="--cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=safe -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,-z,max-page-size=16384"
+rustflags="--cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,-z,max-page-size=16384"
 CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
 CC_aarch64_linux_android="$clang" \
 RUSTFLAGS="$rustflags" \
 cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" -p exact-android --target aarch64-linux-android
 
 so_path="$root/target/aarch64-linux-android/$profile/libexact_android.so"
-cp "$so_path" "$stage/lib/arm64-v8a/libexact_android.so"
+strip_bin="$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip"
+if [ -x "$strip_bin" ]; then
+    "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_android.so" "$so_path"
+else
+    cp "$so_path" "$stage/lib/arm64-v8a/libexact_android.so"
+fi
 
 echo "[3/5] Compiling Kotlin sources..."
 "$kotlinc" \

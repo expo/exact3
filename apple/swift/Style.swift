@@ -187,6 +187,9 @@ extension SessionView {
     }
     guard let p: ExactScenePaint = snapshot.row(id, .paint) else {
       layers.removeValue(forKey: id)?.removeFromSuperlayer()
+      #if IMAGES
+        (views[id] as? SceneImageView)?.clipCorners(from: nil)
+      #endif
       return
     }
     #if COLOUR_SCOPES
@@ -206,6 +209,9 @@ extension SessionView {
       placeLayer(layer, below: view.layer, in: parent)
     }
     paint(p, n.frame.size, on: layer)
+    #if IMAGES
+      (views[id] as? SceneImageView)?.clipCorners(from: layer)
+    #endif
   }
   func mountOrder(_ roots: [UInt32]) -> [UInt32] {
     guard let snapshot = snapshot else { return [] }

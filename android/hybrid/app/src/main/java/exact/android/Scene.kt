@@ -2,6 +2,7 @@ package exact.android
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.RenderNode
 import android.text.StaticLayout
 import android.util.LruCache
@@ -96,9 +97,18 @@ class SceneNode(val id: Int) {
     var renderNode: RenderNode? = null
     var renderDirty: Boolean = true
 
-    // Cached StaticLayout for text nodes.
+    // Cached StaticLayout & single-line fast-path metrics for text nodes.
     var cachedLayout: StaticLayout? = null
     var cachedLayoutWidthPx: Int = -1
+    var singleLineState: Int = 0 // 0=unknown, 1=single-line drawText, 2=needs StaticLayout
+    var singleLineWidthPx: Float = 0f
+
+    // Cached BitmapShader for rounded image nodes.
+    var cachedShader: BitmapShader? = null
+    var cachedShaderBmp: Bitmap? = null
+    var cachedShaderW: Float = -1f
+    var cachedShaderH: Float = -1f
+    var cachedShaderFit: Int = -1
 
     val isScrollable: Boolean get() = (flags and FLAG_SCROLLS) != 0
     val isPressable: Boolean get() = (flags and FLAG_PRESSABLE) != 0
@@ -293,6 +303,12 @@ class SceneState {
                 oldW != node.width
             ) {
                 node.cachedLayout = null
+                node.singleLineState = 0
+            }
+
+            if (oldUrl != node.imageUrl || oldW != node.width || oldH != node.height || oldObjectFit != node.objectFit) {
+                node.cachedShader = null
+                node.cachedShaderBmp = null
             }
 
             if (oldUrl != node.imageUrl) {

@@ -21,31 +21,32 @@ extension SessionView {
       let end = start + Int(n.children_count)
       return end <= revision.children.count ? revision.children[start..<end] : nil
     }
-    var seenOld = Set<UInt32>()
-    var seenNew = Set<UInt32>()
-    var result: RowRecyclePlan = []
-    func walk(_ old: UInt32, _ new: UInt32, _ pairs: inout RowRecyclePlan) -> Bool {
-      guard seenOld.insert(old).inserted, seenNew.insert(new).inserted,
-        gone.contains(old), let a = snapshot.node(old), let b = rows[new]
-      else { return false }
-      if let existing = snapshot.node(new) {
-        guard gone.contains(new), existing.generation != b.generation else { return false }
+    var (seenOld, seenNew, result) = (Set<UInt32>(), Set<UInt32>(), RowRecyclePlan())
+    func matches(_ old: UInt32, _ new: UInt32) -> ExactSceneNode? {
+      guard !seenOld.contains(old), !seenNew.contains(new), gone.contains(old),
+        let a = snapshot.node(old), let b = rows[new],
+        a.kind == b.kind, a.tier == b.tier, (a.flags ^ b.flags) & shapeFlags == 0
+      else { return nil }
+      if let e = snapshot.node(new), !(gone.contains(new) && e.generation != b.generation) {
+        return nil
       }
-      let oldChildren = snapshot.children(old)
-      guard let newChildren = children(b), a.kind == b.kind, a.tier == b.tier,
-        oldChildren.count == newChildren.count,
-        (a.flags ^ b.flags) & shapeFlags == 0
-      else { return false }
-      pairs.append((old, new))
-      for (x, y) in zip(oldChildren, newChildren) {
-        if !walk(x, y, &pairs) { return false }
+      return b
+    }
+    func walk(_ old: UInt32, _ new: UInt32) {
+      guard let b = matches(old, new), let newChildren = children(b) else { return }
+      seenOld.insert(old)
+      seenNew.insert(new)
+      result.append((old, new))
+      let kids = snapshot.children(old)
+      var i = 0
+      for y in newChildren {
+        if let idx = (i..<kids.count).first(where: { matches(kids[$0], y) != nil }) {
+          walk(kids[idx], y)
+          i = idx + 1
+        }
       }
-      return true
     }
-    for pair in revision.replaces {
-      var pairs: RowRecyclePlan = []
-      if walk(pair.from, pair.node, &pairs) { result += pairs }
-    }
+    for pair in revision.replaces { walk(pair.from, pair.node) }
     return result
   }
 

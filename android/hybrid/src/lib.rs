@@ -229,10 +229,15 @@ pub struct Session {
     snapshot: Snapshot,
     roots: Vec<u32>,
     prev_inert: BTreeSet<u32>,
+    prev_quiet: HashMap<u32, (u32, u32)>,
     delta_buf: Vec<u8>,
+    dark: bool,
+    pending_theme_refresh: bool,
     error: String,
     #[cfg(test)]
     seed_drop_quiet_interval: bool,
+    #[cfg(test)]
+    seed_ignore_dark: bool,
 }
 
 impl Session {
@@ -270,10 +275,15 @@ impl Session {
             snapshot: Snapshot::default(),
             roots: Vec::new(),
             prev_inert: BTreeSet::new(),
+            prev_quiet: HashMap::new(),
             delta_buf: Vec::with_capacity(16 * 1024),
+            dark: false,
+            pending_theme_refresh: false,
             error: String::new(),
             #[cfg(test)]
             seed_drop_quiet_interval: false,
+            #[cfg(test)]
+            seed_ignore_dark: false,
         };
         out.pump_loader(0);
         Ok(out)
@@ -289,6 +299,23 @@ impl Session {
 
     pub fn roots(&self) -> &[u32] {
         &self.roots
+    }
+
+    /// Update the active colour scheme (`true` = dark, `false` = light).
+    /// Returns `true` when the colour scheme changed.
+    pub fn set_dark(&mut self, dark: bool) -> bool {
+        #[cfg(test)]
+        if self.seed_ignore_dark {
+            return false;
+        }
+        if self.dark == dark {
+            return false;
+        }
+        self.dark = dark;
+        if !self.roots.is_empty() {
+            self.pending_theme_refresh = true;
+        }
+        true
     }
 
     fn pump_loader(&mut self, now_ms: u64) {
@@ -442,7 +469,15 @@ impl Session {
     pub fn take_delta(&mut self) -> Option<&[u8]> {
         let rev = match self.imaged.take_revision() {
             Ok(Some(rev)) => rev,
-            Ok(None) => return None,
+            Ok(None) => {
+                if self.pending_theme_refresh && !self.roots.is_empty() {
+                    self.pending_theme_refresh = false;
+                    let hdr = self.snapshot.header;
+                    self.encode_whole_from_snapshot(hdr.revision, hdr.generation);
+                    return Some(&self.delta_buf);
+                }
+                return None;
+            }
             Err(err) => {
                 self.error = err;
                 return None;
@@ -464,12 +499,31 @@ impl Session {
         );
         let _ = self.imaged.acknowledge(ack);
         let renewed = self.imaged.engine.take_renewed_views();
-        self.encode_delta(&rev, &renewed);
+        let force_whole = self.pending_theme_refresh;
+        self.pending_theme_refresh = false;
+        self.encode_delta(&rev, &renewed, force_whole);
         Some(&self.delta_buf)
     }
 
-    fn encode_delta(&mut self, rev: &Revision, renewed: &[u32]) {
-        let whole = rev.header.whole != 0;
+    fn encode_whole_from_snapshot(&mut self, revision: u64, generation: u32) {
+        let mut node_ids: Vec<u32> = Vec::new();
+        let mut seen: BTreeSet<u32> = BTreeSet::new();
+        let mut stack: Vec<u32> = self.roots.iter().rev().copied().collect();
+        while let Some(id) = stack.pop() {
+            if seen.insert(id) {
+                node_ids.push(id);
+                if let Some(item) = self.snapshot.item(id) {
+                    for &c in item.children.iter().rev() {
+                        stack.push(c);
+                    }
+                }
+            }
+        }
+        self.encode_nodes(revision, generation, true, &[], &[], &node_ids);
+    }
+
+    fn encode_delta(&mut self, rev: &Revision, renewed: &[u32], force_whole: bool) {
+        let whole = rev.header.whole != 0 || force_whole;
         let removed: Vec<u32> = rev
             .removals
             .iter()
@@ -496,10 +550,38 @@ impl Session {
                     extra_ids.insert(id);
                 }
             }
-            // Refresh scroll containers' extents and quiet intervals after list/content updates.
+            // Only re-encode scrollables whose descendants changed, after removals, or when quiet
+            // intervals shifted; avoids walking unchanged subtrees on unrelated single-node edits.
+            let mut touched_scrolls: BTreeSet<u32> = BTreeSet::new();
+            if removed.is_empty() {
+                for n in &rev.nodes {
+                    let mut cur = n.node;
+                    for _ in 0..64 {
+                        if let Some(item) = self.snapshot.item(cur) {
+                            if item.node.flags & flag::SCROLLS != 0 {
+                                touched_scrolls.insert(cur);
+                            }
+                        }
+                        let Some(p) = self.snapshot.parent(cur) else {
+                            break;
+                        };
+                        if p == 0 {
+                            break;
+                        }
+                        cur = p;
+                    }
+                }
+            }
             for id in self.imaged.engine.scrollable() {
                 if self.snapshot.item(id).is_some() {
-                    extra_ids.insert(id);
+                    let q = self
+                        .quiet_interval(id)
+                        .unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
+                    let qbits = (q.0.to_bits(), q.1.to_bits());
+                    let quiet_changed = self.prev_quiet.insert(id, qbits) != Some(qbits);
+                    if !removed.is_empty() || quiet_changed || touched_scrolls.contains(&id) {
+                        extra_ids.insert(id);
+                    }
                 }
             }
             // Include nodes touched only by side-table upserts (e.g. text/paint/image changes).
@@ -582,10 +664,30 @@ impl Session {
             }
         }
 
+        self.encode_nodes(
+            rev.header.revision,
+            rev.header.generation,
+            whole,
+            &removed,
+            renewed,
+            &node_ids,
+        );
+    }
+
+    fn encode_nodes(
+        &mut self,
+        revision: u64,
+        generation: u32,
+        whole: bool,
+        removed: &[u32],
+        renewed: &[u32],
+        node_ids: &[u32],
+    ) {
+        let dark = self.dark;
         let mut buf = std::mem::take(&mut self.delta_buf);
         buf.clear();
-        push_u64(&mut buf, rev.header.revision);
-        push_u32(&mut buf, rev.header.generation);
+        push_u64(&mut buf, revision);
+        push_u32(&mut buf, generation);
         buf.push(u8::from(whole));
 
         push_u32(&mut buf, self.roots.len() as u32);
@@ -594,7 +696,7 @@ impl Session {
         }
 
         push_u32(&mut buf, removed.len() as u32);
-        for &id in &removed {
+        for &id in removed {
             push_u32(&mut buf, id);
         }
 
@@ -605,7 +707,7 @@ impl Session {
 
         push_u32(&mut buf, node_ids.len() as u32);
         let kernel = self.imaged.engine.kernel();
-        for id in node_ids {
+        for &id in node_ids {
             let Some(item) = self.snapshot.item(id) else {
                 continue;
             };
@@ -625,15 +727,24 @@ impl Session {
             push_f32(&mut buf, n.height);
 
             if let Some((p, _)) = self.snapshot.row::<Paint>(id) {
-                push_u32(&mut buf, rgba_to_argb(p.background_light));
+                let bg = if dark {
+                    p.background_dark
+                } else {
+                    p.background_light
+                };
+                let bt = if dark { p.top_dark } else { p.top_light };
+                let br = if dark { p.right_dark } else { p.right_light };
+                let bb = if dark { p.bottom_dark } else { p.bottom_light };
+                let bl = if dark { p.left_dark } else { p.left_light };
+                push_u32(&mut buf, rgba_to_argb(bg));
                 push_f32(&mut buf, p.top);
                 push_f32(&mut buf, p.right);
                 push_f32(&mut buf, p.bottom);
                 push_f32(&mut buf, p.left);
-                push_u32(&mut buf, rgba_to_argb(p.top_light));
-                push_u32(&mut buf, rgba_to_argb(p.right_light));
-                push_u32(&mut buf, rgba_to_argb(p.bottom_light));
-                push_u32(&mut buf, rgba_to_argb(p.left_light));
+                push_u32(&mut buf, rgba_to_argb(bt));
+                push_u32(&mut buf, rgba_to_argb(br));
+                push_u32(&mut buf, rgba_to_argb(bb));
+                push_u32(&mut buf, rgba_to_argb(bl));
                 push_f32(&mut buf, p.top_left_x);
                 push_f32(&mut buf, p.top_right_x);
                 push_f32(&mut buf, p.bottom_right_x);
@@ -651,10 +762,9 @@ impl Session {
                 }
             }
 
-            let mut text_color = self
-                .snapshot
-                .row::<TextColour>(id)
-                .map_or(0u32, |(c, _)| rgba_to_argb(c.light));
+            let mut text_color = self.snapshot.row::<TextColour>(id).map_or(0u32, |(c, _)| {
+                rgba_to_argb(if dark { c.dark } else { c.light })
+            });
             let mut font_size = self
                 .snapshot
                 .row::<Font>(id)
@@ -713,8 +823,12 @@ impl Session {
                     ObjectFit::Fill => 0,
                 };
                 if text_color == 0 {
-                    if let ColorValue::Fixed(c) | ColorValue::LightDark(c, _) = kn.text_color() {
-                        text_color = rgba_to_argb(c.0);
+                    match kn.text_color() {
+                        ColorValue::Fixed(c) => text_color = rgba_to_argb(c.0),
+                        ColorValue::LightDark(l, d) => {
+                            text_color = rgba_to_argb(if dark { d.0 } else { l.0 });
+                        }
+                        _ => {}
                     }
                 }
                 if let Some(tid) = kn.props.str(PropId::TestId) {
@@ -728,7 +842,7 @@ impl Session {
                 }
             }
             if text_color == 0 && (n.kind == Kind::Text as u32 || n.kind == Kind::Field as u32) {
-                text_color = 0xFF0F172A;
+                text_color = if dark { 0xFFF8FAFC } else { 0xFF0F172A };
             }
 
             push_u32(&mut buf, text_color);
@@ -916,5 +1030,43 @@ component App
         assert!(session.quiet_interval(list_id).is_some());
         session.seed_drop_quiet_interval = true;
         assert!(session.quiet_interval(list_id).is_none());
+    }
+
+    #[test]
+    fn dark_mode_switches_light_dark_paint_and_refuses_seeded_ignore() {
+        let src = r##"
+component App
+  view
+    column width="100%" height="100%" background-color="Canvas"
+      text "Theme" color="CanvasText"
+"##;
+        let plan = contract::compile(src).unwrap().encode();
+        let viewport = Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        };
+        let mut session =
+            Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+        let light_delta = session.take_delta().expect("initial light delta").to_vec();
+        assert_eq!(light_delta[12], 1);
+        assert!(session.set_dark(true), "dark toggle registers change");
+        let dark_delta = session
+            .take_delta()
+            .expect("dark theme refresh delta")
+            .to_vec();
+        assert_eq!(dark_delta[12], 1, "theme flip emits whole refresh delta");
+        assert_ne!(
+            light_delta, dark_delta,
+            "dark theme encodes distinct palette colors"
+        );
+        assert!(!session.set_dark(true), "same scheme is a no-op");
+        assert!(session.take_delta().is_none());
+
+        session.seed_ignore_dark = true;
+        assert!(
+            !session.set_dark(false),
+            "seeded dark ignore suppresses theme toggle"
+        );
     }
 }

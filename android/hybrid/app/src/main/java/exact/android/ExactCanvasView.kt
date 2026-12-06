@@ -193,10 +193,12 @@ class ExactCanvasView(
         }
     }
 
+    var isDarkMode: Boolean = false
+
     override fun onDraw(canvas: Canvas) {
         for (rootId in scene.roots) {
             val root = scene.nodes[rootId] ?: continue
-            drawNode(canvas, root, canCache = true)
+            drawNode(canvas, root, canCache = true, cacheDepth = 0, clipTopDp = Float.NEGATIVE_INFINITY, clipBottomDp = Float.POSITIVE_INFINITY)
         }
     }
 
@@ -229,7 +231,14 @@ class ExactCanvasView(
         return false
     }
 
-    private fun drawNode(canvas: Canvas, node: SceneNode, canCache: Boolean) {
+    private fun drawNode(
+        canvas: Canvas,
+        node: SceneNode,
+        canCache: Boolean,
+        cacheDepth: Int = 0,
+        clipTopDp: Float = Float.NEGATIVE_INFINITY,
+        clipBottomDp: Float = Float.POSITIVE_INFINITY,
+    ) {
         if (node.inert || node.opacity <= 0f || isInvisibleLeaf(node)) return
         val xPx = node.x * density
         val yPx = node.y * density
@@ -254,7 +263,19 @@ class ExactCanvasView(
             if (node.renderDirty || rn.width != rw || rn.height != rh || !rn.hasDisplayList()) {
                 rn.setPosition(0, 0, rw, rh)
                 val rec = rn.beginRecording(rw, rh)
-                drawNodeBody(rec, node, wPx, hPx, childrenCanCache = false)
+                // Allow one nested RenderNode tier inside tall multi-child containers (e.g. stress branches)
+                // so a single leaf mutation re-records only its enclosing group instead of all 64+ leaves.
+                val nestChildren = cacheDepth == 0 && node.children.size >= 4 && hPx >= 180f * density
+                drawNodeBody(
+                    rec,
+                    node,
+                    wPx,
+                    hPx,
+                    childrenCanCache = nestChildren,
+                    childCacheDepth = cacheDepth + 1,
+                    clipTopDp = Float.NEGATIVE_INFINITY,
+                    clipBottomDp = Float.POSITIVE_INFINITY,
+                )
                 rn.endRecording()
                 node.renderDirty = false
             }
@@ -267,7 +288,16 @@ class ExactCanvasView(
 
         val save = canvas.save()
         canvas.translate(xPx, yPx)
-        drawNodeBody(canvas, node, wPx, hPx, childrenCanCache = canCache)
+        drawNodeBody(
+            canvas,
+            node,
+            wPx,
+            hPx,
+            childrenCanCache = canCache,
+            childCacheDepth = cacheDepth,
+            clipTopDp = clipTopDp,
+            clipBottomDp = clipBottomDp,
+        )
         canvas.restoreToCount(save)
     }
 
@@ -277,6 +307,9 @@ class ExactCanvasView(
         wPx: Float,
         hPx: Float,
         childrenCanCache: Boolean,
+        childCacheDepth: Int = 0,
+        clipTopDp: Float = Float.NEGATIVE_INFINITY,
+        clipBottomDp: Float = Float.POSITIVE_INFINITY,
     ) {
         val alphaSave = if (node.opacity < 0.999f) {
             canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (node.opacity * 255f).roundToInt().coerceIn(0, 255))
@@ -317,8 +350,7 @@ class ExactCanvasView(
         }
 
         if (node.kind == KIND_TEXT && node.text.isNotEmpty() && wPx > 0f) {
-            val layout = obtainLayout(node, wPx)
-            layout.draw(canvas)
+            drawTextFast(canvas, node, wPx)
         }
 
         if (node.isScrollable) {
@@ -332,7 +364,14 @@ class ExactCanvasView(
                 val child = scene.nodes[cid] ?: continue
                 if (child.inert) continue
                 if (child.y + child.height < visTop || child.y > visBottom) continue
-                drawNode(canvas, child, canCache = true)
+                drawNode(
+                    canvas,
+                    child,
+                    canCache = true,
+                    cacheDepth = 0,
+                    clipTopDp = visTop - child.y,
+                    clipBottomDp = visBottom - child.y,
+                )
             }
             canvas.restoreToCount(scSave)
 
@@ -365,9 +404,18 @@ class ExactCanvasView(
             } else {
                 -1
             }
+            val culling = clipTopDp.isFinite() && clipBottomDp.isFinite()
             for (cid in node.children) {
                 val child = scene.nodes[cid] ?: continue
-                drawNode(canvas, child, canCache = childrenCanCache)
+                if (culling && (child.y + child.height < clipTopDp || child.y > clipBottomDp)) continue
+                drawNode(
+                    canvas,
+                    child,
+                    canCache = childrenCanCache,
+                    cacheDepth = childCacheDepth,
+                    clipTopDp = if (culling) clipTopDp - child.y else Float.NEGATIVE_INFINITY,
+                    clipBottomDp = if (culling) clipBottomDp - child.y else Float.POSITIVE_INFINITY,
+                )
             }
             if (clipSave >= 0) canvas.restoreToCount(clipSave)
         }
@@ -471,11 +519,26 @@ class ExactCanvasView(
         }
 
         if (hasRadius) {
-            // Single hardware textured rounded-rect draw call via BitmapShader (avoids clipPath stencil stalls).
-            val shader = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            shaderMatrix.setScale(scaleX, scaleY)
-            shaderMatrix.postTranslate(tx, ty)
-            shader.setLocalMatrix(shaderMatrix)
+            // Single hardware textured rounded-rect draw call via cached BitmapShader (avoids clipPath stalls & per-frame allocation).
+            val shader = if (node.cachedShader != null &&
+                node.cachedShaderBmp === bmp &&
+                node.cachedShaderW == wPx &&
+                node.cachedShaderH == hPx &&
+                node.cachedShaderFit == node.objectFit
+            ) {
+                node.cachedShader!!
+            } else {
+                val created = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                shaderMatrix.setScale(scaleX, scaleY)
+                shaderMatrix.postTranslate(tx, ty)
+                created.setLocalMatrix(shaderMatrix)
+                node.cachedShader = created
+                node.cachedShaderBmp = bmp
+                node.cachedShaderW = wPx
+                node.cachedShaderH = hPx
+                node.cachedShaderFit = node.objectFit
+                created
+            }
             shaderPaint.shader = shader
             val drawLeft = if (node.objectFit == FIT_CONTAIN || node.objectFit == FIT_NONE || node.objectFit == FIT_SCALE_DOWN) {
                 tx.coerceIn(0f, wPx)
@@ -521,13 +584,47 @@ class ExactCanvasView(
         }
     }
 
-    private fun obtainLayout(node: SceneNode, wPx: Float): StaticLayout {
+    private fun drawTextFast(canvas: Canvas, node: SceneNode, wPx: Float) {
+        val fallbackColor = if (isDarkMode) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
+        val color = if (node.textColor != 0) node.textColor else fallbackColor
+        if (node.singleLineState != 2) {
+            val drawPaint = measurer.drawPaintFor(node.fontSize, node.fontWeight, node.tabularNums, color)
+            if (node.singleLineState == 0) {
+                val text = node.text
+                if (text.indexOf('\n') < 0) {
+                    val tw = drawPaint.measureText(text)
+                    if (tw <= wPx + 1.5f) {
+                        node.singleLineState = 1
+                        node.singleLineWidthPx = tw
+                    } else {
+                        node.singleLineState = 2
+                    }
+                } else {
+                    node.singleLineState = 2
+                }
+            }
+            if (node.singleLineState == 1) {
+                val tw = node.singleLineWidthPx
+                val tx = when (node.textAlign) {
+                    1 -> ((wPx - tw) * 0.5f).coerceAtLeast(0f)
+                    2 -> (wPx - tw).coerceAtLeast(0f)
+                    else -> 0f
+                }
+                val fm = drawPaint.fontMetrics
+                canvas.drawText(node.text, tx, -fm.ascent, drawPaint)
+                return
+            }
+        }
+        val layout = obtainLayout(node, wPx, color)
+        layout.draw(canvas)
+    }
+
+    private fun obtainLayout(node: SceneNode, wPx: Float, color: Int): StaticLayout {
         val widthInt = ceil(wPx).toInt().coerceAtLeast(1)
         val cached = node.cachedLayout
         if (cached != null && node.cachedLayoutWidthPx == widthInt) {
             return cached
         }
-        val color = if (node.textColor != 0) node.textColor else 0xFF0F172A.toInt()
         val drawPaint = measurer.drawPaintFor(node.fontSize, node.fontWeight, node.tabularNums, color)
         val align = when (node.textAlign) {
             1 -> Layout.Alignment.ALIGN_CENTER

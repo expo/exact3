@@ -125,6 +125,7 @@ grow = [
   [586, "Keep the Apple world's save whole on disk in a directory the app gives, set aside a save of another logic, release holds before a save, place samples by the frame's target, tell absence once, end with a refusal over the C ABI, and generate the world table from the app's worlds per LLP 1187.000."],
   [334, "Forward UIKit scene suspension to exact_world_set_suspended, drain refusals reentrancy-safely before closing, preserve each distinct refused save aside with nonblocking lock acquisition, resolve self-packaged worlds, and compile-link-mount Plant Life's generated world table per LLP 1187.000."],
   [6, "Implement FrameExecutor generation-end hooks on HeadlessPacer after merging surface-scoped FrameExecutor trait updates."],
+  [30, "Clip image views to painted corner geometry and match partial-shape children during virtualized row reuse."],
 ]
 
 [[piece]]
@@ -816,6 +817,9 @@ check = "cargo test -p exact-android"
 seeded = "cargo test -p exact-android"
 interface = "engine/api/src/lib.rs"
 ceiling = 1400
+grow = [
+  [130, "Support live dark-mode palette switching, single-line text drawing, nested RenderNode caching, and edge-to-edge system bars."],
+]
 
 [[piece]]
 path = "android/tool"

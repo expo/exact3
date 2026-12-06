@@ -39,6 +39,7 @@ final class SceneImageView: UIImageView {
   private var onNatural: ((CGSize?) -> Void)?
   private var decodedOnMain = false
   private var authoredTint: UIColor?
+  private var hasCornerClip = false
   #if COLOUR_SCOPES
     var scopeTint: UIColor? { didSet { applyImageTint() } }
     func clearImageScopeTint() { scopeTint = nil }
@@ -64,8 +65,27 @@ final class SceneImageView: UIImageView {
     decodedOnMain = false
     authoredTint = nil
     tintColor = nil
+    clipCorners(from: nil)
     clearImageScopeTint()
     clearLoadFailure()
+  }
+  func clipCorners(from layer: CALayer?) {
+    if let m = layer?.mask as? CAShapeLayer, let p = m.path {
+      let c = (self.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+      (c.frame, c.contentsScale, c.path) = (m.frame, m.contentsScale, p)
+      if self.layer.mask !== c { self.layer.mask = c }
+      if self.layer.cornerRadius != 0 { self.layer.cornerRadius = 0 }
+      hasCornerClip = true
+    } else if let l = layer, l.cornerRadius > 0 {
+      if self.layer.mask != nil { self.layer.mask = nil }
+      if self.layer.cornerRadius != l.cornerRadius { self.layer.cornerRadius = l.cornerRadius }
+      if self.layer.cornerCurve != l.cornerCurve { self.layer.cornerCurve = l.cornerCurve }
+      if self.layer.maskedCorners != l.maskedCorners { self.layer.maskedCorners = l.maskedCorners }
+      hasCornerClip = true
+    } else if hasCornerClip {
+      (hasCornerClip, self.layer.cornerRadius, self.layer.mask) = (false, 0, nil)
+    }
+    updateMode()
   }
   func cancelImage() {
     cancelImageRequest()
@@ -162,7 +182,7 @@ final class SceneImageView: UIImageView {
     default: mode = .scaleToFill
     }
     if contentMode != mode { contentMode = mode }
-    let clip = chosen == 3 || chosen == 4
+    let clip = chosen == 3 || chosen == 4 || hasCornerClip
     if clipsToBounds != clip { clipsToBounds = clip }
   }
   private func requestIfSized(_ changed: Bool, in points: CGSize) {

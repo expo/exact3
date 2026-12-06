@@ -872,6 +872,11 @@ pub(crate) fn script(
             page.window_baked,
             viewport_lists,
             kinds.contains(&exact_plan::EventKind::Intersect),
+            (
+                crate::bindings::scoped(plan),
+                crate::resource::repeat_keys_qualified(plan, instances),
+                crate::projection::nodes::scoped_ids(plan),
+            ),
         )?);
     }
 
