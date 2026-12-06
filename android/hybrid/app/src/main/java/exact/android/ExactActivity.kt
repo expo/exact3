@@ -349,7 +349,9 @@ class ExactActivity : Activity() {
             val settled = pendingHttp.get() == 0 && (!sawInitialHttp || reqs == null)
             runOnUiThread {
                 scene.applyDelta(delta)
-                syncNativeFields()
+                if (scene.editableChanged) {
+                    syncNativeFields()
+                }
                 if (!windowBgCleared && scene.roots.isNotEmpty()) {
                     windowBgCleared = true
                     window.setBackgroundDrawable(null)

@@ -126,6 +126,7 @@ grow = [
   [334, "Forward UIKit scene suspension to exact_world_set_suspended, drain refusals reentrancy-safely before closing, preserve each distinct refused save aside with nonblocking lock acquisition, resolve self-packaged worlds, and compile-link-mount Plant Life's generated world table per LLP 1187.000."],
   [6, "Implement FrameExecutor generation-end hooks on HeadlessPacer after merging surface-scoped FrameExecutor trait updates."],
   [30, "Clip image views to painted corner geometry and match partial-shape children during virtualized row reuse."],
+  [254, "Add launch-set HTTP preloading in apple/transport, cross-revision view/layer pooling, and per-container stacking prefix/suffix ordering."],
 ]
 
 [[piece]]
@@ -418,7 +419,10 @@ check = "cargo test -p exact-loader --no-fail-fast"
 seeded = "cargo test -p exact-loader seeded_"
 interface = "loader/src/lib.rs"
 ceiling = 900
-grow = [[1, "Add no_std + alloc support for core Hello product (LLP 1190 C8)."]]
+grow = [
+  [1, "Add no_std + alloc support for core Hello product (LLP 1190 C8)."],
+  [46, "Add encoded-plan launch-set request derivation helper and unit test."],
+]
 
 [[piece]]
 path = "painted"
@@ -819,6 +823,7 @@ interface = "engine/api/src/lib.rs"
 ceiling = 1400
 grow = [
   [130, "Support live dark-mode palette switching, single-line text drawing, nested RenderNode caching, and edge-to-edge system bars."],
+  [158, "Add bitmask delta wire encoding, pooled SceneNode/UTF-8 decoding, tactile press ripple overlay, and build-std/version-script release stripping."],
 ]
 
 [[piece]]

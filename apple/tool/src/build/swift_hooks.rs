@@ -720,6 +720,12 @@ impl SwiftHooks {
             out.push_str(
                 "  @inline(__always) func adoptRecycledViews(_ recycled: RecycledViews) {}\n",
             );
+            out.push_str("  @inline(__always) func poolRemovedView(_ id: UInt32, _ view: UIView) -> Bool { false }\n");
+            out.push_str(
+                "  @inline(__always) func takePooledView(_ type: UIView.Type) -> UIView? { nil }\n",
+            );
+            out.push_str("  @inline(__always) func poolRemovedLayer(_ layer: CALayer) { layer.removeFromSuperlayer() }\n");
+            out.push_str("  @inline(__always) func takePooledLayer() -> CALayer? { nil }\n");
             return;
         }
         let shape_flags = if self.hover {
@@ -731,6 +737,20 @@ impl SwiftHooks {
             out,
             "  @inline(__always) func rowRecycleShapeFlags() -> UInt32 {{ {shape_flags} }}"
         );
+        let poolable_label = if self.typography {
+            "PlainTypographyLabel.self"
+        } else {
+            "PlatformLabel.self"
+        };
+        let _ = writeln!(
+            out,
+            "  @inline(__always) func isPoolableView(_ vt: UIView.Type) -> Bool {{ vt == {poolable_label} || vt == PlatformBox.self || vt == PlatformControl.self }}"
+        );
+        if self.colour_scopes {
+            out.push_str("  @inline(__always) func canPoolLayer(_ layer: CALayer) -> Bool { guard let s = layer as? ScopedPaintLayer else { return false }; s.traitOwner = nil; return true }\n");
+        } else {
+            out.push_str("  @inline(__always) func canPoolLayer(_ layer: CALayer) -> Bool { type(of: layer) == CALayer.self }\n");
+        }
         if self.appearance {
             out.push_str("  @inline(__always) func detachRecycledLayer(_ id: UInt32) -> CALayer? { layers.removeValue(forKey: id) }\n");
             out.push_str("  @inline(__always) func adoptRecycledLayer(_ id: UInt32, _ layer: CALayer) { layers[id] = layer }\n");

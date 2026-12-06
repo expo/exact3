@@ -377,13 +377,13 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
         })
     }
 
-    func retireNavigationView(_ view: UIView) {
+    func retireNavigationView(_ id: UInt32, _ view: UIView) {
       let departing = keepsDepartingAttachment(view.layer)
       #if IMAGES
         (view as? SceneImageView)?.retireImage(
           keepingDisplay: departing && !seeded("clears-departing-image"))
       #endif
-      if !departing { view.removeFromSuperview() }
+      if !departing && !poolRemovedView(id, view) { view.removeFromSuperview() }
     }
 
     // Called once for each attachment removed from the session's dictionaries.

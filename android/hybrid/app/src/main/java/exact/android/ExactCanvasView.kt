@@ -13,6 +13,7 @@ import android.graphics.RenderNode
 import android.graphics.Shader
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.Layout
 import android.text.StaticLayout
 import android.view.MotionEvent
@@ -193,6 +194,18 @@ class ExactCanvasView(
         }
     }
 
+    private var isPressingRipple = false
+    private var rippleStartMs = 0L
+    private var rippleReleaseMs = 0L
+    private var rippleLeftPx = 0f
+    private var rippleTopPx = 0f
+    private var rippleWidthPx = 0f
+    private var rippleHeightPx = 0f
+    private var rippleRadiusPx = 0f
+    private var rippleTouchXPx = 0f
+    private var rippleTouchYPx = 0f
+    private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
     var isDarkMode: Boolean = false
 
     override fun onDraw(canvas: Canvas) {
@@ -200,6 +213,40 @@ class ExactCanvasView(
             val root = scene.nodes[rootId] ?: continue
             drawNode(canvas, root, canCache = true, cacheDepth = 0, clipTopDp = Float.NEGATIVE_INFINITY, clipBottomDp = Float.POSITIVE_INFINITY)
         }
+        drawPressRipple(canvas)
+    }
+
+    private fun drawPressRipple(canvas: Canvas) {
+        if (rippleStartMs == 0L || rippleWidthPx <= 0f || rippleHeightPx <= 0f) return
+        val now = SystemClock.uptimeMillis()
+        val elapsed = (now - rippleStartMs).coerceAtLeast(0L)
+        val alpha = if (isPressingRipple) {
+            (elapsed / 90f).coerceIn(0.35f, 1f)
+        } else {
+            val fade = (now - rippleReleaseMs).coerceAtLeast(0L)
+            if (fade >= 120L) {
+                rippleStartMs = 0L
+                return
+            }
+            1f - (fade / 120f)
+        }
+        val baseAlpha = if (isDarkMode) 44 else 30
+        ripplePaint.color = ((alpha * baseAlpha).roundToInt().coerceIn(0, 255) shl 24) or
+            (if (isDarkMode) 0x00FFFFFF else 0x00000000)
+        val expand = (elapsed / 120f).coerceIn(0.25f, 1f)
+        val maxR = kotlin.math.hypot(rippleWidthPx.toDouble(), rippleHeightPx.toDouble()).toFloat() * 0.75f
+        val save = canvas.save()
+        tmpPath.rewind()
+        tmpRectF.set(rippleLeftPx, rippleTopPx, rippleLeftPx + rippleWidthPx, rippleTopPx + rippleHeightPx)
+        if (rippleRadiusPx > 0f) {
+            tmpPath.addRoundRect(tmpRectF, rippleRadiusPx, rippleRadiusPx, Path.Direction.CW)
+            canvas.clipPath(tmpPath)
+        } else {
+            canvas.clipRect(tmpRectF)
+        }
+        canvas.drawCircle(rippleTouchXPx, rippleTouchYPx, maxR * expand, ripplePaint)
+        canvas.restoreToCount(save)
+        if (expand < 1f || !isPressingRipple) postInvalidateOnAnimation()
     }
 
     private fun isInvisibleLeaf(node: SceneNode): Boolean =
@@ -689,6 +736,18 @@ class ExactCanvasView(
                 downTargetGen = hits.pressableGen
                 downTargetRev = scene.revision
                 activeScrollId = hits.scrollId
+                if (downTargetId != 0 && hits.pressableW > 0f && hits.pressableH > 0f) {
+                    isPressingRipple = true
+                    rippleStartMs = SystemClock.uptimeMillis()
+                    rippleLeftPx = hits.pressableX * density
+                    rippleTopPx = hits.pressableY * density
+                    rippleWidthPx = hits.pressableW * density
+                    rippleHeightPx = hits.pressableH * density
+                    rippleRadiusPx = hits.pressableRadius * density
+                    rippleTouchXPx = event.x
+                    rippleTouchYPx = event.y
+                    invalidate()
+                }
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -697,6 +756,10 @@ class ExactCanvasView(
                 if (!dragging && activeScrollId != 0 && totalDy > touchSlop) {
                     dragging = true
                     downTargetId = 0
+                    if (isPressingRipple || rippleStartMs != 0L) {
+                        isPressingRipple = false
+                        rippleStartMs = 0L
+                    }
                 }
                 if (dragging && activeScrollId != 0) {
                     val node = scene.nodes[activeScrollId]
@@ -741,6 +804,11 @@ class ExactCanvasView(
                 } else if (downTargetId != 0) {
                     onPress(downTargetRev, downTargetId, downTargetGen)
                 }
+                if (isPressingRipple) {
+                    isPressingRipple = false
+                    rippleReleaseMs = SystemClock.uptimeMillis()
+                    postInvalidateOnAnimation()
+                }
                 dragging = false
                 velocityTracker?.recycle()
                 velocityTracker = null
@@ -749,6 +817,8 @@ class ExactCanvasView(
             MotionEvent.ACTION_CANCEL -> {
                 dragging = false
                 downTargetId = 0
+                isPressingRipple = false
+                rippleStartMs = 0L
                 topEdge.onRelease()
                 bottomEdge.onRelease()
                 reportVelocity(0f)
@@ -764,6 +834,11 @@ class ExactCanvasView(
     private data class HitResult(
         var pressableId: Int = 0,
         var pressableGen: Int = 0,
+        var pressableX: Float = 0f,
+        var pressableY: Float = 0f,
+        var pressableW: Float = 0f,
+        var pressableH: Float = 0f,
+        var pressableRadius: Float = 0f,
         var scrollId: Int = 0,
     )
 
@@ -771,25 +846,40 @@ class ExactCanvasView(
         val result = HitResult()
         for (i in scene.roots.size - 1 downTo 0) {
             val root = scene.nodes[scene.roots[i]] ?: continue
-            if (hitNode(root, xDp, yDp, result)) break
+            if (hitNode(root, xDp, yDp, 0f, 0f, result)) break
         }
         return result
     }
 
-    private fun hitNode(node: SceneNode, localX: Float, localY: Float, out: HitResult): Boolean {
+    private fun hitNode(
+        node: SceneNode,
+        localX: Float,
+        localY: Float,
+        screenOffsetX: Float,
+        screenOffsetY: Float,
+        out: HitResult,
+    ): Boolean {
         if (node.inert || node.opacity <= 0f) return false
         val nx = localX - node.x
         val ny = localY - node.y
         if (nx < 0f || ny < 0f || nx > node.width || ny > node.height) return false
+        val sx = screenOffsetX + node.x
+        val sy = screenOffsetY + node.y
 
         val childY = if (node.isScrollable) ny + node.scrollY else ny
+        val childSy = if (node.isScrollable) sy - node.scrollY else sy
         for (i in node.children.size - 1 downTo 0) {
             val child = scene.nodes[node.children[i]] ?: continue
-            if (hitNode(child, nx, childY, out)) {
+            if (hitNode(child, nx, childY, sx, childSy, out)) {
                 if (out.scrollId == 0 && node.isScrollable) out.scrollId = node.id
                 if (out.pressableId == 0 && node.isPressable && !node.isDisabled) {
                     out.pressableId = node.id
                     out.pressableGen = node.generation
+                    out.pressableX = sx
+                    out.pressableY = sy
+                    out.pressableW = node.width
+                    out.pressableH = node.height
+                    out.pressableRadius = node.radiusTL
                 }
                 return true
             }
@@ -798,6 +888,11 @@ class ExactCanvasView(
         if (node.isPressable && !node.isDisabled && out.pressableId == 0) {
             out.pressableId = node.id
             out.pressableGen = node.generation
+            out.pressableX = sx
+            out.pressableY = sy
+            out.pressableW = node.width
+            out.pressableH = node.height
+            out.pressableRadius = node.radiusTL
             return true
         }
         return node.isScrollable || node.bgColor != 0
