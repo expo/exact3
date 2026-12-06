@@ -69,17 +69,38 @@ impl Collections {
         for node in Node::walk(&component.view) {
             match node {
                 Node::Each {
-                    var, index, span, ..
+                    var,
+                    index,
+                    pat,
+                    span,
+                    ..
                 } => {
                     let at = named(*span);
-                    if let Some(index) = index {
+                    if let Some(p) = pat {
+                        for (name, bspan) in p.bound_names() {
+                            check(&name, bspan)?;
+                        }
+                        if let Some(index) = index {
+                            check(index, at)?;
+                        }
+                    } else if let Some(index) = index {
                         check(var, named(at))?;
                         check(index, at)?;
                     } else {
                         check(var, at)?;
                     }
                 }
-                Node::Match { some, span, .. } => check(&some.0, named(*span))?,
+                Node::Match {
+                    some, pat, span, ..
+                } => {
+                    if let Some(p) = pat {
+                        for (name, bspan) in p.bound_names() {
+                            check(&name, bspan)?;
+                        }
+                    } else {
+                        check(&some.0, named(*span))?;
+                    }
+                }
                 _ => {}
             }
             for expr in node.exprs() {
@@ -150,8 +171,15 @@ fn statements(
 ) -> Result<(), TypeError> {
     for stmt in stmts {
         match stmt {
-            Stmt::Let { name, expr, span } => {
-                binding(name, *span)?;
+            Stmt::Let {
+                name,
+                expr,
+                pat,
+                span,
+            } => {
+                if pat.is_none() {
+                    binding(name, *span)?;
+                }
                 expression(expr)?;
             }
             Stmt::Assign { expr, .. } => expression(expr)?,

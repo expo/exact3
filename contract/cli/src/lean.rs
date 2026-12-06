@@ -831,18 +831,50 @@ impl Emitter<'_> {
             Expr::Call(name, args, _) if name == "formatId" && !shapes.fns.contains_key(name) => {
                 format!("(.call \"toString\" [{}])", self.expr(&args[0])?)
             }
-            Expr::Call(name, args, _) if contract_types::records::is_record_call(name, shapes) => {
-                let base = match contract_types::records::base(args) {
+            Expr::Call(name, args, span)
+                if name == contract_syntax::RECORD_LIT_CALL
+                    || contract_types::records::is_record_call(name, shapes) =>
+            {
+                let resolved;
+                let shape = if name == contract_syntax::RECORD_LIT_CALL {
+                    resolved = shapes.resolved_record(*span).ok_or_else(|| {
+                        refuse("unresolved record literal in Lean lowering", *span)
+                    })?;
+                    resolved.as_str()
+                } else {
+                    name.as_str()
+                };
+                let base_expr = contract_types::records::base(args);
+                let base = match base_expr {
                     Some(b) => format!("(.some {})", self.expr(b)?),
                     None => ".none".into(),
                 };
                 let mut fields = Vec::new();
+                let mut given = std::collections::HashSet::new();
                 for a in args {
                     if let Expr::NamedArg(n, v, _) = a {
+                        given.insert(n.as_str());
                         fields.push(format!("({}, {})", string(n), self.expr(v)?));
                     }
                 }
-                format!("(.record {} {base} [{}])", string(name), fields.join(", "))
+                if base_expr.is_none() {
+                    if let Some(defaults) = shapes.shape_defaults.get(shape) {
+                        if let Some(shape_fields) = shapes.map.get(shape) {
+                            for (fname, _) in shape_fields {
+                                if !given.contains(fname.as_str()) {
+                                    if let Some(def) = defaults.get(fname) {
+                                        fields.push(format!(
+                                            "({}, {})",
+                                            string(fname),
+                                            self.expr(def)?
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                format!("(.record {} {base} [{}])", string(shape), fields.join(", "))
             }
             Expr::Call(name, args, _) if self.is_text_call(name, args) => {
                 // `t("key", name=value, …)` as the compiler lowers it: the

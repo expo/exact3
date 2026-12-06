@@ -1432,6 +1432,16 @@ impl Loader<'_> {
             sources: std::mem::take(&mut files[0].sources),
             operations: all!(operations),
             explicit_app: files[0].explicit_app,
+            strict_sources: if files[0].explicit_app.is_some() {
+                self.sources
+                    .origins
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, o)| matches!(o, Origin::App).then_some(i as u32))
+                    .collect()
+            } else {
+                Default::default()
+            },
             vocab_imports: {
                 let mut pkgs = Vec::new();
                 for pkg in files

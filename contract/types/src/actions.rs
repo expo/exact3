@@ -98,15 +98,31 @@ impl Cx<'_, '_> {
                 self.sink.push(e);
                 continue;
             }
-            if let Stmt::Let { name, expr, span } = stmt {
-                let declared = self.declare(name, *span, &here, &scope);
-                self.sink.keep_unit(declared);
-                let ty = self.sink.keep(infer(expr, &scope, self.shapes));
+            if let Stmt::Let {
+                name,
+                expr,
+                pat,
+                span,
+            } = stmt
+            {
+                if pat.is_none() {
+                    let declared = self.declare(name, *span, &here, &scope);
+                    self.sink.keep_unit(declared);
+                }
+                let mut ty = self.sink.keep(infer(expr, &scope, self.shapes));
+                if let Some(p) = pat {
+                    if let Err(e) = crate::destructure::check_record_pat(p, &ty, self.shapes) {
+                        self.sink.push(e);
+                        ty = Ty::Unknown;
+                    }
+                }
                 // A refused `let` still binds, so what reads it is not
                 // refused again as an unknown name.
                 scope.push(vec![(name.clone(), Ref::Local(0), ty)]);
-                here.push((name, *span));
-                lets.bound.push((name, *span));
+                if pat.is_none() {
+                    here.push((name, *span));
+                    lets.bound.push((name, *span));
+                }
                 continue;
             }
             let checked = self.stmt(stmt, &scope, &lets);
@@ -379,6 +395,9 @@ impl Cx<'_, '_> {
                 }
                 let mut params = Vec::with_capacity(args.len());
                 for (i, arg) in args.iter().enumerate() {
+                    if let Some(want) = shapes.source_params.get(source).and_then(|ps| ps.get(i)) {
+                        crate::records::hint_record_lit(want, arg, shapes);
+                    }
                     params.push(match crate::activity_option_type(source, i) {
                         Some(ty) => ty,
                         None => crate::source_argument(arg, source, scope, shapes)?,

@@ -94,6 +94,7 @@ pub(super) fn inline_use(
             list: Expr::List(vec![key_val], key_attr.span),
             key: Expr::Ident(item_name, key_attr.span),
             body,
+            pat: None,
             span: *span,
         }]);
     }
@@ -140,26 +141,41 @@ fn inline_use_inner(
             ctx.file.components.first().and_then(|c| c.view.first()),
             Some(Node::Element { attrs, .. }) if attrs.iter().any(|a| a.name == "navigationKey")
         );
-        if root_has_nav_key && body.len() == 1 {
-            if let Some(Node::Element { attrs, span, .. }) = body.first_mut() {
-                if !attrs.iter().any(|a| a.name == "navigationKey") {
-                    let sp = *span;
-                    attrs.insert(
-                        0,
-                        Attr {
-                            name: "navigationKey".into(),
-                            value: Expr::Template(
-                                vec![crate::ast::TemplatePart::Expr(Expr::Member(
-                                    Box::new(Expr::Ident(entry_var.clone(), sp)),
-                                    "id".into(),
-                                    sp,
-                                ))],
-                                sp,
-                            ),
-                            span: sp,
-                            written: false,
-                        },
-                    );
+        if root_has_nav_key {
+            let mut cur = body.as_mut_slice();
+            while cur.len() == 1 {
+                match cur.first_mut() {
+                    Some(Node::Match {
+                        subject: Expr::Some(..),
+                        some: (_, inner),
+                        none,
+                        ..
+                    }) if none.is_empty() => {
+                        cur = inner.as_mut_slice();
+                    }
+                    Some(Node::Element { attrs, span, .. }) => {
+                        if !attrs.iter().any(|a| a.name == "navigationKey") {
+                            let sp = *span;
+                            attrs.insert(
+                                0,
+                                Attr {
+                                    name: "navigationKey".into(),
+                                    value: Expr::Template(
+                                        vec![crate::ast::TemplatePart::Expr(Expr::Member(
+                                            Box::new(Expr::Ident(entry_var.clone(), sp)),
+                                            "id".into(),
+                                            sp,
+                                        ))],
+                                        sp,
+                                    ),
+                                    span: sp,
+                                    written: false,
+                                },
+                            );
+                        }
+                        break;
+                    }
+                    _ => break,
                 }
             }
         }

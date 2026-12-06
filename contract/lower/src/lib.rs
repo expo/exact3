@@ -1051,6 +1051,7 @@ impl<'a> Lowerer<'a> {
                 key,
                 body,
                 span,
+                ..
             } => {
                 let (subject, list_ty) = self.origin_subject(list, scope, locals)?;
                 let mut inner = scope.clone();
@@ -1083,6 +1084,7 @@ impl<'a> Lowerer<'a> {
                 some,
                 none,
                 span,
+                ..
             } => {
                 let (code, subject_ty) = self.typed_code(subject, scope, locals)?;
                 let unit = self.b.constant(&Value::Unit);

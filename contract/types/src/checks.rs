@@ -1175,16 +1175,21 @@ pub(super) fn check_view(nodes: &[Node], scope: &Scope, shapes: &Shapes, sink: &
                 list,
                 key,
                 body,
+                pat,
                 ..
             } => {
-                let item = match infer(list, scope, shapes) {
+                let mut item = match infer(list, scope, shapes) {
                     // `for x in []`: nothing says what `x` would be.
                     Ok(Ty::List(item) | Ty::BoundedList(item, _)) if !item.is_complete() => {
+                        let label = if pat.is_some() {
+                            "the loop item".to_owned()
+                        } else {
+                            format!("`{var}`")
+                        };
                         sink.push(TypeError {
                             id: "type-cannot-infer",
                             message: format!(
-                                "cannot infer what `{}` holds: `for` needs a typed list, and `[]` shows nothing",
-                                var
+                                "cannot infer what {label} holds: `for` needs a typed list, and `[]` shows nothing"
                             ),
                             span: list.span(),
                         });
@@ -1204,10 +1209,18 @@ pub(super) fn check_view(nodes: &[Node], scope: &Scope, shapes: &Shapes, sink: &
                         continue;
                     }
                 };
+                if let Some(p) = pat {
+                    if let Err(e) = crate::destructure::check_record_pat(p, &item, shapes) {
+                        sink.push(e);
+                        item = Ty::Unknown;
+                    }
+                }
                 let mut inner = scope.clone();
                 inner.push_each(var, index.as_deref(), item);
                 match infer(key, &inner, shapes) {
-                    Ok(Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Number | Ty::Bool) => {}
+                    Ok(
+                        Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Number | Ty::Bool | Ty::Unknown,
+                    ) => {}
                     Ok(kt) => sink.push(TypeError {
                         id: "type-each-key",
                         message: format!("a key must be a string, number, or bool, not `{kt}`"),
@@ -1221,6 +1234,7 @@ pub(super) fn check_view(nodes: &[Node], scope: &Scope, shapes: &Shapes, sink: &
                 subject,
                 some,
                 none,
+                pat,
                 ..
             } => {
                 let item = match infer(subject, scope, shapes) {
@@ -1238,7 +1252,13 @@ pub(super) fn check_view(nodes: &[Node], scope: &Scope, shapes: &Shapes, sink: &
                         None
                     }
                 };
-                if let Some(item) = item {
+                if let Some(mut item) = item {
+                    if let Some(p) = pat {
+                        if let Err(e) = crate::destructure::check_record_pat(p, &item, shapes) {
+                            sink.push(e);
+                            item = Ty::Unknown;
+                        }
+                    }
                     let mut inner = scope.clone();
                     inner.push_region(Some((some.0.clone(), Ref::Bound(0), item)));
                     check_view(&some.1, &inner, shapes, sink);

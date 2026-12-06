@@ -686,7 +686,7 @@ impl<'a> Layout<'a> {
                 || self.attached.contains(&token.span)
                 || (a == "<" && self.type_angles.contains(&previous.span))
                 || matches!(b, ")" | "]" | ",")
-                || matches!(a, "(" | "[")
+                || matches!(a, "(" | "[" | "...")
                 || (self.prefixes.contains(&previous.span) && !(a == "-" && b == "-"))
                 || a == "."
                 || a == "?."

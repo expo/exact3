@@ -696,8 +696,8 @@ fn reindent_snippet(snippet: &str, target_indent: usize, ensure_trailing_newline
 // ---- Lossless scanner & hierarchical builder --------------------------------
 
 const CST_PUNCT: &[&str] = &[
-    "==", "!=", "<=", ">=", "&&", "||", "=>", "->", "??", "?.", "::", "(", ")", "{", "}", "[", "]",
-    ",", ":", "?", ".", "=", "+", "-", "*", "/", "%", "<", ">", "!", "&", "|",
+    "...", "==", "!=", "<=", ">=", "&&", "||", "=>", "->", "??", "?.", "::", "(", ")", "{", "}",
+    "[", "]", ",", ":", "?", ".", "=", "+", "-", "*", "/", "%", "<", ">", "!", "&", "|",
 ];
 
 #[derive(Debug, Clone)]
@@ -1253,7 +1253,12 @@ fn classify_line(line: &RawLine, ctx: Context) -> (SyntaxKind, Option<String>, C
             "match" => (SyntaxKind::MatchNode, None, Context::MatchBody),
             "let" => (
                 SyntaxKind::LetNode,
-                s.map(str::to_string),
+                match s {
+                    Some("{") => t
+                        .filter(|w| w.chars().next().is_some_and(char::is_alphabetic))
+                        .map(str::to_string),
+                    other => other.map(str::to_string),
+                },
                 Context::ViewBody,
             ),
             "empty" if s.is_none() => (SyntaxKind::EmptyNode, None, Context::ViewBody),
@@ -1285,7 +1290,12 @@ fn classify_line(line: &RawLine, ctx: Context) -> (SyntaxKind, Option<String>, C
             "match" => (SyntaxKind::MatchNode, None, Context::MatchBody),
             "let" => (
                 SyntaxKind::LetNode,
-                s.map(str::to_string),
+                match s {
+                    Some("{") => t
+                        .filter(|w| w.chars().next().is_some_and(char::is_alphabetic))
+                        .map(str::to_string),
+                    other => other.map(str::to_string),
+                },
                 Context::GenericBody,
             ),
             _ => (SyntaxKind::Line, None, Context::GenericBody),

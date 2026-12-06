@@ -32,15 +32,26 @@ pub fn base(args: &[Expr]) -> Option<&Expr> {
     args.first().filter(|a| !matches!(a, Expr::NamedArg(..)))
 }
 
-/// Type `shape(args)`: the shape, once every field is named exactly once
-/// (or copied from a base) with a value of its type.
+/// Type `shape(args)` (or `{ ...base, field: val }` when `is_spread` is true):
+/// the shape, once every field is named exactly once (or copied from a base)
+/// with a value of its type.
 pub(crate) fn infer_record(
     shape: &str,
     args: &[Expr],
+    is_spread: bool,
     span: Span,
     scope: &Scope,
     shapes: &Shapes,
 ) -> Result<Ty, TypeError> {
+    if !is_spread && base(args).is_some() && shapes.is_strict_source(span.source_id) {
+        return err(
+            "type-legacy-record-update",
+            format!(
+                "positional-base record update `{shape}(base, ...)` is removed in Exact 3 (`P17`): write `{{ ...base, field: val }}` instead"
+            ),
+            span,
+        );
+    }
     infer_fields(shape, args, span, scope, shapes, Fields::Record)
 }
 
@@ -242,15 +253,62 @@ fn shape_matches_fields(shape: &str, args: &[Expr], shapes: &Shapes) -> bool {
         .all(|(f, _)| given.contains(&f.as_str()) || defaults.is_some_and(|d| d.contains_key(f)))
 }
 
-/// Type a shape-inferred record literal `{ field: expr, shorthand }` (`LLP 1217.000` D5 §2).
+/// Type a shape-inferred record literal `{ field: expr, shorthand }` or
+/// single-base leading spread `{ ...base, field: expr }` (`LLP 1217.000` D5 §2, `LLP 1217.004` R1).
 pub(crate) fn infer_record_lit(
     args: &[Expr],
     span: Span,
     scope: &Scope,
     shapes: &Shapes,
 ) -> Result<Ty, TypeError> {
+    if let Some(base_expr) = base(args) {
+        let base_ty = infer(base_expr, scope, shapes)?;
+        match base_ty {
+            Ty::Unknown => return Ok(Ty::Unknown),
+            Ty::Option(inner) => {
+                return err(
+                    "type-record-spread-optional",
+                    format!(
+                        "cannot spread optional `{}`: unwrap `{inner}` first with `if let`, `match`, or `??`",
+                        Ty::Option(inner.clone())
+                    ),
+                    base_expr.span(),
+                );
+            }
+            Ty::Record(shape) => {
+                if !(shapes.declared.contains(&shape) || COMPILER_RECORDS.contains(&shape.as_str()))
+                {
+                    return err(
+                        "type-record-spread-unconstructible",
+                        format!(
+                            "`{shape}` is a read-only compiler shape and cannot be updated with record spread"
+                        ),
+                        base_expr.span(),
+                    );
+                }
+                shapes
+                    .resolved_records
+                    .lock()
+                    .expect("resolved records lock")
+                    .insert(span, shape.clone());
+                return infer_record(&shape, args, true, span, scope, shapes);
+            }
+            other => {
+                let hint = if matches!(other, Ty::TaggedEnum(_)) {
+                    ": use `match` to transform enum variants"
+                } else {
+                    ""
+                };
+                return err(
+                    "type-record-spread-not-record",
+                    format!("record spread requires a declared shape, given `{other}`{hint}"),
+                    base_expr.span(),
+                );
+            }
+        }
+    }
     if let Some(hint) = shapes.resolved_record(span) {
-        return infer_record(&hint, args, span, scope, shapes);
+        return infer_record(&hint, args, true, span, scope, shapes);
     }
     let candidates: Vec<&str> = shapes
         .declared
@@ -281,7 +339,7 @@ pub(crate) fn infer_record_lit(
             let typed: Vec<&str> = many
                 .iter()
                 .copied()
-                .filter(|s| infer_record(s, args, span, scope, shapes).is_ok())
+                .filter(|s| infer_record(s, args, true, span, scope, shapes).is_ok())
                 .collect();
             match typed.as_slice() {
                 [only] => *only,
@@ -298,7 +356,7 @@ pub(crate) fn infer_record_lit(
             }
         }
     };
-    let ty = infer_record(chosen, args, span, scope, shapes)?;
+    let ty = infer_record(chosen, args, true, span, scope, shapes)?;
     shapes
         .resolved_records
         .lock()

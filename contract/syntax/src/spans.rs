@@ -117,7 +117,7 @@ structs! {
     CollectionFieldPath { field, field_span, pointer, pointer_span }
     ServedFrom { source, span, arguments }
     CollectionWrite { action, target, target_span, op, op_span, result }
-    File { names, routes, uses, fonts, sounds, shapes, enums, styles, decorations, decoration_scopes, atoms, atom_scopes, keyframes, timelines, color_profiles, theme, design, package_designs, library, library_packages, fns, sources, operations, explicit_app, vocab_imports, modules, tests, properties, launch, components, members, deferred }
+    File { names, routes, uses, fonts, sounds, shapes, enums, styles, decorations, decoration_scopes, atoms, atom_scopes, keyframes, timelines, color_profiles, theme, design, package_designs, library, library_packages, fns, sources, operations, explicit_app, strict_sources, vocab_imports, modules, tests, properties, launch, components, members, deferred }
     OperationDecl { name, params, steps, span }
     KeyframesDecl { name, frames, span }
     TimelineDecl { name, span }
@@ -233,9 +233,24 @@ impl VisitSpans for crate::CallFailure {
 impl VisitSpans for crate::MidiStep {
     fn visit_spans(&mut self, _: &mut impl FnMut(&mut Span)) {}
 }
+impl VisitSpans for std::collections::BTreeSet<u32> {
+    fn visit_spans(&mut self, _: &mut impl FnMut(&mut Span)) {}
+}
+impl VisitSpans for RecordPat {
+    fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
+        for f in &mut self.fields {
+            visit(&mut f.field_span);
+            match &mut f.kind {
+                RecordPatKind::Bind { span, .. } => visit(span),
+                RecordPatKind::Nested(sub) => sub.visit_spans(visit),
+            }
+        }
+        visit(&mut self.span);
+    }
+}
 record_variants! {
     Stmt {
-        Let { name, expr, span }, Assign { target, expr, span }, Command { name, args, span },
+        Let { name, expr, pat, span }, Assign { target, expr, span }, Command { name, args, span },
         Send { target, source, args, span }, Refresh { target, span },
         If { cond, then, otherwise, span }, Match { subject, some, none, span },
         Call { action, args, body, authored, curried, binding, span },
@@ -245,8 +260,8 @@ record_variants! {
     Node {
         Element { tag, positional, attrs, children, span, instance }, Use { name, args, children, span },
         Children { span },
-        When { tag, cond, then, otherwise, span }, Each { tag, var, index, list, key, body, span },
-        Match { tag, subject, some, none, span },
+        When { tag, cond, then, otherwise, span }, Each { tag, var, index, list, key, body, pat, span },
+        Match { tag, subject, some, none, pat, span },
     }
 }
 impl VisitSpans for TypeExpr {
@@ -347,17 +362,22 @@ impl VisitSpans for Expr {
                 name: _,
                 value,
                 body,
+                authored: _,
+                pat,
                 span,
             } => {
                 value.visit_spans(visit);
                 body.visit_spans(visit);
+                pat.visit_spans(visit);
                 visit(span);
             }
             Self::Arrow {
                 params: _,
+                param_pats,
                 body,
                 span,
             } => {
+                param_pats.visit_spans(visit);
                 body.visit_spans(visit);
                 visit(span);
             }

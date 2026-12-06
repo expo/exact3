@@ -28,6 +28,7 @@ mod collections;
 pub use collections::collection_count_error;
 mod component;
 mod decorations;
+mod destructure;
 mod each;
 mod enums;
 mod failure;
@@ -258,6 +259,12 @@ pub struct Shapes {
     pub style_params: BTreeMap<String, Vec<(String, Ty, bool)>>,
     /// Declared `source` return shapes: source name → resolved return `Ty` (`LLP 1217.000` D5).
     pub source_shapes: BTreeMap<String, Ty>,
+    /// Declared `source` parameter types: source name → param `Ty` list (`LLP 1217.004` R1).
+    pub source_params: BTreeMap<String, Vec<Ty>>,
+    /// Whether the program root uses strict `app` syntax (`LLP 1217.004` R1).
+    pub strict_app: bool,
+    /// `Origin::App` source IDs for per-origin strict checks (`LLP 1217.004` R1).
+    pub strict_sources: std::collections::BTreeSet<u32>,
     /// Declared payload-bearing `enum`s: name → variants `(variant, [(field, ty)])`.
     pub tagged_enums: BTreeMap<String, Vec<TaggedEnumVariant>>,
     /// The shapes the app declares, which `Shape(field=…)` builds
@@ -563,64 +570,7 @@ pub struct ComponentTypes {
     surfaces: SurfaceArguments,
 }
 
-/// Record one use of data source `source` in the component's signature
-/// table, unifying with the uses before it: one source, one signature.
-pub(crate) fn record_source(
-    ct: &mut ComponentTypes,
-    source: &str,
-    params: Vec<Ty>,
-    result: Ty,
-    span: Span,
-) -> Result<(), TypeError> {
-    // Runner sources and the host account reader each fill their reader's shape.
-    // The source table names the source with the first reader's signature.
-    if source == "exactAccount" || exact_plan::runner_owned_source(source) {
-        ct.sources
-            .entry(source.to_string())
-            .or_insert((params, result));
-        return Ok(());
-    }
-    let Some((have_params, have_result)) = ct.sources.get(source) else {
-        ct.sources.insert(source.to_string(), (params, result));
-        return Ok(());
-    };
-    if have_params.len() != params.len() {
-        return err(
-            "type-source-signature",
-            format!(
-                "`{source}` takes {} arguments here and {} elsewhere: one source, one signature",
-                params.len(),
-                have_params.len()
-            ),
-            span,
-        );
-    }
-    let mut unified = Vec::with_capacity(params.len());
-    for (i, (a, b)) in have_params.iter().zip(&params).enumerate() {
-        match a.unify(b) {
-            Some(u) => unified.push(u),
-            None => {
-                return err(
-                    "type-source-signature",
-                    format!("`{source}` takes `{b}` as argument {i} here and `{a}` elsewhere: one source, one signature"),
-                    span,
-                )
-            }
-        }
-    }
-    let result = match have_result.unify(&result) {
-        Some(u) => u,
-        None => {
-            return err(
-                "type-source-signature",
-                format!("`{source}` answers `{result}` here and `{have_result}` elsewhere: one source, one signature"),
-                span,
-            )
-        }
-    };
-    ct.sources.insert(source.to_string(), (unified, result));
-    Ok(())
-}
+pub(crate) use destructure::record_source;
 
 /// A checked component file and the exact expansion its types describe.
 /// Later passes borrow this result instead of repeating component expansion.
@@ -1064,9 +1014,20 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             span,
         } => tagged_enums::infer_match(e, subject, arms, *span, scope, shapes)?,
         Expr::Let {
-            name, value, body, ..
+            name,
+            value,
+            body,
+            authored,
+            pat,
+            span,
         } => {
+            if *authored {
+                destructure::check_expr_let_shadow(name, *span, scope)?;
+            }
             let t = infer(value, scope, shapes)?;
+            if let Some(p) = pat {
+                destructure::check_record_pat(p, &t, shapes)?;
+            }
             let mut inner = scope.clone();
             inner.push(vec![(name.clone(), Ref::Local(0), t)]);
             infer(body, &inner, shapes)?

@@ -100,8 +100,21 @@ fn placed(a: &Attr) -> bool {
 /// Whether a declaration's own view can be lowered once, away from its uses. `classes`:
 /// whether a `class` may appear, which holds when no style brings a [`placed`] row.
 fn display_only(c: &Component, classes: bool) -> bool {
-    if !c.view.first().is_some_and(|root| {
-        c.view.len() == 1
+    let mut root_slice = c.view.as_slice();
+    while let [Node::Match {
+        subject: Expr::Some(..),
+        some: (_, body),
+        none,
+        ..
+    }] = root_slice
+    {
+        if !none.is_empty() || body.len() != 1 {
+            return false;
+        }
+        root_slice = body.as_slice();
+    }
+    if !root_slice.first().is_some_and(|root| {
+        root_slice.len() == 1
             && matches!(root, Node::Element { tag, .. } if ROOTS.contains(&tag.as_str()))
     }) {
         return false;
@@ -246,11 +259,21 @@ fn literal_inputs<'a>(
         .zip(&types.props)
         .map(|(p, ty)| (p.name.as_str(), ty))
         .collect();
-    let derives: BTreeMap<_, _> = c
+    let mut derives: BTreeMap<_, _> = c
         .derives
         .iter()
         .map(|d| (d.name.as_str(), &d.expr))
         .collect();
+    for node in Node::walk(&c.view) {
+        if let Node::Match {
+            subject: Expr::Some(rhs, _),
+            some: (var, _),
+            ..
+        } = node
+        {
+            derives.entry(var.as_str()).or_insert(rhs.as_ref());
+        }
+    }
 
     for node in Node::walk(&c.view) {
         let Node::Element {

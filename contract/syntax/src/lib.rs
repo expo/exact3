@@ -20,6 +20,7 @@
 
 pub mod anatomy;
 pub mod ast;
+pub mod ast_pat;
 pub mod ast_routes;
 mod clock;
 mod colours;

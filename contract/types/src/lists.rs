@@ -380,7 +380,7 @@ pub(crate) fn infer_call(
         }
         return Ok(Ty::String);
     }
-    let (body, inner) = callback(name, second, item, scope)?;
+    let (body, inner) = callback(name, second, item, scope, shapes)?;
     // `map(items, i => Row(item=i))`: the JSX habit. A declared shape's
     // name builds a record (`F(x=i)`, `F(f, x=…)`; LLP 1035.005.000 D3), a
     // value a callback may return.
@@ -429,8 +429,15 @@ pub(crate) fn callback<'a>(
     arrow: &'a Expr,
     item: Ty,
     scope: &Scope,
+    shapes: &Shapes,
 ) -> Result<(&'a Expr, Scope), TypeError> {
-    let Expr::Arrow { params, body, .. } = arrow else {
+    let Expr::Arrow {
+        params,
+        param_pats,
+        body,
+        ..
+    } = arrow
+    else {
         let form = if name == "sortBy" {
             "`sortBy(list, item => key)`".to_owned()
         } else {
@@ -454,11 +461,17 @@ pub(crate) fn callback<'a>(
             arrow.span(),
         );
     }
+    let param_tys = [item.clone(), Ty::Number];
+    for (pat, pty) in param_pats.iter().zip(&param_tys) {
+        if let Some(p) = pat {
+            crate::destructure::check_record_pat(p, pty, shapes)?;
+        }
+    }
     let mut inner = scope.clone();
     inner.push(
         params
             .iter()
-            .zip([item, Ty::Number])
+            .zip(param_tys)
             .map(|(p, t)| (p.clone(), Ref::Local(0), t))
             .collect(),
     );
@@ -497,7 +510,7 @@ fn infer_sort_by(
             )
         }
     };
-    let (body, inner) = callback("sortBy", &args[1], item, scope)?;
+    let (body, inner) = callback("sortBy", &args[1], item, scope, shapes)?;
     let key = infer(body, &inner, shapes)?;
     if !matches!(key, Ty::Number | Ty::String | Ty::Enum(_) | Ty::Unknown) {
         if matches!(key, Ty::Id(..)) {

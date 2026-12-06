@@ -474,7 +474,7 @@ impl Parser<'_> {
     fn list_expression(&mut self, span: Span) -> R<Expr> {
         let (mut items, mut deepest) = (Vec::new(), 0);
         while !self.at_punct("]") {
-            if self.at_punct(".") {
+            if self.at_punct("...") || self.at_punct(".") {
                 return self.err(
                     "syntax-refused-idiom",
                     "Contract has no spread: write `xs.concat([x])` for `[...xs, x]`",
@@ -637,8 +637,8 @@ impl Parser<'_> {
         Ok(self.desugar_math_call(&name, args, span))
     }
 
-    /// Whether an arrow function starts here: `x =>`, `() =>`, `(x) =>` or
-    /// `(x, i) =>` (LLP 1017.003 D1).
+    /// Whether an arrow function starts here: `x =>`, `() =>`, `(x) =>`,
+    /// `(x, i) =>`, or parenthesized destructuring `({ a, b }, i) =>` (`LLP 1217.004` R2).
     pub(super) fn arrow_ahead(&self) -> bool {
         let at = |k: usize| &self.tokens[(self.pos + k).min(self.tokens.len() - 1)].kind;
         let name = |k: usize| matches!(at(k), TokenKind::Ident(_));
@@ -649,24 +649,76 @@ impl Parser<'_> {
         if !punct(0, "(") {
             return false;
         }
+        let skip_param = |mut k: usize| -> Option<usize> {
+            if name(k) {
+                return Some(k + 1);
+            }
+            if punct(k, "{") {
+                let mut depth = 0usize;
+                while self.pos + k < self.tokens.len() {
+                    match at(k) {
+                        TokenKind::Punct("{") => depth += 1,
+                        TokenKind::Punct("}") => {
+                            depth -= 1;
+                            if depth == 0 {
+                                return Some(k + 1);
+                            }
+                        }
+                        TokenKind::Eof => return None,
+                        _ => {}
+                    }
+                    k += 1;
+                }
+            }
+            None
+        };
         let mut k = 1;
-        if name(k) {
-            k += 1;
-            while punct(k, ",") && name(k + 1) {
-                k += 2;
+        if let Some(next) = skip_param(k) {
+            k = next;
+            while punct(k, ",") {
+                let Some(next) = skip_param(k + 1) else {
+                    break;
+                };
+                k = next;
             }
         }
         punct(k, ")") && punct(k + 1, "=>")
     }
 
-    /// An arrow function: its parameters, `=>`, and one expression.
+    /// An arrow function: its parameters (identifiers or `{ ... }` patterns), `=>`, and one expression.
     pub(super) fn arrow(&mut self) -> R<Expr> {
         let start = self.pos;
         let span = self.peek().span;
         let mut params = Vec::new();
+        let mut param_pats: Vec<Option<RecordPat>> = Vec::new();
+        let mut seen_locals: Vec<(String, Span)> = Vec::new();
+        let mut projections: Vec<(String, Span, String, Vec<(String, Span)>)> = Vec::new();
         if self.eat_punct("(") {
             while !self.at_punct(")") {
-                params.push(self.ident()?.0);
+                if self.at_punct("{") {
+                    let pat = self.parse_record_pat(0, &mut seen_locals)?;
+                    let synth = self.fresh_hygienic("p");
+                    for (local, bspan, chain) in pat.bound_paths() {
+                        projections.push((local, bspan, synth.clone(), chain));
+                    }
+                    params.push(synth);
+                    param_pats.push(Some(pat));
+                } else {
+                    let (pname, pspan) = self.ident()?;
+                    if let Some((_, first)) = seen_locals.iter().find(|(n, _)| n == &pname) {
+                        return Err(SyntaxError {
+                            id: "syntax-duplicate-declaration",
+                            message: format!(
+                                "`{pname}` is bound twice in the same callback parameters (first at line {})",
+                                first.line
+                            ),
+                            span: pspan,
+                        });
+                    }
+                    seen_locals.push((pname.clone(), pspan));
+                    params.push(pname);
+                    param_pats.push(None);
+                }
                 if !self.eat_punct(",") {
                     break;
                 }
@@ -674,9 +726,10 @@ impl Parser<'_> {
             self.expect_punct(")")?;
         } else {
             params.push(self.ident()?.0);
+            param_pats.push(None);
         }
         self.expect_punct("=>")?;
-        let body = self.expr()?;
+        let mut body = self.expr()?;
         // `x => text x.name`: a view node where a value goes.
         if matches!(body, Expr::Ident(..)) && !self.at_punct(",") && !self.at_punct(")") {
             return Err(SyntaxError {
@@ -685,9 +738,20 @@ impl Parser<'_> {
                 span: body.span(),
             });
         }
+        for (local, bspan, synth, chain) in projections.into_iter().rev() {
+            body = Expr::Let {
+                name: local,
+                value: Box::new(super::pat::build_member_chain(&synth, &chain, bspan)),
+                body: Box::new(body),
+                authored: false,
+                pat: None,
+                span: bspan,
+            };
+        }
         self.built(self.last, span)?;
         let mut expr = Expr::Arrow {
             params,
+            param_pats,
             body: Box::new(body),
             span,
         };

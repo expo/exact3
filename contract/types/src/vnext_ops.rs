@@ -44,6 +44,7 @@ pub(crate) fn infer_reduce(
     let init_ty = infer(init_expr, scope, shapes)?;
     let Expr::Arrow {
         params,
+        param_pats,
         body,
         span: cb_span,
     } = cb_expr
@@ -60,6 +61,12 @@ pub(crate) fn infer_reduce(
             "`reduce` callback takes `(acc, item)` or `(acc, item, index)`",
             *cb_span,
         );
+    }
+    let param_tys = [init_ty.clone(), item_ty.clone(), Ty::Number];
+    for (pat, pty) in param_pats.iter().zip(&param_tys) {
+        if let Some(p) = pat {
+            crate::destructure::check_record_pat(p, pty, shapes)?;
+        }
     }
     let mut inner = scope.clone();
     let mut frame = vec![
@@ -421,10 +428,21 @@ pub(crate) fn declare_defaults_and_sources(
             }
         }
     }
+    shapes.strict_app = file.explicit_app.is_some();
+    shapes.strict_sources = file.strict_sources.clone();
     for src in &file.sources {
         if let Ok(ty) = shapes.resolve_value(&src.shape, &format!("source `{}`", src.name)) {
             shapes.source_shapes.insert(src.name.clone(), ty);
         }
+        let mut ptys = Vec::with_capacity(src.params.len());
+        for p in &src.params {
+            let pty =
+                p.ty.as_ref()
+                    .and_then(|t| shapes.resolve(t).ok())
+                    .unwrap_or(Ty::Unknown);
+            ptys.push(pty);
+        }
+        shapes.source_params.insert(src.name.clone(), ptys);
     }
     Ok(())
 }

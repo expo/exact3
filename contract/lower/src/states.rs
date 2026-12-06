@@ -302,6 +302,8 @@ fn over(value: Expr, under: &Expr) -> Expr {
                         none: Box::new(over(*none, &base)),
                         span,
                     }),
+                    authored: false,
+                    pat: None,
                     span,
                 };
             }

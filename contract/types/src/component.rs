@@ -56,6 +56,8 @@ fn expression_let_protects_calls_from_a_prop_named_like_an_app_fn() {
         name: "pick".into(),
         value: Box::new(Expr::Number(7.0, span)),
         body: Box::new(call.clone()),
+        authored: false,
+        pat: None,
         span,
     };
     assert!(crate::check(&file, |_| false).is_ok());
@@ -263,7 +265,13 @@ pub(crate) fn check_component(
         let args: Vec<Ty> = r
             .args
             .iter()
-            .map(|arg| sink.keep(crate::source_argument(arg, &r.source, scope, shapes)))
+            .enumerate()
+            .map(|(i, arg)| {
+                if let Some(want) = shapes.source_params.get(&r.source).and_then(|ps| ps.get(i)) {
+                    crate::records::hint_record_lit(want, arg, shapes);
+                }
+                sink.keep(crate::source_argument(arg, &r.source, scope, shapes))
+            })
             .collect();
         resource_args.push(args);
     }

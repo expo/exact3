@@ -29,6 +29,7 @@ pub use names::is_reserved;
 use names::unique_attrs;
 mod params;
 mod parts;
+mod pat;
 mod properties;
 #[path = "routes.rs"]
 mod routes;
@@ -1102,7 +1103,12 @@ impl Parser<'_> {
                 expr = Expr::Typed(Box::new(expr), ty, span);
             }
             self.line_end()?;
-            return Ok(Stmt::Let { name, expr, span });
+            return Ok(Stmt::Let {
+                name,
+                expr,
+                pat: None,
+                span,
+            });
         }
         let (mut name, mut span) = self.ident()?;
         if self.namespaces.contains(&name) && self.eat_punct(".") {
@@ -1453,6 +1459,11 @@ impl Parser<'_> {
                 Expr::NamedArg(name, Box::new(value), span)
             } else if self.arrow_ahead() {
                 self.arrow()?
+            } else if self.bare_brace_arrow_ahead() {
+                return self.err(
+                    "syntax-arrow-destructure-parens",
+                    "parenthesize destructuring arrow parameters: write `({ ... }) => ...`",
+                );
             } else {
                 self.expr()?
             };

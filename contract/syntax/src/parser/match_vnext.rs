@@ -210,7 +210,7 @@ impl Parser<'_> {
             });
         }
         self.next();
-        let mut bindings: Vec<(String, Expr, Span)> = Vec::new();
+        let mut bindings: Vec<(String, Expr, Span, bool, Option<Box<RecordPat>>)> = Vec::new();
         let mut result: Option<Expr> = None;
         while self.block_more() {
             if result.is_some() {
@@ -219,11 +219,27 @@ impl Parser<'_> {
                     "an expression block holds `let name = expr` bindings followed by one result expression",
                 );
             }
-            if self.at_ident("let") && matches!(self.peek2(), TokenKind::Ident(_)) {
-                self.next();
-                let (name, lspan) = self.ident()?;
+            if self.at_ident("let")
+                && matches!(self.peek2(), TokenKind::Ident(_) | TokenKind::Punct("{"))
+            {
+                let lspan = self.next().span;
+                let (name, pat) = if self.at_punct("{") {
+                    let mut seen = Vec::new();
+                    let pat = self.parse_record_pat(0, &mut seen)?;
+                    (self.fresh_hygienic("d"), Some(pat))
+                } else {
+                    (self.ident()?.0, None)
+                };
+                let ty = if self.eat_punct(":") {
+                    Some(self.type_expr()?)
+                } else {
+                    None
+                };
                 self.expect_punct("=")?;
-                let value = self.expr()?;
+                let mut value = self.expr()?;
+                if let Some(ty) = ty {
+                    value = Expr::Typed(Box::new(value), ty, lspan);
+                }
                 // A `match` expression already consumed its trailing newline/dedent.
                 if !matches!(
                     self.tokens.get(self.pos.saturating_sub(1)).map(|t| &t.kind),
@@ -231,7 +247,21 @@ impl Parser<'_> {
                 ) {
                     self.newline()?;
                 }
-                bindings.push((name, value, lspan));
+                if let Some(pat) = pat {
+                    let paths = pat.bound_paths();
+                    bindings.push((name.clone(), value, lspan, false, Some(Box::new(pat))));
+                    for (local, bspan, chain) in paths {
+                        bindings.push((
+                            local,
+                            super::pat::build_member_chain(&name, &chain, bspan),
+                            bspan,
+                            true,
+                            None,
+                        ));
+                    }
+                } else {
+                    bindings.push((name, value, lspan, true, None));
+                }
             } else {
                 let expr = self.expr()?;
                 if !matches!(
@@ -248,11 +278,13 @@ impl Parser<'_> {
             message: "an expression block must end with a result expression".into(),
             span: owner_span,
         })?;
-        for (name, value, lspan) in bindings.into_iter().rev() {
+        for (name, value, lspan, authored, pat) in bindings.into_iter().rev() {
             expr = Expr::Let {
                 name,
                 value: Box::new(value),
                 body: Box::new(expr),
+                authored,
+                pat,
                 span: lspan,
             };
         }
@@ -373,6 +405,8 @@ impl Parser<'_> {
                         name: var.clone(),
                         value: Box::new(Expr::Ident(tmp.clone(), aspan)),
                         body: Box::new(body),
+                        authored: false,
+                        pat: None,
                         span: aspan,
                     };
                     some_chain = match guard {
@@ -381,6 +415,8 @@ impl Parser<'_> {
                                 name: var,
                                 value: Box::new(Expr::Ident(tmp.clone(), aspan)),
                                 body: Box::new(g),
+                                authored: false,
+                                pat: None,
                                 span: aspan,
                             };
                             Expr::Ternary(
@@ -481,6 +517,8 @@ impl Parser<'_> {
                     name: subj_var,
                     value: Box::new(subject),
                     body: Box::new(acc),
+                    authored: false,
+                    pat: None,
                     span,
                 })
             }
@@ -575,6 +613,7 @@ impl Parser<'_> {
                 let mut out = vec![Stmt::Let {
                     name: subj_var,
                     expr: subject,
+                    pat: None,
                     span,
                 }];
                 out.extend(chain);
@@ -594,6 +633,7 @@ impl Parser<'_> {
                         arms: witness_arms,
                         span,
                     },
+                    pat: None,
                     span,
                 };
                 let mut chain: Vec<Stmt> = Vec::new();
@@ -655,6 +695,7 @@ impl Parser<'_> {
                     Stmt::Let {
                         name: subj_var,
                         expr: subject,
+                        pat: None,
                         span,
                     },
                     witness,
@@ -737,6 +778,7 @@ impl Parser<'_> {
                     subject,
                     some,
                     none,
+                    pat: None,
                     span,
                 });
                 Ok(())
@@ -814,6 +856,7 @@ impl Parser<'_> {
                                 subject: extract,
                                 some: (bname.clone(), inner),
                                 none: Vec::new(),
+                                pat: None,
                                 span: arm.span,
                             }];
                         }

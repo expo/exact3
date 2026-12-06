@@ -308,6 +308,7 @@ fn over(
             list,
             key,
             body,
+            pat,
             span,
         } => Node::Each {
             tag: *tag,
@@ -316,6 +317,7 @@ fn over(
             list: list.clone(),
             key: key.clone(),
             body: all(body, f)?,
+            pat: pat.clone(),
             span: *span,
         },
         Node::Match {
@@ -323,12 +325,14 @@ fn over(
             subject,
             some,
             none,
+            pat,
             span,
         } => Node::Match {
             tag: *tag,
             subject: subject.clone(),
             some: (some.0.clone(), all(&some.1, f)?),
             none: all(none, f)?,
+            pat: pat.clone(),
             span: *span,
         },
         Node::Use { .. } | Node::Children { .. } => node.clone(),
@@ -1238,6 +1242,7 @@ fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
         subject,
         some,
         none,
+        pat,
         span,
     } = child
     {
@@ -1258,6 +1263,7 @@ fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
             subject: subject.clone(),
             some: (some.0.clone(), arm),
             none,
+            pat: pat.clone(),
             span: *span,
         };
     }

@@ -130,6 +130,7 @@ pub(super) fn stack_lines(children: &[Node], own: &[Attr]) -> Vec<Node> {
                 subject,
                 some,
                 none,
+                pat,
                 span,
             } => {
                 let start = Count::Known(texts.low());
@@ -143,6 +144,7 @@ pub(super) fn stack_lines(children: &[Node], own: &[Attr]) -> Vec<Node> {
                     subject: subject.clone(),
                     some: (some.0.clone(), arm),
                     none,
+                    pat: pat.clone(),
                     span: *span,
                 }
             }

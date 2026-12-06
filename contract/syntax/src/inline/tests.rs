@@ -534,6 +534,7 @@ fn a_statement_let_is_renamed_apart_from_a_replacement_for_the_rest_of_its_block
                 Stmt::Let {
                     name: "a".into(),
                     expr: Expr::Number(1.0, s),
+                    pat: None,
                     span: s,
                 },
                 assign("x", add(id("a"), id("b"))),
@@ -558,6 +559,7 @@ fn a_statement_let_is_renamed_apart_from_a_replacement_for_the_rest_of_its_block
             Stmt::Let {
                 name: "a@1".into(),
                 expr: Expr::Number(1.0, s),
+                pat: None,
                 span: s,
             },
             assign("x", add(id("a@1"), id("a"))),
@@ -632,6 +634,8 @@ fn a_renamed_expression_let_preserves_call_heads_and_renames_value_references() 
         name: "pick".into(),
         value: Box::new(Expr::Number(7.0, span)),
         body: Box::new(call("pick", vec![id("pick"), id("extra")])),
+        authored: false,
+        pat: None,
         span,
     };
     let map = BTreeMap::from([

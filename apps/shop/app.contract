@@ -370,11 +370,11 @@ component HomeRoute(visitId: string)
               text("Alder & Spindle", font-size=22, font-weight=700, letter-spacing=-0.4)
             scroll(overflow-x="auto", overflow-y="hidden")
               row(gap=8, padding-top=8, padding-bottom=12, padding-left=16, padding-right=16)
-                for c, i in home.collections key=c.id
+                for { id, handle, title }, i in home.collections key=id
                   button(
-                    press=openCollection(c.handle),
+                    press=openCollection(handle),
                     testId=`collection-chip-${i}`,
-                    aria-label=c.title,
+                    aria-label=title,
                     appearance="none",
                     flex-shrink=0,
                     height=36,
@@ -385,12 +385,12 @@ component HomeRoute(visitId: string)
                     display="flex",
                     align-items="center",
                   )
-                    text(c.title, font-size=14, font-weight=500, white-space="nowrap", color="#1C1B19")
-            for c in home.collections.slice(0, 1) key=c.id
+                    text(title, font-size=14, font-weight=500, white-space="nowrap", color="#1C1B19")
+            for { id, handle, title, banner } in home.collections.slice(0, 1) key=id
               button(
-                press=openCollection(c.handle),
+                press=openCollection(handle),
                 testId="featured-collection",
-                aria-label=c.title,
+                aria-label=title,
                 appearance="none",
                 margin-top=4,
                 margin-left=16,
@@ -403,20 +403,20 @@ component HomeRoute(visitId: string)
                 display="block",
                 text-align="start",
               )
-                image(c.banner, width="100%", height="100%", object-fit="cover", alt="")
+                image(banner, width="100%", height="100%", object-fit="cover", alt="")
                 column(position="absolute", left=0, right=0, bottom=0, padding=16, gap=2, background-color="rgba(28, 27, 25, 0.72)")
                   text("FEATURED COLLECTION", font-size=12, font-weight=600, letter-spacing=0.6, color="#FFFFFF")
-                  text(c.title, font-size=20, font-weight=700, color="#FFFFFF")
+                  text(title, font-size=20, font-weight=700, color="#FFFFFF")
                   text("Shop now", font-size=14, color="#FFFFFF")
             row(padding-top=28, padding-bottom=12, padding-left=16, padding-right=16)
               h2("Collections", font-size=17, font-weight=700)
             scroll(overflow-x="auto", overflow-y="hidden")
               row(gap=12, padding-left=16, padding-right=16, align-items="flex-start")
-                for c, i in home.collections key=c.id
+                for { id, handle, title, image: img }, i in home.collections key=id
                   button(
-                    press=openCollection(c.handle),
+                    press=openCollection(handle),
                     testId=`collection-card-${i}`,
-                    aria-label=c.title,
+                    aria-label=title,
                     appearance="none",
                     flex-shrink=0,
                     width=140,
@@ -425,8 +425,8 @@ component HomeRoute(visitId: string)
                     gap=8,
                     text-align="start",
                   )
-                    image(c.image, width=140, height=175, object-fit="cover", border-radius=8, background-color="#F4F1EC", alt="")
-                    text(c.title, font-size=14, font-weight=600, line-height="18px", color="#1C1B19")
+                    image(img, width=140, height=175, object-fit="cover", border-radius=8, background-color="#F4F1EC", alt="")
+                    text(title, font-size=14, font-weight=600, line-height="18px", color="#1C1B19")
             row(padding-top=28, padding-bottom=12, padding-left=16, padding-right=16)
               h2("Best sellers", font-size=17, font-weight=700)
             view(display="grid", grid-template-columns="minmax(0, 1fr) minmax(0, 1fr)", column-gap=12, row-gap=20, padding-left=16, padding-right=16)
@@ -515,12 +515,12 @@ component CollectionRoute(handle: string, visitId: string)
           text(coll.description, padding-top=4, padding-left=16, padding-right=16, font-size=14, line-height="20px", color="#6E6A63")
         scroll(overflow-x="auto", overflow-y="hidden", flex-shrink=0)
           row(gap=8, padding=12, padding-left=16, padding-right=16, role="radiogroup", aria-label="Sort", appearance="none")
-            for s in sortChips() key=s.id
+            for { id, label } in sortChips() key=id
               button(
                 role="radio",
-                aria-checked=(sort == s.id),
-                press=pickSort(s.id),
-                testId=`sort-${s.id}`,
+                aria-checked=(sort == id),
+                press=pickSort(id),
+                testId=`sort-${id}`,
                 appearance="none",
                 flex-shrink=0,
                 height=32,
@@ -529,12 +529,12 @@ component CollectionRoute(handle: string, visitId: string)
                 border-radius=999,
                 border-width=1,
                 border-style="solid",
-                border-color=(sort == s.id ? "#1C1B19" : "#E6E1D9"),
-                background-color=(sort == s.id ? "#1C1B19" : "#FFFFFF"),
+                border-color=(sort == id ? "#1C1B19" : "#E6E1D9"),
+                background-color=(sort == id ? "#1C1B19" : "#FFFFFF"),
                 display="flex",
                 align-items="center",
               )
-                text(s.label, font-size=13, font-weight=(sort == s.id ? 600 : 500), white-space="nowrap", color=(sort == s.id ? "#FFFFFF" : "#1C1B19"))
+                text(label, font-size=13, font-weight=(sort == id ? 600 : 500), white-space="nowrap", color=(sort == id ? "#FFFFFF" : "#1C1B19"))
         if collReady
           list(
             id=`content-${visitId}`,

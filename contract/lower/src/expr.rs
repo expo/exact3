@@ -1050,7 +1050,10 @@ fn callback_body(
     scope: &Scope,
     locals: &mut u16,
 ) -> Result<Ty, LowerError> {
-    let Expr::Arrow { params, body, span } = callback else {
+    let Expr::Arrow {
+        params, body, span, ..
+    } = callback
+    else {
         return err(
             "lower-arrow-position",
             "a callback is an arrow function",

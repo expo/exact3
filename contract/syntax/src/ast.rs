@@ -182,6 +182,8 @@ pub struct File {
     pub operations: Vec<OperationDecl>,
     /// Explicit `app Name` root declaration span, when present (`LLP 1217.000` D2).
     pub explicit_app: Option<Span>,
+    /// Source IDs belonging to `Origin::App` when root uses strict `app` (`LLP 1217.004` R1).
+    pub strict_sources: std::collections::BTreeSet<u32>,
     /// Imported built-in vocabulary packages (`use "exact/svg"`, etc., `LLP 1217.000` D2).
     pub vocab_imports: Vec<String>,
     /// Native modules' sources and sends, read from packages (LLP 1133.001).
@@ -222,6 +224,7 @@ impl File {
     }
 }
 /// `routes <slot>` with rows in declaration order. @ref LLP 1038 D2.
+pub use crate::ast_pat::{RecordPat, RecordPatField, RecordPatKind};
 pub use crate::ast_routes::{
     RouteDecl, RouteGuardDecl, RouteParamKindAst, RoutePathParamDecl, RouteQueryParamDecl,
     RouteRedirectDecl, RoutesDecl,
@@ -881,6 +884,8 @@ pub enum Stmt {
         name: String,
         /// Its value, evaluated once where the statement stands.
         expr: Expr,
+        /// Optional record destructuring witness when `name` is synthetic (`LLP 1217.004` R2).
+        pat: Option<Box<RecordPat>>,
         /// The name.
         span: Span,
     },
@@ -1098,6 +1103,8 @@ pub enum Node {
         key: Expr,
         /// Body.
         body: Vec<Node>,
+        /// Optional record destructuring witness when `var` is synthetic (`LLP 1217.004` R3).
+        pat: Option<Box<RecordPat>>,
         /// Where.
         span: Span,
     },
@@ -1112,6 +1119,8 @@ pub enum Node {
         some: (String, Vec<Node>),
         /// The body of `case none`.
         none: Vec<Node>,
+        /// Optional record destructuring witness for view `let { ... } = expr` (`LLP 1217.004` R3).
+        pat: Option<Box<RecordPat>>,
         /// Where.
         span: Span,
     },
@@ -1399,15 +1408,16 @@ pub enum Expr {
     Arrow {
         /// Parameter names, in order.
         params: Vec<String>,
+        /// Optional record destructuring witnesses per parameter slot (`LLP 1217.004` R2).
+        param_pats: Vec<Option<RecordPat>>,
         /// The one expression it returns.
         body: Box<Expr>,
         /// Where.
         span: Span,
     },
-    /// `value` evaluated once and bound to `name` in `body`. Compiler-only:
-    /// no surface syntax spells it. Expansion introduces it so a child's
-    /// derive read twice, or a `fn` call repeated, is computed and emitted
-    /// once rather than copied into every place it is read.
+    /// `value` evaluated once and bound to `name` in `body`. Used for authored
+    /// expression-block `let` (`authored == true`) and compiler-synthesized bindings
+    /// (`authored == false`).
     Let {
         /// The bound name.
         name: String,
@@ -1415,6 +1425,10 @@ pub enum Expr {
         value: Box<Expr>,
         /// Where `name` is in scope.
         body: Box<Expr>,
+        /// True for authored expression-block `let` (enforces `type-let-shadow` until inlined).
+        authored: bool,
+        /// Optional record destructuring witness when `name` is synthetic (`LLP 1217.004` R2).
+        pat: Option<Box<RecordPat>>,
         /// Where.
         span: Span,
     },

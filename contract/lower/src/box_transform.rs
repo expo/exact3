@@ -114,6 +114,8 @@ fn split(value: &Expr) -> Result<[Expr; 3], String> {
             name,
             value,
             body,
+            authored,
+            pat,
             span,
         } => Ok(split(body)?.map(|row| match row {
             Expr::None(_) => row,
@@ -121,6 +123,8 @@ fn split(value: &Expr) -> Result<[Expr; 3], String> {
                 name: name.clone(),
                 value: value.clone(),
                 body: Box::new(body),
+                authored: *authored,
+                pat: pat.clone(),
                 span: *span,
             },
         })),

@@ -63,10 +63,11 @@ component Price(price: string, compare: string = "", size: number = 15)
 
 component ProductCard(card: Card, testId: string, open: action)
   view
+    let { handle, title, image: img, price, compare } = card
     button(
-      press=open(card.handle),
+      press=open(handle),
       testId,
-      aria-label=card.title,
+      aria-label=title,
       appearance="none",
       width="100%",
       display="flex",
@@ -76,7 +77,7 @@ component ProductCard(card: Card, testId: string, open: action)
       color="#1C1B19",
     )
       image(
-        card.image,
+        img,
         width="100%",
         aspect-ratio="3 / 4",
         object-fit="cover",
@@ -84,15 +85,16 @@ component ProductCard(card: Card, testId: string, open: action)
         background-color="#F4F1EC",
         alt="",
       )
-      text(card.title, font-size=14, line-height="18px", line-clamp=2, overflow="hidden")
-      Price(price=card.price, compare=card.compare)
+      text(title, font-size=14, line-height="18px", line-clamp=2, overflow="hidden")
+      Price(price=price, compare=compare)
 
 component MiniCard(card: Card, testId: string, open: action)
   view
+    let { handle, title, image: img, price, compare } = card
     button(
-      press=open(card.handle),
+      press=open(handle),
       testId,
-      aria-label=card.title,
+      aria-label=title,
       appearance="none",
       flex-shrink=0,
       width=140,
@@ -103,7 +105,7 @@ component MiniCard(card: Card, testId: string, open: action)
       color="#1C1B19",
     )
       image(
-        card.image,
+        img,
         width=140,
         height=187,
         object-fit="cover",
@@ -111,8 +113,8 @@ component MiniCard(card: Card, testId: string, open: action)
         background-color="#F4F1EC",
         alt="",
       )
-      text(card.title, font-size=14, line-height="18px", line-clamp=2, overflow="hidden")
-      Price(price=card.price, compare=card.compare, size=14)
+      text(title, font-size=14, line-height="18px", line-clamp=2, overflow="hidden")
+      Price(price=price, compare=compare, size=14)
 
 component ErrorState(retry: action)
   view

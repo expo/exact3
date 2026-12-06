@@ -34,6 +34,8 @@ fn shared_numeric_lets_are_checked_once_per_binding() {
             name: format!("a{depth}"),
             value: Box::new(value),
             body: Box::new(expr),
+            authored: false,
+            pat: None,
             span,
         };
     }
@@ -75,6 +77,8 @@ fn expanded_let_checks_only_the_branch_its_body_uses() {
         name: "choice".into(),
         value: Box::new(choice.clone()),
         body: Box::new(Expr::Ident("choice".into(), span)),
+        authored: false,
+        pat: None,
         span,
     };
     assert_eq!(
@@ -85,6 +89,8 @@ fn expanded_let_checks_only_the_branch_its_body_uses() {
         name: "choice".into(),
         value: Box::new(choice),
         body: Box::new(Expr::Number(0.5, span)),
+        authored: false,
+        pat: None,
         span,
     };
     assert_eq!(

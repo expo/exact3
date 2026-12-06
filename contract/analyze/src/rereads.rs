@@ -69,7 +69,9 @@ impl<'a> Walk<'a> {
             self.statement = stmt.span();
             self.derived.clear();
             match stmt {
-                Stmt::Let { name, expr, span } => {
+                Stmt::Let {
+                    name, expr, span, ..
+                } => {
                     self.reads(expr, guard, written, bound, None, &[], None);
                     bound.push(name);
                     self.binders.push((name, *span));

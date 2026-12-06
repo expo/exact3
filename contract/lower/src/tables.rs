@@ -237,6 +237,7 @@ fn bodies(children: &[Node], span: Span, instance: u32) -> Vec<Node> {
                 list,
                 key,
                 body,
+                pat,
                 span,
             } => Node::Each {
                 tag: *tag,
@@ -245,6 +246,7 @@ fn bodies(children: &[Node], span: Span, instance: u32) -> Vec<Node> {
                 list: list.clone(),
                 key: key.clone(),
                 body: inner(body),
+                pat: pat.clone(),
                 span: *span,
             },
             Node::Match {
@@ -252,12 +254,14 @@ fn bodies(children: &[Node], span: Span, instance: u32) -> Vec<Node> {
                 subject,
                 some,
                 none,
+                pat,
                 span,
             } => Node::Match {
                 tag: *tag,
                 subject: subject.clone(),
                 some: (some.0.clone(), inner(&some.1)),
                 none: inner(none),
+                pat: pat.clone(),
                 span: *span,
             },
             _ => c.clone(),

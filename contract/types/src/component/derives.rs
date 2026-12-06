@@ -248,7 +248,8 @@ fn untyped_literal_in(
                     else {
                         return None;
                     };
-                    let (body, inner) = crate::lists::callback(name, arg, *item, scope).ok()?;
+                    let (body, inner) =
+                        crate::lists::callback(name, arg, *item, scope, shapes).ok()?;
                     untyped_literal_in(body, &inner, shapes)
                 } else {
                     part(arg)

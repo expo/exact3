@@ -216,6 +216,7 @@ fn walk_use(
                             false,
                         )?;
                     }
+                    crate::records::hint_record_lit(&target_t.props[i], &arg.value, &types.shapes);
                     let t = infer(&arg.value, scope, &types.shapes)?;
                     if !checks::accepts_expr(
                         &target_t.props[i],

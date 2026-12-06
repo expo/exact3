@@ -571,7 +571,7 @@ fn let_starts_a_statement_only_before_a_name_and_records_build_with_named_argume
     let file = parse(src).unwrap();
     let body = &file.components[0].actions[0].body;
     assert!(
-        matches!(&body[0], Stmt::Let { name, expr: Expr::Call(shape, args, _), span }
+        matches!(&body[0], Stmt::Let { name, expr: Expr::Call(shape, args, _), span, .. }
         if name == "next" && shape == "F" && (span.line, span.col) == (4, 9)
             && matches!(&args[0], Expr::Ident(b, _) if b == "base")
             && matches!(&args[1], Expr::NamedArg(f, _, _) if f == "title"))

@@ -599,6 +599,8 @@ fn a_derive_dependency_in_a_let_initializer_is_outside_its_binding() {
             name: "first".into(),
             value: Box::new(d.expr.clone()),
             body: Box::new(contract_syntax::Expr::Ident("first".into(), d.span)),
+            authored: false,
+            pat: None,
             span: d.span,
         };
         let mut sink = Sink::default();

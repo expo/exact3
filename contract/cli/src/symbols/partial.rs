@@ -204,6 +204,7 @@ pub(super) fn file_by_file(
             component: None,
             scope: Scope::default(),
             locals: Vec::new(),
+            synth_pats: Vec::new(),
             owner: None,
         };
         r.declarations();

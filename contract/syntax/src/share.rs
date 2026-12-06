@@ -40,6 +40,8 @@ fn share(e: Expr, is_fn: &dyn Fn(&str) -> bool, next: &mut u32) -> Expr {
                 span: call.span(),
                 value: Box::new(call),
                 body: Box::new(body),
+                authored: false,
+                pat: None,
             }
         }
         None => e,

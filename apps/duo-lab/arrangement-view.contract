@@ -23,15 +23,15 @@ component ArrangementView
   derive prefix = `arrangement-${depth}`
   derive title = depth == 1 ? "Arrangement" : `Arrangement ${depth}`
   action layout(value: string)
-    settings = ArrangementSettings(settings, layout=value)
+    settings = { ...settings, layout: value }
   action titleDisplay(value: string)
-    settings = ArrangementSettings(settings, titleDisplay=value)
+    settings = { ...settings, titleDisplay: value }
   action barMinimization(value: string)
-    settings = ArrangementSettings(settings, barMinimization=value)
+    settings = { ...settings, barMinimization: value }
   action safeAreaAdjustment(value: string)
-    settings = ArrangementSettings(settings, safeAreaAdjustment=value)
+    settings = { ...settings, safeAreaAdjustment: value }
   action contentScroll(value: string)
-    settings = ArrangementSettings(settings, contentScroll=value)
+    settings = { ...settings, contentScroll: value }
   view
     column navigationKey=routeKey testId=`${prefix}-screen` data-title-display=settings.titleDisplay data-bar-minimization=settings.barMinimization data-safe-area-adjustment=settings.safeAreaAdjustment data-content-scroll=(settings.contentScroll == "automatic" ? "" : `${key}-${settings.contentScroll}`) position="absolute" inset=0
       header display="flex" align-items="center" gap=8 padding="8px 16px"

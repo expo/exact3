@@ -427,6 +427,7 @@ fn symbols(path: &Path, name: Option<&str>, editor: bool) -> Result<String, Part
         component: None,
         scope: Scope::default(),
         locals: Vec::new(),
+        synth_pats: Vec::new(),
         owner: None,
     };
     r.declarations();
@@ -490,6 +491,7 @@ struct Resolver<'a> {
     component: Option<&'a Component>,
     scope: Scope,
     locals: Vec<(String, usize)>,
+    synth_pats: Vec<(String, RecordPat)>,
     owner: Option<String>,
 }
 impl<'a> Resolver<'a> {
@@ -726,6 +728,60 @@ impl<'a> Resolver<'a> {
         self.locals.pop();
         self.scope.pop();
     }
+
+    fn define_pat_locals(&mut self, synth: &str, pat: &RecordPat, target_ty: &Ty) -> usize {
+        self.scope
+            .push(vec![(synth.to_owned(), Ref::Local(0), target_ty.clone())]);
+        let mut count = 0;
+        for (local_name, bspan, chain) in pat.bound_paths() {
+            let mut cur = target_ty.clone();
+            for (fname, _) in &chain {
+                cur = match cur {
+                    Ty::Record(ref shape) => self
+                        .types
+                        .shapes
+                        .field(shape, fname)
+                        .map(|(_, t)| t.clone())
+                        .unwrap_or(Ty::Unknown),
+                    Ty::MapEntry(k, _) if fname == "key" => *k,
+                    Ty::MapEntry(_, v) if fname == "value" => *v,
+                    _ => Ty::Unknown,
+                };
+            }
+            self.local("local", &local_name, bspan, cur);
+            count += 1;
+        }
+        self.synth_pats.push((synth.to_owned(), pat.clone()));
+        count
+    }
+
+    fn pop_pat_locals(&mut self, count: usize) {
+        self.synth_pats.pop();
+        for _ in 0..count {
+            self.pop_local();
+        }
+        self.scope.pop();
+    }
+
+    fn synth_pat_ref(&self, expr: &Expr) -> Option<(&str, Span)> {
+        let mut chain = Vec::new();
+        let mut cur = expr;
+        let span = expr.span();
+        while let Expr::Member(base, field, _) = cur {
+            chain.push(field.as_str());
+            cur = base;
+        }
+        let Expr::Ident(root, _) = cur else {
+            return None;
+        };
+        if chain.is_empty() {
+            return None;
+        }
+        chain.reverse();
+        let (_, pat) = self.synth_pats.iter().rev().find(|(s, _)| s == root)?;
+        let (local, _) = pat.find_chain(&chain)?;
+        Some((local, span))
+    }
     fn ty(&mut self, ty: &TypeExpr) {
         match ty {
             TypeExpr::Named(name, span) => {
@@ -874,15 +930,26 @@ impl<'a> Resolver<'a> {
     }
     fn stmts(&mut self, stmts: &[Stmt]) {
         let mut lets = 0;
+        let mut synth_scopes = 0;
         for stmt in stmts {
             match stmt {
                 // A `let` reads as a local through the rest of its block
                 // (LLP 1035.005.000 D2).
-                Stmt::Let { name, expr, span } => {
+                Stmt::Let {
+                    name,
+                    expr,
+                    pat,
+                    span,
+                } => {
                     self.expr(expr);
                     let ty = self.infer(expr);
-                    self.local("local", name, *span, ty);
-                    lets += 1;
+                    if pat.is_some() {
+                        self.scope.push(vec![(name.clone(), Ref::Local(0), ty)]);
+                        synth_scopes += 1;
+                    } else {
+                        self.local("local", name, *span, ty);
+                        lets += 1;
+                    }
                 }
                 Stmt::Assign { target, expr, span } => {
                     let span = Span::at(
@@ -965,6 +1032,9 @@ impl<'a> Resolver<'a> {
         for _ in 0..lets {
             self.pop_local();
         }
+        for _ in 0..synth_scopes {
+            self.scope.pop();
+        }
     }
     fn nodes(&mut self, nodes: &[Node]) {
         for node in nodes {
@@ -1016,15 +1086,21 @@ impl<'a> Resolver<'a> {
                     list,
                     key,
                     body,
+                    pat,
                     span,
                     ..
                 } => {
                     self.expr(list);
                     let ty = match self.infer(list) {
-                        Ty::List(t) => *t,
+                        Ty::List(t) | Ty::BoundedList(t, _) => *t,
                         _ => Ty::Unknown,
                     };
-                    self.local("local", var, self.file.names.name(*span), ty);
+                    let pat_count = if let Some(p) = pat {
+                        Some(self.define_pat_locals(var, p, &ty))
+                    } else {
+                        self.local("local", var, self.file.names.name(*span), ty);
+                        None
+                    };
                     if let Some(index) = index {
                         self.local("local", index, self.file.names.name(*span), Ty::Number);
                     }
@@ -1033,12 +1109,17 @@ impl<'a> Resolver<'a> {
                     if index.is_some() {
                         self.pop_local();
                     }
-                    self.pop_local();
+                    if let Some(count) = pat_count {
+                        self.pop_pat_locals(count);
+                    } else {
+                        self.pop_local();
+                    }
                 }
                 Node::Match {
                     subject,
                     some,
                     none,
+                    pat,
                     span,
                     ..
                 } => {
@@ -1047,9 +1128,18 @@ impl<'a> Resolver<'a> {
                         Ty::Option(t) => *t,
                         _ => Ty::Unknown,
                     };
-                    self.local("local", &some.0, self.file.names.name(*span), ty);
+                    let pat_count = if let Some(p) = pat {
+                        Some(self.define_pat_locals(&some.0, p, &ty))
+                    } else {
+                        self.local("local", &some.0, self.file.names.name(*span), ty);
+                        None
+                    };
                     self.nodes(&some.1);
-                    self.pop_local();
+                    if let Some(count) = pat_count {
+                        self.pop_pat_locals(count);
+                    } else {
+                        self.pop_local();
+                    }
                     self.nodes(none);
                 }
             }
@@ -1095,8 +1185,20 @@ impl<'a> Resolver<'a> {
     }
     fn expr(&mut self, expr: &Expr) {
         match expr {
-            Expr::Ident(name, span) => self.name(name, *span),
+            Expr::Ident(name, span) => {
+                if !name.starts_with("__item#")
+                    && !name.starts_with("__d#")
+                    && !name.starts_with("__p#")
+                {
+                    self.name(name, *span);
+                }
+            }
             Expr::Member(base, field, span) => {
+                if let Some((local, lspan)) = self.synth_pat_ref(expr) {
+                    let local = local.to_owned();
+                    self.name(&local, lspan);
+                    return;
+                }
                 self.expr(base);
                 if let Ty::Record(shape) = self.infer(base) {
                     self.refer("field", field, *span, None, Some(&shape));
@@ -1125,17 +1227,33 @@ impl<'a> Resolver<'a> {
                 for (i, arg) in args.iter().enumerate() {
                     match arg {
                         // A `map`/`filter` callback's item and index (LLP 1017.003).
-                        Expr::Arrow { params, body, span } if i == 1 => {
+                        Expr::Arrow {
+                            params,
+                            param_pats,
+                            body,
+                            span,
+                        } if i == 1 => {
                             let item = match self.infer(&args[0]) {
-                                Ty::List(t) => *t,
+                                Ty::List(t) | Ty::BoundedList(t, _) => *t,
                                 _ => Ty::Unknown,
                             };
-                            for (p, t) in params.iter().zip([item, Ty::Number]) {
-                                self.local("local", p, *span, t);
+                            let mut pushed_locals = 0;
+                            let mut pushed_scopes = 0;
+                            for (idx, (p, t)) in params.iter().zip([item, Ty::Number]).enumerate() {
+                                if param_pats.get(idx).and_then(Option::as_ref).is_some() {
+                                    self.scope.push(vec![(p.clone(), Ref::Local(0), t)]);
+                                    pushed_scopes += 1;
+                                } else {
+                                    self.local("local", p, *span, t);
+                                    pushed_locals += 1;
+                                }
                             }
                             self.expr(body);
-                            for _ in params.iter().take(2) {
+                            for _ in 0..pushed_locals {
                                 self.pop_local();
+                            }
+                            for _ in 0..pushed_scopes {
+                                self.scope.pop();
                             }
                         }
                         _ => self.expr(arg),

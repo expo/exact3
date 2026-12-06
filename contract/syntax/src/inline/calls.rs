@@ -330,7 +330,12 @@ fn apart(body: &[Stmt], tag: char, records: &BTreeSet<String>, fresh: &mut u32) 
     let mut rest = body.to_vec();
     while !rest.is_empty() {
         match rest.remove(0) {
-            Stmt::Let { name, expr, span } => {
+            Stmt::Let {
+                name,
+                expr,
+                pat,
+                span,
+            } => {
                 *fresh += 1;
                 let renamed = format!("{name}@{tag}{fresh}");
                 let map = BTreeMap::from([(name, Expr::Ident(renamed.clone(), span))]);
@@ -338,6 +343,7 @@ fn apart(body: &[Stmt], tag: char, records: &BTreeSet<String>, fresh: &mut u32) 
                 out.push(Stmt::Let {
                     name: renamed,
                     expr,
+                    pat,
                     span,
                 });
             }
@@ -660,6 +666,7 @@ impl Cx<'_> {
                     }
                     _ => arg.clone(),
                 },
+                pat: None,
                 span,
             })
             .collect();

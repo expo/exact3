@@ -30,7 +30,9 @@ impl Parser<'_> {
         // Push into the destination directly to keep a large Node result off
         // each recursive frame.
         while self.block_more() {
-            if self.at_ident("let") && matches!(self.peek2(), TokenKind::Ident(_)) {
+            if self.at_ident("let")
+                && matches!(self.peek2(), TokenKind::Ident(_) | TokenKind::Punct("{"))
+            {
                 self.view_let_binding(&mut out, false)?;
                 break;
             }
@@ -75,15 +77,36 @@ impl Parser<'_> {
         });
         Ok(())
     }
-    /// `for x in xs key=…`, or `for x, i in xs key=…` (@ref LLP 1116.015 D1).
+    /// `for x in xs key=…`, `for x, i in xs key=…`, or `for { a, b }[, i] in xs key=a`
+    /// (@ref LLP 1116.015 D1, LLP 1217.004 R2/R3).
     #[inline(never)]
     pub(super) fn node_for(&mut self, span: Span, out: &mut Vec<Node>) -> R<()> {
         self.next();
-        let var = self.named_ident(span)?;
+        let mut seen_locals: Vec<(String, Span)> = Vec::new();
+        let (var, pat) = if self.at_punct("{") {
+            let pat = self.parse_record_pat(0, &mut seen_locals)?;
+            let synth = self.fresh_hygienic("item");
+            (synth, Some(Box::new(pat)))
+        } else {
+            let var = self.named_ident(span)?;
+            seen_locals.push((var.clone(), self.names.name(span)));
+            (var, None)
+        };
         let index = if self.at_punct(",") {
             self.next();
             let var_span = self.names.name(span);
+            let idx_span = self.peek().span;
             let index = self.named_ident(span)?;
+            if let Some((_, first)) = seen_locals.iter().find(|(n, _)| n == &index) {
+                return Err(SyntaxError {
+                    id: "syntax-duplicate-declaration",
+                    message: format!(
+                        "`{index}` is bound twice in `for` (first at line {})",
+                        first.line
+                    ),
+                    span: idx_span,
+                });
+            }
             self.names.names.insert(self.names.name(span), var_span);
             Some(index)
         } else {
@@ -91,25 +114,35 @@ impl Parser<'_> {
         };
         self.expect_word("in")?;
         let list = self.expr()?;
-        // @ref LLP 1116.014 D1 — the edit, with the variable the author named. The
-        // parser knows no item type, so the field is described, not named.
-        let key = if self.at_ident("key") {
+        let mut key = if self.at_ident("key") {
             self.expect_word("key")?;
             self.expect_punct("=")?;
             self.expr()?
-        } else if let Some(key) = self.implicit_collection_key(&list, &var, span) {
-            key
+        } else if pat.is_none() {
+            if let Some(key) = self.implicit_collection_key(&list, &var, span) {
+                key
+            } else {
+                return self.err(
+                    "syntax-expected",
+                    format!(
+                        "add `key={var}.<its id field>`, a field no two items share: a `for` keeps \
+                         each row's state by its key"
+                    ),
+                );
+            }
         } else {
             return self.err(
                 "syntax-expected",
-                format!(
-                    "add `key={var}.<its id field>`, a field no two items share: a `for` keeps \
-                     each row's state by its key"
-                ),
+                "add `key=<its id field>`, a field no two items share: a `for` keeps \
+                 each row's state by its key",
             );
         };
         self.newline()?;
-        let body = self.view_block()?;
+        let mut body = self.view_block()?;
+        if let Some(pat_ref) = pat.as_deref() {
+            super::pat::rewrite_expr_pat(&mut key, &var, pat_ref, index.as_deref());
+            super::pat::rewrite_nodes_pat(&mut body, &var, pat_ref, index.as_deref());
+        }
         self.record_extent(span);
         out.push(Node::Each {
             tag: 0,
@@ -118,6 +151,7 @@ impl Parser<'_> {
             list,
             key,
             body,
+            pat,
             span,
         });
         Ok(())
@@ -185,6 +219,7 @@ impl Parser<'_> {
             subject,
             some,
             none,
+            pat: None,
             span,
         });
         Ok(())

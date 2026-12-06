@@ -84,6 +84,8 @@ pub(crate) fn glass_group(e: &Expr) -> Result<Expr, LowerError> {
             name,
             value,
             body,
+            authored,
+            pat,
             span,
         } => Ok(Expr::Let {
             name: name.clone(),
@@ -93,6 +95,8 @@ pub(crate) fn glass_group(e: &Expr) -> Result<Expr, LowerError> {
                 (**value).clone()
             }),
             body: Box::new(glass_group(body)?),
+            authored: *authored,
+            pat: pat.clone(),
             span: *span,
         }),
         _ => {

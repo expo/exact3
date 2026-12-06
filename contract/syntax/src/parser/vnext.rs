@@ -467,6 +467,12 @@ impl Parser<'_> {
     /// `if let var = opt` in an action statement block (`LLP 1217.000` D5).
     pub(super) fn stmt_if_let(&mut self, span: Span, action: Span) -> R<Stmt> {
         self.expect_word("let")?;
+        if self.at_punct("{") {
+            return self.err(
+                "syntax-destructure-unsupported",
+                "destructuring inside `if let` is not supported: bind a variable (`if let x = opt`) and destructure inside the block (`let { ... } = x`)",
+            );
+        }
         let var = self.named_ident(span)?;
         self.expect_punct("=")?;
         let subject = self.expr()?;
@@ -493,6 +499,12 @@ impl Parser<'_> {
     /// `if let var = opt` in a view block (`LLP 1217.000` D5).
     pub(super) fn node_if_let(&mut self, span: Span, out: &mut Vec<Node>) -> R<()> {
         self.expect_word("let")?;
+        if self.at_punct("{") {
+            return self.err(
+                "syntax-destructure-unsupported",
+                "destructuring inside `if let` is not supported: bind a variable (`if let x = opt`) and destructure inside the block (`let { ... } = x`)",
+            );
+        }
         let var = self.named_ident(span)?;
         self.expect_punct("=")?;
         let subject = self.expr()?;
@@ -514,6 +526,7 @@ impl Parser<'_> {
             subject,
             some: (var, some_body),
             none: otherwise,
+            pat: None,
             span,
         });
         Ok(())
@@ -543,7 +556,9 @@ impl Parser<'_> {
                 self.newline()?;
                 continue;
             }
-            if self.at_ident("let") && matches!(self.peek2(), TokenKind::Ident(_)) {
+            if self.at_ident("let")
+                && matches!(self.peek2(), TokenKind::Ident(_) | TokenKind::Punct("{"))
+            {
                 self.view_let_binding(&mut out, true)?;
                 break;
             }
@@ -559,12 +574,20 @@ impl Parser<'_> {
         Ok(out)
     }
 
-    /// Parse a pure `let name = expr` binding inside a view block, lowered to a single-evaluation
-    /// `Node::Match(some(expr))` wrapping the remaining siblings (`LLP 1217.000` D5 §1).
+    /// Parse a pure `let name = expr` or `let { ... } = expr` binding inside a view block,
+    /// lowered to a single-evaluation `Node::Match(some(expr))` wrapping the remaining siblings
+    /// (`LLP 1217.000` D5 §1, `LLP 1217.004` R2/R3).
     #[inline(never)]
     pub(super) fn view_let_binding(&mut self, out: &mut Vec<Node>, allow_empty: bool) -> R<()> {
         let lspan = self.next().span;
-        let var = self.named_ident(lspan)?;
+        let (var, pat) = if self.at_punct("{") {
+            let mut seen = Vec::new();
+            let pat = self.parse_record_pat(0, &mut seen)?;
+            let synth = self.fresh_hygienic("d");
+            (synth, Some(Box::new(pat)))
+        } else {
+            (self.named_ident(lspan)?, None)
+        };
         let ty = if self.eat_punct(":") {
             Some(self.type_expr()?)
         } else {
@@ -576,17 +599,21 @@ impl Parser<'_> {
             value = Expr::Typed(Box::new(value), ty, lspan);
         }
         self.line_end()?;
-        let rest = if allow_empty {
+        let mut rest = if allow_empty {
             self.view_rest_allow_empty()?
         } else {
             self.view_rest()?
         };
+        if let Some(pat_ref) = pat.as_deref() {
+            super::pat::rewrite_nodes_pat(&mut rest, &var, pat_ref, None);
+        }
         self.record_extent(lspan);
         out.push(Node::Match {
             tag: 0,
             subject: Expr::Some(Box::new(value), lspan),
             some: (var, rest),
             none: Vec::new(),
+            pat,
             span: lspan,
         });
         Ok(())
@@ -605,7 +632,9 @@ impl Parser<'_> {
                 self.newline()?;
                 continue;
             }
-            if self.at_ident("let") && matches!(self.peek2(), TokenKind::Ident(_)) {
+            if self.at_ident("let")
+                && matches!(self.peek2(), TokenKind::Ident(_) | TokenKind::Punct("{"))
+            {
                 self.view_let_binding(&mut rest, true)?;
                 break;
             }
@@ -644,6 +673,39 @@ impl Parser<'_> {
     }
 
     pub(super) fn stmt_into(&mut self, action: Span, out: &mut Vec<Stmt>) -> R<()> {
+        if self.at_ident("let") && matches!(self.peek2(), TokenKind::Punct("{")) {
+            let lspan = self.next().span;
+            let mut seen = Vec::new();
+            let pat = self.parse_record_pat(0, &mut seen)?;
+            let ty = if self.eat_punct(":") {
+                Some(self.type_expr()?)
+            } else {
+                None
+            };
+            self.expect_punct("=")?;
+            let mut expr = self.expr()?;
+            if let Some(ty) = ty {
+                expr = Expr::Typed(Box::new(expr), ty, lspan);
+            }
+            self.line_end()?;
+            let synth = self.fresh_hygienic("d");
+            let paths = pat.bound_paths();
+            out.push(Stmt::Let {
+                name: synth.clone(),
+                expr,
+                pat: Some(Box::new(pat)),
+                span: lspan,
+            });
+            for (local, bspan, chain) in paths {
+                out.push(Stmt::Let {
+                    name: local,
+                    expr: super::pat::build_member_chain(&synth, &chain, bspan),
+                    pat: None,
+                    span: bspan,
+                });
+            }
+            return Ok(());
+        }
         if self.at_ident("if") && matches!(self.peek2(), TokenKind::Ident(w) if w == "let") {
             let span = self.expect_word("if")?;
             out.push(self.stmt_if_let(span, action)?);
@@ -794,6 +856,7 @@ impl Parser<'_> {
                 let idx_var = self.fresh("rev_i");
                 let cb = Expr::Arrow {
                     params: vec!["_".into(), idx_var.clone()],
+                    param_pats: vec![None, None],
                     body: Box::new(Expr::Ident(idx_var, span)),
                     span,
                 };
@@ -889,6 +952,8 @@ impl Parser<'_> {
                         Box::new(otherwise),
                         span,
                     )),
+                    authored: false,
+                    pat: None,
                     span,
                 }
             }
@@ -925,18 +990,64 @@ impl Parser<'_> {
         Ok(Expr::Call(crate::PARSE_JSON_CALL.into(), args, span))
     }
 
-    /// Parse a shape-inferred record literal `{ field: expr, shorthand, }` (`LLP 1217.000` D5 §2).
+    /// Parse a shape-inferred record literal `{ field: expr, shorthand, }` or
+    /// single leading spread `{ ...base, field: expr, shorthand }` (`LLP 1217.000` D5 §2, `LLP 1217.004` R1).
     pub(super) fn record_literal_expression(&mut self, span: Span) -> R<Expr> {
         self.bracket_depth += 1;
         let res = (|| {
             let mut fields = Vec::new();
             let mut deepest = 0usize;
+            let mut has_spread = false;
+            if self.at_punct("...") {
+                let spread_span = self.next().span;
+                let base = self.expr()?;
+                deepest = deepest.max(self.last);
+                fields.push(base);
+                has_spread = true;
+                if self.at_punct("}") {
+                    return Err(SyntaxError {
+                        id: "syntax-record-spread-empty",
+                        message: "record spread `{ ...base }` with no field overrides is redundant: use `base` directly".into(),
+                        span: spread_span,
+                    });
+                }
+                self.expect_punct(",")?;
+                if self.at_punct("}") {
+                    return Err(SyntaxError {
+                        id: "syntax-record-spread-empty",
+                        message: "record spread `{ ...base }` with no field overrides is redundant: use `base` directly".into(),
+                        span: spread_span,
+                    });
+                }
+            }
             while !self.at_punct("}") && !matches!(self.peek_kind(), TokenKind::Eof) {
+                if self.at_punct("...") {
+                    return if has_spread {
+                        self.err(
+                            "syntax-record-multi-spread",
+                            "Contract shapes are closed records and allow at most one leading `...base` spread",
+                        )
+                    } else {
+                        self.err(
+                            "syntax-record-spread-order",
+                            "`...base` must appear first in a record spread: write `{ ...base, field: val }`",
+                        )
+                    };
+                }
                 let start = self.pos;
                 let (name, fspan) = self.field_name()?;
                 let value = if self.eat_punct(":") {
                     self.expr()?
                 } else if self.at_punct(",") || self.at_punct("}") {
+                    if super::names::is_reserved(&name) {
+                        return Err(SyntaxError {
+                            id: "syntax-keyword-as-value",
+                            message: format!(
+                                "`{name}` is reserved in Contract: write `{name}: value` instead of shorthand `{name}`"
+                            ),
+                            span: fspan,
+                        });
+                    }
                     let mut id = Expr::Ident(name.clone(), fspan);
                     self.record_expression(start, &mut id);
                     id

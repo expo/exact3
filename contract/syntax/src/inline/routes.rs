@@ -101,6 +101,7 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Node {
             ),
             key,
             body: arms,
+            pat: None,
             span,
         };
         let panel = Node::Element {
@@ -151,6 +152,7 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Node {
                 span,
             ),
             body: vec![panel],
+            pat: None,
             span,
         }
     } else {
@@ -165,6 +167,7 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Node {
             ),
             key,
             body: arms,
+            pat: None,
             span,
         }
     }
@@ -412,6 +415,7 @@ pub(super) fn route_visits_expr(routes: &RoutesDecl, route_name: &str, span: Spa
                 tabs,
                 Expr::Arrow {
                     params: vec!["@rt".into()],
+                    param_pats: vec![None],
                     body: Box::new(Expr::Member(
                         Box::new(Expr::Ident("@rt".into(), span)),
                         "stack".into(),
@@ -436,6 +440,7 @@ pub(super) fn route_visits_expr(routes: &RoutesDecl, route_name: &str, span: Spa
             all_entries,
             Expr::Arrow {
                 params: vec!["@re".into()],
+                param_pats: vec![None],
                 body: Box::new(Expr::Binary(
                     BinOp::Eq,
                     Box::new(Expr::Member(
@@ -493,6 +498,7 @@ pub(super) fn route_resource_lookup_expr(
             visits.clone(),
             Expr::Arrow {
                 params: vec!["@rv".into(), "@ri".into()],
+                param_pats: vec![None, None],
                 body: Box::new(Expr::Ternary(
                     Box::new(eq_id),
                     Box::new(some_list),

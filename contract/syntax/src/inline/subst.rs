@@ -369,7 +369,9 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
             name,
             value,
             body,
+            pat,
             span,
+            ..
         } => {
             let value = Box::new(subst_expr(value, s));
             let name = s.enter(name, &|n| occurs(body, n));
@@ -379,10 +381,19 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
                 name,
                 value,
                 body,
+                // Cleared during component inlining (`LLP 1217.004` R2): standalone child
+                // checking already enforced `type-let-shadow` on authored `let` bindings.
+                authored: false,
+                pat: pat.clone(),
                 span: *span,
             }
         }
-        Expr::Arrow { params, body, span } => {
+        Expr::Arrow {
+            params,
+            param_pats,
+            body,
+            span,
+        } => {
             let spelled: Vec<String> = params
                 .iter()
                 .map(|p| s.enter(p, &|n| occurs(body, n) || params.iter().any(|q| q == n)))
@@ -393,6 +404,7 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
             }
             Expr::Arrow {
                 params: spelled,
+                param_pats: param_pats.clone(),
                 body,
                 span: *span,
             }
@@ -429,7 +441,12 @@ pub(super) fn subst_stmts(
         .iter()
         .enumerate()
         .map(|(i, st)| match st {
-            Stmt::Let { name, expr, span } => {
+            Stmt::Let {
+                name,
+                expr,
+                pat,
+                span,
+            } => {
                 let expr = subst_expr(expr, s);
                 let rest = &stmts[i + 1..];
                 let name = s.enter(name, &|n| rest.iter().any(|st| stmt_occurs(st, n)));
@@ -437,6 +454,7 @@ pub(super) fn subst_stmts(
                 Stmt::Let {
                     name,
                     expr,
+                    pat: pat.clone(),
                     span: *span,
                 }
             }
@@ -524,9 +542,15 @@ pub(super) fn subst_stmts(
                 let mut inner: Vec<Stmt> = body[..params]
                     .iter()
                     .map(|st| match st {
-                        Stmt::Let { name, expr, span } => Stmt::Let {
+                        Stmt::Let {
+                            name,
+                            expr,
+                            pat,
+                            span,
+                        } => Stmt::Let {
                             name: name.clone(),
                             expr: subst_expr(expr, s),
+                            pat: pat.clone(),
                             span: *span,
                         },
                         other => other.clone(),

@@ -336,12 +336,14 @@ fn written(node: &Node, row: &dyn Fn(&Node, bool) -> Node) -> Option<Node> {
                     subject,
                     some,
                     none,
+                    pat,
                     span: at,
                 } => Node::Match {
                     tag: *tag,
                     subject: subject.clone(),
                     some: (some.0.clone(), styled(&some.1, named, row, span, outer)),
                     none: styled(none, named, row, span, outer),
+                    pat: pat.clone(),
                     span: *at,
                 },
                 Node::Element {
@@ -444,6 +446,7 @@ pub(crate) fn cells(children: &[Node]) -> Option<Vec<Node>> {
                 list,
                 key,
                 body,
+                pat,
                 span,
             } => Node::Each {
                 tag: *tag,
@@ -452,6 +455,7 @@ pub(crate) fn cells(children: &[Node]) -> Option<Vec<Node>> {
                 list: list.clone(),
                 key: key.clone(),
                 body: body.iter().map(expand).collect(),
+                pat: pat.clone(),
                 span: *span,
             },
             Node::Match {
@@ -459,12 +463,14 @@ pub(crate) fn cells(children: &[Node]) -> Option<Vec<Node>> {
                 subject,
                 some,
                 none,
+                pat,
                 span,
             } => Node::Match {
                 tag: *tag,
                 subject: subject.clone(),
                 some: (some.0.clone(), some.1.iter().map(expand).collect()),
                 none: none.iter().map(expand).collect(),
+                pat: pat.clone(),
                 span: *span,
             },
             other => other.clone(),
@@ -615,6 +621,7 @@ pub fn expand_row_deletes(view: &[Node], styles: &[StyleDecl]) -> Vec<Node> {
                 list,
                 key,
                 body,
+                pat,
                 span,
             } => Node::Each {
                 tag: *tag,
@@ -623,6 +630,7 @@ pub fn expand_row_deletes(view: &[Node], styles: &[StyleDecl]) -> Vec<Node> {
                 list: list.clone(),
                 key: key.clone(),
                 body: nodes(body, at, styles),
+                pat: pat.clone(),
                 span: *span,
             },
             Node::Match {
@@ -630,12 +638,14 @@ pub fn expand_row_deletes(view: &[Node], styles: &[StyleDecl]) -> Vec<Node> {
                 subject,
                 some,
                 none,
+                pat,
                 span,
             } => Node::Match {
                 tag: *tag,
                 subject: subject.clone(),
                 some: (some.0.clone(), nodes(&some.1, at, styles)),
                 none: nodes(none, at, styles),
+                pat: pat.clone(),
                 span: *span,
             },
             other => other.clone(),

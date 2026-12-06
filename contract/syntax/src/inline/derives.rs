@@ -326,8 +326,14 @@ impl Cx<'_> {
                 span: *span,
             },
             // Evaluated once per item, perhaps never: a part of its own.
-            Expr::Arrow { params, body, span } => Expr::Arrow {
+            Expr::Arrow {
+                params,
+                param_pats,
+                body,
+                span,
+            } => Expr::Arrow {
                 params: params.clone(),
+                param_pats: param_pats.clone(),
                 body: Box::new(self.place(body, bound, true)),
                 span: *span,
             },
@@ -341,6 +347,8 @@ impl Cx<'_> {
                 name: self.names[d].to_owned(),
                 value: Box::new(value),
                 body: Box::new(body),
+                authored: false,
+                pat: None,
                 span,
             })
     }
@@ -413,7 +421,12 @@ fn freshen(e: &Expr, fresh: &mut u32) -> Expr {
                 .collect(),
             span: *span,
         },
-        Expr::Arrow { params, body, span } => {
+        Expr::Arrow {
+            params,
+            param_pats,
+            body,
+            span,
+        } => {
             let mut renamed = BTreeMap::new();
             let params = params
                 .iter()
@@ -427,6 +440,7 @@ fn freshen(e: &Expr, fresh: &mut u32) -> Expr {
             let body = freshen(body, fresh);
             Expr::Arrow {
                 params,
+                param_pats: param_pats.clone(),
                 body: Box::new(renamed_locals(&body, &renamed)),
                 span: *span,
             }
@@ -585,6 +599,8 @@ fn map_children(e: &Expr, f: &mut dyn FnMut(&Expr) -> Expr) -> Expr {
             name,
             value,
             body,
+            authored,
+            pat,
             span,
         } => {
             let value = Box::new(f(value));
@@ -592,11 +608,19 @@ fn map_children(e: &Expr, f: &mut dyn FnMut(&Expr) -> Expr) -> Expr {
                 name: name.clone(),
                 value,
                 body: Box::new(f(body)),
+                authored: *authored,
+                pat: pat.clone(),
                 span: *span,
             }
         }
-        Expr::Arrow { params, body, span } => Expr::Arrow {
+        Expr::Arrow {
+            params,
+            param_pats,
+            body,
+            span,
+        } => Expr::Arrow {
             params: params.clone(),
+            param_pats: param_pats.clone(),
             body: Box::new(f(body)),
             span: *span,
         },

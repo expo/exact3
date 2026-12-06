@@ -364,6 +364,8 @@ fn subst_style_expr(e: &Expr, map: &BTreeMap<&str, Expr>) -> Expr {
             name,
             value,
             body,
+            authored,
+            pat,
             span,
         } => {
             let value = Box::new(subst_style_expr(value, map));
@@ -373,6 +375,8 @@ fn subst_style_expr(e: &Expr, map: &BTreeMap<&str, Expr>) -> Expr {
                 name: name.clone(),
                 value,
                 body: Box::new(subst_style_expr(body, &inner)),
+                authored: *authored,
+                pat: pat.clone(),
                 span: *span,
             }
         }

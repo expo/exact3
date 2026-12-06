@@ -806,6 +806,7 @@ fn inline_nodes(
                 list,
                 key,
                 body,
+                pat,
                 span,
                 ..
             } => {
@@ -820,6 +821,7 @@ fn inline_nodes(
                     list: subst_expr(list, subst),
                     key: subst_expr(key, subst),
                     body: body?,
+                    pat: pat.clone(),
                     span: *span,
                 })
             }
@@ -827,6 +829,7 @@ fn inline_nodes(
                 subject,
                 some,
                 none,
+                pat,
                 span,
                 ..
             } => {
@@ -851,6 +854,7 @@ fn inline_nodes(
                     subject: sub_subject,
                     some: (some.0.clone(), body?),
                     none: none?,
+                    pat: pat.clone(),
                     span: *span,
                 })
             }
@@ -949,6 +953,7 @@ fn rename_nodes(
                 list,
                 key,
                 body,
+                pat,
                 span,
             } => {
                 let mut inner = map.clone();
@@ -966,6 +971,7 @@ fn rename_nodes(
                     list: renamed_locals(list, map),
                     key: renamed_locals(key, &inner),
                     body: rename_nodes(body, &inner, n, discarded_slots),
+                    pat: pat.clone(),
                     span: *span,
                 }
             }
@@ -974,6 +980,7 @@ fn rename_nodes(
                 subject,
                 some,
                 none,
+                pat,
                 span,
             } => {
                 let mut inner = map.clone();
@@ -984,6 +991,7 @@ fn rename_nodes(
                     subject: renamed_locals(subject, map),
                     some: (fresh, rename_nodes(&some.1, &inner, n, discarded_slots)),
                     none: rename_nodes(none, map, n, discarded_slots),
+                    pat: pat.clone(),
                     span: *span,
                 }
             }
@@ -1108,6 +1116,7 @@ fn with_captures(body: Vec<Stmt>, captures: &[(String, crate::Span)]) -> Vec<Stm
                     .map(|c| Stmt::Let {
                         name: c.0.clone(),
                         expr: ident(c),
+                        pat: None,
                         span,
                     })
                     .collect();

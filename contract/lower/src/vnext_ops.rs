@@ -29,6 +29,7 @@ pub(crate) fn compile_reduce(
         params,
         body,
         span: cb_span,
+        ..
     } = cb_expr
     else {
         return err(

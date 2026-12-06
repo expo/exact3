@@ -68,7 +68,7 @@ pub(super) fn infer_call(
         return super::vnext_ops::infer_coll_method(method, args, span, scope, shapes);
     }
     if records::is_record_call(name, shapes) {
-        return records::infer_record(name, args, span, scope, shapes);
+        return records::infer_record(name, args, false, span, scope, shapes);
     }
     if let Some((params, ret)) = shapes.fns.get(name) {
         // A `fn` (LLP 1017 P5): typed like a roster call.
