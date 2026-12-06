@@ -36,6 +36,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pub submit: bool,
     #[cfg(exact_native)]
     pub field_policy: bool,
+    #[cfg(exact_native)]
+    pub snap: bool,
     /// Seed: an update in place fails after its first rebuilt row.
     #[cfg(all(test, not(exact_native)))]
     pub refuse_after_row: bool,
@@ -161,6 +163,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             ]
             .iter()
             .any(|key| _uses.contains_key(*key)),
+            #[cfg(exact_native)]
+            snap: links.native.is_some_and(|n| n.snap.is_some())
+                && (_uses.contains_key("style.scroll_snap_type")
+                    || _uses.contains_key("style.scroll_snap_align")),
             #[cfg(all(test, not(exact_native)))]
             refuse_after_row: false,
             #[cfg(test)]
@@ -305,6 +311,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         let mut dialogs = crate::native::Dialogs::default();
         #[cfg(exact_native)]
         let native_links = self.native.copied();
+        #[cfg(exact_native)]
+        let mut snap_nodes: Vec<(SlotId, u32, u8, [f32; 4], Option<SlotId>)> = Vec::new();
         for record in numbers.walk(&reader, &self.roots, !entries.rows.is_empty()) {
             let host = record.map_err(fault)?;
             if KEYED {
@@ -340,11 +348,60 @@ impl<const SELECT: u32> Sites<SELECT> {
                     stacking.visit(host.node, inputs);
                 }
             }
+            #[cfg(exact_native)]
+            if self.snap && native_links.and_then(|t| t.snap).is_some() {
+                let snap = core.reader_extended(host.row.id).map_or(0, |e| e.snap);
+                if snap != 0 {
+                    snap_nodes.push((
+                        host.row.id,
+                        host.node,
+                        snap,
+                        core.host_frame(&host.row),
+                        host.row.layout.and_then(|l| l.parent),
+                    ));
+                }
+            }
             tables.items.push(self.row(core, host, &mut tables.sides)?);
             core.table_work().count(|c| c.sites_projected += 1);
         }
         if self.back_guards && !tables.sides.entries.is_empty() {
             apply_back_guards(&reader, |n| numbers.id(n), &mut tables.sides.entries);
+        }
+        #[cfg(exact_native)]
+        if let Some(emit) = native_links.and_then(|t| t.snap) {
+            for (_slot, node, snap, frame, parent) in snap_nodes {
+                let port = (snap >> 4 != 0)
+                    .then(|| {
+                        let (mut dx, mut dy) = (frame[0], frame[1]);
+                        let mut at = parent;
+                        while let Some(parent_id) = at {
+                            let Some(parent_row) = reader.get(parent_id) else {
+                                break;
+                            };
+                            let parent_frame = core.host_frame(&parent_row);
+                            let scrolls = self
+                                .site(core, parent_id)
+                                .is_some_and(|(k, _)| k.flags() & exact_scene::flag::SCROLLS != 0);
+                            if scrolls {
+                                let owner = numbers.held(parent_id)?;
+                                let owner_type =
+                                    core.reader_extended(parent_id).map_or(0, |e| e.snap & 0x0f);
+                                return Some((
+                                    owner,
+                                    owner_type,
+                                    [dx, dy],
+                                    [parent_frame[2], parent_frame[3]],
+                                ));
+                            }
+                            dx += parent_frame[0];
+                            dy += parent_frame[1];
+                            at = parent_row.layout.and_then(|l| l.parent);
+                        }
+                        None
+                    })
+                    .flatten();
+                emit(node, snap, frame, port, &mut tables.sides);
+            }
         }
         #[cfg(exact_native)]
         if let Some(tree) = &navigation {
@@ -793,9 +850,23 @@ impl<const SELECT: u32> Sites<SELECT> {
             .filter(|s| !s.is_empty())
         {
             Some(href) => {
+                let external = !href.starts_with('/') || href.starts_with("//");
+                if external
+                    && !href.split_once(':').is_some_and(|(scheme, _)| {
+                        !scheme.is_empty()
+                            && scheme.chars().enumerate().all(|(i, c)| {
+                                c.is_ascii_alphabetic()
+                                    || (i > 0 && (c.is_ascii_digit() || "+-.".contains(c)))
+                            })
+                    })
+                {
+                    return Err(format!(
+                        "href `{href}` needs an absolute app path or URL; write a path starting / or include the URL scheme"
+                    ));
+                }
                 insert(
                     sides,
-                    exact_scene::Href::new(node, u32::from(!href.starts_with('/'))),
+                    exact_scene::Href::new(node, u32::from(external)),
                     href,
                 );
                 (

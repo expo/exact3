@@ -155,6 +155,8 @@ admission! {
         ("style.direction", Style(P::DIRECTION)),
         ("style.display", Style(P::DISPLAY)),
         ("style.pointer_events", Style(P::POINTER_EVENTS)),
+        ("style.scroll_snap_type", Style(P::SCROLL_SNAP_TYPE)),
+        ("style.scroll_snap_align", Style(P::SCROLL_SNAP_ALIGN)),
         ("style.letter_spacing", Style(P::LETTER_SPACING)),
         ("style.line_clamp", Style(P::LINE_CLAMP)),
         ("style.white_space", Style(P::WHITE_SPACE)),

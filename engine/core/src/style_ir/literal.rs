@@ -321,6 +321,117 @@ pub fn value_in(
             let n = s.parse::<f32>().ok()?;
             (n.is_finite() && (0.0..=1.0).contains(&n)).then_some(V::Factor(n.to_bits()))
         }
+        (P::SCROLL_SNAP_TYPE, Literal::Str(s)) => scroll_snap_type(s).map(V::Keyword),
+        (P::SCROLL_SNAP_ALIGN, Literal::Str(s)) => scroll_snap_align(s).map(V::Keyword),
         _ => None,
+    }
+}
+
+/// CSS Scroll Snap 1 §5.1 `scroll-snap-type` as schema discriminant `0..=6`.
+pub fn scroll_snap_type(s: &str) -> Option<u16> {
+    let mut parts = s.split_ascii_whitespace();
+    let first = parts.next()?;
+    let second = parts.next();
+    if parts.next().is_some() {
+        return None;
+    }
+    if first.eq_ignore_ascii_case("none") && second.is_none() {
+        return Some(0);
+    }
+    let axis = if first.eq_ignore_ascii_case("x") {
+        1
+    } else if first.eq_ignore_ascii_case("y") {
+        2
+    } else if first.eq_ignore_ascii_case("both") {
+        3
+    } else {
+        return None;
+    };
+    match second {
+        None => Some(axis + 3),
+        Some(w) if w.eq_ignore_ascii_case("proximity") => Some(axis + 3),
+        Some(w) if w.eq_ignore_ascii_case("mandatory") => Some(axis),
+        _ => None,
+    }
+}
+
+/// CSS Scroll Snap 1 §6.1 `scroll-snap-align` as schema discriminant `0..=15`.
+pub fn scroll_snap_align(s: &str) -> Option<u16> {
+    let word = |w: &str| {
+        if w.eq_ignore_ascii_case("none") {
+            Some(0u8)
+        } else if w.eq_ignore_ascii_case("start") {
+            Some(1)
+        } else if w.eq_ignore_ascii_case("end") {
+            Some(2)
+        } else if w.eq_ignore_ascii_case("center") {
+            Some(3)
+        } else {
+            None
+        }
+    };
+    let mut parts = s.split_ascii_whitespace();
+    let block = word(parts.next()?)?;
+    let inline = match parts.next() {
+        Some(w) => word(w)?,
+        None => block,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    if block == inline {
+        return Some(u16::from(block));
+    }
+    Some(match (block, inline) {
+        (0, 1) => 4,
+        (0, 2) => 5,
+        (0, 3) => 6,
+        (1, 0) => 7,
+        (1, 2) => 8,
+        (1, 3) => 9,
+        (2, 0) => 10,
+        (2, 1) => 11,
+        (2, 3) => 12,
+        (3, 0) => 13,
+        (3, 1) => 14,
+        (3, 2) => 15,
+        _ => return None,
+    })
+}
+
+/// `(snap_x, snap_y, mandatory)` for a packed `ScrollSnapType` discriminant `0..=6`.
+pub fn scroll_snap_type_axes(code: u8) -> (bool, bool, bool) {
+    (
+        matches!(code, 1 | 3 | 4 | 6),
+        matches!(code, 2 | 3 | 5 | 6),
+        matches!(code, 1..=3),
+    )
+}
+
+/// Alignment along `vertical` (block) or horizontal (inline): `0=none, 1=start, 2=end, 3=center`.
+pub fn scroll_snap_align_along(code: u8, vertical: bool) -> u8 {
+    const TABLE: [(u8, u8); 16] = [
+        (0, 0),
+        (1, 1),
+        (2, 2),
+        (3, 3),
+        (0, 1),
+        (0, 2),
+        (0, 3),
+        (1, 0),
+        (1, 2),
+        (1, 3),
+        (2, 0),
+        (2, 1),
+        (2, 3),
+        (3, 0),
+        (3, 1),
+        (3, 2),
+    ];
+    let (block, inline) = TABLE[(code as usize).min(15)];
+    if vertical {
+        block
+    } else {
+        inline
     }
 }

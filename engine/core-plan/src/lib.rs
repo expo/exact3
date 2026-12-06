@@ -1032,18 +1032,6 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                 }
                 Err(code::ExpressionError::Shape) => mapped("expression.literal-shape".into(), 1),
                 Err(code::ExpressionError::Opcode(op)) => {
-                    if matches!(
-                        rule,
-                        Lower::Property(support::Field::String(
-                            exact_core::scene_delta::StringProperty::Href
-                        ))
-                    ) && code::closed_values(p, &b, |v| {
-                        translate::href(v.as_str()?).then_some(())
-                    })
-                    .is_none()
-                    {
-                        mapped("value.prop.href".into(), 1);
-                    }
                     if SELECT & PROPERTY_WORDS != 0
                         && matches!(
                             rule,
@@ -1272,15 +1260,6 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         let button_box = sites::button_box(p, &n);
         if name == Some("Control") && !button && !progress {
             mapped("layout.control-metrics".into(), 1);
-        }
-        // A pressable without a destination is a button box and one with a destination
-        // a link: two layouts. One whose destination is computed is either at run time,
-        // and the seam fixes a node's kind when it mounts.
-        if name == Some("Pressable")
-            && !button_box
-            && sites::literal_prop(p, &n, crate::vocab::PropId::Href).is_none()
-        {
-            mapped("layout.button-table-item".into(), 1);
         }
         for h in n.handlers.iter().map(|id| p.handler(id)) {
             if fields_selected

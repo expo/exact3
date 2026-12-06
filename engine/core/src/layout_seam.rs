@@ -379,10 +379,13 @@ pub enum LayoutKind {
     ProgressBar,
     /// A native metadata record that has no box in the layout.
     Metadata,
+    /// A pressable carrying an `href` destination: lays out as a container, distinct from
+    /// `Container` so clearing `href` restores `ButtonBox` only on pressables.
+    Link,
 }
 impl LayoutKind {
     /// Every kind a plan or a wire can mount, in wire order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Container,
         Self::Text,
         Self::Field,
@@ -394,6 +397,7 @@ impl LayoutKind {
         Self::Progress,
         Self::ProgressBar,
         Self::Metadata,
+        Self::Link,
     ];
     pub fn is_text(self) -> bool {
         matches!(
@@ -471,8 +475,18 @@ pub struct Extended {
     /// Native decoration propagated through ancestors, kept beside the authored wire row.
     #[cfg(exact_typography)]
     pub decoration: u8,
+    /// Packed scroll-snap state (low nibble type, high nibble align), kept beside the wire row.
+    pub snap: u8,
 }
 impl Extended {
+    /// Extra fields kept beside the wire row for change detection and native projection.
+    pub(crate) fn has_extra(&self) -> bool {
+        #[cfg(exact_typography)]
+        if self.decoration != 0 {
+            return true;
+        }
+        self.snap != 0
+    }
     /// The nonempty sections, in wire order: border, scroll bounds, typography,
     /// pointer events.
     pub(crate) fn bits(&self) -> u8 {
@@ -641,12 +655,9 @@ impl LayoutRow {
             interactive: self.style.get().interactive(),
             #[cfg(exact_typography)]
             decoration: self.style.get().effective_decoration(),
+            snap: self.style.get().snap(),
         };
-        #[cfg(exact_typography)]
-        if e.decoration != 0 {
-            return Some(e);
-        }
-        (e.bits() != 0).then_some(e)
+        (e.bits() != 0 || e.has_extra()).then_some(e)
     }
 }
 /// The styles the seam keeps for the next box styled alike.

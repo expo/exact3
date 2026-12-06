@@ -1079,6 +1079,10 @@ where
     fn delta_allowed(&self, allowed: bool) -> bool {
         #[cfg(test)]
         let allowed = allowed && self.seed != Seed::FullProjection;
+        #[cfg(exact_native)]
+        if self.sites.snap {
+            return false;
+        }
         allowed && !self.publication.recovering()
     }
 

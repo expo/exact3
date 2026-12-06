@@ -89,15 +89,11 @@ pub(super) fn literal_prop(p: &Plan, node: &exact_plan::NodesRow, prop: PropId) 
         .and_then(|b| crate::direct(p.code(b.expr), Opcode::Str))
         .map(StrId)
 }
-/// A pressable with no destination declared: a button box. One whose destination is
-/// computed is decided at run time and is refused.
+/// A pressable that may lay out as a button box: any pressable without a literal
+/// destination. One with a computed destination starts as a button box and switches to
+/// `LayoutKind::Link` whenever `href` is set.
 pub fn button_box(p: &Plan, n: &exact_plan::NodesRow) -> bool {
-    n.node_type == NodeType::Pressable as u8
-        && !n
-            .bindings
-            .iter()
-            .map(|id| p.binding(id))
-            .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Href as u16)
+    n.node_type == NodeType::Pressable as u8 && literal_prop(p, n, PropId::Href).is_none()
 }
 pub(super) fn button(p: &Plan, n: &exact_plan::NodesRow) -> bool {
     n.node_type == NodeType::Control as u8
