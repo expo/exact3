@@ -103,15 +103,13 @@ impl<D: DataSource> Runner<D> {
         )
     }
 
-    /// What a document projected from this runner now was projected from
-    /// (LLP 1048.000 D6): every answer of the app's sources, the location,
-    /// the clock, what is still pending, the open streams, and the answers
-    /// whose own ask read the store. The runner's own facts (delivery, the
-    /// viewport, surface records) are the runtime's to answer, never a
-    /// checkpoint's, and so are a module's names: a render answers them from
-    /// the web's declaration, never the reader's device (a battery, a
-    /// permission's status), and a seeded answer is not asked again, so the
-    /// device would never be read.
+    /// The location, clock, pending requests, open streams, store readers
+    /// and eligible source answers for a rendered document (LLP 1048.000 D6).
+    /// Account-scoped answers, credentialed fetches (`Authorization`, `Cookie`,
+    /// or a `{secret:…}` header value), and their dependent answers stay with
+    /// the live session. Each runtime supplies its own facts, including
+    /// delivery, viewport and surface records. Each device also answers its
+    /// own module calls, such as a battery level or permission status.
     pub fn document_checkpoint(&self, location: &str) -> Checkpoint {
         let mut pending: Vec<String> = (self.pending().into_iter())
             .filter(|(_, ticket)| !self.is_open_stream(*ticket))
@@ -134,7 +132,7 @@ impl<D: DataSource> Runner<D> {
             let row = self.resource_row(i);
             let name = self.plan.str(row.name);
             let source = self.plan.str(row.source);
-            if self.device_answers(source) {
+            if self.checkpoint_excludes(i, source) {
                 continue;
             }
             if resource.stale || self.unanswered_kept(i) {
@@ -191,7 +189,7 @@ impl<D: DataSource> Runner<D> {
         for (i, seed) in seeded.iter_mut().enumerate() {
             let row = self.resource_row(i);
             let (name, source) = (self.plan.str(row.name), self.plan.str(row.source));
-            if self.resources[i].state.is_some() || self.device_answers(source) {
+            if self.resources[i].state.is_some() || self.checkpoint_excludes(i, source) {
                 continue;
             }
             let mut answers =
@@ -261,9 +259,25 @@ impl<D: DataSource> Runner<D> {
         super::lines::seeded(taken, checkpoint.answers.len())
     }
 
-    /// Whether the runtime answers `source`, never a checkpoint: the
-    /// runner's own facts and a module's names.
-    fn device_answers(&self, source: &str) -> bool {
-        exact_plan::runner_owned_source(source) || self.plan.module_named(source).is_some()
+    pub(super) fn resource_source(&self, i: usize, source: &str) -> exact_plan::ResourceSource {
+        if self.keeping.sources.is_empty() {
+            return exact_plan::ResourceSource::unscoped(source);
+        }
+        let declared = self.resources[i]
+            .member
+            .as_ref()
+            .map_or(i, |row| row.family);
+        self.keeping.sources[declared]
+    }
+
+    /// The answer boundaries in plan order, empty when none is account-scoped.
+    pub fn resource_sources(&self) -> &[exact_plan::ResourceSource] {
+        &self.keeping.sources
+    }
+
+    /// A checkpoint cannot supply host facts, account answers or module responses.
+    fn checkpoint_excludes(&self, i: usize, source: &str) -> bool {
+        let kind = self.resource_source(i, source);
+        kind.host_owned() || kind.account_scoped() || self.plan.module_named(source).is_some()
     }
 }

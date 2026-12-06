@@ -67,7 +67,9 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
     let visits = router.tabs.iter().flat_map(|t| t.stack.iter());
     for (order, (item, visit)) in projected.into_iter().zip(visits).enumerate() {
         let presentation = scene_presentation(item.presentation) as u32;
-        let modal_group = item.modal_group.map_or(0, |g| (g as u32).max(1));
+        let modal_group = item.modal_group.map_or(0, |g| {
+            u32::try_from(g.saturating_add(1)).unwrap_or(u32::MAX)
+        });
         #[allow(unused_mut)]
         let mut row = Entry::new(
             item.visit_id,
@@ -205,6 +207,46 @@ where
             |table, _, _, router| exact_route::back(table, router).0,
             writes,
         )
+    }
+
+    /// Atomically dismiss a modal presentation group rooted at `modal_root_visit`,
+    /// removing the modal root and every pushed descendant above it in one turn (LLP 1212 D3).
+    pub fn dismiss_modal(&mut self, modal_root_visit: u64) -> Verdict {
+        let mut writes = Vec::new();
+        let verdict = self.navigate(
+            |table, _, _, router| exact_route::dismiss_group(table, router, modal_root_visit).0,
+            &mut writes,
+        );
+        self.record(Cause::Open(self.url.clone()), verdict, writes);
+        verdict
+    }
+
+    /// Atomically dismiss the topmost modal group for the current viewport width class,
+    /// falling back to `back` when no modal is presented (LLP 1212 D3).
+    pub fn dismiss(&mut self) -> Verdict {
+        let width = width_class(self.viewport);
+        let presentations: Vec<exact_route::StackPresentation> = self
+            .plan
+            .routes
+            .iter()
+            .map(|r| match r.presentation {
+                exact_plan::RoutePresentation::Push => exact_route::StackPresentation::Push,
+                exact_plan::RoutePresentation::Sheet => exact_route::StackPresentation::Sheet,
+                exact_plan::RoutePresentation::FullScreen => {
+                    exact_route::StackPresentation::FullScreen
+                }
+                exact_plan::RoutePresentation::ModalOnCompact => {
+                    exact_route::StackPresentation::ModalOnCompact
+                }
+            })
+            .collect();
+        let mut writes = Vec::new();
+        let verdict = self.navigate(
+            |table, _, _, router| exact_route::dismiss(table, router, &presentations, width).0,
+            &mut writes,
+        );
+        self.record(Cause::Open(self.url.clone()), verdict, writes);
+        verdict
     }
 
     /// Set the router to `router` as one navigation turn: how a test brings a fresh session

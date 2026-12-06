@@ -18,7 +18,9 @@ pub(crate) mod no_std_prelude {
 use alloc::collections::BTreeSet;
 use core::cell::RefCell;
 use exact_plan::{Plan, RoutePresentation, Value};
-pub use exact_route::{top, Entry, Router, StackPresentation, WidthClass};
+pub use exact_route::{
+    encode_uri_component, open, top, Entry, Router, StackPresentation, WidthClass,
+};
 use exact_route::{Tab, Table};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -26,14 +28,26 @@ use no_std_prelude::*;
 
 #[derive(Clone, Debug)]
 struct StoredRedirect {
-    from_segments: Vec<String>,
-    to_pattern: String,
+    from_pattern: String,
+    to_route: String,
     param_map: Vec<(String, String)>,
+    status: u16,
+}
+
+#[derive(Clone, Debug)]
+struct StoredTypedParam {
+    route_index: usize,
+    name: String,
+    kind: exact_plan::RouteParamKind,
+    enum_values: Vec<String>,
+    required: bool,
 }
 
 pub struct Routes {
     pub table: Table,
     names: Vec<String>,
+    queries: Vec<String>,
+    typed_params: Vec<StoredTypedParam>,
     presentations: Vec<StackPresentation>,
     detents: Vec<String>,
     identity_queries: Vec<String>,
@@ -88,6 +102,30 @@ impl Routes {
         };
         table.check().map_err(|e| e.message)?;
         let names = table.param_names().into_iter().map(str::to_owned).collect();
+        let queries = p
+            .query_params
+            .iter()
+            .map(|q| p.str(q.name).to_owned())
+            .collect();
+        let typed_params = p
+            .route_params
+            .iter()
+            .map(|rp| {
+                let raw_enum = p.str(rp.enum_values);
+                let enum_values = if raw_enum.is_empty() {
+                    Vec::new()
+                } else {
+                    raw_enum.split(',').map(str::to_owned).collect()
+                };
+                StoredTypedParam {
+                    route_index: rp.route.0 as usize,
+                    name: p.str(rp.name).to_owned(),
+                    kind: rp.kind,
+                    enum_values,
+                    required: rp.required,
+                }
+            })
+            .collect();
         let presentations = p
             .routes
             .iter()
@@ -117,12 +155,6 @@ impl Routes {
             .iter()
             .filter_map(|rd| {
                 let target = p.routes.get(rd.to_route.0 as usize)?;
-                let from_segments = p
-                    .str(rd.from_pattern)
-                    .split('/')
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-                    .collect();
                 let param_map = p
                     .str(rd.param_map)
                     .split(',')
@@ -133,15 +165,18 @@ impl Routes {
                     })
                     .collect();
                 Some(StoredRedirect {
-                    from_segments,
-                    to_pattern: p.str(target.pattern).to_owned(),
+                    from_pattern: p.str(rd.from_pattern).to_owned(),
+                    to_route: p.str(target.name).to_owned(),
                     param_map,
+                    status: rd.status as u16,
                 })
             })
             .collect();
         let routes = Self {
             table,
             names,
+            queries,
+            typed_params,
             presentations,
             detents,
             identity_queries,
@@ -168,66 +203,84 @@ impl Routes {
         &self.identity_queries
     }
 
-    /// Resolve single-hop static redirects cleanly before matching (`LLP 1209` D1/D2).
+    /// Resolve single-hop static redirects through `exact_location::RedirectTable`
+    /// (decoding, `.`/`..` refusal, escaping, and typed canonicalization; LLP 1212 D1).
     pub fn resolve_redirect(&self, raw: &str) -> String {
         if self.redirects.is_empty() {
             return raw.to_owned();
         }
-        let (base, frag) = match raw.split_once('#') {
-            Some((b, f)) => (b, Some(f)),
-            None => (raw, None),
-        };
-        let (path, query) = match base.split_once('?') {
-            Some((p, q)) => (p, Some(q)),
-            None => (base, None),
-        };
-        let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-        for rd in &self.redirects {
-            if rd.from_segments.len() != segs.len() {
-                continue;
-            }
-            let mut captures: Vec<(&str, &str)> = Vec::new();
-            let mut matched = true;
-            for (pat, actual) in rd.from_segments.iter().zip(&segs) {
-                if let Some(name) = pat.strip_prefix(':') {
-                    captures.push((name, actual));
-                } else if pat.as_str() != *actual {
-                    matched = false;
-                    break;
-                }
-            }
-            if !matched {
-                continue;
-            }
-            let mut out = String::new();
-            for tseg in rd.to_pattern.split('/').filter(|s| !s.is_empty()) {
-                out.push('/');
-                if let Some(dst) = tseg.strip_prefix(':') {
-                    if let Some((_, src)) = rd.param_map.iter().find(|(d, _)| d == dst) {
-                        if let Some((_, val)) = captures.iter().find(|(k, _)| k == src) {
-                            out.push_str(val);
-                            continue;
-                        }
+        let rows: Vec<exact_route::loc::Declared<'_>> = self
+            .table
+            .routes
+            .iter()
+            .map(|r| exact_route::loc::Declared {
+                name: &r.name,
+                pattern: &r.pattern,
+                parent: r.parent,
+                tab: r.tab,
+                notfound: r.notfound,
+            })
+            .collect();
+        let param_refs: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        let query_refs: Vec<&str> = self.queries.iter().map(String::as_str).collect();
+        let enum_slices: Vec<Vec<&str>> = self
+            .typed_params
+            .iter()
+            .map(|tp| tp.enum_values.iter().map(String::as_str).collect())
+            .collect();
+        let typed_params: Vec<exact_route::loc::DeclaredParam<'_>> = self
+            .typed_params
+            .iter()
+            .enumerate()
+            .map(|(i, tp)| {
+                let kind = match tp.kind {
+                    exact_plan::RouteParamKind::Text => exact_route::loc::Kind::Text,
+                    exact_plan::RouteParamKind::SafeUint => exact_route::loc::Kind::SafeUint,
+                    exact_plan::RouteParamKind::SafeInt => exact_route::loc::Kind::SafeInt,
+                    exact_plan::RouteParamKind::Bool => exact_route::loc::Kind::Bool,
+                    exact_plan::RouteParamKind::Enum => {
+                        exact_route::loc::Kind::Enum(enum_slices[i].as_slice())
                     }
-                    return raw.to_owned();
-                } else {
-                    out.push_str(tseg);
+                };
+                exact_route::loc::DeclaredParam {
+                    route_index: tp.route_index,
+                    name: &tp.name,
+                    kind,
+                    required: tp.required,
                 }
-            }
-            if out.is_empty() {
-                out.push('/');
-            }
-            if let Some(q) = query {
-                out.push('?');
-                out.push_str(q);
-            }
-            if let Some(f) = frag {
-                out.push('#');
-                out.push_str(f);
-            }
-            return out;
-        }
-        raw.to_owned()
+            })
+            .collect();
+        let param_maps: Vec<Vec<(&str, &str)>> = self
+            .redirects
+            .iter()
+            .map(|rd| {
+                rd.param_map
+                    .iter()
+                    .map(|(d, s)| (d.as_str(), s.as_str()))
+                    .collect()
+            })
+            .collect();
+        let redirects: Vec<exact_route::loc::Redirect<'_>> = self
+            .redirects
+            .iter()
+            .enumerate()
+            .map(|(i, rd)| exact_route::loc::Redirect {
+                from_pattern: &rd.from_pattern,
+                to_route: &rd.to_route,
+                param_map: &param_maps[i],
+                status: rd.status,
+            })
+            .collect();
+        exact_route::loc::canonical_resolved(
+            &rows,
+            &param_refs,
+            &query_refs,
+            &typed_params,
+            &redirects,
+            true,
+            Some(raw),
+        )
+        .unwrap_or_else(|_| raw.to_owned())
     }
     fn check_shape(&self, p: &Plan) -> Result<(), String> {
         use exact_plan::{TypeKind, TypesId};

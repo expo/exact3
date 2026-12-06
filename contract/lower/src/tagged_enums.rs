@@ -15,7 +15,7 @@ use exact_plan::asm::Asm;
 use exact_plan::{Opcode, Stdlib, TypesId};
 
 /// Insert canonical coercions where `have` flows into `want`:
-/// - implicit `T -> T?` lifting (`Opcode::Some`, `LLP 1216.000` F4),
+/// - implicit `T -> T?` lifting (`Opcode::Some`, `LLP 1217.000` F4),
 /// - canonical number-to-string printing where `Id<T, number>` meets `Id<T, string>`.
 pub(crate) fn coerce_id(asm: &mut Asm, have: &Ty, want: &Ty) {
     if let Ty::Option(inner) = want {

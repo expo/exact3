@@ -62,3 +62,110 @@ fn binary_returns_one_envelope_with_the_matching_exit_code() {
     assert_eq!(result["verdict"], "usage");
     assert_eq!(result["findings"][0]["id"], "web.usage");
 }
+
+#[test]
+fn seeded_static_web_agent_manifest_flag_is_opt_in() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
+    let default_out = temp.path().join("default-site");
+    let manifest_out = temp.path().join("manifest-site");
+    let prev_out = temp.path().join("manifest-dev-site");
+
+    // 1. Default build omits .well-known/exact-agent.json.
+    let def = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .arg("--static-web")
+        .args([
+            "build",
+            app.to_str().unwrap(),
+            "--out",
+            default_out.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(def.status.code(), Some(0));
+    assert!(!default_out.join(".well-known/exact-agent.json").exists());
+
+    // 2. Opt-in --agent-manifest emits .well-known/exact-agent.json with 0 B delta on route files.
+    let with_manifest = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .arg("--static-web")
+        .args([
+            "build",
+            app.to_str().unwrap(),
+            "--out",
+            manifest_out.to_str().unwrap(),
+            "--agent-manifest",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(with_manifest.status.code(), Some(0));
+    let sidecar_path = manifest_out.join(".well-known/exact-agent.json");
+    assert!(sidecar_path.is_file());
+    let sidecar: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&sidecar_path).unwrap()).unwrap();
+    assert_eq!(sidecar["schema_version"], 1);
+    assert!(sidecar["manifest_digest"].as_str().unwrap().len() == 64);
+
+    // Every default file matches byte-for-byte (0 B route HTML/CSS/JS growth).
+    let def_json: serde_json::Value = serde_json::from_slice(&def.stdout).unwrap();
+    for entry in def_json["result"]["files"].as_array().unwrap() {
+        let rel = entry["file"].as_str().unwrap();
+        assert_eq!(
+            std::fs::read(default_out.join(rel)).unwrap(),
+            std::fs::read(manifest_out.join(rel)).unwrap(),
+            "default file `{rel}` changed when --agent-manifest was enabled"
+        );
+    }
+
+    // 3. Compatible with --dev and --previous.
+    let dev_prev = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .arg("--static-web")
+        .args([
+            "build",
+            app.to_str().unwrap(),
+            "--out",
+            prev_out.to_str().unwrap(),
+            "--dev",
+            "--previous",
+            manifest_out.to_str().unwrap(),
+            "--agent-manifest",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(dev_prev.status.code(), Some(0));
+    assert!(prev_out.join(".well-known/exact-agent.json").is_file());
+
+    // 4. Repeated --agent-manifest and --fragment + --agent-manifest fail closed (exit 2).
+    for bad_args in [
+        vec![
+            "build",
+            app.to_str().unwrap(),
+            "--out",
+            temp.path().join("bad1").to_str().unwrap(),
+            "--agent-manifest",
+            "--agent-manifest",
+            "--json",
+        ],
+        vec![
+            "build",
+            app.to_str().unwrap(),
+            "--out",
+            temp.path().join("bad2").to_str().unwrap(),
+            "--fragment",
+            "mount",
+            "--agent-manifest",
+            "--json",
+        ],
+    ] {
+        let bad = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .arg("--static-web")
+            .args(&bad_args)
+            .output()
+            .unwrap();
+        assert_eq!(bad.status.code(), Some(2));
+        let parsed: serde_json::Value = serde_json::from_slice(&bad.stdout).unwrap();
+        assert_eq!(parsed["verdict"], "usage");
+    }
+}

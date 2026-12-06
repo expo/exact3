@@ -251,6 +251,64 @@ pub enum ScrollPolicy {
     /// Axis-locked separation: orthogonal scrollers yield cleanly; inner claims same-axis motion.
     #[default]
     DirectionalLock,
+    /// Continuous scroll-boundary handoff (e.g. detent sheet expands to Full before scrolling,
+    /// and pulling down at `contentOffset == top` hands off smoothly back to the sheet).
+    HandoffScroll,
+}
+
+/// Per-platform default touch feel constants (`LLP 1215.002` D2).
+///
+/// Hosts opt into their native platform feel via `GestureRuntime::set_platform_feel`;
+/// leaving it unset preserves deterministic cross-platform reference defaults.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlatformFeel {
+    /// Pan activation slop in logical points / dp.
+    pub slop: f64,
+    /// Velocity projection horizon (seconds) for detent snapping.
+    pub deceleration_tau_s: f64,
+    /// Default settle spring config.
+    pub spring: crate::SpringConfig,
+}
+
+impl PlatformFeel {
+    /// iOS / UIKit tactile defaults (4pt slop, snappy critically-damped spring, 0.25s projection).
+    pub const fn ios() -> Self {
+        Self {
+            slop: 4.0,
+            deceleration_tau_s: 0.25,
+            spring: crate::SpringConfig {
+                stiffness: 300.0,
+                damping: 32.0,
+                mass: 1.0,
+            },
+        }
+    }
+
+    /// Android / Material defaults (8dp `ViewConfiguration` touch slop, 0.20s projection).
+    pub const fn android() -> Self {
+        Self {
+            slop: 8.0,
+            deceleration_tau_s: 0.20,
+            spring: crate::SpringConfig {
+                stiffness: 320.0,
+                damping: 34.0,
+                mass: 1.0,
+            },
+        }
+    }
+
+    /// Web pointer defaults (4px slop, 0.20s projection).
+    pub const fn web() -> Self {
+        Self {
+            slop: 4.0,
+            deceleration_tau_s: 0.20,
+            spring: crate::SpringConfig {
+                stiffness: 280.0,
+                damping: 30.0,
+                mass: 1.0,
+            },
+        }
+    }
 }
 
 /// Scroll axes of an ancestor native scroller.

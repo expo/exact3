@@ -1234,7 +1234,7 @@ fn one_scheme(
 }
 
 /// Warn when a non-zero `border-width` (or side width) is authored without `border-style` or
-/// `border` shorthand, since CSS's initial `border-style` is `none` (`LLP 1216.000` D5 §7).
+/// `border` shorthand, since CSS's initial `border-style` is `none` (`LLP 1217.000` D5 §7).
 fn border_width_without_style(nodes: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
     fn collect_style_names<'a>(e: &'a Expr, out: &mut Vec<&'a str>) {
         match e {

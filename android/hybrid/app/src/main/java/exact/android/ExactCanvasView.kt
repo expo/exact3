@@ -13,6 +13,7 @@ import android.graphics.RenderNode
 import android.graphics.Shader
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.Layout
 import android.text.StaticLayout
 import android.view.MotionEvent
@@ -193,11 +194,59 @@ class ExactCanvasView(
         }
     }
 
+    private var isPressingRipple = false
+    private var rippleStartMs = 0L
+    private var rippleReleaseMs = 0L
+    private var rippleLeftPx = 0f
+    private var rippleTopPx = 0f
+    private var rippleWidthPx = 0f
+    private var rippleHeightPx = 0f
+    private var rippleRadiusPx = 0f
+    private var rippleTouchXPx = 0f
+    private var rippleTouchYPx = 0f
+    private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    var isDarkMode: Boolean = false
+
     override fun onDraw(canvas: Canvas) {
         for (rootId in scene.roots) {
             val root = scene.nodes[rootId] ?: continue
-            drawNode(canvas, root, canCache = true)
+            drawNode(canvas, root, canCache = true, cacheDepth = 0, clipTopDp = Float.NEGATIVE_INFINITY, clipBottomDp = Float.POSITIVE_INFINITY)
         }
+        drawPressRipple(canvas)
+    }
+
+    private fun drawPressRipple(canvas: Canvas) {
+        if (rippleStartMs == 0L || rippleWidthPx <= 0f || rippleHeightPx <= 0f) return
+        val now = SystemClock.uptimeMillis()
+        val elapsed = (now - rippleStartMs).coerceAtLeast(0L)
+        val alpha = if (isPressingRipple) {
+            (elapsed / 90f).coerceIn(0.35f, 1f)
+        } else {
+            val fade = (now - rippleReleaseMs).coerceAtLeast(0L)
+            if (fade >= 120L) {
+                rippleStartMs = 0L
+                return
+            }
+            1f - (fade / 120f)
+        }
+        val baseAlpha = if (isDarkMode) 44 else 30
+        ripplePaint.color = ((alpha * baseAlpha).roundToInt().coerceIn(0, 255) shl 24) or
+            (if (isDarkMode) 0x00FFFFFF else 0x00000000)
+        val expand = (elapsed / 120f).coerceIn(0.25f, 1f)
+        val maxR = kotlin.math.hypot(rippleWidthPx.toDouble(), rippleHeightPx.toDouble()).toFloat() * 0.75f
+        val save = canvas.save()
+        tmpPath.rewind()
+        tmpRectF.set(rippleLeftPx, rippleTopPx, rippleLeftPx + rippleWidthPx, rippleTopPx + rippleHeightPx)
+        if (rippleRadiusPx > 0f) {
+            tmpPath.addRoundRect(tmpRectF, rippleRadiusPx, rippleRadiusPx, Path.Direction.CW)
+            canvas.clipPath(tmpPath)
+        } else {
+            canvas.clipRect(tmpRectF)
+        }
+        canvas.drawCircle(rippleTouchXPx, rippleTouchYPx, maxR * expand, ripplePaint)
+        canvas.restoreToCount(save)
+        if (expand < 1f || !isPressingRipple) postInvalidateOnAnimation()
     }
 
     private fun isInvisibleLeaf(node: SceneNode): Boolean =
@@ -229,7 +278,14 @@ class ExactCanvasView(
         return false
     }
 
-    private fun drawNode(canvas: Canvas, node: SceneNode, canCache: Boolean) {
+    private fun drawNode(
+        canvas: Canvas,
+        node: SceneNode,
+        canCache: Boolean,
+        cacheDepth: Int = 0,
+        clipTopDp: Float = Float.NEGATIVE_INFINITY,
+        clipBottomDp: Float = Float.POSITIVE_INFINITY,
+    ) {
         if (node.inert || node.opacity <= 0f || isInvisibleLeaf(node)) return
         val xPx = node.x * density
         val yPx = node.y * density
@@ -254,7 +310,19 @@ class ExactCanvasView(
             if (node.renderDirty || rn.width != rw || rn.height != rh || !rn.hasDisplayList()) {
                 rn.setPosition(0, 0, rw, rh)
                 val rec = rn.beginRecording(rw, rh)
-                drawNodeBody(rec, node, wPx, hPx, childrenCanCache = false)
+                // Allow one nested RenderNode tier inside tall multi-child containers (e.g. stress branches)
+                // so a single leaf mutation re-records only its enclosing group instead of all 64+ leaves.
+                val nestChildren = cacheDepth == 0 && node.children.size >= 4 && hPx >= 180f * density
+                drawNodeBody(
+                    rec,
+                    node,
+                    wPx,
+                    hPx,
+                    childrenCanCache = nestChildren,
+                    childCacheDepth = cacheDepth + 1,
+                    clipTopDp = Float.NEGATIVE_INFINITY,
+                    clipBottomDp = Float.POSITIVE_INFINITY,
+                )
                 rn.endRecording()
                 node.renderDirty = false
             }
@@ -267,7 +335,16 @@ class ExactCanvasView(
 
         val save = canvas.save()
         canvas.translate(xPx, yPx)
-        drawNodeBody(canvas, node, wPx, hPx, childrenCanCache = canCache)
+        drawNodeBody(
+            canvas,
+            node,
+            wPx,
+            hPx,
+            childrenCanCache = canCache,
+            childCacheDepth = cacheDepth,
+            clipTopDp = clipTopDp,
+            clipBottomDp = clipBottomDp,
+        )
         canvas.restoreToCount(save)
     }
 
@@ -277,6 +354,9 @@ class ExactCanvasView(
         wPx: Float,
         hPx: Float,
         childrenCanCache: Boolean,
+        childCacheDepth: Int = 0,
+        clipTopDp: Float = Float.NEGATIVE_INFINITY,
+        clipBottomDp: Float = Float.POSITIVE_INFINITY,
     ) {
         val alphaSave = if (node.opacity < 0.999f) {
             canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (node.opacity * 255f).roundToInt().coerceIn(0, 255))
@@ -317,8 +397,7 @@ class ExactCanvasView(
         }
 
         if (node.kind == KIND_TEXT && node.text.isNotEmpty() && wPx > 0f) {
-            val layout = obtainLayout(node, wPx)
-            layout.draw(canvas)
+            drawTextFast(canvas, node, wPx)
         }
 
         if (node.isScrollable) {
@@ -332,7 +411,14 @@ class ExactCanvasView(
                 val child = scene.nodes[cid] ?: continue
                 if (child.inert) continue
                 if (child.y + child.height < visTop || child.y > visBottom) continue
-                drawNode(canvas, child, canCache = true)
+                drawNode(
+                    canvas,
+                    child,
+                    canCache = true,
+                    cacheDepth = 0,
+                    clipTopDp = visTop - child.y,
+                    clipBottomDp = visBottom - child.y,
+                )
             }
             canvas.restoreToCount(scSave)
 
@@ -365,9 +451,18 @@ class ExactCanvasView(
             } else {
                 -1
             }
+            val culling = clipTopDp.isFinite() && clipBottomDp.isFinite()
             for (cid in node.children) {
                 val child = scene.nodes[cid] ?: continue
-                drawNode(canvas, child, canCache = childrenCanCache)
+                if (culling && (child.y + child.height < clipTopDp || child.y > clipBottomDp)) continue
+                drawNode(
+                    canvas,
+                    child,
+                    canCache = childrenCanCache,
+                    cacheDepth = childCacheDepth,
+                    clipTopDp = if (culling) clipTopDp - child.y else Float.NEGATIVE_INFINITY,
+                    clipBottomDp = if (culling) clipBottomDp - child.y else Float.POSITIVE_INFINITY,
+                )
             }
             if (clipSave >= 0) canvas.restoreToCount(clipSave)
         }
@@ -471,11 +566,26 @@ class ExactCanvasView(
         }
 
         if (hasRadius) {
-            // Single hardware textured rounded-rect draw call via BitmapShader (avoids clipPath stencil stalls).
-            val shader = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            shaderMatrix.setScale(scaleX, scaleY)
-            shaderMatrix.postTranslate(tx, ty)
-            shader.setLocalMatrix(shaderMatrix)
+            // Single hardware textured rounded-rect draw call via cached BitmapShader (avoids clipPath stalls & per-frame allocation).
+            val shader = if (node.cachedShader != null &&
+                node.cachedShaderBmp === bmp &&
+                node.cachedShaderW == wPx &&
+                node.cachedShaderH == hPx &&
+                node.cachedShaderFit == node.objectFit
+            ) {
+                node.cachedShader!!
+            } else {
+                val created = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                shaderMatrix.setScale(scaleX, scaleY)
+                shaderMatrix.postTranslate(tx, ty)
+                created.setLocalMatrix(shaderMatrix)
+                node.cachedShader = created
+                node.cachedShaderBmp = bmp
+                node.cachedShaderW = wPx
+                node.cachedShaderH = hPx
+                node.cachedShaderFit = node.objectFit
+                created
+            }
             shaderPaint.shader = shader
             val drawLeft = if (node.objectFit == FIT_CONTAIN || node.objectFit == FIT_NONE || node.objectFit == FIT_SCALE_DOWN) {
                 tx.coerceIn(0f, wPx)
@@ -521,13 +631,47 @@ class ExactCanvasView(
         }
     }
 
-    private fun obtainLayout(node: SceneNode, wPx: Float): StaticLayout {
+    private fun drawTextFast(canvas: Canvas, node: SceneNode, wPx: Float) {
+        val fallbackColor = if (isDarkMode) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
+        val color = if (node.textColor != 0) node.textColor else fallbackColor
+        if (node.singleLineState != 2) {
+            val drawPaint = measurer.drawPaintFor(node.fontSize, node.fontWeight, node.tabularNums, color)
+            if (node.singleLineState == 0) {
+                val text = node.text
+                if (text.indexOf('\n') < 0) {
+                    val tw = drawPaint.measureText(text)
+                    if (tw <= wPx + 1.5f) {
+                        node.singleLineState = 1
+                        node.singleLineWidthPx = tw
+                    } else {
+                        node.singleLineState = 2
+                    }
+                } else {
+                    node.singleLineState = 2
+                }
+            }
+            if (node.singleLineState == 1) {
+                val tw = node.singleLineWidthPx
+                val tx = when (node.textAlign) {
+                    1 -> ((wPx - tw) * 0.5f).coerceAtLeast(0f)
+                    2 -> (wPx - tw).coerceAtLeast(0f)
+                    else -> 0f
+                }
+                val fm = drawPaint.fontMetrics
+                canvas.drawText(node.text, tx, -fm.ascent, drawPaint)
+                return
+            }
+        }
+        val layout = obtainLayout(node, wPx, color)
+        layout.draw(canvas)
+    }
+
+    private fun obtainLayout(node: SceneNode, wPx: Float, color: Int): StaticLayout {
         val widthInt = ceil(wPx).toInt().coerceAtLeast(1)
         val cached = node.cachedLayout
         if (cached != null && node.cachedLayoutWidthPx == widthInt) {
             return cached
         }
-        val color = if (node.textColor != 0) node.textColor else 0xFF0F172A.toInt()
         val drawPaint = measurer.drawPaintFor(node.fontSize, node.fontWeight, node.tabularNums, color)
         val align = when (node.textAlign) {
             1 -> Layout.Alignment.ALIGN_CENTER
@@ -592,6 +736,18 @@ class ExactCanvasView(
                 downTargetGen = hits.pressableGen
                 downTargetRev = scene.revision
                 activeScrollId = hits.scrollId
+                if (downTargetId != 0 && hits.pressableW > 0f && hits.pressableH > 0f) {
+                    isPressingRipple = true
+                    rippleStartMs = SystemClock.uptimeMillis()
+                    rippleLeftPx = hits.pressableX * density
+                    rippleTopPx = hits.pressableY * density
+                    rippleWidthPx = hits.pressableW * density
+                    rippleHeightPx = hits.pressableH * density
+                    rippleRadiusPx = hits.pressableRadius * density
+                    rippleTouchXPx = event.x
+                    rippleTouchYPx = event.y
+                    invalidate()
+                }
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -600,6 +756,10 @@ class ExactCanvasView(
                 if (!dragging && activeScrollId != 0 && totalDy > touchSlop) {
                     dragging = true
                     downTargetId = 0
+                    if (isPressingRipple || rippleStartMs != 0L) {
+                        isPressingRipple = false
+                        rippleStartMs = 0L
+                    }
                 }
                 if (dragging && activeScrollId != 0) {
                     val node = scene.nodes[activeScrollId]
@@ -644,6 +804,11 @@ class ExactCanvasView(
                 } else if (downTargetId != 0) {
                     onPress(downTargetRev, downTargetId, downTargetGen)
                 }
+                if (isPressingRipple) {
+                    isPressingRipple = false
+                    rippleReleaseMs = SystemClock.uptimeMillis()
+                    postInvalidateOnAnimation()
+                }
                 dragging = false
                 velocityTracker?.recycle()
                 velocityTracker = null
@@ -652,6 +817,8 @@ class ExactCanvasView(
             MotionEvent.ACTION_CANCEL -> {
                 dragging = false
                 downTargetId = 0
+                isPressingRipple = false
+                rippleStartMs = 0L
                 topEdge.onRelease()
                 bottomEdge.onRelease()
                 reportVelocity(0f)
@@ -667,6 +834,11 @@ class ExactCanvasView(
     private data class HitResult(
         var pressableId: Int = 0,
         var pressableGen: Int = 0,
+        var pressableX: Float = 0f,
+        var pressableY: Float = 0f,
+        var pressableW: Float = 0f,
+        var pressableH: Float = 0f,
+        var pressableRadius: Float = 0f,
         var scrollId: Int = 0,
     )
 
@@ -674,25 +846,40 @@ class ExactCanvasView(
         val result = HitResult()
         for (i in scene.roots.size - 1 downTo 0) {
             val root = scene.nodes[scene.roots[i]] ?: continue
-            if (hitNode(root, xDp, yDp, result)) break
+            if (hitNode(root, xDp, yDp, 0f, 0f, result)) break
         }
         return result
     }
 
-    private fun hitNode(node: SceneNode, localX: Float, localY: Float, out: HitResult): Boolean {
+    private fun hitNode(
+        node: SceneNode,
+        localX: Float,
+        localY: Float,
+        screenOffsetX: Float,
+        screenOffsetY: Float,
+        out: HitResult,
+    ): Boolean {
         if (node.inert || node.opacity <= 0f) return false
         val nx = localX - node.x
         val ny = localY - node.y
         if (nx < 0f || ny < 0f || nx > node.width || ny > node.height) return false
+        val sx = screenOffsetX + node.x
+        val sy = screenOffsetY + node.y
 
         val childY = if (node.isScrollable) ny + node.scrollY else ny
+        val childSy = if (node.isScrollable) sy - node.scrollY else sy
         for (i in node.children.size - 1 downTo 0) {
             val child = scene.nodes[node.children[i]] ?: continue
-            if (hitNode(child, nx, childY, out)) {
+            if (hitNode(child, nx, childY, sx, childSy, out)) {
                 if (out.scrollId == 0 && node.isScrollable) out.scrollId = node.id
                 if (out.pressableId == 0 && node.isPressable && !node.isDisabled) {
                     out.pressableId = node.id
                     out.pressableGen = node.generation
+                    out.pressableX = sx
+                    out.pressableY = sy
+                    out.pressableW = node.width
+                    out.pressableH = node.height
+                    out.pressableRadius = node.radiusTL
                 }
                 return true
             }
@@ -701,6 +888,11 @@ class ExactCanvasView(
         if (node.isPressable && !node.isDisabled && out.pressableId == 0) {
             out.pressableId = node.id
             out.pressableGen = node.generation
+            out.pressableX = sx
+            out.pressableY = sy
+            out.pressableW = node.width
+            out.pressableH = node.height
+            out.pressableRadius = node.radiusTL
             return true
         }
         return node.isScrollable || node.bgColor != 0

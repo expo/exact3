@@ -38,8 +38,11 @@ impl Collecting {
         let inner = |plan: Plan, opened: &CollectionPlan| {
             // The inner plan's check reads no write argument: the collection plan's reads each.
             links.check(opened)?;
-            Calling::from_styled_plan_selected::<INPUTS>(
+            // The window feed adds no resource, fetch or send: the boot reads the requirement
+            // the admission computed for `opened`.
+            Calling::from_styled_plan_admitted::<INPUTS>(
                 &plan.encode(),
+                opened.needs_account_classification(),
                 session,
                 platform,
                 viewport,

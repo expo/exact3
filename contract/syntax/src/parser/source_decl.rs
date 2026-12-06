@@ -5,7 +5,7 @@
 use super::*;
 
 impl Parser<'_> {
-    /// Parse a shared transport `api Name` group (`LLP 1216.000` D4): shared `url`, `header`,
+    /// Parse a shared transport `api Name` group (`LLP 1217.000` D4): shared `url`, `header`,
     /// `body`, `auth`, etc. lines inherited by every nested `source` declaration in the block.
     pub(super) fn api_decl(&mut self) -> R<Vec<SourceDecl>> {
         let span = self.expect_word("api")?;

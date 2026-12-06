@@ -524,7 +524,10 @@ impl<D: DataSource> Runner<D> {
                         continue;
                     }
                     let row = self.resource_row(i).clone();
-                    let ready = self.source_ready(self.plan.str(row.source));
+                    let source = self.plan.str(row.source);
+                    let kind = self.resource_source(i, source);
+                    let host_owned = kind.host_owned();
+                    let ready = self.source_ready(source);
                     // @ref LLP 1161.002 D2 — a closed gate asks nothing.
                     let open = match row.gate.iter().next() {
                         None => true,
@@ -830,7 +833,7 @@ impl<D: DataSource> Runner<D> {
                             kept_seed
                                 || failed
                                 || (super::resources::same_resource_arguments(asked_args.unwrap_or(&s.args), &args)
-                                && !exact_plan::runner_owned_source(self.plan.str(row.source))
+                                && !host_owned
                                 && (upload
                                     || !forced
                                         && (!self.asks_on_store_change(i)
@@ -894,7 +897,8 @@ impl<D: DataSource> Runner<D> {
                         Some(v) => v,
                         None if valid_args
                             && (boot || !ready)
-                            && !exact_plan::runner_owned_source(self.plan.str(row.source))
+                            && !host_owned
+                            && !kind.account_scoped()
                             && row.initial.len > 0
                             && !self.secrets_unseen(i, &row, &resources)
                             && (!ready
@@ -947,7 +951,7 @@ impl<D: DataSource> Runner<D> {
                         // `data_ready` asks.
                         None if valid_args
                             && !ready
-                            && !exact_plan::runner_owned_source(self.plan.str(row.source))
+                            && !host_owned
                             && self.placeholder(i, &row, &resources).is_some() =>
                         {
                             self.resources[i].stale = true;
@@ -1011,9 +1015,7 @@ impl<D: DataSource> Runner<D> {
                                                     ..
                                                 }
                                             ))
-                                        && !exact_plan::runner_owned_source(
-                                            self.plan.str(row.source),
-                                        )
+                                        && !host_owned
                                         && states[i].is_some() =>
                                 {
                                     let failure = crate::failure::Failure::of(&e);
@@ -1208,7 +1210,8 @@ impl<D: DataSource> Runner<D> {
                                     }
                                     let kept =
                                         states[i].as_ref().map(|s| s.value.clone()).or_else(|| {
-                                            (row.initial.len > 0
+                                            (!kind.account_scoped()
+                                                && row.initial.len > 0
                                                 && Value::from_bytes(
                                                     self.plan.bytes(row.initial_args),
                                                 )
@@ -1221,8 +1224,6 @@ impl<D: DataSource> Runner<D> {
                                             })
                                             .flatten()
                                         });
-                                    // @ref LLP 1048.003 D6 — nothing kept for these
-                                    // arguments: the placeholder shows, pending.
                                     let kept = kept.or_else(|| {
                                         placeholder = true;
                                         self.placeholder(i, &row, &resources).map(Held::new)

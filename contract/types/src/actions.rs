@@ -242,6 +242,20 @@ impl Cx<'_, '_> {
                         }
                         return Ok(());
                     }
+                    if shapes.route_components.contains(&self.c.name)
+                        && shapes.route_slot.as_deref() == Some(target.as_str())
+                    {
+                        let t = infer(expr, scope, shapes)?;
+                        let rt = Ty::Record("Router".into());
+                        if t != Ty::Unknown && t != rt {
+                            return err(
+                                "type-assign",
+                                format!("`{target}` is `Router`, cannot assign `{t}`"),
+                                *span,
+                            );
+                        }
+                        return Ok(());
+                    }
                     return err(
                         "type-assign-not-state",
                         format!("`{target}` is not a state or a mutation"),
@@ -319,10 +333,8 @@ impl Cx<'_, '_> {
                     }
                     return crate::record_source(self.ct, name, params, Ty::Unit, *span);
                 }
-                // An action prop or injected action, called anywhere (LLP
-                // 1089 D1, D7): its arguments here, against its declared
-                // type; the action it names is run, and checked, after
-                // lifting.
+                // Check prop and inject arguments here, then check the target
+                // action after lifting (LLP 1089 D1, D7).
                 if !contract_syntax::HOST_COMMANDS.contains(&name.as_str()) {
                     if let Some((Ref::Prop(_), Ty::Action(params))) = scope.lookup(name) {
                         return calls::prop_args(name, params, args, scope, shapes, *span);
@@ -332,6 +344,7 @@ impl Cx<'_, '_> {
                 if shapes.ambiguous.contains(span) {
                     return Ok(());
                 }
+                crate::account::other(name, *span)?;
                 return checks::check_command(name, args, scope, shapes, &c.name, *span);
             }
             Stmt::Call { .. } => return calls::check(stmt, self.lifted, c, scope, shapes),
@@ -372,6 +385,11 @@ impl Cx<'_, '_> {
                     });
                 }
                 let result = self.ct.mutations[mi].clone();
+                if args.is_empty() && matches!(source.as_str(), "exactSignIn" | "exactSignOut") {
+                    crate::account::fields(source, &result, shapes, *span)?;
+                } else {
+                    crate::account::other(source, *span)?;
+                }
                 crate::record_source(self.ct, source, params, result, *span)?;
             }
             Stmt::Refresh { target, span } => {

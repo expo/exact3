@@ -3,8 +3,12 @@ name = "exact-agent-mcp"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Session-scoped progressive-discovery stdio MCP bridge over declared Exact 3 operations (LLP 1213.002)"
+description = "Session-scoped progressive-discovery stdio MCP bridge over declared Exact 3 operations (LLP 1213.002, LLP 1216)"
 publish = false
+
+[[bin]]
+name = "exact-agent-mcp"
+path = "src/bin/exact_agent_mcp.rs"
 
 [dependencies]
 contract = { path = "../../contract/cli" }

@@ -5,14 +5,14 @@ use super::{
     collection::{ListEntries, ListFeedbackEntry},
     into_view::SeekDriver,
     reply::ReplyDriver,
-    router, DataSource, RequestEntry, RequestLinks, Runner, RunnerError, TransportLinks,
+    request_links, router, DataSource, RequestEntry, Runner, RunnerError, TransportLinks,
 };
 use crate::{instance::collection::IntoView, DataError, ListLinks};
 use exact_kernel::{
     NodeType::{Canvas, List},
     PropId,
 };
-use exact_plan::{BindingKind, Opcode, Plan, Stdlib, StrId, Value};
+use exact_plan::{BindingKind, Opcode, Plan, ResourceSource, Stdlib, StrId, Value};
 
 /// What a host links of the answers the runner gives itself (LLP 1047 D3):
 /// each capability's, or `None` when the artifact doesn't link it, so its
@@ -157,7 +157,16 @@ impl<D: DataSource> RunnerSelection<D> {
     /// Install the registry's router for the admitted plan.
     pub fn with_router(mut self, router: RouterLink, plan: &Plan) -> Result<Self, String> {
         self.links.router = router;
-        self.links.check(plan)?;
+        // Construction boots next, and the boot refuses a plan its request
+        // link cannot classify.
+        let required = requirements(plan, true);
+        if let Some(source) = required.account {
+            let name = plan.str(source);
+            return Err(format!(
+                "this host cannot answer `{name}`; select a host with account support"
+            ));
+        }
+        required.check(self.links)?;
         Ok(self)
     }
 }
@@ -180,6 +189,101 @@ pub type RouterLink = Option<fn(&Plan) -> Result<Option<Box<dyn router::Routing>
 /// [`crate::surface_record::answer`].
 pub type SurfaceAnswer =
     Option<fn(&Plan, &exact_kernel::SortedMap<String, String>, usize) -> Result<Value, DataError>>;
+
+/// A selected request implementation and its account resource boundary.
+pub struct RequestLinks {
+    protocol: request_links::RequestLinks,
+    pub(super) resource_sources: fn(&Plan) -> Vec<ResourceSource>,
+    /// Whether this link classifies account resources: without it,
+    /// [`RunnerLinks::check`] and the boot refuse a plan that needs it.
+    classifies: bool,
+    /// The cost law's seed: the boot computes the plan's classification
+    /// requirement again rather than reading its program's.
+    #[cfg(test)]
+    recompute: bool,
+}
+
+/// The refusal of a plan whose request link classifies no account resource.
+const UNCLASSIFIED: &str =
+    "missing links: account resource classification; regenerate the product links for this plan";
+
+impl RequestLinks {
+    /// The request link with account classification, for hosts that admit
+    /// arbitrary plans and for a plan that needs it.
+    pub const LINKED: Self = Self {
+        protocol: request_links::RequestLinks::LINKED,
+        resource_sources: Plan::resource_sources,
+        classifies: true,
+        #[cfg(test)]
+        recompute: false,
+    };
+
+    /// The request link without account classification: what `required`
+    /// chooses, and a product's request row installs, for a plan that needs
+    /// none. The links' check and the boot refuse a plan that needs it, so
+    /// the boot's classification is empty and walks nothing.
+    pub const ORDINARY: Self = Self {
+        protocol: request_links::RequestLinks::LINKED,
+        resource_sources: |_| Vec::new(),
+        classifies: false,
+        #[cfg(test)]
+        recompute: false,
+    };
+
+    /// [`Self::ORDINARY`] whose boot computes the classification requirement
+    /// again at each boot: the seeded excess work the cost law refuses.
+    #[cfg(all(test, debug_assertions))]
+    pub(super) const RECOMPUTING: Self = Self {
+        recompute: true,
+        ..Self::ORDINARY
+    };
+
+    /// Whether this link classifies account resources: a product selects
+    /// its account requests row only for such a link.
+    pub fn classifies_accounts(&self) -> bool {
+        self.classifies
+    }
+
+    #[cfg(test)]
+    pub(super) const NO_CLASSIFICATION: Self = Self {
+        resource_sources: |_| panic!("a resource-free plan reached classification"),
+        ..Self::LINKED
+    };
+
+    /// A classifier that loses every dependency edge, for the checks' seeds.
+    #[cfg(test)]
+    pub(super) const DIRECT_ONLY: Self = Self::seeded(|plan| {
+        let mut sources = plan.resource_sources();
+        for source in &mut sources {
+            if let ResourceSource::AccountDependent { host_owned } = *source {
+                *source = if host_owned {
+                    ResourceSource::Runner
+                } else {
+                    ResourceSource::Ordinary
+                };
+            }
+        }
+        sources
+    });
+
+    /// The linked request link with `resource_sources` in place of the
+    /// classifier: a check's seed.
+    #[cfg(test)]
+    pub(super) const fn seeded(resource_sources: fn(&Plan) -> Vec<ResourceSource>) -> Self {
+        Self {
+            resource_sources,
+            ..Self::LINKED
+        }
+    }
+}
+
+impl std::ops::Deref for RequestLinks {
+    type Target = request_links::RequestLinks;
+
+    fn deref(&self) -> &Self::Target {
+        &self.protocol
+    }
+}
 
 impl RunnerLinks {
     /// Every capability.
@@ -218,7 +322,7 @@ impl RunnerLinks {
 // Selection and refusal share this roster; admission never takes optional function addresses.
 macro_rules! roster {
     ($($field:ident),* $(,)?) => {
-        struct Required { seek: bool, $($field: bool),* }
+        struct Required { account: Option<StrId>, seek: bool, $($field: bool),* }
         impl Required {
             fn links(self) -> RunnerLinks {
                 let links = RunnerLinks {
@@ -262,12 +366,27 @@ roster!(
     text_axes
 );
 impl RunnerLinks {
-    /// Select optional links from the same roster that names missing capabilities.
-    pub fn required(plan: &Plan) -> Self {
-        requirements(plan).links()
+    /// Select optional links from the same roster that names missing capabilities. A
+    /// [`Program`](crate::Program) answers the account classification requirement from its
+    /// cache, so selection and every boot of it compute it once.
+    pub fn required<P: Classified + ?Sized>(plan: &P) -> Self {
+        requirements(plan.plan(), false)
+            .links()
+            .for_resource_sources(|| plan.needs_account_classification())
     }
-    pub(super) fn check_data(self, plan: &Plan) -> Result<(), String> {
-        let required = requirements(plan);
+
+    fn for_resource_sources(mut self, needs: impl FnOnce() -> bool) -> Self {
+        if self.requests.is_some() && !needs() {
+            self.requests = Some(&RequestLinks::ORDINARY);
+        }
+        self
+    }
+
+    /// The boot's check of `program`: its classification requirement is the
+    /// program's, computed once for every boot of it.
+    pub(super) fn check_data(self, program: &crate::Program) -> Result<(), String> {
+        let plan: &Plan = program;
+        let required = requirements(plan, false);
         let mut missing = Vec::new();
         if required.requests && self.requests.is_none() {
             missing.push("requests");
@@ -282,7 +401,13 @@ impl RunnerLinks {
             missing.push("seek");
         }
         if missing.is_empty() {
-            Ok(())
+            self.check_classification(plan, || {
+                #[cfg(test)]
+                if self.requests.is_some_and(|requests| requests.recompute) {
+                    return program.classify_again();
+                }
+                program.needs_account_classification()
+            })
         } else {
             Err(format!(
                 "missing links: {}; supply these capability links",
@@ -291,15 +416,83 @@ impl RunnerLinks {
         }
     }
     /// Refuse every required capability the host did not link.
-    pub fn check(self, plan: &Plan) -> Result<(), String> {
-        requirements(plan).check(self)
+    pub fn check<P: Classified + ?Sized>(self, plan: &P) -> Result<(), String> {
+        requirements(plan.plan(), false).check(self)?;
+        self.check_classification(plan.plan(), || plan.needs_account_classification())
+    }
+
+    /// Refuse a plan whose resources need account classification (`needs`,
+    /// asked only of a plan with resources under a link that classifies
+    /// none) when the selected request link classifies none.
+    fn check_classification(self, plan: &Plan, needs: impl FnOnce() -> bool) -> Result<(), String> {
+        match self.requests {
+            // As the boot classifies only a plan with resources.
+            Some(requests) if !requests.classifies && !plan.resources.is_empty() && needs() => {
+                Err(UNCLASSIFIED.into())
+            }
+            _ => Ok(()),
+        }
     }
 }
-fn requirements(p: &Plan) -> Required {
+/// A plan, with where its account classification requirement
+/// ([`Plan::needs_account_classification`]) comes from: a bare plan computes it at each call, a
+/// [`Program`](crate::Program) once for all of its uses.
+pub trait Classified {
+    /// The plan.
+    fn plan(&self) -> &Plan;
+    /// Whether the plan's resources need account classification.
+    fn needs_account_classification(&self) -> bool;
+}
+
+impl Classified for Plan {
+    fn plan(&self) -> &Plan {
+        self
+    }
+
+    fn needs_account_classification(&self) -> bool {
+        Plan::needs_account_classification(self)
+    }
+}
+
+impl Classified for crate::Program {
+    fn plan(&self) -> &Plan {
+        self
+    }
+
+    fn needs_account_classification(&self) -> bool {
+        crate::Program::needs_account_classification(self)
+    }
+}
+
+/// The first account source used by an executable resource or send.
+pub fn account_source(p: &Plan) -> Option<&str> {
+    p.account_call()
+}
+
+/// What `p` requires; with `account`, also the first account source a
+/// resource or send names, read in the same pass.
+fn requirements(p: &Plan, account_sources: bool) -> Required {
     let node = |kind| p.nodes.iter().any(|n| n.node_type == kind as u8);
     let (mut format, mut geometry, mut seek) = (p.format.is_some(), false, false);
+    let mut transport = !p.sequences.is_empty();
+    let mut surface_answer = false;
+    let mut account = None;
+    for row in &p.resources {
+        let name = p.str(row.source);
+        transport |= name == crate::transport::SOURCE;
+        surface_answer |= name == "exactSurface";
+        if account_sources && account.is_none() && exact_plan::is_account_source(name) {
+            account = Some(row.source);
+        }
+    }
     p.each_code(&mut |c| {
         for i in crate::vm::instructions(p.code(c)).flatten() {
+            if account_sources && account.is_none() && i.op == Opcode::Send {
+                let source = StrId(i.args[1] as u32);
+                if exact_plan::is_account_source(p.str(source)) {
+                    account = Some(source);
+                }
+            }
             if i.op == Opcode::Command
                 && IntoView::is_list_command(p.str(StrId(i.args[0] as u32)), i.args[1] as usize)
             {
@@ -330,10 +523,8 @@ fn requirements(p: &Plan) -> Required {
         seek = group && handle;
     }
     Required {
-        transport: !p.sequences.is_empty()
-            || p.resources
-                .iter()
-                .any(|r| p.str(r.source) == crate::transport::SOURCE),
+        account,
+        transport,
         requests: !p.sources.is_empty()
             || !p.fetches.is_empty()
             || !p.mutations.is_empty()
@@ -350,10 +541,7 @@ fn requirements(p: &Plan) -> Required {
         format,
         geometry,
         keyframes: !p.keyframes.is_empty(),
-        surface_answer: p
-            .resources
-            .iter()
-            .any(|r| p.str(r.source) == "exactSurface"),
+        surface_answer,
         grants: false,
         text_axes: false,
     }
@@ -365,13 +553,16 @@ fn requirements(p: &Plan) -> Required {
 impl RunnerLinks {
     /// [`Self::required`] over every code unit `units` runs ([`crate::uses::Units`]).
     pub fn required_units(units: &(impl crate::uses::Units + ?Sized)) -> Self {
-        requirements_units(units).links()
+        requirements_units(units)
+            .links()
+            .for_resource_sources(|| units.needs_account_classification())
     }
 
     /// [`Self::check`] over every code unit `units` runs ([`crate::uses::Units`]), by the
     /// same refusal.
     pub fn check_units(self, units: &(impl crate::uses::Units + ?Sized)) -> Result<(), String> {
-        requirements_units(units).check(self)
+        requirements_units(units).check(self)?;
+        self.check_classification(units.plan(), || units.needs_account_classification())
     }
 }
 
@@ -379,7 +570,7 @@ impl RunnerLinks {
 /// name. Seek is a list's alone, as there.
 fn requirements_units(units: &(impl crate::uses::Units + ?Sized)) -> Required {
     let p = units.plan();
-    let mut required = requirements(p);
+    let mut required = requirements(p, false);
     units.each_unit(&mut |c| {
         for i in crate::vm::instructions(p.code(c)).flatten() {
             if i.op == Opcode::Command
@@ -413,6 +604,22 @@ mod tests {
     impl DataSource for Data {
         fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
             Ok(Value::Number(1.))
+        }
+    }
+
+    #[test]
+    fn installing_router_links_refuses_executable_account_sends() {
+        let selection = RunnerSelection::<Data>::from(RunnerLinks::ALL);
+        for (source, accepted) in [("exactSignIn", false), ("signIn", true)] {
+            let plan = contract::compile(&format!(
+                "shape Result\n  ok: bool\ncomponent App\n  mutation attempt as shape Result queue\n  action go\n    send attempt = {source}()\n  view\n    button \"exactSignIn\" press=go\n"
+            ))
+            .unwrap();
+            let result = selection.with_router(None, &plan);
+            assert_eq!(result.is_ok(), accepted);
+            if let Err(message) = result {
+                assert!(message.contains("`exactSignIn`"), "{message}");
+            }
         }
     }
 
@@ -639,3 +846,8 @@ pub(crate) fn check_roots(
 
 // A module of its own: an impl here would renumber the derived ones above.
 mod selection;
+
+// The cost law reads development-only counters.
+#[cfg(all(test, debug_assertions))]
+#[path = "links_classification_tests.rs"]
+mod classification_tests;

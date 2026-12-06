@@ -268,7 +268,7 @@ impl<D: DataSource> Runner<D> {
 
     /// Take every `__exact_cancel_mutation` command emitted in this commit (from `from` on),
     /// retiring in-flight tickets, clearing queues, setting slots to `none`, and arming
-    /// `on cancelled` via `self.landed` when an active send was cancelled (`LLP 1216.000` D4).
+    /// `on cancelled` via `self.landed` when an active send was cancelled (`LLP 1217.000` D4).
     pub(super) fn cancel_mutations(
         &mut self,
         from: usize,

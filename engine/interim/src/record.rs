@@ -160,7 +160,7 @@ pub enum Declaration {
     Action,
 }
 
-/// One-based `file:line:col`, the file relative to the app.
+/// One-based `file:line:col`, using the source's public identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
     pub file: String,
@@ -185,7 +185,7 @@ pub(super) fn slot_value(value: &Value, encode: impl FnOnce(&Value, &mut String)
 }
 
 /// The declarations the source map's JSON lists, by kind and name.
-pub(super) fn declarations(json: &str, app: &Path) -> Declarations {
+pub(super) fn declarations(json: &str) -> Declarations {
     let Ok(map) = serde_json::from_str::<Json>(json) else {
         return Declarations::new();
     };
@@ -197,16 +197,19 @@ pub(super) fn declarations(json: &str, app: &Path) -> Declarations {
     let mut out = Declarations::new();
     for (key, kind) in kinds {
         for (name, at) in map[key].as_object().into_iter().flatten() {
-            let file = Path::new(at["file"].as_str().unwrap_or_default());
-            let canonical = file.canonicalize().unwrap_or(file.into());
-            let file = canonical
-                .strip_prefix(app)
-                .unwrap_or(file)
-                .display()
-                .to_string();
+            let Some(file) = at["file"].as_str() else {
+                continue;
+            };
             let number = |k: &str| at[k].as_u64().unwrap_or_default() as u32;
             let (line, col) = (number("line"), number("col"));
-            out.insert((kind, name.clone()), Place { file, line, col });
+            out.insert(
+                (kind, name.clone()),
+                Place {
+                    file: file.into(),
+                    line,
+                    col,
+                },
+            );
         }
     }
     out

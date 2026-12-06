@@ -1,5 +1,5 @@
 //! `exact edit`: lossless structural CST inspection and editing by stable node address
-//! (`LLP 1216.000` D6).
+//! (`LLP 1217.000` D6).
 
 use exact_diag::{ids, Diagnostic};
 use exact_op::{Outcome, Request};

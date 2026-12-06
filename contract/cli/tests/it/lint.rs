@@ -1086,7 +1086,7 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
     }
 }
 
-/// A prop written with a default compiles and fills omitted call sites (`LLP 1216.000` D1/D3),
+/// A prop written with a default compiles and fills omitted call sites (`LLP 1217.000` D1/D3),
 /// and the `option` form remains valid too.
 #[test]
 fn a_prop_default_compiles_and_fills_omitted_uses() {

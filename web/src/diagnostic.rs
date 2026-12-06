@@ -59,3 +59,22 @@ pub(crate) fn refusal(id: Id, message: impl Into<String>, fix: impl Into<String>
     d.doc = "web/README.md#refusals".into();
     d
 }
+
+pub fn usage(message: impl Into<String>) -> exact_op::Envelope {
+    exact_op::Envelope::new(
+        None,
+        exact_op::Outcome::refused(vec![refusal(
+            USAGE,
+            message,
+            "Use build APP --out NEW_DIRECTORY [--dev] [--fragment ID] [--previous DIRECTORY] [--agent-manifest] [--json]",
+        )]),
+        exact_op::Receipt {
+            tool: "exact-static-web".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            argv: Vec::new(),
+            input: serde_json::Value::Null,
+            elapsed_ms: 0,
+        },
+        false,
+    )
+}

@@ -852,7 +852,7 @@ impl Rewriter<'_> {
         }
     }
 
-    /// Composable `style=[base, active ? on : none, optionChip(active)]` (`LLP 1216.000` D5 §3).
+    /// Composable `style=[base, active ? on : none, optionChip(active)]` (`LLP 1217.000` D5 §3).
     fn style_expr(&mut self, value: &mut Expr) -> R {
         match value {
             Expr::None(_) => Ok(()),

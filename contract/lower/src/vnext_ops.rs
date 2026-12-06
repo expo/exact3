@@ -1,4 +1,4 @@
-//! Lowering for Contract vNext Slice 2B operations (`LLP 1216.000` D5):
+//! Lowering for Contract vNext Slice 2B operations (`LLP 1217.000` D5):
 //! `Opcode::Fold` (`.reduce`), `Opcode::ParseJson` (`parseJson<T>`), and
 //! deterministic insertion-order finite `Map<K, V>` & `Set<T>`.
 
@@ -477,7 +477,7 @@ pub(crate) fn compile_coll_method(
     }
 }
 
-/// Lower `x is Ok | Idle | Cancelled` (`@isOk` / `@isIdle` / `@isCancelled`) (`LLP 1216.000` D4).
+/// Lower `x is Ok | Idle | Cancelled` (`@isOk` / `@isIdle` / `@isCancelled`) (`LLP 1217.000` D4).
 pub(crate) fn compile_lifecycle_predicate(
     l: &mut Lowerer<'_>,
     asm: &mut Asm,

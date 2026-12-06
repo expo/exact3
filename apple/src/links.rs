@@ -4,7 +4,7 @@ use crate::canvas::InputSource as RegistrySource;
 use exact_engine_interim::Declared as RegistrySource;
 use exact_engine_interim::{
     Answering, Linked, Links, ListFeedbackEntry, ReplyEntry, SeekDriver, SelectedLinks,
-    LISTS_WITHOUT_SEEK, RECEIPTS, ROW_PAIRS, WALK,
+    SelectedRequests, LISTS_WITHOUT_SEEK, RECEIPTS, ROW_PAIRS, WALK,
 };
 use std::ffi::c_void;
 #[cfg(not(exact_core_product))]
@@ -60,9 +60,17 @@ impl<S: Answering> Registry<S> {
         }
     }
 
+    /// The requests row: requests without account classification, which a
+    /// product links only through the account row below.
     pub fn select_requests(&mut self) {
-        self.linked.0.requests = SELECTED.requests;
+        self.linked.0.requests = Some(SelectedRequests::ORDINARY);
         self.reply = Some(ReplyEntry::LINKED);
+    }
+
+    /// The account requests row, for a plan that needs account classification.
+    pub fn select_account_requests(&mut self) {
+        self.select_requests();
+        self.linked.0.requests = Some(SelectedRequests::ACCOUNT);
     }
 
     pub fn select_lists(&mut self) {
@@ -116,6 +124,15 @@ macro_rules! exports {
             use super::*;
             pub unsafe fn select(raw: *mut c_void) {
                 (*raw.cast::<FixedRegistry>()).select_requests();
+            }
+        }
+    };
+    (@one request requests_account => requests) => {
+        #[cfg(test)]
+        pub mod requests_account {
+            use super::*;
+            pub unsafe fn select(raw: *mut c_void) {
+                (*raw.cast::<FixedRegistry>()).select_account_requests();
             }
         }
     };

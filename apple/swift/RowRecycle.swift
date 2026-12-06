@@ -2,8 +2,59 @@ import UIKit
 
 typealias RowRecyclePlan = [(old: UInt32, new: UInt32)]
 typealias RecycledViews = [(new: UInt32, view: UIView?, layer: CALayer?)]
+private final class RecyclePool {
+  var views: [ObjectIdentifier: [UIView]] = [:], layers: [CALayer] = []
+}
 
 extension SessionView {
+  private var pool: RecyclePool {
+    if let p = recyclePool as? RecyclePool { return p }
+    let p = RecyclePool()
+    recyclePool = p
+    return p
+  }
+  private func resetRecycledCommon(_ id: UInt32, _ view: UIView) {
+    if let control = view as? UIControl {
+      if control.isTracking { control.cancelTracking(with: nil) }
+      (control.isHighlighted, control.isSelected) = (false, false)
+    }
+    (view.accessibilityIdentifier, view.accessibilityElements) = (nil, nil)
+    if #available(iOS 17.0, *) { view.automationElements = nil }
+    resetRecycledAccess(id, view)
+    resetRecycledHover(view)
+    resetRecycledColourScope(id, view)
+    resetRecycledGesture(view)
+  }
+  func poolRemovedView(_ id: UInt32, _ view: UIView) -> Bool {
+    let vt = type(of: view)
+    let k = ObjectIdentifier(vt)
+    guard isPoolableView(vt), (pool.views[k]?.count ?? 0) < 24 else { return false }
+    resetRecycledCommon(id, view)
+    (view as? UIControl)?.isEnabled = true
+    (view.isHidden, view.alpha, view.accessibilityElementsHidden, view.accessibilityLabel) = (
+      false, 1, false, nil
+    )
+    let isLabel = view is UILabel
+    (view.isAccessibilityElement, view.accessibilityTraits, view.semanticContentAttribute) = (
+      isLabel, isLabel ? .staticText : [], .unspecified
+    )
+    (view.layer.zPosition, view.layer.mask) = (0, nil)
+    view.removeFromSuperview()
+    pool.views[k, default: []].append(view)
+    return true
+  }
+  func takePooledView(_ type: UIView.Type) -> UIView? {
+    (recyclePool as? RecyclePool)?.views[ObjectIdentifier(type)]?.popLast()
+  }
+  func poolRemovedLayer(_ layer: CALayer) {
+    layer.removeFromSuperlayer()
+    guard pool.layers.count < 32, canPoolLayer(layer) else { return }
+    (layer.sublayers, layer.mask, layer.backgroundColor, layer.borderColor) = (nil, nil, nil, nil)
+    (layer.borderWidth, layer.cornerRadius, layer.zPosition) = (0, 0, 0)
+    pool.layers.append(layer)
+  }
+  func takePooledLayer() -> CALayer? { (recyclePool as? RecyclePool)?.layers.popLast() }
+
   func prepareRowRecycle(_ snapshot: Snapshot, _ revision: Revision, _ removed: [UInt32])
     -> RowRecyclePlan
   {
@@ -21,31 +72,32 @@ extension SessionView {
       let end = start + Int(n.children_count)
       return end <= revision.children.count ? revision.children[start..<end] : nil
     }
-    var seenOld = Set<UInt32>()
-    var seenNew = Set<UInt32>()
-    var result: RowRecyclePlan = []
-    func walk(_ old: UInt32, _ new: UInt32, _ pairs: inout RowRecyclePlan) -> Bool {
-      guard seenOld.insert(old).inserted, seenNew.insert(new).inserted,
-        gone.contains(old), let a = snapshot.node(old), let b = rows[new]
-      else { return false }
-      if let existing = snapshot.node(new) {
-        guard gone.contains(new), existing.generation != b.generation else { return false }
+    var (seenOld, seenNew, result) = (Set<UInt32>(), Set<UInt32>(), RowRecyclePlan())
+    func matches(_ old: UInt32, _ new: UInt32) -> ExactSceneNode? {
+      guard !seenOld.contains(old), !seenNew.contains(new), gone.contains(old),
+        let a = snapshot.node(old), let b = rows[new],
+        a.kind == b.kind, a.tier == b.tier, (a.flags ^ b.flags) & shapeFlags == 0
+      else { return nil }
+      if let e = snapshot.node(new), !(gone.contains(new) && e.generation != b.generation) {
+        return nil
       }
-      let oldChildren = snapshot.children(old)
-      guard let newChildren = children(b), a.kind == b.kind, a.tier == b.tier,
-        oldChildren.count == newChildren.count,
-        (a.flags ^ b.flags) & shapeFlags == 0
-      else { return false }
-      pairs.append((old, new))
-      for (x, y) in zip(oldChildren, newChildren) {
-        if !walk(x, y, &pairs) { return false }
+      return b
+    }
+    func walk(_ old: UInt32, _ new: UInt32) {
+      guard let b = matches(old, new), let newChildren = children(b) else { return }
+      seenOld.insert(old)
+      seenNew.insert(new)
+      result.append((old, new))
+      let kids = snapshot.children(old)
+      var i = 0
+      for y in newChildren {
+        if let idx = (i..<kids.count).first(where: { matches(kids[$0], y) != nil }) {
+          walk(kids[idx], y)
+          i = idx + 1
+        }
       }
-      return true
     }
-    for pair in revision.replaces {
-      var pairs: RowRecyclePlan = []
-      if walk(pair.from, pair.node, &pairs) { result += pairs }
-    }
+    for pair in revision.replaces { walk(pair.from, pair.node) }
     return result
   }
 
@@ -55,28 +107,15 @@ extension SessionView {
     detached.reserveCapacity(pairs.count)
     for (old, new) in pairs {
       var keptView: UIView?
-      if let view = views[old] {
-        views.removeValue(forKey: old)
-        if let control = view as? UIControl {
-          if control.isTracking { control.cancelTracking(with: nil) }
-          control.isHighlighted = false
-          control.isSelected = false
-        }
-        view.accessibilityIdentifier = nil
-        view.accessibilityElements = nil
-        if #available(iOS 17.0, *) { view.automationElements = nil }
-        resetRecycledAccess(old, view)
+      if let view = views.removeValue(forKey: old) {
+        resetRecycledCommon(old, view)
         resetRecycledImage(old, view)
-        resetRecycledHover(view)
         resetRecycledScroll(old, view)
-        resetRecycledColourScope(old, view)
         resetRecycledButton(view)
         keptView = view
       }
       let keptLayer = detachRecycledLayer(old)
-      if keptView != nil || keptLayer != nil {
-        detached.append((new, keptView, keptLayer))
-      }
+      if keptView != nil || keptLayer != nil { detached.append((new, keptView, keptLayer)) }
     }
     return detached
   }
@@ -84,8 +123,7 @@ extension SessionView {
   func adoptRecycledViews(_ detached: RecycledViews) {
     for (new, view, layer) in detached {
       if let view {
-        views[new] = view
-        view.tag = Int(new)
+        (views[new], view.tag) = (view, Int(new))
         adoptRecycledTestIdentifier(new, view)
         worked("recycled", new)
       }

@@ -47,5 +47,10 @@
     { "name": "cursor_pointer", "codec": "string" },
     { "name": "query_param", "codec": "string" },
     { "name": "max_pages", "codec": "u16" }
+  ],
+  "account_origin_frame": ["digest:u64", "settings:bytes32", "origin_envelope:bytes32"],
+  "account_origin_policies": { "keep_sealed": 0 },
+  "account_origin_part": [
+    { "name": "policy", "codec": "u8" }
   ]
 }

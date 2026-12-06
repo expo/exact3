@@ -103,7 +103,8 @@ fn base_plan(operation: Operation, named: bool, marker: [Opcode; 2]) -> (Plan, D
             argument,
             result,
             pending: result_pending,
-        }],
+        }]
+        .into(),
         entities: vec![String::new(); 2],
         served: None,
     };

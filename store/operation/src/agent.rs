@@ -7,6 +7,7 @@ use crate::{evaluate_observed, Evaluation, Held, Reads, Value, Verdict};
 
 const FORM_DOMAIN: &[u8] = b"exact3.op.form.v1\0";
 const RECEIPT_DOMAIN: &[u8] = b"exact3.op.receipt.v1\0";
+const RECEIPT_NONCE_DOMAIN: &[u8] = b"exact3.op.receipt.nonce.v1\0";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EffectClass {
@@ -367,9 +368,28 @@ pub fn dry_run<'a, R: Reads<'a>>(
     reads: &R,
     out: &mut Evaluation<'a, R::Row>,
 ) -> Result<DryRun, R::Error> {
+    dry_run_with_nonce(form, arguments, reads, None, out)
+}
+
+/// Evaluate an operation without mutating storage and compute a streaming SHA-256 `CommitReceipt`,
+/// optionally binding a 64-bit monotonic snapshot nonce for O(1) unbounded A-B-A replay protection
+/// (LLP 1216.000 D1).
+pub fn dry_run_with_nonce<'a, R: Reads<'a>>(
+    form: &Form<'a>,
+    arguments: &[Value<'a>],
+    reads: &R,
+    snapshot_nonce: Option<u64>,
+    out: &mut Evaluation<'a, R::Row>,
+) -> Result<DryRun, R::Error> {
     let effect = form.footprint().effect;
     let mut hasher = Sha256::new();
-    hasher.update(RECEIPT_DOMAIN);
+    match snapshot_nonce {
+        None => hasher.update(RECEIPT_DOMAIN),
+        Some(nonce) => {
+            hasher.update(RECEIPT_NONCE_DOMAIN);
+            hasher.update(&nonce.to_le_bytes());
+        }
+    }
     hasher.update_bytes(form.bytes());
     hasher.update_u32(arguments.len() as u32);
     for &arg in arguments {
@@ -419,12 +439,25 @@ pub fn dry_run_authorized<'a, R: Reads<'a>>(
     policy: &DelegationPolicy<'_>,
     out: &mut Evaluation<'a, R::Row>,
 ) -> Result<Result<DryRun, DelegationDenial>, R::Error> {
+    dry_run_authorized_with_nonce(form, arguments, reads, policy, None, out)
+}
+
+/// Enforce `policy.allowed_collections` statically before running `dry_run_with_nonce`
+/// (LLP 1216.000 D1).
+pub fn dry_run_authorized_with_nonce<'a, R: Reads<'a>>(
+    form: &Form<'a>,
+    arguments: &[Value<'a>],
+    reads: &R,
+    policy: &DelegationPolicy<'_>,
+    snapshot_nonce: Option<u64>,
+    out: &mut Evaluation<'a, R::Row>,
+) -> Result<Result<DryRun, DelegationDenial>, R::Error> {
     let footprint = form.footprint();
     if let Err(denial) = check_allowed_collections(&footprint, policy) {
         out.reset();
         return Ok(Err(denial));
     }
-    dry_run(form, arguments, reads, out).map(Ok)
+    dry_run_with_nonce(form, arguments, reads, snapshot_nonce, out).map(Ok)
 }
 
 /// Re-evaluate against the live snapshot and fail closed on any TOCTOU receipt drift
@@ -436,7 +469,20 @@ pub fn verify_receipt<'a, R: Reads<'a>>(
     expected: CommitReceipt,
     out: &mut Evaluation<'a, R::Row>,
 ) -> Result<ReceiptCheck, R::Error> {
-    let actual = dry_run(form, arguments, reads, out)?;
+    verify_receipt_with_nonce(form, arguments, reads, expected, None, out)
+}
+
+/// Re-evaluate against the live snapshot and optional monotonic nonce, failing closed and clearing
+/// proposed changes on any drift or nonce mismatch (LLP 1216.000 D1).
+pub fn verify_receipt_with_nonce<'a, R: Reads<'a>>(
+    form: &Form<'a>,
+    arguments: &[Value<'a>],
+    reads: &R,
+    expected: CommitReceipt,
+    snapshot_nonce: Option<u64>,
+    out: &mut Evaluation<'a, R::Row>,
+) -> Result<ReceiptCheck, R::Error> {
+    let actual = dry_run_with_nonce(form, arguments, reads, snapshot_nonce, out)?;
     if actual.receipt == expected {
         Ok(ReceiptCheck::Valid(actual))
     } else {
@@ -458,6 +504,19 @@ pub fn probe_affordances<'a, R: Reads<'a>>(
     eval: &mut Evaluation<'a, R::Row>,
     out: &mut [ProbeEntry],
 ) -> Result<usize, R::Error> {
+    probe_affordances_with_nonce(candidates, reads, policy, None, eval, out)
+}
+
+/// Probe a catalog of candidate operations with an optional snapshot nonce bound into each ready
+/// receipt (LLP 1216.000 D1).
+pub fn probe_affordances_with_nonce<'a, R: Reads<'a>>(
+    candidates: &[Candidate<'a>],
+    reads: &R,
+    policy: Option<&DelegationPolicy<'_>>,
+    snapshot_nonce: Option<u64>,
+    eval: &mut Evaluation<'a, R::Row>,
+    out: &mut [ProbeEntry],
+) -> Result<usize, R::Error> {
     let count = candidates.len().min(out.len());
     for i in 0..count {
         let candidate = candidates[i];
@@ -472,7 +531,13 @@ pub fn probe_affordances<'a, R: Reads<'a>>(
                 continue;
             }
         }
-        let dry = dry_run(candidate.form, candidate.arguments, reads, eval)?;
+        let dry = dry_run_with_nonce(
+            candidate.form,
+            candidate.arguments,
+            reads,
+            snapshot_nonce,
+            eval,
+        )?;
         let affordance = match dry.verdict {
             Verdict::Changed => Affordance::Ready {
                 effect: dry.effect,
@@ -512,6 +577,20 @@ pub fn authorize_and_evaluate<'a, R: Reads<'a>>(
     approval_receipt: Option<CommitReceipt>,
     out: &mut Evaluation<'a, R::Row>,
 ) -> Result<Result<DryRun, DelegationDenial>, R::Error> {
+    authorize_and_evaluate_with_nonce(form, arguments, reads, policy, approval_receipt, None, out)
+}
+
+/// Enforce `DelegationPolicy` and optional nonce-bound `CommitReceipt` verification fail-closed
+/// before commit (LLP 1216.000 D1).
+pub fn authorize_and_evaluate_with_nonce<'a, R: Reads<'a>>(
+    form: &Form<'a>,
+    arguments: &[Value<'a>],
+    reads: &R,
+    policy: &DelegationPolicy<'_>,
+    approval_receipt: Option<CommitReceipt>,
+    snapshot_nonce: Option<u64>,
+    out: &mut Evaluation<'a, R::Row>,
+) -> Result<Result<DryRun, DelegationDenial>, R::Error> {
     let footprint = form.footprint();
     if let Err(denial) = check_allowed_collections(&footprint, policy) {
         out.reset();
@@ -531,7 +610,7 @@ pub fn authorize_and_evaluate<'a, R: Reads<'a>>(
         }
     }
 
-    let dry = dry_run(form, arguments, reads, out)?;
+    let dry = dry_run_with_nonce(form, arguments, reads, snapshot_nonce, out)?;
     if let Some(expected) = approval_receipt {
         if dry.receipt != expected {
             out.clear_changes();

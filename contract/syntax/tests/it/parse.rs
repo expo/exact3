@@ -266,7 +266,7 @@ fn a_template_expression_balances_match_braces_and_string_braces() {
 
 #[test]
 fn multiline_template_joins_interpolation_and_refuses_unterminated() {
-    // LLP 1216.000 D1 §2: multiline template literals and multiline `${...}`
+    // LLP 1217.000 D1 §2: multiline template literals and multiline `${...}`
     // expressions join across newlines cleanly, while an unclosed backtick is still refused.
     let file = parse(
         "component A\n  state count = 1\n  state extra = 2\n  view\n    text `total ${count\n+ extra}`\n",
@@ -687,7 +687,7 @@ fn a_mutations_clauses_may_continue_on_indented_lines() {
     assert!(err.message.contains("refreshes board, feed"), "{err:?}");
     assert_eq!(saved.then.as_ref().map(|t| &*t.0), Some("reload"));
     assert_eq!(a.states[0].name, "n");
-    // LLP 1216.000 D5 §5: mutation clauses may appear in any order on continued lines.
+    // LLP 1217.000 D5 §5: mutation clauses may appear in any order on continued lines.
     let src = "component A\n  mutation m as shape Ok\n    then x\n    refreshes page\n  view\n    text \"a\"\n";
     let file = parse(src).unwrap();
     let m = &file.components[0].mutations[0];
@@ -696,7 +696,7 @@ fn a_mutations_clauses_may_continue_on_indented_lines() {
     assert_eq!(m.refreshes[0].0, "page");
 }
 
-/// LLP 1161.000 D1 / LLP 1216.000 D4-D5: `latest`, `queue`, `parallel`, and `drop` may appear
+/// LLP 1161.000 D1 / LLP 1217.000 D4-D5: `latest`, `queue`, `parallel`, and `drop` may appear
 /// in any clause order, and conflicting modes are refused.
 #[test]
 fn a_mutation_is_parallel_where_queue_would_go_and_never_both() {

@@ -1,0 +1,285 @@
+use super::Manifest;
+use crate::CompileError;
+use contract_syntax::{File, Span};
+use exact_runner::grants;
+use std::path::Path;
+
+/// OAuth configuration selected by the app manifest. Values here identify
+/// endpoints and grants, never credentials.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub struct AuthManifest {
+    pub issuer: String,
+    pub authorization_endpoint: String,
+    pub token_endpoint: String,
+    pub client_id: String,
+    pub scopes: Vec<String>,
+    pub callback: String,
+    pub secret: String,
+}
+
+impl Manifest {
+    /// The common web-target refusal for a manifest selecting native PKCE.
+    pub fn web_account_refusal(json: &serde_json::Value) -> Option<(&'static str, &'static str)> {
+        (json
+            .pointer("/auth/kind")
+            .and_then(serde_json::Value::as_str)
+            == Some("oauth2-pkce"))
+        .then_some((
+            "`auth`: account sign-in is not yet supported on the web target",
+            "Remove the account declaration or build for a native host",
+        ))
+    }
+
+    /// The web target's refusal of `plan`, built from `input`: the manifest
+    /// beside it selecting native PKCE, or an account source the plan
+    /// reaches. The web target does not answer account sign-in.
+    pub(crate) fn web_account(plan: &exact_plan::Plan, input: &Path) -> Option<CompileError> {
+        let manifest = input.parent().map(|dir| dir.join("app.json"));
+        let json: Option<serde_json::Value> = manifest
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        Self::web_account_of(plan, json.as_ref(), input)
+    }
+
+    /// [`Self::web_account`] with the app's manifest `json` given: what an
+    /// entry built from `input` is refused by, whose source need not sit
+    /// beside `app.json`.
+    pub(crate) fn web_account_of(
+        plan: &exact_plan::Plan,
+        json: Option<&serde_json::Value>,
+        input: &Path,
+    ) -> Option<CompileError> {
+        const FIX: &str = "Remove the account declaration or build for a native host";
+        let message = match json.and_then(Self::web_account_refusal) {
+            Some((message, _)) => message.to_string(),
+            None => format!(
+                "`{}`: account sign-in is not yet supported on the web target",
+                plan.account_call()?
+            ),
+        };
+        Some(CompileError {
+            pass: "target",
+            id: "target-account-unsupported".into(),
+            message: format!("{message}. {FIX}"),
+            span: Span::default(),
+            file: Some(input.into()),
+            related: Box::new([]),
+        })
+    }
+
+    /// Read and validate PKCE configuration when the manifest selects that auth kind.
+    pub fn auth(&self) -> Result<Option<AuthManifest>, String> {
+        let Some(value) = self.json.get("auth") else {
+            return Ok(None);
+        };
+        let mut auth = value
+            .as_object()
+            .ok_or("app.json auth must be an object")?
+            .clone();
+        if auth.is_empty()
+            || (auth.len() == 1 && auth.get("scope").is_some_and(serde_json::Value::is_string))
+        {
+            return Ok(None);
+        }
+        let scopes = auth.remove("scopes");
+        let mut string = |key: &str| match auth.remove(key) {
+            Some(serde_json::Value::String(text)) if !text.is_empty() => Ok(text),
+            _ => Err(format!("app.json auth.{key} needs a nonempty string")),
+        };
+        if string("kind")? != "oauth2-pkce" {
+            return Err("app.json auth.kind must be `oauth2-pkce`".into());
+        }
+        let client_id = string("clientId")?;
+        let callback = string("callback")?;
+        if !callback_ok(&callback) {
+            return Err("app.json auth.callback needs a private-use reverse-DNS URI scheme, such as `com.example.app:/oauth`, without a fragment".into());
+        }
+        let secret = string("secret")?;
+        if !valid_secret(&secret) {
+            return Err("app.json auth.secret needs a valid `secret.keep` name".into());
+        }
+        let mut endpoint = |key| {
+            let url = string(key)?;
+            if !endpoint_ok(&url) {
+                return Err(format!("app.json auth.{key} needs an absolute HTTPS URL without userinfo or a fragment; HTTP is allowed only for localhost, 127.0.0.1 or [::1]"));
+            }
+            Ok(url)
+        };
+        let issuer = endpoint("issuer")?;
+        let authorization_endpoint = endpoint("authorizationEndpoint")?;
+        let token_endpoint = endpoint("tokenEndpoint")?;
+        if let Some(key) = auth.keys().next() {
+            return Err(format!("app.json auth has unknown key `{key}`; remove it"));
+        }
+        let scopes = scopes.and_then(|scopes| serde_json::from_value::<Vec<String>>(scopes).ok())
+            .filter(|scopes| !scopes.is_empty() && scopes.iter().all(|s| !s.is_empty() && !s.contains(auth_whitespace)))
+            .ok_or("app.json auth.scopes needs a nonempty array of nonempty strings without whitespace")?;
+        Ok(Some(AuthManifest {
+            issuer,
+            authorization_endpoint,
+            token_endpoint,
+            client_id,
+            scopes,
+            callback,
+            secret,
+        }))
+    }
+}
+
+impl AuthManifest {
+    /// The kept-secret grant derived from the manifest.
+    pub fn secret_grant(&self) -> String {
+        format!("secret.keep {}", self.secret)
+    }
+}
+
+pub(crate) fn valid_secret(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains(char::is_whitespace)
+        && grants::validate(&format!("secret.keep {name}")).is_ok()
+}
+
+fn auth_whitespace(c: char) -> bool {
+    c.is_whitespace() || c == '\u{feff}'
+}
+
+fn url_text_ok(url: &str) -> bool {
+    !url.contains(['#', '\\']) && !url.contains(|c: char| auth_whitespace(c) || c.is_control())
+}
+
+fn endpoint_ok(url: &str) -> bool {
+    let Some((_, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?']).next().unwrap_or_default();
+    let host_end = authority
+        .find(']')
+        .map(|i| i + 1)
+        .or_else(|| authority.find(':'))
+        .unwrap_or(authority.len());
+    let host = &authority[..host_end];
+    url_text_ok(url)
+        && !authority.is_empty()
+        && !authority.contains(['@', '*', '"', '\''])
+        && exact_runner::runner::request_origin(url).is_ok_and(|origin| {
+            origin.scheme == "https"
+                || (origin.scheme == "http"
+                    && (matches!(host, "127.0.0.1" | "[::1]")
+                        || host.eq_ignore_ascii_case("localhost")))
+        })
+}
+
+fn callback_ok(url: &str) -> bool {
+    let Some((scheme, path)) = url.split_once(":/") else {
+        return false;
+    };
+    let Some((first, rest)) = scheme.split_once('.') else {
+        return false;
+    };
+    first.starts_with(|c: char| c.is_ascii_alphabetic())
+        && dns_label(first)
+        && rest.split('.').all(dns_label)
+        && !path.is_empty()
+        && !path.starts_with('/')
+        && url_text_ok(url)
+}
+
+fn dns_label(label: &str) -> bool {
+    !label.is_empty()
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+}
+
+impl CompileError {
+    /// The construct an `app-auth-required` refusal names, for a target that
+    /// refuses account sign-in with its own remedy rather than this one's.
+    pub fn auth_required_construct(&self) -> Option<&str> {
+        (self.id == "app-auth-required")
+            .then(|| self.message.rsplit_once(" for ").map(|(_, name)| name))
+            .flatten()
+    }
+}
+
+fn auth_required(name: &str, span: Span) -> CompileError {
+    CompileError {
+        pass: "app",
+        id: "app-auth-required".into(),
+        message: format!("Add an `auth` block to app.json with `kind: oauth2-pkce` for `{name}`"),
+        span,
+        file: None,
+        related: Box::new([]),
+    }
+}
+
+// Child resources can be refused before a plan exists. Report the missing
+// manifest at the imported account declaration alongside the type refusal.
+pub(crate) fn missing_imported_account(root: &Path, file: &File) -> Option<CompileError> {
+    let resource = file
+        .components
+        .iter()
+        .skip(1)
+        .flat_map(|c| &c.resources)
+        .find(|r| r.source == "exactAccount" && r.span.source_id != 0)?;
+    Manifest::read(root)
+        .ok()?
+        .auth()
+        .ok()?
+        .is_none()
+        .then(|| auth_required(&resource.source, resource.span))
+}
+
+pub(crate) fn check_build(
+    input: &Path,
+    root: &Path,
+    file: &File,
+    plan: &exact_plan::Plan,
+    manifest: Option<&Manifest>,
+    sources: &crate::sources::Sources,
+) -> Result<(), Vec<CompileError>> {
+    let refusal = |id: &str, message: String, span| CompileError {
+        pass: "app",
+        id: id.into(),
+        message,
+        span,
+        file: Some(
+            if id == "app-manifest" {
+                input
+            } else {
+                sources.path(span)
+            }
+            .into(),
+        ),
+        related: Box::new([]),
+    };
+    let auth = manifest
+        .map(Manifest::auth)
+        .transpose()
+        .map_err(|why| vec![refusal("app-manifest", why, Span::point(1, 1))])?;
+    let Some(auth) = auth.flatten() else {
+        let used = file
+            .collections()
+            .iter()
+            .find_map(|decl| Some(("partition account keep-sealed", decl.partition?.span)))
+            .or_else(|| {
+                let name = plan.account_call()?;
+                let span = crate::grants::source_use(file, name, false);
+                Some((name, span.unwrap_or(file.components[0].span)))
+            });
+        return used.map_or(Ok(()), |(name, span)| {
+            Err(vec![sources.resolve(auth_required(name, span))])
+        });
+    };
+    let implicit = auth.secret_grant();
+    let implicit = grants::parse(&implicit).expect("the manifest validates the secret grant");
+    let explicit = std::cell::LazyCell::new(|| crate::grants::kept_names(root));
+    let errors: Vec<_> = file.sources.iter().flat_map(contract_lower::header_secrets).filter_map(|(name, span)| {
+        let granted = valid_secret(name) && (implicit.secrets().any(|secret| secret == name)
+            || explicit.iter().any(|secret| secret == name));
+        (!granted).then(|| refusal("app-auth-source-secret", format!("Source secret `{name}` needs a valid `secret.keep {name}` grant or the name in app.json auth.secret"), span))
+    }).collect();
+    errors.is_empty().then_some(()).ok_or(errors)
+}

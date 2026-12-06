@@ -1,4 +1,4 @@
-//! End-to-end tests for Contract vNext Slice 4 (`LLP 1216.000` D2/F4):
+//! End-to-end tests for Contract vNext Slice 4 (`LLP 1217.000` D2/F4):
 //! explicit `app` root, unified `check` and collapsed test steps, unified `operation`
 //! lowering, structural grouped `list`, CST `format_vnext`, and `P15` vocabulary package audit.
 

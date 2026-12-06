@@ -57,7 +57,7 @@ impl Parser<'_> {
         })
     }
 
-    /// Unified `check` body line (`LLP 1216.000` D2): accepts `expect ...` or a bare pure
+    /// Unified `check` body line (`LLP 1217.000` D2): accepts `expect ...` or a bare pure
     /// expression over the unified expression grammar.
     fn check_line(&mut self, kind: &PropertyKind) -> R<PropertyLine> {
         if self.at_ident("expect")

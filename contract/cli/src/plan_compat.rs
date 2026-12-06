@@ -1,5 +1,5 @@
 //! Compile-time plan equivalence, OTA compatibility, and hot-edit classification
-//! (`LLP 1216.000` D6, `LLP 1172.014`).
+//! (`LLP 1217.000` D6, `LLP 1172.014`).
 //!
 //! - [`check_same_plan`]: proves that a refactor produces byte-identical [`Plan`] output.
 //! - [`check_ota_compatibility`]: proves that persisted slots, routes, and exposed tools stay
@@ -91,7 +91,7 @@ impl OtaReport {
     }
 }
 
-/// Minimal restart classification for a hot edit (`LLP 1216.000` D6).
+/// Minimal restart classification for a hot edit (`LLP 1217.000` D6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HotEditClass {
     /// Byte-identical plan (comments/formatting/equivalent syntax refactor).

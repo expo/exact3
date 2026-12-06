@@ -1006,6 +1006,10 @@ fn nested(
         Some(ids) => Box::new(ids.iter().map(|&id| (id, &plan.regions[id]))),
         None => Box::new(plan.regions_at(parent, arm)),
     };
+    let lazy_window = scope
+        .flat
+        .then(|| crate::list_window::lazy_parent(plan, parent, !outlet.is_empty()))
+        .flatten();
     for (id, region) in regions {
         #[cfg(test)]
         {
@@ -1106,6 +1110,7 @@ fn nested(
                 &v,
                 index.as_deref(),
                 &arms,
+                lazy_window.filter(|_| region.kind == RegionKind::Each),
             )?
         } else {
             let arms = arms
@@ -1173,7 +1178,10 @@ fn nested(
                 _ => return Err("resource region beyond keyed each and option match".into()),
             }
         };
-        if region.kind == RegionKind::Each && !crate::viewport_list::retained(plan, id) {
+        if region.kind == RegionKind::Each
+            && lazy_window.is_none()
+            && !crate::viewport_list::retained(plan, id)
+        {
             plan.facts.view_each.set(true);
         }
         rows.push((
@@ -1216,11 +1224,16 @@ fn nested(
     {
         initializers.push("initialize()".into());
     }
-    if initializers.is_empty() {
-        Ok(format!("[{rows}]"))
-    } else {
-        Ok(format!("({},[{rows}])", initializers.join(",")))
+    if !initializers.is_empty() {
+        return Ok(format!("({},[{rows}])", initializers.join(",")));
     }
+    Ok(
+        if lazy_window.is_some() && rows.starts_with("windowEach(") {
+            rows
+        } else {
+            format!("[{rows}]")
+        },
+    )
 }
 pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a [u32] {
     if let Some(cold) = &plan.facts.cold_region {

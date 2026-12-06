@@ -1,4 +1,4 @@
-//! End-to-end compile + VM execution tests for Contract vNext Slice 2A (`LLP 1216.000` D5):
+//! End-to-end compile + VM execution tests for Contract vNext Slice 2A (`LLP 1217.000` D5):
 //! view-local `let`, bounded list & math methods, shape defaults & inferred record literals,
 //! composable parameterized `style`, conditional handlers, multi-section virtualized `list`,
 //! and `warn-border-width-no-style`.

@@ -412,18 +412,18 @@ pub fn public_web_manifest(manifest: &AgentManifest) -> AgentManifest {
     out
 }
 
-/// Single-source 4-tool progressive MCP front-door table (`P15`, LLP 1213.001 D2, LLP 1213.002 D1).
+/// Single-source 5-tool progressive MCP front-door table (`P15`, LLP 1213.001 D2, LLP 1216.001 D1).
 pub fn mcp_progressive_tools() -> Vec<Value> {
     vec![
         json!({
             "name": "describe",
-            "description": "Inspect routes, shapes, or declared operation schemas with bounded item pagination.",
+            "description": "Inspect routes, shapes, queries, or declared operation schemas with bounded item pagination.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "scope": {
                         "type": "string",
-                        "enum": ["overview", "routes", "shapes", "operations", "operation"]
+                        "enum": ["overview", "routes", "shapes", "operations", "operation", "queries"]
                     },
                     "name": { "type": "string" },
                     "offset": { "type": "integer", "minimum": 0 },
@@ -484,14 +484,36 @@ pub fn mcp_progressive_tools() -> Vec<Value> {
                 "additionalProperties": false
             }
         }),
+        json!({
+            "name": "query",
+            "description": "Execute a declared read-only query within delegation policy and byte bounds, returning typed paginated rows.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "args": { "type": "object" },
+                    "cursor": { "type": "string", "maxLength": 1024 },
+                    "max_bytes": { "type": "integer", "minimum": 256, "maximum": 32768 }
+                },
+                "required": ["query", "args"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            }
+        }),
     ]
 }
 
-/// Project an [`AgentManifest`] onto the constant-size progressive MCP catalog (LLP 1213.001 D2).
+/// Project an [`AgentManifest`] onto the constant-size progressive MCP catalog (LLP 1213.001 D2,
+/// LLP 1216.001 D1).
 pub fn project_mcp_progressive(manifest: &AgentManifest) -> Value {
     json!({
         "tools": mcp_progressive_tools(),
-        "resources": ["exact://manifest", "exact://routes"],
+        "resources": ["exact://manifest", "exact://routes", "exact://context"],
         "summary": {
             "app_id": manifest.app_id,
             "manifest_digest": manifest.manifest_digest,

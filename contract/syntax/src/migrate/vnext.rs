@@ -1,4 +1,4 @@
-//! Mechanical Contract vNext source migration (`LLP 1216.000` §3, D1/D2/F3/F4).
+//! Mechanical Contract vNext source migration (`LLP 1217.000` §3, D1/D2/F3/F4).
 //!
 //! Rewrites legacy Contract spellings onto Contract vNext while preserving comments,
 //! blank lines, and exact literal spellings:
@@ -11,7 +11,7 @@
 use crate::cst::{parse_cst, GreenElement, GreenNode, SyntaxKind};
 use crate::SyntaxError;
 
-/// Mechanically migrate Contract source to Contract vNext syntax (`LLP 1216.000`).
+/// Mechanically migrate Contract source to Contract vNext syntax (`LLP 1217.000`).
 pub fn migrate_vnext(src: &str) -> Result<String, Vec<SyntaxError>> {
     // First apply any existing retired-spelling edits (`list<T>`, `when`/`each`, press paints).
     let base = match crate::migrate::migrate(src) {

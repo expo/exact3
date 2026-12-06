@@ -21,7 +21,6 @@ pub const SCROLL_BLOCK_INTERCEPT: u32 = 1 << 2;
 pub struct AndroidGestureSession {
     engine: Engine,
     runtime: GestureRuntime,
-    scaled_touch_slop: f64,
     last_events: Vec<GestureProgramEvent>,
     pending_haptics: Vec<HapticCue>,
 }
@@ -29,15 +28,15 @@ pub struct AndroidGestureSession {
 impl AndroidGestureSession {
     /// Creates a new Android gesture session calibrated to `ViewConfiguration.getScaledTouchSlop()`.
     pub fn new(scaled_touch_slop: f64) -> Self {
-        let slop = if scaled_touch_slop.is_finite() && scaled_touch_slop > 0.0 {
-            scaled_touch_slop
-        } else {
-            exact_motion::gesture::SLOP
-        };
+        let mut feel = exact_motion::gesture::PlatformFeel::android();
+        if scaled_touch_slop.is_finite() && scaled_touch_slop > 0.0 {
+            feel.slop = scaled_touch_slop;
+        }
+        let mut runtime = GestureRuntime::new();
+        runtime.set_platform_feel(feel);
         Self {
             engine: Engine::new(),
-            runtime: GestureRuntime::new(),
-            scaled_touch_slop: slop,
+            runtime,
             last_events: Vec::new(),
             pending_haptics: Vec::new(),
         }
@@ -45,7 +44,7 @@ impl AndroidGestureSession {
 
     /// Configured density-scaled touch slop (logical px).
     pub fn scaled_touch_slop(&self) -> f64 {
-        self.scaled_touch_slop
+        self.runtime.platform_feel().map_or(8.0, |f| f.slop)
     }
 
     /// Seeds or updates a node's observed value in this session's `Engine`.
@@ -84,10 +83,10 @@ impl AndroidGestureSession {
                 if let GestureClause::Recognizer { mut spec, scroll } = clause {
                     match &mut spec {
                         GestureSpec::Pan { min_distance, .. } => {
-                            *min_distance = min_distance.max(self.scaled_touch_slop);
+                            *min_distance = min_distance.max(self.scaled_touch_slop());
                         }
                         GestureSpec::Tap { max_slop, .. } => {
-                            *max_slop = max_slop.max(self.scaled_touch_slop);
+                            *max_slop = max_slop.max(self.scaled_touch_slop());
                         }
                         _ => {}
                     }

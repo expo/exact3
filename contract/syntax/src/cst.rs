@@ -1,5 +1,5 @@
 //! Lossless Green/Red Concrete Syntax Tree (CST) for Contract (`LLP 1172.013` step 16,
-//! `LLP 1209.009` D3, `LLP 1216.000` D1/D6).
+//! `LLP 1209.009` D3, `LLP 1217.000` D1/D6).
 //!
 //! Preserves every byte of input (BOM, indentation, spaces, newlines, `//` comments,
 //! exact numeric/string/hex-color spellings, and syntax-error fragments) so

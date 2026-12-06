@@ -1,4 +1,4 @@
-//! `P15` core-vs-package vocabulary boundary (`LLP 1216.000` D2 §1, `P9`).
+//! `P15` core-vs-package vocabulary boundary (`LLP 1217.000` D2 §1, `P9`).
 //!
 //! Partitions Contract's top-level declarations, component sections, and view tags into:
 //! - [`VocabPackage::Core`]: <= 10 top-level forms, <= 8 component sections, and live UI tags
@@ -38,7 +38,7 @@ impl VocabPackage {
     }
 }
 
-/// Core Contract top-level forms (`<= 10`, `LLP 1216.000` D2 §1).
+/// Core Contract top-level forms (`<= 10`, `LLP 1217.000` D2 §1).
 /// `app`/`component` share one root/component family; `api`/`source` share one transport family.
 pub const CORE_TOP_LEVEL: &[&str] = &[
     "use",
@@ -53,7 +53,7 @@ pub const CORE_TOP_LEVEL: &[&str] = &[
     "test",
 ];
 
-/// Core Contract component sections (`<= 8`, `LLP 1216.000` D2 §1).
+/// Core Contract component sections (`<= 8`, `LLP 1217.000` D2 §1).
 pub const CORE_SECTIONS: &[&str] = &[
     "props", "state", "derive", "action", "resource", "mutation", "task", "view",
 ];
@@ -259,7 +259,7 @@ pub fn audit_file(file: &File) -> Vec<PackageUse> {
 
 /// Enforce explicit vocabulary package imports (`use "exact/svg"`, `use "exact/audio"`,
 /// `use "exact/media"`, `use "exact/apple"`, `use "exact/design"`) on Exact 3 `app` files
-/// and any file that opts into vocabulary package imports (`LLP 1216.000` D2 §1, `P9`).
+/// and any file that opts into vocabulary package imports (`LLP 1217.000` D2 §1, `P9`).
 pub(crate) fn enforce_vocab_packages(file: &File, errors: &mut Vec<crate::LowerError>) {
     if file.explicit_app.is_none() && file.vocab_imports.is_empty() {
         return;
@@ -271,7 +271,7 @@ pub(crate) fn enforce_vocab_packages(file: &File, errors: &mut Vec<crate::LowerE
             errors.push(crate::LowerError {
                 id: "lower-vocab-package",
                 message: format!(
-                    "{} `{}` belongs to vocabulary package `{pkg_name}`: add `use \"{pkg_name}\"` at the top of the file (LLP 1216.000 D2)",
+                    "{} `{}` belongs to vocabulary package `{pkg_name}`: add `use \"{pkg_name}\"` at the top of the file (LLP 1217.000 D2)",
                     item.kind, item.name
                 ),
                 span: item.span,

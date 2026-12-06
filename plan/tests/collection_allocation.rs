@@ -154,7 +154,7 @@ fn damaged_tail_allocates_no_full_body_copy() {
         pending,
         current,
         failure,
-        sites: vec![],
+        sites: Default::default(),
         entities: vec![String::new()],
         served: None,
     };

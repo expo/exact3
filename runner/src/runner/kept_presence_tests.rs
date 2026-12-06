@@ -732,21 +732,7 @@ fn an_unlock_the_app_aborts_during_its_check_retires_the_ticket_and_frees_the_na
 #[test]
 fn a_launch_that_begins_locked_keeps_and_seeds_no_declared_answer() {
     let source = "shape Note\n  title: string\n\nsource allNotes() as shape Note[]\n  url \"https://notes.example/notes\"\n\ncomponent App\n  resource list = allNotes() as shape Note[] else empty() keep\n  view\n    text \"a\"\n";
-    let vault = MemoryVault::default();
-    vault.clone().put_plain("token", Some(b"id001")).unwrap();
-    let presence = crate::grants::parse(GRANTS)
-        .unwrap()
-        .presence()
-        .next()
-        .map(|(_, p)| p);
-    let mut backend = Backend::new(Box::new(vault.clone()), vec![("token".into(), presence)]);
-    backend.enqueue("token", crate::presence::Op::Protect, Some(1));
-    backend.pump(&crate::presence::Env {
-        can_lock: true,
-        moves: true,
-        now_ms: 0.,
-        faults: crate::presence::Faults::NONE,
-    });
+    let vault = locked_token();
     let kept = Value::list(vec![Value::record(vec![Value::str("Kept")])]);
     for locked in [false, true] {
         let (backend, mut snapshot) = reconciled(&vault);
@@ -793,6 +779,97 @@ fn a_launch_that_begins_locked_keeps_and_seeds_no_declared_answer() {
         });
         r.fulfill(ticket, reply).unwrap();
         assert_eq!(r.take_kept_writes(), !locked, "locked {locked}");
+    }
+}
+
+/// A vault whose `token` is kept locked behind user presence.
+fn locked_token() -> MemoryVault {
+    let vault = MemoryVault::default();
+    vault.clone().put_plain("token", Some(b"id001")).unwrap();
+    let presence = crate::grants::parse(GRANTS)
+        .unwrap()
+        .presence()
+        .next()
+        .map(|(_, p)| p);
+    let mut backend = Backend::new(Box::new(vault.clone()), vec![("token".into(), presence)]);
+    backend.enqueue("token", crate::presence::Op::Protect, Some(1));
+    backend.pump(&crate::presence::Env {
+        can_lock: true,
+        moves: true,
+        now_ms: 0.,
+        faults: crate::presence::Faults::NONE,
+    });
+    vault
+}
+
+/// A launch that begins locked shows no kept answer, and still forgets the entry an earlier
+/// build kept for an account-scoped row (a literal `Authorization` header): the image the host
+/// takes next holds the public entry beside it, as it was, and not the account's. A locked
+/// launch whose image holds the public entry alone holds it too, so that the image a write to
+/// forget another plan's obsolete entry (`session`, in the snapshot) replaces keeps it, and the
+/// next launch, unlocked, shows it.
+#[test]
+fn a_locked_launch_scrubs_an_account_entry_from_the_kept_image() {
+    let source = "shape Note\n  title: string\n\nsource mine() as shape Note[]\n  url \"https://notes.example/mine\"\n  header \"Authorization\" \"Bearer test\"\n\nsource everyone() as shape Note[]\n  url \"https://notes.example/everyone\"\n\ncomponent App\n  resource list = mine() as shape Note[] else empty() keep\n  resource shared = everyone() as shape Note[] else empty() keep\n  view\n    text \"a\"\n";
+    let plan = contract::compile(source).unwrap();
+    let scoped: Vec<_> = (plan.resource_sources().iter())
+        .map(|source| source.account_scoped())
+        .collect();
+    assert_eq!(scoped, [true, false]);
+    let entry = |name: &str, i: usize, title: &str| {
+        let key = super::kept_declared::request_key(&plan, i, &[]).unwrap();
+        let value = Value::list(vec![Value::record(vec![Value::str(title)])]);
+        (kept::kept_name(name), kept::encode(&[key], &value))
+    };
+    let (account, public) = (entry("list", 0, "Account A"), entry("shared", 1, "Shared"));
+    let shared = Value::list(vec![Value::record(vec![Value::str("Shared")])]);
+    let vault = locked_token();
+    // A launch over `image`, locked or not, with the snapshot's obsolete `session` entry or
+    // without it: whether the host takes a new image, and the entries that image holds.
+    let launch = |image: Vec<(String, Vec<u8>)>, locked: bool, obsolete: bool| {
+        let (backend, mut snapshot) = reconciled(&vault);
+        snapshot.retain(|(name, _)| {
+            (locked || !name.starts_with(Store::PRESENCE))
+                && (obsolete || !name.starts_with(Store::KEPT))
+        });
+        let mut r = Runner::boot_fresh_with_delivery_linked(
+            crate::RunnerLinks::ALL,
+            plan.clone(),
+            KeptSource(image),
+            Kernel::with_monospace(),
+            snapshot,
+            Default::default(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        r.install_presence(backend, None);
+        assert_eq!(r.store.opened_locked(), locked);
+        let empty = Value::list(vec![]);
+        let shown = [&empty, if locked { &empty } else { &shared }];
+        for (name, shown) in ["list", "shared"].into_iter().zip(shown) {
+            assert_eq!(r.resource(name), Some(shown), "{name}, locked {locked}");
+        }
+        let replaced = r.take_kept_writes();
+        let kept: Vec<_> = (r.kept_entries())
+            .map(|(name, bytes)| (name.to_string(), bytes.to_vec()))
+            .collect();
+        (replaced, kept)
+    };
+    for obsolete in [true, false] {
+        assert_eq!(
+            launch(vec![account.clone(), public.clone()], true, obsolete),
+            (true, vec![public.clone()]),
+            "the account's entry leaves the image; the public one stays (obsolete {obsolete})"
+        );
+        let (replaced, image) = launch(vec![public.clone()], true, obsolete);
+        assert_eq!(
+            (replaced, &image),
+            (obsolete, &vec![public.clone()]),
+            "a public-only image is held, unshown"
+        );
+        // The image the host took is the next launch's, and that launch, unlocked, shows it.
+        assert_eq!(launch(image, false, false), (false, vec![public.clone()]));
     }
 }
 

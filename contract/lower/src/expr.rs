@@ -229,7 +229,7 @@ fn emit(
                 asm.load_local(i as u16);
                 t.clone()
             }
-            Some((Ref::Prop(i), t)) => match l.components.active_props.iter().nth(i as usize) {
+            Some((Ref::Prop(i), t)) => match l.components.active_props.get(i as usize).copied().flatten() {
                 Some(id) => {
                     asm.load_derive(id);
                     t.clone()
@@ -939,7 +939,7 @@ fn record(
 
 /// Compile a style binding expression, unwrapping an `Option<number|string>` into
 /// raw `number | string | none` so both `:state` clears and `T?` `none`-omitted
-/// attributes (`LLP 1216.000` D5 §2) leave bare `Value::None` on omission and the
+/// attributes (`LLP 1217.000` D5 §2) leave bare `Value::None` on omission and the
 /// bare scalar value when present.
 pub(crate) fn style_code(
     l: &mut Lowerer<'_>,

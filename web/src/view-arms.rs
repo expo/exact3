@@ -37,6 +37,7 @@ pub(super) fn emit(
     item: &str,
     index: Option<&str>,
     arms: &[(Option<String>, Scope)],
+    lazy: Option<crate::list_window::Window>,
 ) -> Result<String, String> {
     let joined = crate::routes::joined(plan);
     let env = environment(plan, scope);
@@ -131,6 +132,14 @@ pub(super) fn emit(
                 &format!("{pattern},key,[parentKey{layout}]"),
                 &format!("const k={instance};{frames}return {arm}"),
             );
+            if let Some(window) = lazy {
+                census.list_windows.include_lazy(window);
+                return Ok(format!(
+                    "windowEach({subject},{key},{row},[k{parent}],'n{}',{id},{})",
+                    window.row_root,
+                    usize::from(window.item_only_key)
+                ));
+            }
             format!("each({subject},{key},{row},[k{parent}])")
         }
         _ => return Err("resource region beyond keyed each and option match".into()),

@@ -873,7 +873,7 @@ fn callback_marker(inside: bool) -> Result<Vec<u8>, exact_plan::collection::Erro
             .cloned(),
     );
     sites.sort_by_key(|s| (s.action.0, s.statement_offset));
-    declaration.sites = sites;
+    declaration.sites = sites.into();
     let plan = builder.finish().unwrap();
     CollectionPlan::encode(&plan, &[declaration])
 }

@@ -66,6 +66,26 @@ pub(crate) fn resolve(
     app_root: &Path,
     consulted: &mut Vec<PathBuf>,
 ) -> Result<Resolved, Refusal> {
+    resolve_reading(spec, dir, from, app_root, consulted, &mut None)
+}
+
+/// A file a `use` leads to that cannot be read: a file of the importer's
+/// tree by its path, or a package's export by its public `name/relative`.
+pub(crate) enum Unreadable {
+    Path(PathBuf),
+    Export(String),
+}
+
+/// [`resolve`], setting `unreadable` to the file `spec` leads to when that
+/// file cannot be read, so a refusal can name it.
+pub(crate) fn resolve_reading(
+    spec: &str,
+    dir: &Path,
+    from: &Origin,
+    app_root: &Path,
+    consulted: &mut Vec<PathBuf>,
+    unreadable: &mut Option<Unreadable>,
+) -> Result<Resolved, Refusal> {
     if spec.starts_with("exact:") {
         return BUILTINS
             .iter()
@@ -87,7 +107,7 @@ pub(crate) fn resolve(
             });
     }
     if spec.starts_with("./") || spec.starts_with("../") {
-        return relative(spec, dir, from, app_root, consulted);
+        return relative(spec, dir, from, app_root, consulted, unreadable);
     }
     if spec.starts_with('/') || spec.contains('\\') || spec.is_empty() {
         return Err((
@@ -111,7 +131,7 @@ pub(crate) fn resolve(
             format!("a built-in module uses only built-ins, not `{spec}`"),
         ));
     }
-    package(spec, dir, consulted)
+    package(spec, dir, consulted, unreadable)
 }
 
 fn relative(
@@ -120,6 +140,7 @@ fn relative(
     from: &Origin,
     app_root: &Path,
     consulted: &mut Vec<PathBuf>,
+    unreadable: &mut Option<Unreadable>,
 ) -> Result<Resolved, Refusal> {
     let Some(root) = from.root(app_root) else {
         return Err((
@@ -146,7 +167,7 @@ fn relative(
     // `..` led back inside), so it is not recorded.
     let folded = lexical(&target);
     if folded.starts_with(root) {
-        consulted.push(folded);
+        consulted.push(folded.clone());
     }
     consulted.push(
         target
@@ -155,10 +176,8 @@ fn relative(
             .collect(),
     );
     let key = target.canonicalize().map_err(|e| {
-        (
-            "contract-use-unreadable",
-            format!("{}: {e}", target.display()),
-        )
+        *unreadable = Some(Unreadable::Path(folded));
+        ("contract-use-unreadable", format!("`{spec}`: {e}"))
     })?;
     if !key.starts_with(root) {
         let what = match from {
@@ -209,11 +228,9 @@ fn contract_file(spec: &str, key: &Path, in_package: bool) -> Result<(), Refusal
 }
 
 /// The nearest directory above `dir` whose `package.json` names `name` as a
-/// dependency (exact3's own packages are `workspace:*` ones). Only the
-/// message reads these, so they are not `consulted`: the dev loops watch a
-/// consulted manifest's whole directory as a package's, which for the
-/// repository root is everything. The install itself is watched (`package`).
-fn declared(dir: &Path, name: &str) -> Option<(PathBuf, serde_json::Value)> {
+/// dependency (exact3's own packages are `workspace:*` ones). The install
+/// itself is watched.
+fn declared(dir: &Path, name: &str) -> Option<serde_json::Value> {
     dir.ancestors().find_map(|root| {
         let text = std::fs::read_to_string(root.join("package.json")).ok()?;
         let manifest = serde_json::from_str::<serde_json::Value>(&text).ok()?;
@@ -225,13 +242,18 @@ fn declared(dir: &Path, name: &str) -> Option<(PathBuf, serde_json::Value)> {
         ]
         .iter()
         .find_map(|key| manifest[key].get(name))
-        .map(|version| (root.to_path_buf(), version.clone()))
+        .cloned()
     })
 }
 
 /// `@scope/name[/sub]` or `name[/sub]`, found in the nearest `node_modules`
 /// above `dir` that has it, then mapped through its `package.json`.
-fn package(spec: &str, dir: &Path, consulted: &mut Vec<PathBuf>) -> Result<Resolved, Refusal> {
+fn package(
+    spec: &str,
+    dir: &Path,
+    consulted: &mut Vec<PathBuf>,
+    unreadable: &mut Option<Unreadable>,
+) -> Result<Resolved, Refusal> {
     let parts: Vec<&str> = spec.split('/').collect();
     let scoped = spec.starts_with('@');
     let take = if scoped { 2 } else { 1 };
@@ -252,7 +274,7 @@ fn package(spec: &str, dir: &Path, consulted: &mut Vec<PathBuf>) -> Result<Resol
         directory.join(format!("{short}.json"))
     });
     let workspace = pinned.is_some()
-        && declared(dir, &name).is_some_and(|(_, version)| {
+        && declared(dir, &name).is_some_and(|version| {
             version
                 .as_str()
                 .is_some_and(|version| version.starts_with("workspace:"))
@@ -297,14 +319,11 @@ fn package(spec: &str, dir: &Path, consulted: &mut Vec<PathBuf>) -> Result<Resol
             // Declared above but never installed (a fresh checkout or
             // worktree): the fix is the install, not adding it again.
             let message = match declared(dir, &name) {
-                Some((root, _)) => format!(
-                    "package `{name}` is declared in {} but not installed: run `bun install --frozen-lockfile` in {}",
-                    root.join("package.json").display(),
-                    root.display()
+                Some(_) => format!(
+                    "package `{name}` is declared in an enclosing `package.json` but not installed: run `bun install --frozen-lockfile` in that directory"
                 ),
                 None => format!(
-                    "no package `{name}` in a `node_modules` above {}: add it to the app's `package.json` and install (`bun add {name}`, or `\"{name}\": \"file:../path\"` for a local library)",
-                    dir.display()
+                    "no package `{name}` in an enclosing `node_modules`: add it to the app's `package.json` and install (`bun add {name}`, or `\"{name}\": \"file:../path\"` for a local library)"
                 ),
             };
             ("contract-use-package", message)
@@ -319,7 +338,7 @@ fn package(spec: &str, dir: &Path, consulted: &mut Vec<PathBuf>) -> Result<Resol
     let manifest = found.join("package.json").canonicalize().map_err(|e| {
         (
             "contract-use-unreadable",
-            format!("{}: {e}", found.display()),
+            format!("{name}/package.json: {e}"),
         )
     })?;
     consulted.push(manifest.clone());
@@ -327,13 +346,13 @@ fn package(spec: &str, dir: &Path, consulted: &mut Vec<PathBuf>) -> Result<Resol
     let text = std::fs::read_to_string(&manifest).map_err(|e| {
         (
             "contract-use-unreadable",
-            format!("{}: {e}", manifest.display()),
+            format!("{name}/package.json: {e}"),
         )
     })?;
     let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
         (
             "contract-use-package",
-            format!("{}: not JSON: {e}", manifest.display()),
+            format!("{name}/package.json: not JSON: {e}"),
         )
     })?;
     let version = json["version"].as_str().unwrap_or("").to_owned();
@@ -367,9 +386,10 @@ fn package(spec: &str, dir: &Path, consulted: &mut Vec<PathBuf>) -> Result<Resol
     // there changes the file without touching the old one.
     consulted.push(target.clone());
     let key = target.canonicalize().map_err(|e| {
+        *unreadable = Some(Unreadable::Export(format!("{name}/{relative}")));
         (
             "contract-use-unreadable",
-            format!("`{spec}`: {}: {e}", target.display()),
+            format!("`{name}/{relative}`: {e}"),
         )
     })?;
     // An exported file that leads out of the package (a link into another)

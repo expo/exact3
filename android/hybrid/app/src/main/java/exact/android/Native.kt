@@ -55,6 +55,7 @@ object Native {
         insetLeft: Float,
         nowMs: Long,
     ): Boolean
+    @JvmStatic external fun setDark(handle: Long, dark: Boolean): Boolean
     @JvmStatic external fun lastError(handle: Long): String
     @JvmStatic external fun destroy(handle: Long)
 }
@@ -64,13 +65,22 @@ object Native {
  * Caches Typeface and TextPaint instances per session so repeated measurements avoid allocation.
  */
 class TextMeasurer(private val density: Float) {
+    // Separate caches per thread: owner thread calls measure()/paintFor(); UI thread calls drawPaintFor().
     private val typefaces = HashMap<Int, Typeface>(8)
     private val paints = HashMap<Long, TextPaint>(32)
+    private val drawTypefaces = HashMap<Int, Typeface>(8)
     private val drawPaints = HashMap<Long, TextPaint>(64)
 
     private fun typefaceFor(weight: Int): Typeface {
         val clamped = weight.coerceIn(100, 900)
         return typefaces.getOrPut(clamped) {
+            Typeface.create(Typeface.SANS_SERIF, clamped, false)
+        }
+    }
+
+    private fun drawTypefaceFor(weight: Int): Typeface {
+        val clamped = weight.coerceIn(100, 900)
+        return drawTypefaces.getOrPut(clamped) {
             Typeface.create(Typeface.SANS_SERIF, clamped, false)
         }
     }
@@ -92,13 +102,19 @@ class TextMeasurer(private val density: Float) {
     fun drawPaintFor(fontSizeDp: Float, fontWeight: Int, tabularNums: Boolean, argb: Int): TextPaint {
         val size = if (fontSizeDp > 0f) fontSizeDp else 14f
         val weight = if (fontWeight > 0) fontWeight else 400
+        val scale = this.density
         val baseKey = (size.toRawBits().toLong() shl 16) or ((weight and 0x7FFF).toLong() shl 1) or (if (tabularNums) 1L else 0L)
         val fullKey = baseKey xor (argb.toLong() * 0x9E3779B97F4A7C15UL.toLong())
         val existing = drawPaints[fullKey]
-        if (existing != null && existing.color == argb && existing.textSize == size * density) {
+        if (existing != null && existing.color == argb && existing.textSize == size * scale) {
             return existing
         }
-        val created = TextPaint(paintFor(size, weight, tabularNums)).apply { color = argb }
+        val created = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
+            textSize = size * scale
+            typeface = drawTypefaceFor(weight)
+            if (tabularNums) fontFeatureSettings = "tnum"
+            color = argb
+        }
         drawPaints[fullKey] = created
         return created
     }

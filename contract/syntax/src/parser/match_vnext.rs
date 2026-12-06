@@ -1,5 +1,5 @@
 //! Unified brace-free `match` (`Pattern [| Pattern] [if guard] => expr | block`)
-//! across expressions, action statements, and views (`LLP 1216.000` D1 §4, D5 §1).
+//! across expressions, action statements, and views (`LLP 1217.000` D1 §4, D5 §1).
 
 use super::*;
 
@@ -148,7 +148,7 @@ impl Parser<'_> {
         Ok((patterns, guard, arm_span))
     }
 
-    /// Parse a brace-free `match` expression (`LLP 1216.000` D1 §4).
+    /// Parse a brace-free `match` expression (`LLP 1217.000` D1 §4).
     pub(super) fn match_expr_indented(
         &mut self,
         subject: Expr,
@@ -195,7 +195,7 @@ impl Parser<'_> {
     }
 
     /// Parse an indented expression block: zero or more `let name = expr` lines
-    /// followed by one final result expression (`LLP 1216.000` D1/D5).
+    /// followed by one final result expression (`LLP 1217.000` D1/D5).
     pub(super) fn expr_block(&mut self, owner_span: Span) -> R<Expr> {
         if !matches!(self.peek_kind(), TokenKind::Indent) {
             return Err(SyntaxError {

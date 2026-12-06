@@ -5,21 +5,43 @@ use contract_types::{Scope, Ty};
 use exact_kernel::PropId;
 use exact_plan::{asm::Asm, BindingsRow};
 
-pub(crate) fn check(name: &str, value: &Expr, span: Span) -> Result<(), LowerError> {
-    if let Expr::Str(text, _) = value {
-        let allowed: Option<&[&str]> = match name {
-            "preload" => Some(&["", "none", "metadata", "auto"]),
-            "crossorigin" => Some(&["", "anonymous", "use-credentials"]),
-            _ => None,
-        };
-        if allowed.is_some_and(|choices| !choices.contains(&text.as_str())) {
-            return err(
-                "lower-attr-value",
-                format!("invalid `{name}` value `{text}`"),
-                span,
-            );
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Literal {
+    Words(&'static [&'static str]),
+    Controls,
+    Offset,
+    Fraction,
+    Rate,
+    Nonnegative,
+}
+
+pub(crate) fn literal(name: &str) -> Option<Literal> {
+    Some(match name {
+        "preload" => Literal::Words(&["", "none", "metadata", "auto"]),
+        "crossorigin" => Literal::Words(&["", "anonymous", "use-credentials"]),
+        "controlslist" => Literal::Controls,
+        "volume" | "playbackVisibilityThreshold" => Literal::Fraction,
+        "playbackRate" => Literal::Rate,
+        "currentTime" | "preferredPeakBitRate" | "preferredForwardBufferDuration" => {
+            Literal::Nonnegative
         }
-        if name == "controlslist"
+        _ if SESSION_OFFSETS.contains(&name) => Literal::Offset,
+        _ => return None,
+    })
+}
+
+pub(crate) fn check(kind: Literal, name: &str, value: &Expr, span: Span) -> Result<(), LowerError> {
+    if let Expr::Str(text, _) = value {
+        if let Literal::Words(choices) = kind {
+            if !choices.contains(&text.as_str()) {
+                return err(
+                    "lower-attr-value",
+                    format!("invalid `{name}` value `{text}`"),
+                    span,
+                );
+            }
+        }
+        if kind == Literal::Controls
             && text
                 .split_whitespace()
                 .any(|token| !["nodownload", "nofullscreen", "noremoteplayback"].contains(&token))
@@ -28,23 +50,20 @@ pub(crate) fn check(name: &str, value: &Expr, span: Span) -> Result<(), LowerErr
         }
     }
     if let Some(number) = numeric_literal(value) {
-        // @ref LLP 1098 D2 — a seek moves a number of seconds, some.
-        if SESSION_OFFSETS.contains(&name) && !(number.is_finite() && number > 0.0) {
-            return err(
-                "lower-attr-value",
-                format!("`{name}` is a number of seconds greater than 0"),
-                span,
-            );
-        }
-        let range = match name {
-            "volume" | "playbackVisibilityThreshold" => Some((0.0, 1.0)),
-            "playbackRate" => Some((0.25, 4.0)),
-            "currentTime" | "preferredPeakBitRate" | "preferredForwardBufferDuration" => {
-                Some((0.0, f64::MAX))
+        let range = match kind {
+            Literal::Offset if !(number.is_finite() && number > 0.0) => {
+                return err(
+                    "lower-attr-value",
+                    format!("`{name}` is a number of seconds greater than 0"),
+                    span,
+                );
             }
+            Literal::Fraction => Some(0.0..=1.0),
+            Literal::Rate => Some(0.25..=4.0),
+            Literal::Nonnegative => Some(0.0..=f64::MAX),
             _ => None,
         };
-        if range.is_some_and(|(min, max)| !number.is_finite() || number < min || number > max) {
+        if range.is_some_and(|range| !range.contains(&number)) {
             return err(
                 "lower-attr-value",
                 format!("`{name}` is outside its supported range"),

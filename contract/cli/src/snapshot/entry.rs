@@ -90,6 +90,14 @@ pub fn compile_entries_for_build(
         |name, entry, map| {
             if name == selected {
                 let path = app.join(entry.declaration.source());
+                // The web's account admission, by the app's manifest, as
+                // `check_plan_target` admits the app's own plan.
+                if let Some(refusal) = (target == "web")
+                    .then(|| Manifest::web_account_of(&entry.plan, Some(&manifest.json), &path))
+                    .flatten()
+                {
+                    return Err(vec![refusal]);
+                }
                 crate::module_targets::check_target(
                     &entry.plan,
                     target,

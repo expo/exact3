@@ -68,7 +68,7 @@ pub(crate) fn unify_ty(a: &Ty, b: &Ty) -> Option<Ty> {
         }
         (Ty::Unknown, t) | (t, Ty::Unknown) => Some(t.clone()),
         (Ty::Option(a), Ty::Option(b)) => a.unify(b).map(|t| Ty::Option(Box::new(t))),
-        // Implicit `T -> T?` lifting (`LLP 1216.000` F4).
+        // Implicit `T -> T?` lifting (`LLP 1217.000` F4).
         (Ty::Option(a), b) | (b, Ty::Option(a)) if !matches!(b, Ty::Option(_)) => {
             a.unify(b).map(|t| Ty::Option(Box::new(t)))
         }

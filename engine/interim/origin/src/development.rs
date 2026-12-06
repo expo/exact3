@@ -87,10 +87,45 @@ impl Collecting {
     /// The plan an engine opened on `envelope` runs: the envelope's plan with the root slot
     /// that holds the presented window.
     pub fn running_plan(envelope: &[u8]) -> Result<Plan, String> {
-        let opened = CollectionPlan::decode_extended(envelope, Admission::Open)
-            .map_err(|e| e.to_string())?;
+        let opened = CollectionPlan::decode_with_account(
+            envelope,
+            Admission::Open,
+            CollectionPlan::decode_extended,
+        )
+        .map_err(|e| e.to_string())?;
         let mut plan = Plan::decode(&opened.plan().encode()).map_err(|e| e.to_string())?;
         feed_window(&mut plan, opened.declaration())?;
         Ok(plan)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn running_plan_opens_the_compiled_account_envelope() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../contract/tests/fixtures/account/app.contract");
+        let compiled = contract::compile_path_collection_mapped(&fixture).unwrap();
+        let plan = Collecting::running_plan(&compiled.envelope).unwrap();
+        assert_eq!(plan.app_id, compiled.plan.plan().app_id);
+        assert!(plan
+            .resources
+            .iter()
+            .any(|r| plan.str(r.source) == "exactAccount"));
+        let inner = compiled.plan.plan();
+        let declaration = compiled.plan.declaration();
+        assert_eq!(plan.slots.len(), inner.slots.len() + 1);
+        let window = plan.slots.last().unwrap();
+        assert_eq!(plan.str(window.name), declaration.name);
+        let region = declaration.region.0 as usize;
+        assert_eq!(window.init, inner.regions[region].subject);
+        let (subject, _) = plan.read_code(plan.code(plan.regions[region].subject));
+        let mut expected = vec![Opcode::LoadSlot as u8];
+        expected.extend((inner.slots.len() as u32).to_le_bytes());
+        expected.push(Opcode::Return as u8);
+        assert_eq!(subject, expected);
     }
 }

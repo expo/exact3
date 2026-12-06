@@ -367,6 +367,10 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
             .scene
             .row::<exact_scene::Href>(node as u32)
             .map(|(_, s)| s.as_str()),
+        Some(exact_scene::Table::Gesture) => (*raw.cast::<Held>())
+            .scene
+            .row::<exact_scene::Gesture>(node as u32)
+            .map(|(_, s)| s.as_str()),
         Some(exact_scene::Table::Chrome) => (*raw.cast::<Held>())
             .scene
             .row::<exact_scene::Chrome>(node as u32)

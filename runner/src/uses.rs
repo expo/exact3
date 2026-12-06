@@ -752,6 +752,12 @@ pub trait Units {
     fn plan(&self) -> &exact_plan::Plan;
     /// Call `f` with every code unit, each a validated body.
     fn each_unit(&self, f: &mut dyn FnMut(exact_plan::Code));
+    /// Whether the plan's resources need account classification: an admitted
+    /// collection plan's is computed once, at its first check.
+    #[inline]
+    fn needs_account_classification(&self) -> bool {
+        self.plan().needs_account_classification()
+    }
 }
 
 impl Units for exact_plan::Plan {
@@ -778,6 +784,10 @@ impl Units for exact_plan::collection::CollectionPlan {
             f(site.argument);
         }
     }
+    #[inline]
+    fn needs_account_classification(&self) -> bool {
+        exact_plan::collection::CollectionPlan::needs_account_classification(self)
+    }
 }
 
 impl<T: Units + ?Sized> Units for &T {
@@ -788,6 +798,10 @@ impl<T: Units + ?Sized> Units for &T {
     #[inline]
     fn each_unit(&self, f: &mut dyn FnMut(exact_plan::Code)) {
         (**self).each_unit(f)
+    }
+    #[inline]
+    fn needs_account_classification(&self) -> bool {
+        (**self).needs_account_classification()
     }
 }
 

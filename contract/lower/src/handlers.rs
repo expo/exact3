@@ -144,7 +144,7 @@ impl Lowerer<'_> {
     }
 
     /// Lower a conditional handler `cond ? actA(x) : actB(y)` / `cond ? actA : none`
-    /// (`LLP 1216.000` D5 §5) into a synthesized branching Plan action whose write allowlist
+    /// (`LLP 1217.000` D5 §5) into a synthesized branching Plan action whose write allowlist
     /// is the union of its reachable arms.
     fn conditional_handler(
         &mut self,

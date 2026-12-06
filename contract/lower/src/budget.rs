@@ -1,4 +1,4 @@
-//! Compile-time route and component budget checking (`LLP 1216.000` D6) with `P19` causal blame.
+//! Compile-time route and component budget checking (`LLP 1217.000` D6) with `P19` causal blame.
 //!
 //! Checks `budget(js=0, timers=0, requests<=N, offline=true)` directly over the compiled
 //! [`exact_plan::Plan`] and reports the exact causal handlers, actions, timers, resources,

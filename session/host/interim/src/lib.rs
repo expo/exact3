@@ -159,7 +159,6 @@ impl Interim {
     }
 
     fn act(&mut self, record: Record, disposition: &mut JournalDisposition) -> Done<Answered> {
-        let published = matches!(&record, Record::PublishedSite(_));
         Ok(match record {
             Record::Build => {
                 return Err(explained(
@@ -277,7 +276,7 @@ impl Interim {
                     self.about.refusal(record.verb().expect("selection verb")),
                 ));
             }
-            Record::Inspect(id) | Record::PublishedSite(id) => {
+            Record::Inspect(id) => {
                 let node = self.target(&id)?;
                 let asked = (
                     self.ask(Question::Site { node })?,
@@ -288,17 +287,28 @@ impl Interim {
                 };
                 let file = files.get(site.source.file as usize).cloned();
                 let file = file.ok_or_else(other)?;
-                if published {
-                    let sources = exact_session::authored::Sources::read(&self.copy)
-                        .map_err(|error| explained(ids::SESSION_REFUSED, error))?;
-                    Answered::PublishedSite {
-                        file,
-                        site,
-                        source_revision: sources.revision().into(),
-                    }
-                } else {
-                    Answered::Inspected { file, site }
+                Answered::Inspected { file, site }
+            }
+            Record::PublishedSite(id) => {
+                let result = said!(self, Op::PublishedSite(id), Said::PublishedSite);
+                let (file, site, source_revision) =
+                    result.map_err(|error| explained(ids::SESSION_NO_TARGET, error))?;
+                Answered::PublishedSite {
+                    file,
+                    site,
+                    source_revision,
                 }
+            }
+            Record::MountedAt {
+                place,
+                source_revision,
+                ..
+            } => {
+                let op = Op::MountedAtRevision {
+                    place,
+                    source_revision,
+                };
+                Answered::Located(said!(self, op, Said::Located))
             }
             Record::Mounted(sites) => {
                 Answered::Mounted(said!(self, Op::Mounted(sites), Said::Mounted))
@@ -562,6 +572,9 @@ impl Interim {
         let edit =
             exact_session::edit::check_in_capture(&self.copy, ENGINE, test_id, property, value);
         let edit = edit.map_err(|r| {
+            if matches!(r, exact_session::edit::Refusal::TargetAt(..)) {
+                return Box::new(r.diagnostic());
+            }
             let target = matches!(r, exact_session::edit::Refusal::Target(_));
             explained(
                 [ids::SESSION_REFUSED, ids::SESSION_NO_TARGET][target as usize],

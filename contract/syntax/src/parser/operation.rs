@@ -1,4 +1,4 @@
-//! Unified `operation` declaration parser (`LLP 1203.002`, `LLP 1216.000` D2/F4).
+//! Unified `operation` declaration parser (`LLP 1203.002`, `LLP 1217.000` D2/F4).
 //!
 //! Parses replicated `operation Name(params...)` bodies directly over Contract's shared
 //! expression parser (`self.expr()`), supporting:

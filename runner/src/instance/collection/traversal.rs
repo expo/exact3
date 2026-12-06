@@ -100,14 +100,15 @@ impl Collection {
     pub(in crate::instance) fn sites_all(
         &self,
         path: &mut Vec<InstanceStep>,
-        out: &mut Vec<(ViewId, NodesId, Vec<InstanceStep>)>,
+        use_id: Option<exact_plan::ComponentUsesId>,
+        out: &mut Vec<crate::instance::scene::MountedSite>,
     ) {
         for row in &self.mounted {
             path.push(InstanceStep::Row {
                 region: self.region,
                 key: row.row.key.clone(),
             });
-            crate::instance::scene::children(&row.row.roots, path, out);
+            crate::instance::scene::children(&row.row.roots, path, use_id, out);
             path.pop();
         }
     }

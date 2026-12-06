@@ -69,13 +69,13 @@ pub use test_steps::{CallFailure, FetchFailure};
 pub use walk::{Binds, Walk};
 
 /// Synthetic call head emitted for shape-inferred record literals `{ k: v, … }`
-/// (`LLP 1216.000` D5 §2); resolved to a declared shape during type checking.
+/// (`LLP 1217.000` D5 §2); resolved to a declared shape during type checking.
 pub const RECORD_LIT_CALL: &str = "@record";
 
-/// Synthetic call head for bounded `list.reduce(init, (acc, x[, i]) => …)` (`LLP 1216.000` D5 §1).
+/// Synthetic call head for bounded `list.reduce(init, (acc, x[, i]) => …)` (`LLP 1217.000` D5 §1).
 pub const REDUCE_CALL: &str = "@reduce";
 
-/// Synthetic call head for closed-schema `parseJson<T>(text)` (`LLP 1216.000` D5 §1).
+/// Synthetic call head for closed-schema `parseJson<T>(text)` (`LLP 1217.000` D5 §1).
 pub const PARSE_JSON_CALL: &str = "@parseJson";
 
 /// Synthetic call head for `Map.empty()`.
@@ -94,10 +94,10 @@ pub const SET_FROM_CALL: &str = "@setFrom";
 /// `@coll.keys`, `@coll.values`, `@coll.entries`, `@coll.add`).
 pub const COLL_METHOD_PREFIX: &str = "@coll.";
 
-/// Sentinel type name when a `resource` omits `as shape T` and infers its type from a declared `source` (`LLP 1216.000` D4).
+/// Sentinel type name when a `resource` omits `as shape T` and infers its type from a declared `source` (`LLP 1217.000` D4).
 pub const INFERRED_SHAPE: &str = "@inferred";
 
-/// Synthetic action command head for `cancel <mutation>` (`LLP 1216.000` D4).
+/// Synthetic action command head for `cancel <mutation>` (`LLP 1217.000` D4).
 pub const CANCEL_CMD: &str = "@cancel";
 
 /// Runtime command name lowered for `cancel <mutation>`, intercepted by runner and web hosts.

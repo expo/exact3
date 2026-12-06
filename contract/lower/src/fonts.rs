@@ -345,6 +345,19 @@ pub(crate) fn font_use(
     declared: &BTreeMap<String, DeclaredFont>,
     attrs: &[Attr],
 ) -> Result<Vec<FontUse>, LowerError> {
+    font_uses(attrs, crate::theme::measure_values, |name| {
+        declared
+            .iter()
+            .find(|(declared, _)| declared.eq_ignore_ascii_case(name))
+            .map(|(_, font)| font.clone())
+    })
+}
+
+pub(super) fn font_uses<F>(
+    attrs: &[Attr],
+    token_values: impl Fn(&str) -> Option<(exact_forma::Kind, Vec<String>)>,
+    declared: impl Fn(&str) -> Option<F>,
+) -> Result<Vec<FontUse<F>>, LowerError> {
     let Some(family) = attrs.iter().find(|a| a.name == "font-family") else {
         return Ok(Vec::new());
     };
@@ -353,21 +366,19 @@ pub(crate) fn font_use(
     // its stack, each tuple's, are what the node uses.
     let mut leaves = Vec::new();
     crate::theme::leaves(&family.value, &mut Vec::new(), &mut leaves);
-    let tokens: Vec<Vec<String>> = leaves
-        .iter()
-        .filter_map(|e| match e {
-            Expr::Str(text, _) => crate::theme::measure_values(text).map(|(_, v)| v),
-            _ => None,
-        })
-        .collect();
-    if tokens.is_empty() {
-        let mut folded = family.value.clone();
+    for leaf in leaves {
+        let mut folded = leaf.clone();
         fold_constant_families(&mut folded);
+        if let Expr::Str(text, _) = &folded {
+            if let Some((_, stacks)) = token_values(text) {
+                for stack in stacks {
+                    let members = exact_kernel::style::theme::typeface::family_members(&stack);
+                    names.extend(members.into_iter().filter(|(f, _)| *f).map(|(_, m)| m));
+                }
+                continue;
+            }
+        }
         family_arms(&folded, &mut |name, _| names.push(name.to_string()))?;
-    }
-    for stack in tokens.iter().flatten() {
-        let members = exact_kernel::style::theme::typeface::family_members(stack);
-        names.extend(members.into_iter().filter(|(f, _)| *f).map(|(_, m)| m));
     }
     let italic = match attrs.iter().find(|a| a.name == "font-style") {
         None => Some(false),
@@ -378,19 +389,15 @@ pub(crate) fn font_use(
             _ => None,
         },
     };
-    let mut uses = Vec::new();
-    for name in names {
-        if let Some((_, font)) = declared
-            .iter()
-            .find(|(declared, _)| declared.eq_ignore_ascii_case(&name))
-        {
-            uses.push(FontUse {
-                font: font.clone(),
+    Ok(names
+        .iter()
+        .filter_map(|name| {
+            Some(FontUse {
+                font: declared(name)?,
                 italic,
-            });
-        }
-    }
-    Ok(uses)
+            })
+        })
+        .collect())
 }
 
 /// `font-family="inherit"` (or `unset`), as a reset writes it: a written

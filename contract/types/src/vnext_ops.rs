@@ -1,4 +1,4 @@
-//! Typechecking for Contract vNext Slice 2B operations (`LLP 1216.000` D5):
+//! Typechecking for Contract vNext Slice 2B operations (`LLP 1217.000` D5):
 //! bounded `.reduce(init, (acc, x[, i]) => …)`, closed-schema `parseJson<T>(text)`,
 //! and deterministic insertion-order finite `Map<K, V>` & `Set<T>`.
 
@@ -391,7 +391,7 @@ pub(crate) fn infer_coll_method(
     }
 }
 
-/// Validate shape field defaults and record declared `source` return shapes (`LLP 1216.000` D5).
+/// Validate shape field defaults and record declared `source` return shapes (`LLP 1217.000` D5).
 pub(crate) fn declare_defaults_and_sources(
     file: &contract_syntax::File,
     shapes: &mut Shapes,
@@ -429,7 +429,7 @@ pub(crate) fn declare_defaults_and_sources(
     Ok(())
 }
 
-/// Typecheck `x is Ok | Idle | Cancelled` (`@isOk` / `@isIdle` / `@isCancelled`) (`LLP 1216.000` D4).
+/// Typecheck `x is Ok | Idle | Cancelled` (`@isOk` / `@isIdle` / `@isCancelled`) (`LLP 1217.000` D4).
 pub(crate) fn infer_lifecycle_predicate(
     name: &str,
     args: &[Expr],

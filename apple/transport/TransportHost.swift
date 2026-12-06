@@ -36,6 +36,13 @@ func prepareAppTransport(_ screen: ScreenController) {
   if screen.shouldAttachTransport() {
     let count = CommandLine.arguments.contains("--two") ? 2 : 1
     screen.launchTransports = (0..<count).map { _ in TransportOwner() }
+    #if !DEVELOPMENT
+      if count == 1, let owner = screen.launchTransports.first {
+        owner.carrier.preload(
+          planURL: Bundle.main.url(forResource: "hello", withExtension: "plan"),
+          location: screen.location)
+      }
+    #endif
   }
 }
 func installAppTransport(_ screen: ScreenController, _ view: SessionView) {

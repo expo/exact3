@@ -28,9 +28,7 @@ use exact_engine_api::Verdict;
 use exact_partition_writer::{
     Answer, NotPosted, OriginLinks, Posted, Refused, Report, Start, Worker,
 };
-use exact_plan::collection::{
-    Admission, CollectionPlan, Declaration, SelectCollection, KEY_ASCENDING, ORIGIN,
-};
+use exact_plan::collection::{Admission, CollectionPlan, Declaration, SelectCollection};
 use exact_store_api::{Epoch, StoreDirectory};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -215,9 +213,9 @@ impl<C: Send + 'static> Drop for Writer<C> {
 /// or while a dropped start's writer still closes it, is refused busy ([`Retry::Later`]).
 /// A host retries such a start on its next wake, or after a short time.
 ///
-/// The envelope is read as [`CollectionPlan::decode_flat`] reads it: a default origin's or a flat served
-/// collection's. `collection` is checked before launch and the opener receives its checked
-/// selection. [`start_reading`] reads the envelope with another reader.
+/// The flat start uses [`CollectionPlan::decode_flat`] and no projected writer
+/// entries. The opener receives the checked collection selection.
+/// [`start_reading`] takes the product's reader for other envelope forms.
 #[allow(clippy::too_many_arguments)]
 pub fn start<D, F, E, S: SelectCollection>(
     collection: S,
@@ -252,8 +250,8 @@ where
 }
 
 /// [`start`], with the product's envelope reader and collection selection.
-/// A development host reads every admitted form with [`CollectionPlan::decode_extended`]
-/// and resolves the entries from the admitted declaration. The engine opener receives the
+/// Development hosts can supply an account-aware reader and resolve the entries from
+/// the admitted inner declaration. The engine opener receives the
 /// checked selection that supplied the writer's entries.
 #[allow(clippy::too_many_arguments)]
 pub fn start_reading<D, F, E, S: SelectCollection>(
@@ -273,13 +271,37 @@ where
     E: Collection,
     S::Checked: 'static,
 {
+    let plan =
+        read(envelope, Admission::Open).map_err(|error| StartRefused::envelope(&path, error))?;
+    let links = links(plan.declaration());
+    start_admitted(plan, links, path, directory, catalog, silent, wake, open)
+}
+
+/// Start with an admitted envelope and the product's links for its inner declaration.
+/// This entry accepts an installation directory. Account origins require an
+/// account-capable directory and are refused before any directory or writer work.
+#[allow(clippy::too_many_arguments)]
+pub fn start_admitted<D, F, E, S: SelectCollection>(
+    plan: CollectionPlan,
+    links: ProductLinks<S>,
+    path: PathBuf,
+    directory: F,
+    catalog: Catalog,
+    silent: Duration,
+    wake: impl Fn() + Send + Sync + 'static,
+    open: impl FnOnce(Launched, S::Checked) -> Result<E, String> + 'static,
+) -> Result<Starting<E>, StartRefused>
+where
+    D: StoreDirectory,
+    F: FnOnce() -> D + Send + 'static,
+    E: Collection,
+    S::Checked: 'static,
+{
     let refused = |name: &str, why| StartRefused {
         name: name.into(),
         path: path.clone(),
         why,
     };
-    let plan =
-        read(envelope, Admission::Open).map_err(|error| StartRefused::envelope(&path, error))?;
     let name = plan.declaration().name.clone();
     let app_id = plan.plan().app_id.clone();
     if app_id.is_empty() {
@@ -288,18 +310,24 @@ where
     if !path.is_absolute() {
         return Err(refused(&name, Why::Relative));
     }
-    let declaration = plan.declaration();
-    let projected = declaration.authority == ORIGIN && declaration.order != [KEY_ASCENDING];
+    let projected = plan.projected_order().is_some();
+    let account = plan.account_partition();
     let ProductLinks {
         collection,
         writer: origin_links,
-    } = links(declaration);
+    } = links;
     if projected != origin_links.is_some() {
         return Err(refused(&name, Why::Links));
     }
     let selection = collection
         .select(plan)
         .map_err(|_| refused(&name, Why::Links))?;
+    if account.is_some() {
+        return Err(refused(&name, Why::AccountDirectory));
+    }
+    if let Some(source) = selection.borrow().plan().account_call() {
+        return Err(refused(&name, Why::AccountSource(source.into())));
+    }
     let schema =
         catalog(selection.borrow(), &app_id).map_err(|e| refused(&name, Why::Catalog(e)))?;
     let (send, reports) = mpsc::channel();

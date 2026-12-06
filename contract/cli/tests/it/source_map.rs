@@ -1298,3 +1298,77 @@ component Plain
         );
     }
 }
+
+#[test]
+fn compiled_instances_keep_their_own_use_and_the_shared_declaration() {
+    let app = App::new("compiled-sites");
+    let entry = app.write(
+        "app.contract",
+        "use Badge from \"./badge.contract\"\ncomponent App\n  view\n    column\n      Badge(label=\"a\")\n      Badge(label=\"b\")\n      Badge(label=\"c\")\n",
+    );
+    app.write(
+        "badge.contract",
+        "component Badge\n  props\n    label: string\n  view\n    text label\n",
+    );
+    let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
+    assert_eq!(plan.component_defs.len(), 1);
+    assert_eq!(plan.component_uses.len(), 3);
+    let bytes = plan.encode();
+    let mapped = map.development_table(&bytes, &app.0).unwrap();
+    let table = contract::SourceMap::read_development_table(&mapped, &bytes).unwrap();
+    let declared = |table: &contract::DevelopmentTable| {
+        (0..plan.nodes.len()).find_map(|id| {
+            let at = table.get(0, id as u64)?;
+            (at.path == "badge.contract").then_some(at.position)
+        })
+    };
+    assert_eq!(declared(&table), Some([5, 5, 5, 15]));
+
+    let valid = |use_site: &dyn Fn(u64) -> Option<contract::DevelopmentLocation>| {
+        (0..3).all(|id| {
+            let line = 5 + id as u32;
+            use_site(id)
+                .is_some_and(|at| at.path == "app.contract" && at.position == [line, 7, line, 23])
+        })
+    };
+    assert!(
+        valid(&|id| table
+            .component_use(exact_plan::ComponentUsesId(id as u32))
+            .cloned()),
+        "each retained use must name its own call site"
+    );
+    assert!(
+        !valid(&|_| table.component_use(exact_plan::ComponentUsesId(0)).cloned()),
+        "the first-use seed escaped"
+    );
+    let (web, _) = contract::compile_path_mapped_with_omissions(&entry, true).unwrap();
+    assert!(
+        web.component_defs.is_empty(),
+        "web compilation expands the uses"
+    );
+}
+
+#[test]
+fn a_development_compile_inside_a_verification_publish_keeps_its_caller_records() {
+    let app = App::new("verification-publish");
+    let entry = app.0.join("app.contract");
+    std::fs::write(&entry, "component App\n  view\n    column\n      Badge(id=\"a\")\n      Badge(id=\"b\")\ncomponent Badge\n  props\n    id: string\n  view\n    text id testId=id color=\"ink\"\n").unwrap();
+    std::fs::write(
+        app.0.join("app.forma"),
+        "forma app\n\ntheme\n  ink = #111111\n",
+    )
+    .unwrap();
+    let (_, outside) = contract::compile_path_mapped(&entry).unwrap();
+    assert!(outside.caller_record_count() > 0);
+    let mut inside = None;
+    contract::edit_design_token_for_verification(&entry, "ink", "#222222", |_, map| {
+        assert_eq!(map.caller_record_count(), 0);
+        let (_, development) = contract::compile_path_mapped(&entry).map_err(|e| e.to_string())?;
+        inside = Some(development.caller_record_count());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(inside, Some(outside.caller_record_count()));
+    let (_, after) = contract::compile_path_mapped(&entry).unwrap();
+    assert_eq!(after.caller_record_count(), outside.caller_record_count());
+}

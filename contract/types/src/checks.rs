@@ -135,7 +135,7 @@ pub(super) fn can_unify(a: &Ty, b: &Ty) -> bool {
         (Ty::Map(ak, av), Ty::Map(bk, bv)) | (Ty::MapEntry(ak, av), Ty::MapEntry(bk, bv)) => {
             can_unify(ak, bk) && can_unify(av, bv)
         }
-        // Directional `T -> T?` lifting (`LLP 1216.000` F4); never unwraps `T? -> T`.
+        // Directional `T -> T?` lifting (`LLP 1217.000` F4); never unwraps `T? -> T`.
         (Ty::Option(a), b) if !matches!(b, Ty::Option(_)) => can_unify(a, b),
         (Ty::BoundedList(a, max), Ty::BoundedList(b, actual)) => actual <= max && can_unify(a, b),
         (Ty::Action(a), Ty::Action(b)) => {

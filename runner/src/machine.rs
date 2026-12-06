@@ -301,11 +301,11 @@ pub enum CallbackKind {
     Map,
     /// `Filter`: keep each item whose body leaves `true`.
     Filter,
-    /// `Fold`: thread accumulator `(acc, item, index)` across items (`LLP 1216.000` D5).
+    /// `Fold`: thread accumulator `(acc, item, index)` across items (`LLP 1217.000` D5).
     Fold,
 }
 
-/// A `Map`, `Filter`, or `Fold` in progress (LLP 1017.003 D5, LLP 1216.000 D5).
+/// A `Map`, `Filter`, or `Fold` in progress (LLP 1017.003 D5, LLP 1217.000 D5).
 pub struct Callback<V, E> {
     /// The opcode's offset.
     pub pc: usize,
@@ -715,7 +715,7 @@ pub fn exec<V: Val, H: Host<V>>(
             m.stack.truncate(at);
             m.stack.push(v);
         }
-        // @ref LLP 1017.003 D5 / LLP 1216.000 D5 — a callback body follows inline, to `end`.
+        // @ref LLP 1017.003 D5 / LLP 1217.000 D5 — a callback body follows inline, to `end`.
         Opcode::Map | Opcode::Filter | Opcode::Fold => {
             let start = m.pos;
             if a0 < start as u64 || a0 > host.code_len() as u64 {

@@ -26,7 +26,13 @@ pub(super) fn loaded(host: &mut dyn Host) {
 fn inspect(host: &mut dyn Host, id: &str) -> Value {
     let Answered::Inspected {
         file,
-        site: exact_session_host::Site { source, tokens },
+        site:
+            exact_session_host::Site {
+                source,
+                tokens,
+                contract_revision: None,
+                instance: None,
+            },
     } = host.send(Record::Inspect(id.into())).result.unwrap()
     else {
         panic!("inspection")

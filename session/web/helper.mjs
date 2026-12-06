@@ -407,6 +407,13 @@ async function act(record,receipt){
           ${JSON.stringify(value.source_revision)}:${JSON.stringify(launchRevision)}}
     })`);
     case 'state': return {state:await evaluate(`${surface}.state(${JSON.stringify(value)})`)};
+    case 'mounted_at': return evaluate(`(()=>{
+      const {sites,source_revision,live_revision}=${JSON.stringify(value)};
+      const revision=self.exactSessionDocument===${JSON.stringify(documentId)}?
+        live_revision:${JSON.stringify(launchRevision)};
+      if(revision!==source_revision)throw Error('The publication source changed; reopen the page before lookup');
+      return {mounted:${surface}.mounted(sites)};
+    })()`);
     case 'mounted': return {mounted:await evaluate(`${surface}.mounted(${JSON.stringify(value)})`)};
     case 'texts': return {texts:await evaluate(value?`${surface}.texts(${JSON.stringify(value)})`:`(()=>{const out=[];function walk(n){if(n.nodeType===Node.TEXT_NODE){if(n.textContent.trim())out.push(n.textContent);}else if(n.nodeType===Node.ELEMENT_NODE&&!['SCRIPT','STYLE','TEMPLATE'].includes(n.tagName)){if(n.inert||n.hidden||getComputedStyle(n).display==='none')return;if('value' in n)out.push(String(n.value));for(const child of n.childNodes)walk(child);}}walk(document.body);return out;})()`)};
     case 'url': return {url:(await evaluate(surface+'.frame()')).url};

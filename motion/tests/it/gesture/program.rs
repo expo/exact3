@@ -3,14 +3,14 @@
 use super::observe_val;
 use exact_motion::gesture::{
     rubber_band, rubber_band_inv, scale_rubber_band, scale_rubber_band_inv, swipe_displacement,
-    CommitDirection, CompanionBinding, CrossingDirection, GestureError, GestureEventKind,
-    GestureProgram, GestureProgramEvent, GestureRuntime, GestureScript, HapticKind,
-    HapticThreshold, InputChannel, PointerPhase, PointerSample, RangeMap, ReleaseRule,
+    CommitDirection, CompanionBinding, CrossingDirection, EdgeDistances, GestureError,
+    GestureEventKind, GestureProgram, GestureProgramEvent, GestureRuntime, GestureScript,
+    HapticKind, HapticThreshold, InputChannel, PointerPhase, PointerSample, RangeMap, ReleaseRule,
     ScriptAction, ScrollPolicy, SingleProgram, TransferBounds, SWIPE_KNEE, SWIPE_RESISTANCE,
 };
 use exact_motion::{
-    Engine, Property, SpringConfig, TimingFunction, Transition, TransitionProperty, Transitions,
-    Value,
+    Change, Engine, Property, SpringConfig, TimingFunction, Transition, TransitionProperty,
+    Transitions, Value,
 };
 use std::f64::consts::FRAC_PI_2;
 
@@ -879,4 +879,168 @@ fn seeded_multi_owner_recipes_and_transform_pair() {
     assert_eq!(last_tr.w, -5.0, "Translate py (w) preserved");
     assert!(!photo_eng.is_held(30, Property::Translate));
     assert!(!photo_eng.is_held(30, Property::Scale));
+}
+
+#[test]
+fn bidirectional_swipe_commits_both_ways_and_drags_back_without_sticking() {
+    let mut eng = Engine::new();
+    observe_val(&mut eng, 41, Property::Translate, Value::ZERO, 0.0);
+    let mut rt = GestureRuntime::new();
+    rt.register_dsl(41, "swipe(both, knee=64, resistance=0.2, commit=120)")
+        .unwrap();
+
+    // Swipe right past knee -> commits to +120.
+    let right = GestureScript::new().drag(1, &[41], [0.0, 0.0], [100.0, 0.0], 0.0, 0.2, 10, true);
+    right.run_runtime(&mut rt, &mut eng).unwrap();
+    eng.advance(2.0).unwrap();
+    let _ = eng.frame();
+    let after_right = eng.value(41, Property::Translate).unwrap().x;
+    assert!(
+        (after_right - 120.0).abs() < 1.0,
+        "expected commit to +120, got {after_right}"
+    );
+
+    // Drag left by 90px from +120 -> must track 1:1 (not 0.2x resistance) and settle back to 0.
+    let pull_back =
+        GestureScript::new().drag(2, &[41], [120.0, 0.0], [30.0, 0.0], 2.1, 2.3, 10, true);
+    pull_back.run_runtime(&mut rt, &mut eng).unwrap();
+    eng.advance(4.5).unwrap();
+    let _ = eng.frame();
+    let after_pull = eng.value(41, Property::Translate).unwrap().x;
+    assert!(
+        after_pull.abs() < 1.0,
+        "expected pull-back from +120 to return to 0, got {after_pull}"
+    );
+
+    // Swipe left past -knee -> commits to -120 (not +120).
+    let left = GestureScript::new().drag(3, &[41], [0.0, 0.0], [-100.0, 0.0], 4.6, 4.8, 10, true);
+    left.run_runtime(&mut rt, &mut eng).unwrap();
+    eng.advance(7.0).unwrap();
+    let _ = eng.frame();
+    let after_left = eng.value(41, Property::Translate).unwrap().x;
+    assert!(
+        (after_left + 120.0).abs() < 1.0,
+        "expected left swipe to commit to -120, got {after_left}"
+    );
+}
+
+#[test]
+fn photo_transform_rotates_and_pans_without_double_counting() {
+    let mut eng = Engine::new();
+    for (prop, val) in [
+        (Property::Translate, Value::ZERO),
+        (Property::Scale, Value::scalar(1.0)),
+        (Property::Rotate, Value::scalar(0.0)),
+    ] {
+        eng.observe(Change {
+            node: 42,
+            property: prop,
+            value: val,
+            velocity: None,
+        })
+        .unwrap();
+    }
+    let _ = eng.frame();
+
+    let mut rt = GestureRuntime::new();
+    rt.register_dsl(42, "photo-transform(min-scale=0.6, max-scale=3.0)")
+        .unwrap();
+
+    // Two-finger twist + pinch around center [0, 0]: Rotate ~ 45 deg, Scale ~ 1.5, Translate ~ (0, 0).
+    let twist = GestureScript::new().two_finger(
+        1,
+        2,
+        &[42],
+        [0.0, 0.0],
+        40.0,
+        60.0,
+        0.0,
+        std::f64::consts::FRAC_PI_4,
+        0.0,
+        0.2,
+        10,
+        true,
+    );
+    twist.run_runtime(&mut rt, &mut eng).unwrap();
+    eng.advance(1.5).unwrap();
+    let _ = eng.frame();
+    let scale = eng.value(42, Property::Scale).unwrap().x;
+    let rot_deg = eng.value(42, Property::Rotate).unwrap().x;
+    let tr = eng.value(42, Property::Translate).unwrap();
+    assert!(
+        scale > 1.35 && scale < 1.65,
+        "expected ~1.5 scale, got {scale}"
+    );
+    assert!(
+        rot_deg > 30.0 && rot_deg <= 46.0,
+        "expected positive rotation degrees, got {rot_deg}"
+    );
+    assert!(
+        tr.x.abs() < 5.0 && tr.y.abs() < 5.0,
+        "centered pinch+rotate should keep translate near (0,0), got {tr:?}"
+    );
+
+    // Two-finger pure translation (+50, 0) with tiny zoom: must NOT double-count pan delta.
+    let mut t = 2.0;
+    let hit = [42u64];
+    rt.step_down(
+        PointerSample {
+            pointer_id: 10,
+            phase: PointerPhase::Down,
+            x: -40.0,
+            y: 0.0,
+            time_s: t,
+            edge: EdgeDistances::default(),
+        },
+        &hit,
+        &mut eng,
+    )
+    .unwrap();
+    rt.step_down(
+        PointerSample {
+            pointer_id: 11,
+            phase: PointerPhase::Down,
+            x: 40.0,
+            y: 0.0,
+            time_s: t,
+            edge: EdgeDistances::default(),
+        },
+        &hit,
+        &mut eng,
+    )
+    .unwrap();
+    for step in 1..=10 {
+        t += 0.016;
+        let dx = 5.0 * step as f64;
+        let ds = 0.6 * step as f64;
+        rt.step(
+            PointerSample {
+                pointer_id: 10,
+                phase: PointerPhase::Move,
+                x: -40.0 + dx - ds,
+                y: 0.0,
+                time_s: t,
+                edge: EdgeDistances::default(),
+            },
+            &mut eng,
+        )
+        .unwrap();
+        rt.step(
+            PointerSample {
+                pointer_id: 11,
+                phase: PointerPhase::Move,
+                x: 40.0 + dx + ds,
+                y: 0.0,
+                time_s: t,
+                edge: EdgeDistances::default(),
+            },
+            &mut eng,
+        )
+        .unwrap();
+    }
+    let after_pan_x = eng.value(42, Property::Translate).unwrap().x;
+    assert!(
+        after_pan_x > 30.0 && after_pan_x < 60.0,
+        "2-finger pan+pinch must move ~50px (not double-counted ~100px), got {after_pan_x}"
+    );
 }

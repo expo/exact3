@@ -345,7 +345,7 @@ impl Table {
     ) -> Vec<Destination> {
         let url = canonical(location);
         let matched = match launch {
-            Some(launch) => launch.match_index(self, &url, true, visit),
+            Some(launch) => launch.match_index(self, &url, true, &mut visit),
             None => self.match_index_with(&url, &mut visit),
         };
         let Some((index, params)) = matched else {
@@ -353,6 +353,39 @@ impl Table {
         };
         let roots = launch.map_or_else(|| self.roots(), |_| Vec::new());
         let roots = launch.map_or(roots.as_slice(), |launch| launch.roots.as_slice());
+        // Honor E5 visible context (`_context=<tab_url>`) when it matches a declared tab root,
+        // seating the chain in that context tab instead of the route's default tab (LLP 1172.007 E5).
+        if !self.routes[index].notfound && !self.routes[index].tab {
+            let ctx_raw = exact_location::search_param_url(&url, "_context");
+            if !ctx_raw.is_empty() {
+                let ctx_url = canonical(&ctx_raw);
+                let ctx_matched = match launch {
+                    Some(launch) => launch.match_index(self, &ctx_url, true, &mut visit),
+                    None => self.match_index_with(&ctx_url, &mut visit),
+                };
+                if let Some((ctx_idx, ctx_params)) = ctx_matched {
+                    if self.routes[ctx_idx].tab && roots.contains(&ctx_idx) {
+                        let tab = self.routes[ctx_idx].name.clone();
+                        let ctx_route = &self.routes[ctx_idx];
+                        let leaf_route = &self.routes[index];
+                        return vec![
+                            Destination {
+                                name: ctx_route.name.clone(),
+                                url: ctx_url,
+                                tab: tab.clone(),
+                                params: ctx_params,
+                            },
+                            Destination {
+                                name: leaf_route.name.clone(),
+                                url,
+                                tab,
+                                params,
+                            },
+                        ];
+                    }
+                }
+            }
+        }
         let Some(root) = self.root_for(index, roots) else {
             return Vec::new();
         };

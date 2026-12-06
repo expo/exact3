@@ -61,7 +61,11 @@ fn same_error(diagnostic: &Value, error: &contract::CompileError) {
     assert_eq!(diagnostic["line"], error.span.line);
     assert_eq!(diagnostic["col"], error.span.col);
     assert_eq!(diagnostic["end_col"], error.span.end_col);
-    assert_eq!(diagnostic["related"], serde_json::json!([]));
+    let unreadable = usize::from(error.id == "contract-use-unreadable");
+    assert_eq!(
+        diagnostic["related"].as_array().map(Vec::len),
+        Some(unreadable)
+    );
 }
 
 #[test]

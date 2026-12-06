@@ -285,6 +285,9 @@ fn build_at(
         || origin.is_some()
         || resident.is_some()
         || !standalone_drawers.is_empty()
+        || compiled
+            .as_ref()
+            .is_some_and(|((plan, _), _, _)| swift_hooks::plan_uses_gestures(plan))
     {
         root().join("target/skelios")
     } else if let Some(directory) = prepared {
@@ -383,6 +386,7 @@ fn build_at(
     let mut nav_chrome = resident.is_some();
     let mut hrefs = resident.is_some();
     let mut viewport = resident.is_some();
+    let mut gestures = false;
     let navigation_acceptance = simulator
         && (matches!(app, "apple-navigation" | "navigation-inset-work")
             || app.starts_with("navigation-late-scroll-"));
@@ -528,6 +532,7 @@ fn build_at(
         if alerts || hrefs || canvas_field_events || field_keys || hover {
             sources.push(root().join("apple/swift/NativeInput.swift"));
         }
+        gestures = swift_hooks::plan_uses_gestures(&plan);
         native_hints |= crate::selection::native_hints(&plan)
             || scene_admission
             || alerts
@@ -537,7 +542,8 @@ fn build_at(
             || hrefs
             || viewport
             || field_policy
-            || hover;
+            || hover
+            || gestures;
         if alerts {
             sources.push(root().join("apple/swift/Dialogs.swift"));
         }
@@ -787,15 +793,13 @@ fn build_at(
             sources.push(root().join("apple/tool/tests/images/MixedChecks.swift"));
         }
         let ibex_carrier = app_dir.join("app.ibc").is_file();
-        if ibex_carrier {
-            header.push_str(swift_hooks::IBEX_CARRIER_C_HEADER);
-            sources.push(root().join("apple/swift/IbexCarrier.swift"));
-        }
-        let gestures = swift_hooks::plan_uses_gestures(&plan);
-        if gestures {
-            header.push_str(swift_hooks::GESTURE_BRIDGE_C_HEADER);
-            sources.push(root().join("apple/swift/GestureBridge.swift"));
-        }
+        swift_hooks::attach_optional_bridges(
+            ibex_carrier,
+            gestures,
+            &root(),
+            &mut header,
+            &mut sources,
+        );
         if test_identifiers {
             sources.push(root().join("apple/swift/TestIdentifiers.swift"));
         }
@@ -1264,29 +1268,16 @@ fn build_at(
         args.push(archive.display().to_string());
     } else if !reference {
         let target = catalogue::target(simulator);
-        let catalogue = if vectors && scene_admission {
-            "rust-vectors-admission"
-        } else if vectors && native_hints {
-            "rust-vectors-native"
-        } else if vectors && typography {
-            "rust-vectors-typography"
-        } else if vectors {
-            "rust-vectors"
-        } else if scene_admission {
-            "rust-admission"
-        } else if native_hints {
-            "rust-native"
-        } else if typography {
-            "rust-typography"
-        } else {
-            "rust"
-        };
-        let catalogue = if vectors && images {
-            format!("{catalogue}-images")
-        } else {
-            catalogue.into()
-        };
-        let archive = if let Some(origin) = &origin {
+        let catalogue = swift_hooks::scene_catalogue(
+            vectors,
+            scene_admission,
+            native_hints,
+            typography,
+            images,
+        );
+        let archive = if gestures {
+            swift_hooks::gesture_session_archive(target, &catalogue, piece)?
+        } else if let Some(origin) = &origin {
             let archive =
                 origin_product::archive(&out, target, &catalogue, piece, probe.is_some())?;
             origin_product::link(&mut args, &bundle, origin)?;

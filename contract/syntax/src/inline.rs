@@ -153,8 +153,8 @@ pub struct Instance {
     pub component: String,
     /// The instance whose view holds the use; `None` for the root.
     pub parent: Option<u32>,
-    /// The use site in the parent's view; the root's own span for the root.
-    pub span: crate::Span,
+    /// The call in the parent's view, when caller locations are requested.
+    pub span: Option<crate::Span>,
 }
 
 /// Expand the file's root: inline every use and lift every child's own
@@ -176,22 +176,36 @@ fn first((expanded, mut errors): (Expanded, Vec<SyntaxError>)) -> Result<Expande
     }
 }
 
+/// Expand a verification program with its declaration identities and no caller locations.
+pub fn expand_for_verification(file: &File) -> Result<Expanded, SyntaxError> {
+    first(expand_hygienic(file, false))
+}
+
 /// Expand, recording every use that cannot be expanded and going on: a use
 /// of an unknown component (or one nested too deeply) is left out, and a
 /// prop, provider, or derive it lacks reads as `?`, so what depends on it is
 /// a consequence the checker does not repeat. The expansion is complete only
 /// when no error is returned; a file without a component returns an empty
-/// expansion and a refusal. `mapped` keeps source provenance.
-pub fn expand_all(file: &File, mapped: bool) -> (Expanded, Vec<SyntaxError>) {
-    let (mut expanded, errors) = expand_with_sites(file, mapped, false, None);
+/// expansion and a refusal. Instance ownership is preserved for lowering.
+pub fn expand_all(file: &File, _mapped: bool) -> (Expanded, Vec<SyntaxError>) {
+    expand_hygienic(file, true)
+}
+
+fn expand_hygienic(file: &File, capture_callers: bool) -> (Expanded, Vec<SyntaxError>) {
+    let (mut expanded, errors) = expand_with_sites(file, capture_callers, false, None);
     hygiene(&mut expanded, file);
     (expanded, errors)
 }
 
 /// [`expand_all`] before [`hygiene`]: what the type pass checks, so a
 /// caller's own names are still the author's when a `let` is refused.
-pub fn expand_checked(file: &File, mapped: bool) -> (Expanded, Vec<SyntaxError>) {
-    expand_with_sites(file, mapped, false, None)
+pub fn expand_checked(file: &File, _mapped: bool) -> (Expanded, Vec<SyntaxError>) {
+    expand_with_sites(file, true, false, None)
+}
+
+/// Expand with ownership identities but without retaining component caller spans.
+pub fn expand_checked_for_verification(file: &File) -> (Expanded, Vec<SyntaxError>) {
+    expand_with_sites(file, false, false, None)
 }
 
 /// [`expand_all`] with every typed prop's and inject's argument ascribed
@@ -200,7 +214,7 @@ pub fn expand_checked(file: &File, mapped: bool) -> (Expanded, Vec<SyntaxError>)
 /// semantics' checker to judge. The plan compiler expands without it.
 /// Its calls are renamed apart as the plan's are ([`hygiene`]).
 pub fn expand_typed(file: &File) -> (Expanded, Vec<SyntaxError>) {
-    let (mut expanded, errors) = expand_with_sites(file, false, true, None);
+    let (mut expanded, errors) = expand_with_sites(file, true, true, None);
     hygiene(&mut expanded, file);
     (expanded, errors)
 }
@@ -211,6 +225,7 @@ pub fn expand_typed(file: &File) -> (Expanded, Vec<SyntaxError>) {
 pub fn expand_selective(
     file: &File,
     compiled: &BTreeSet<String>,
+    capture_callers: bool,
 ) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
     let (called, called_errors) = calls::expand_file(file);
     let mut called = called.into_owned();
@@ -236,7 +251,8 @@ pub fn expand_selective(
             ascribe_use_args(&mut c.view, &prop_tys);
         }
     }
-    let (mut expanded, mut errors) = expand_prepared(&called, false, false, Some(compiled));
+    let (mut expanded, mut errors) =
+        expand_prepared(&called, capture_callers, false, Some(compiled));
     ascribe_use_args(&mut expanded.root.view, &prop_tys);
     hygiene(&mut expanded, &called);
     let mut all = called_errors;
@@ -314,21 +330,21 @@ fn absent(span: crate::Span) -> Expr {
 
 fn expand_with_sites(
     file: &File,
-    capture_sites: bool,
+    capture_callers: bool,
     typed_props: bool,
     compiled: Option<&BTreeSet<String>>,
 ) -> (Expanded, Vec<SyntaxError>) {
     // Same-component calls first, each in its own component's scope (LLP
     // 1089 D7): lifting then substitutes caller and callee alike.
     let (called, mut called_errors) = calls::expand_file(file);
-    let (expanded, mut errors) = expand_prepared(&called, capture_sites, typed_props, compiled);
+    let (expanded, mut errors) = expand_prepared(&called, capture_callers, typed_props, compiled);
     called_errors.append(&mut errors);
     (expanded, called_errors)
 }
 
 fn expand_prepared(
     file: &File,
-    _capture_sites: bool,
+    capture_callers: bool,
     typed_props: bool,
     compiled: Option<&BTreeSet<String>>,
 ) -> (Expanded, Vec<SyntaxError>) {
@@ -420,15 +436,16 @@ fn expand_prepared(
         extra_mutations: Vec::new(),
         extra_tasks: Vec::new(),
         extra_persist: Vec::new(),
+        route_entry: None,
         instance: 0,
-        capture_sites: true,
+        capture_callers,
         typed_props,
         compiled,
         errors: Vec::new(),
         instances: vec![Instance {
             component: file.components[0].name.clone(),
             parent: None,
-            span: file.components[0].span,
+            span: None,
         }],
     };
     let none = BTreeMap::new();
@@ -536,9 +553,12 @@ struct Ctx<'a> {
     extra_tasks: Vec<Task>,
     /// Lifted child `persist` declarations from bounded sites (`LLP 1191` S4b).
     extra_persist: Vec<Persist>,
+    /// Active declarative route arm `(route_name, entry_var)` when inlining
+    /// inside an expanded `outlet` branch.
+    route_entry: Option<(String, String)>,
     /// The instantiation whose view is being inlined: 0 at the root.
     instance: u32,
-    capture_sites: bool,
+    capture_callers: bool,
     /// Ascribe every typed prop's and inject's argument (`expand_typed`).
     typed_props: bool,
     /// Components kept as `Node::Use` for compiled-once lowering.
@@ -570,9 +590,7 @@ impl Ctx<'_> {
     /// A fresh region tag.
     fn tag(&mut self) -> u32 {
         let tag = self.next_tag;
-        if self.capture_sites {
-            self.region_instances.insert(tag, self.instance);
-        }
+        self.region_instances.insert(tag, self.instance);
         self.next_tag += 1;
         tag
     }
@@ -637,7 +655,7 @@ fn inline_nodes(
                 ctx.instances.push(Instance {
                     component: name.clone(),
                     parent: Some(ctx.instance),
-                    span: *span,
+                    span: ctx.capture_callers.then_some(*span),
                 });
                 let args = args
                     .iter()
@@ -764,7 +782,11 @@ fn inline_nodes(
                 let tag = ctx.tag();
                 let sub_cond = subst_expr(cond, subst);
                 ctx.guards.push(sub_cond.clone());
+                let prev_route = routes::route_arm_match(cond).map(|m| ctx.route_entry.replace(m));
                 let then = ctx.in_arm(tag, 0, |ctx| inline_nodes(then, subst, ctx));
+                if let Some(prev) = prev_route {
+                    ctx.route_entry = prev;
+                }
                 ctx.guards.pop();
                 ctx.guards
                     .push(Expr::Unary(UnOp::Not, Box::new(sub_cond.clone()), *span));
@@ -970,16 +992,46 @@ fn rename_nodes(
 }
 
 // Style and surface names are syntax; only their conditions and arguments are values.
-fn map_attr_value(a: &Attr, mut f: impl FnMut(&Expr) -> Expr) -> Expr {
+enum AttrValue<'a> {
+    ClassChoice(&'a Expr, &'a Expr, &'a Expr, crate::Span),
+    SurfaceCall(&'a str, &'a [Expr], crate::Span),
+    Syntax,
+    Value(&'a Expr),
+}
+
+fn attr_value(a: &Attr) -> AttrValue<'_> {
     match (a.name.as_str(), &a.value) {
         ("class", Expr::Ternary(cond, yes, no, span)) => {
-            Expr::Ternary(Box::new(f(cond)), yes.clone(), no.clone(), *span)
+            AttrValue::ClassChoice(cond, yes, no, *span)
         }
-        ("surface", Expr::Call(name, args, span)) => {
-            Expr::Call(name.clone(), args.iter().map(f).collect(), *span)
+        ("surface", Expr::Call(name, args, span)) => AttrValue::SurfaceCall(name, args, *span),
+        ("class" | "surface", _) => AttrValue::Syntax,
+        (_, e) => AttrValue::Value(e),
+    }
+}
+
+/// Expressions read by an attribute, excluding syntax such as class names.
+pub fn attribute_values(a: &Attr) -> &[Expr] {
+    match attr_value(a) {
+        AttrValue::ClassChoice(value, ..) | AttrValue::Value(value) => std::slice::from_ref(value),
+        AttrValue::SurfaceCall(_, args, _) => args,
+        AttrValue::Syntax => &[],
+    }
+}
+
+fn map_attr_value(a: &Attr, mut f: impl FnMut(&Expr) -> Expr) -> Expr {
+    match attr_value(a) {
+        AttrValue::ClassChoice(cond, yes, no, span) => Expr::Ternary(
+            Box::new(f(cond)),
+            Box::new(yes.clone()),
+            Box::new(no.clone()),
+            span,
+        ),
+        AttrValue::SurfaceCall(name, args, span) => {
+            Expr::Call(name.into(), args.iter().map(f).collect(), span)
         }
-        ("class" | "surface", e) => e.clone(),
-        (_, e) => f(e),
+        AttrValue::Syntax => a.value.clone(),
+        AttrValue::Value(e) => f(e),
     }
 }
 

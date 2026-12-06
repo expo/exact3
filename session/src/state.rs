@@ -11,8 +11,9 @@ mod between;
 mod replies;
 #[path = "selection.rs"]
 mod selection;
+mod style;
 use crate::abandoned::{Abandoned, AbandonedStore};
-use between::Between;
+use between::{Between, SourceEdit};
 use exact_engine_api::{
     Answered, Arrival, CallFailure, CapabilityInfo, Cause, Engine, Event, Question, Reply, Ticket,
     Turn, Verdict, Viewport, Work,
@@ -145,6 +146,46 @@ impl<C: Clone> Books<C> {
         work.map(seen).collect()
     }
 }
+/// A mount's plan node and optional shared use occupy one key. The low word is
+/// zero for a plain node. The wire record is projected when a reader asks for it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct MountKey {
+    address: u64,
+    keys: Vec<String>,
+}
+
+/// What one journal entry mounted and unmounted, and whether it ended its request.
+pub(super) type Mounts = (Vec<MountKey>, Vec<MountKey>, bool);
+
+fn delta(before: &BTreeSet<MountKey>, now: &BTreeSet<MountKey>) -> Mounts {
+    (
+        now.difference(before).cloned().collect(),
+        before.difference(now).cloned().collect(),
+        true,
+    )
+}
+
+impl MountKey {
+    pub(super) fn new(site: u64, use_id: Option<u32>, keys: Vec<String>) -> Self {
+        let site = u32::try_from(site).expect("a mounted plan node has a u32 ordinal");
+        let use_id = use_id.map_or(0, |id| {
+            id.checked_add(1).expect("a plan has fewer than 2^32 uses")
+        });
+        Self {
+            address: (u64::from(site) << 32) | u64::from(use_id),
+            keys,
+        }
+    }
+
+    pub(super) fn record(self) -> Mount {
+        Mount {
+            site: self.address >> 32,
+            use_id: (self.address as u32).checked_sub(1),
+            keys: self.keys,
+        }
+    }
+}
+
 #[derive(Clone)]
 enum TrackedFile {
     /// Bytes before the session's first edit and after its last edit.
@@ -195,6 +236,10 @@ pub(crate) struct State<E: Engine> {
     generation_seed: Option<tests::GenerationSeed>,
     #[cfg(test)]
     authorization_counts: std::cell::Cell<[usize; 4]>,
+    #[cfg(test)]
+    pub(super) selection_work: std::cell::Cell<[usize; 3]>,
+    #[cfg(test)]
+    pub(super) seed_selection_rescan: bool,
     /// Released and cancelled since an engine client's last take.
     work: Vec<Seen>,
     test_work: Option<Vec<Seen>>,
@@ -203,9 +248,10 @@ pub(crate) struct State<E: Engine> {
     name: String,
     /// `revisions[n]`: the revisions when the journal's entry `n` was taken; `seen` now.
     revisions: Vec<Revisions>,
-    /// `mounts[n]`: the nodes journal entry `n` mounted and unmounted; `shown` the scene now.
-    pub(super) mounts: Vec<(Vec<Mount>, Vec<Mount>)>,
-    shown: std::collections::BTreeSet<Mount>,
+    /// `mounts[n]`: the nodes journal entry `n` mounted and unmounted, and whether it ended
+    /// the request its scene change is cited to; `shown` the scene now.
+    pub(super) mounts: Vec<Mounts>,
+    shown: std::collections::BTreeSet<MountKey>,
     seen: Revisions,
     /// Calls released and not yet handed to the carrier.
     asked: Vec<Ticket>,
@@ -262,6 +308,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             cancelled,
             name,
             revisions: vec![],
+            #[cfg(test)]
+            selection_work: std::cell::Cell::new([0; 3]),
+            #[cfg(test)]
+            seed_selection_rescan: false,
             mounts: vec![],
             shown: Default::default(),
             seen: Revisions::default(),
@@ -475,6 +525,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::Why(subject) => return Ok(Answer::Why(self.why(&subject).map(Box::new))),
             Op::Calls => Answer::Calls(self.calls()),
             Op::Mounted(sites) => Answer::Mounted(self.engine.mounted(&sites)),
+            Op::MountedAt(at) => self.locate_mounted(at, "")?,
+            Op::MountedAtRevision {
+                place,
+                source_revision,
+            } => self.locate_mounted(place, &source_revision)?,
             Op::Style { test_id, property } => return self.style(&test_id, &property),
             Op::Studio { .. }
             | Op::Wait { .. }
@@ -526,7 +581,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.journal_call_at(op, None);
     }
 
-    fn journal_call_at(&mut self, op: Op, selected: Option<exact_session_host::selection::Place>) {
+    fn journal_call_at(&mut self, op: Op, source: Option<SourceEdit>) {
         let edit = matches!(
             op,
             Op::SetStyle { .. } | Op::Sync(Question::SetToken { .. })
@@ -536,7 +591,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             format!("engine-{}", self.edit_serial)
         });
         self.between
-            .push((self.journal.len(), Between::Call { op, edit, selected }));
+            .push((self.journal.len(), Between::Call { op, edit, source }));
     }
 
     fn last_edit(&self) -> String {
@@ -686,8 +741,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             let now = self.scene();
             let before = std::mem::replace(&mut self.shown, now);
             if let Some(last) = self.mounts.last_mut() {
-                last.0 = self.shown.difference(&before).cloned().collect();
-                last.1 = before.difference(&self.shown).cloned().collect();
+                *last = delta(&before, &self.shown);
             }
         }
         self.test_work
@@ -698,13 +752,22 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.asked.extend(calls);
     }
     /// The identity of every node of the engine's scene.
-    fn scene(&self) -> BTreeSet<Mount> {
-        let mounts = self.engine.scene().into_iter();
-        let mount = |m: exact_engine_api::Mounted| Mount {
-            site: m.site,
-            keys: m.keys.unwrap_or_default(),
-        };
-        mounts.map(mount).collect()
+    fn scene(&self) -> BTreeSet<MountKey> {
+        Self::scene_of(&self.engine)
+    }
+
+    fn scene_of(engine: &E) -> BTreeSet<MountKey> {
+        if let Some(plain) = engine.plain_mounts() {
+            return plain
+                .into_iter()
+                .map(|(site, keys)| MountKey::new(site, None, keys))
+                .collect();
+        }
+        engine
+            .scene()
+            .into_iter()
+            .map(|m| MountKey::new(m.site, m.use_id, m.keys.unwrap_or_default()))
+            .collect()
     }
     /// The calls released since the last take, for the carrier.
     pub fn take_asked(&mut self) -> Vec<Asked> {
@@ -925,35 +988,6 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
         rebuilt
     }
-    /// The source as opened with each typed edit before between-turn call `cursor` applied.
-    fn source_at(&self, opened: &[u8], cursor: usize) -> Result<Vec<u8>, String> {
-        let mut text = String::from_utf8_lossy(opened).into_owned();
-        for (_, entry) in &self.between[..cursor] {
-            if let Between::Call {
-                op:
-                    Op::SetStyle {
-                        test_id,
-                        property,
-                        value,
-                    },
-                selected,
-                ..
-            } = entry
-            {
-                let edited = match selected {
-                    Some(place) => crate::edit::replay_at(&text, place, test_id, property, value),
-                    None => {
-                        crate::edit::apply(&text, test_id, property, value).map(|(after, _)| after)
-                    }
-                };
-                let refused = |r: crate::edit::Refusal| {
-                    format!("a typed edit replays refused: {}", r.message())
-                };
-                text = edited.map_err(refused)?;
-            }
-        }
-        Ok(text.into_bytes())
-    }
     pub(super) fn check_saved_design(&self) -> Result<(), String> {
         if let Some((path, (_, written))) = self.design.as_ref().zip(self.kept.as_ref()) {
             if std::fs::read(path).ok().as_ref() != Some(written) {
@@ -964,117 +998,6 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
         }
         Ok(())
-    }
-
-    /// A typed edit prepares a replay against the checked text. The source writer and
-    /// the replacement engine take effect once the candidate reproduces the journal.
-    fn set_style(
-        &mut self,
-        op: Op,
-        selected: Option<crate::edit::SelectedSite>,
-        expect: Option<&str>,
-    ) -> Result<api::EditedStyle, Box<exact_diag::Diagnostic>> {
-        let Op::SetStyle {
-            test_id,
-            property,
-            value,
-        } = &op
-        else {
-            unreachable!("only a typed edit is set here")
-        };
-        let refused = |reason: crate::edit::Refusal| Err(Box::new(reason.diagnostic()));
-        let compile = |reason: String| refused(crate::edit::Refusal::Compile(reason));
-        let Some(app) = self.app.clone() else {
-            return compile(
-                "the session acts for no app directory, so it holds no source to edit".into(),
-            );
-        };
-        if let Err(error) = self.check_saved_design() {
-            return compile(error);
-        }
-        let target = crate::edit::StyleTarget {
-            test_id,
-            place: selected.as_ref().map(|site| &site.place),
-            expect,
-            revision: selected.as_ref().map(|site| site.revision.as_str()),
-        };
-        let edit = match crate::edit::check_target(&app, target, property, value, None) {
-            Ok(edit) => edit,
-            Err(r) => return refused(r),
-        };
-        let place = edit.place();
-        let range = crate::authored::Shift::range(&edit.before, edit.at);
-        let shift = crate::authored::Shift::new("app.contract", &edit.before, &edit.after, range);
-        let staged = match crate::edit::stage(&edit) {
-            Ok(staged) => staged,
-            Err(error) => return compile(error),
-        };
-        let texts = vec![(edit.path.clone(), edit.after.clone())];
-        let only_token_edits = self
-            .between
-            .iter()
-            .filter_map(|(_, record)| record.call())
-            .all(|op| {
-                !matches!(
-                    op,
-                    Op::Studio {
-                        op: exact_studio::api::Op::Edit { .. },
-                        ..
-                    }
-                )
-            });
-        let saved_design = match (&self.design, &self.kept) {
-            (Some(path), Some((opened, _))) if only_token_edits => {
-                match String::from_utf8(opened.clone()) {
-                    Ok(text) => Some((path.clone(), text)),
-                    Err(error) => {
-                        return compile(format!("Read the opening app.forma: {error}"));
-                    }
-                }
-            }
-            _ => None,
-        };
-        let replayed = contract::with_contract_texts(texts, || {
-            let replay_design = saved_design.is_some();
-            let rebuild = || {
-                self.rebuild(
-                    self.journal.len(),
-                    self.between.len(),
-                    None,
-                    Some((staged, replay_design)),
-                )
-            };
-            if let Some((path, text)) = saved_design {
-                contract::with_design_text(&path, text, rebuild)
-            } else {
-                rebuild()
-            }
-        });
-        if let Err(error) = replayed {
-            return compile(error.message);
-        }
-        self.source = Some(match self.source.take() {
-            None => TrackedFile::UnchangedOutside {
-                opened: edit.before.into_bytes(),
-                written: edit.after.into_bytes(),
-            },
-            Some(TrackedFile::UnchangedOutside { opened, written })
-                if edit.before.as_bytes() == written.as_slice() =>
-            {
-                TrackedFile::UnchangedOutside {
-                    opened,
-                    written: edit.after.into_bytes(),
-                }
-            }
-            Some(_) => TrackedFile::ExternallyChanged,
-        });
-        self.journal_call_at(op, selected.map(|site| site.place));
-        self.source_shifts.push((self.between.len(), shift));
-        Ok(api::EditedStyle {
-            diff: edit.diff,
-            edit: self.last_edit(),
-            place,
-        })
     }
 
     /// The journal's turns and between-turn calls checkpoint `id` names, if it is on it.
@@ -1113,7 +1036,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             .as_ref()
             .is_none_or(|(_, replay_design)| *replay_design);
         let was = self.engine.turns(0);
-        let (mut fresh, mut books, mut seen) =
+        let (mut fresh, mut books, mut seen, mounts) =
             self.replay(n, cursor, replay_design, &was).map_err(not)?;
         let now = fresh.turns(0);
         let (prefix, suffix) = was.split_at(n.min(was.len()));
@@ -1201,7 +1124,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
         (self.engine, self.books) = (fresh, books);
         self.state_schema = None;
-        self.mounts.truncate(n);
+        // Mounts are cited by the rebuilt plan's sites and uses, which a source change renumbers.
+        self.mounts = mounts;
         self.shown = self.scene();
         self.journal.truncate(n);
         self.between.truncate(cursor);
@@ -1227,7 +1151,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         cursor: usize,
         replay_design: bool,
         original_turns: &[Turn],
-    ) -> Result<(E, Books<E::Capability>, Revisions), String> {
+    ) -> Result<(E, Books<E::Capability>, Revisions, Vec<Mounts>), String> {
         #[cfg(test)]
         let cursor = if self.ignore_cursor {
             self.between.len()
@@ -1237,6 +1161,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let (mut engine, mut books, mut seen) =
             ((self.make)()?, Books::new(), Revisions::default());
         let (mut taken, mut applied) = (None::<exact_engine_api::Acknowledgement>, None);
+        let (mut mounts, mut shown) = (Vec::with_capacity(n), BTreeSet::new());
         for i in 0..=n {
             for (_, record) in self.between[..cursor].iter().filter(|(at, _)| *at == i) {
                 let Some(op) = record.call() else {
@@ -1341,8 +1266,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 }
             }
             books.take(&mut engine, None);
+            mounts.push(match self.mounts.get(i) {
+                Some((.., true)) => {
+                    let before = std::mem::replace(&mut shown, Self::scene_of(&engine));
+                    delta(&before, &shown)
+                }
+                _ => Mounts::default(),
+            });
         }
-        Ok((engine, books, seen))
+        Ok((engine, books, seen, mounts))
     }
     pub(super) fn check_state_schema(
         &mut self,
@@ -1386,7 +1318,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         let between = |op| Between::Call {
                             op,
                             edit: None,
-                            selected: None,
+                            source: None,
                         };
                         self.between
                             .push((self.journal.len(), between(Op::TakeRevision)));

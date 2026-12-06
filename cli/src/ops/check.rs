@@ -1,6 +1,6 @@
 //! `exact check`: save-time Contract parser/lowering diagnostics, P15 editor grammar
 //! generation, and plan equivalence / OTA compatibility / hot-edit classification
-//! (LLP 1209.009 D3, LLP 1035.005.003, LLP 1216.000 D6).
+//! (LLP 1209.009 D3, LLP 1035.005.003, LLP 1217.000 D6).
 
 use exact_diag::{ids, Diagnostic};
 use exact_op::{Outcome, Request};

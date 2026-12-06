@@ -1433,3 +1433,5 @@ mod reader;
 
 #[path = "state/abort_tests.rs"]
 mod abort_tests;
+#[path = "state_tests/compiled_argument_tests.rs"]
+mod compiled_argument_tests;

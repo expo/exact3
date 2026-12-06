@@ -1,5 +1,5 @@
 //! Single `P15` source of truth for Contract's top-level declarations, component sections,
-//! and unified CST + AST parsing (`LLP 1216.000` D1/D2).
+//! and unified CST + AST parsing (`LLP 1217.000` D1/D2).
 //!
 //! Both the recursive-descent parser ([`crate::parser`]), the lossless CST ([`crate::cst`]),
 //! and the vocabulary package boundary ([`contract_lower::vocab_packages`]) classify
@@ -160,7 +160,7 @@ pub const SECTION_KEYWORDS: &[(&str, SectionKind)] = &[
     ("never", SectionKind::Property),
 ];
 
-/// Built-in non-core vocabulary package specifiers (`LLP 1216.000` D2 §1, `P9`).
+/// Built-in non-core vocabulary package specifiers (`LLP 1217.000` D2 §1, `P9`).
 pub const VOCAB_PACKAGES: &[&str] = &[
     "exact/svg",
     "exact/audio",

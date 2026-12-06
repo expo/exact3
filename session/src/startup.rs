@@ -27,7 +27,8 @@ pub fn start_app_with_data(
     carrying: Carrying,
     data: Option<PathBuf>,
 ) -> Result<Started, String> {
-    start_chosen(dir, app, (hosts, None, None, data), carrying, app_calls)
+    let options = (hosts, None, None, data, CompileMode::Development);
+    start_chosen(dir, app, options, carrying, app_calls)
 }
 
 /// [`start_app`], serving `verify` with `verifier`.
@@ -42,7 +43,7 @@ pub fn start_app_verifying(
         let app = app.expect("app session");
         let carriers = carrying.into();
         let start = (carriers.select_startup)(app)?;
-        let plan = prepare(app, None, &carriers)?;
+        let plan = prepare(app, None, CompileMode::Development, &carriers)?;
         Ok(move |begun, ready| start(begun, ready, verifier, carriers, plan))
     })
 }
@@ -52,14 +53,24 @@ pub(super) enum AppPlan {
     Collection(PreparedCollection),
 }
 
-fn prepare(app: &Path, data: Option<PathBuf>, carriers: &AppCarriers) -> Result<AppPlan, String> {
-    match contract::compile_path_mapped(&app.join("app.contract")) {
+fn prepare(
+    app: &Path,
+    data: Option<PathBuf>,
+    mode: CompileMode,
+    carriers: &AppCarriers,
+) -> Result<AppPlan, String> {
+    let entry = app.join("app.contract");
+    let compiled = match mode {
+        CompileMode::Development => contract::compile_path_mapped(&entry),
+        CompileMode::Verification => contract::compile_path_for_verification(&entry),
+    };
+    match compiled {
         Ok((plan, map)) => Ok(AppPlan::Ordinary(plan, map)),
         Err(error) if error.id == "lower-collection-port" => {
             let compile = carriers
                 .prepare_collection
                 .ok_or(carried::COLLECTION_LINK)?;
-            Ok(AppPlan::Collection(compile(app, data)?))
+            Ok(AppPlan::Collection(compile(app, data, mode)?))
         }
         Err(error) => Err(error.to_string()),
     }
@@ -72,10 +83,19 @@ pub(super) fn start_process_app(
     carriers: AppCarriers,
     plan: AppPlan,
 ) {
-    start_process(begun, ready, verifier, None, carriers, plan, app_calls);
+    start_process(
+        begun,
+        ready,
+        verifier,
+        None,
+        CompileMode::Development,
+        carriers,
+        plan,
+        app_calls,
+    );
 }
 
-fn app_calls(plain: &Interim, _: &Path) -> bool {
+pub(super) fn app_calls(plain: &Interim, _: &Path) -> bool {
     !plain.own_app_sources().is_empty()
 }
 
@@ -83,26 +103,26 @@ fn app_calls(plain: &Interim, _: &Path) -> bool {
 pub(super) fn start_chosen(
     dir: &Path,
     app: &Path,
-    (hosts, verifier, faults, data): Chosen,
+    (hosts, verifier, faults, data, mode): Chosen,
     carrying: Carrying,
     calls: fn(&Interim, &Path) -> bool,
 ) -> Result<Started, String> {
     begin_prepared(Some(app), dir, hosts, move |app| {
         let carriers = carrying.into();
-        let plan = prepare(app.expect("app session"), data, &carriers)?;
-        Ok(
-            move |begun, ready| {
-                start_process(begun, ready, verifier, faults, carriers, plan, calls)
-            },
-        )
+        let plan = prepare(app.expect("app session"), data, mode, &carriers)?;
+        Ok(move |begun, ready| {
+            start_process(begun, ready, verifier, faults, mode, carriers, plan, calls)
+        })
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start_process(
     mut begun: Begun,
     ready: Ready,
     verifier: Option<Verifier>,
     faults: Option<test_faults::Faults>,
+    mode: CompileMode,
     carriers: AppCarriers,
     plan: AppPlan,
     calls: fn(&Interim, &Path) -> bool,
@@ -111,6 +131,7 @@ fn start_process(
     drop(carriers.module);
     begun.verifier = verifier;
     begun.test_faults = faults;
+    begun.compile_mode = mode;
     let (plan, map) = match plan {
         AppPlan::Ordinary(plan, map) => (plan, map),
         AppPlan::Collection(prepared) => {
@@ -138,7 +159,7 @@ fn start_process(
     if !calls(&plain, &app) {
         drop(compiled);
         let _ = ready.send(Ok(()));
-        return begun.run(plain, Box::new(move || interim(&app)), None);
+        return begun.run(plain, Box::new(move || mode.engine(&app)), None);
     }
     drop(plain);
     let engine = match Calling::<AppSources>::compiled(&compiled, session) {
@@ -148,7 +169,8 @@ fn start_process(
     drop(compiled);
     let carried = carry((carriers.process)(&app), begun.tell.clone());
     let _ = ready.send(Ok(()));
-    begun.run(engine, Box::new(move || calling(&app)), Some(carried))
+    let make = move || Calling::<AppSources>::compiled(&mode.compiled(&app)?, identity(&app));
+    begun.run(engine, Box::new(make), Some(carried))
 }
 
 /// What a session starts with besides its app: hosts, verifier, test faults, data directory.
@@ -157,4 +179,5 @@ type Chosen = (
     Option<Verifier>,
     Option<test_faults::Faults>,
     Option<PathBuf>,
+    CompileMode,
 );

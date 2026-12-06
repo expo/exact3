@@ -1,5 +1,5 @@
 //! Typechecking for parameterized `style Name(params)` declarations and composable
-//! `style=[base, cond ? on : none]` element references (`LLP 1216.000` D5 §3).
+//! `style=[base, cond ? on : none]` element references (`LLP 1217.000` D5 §3).
 
 use super::{checks, err, infer, records, Ref, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, File, Span};
@@ -139,7 +139,7 @@ fn check_call(
     Ok(())
 }
 
-/// Typecheck `none` or `cond ? actA : actB` in a handler attribute (`LLP 1216.000` D5 §5).
+/// Typecheck `none` or `cond ? actA : actB` in a handler attribute (`LLP 1217.000` D5 §5).
 pub(crate) fn check_conditional_handler(
     attr: &str,
     value: &Expr,

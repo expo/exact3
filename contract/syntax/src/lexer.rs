@@ -660,7 +660,7 @@ impl Lexer {
 }
 
 /// Strip leading newline and common indentation from a multiline string or template
-/// (`LLP 1216.000` D1 §2). Single-line contents are returned untouched.
+/// (`LLP 1217.000` D1 §2). Single-line contents are returned untouched.
 fn dedent_multiline(raw: &str) -> String {
     let Some(rest) = raw.strip_prefix("\r\n").or_else(|| raw.strip_prefix('\n')) else {
         return raw.to_string();

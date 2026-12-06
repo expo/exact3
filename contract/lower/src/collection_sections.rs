@@ -1,4 +1,4 @@
-//! Multi-section virtualized `list` lowering (`LLP 1216.000` D5 §7).
+//! Multi-section virtualized `list` lowering (`LLP 1217.000` D5 §7).
 //!
 //! When a `list(virtualized=true)` contains headers, footers, conditional empty/loading/error
 //! blocks, or multiple keyed `for` loops alongside at least one `for`, lower the sections into

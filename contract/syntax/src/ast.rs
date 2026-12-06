@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, HashMap};
 mod collections;
 pub(crate) use collections::CollectionSyntax;
 pub use collections::{
-    CollectionDecl, CollectionFieldPath, CollectionOp, CollectionWrite, ServedForm, ServedFrom,
-    SourceForm, SourceWord, COMPOSITE_KEY,
+    CollectionDecl, CollectionFieldPath, CollectionForm, CollectionOp, CollectionPartition,
+    CollectionWrite, ServedFrom, SourceForm, SourceWord, COMPOSITE_KEY,
 };
 #[path = "ast_methods.rs"]
 mod ast_methods;
@@ -35,7 +35,8 @@ pub struct NameSpans {
 pub(crate) struct ExpressionRanges(pub(crate) HashMap<u32, Vec<(Span, Span)>>);
 
 impl NameSpans {
-    pub(crate) fn expression(&self, expr: &Expr) -> Option<(Span, Span)> {
+    /// The complete authored extent, including operators and parentheses.
+    pub fn expression(&self, expr: &Expr) -> Option<(Span, Span)> {
         let site = expr.site();
         let index = expr.expression_id()?.get() as usize - 1;
         self.expressions.0.get(&site.source_id)?.get(index).copied()
@@ -177,11 +178,11 @@ pub struct File {
     pub fns: Vec<FnDecl>,
     /// `source` declarations (LLP 1162.001): the root file's only.
     pub sources: Vec<SourceDecl>,
-    /// Unified replicated `operation` declarations (`LLP 1203.002`, `LLP 1216.000` F4).
+    /// Unified replicated `operation` declarations (`LLP 1203.002`, `LLP 1217.000` F4).
     pub operations: Vec<OperationDecl>,
-    /// Explicit `app Name` root declaration span, when present (`LLP 1216.000` D2).
+    /// Explicit `app Name` root declaration span, when present (`LLP 1217.000` D2).
     pub explicit_app: Option<Span>,
-    /// Imported built-in vocabulary packages (`use "exact/svg"`, etc., `LLP 1216.000` D2).
+    /// Imported built-in vocabulary packages (`use "exact/svg"`, etc., `LLP 1217.000` D2).
     pub vocab_imports: Vec<String>,
     /// Native modules' sources and sends, read from packages (LLP 1133.001).
     pub modules: Vec<crate::ModuleDecl>,
@@ -406,7 +407,7 @@ pub struct SourceLine {
     pub span: Span,
 }
 
-/// A unified replicated `operation Name(params...)` declaration (`LLP 1203.002`, `LLP 1216.000` F4).
+/// A unified replicated `operation Name(params...)` declaration (`LLP 1203.002`, `LLP 1217.000` F4).
 #[derive(Debug, Clone, PartialEq)]
 pub struct OperationDecl {
     /// Operation name.
@@ -491,7 +492,7 @@ impl UseName {
 pub struct StyleDecl {
     /// The name.
     pub name: String,
-    /// Optional parameters (`style optionChip(active: bool)`, `LLP 1216.000` D5 §3).
+    /// Optional parameters (`style optionChip(active: bool)`, `LLP 1217.000` D5 §3).
     pub params: Vec<Param>,
     /// The rows, as attributes (literal for unparameterized styles, expressions when parameterized).
     pub attrs: Vec<Attr>,
@@ -580,7 +581,7 @@ pub struct Field {
     pub name: String,
     /// Type.
     pub ty: TypeExpr,
-    /// Optional default expression (`LLP 1216.000` D5 §2).
+    /// Optional default expression (`LLP 1217.000` D5 §2).
     pub default: Option<Expr>,
     /// Where.
     pub span: Span,
@@ -600,9 +601,9 @@ pub enum TypeExpr {
     List(Box<TypeExpr>, Span),
     /// `T[N]`, a list of at most `N` items.
     BoundedList(Box<TypeExpr>, std::num::NonZeroU32, Span),
-    /// Deterministic insertion-order finite map `Map<K, V>` (`LLP 1216.000` D5 §1).
+    /// Deterministic insertion-order finite map `Map<K, V>` (`LLP 1217.000` D5 §1).
     Map(Box<TypeExpr>, Box<TypeExpr>, Span),
-    /// Deterministic insertion-order finite set `Set<T>` (`LLP 1216.000` D5 §1).
+    /// Deterministic insertion-order finite set `Set<T>` (`LLP 1217.000` D5 §1).
     Set(Box<TypeExpr>, Span),
 }
 impl TypeExpr {
@@ -632,7 +633,7 @@ impl TypeExpr {
         }
     }
 }
-/// A compile-time route/component budget (`LLP 1216.000` D6): checked over Plan reachability
+/// A compile-time route/component budget (`LLP 1217.000` D6): checked over Plan reachability
 /// with `P19` causal blame, emitting 0 B to the Plan (`P9`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BudgetDecl {
@@ -685,7 +686,7 @@ pub struct Component {
     /// `tool` lines (LLP 1111 D2), the root's only.
     pub tools: Vec<crate::tool::Tool>,
     /// Compile-time route/component budgets (`budget(js=0, timers=0, requests<=N, offline=true)`,
-    /// `LLP 1216.000` D6). Erased from runtime Plan (`P9`).
+    /// `LLP 1217.000` D6). Erased from runtime Plan (`P9`).
     pub budgets: Vec<BudgetDecl>,
     /// Erased component-level `requires <expr>` preconditions (LLP 1196 D3b).
     pub requires: Vec<RequiresClause>,
@@ -821,14 +822,14 @@ pub struct MutationDecl {
 /// How a mutation's sends overlap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MutationMode {
-    /// Newest/latest wins (LLP 1016 §4, LLP 1216.000 D4).
+    /// Newest/latest wins (LLP 1016 §4, LLP 1217.000 D4).
     #[default]
     Newest,
     /// `queue`: FIFO serialized sends (LLP 1092 D1).
     Queue,
     /// `parallel`: concurrent sends (LLP 1161.000 D1).
     Parallel,
-    /// `drop`: ignore new sends while in flight (LLP 1216.000 D4).
+    /// `drop`: ignore new sends while in flight (LLP 1217.000 D4).
     Drop,
 }
 /// A typed parameter (`props` entry or action parameter).
@@ -838,7 +839,7 @@ pub struct Param {
     pub name: String,
     /// Type, when written (action parameters may omit it).
     pub ty: Option<TypeExpr>,
-    /// Optional default expression (`LLP 1216.000` D1/D3).
+    /// Optional default expression (`LLP 1217.000` D1/D3).
     pub default: Option<Expr>,
     /// Where.
     pub span: Span,

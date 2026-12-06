@@ -490,7 +490,10 @@ impl Held {
                 let record = Self::replay_record(event, &released)?;
                 let receipt = match event {
                     Sent::Styled(_, _, Some(place)) => {
-                        JournalReceipt::keep(host.replay_style_at(record, place))
+                        match undo::argument_splice(&self.edits, i) {
+                            Some(splice) => JournalReceipt::keep(host.send_inverse(record, splice)),
+                            None => JournalReceipt::keep(host.replay_style_at(record, place)),
+                        }
                     }
                     Sent::Inverse(_, index) => JournalReceipt::keep(
                         host.send_inverse(record, &self.edits[*index].saved().splice),

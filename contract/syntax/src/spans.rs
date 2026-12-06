@@ -112,7 +112,8 @@ macro_rules! structs {
 structs! {
     NameSpans { extents, names, sources, expressions, collections }
     CollectionSyntax { declarations, writes, reads }
-    CollectionDecl { name, shape, shape_span, key, key_kw_span, second_key, order, descending, order_served, order_span, span, origin_span, served, key_span, field_paths }
+    CollectionDecl { name, shape, shape_span, key, key_kw_span, second_key, order, descending, order_served, order_span, span, origin_span, served, partition, key_span, field_paths }
+    CollectionPartition { span }
     CollectionFieldPath { field, field_span, pointer, pointer_span }
     ServedFrom { source, span, arguments }
     CollectionWrite { action, target, target_span, op, op_span, result }

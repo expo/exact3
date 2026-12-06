@@ -301,7 +301,7 @@ fn call_value(
         }
         Stdlib::Max => Value::Number(js_max(num(0)?, num(1)?)),
         Stdlib::Min => Value::Number(js_min(num(0)?, num(1)?)),
-        // @ref LLP 1216.000 D5 — JS Math.pow / Math.sqrt IEEE-754 parity.
+        // @ref LLP 1217.000 D5 — JS Math.pow / Math.sqrt IEEE-754 parity.
         Stdlib::Pow => {
             let (a, b) = (num(0)?, num(1)?);
             let out = if b.is_nan() {

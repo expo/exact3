@@ -1328,14 +1328,35 @@
       }
     },
     "auth": {
-      "description": "Signing in through the system browser (LLP 1069.006): the scope the client-metadata documents name.",
-      "type": "object",
-      "properties": {
-        "scope": {
-          "type": "string"
+      "description": "System browser sign-in. Scope-only configuration names the scope in client metadata. OAuth with PKCE selects its endpoints, callback and kept secret.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "scope": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "issuer", "authorizationEndpoint", "tokenEndpoint", "clientId", "scopes", "callback", "secret"],
+          "properties": {
+            "kind": { "enum": ["oauth2-pkce"] },
+            "issuer": { "$ref": "#/$defs/pkceEndpoint" },
+            "authorizationEndpoint": { "$ref": "#/$defs/pkceEndpoint" },
+            "tokenEndpoint": { "$ref": "#/$defs/pkceEndpoint" },
+            "clientId": { "type": "string", "minLength": 1 },
+            "scopes": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "pattern": "^[^\\s\\u0085]+(?![\\s\\S])" }
+            },
+            "callback": { "type": "string", "pattern": "^[A-Za-z](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+:/[^/#\\\\\\s\\x00-\\x1f\\x7f-\\x9f][^#\\\\\\s\\x00-\\x1f\\x7f-\\x9f]*(?![\\s\\S])", "x-hint": "use a private-use reverse-DNS scheme and a nonempty path, such as com.example.app:/oauth" },
+            "secret": { "type": "string", "pattern": "^(?!exact\\.presence\\.)(?!\\.+(?![\\s\\S]))[a-z0-9._-]{1,64}(?![\\s\\S])", "x-hint": "use a valid secret.keep name of 1–64 lowercase letters, digits, dots, underscores or hyphens" }
+          },
+          "additionalProperties": false
         }
-      },
-      "additionalProperties": false
+      ]
     },
     "env": {
       "type": "array",
@@ -1495,6 +1516,7 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "pkceEndpoint": { "type": "string", "pattern": "^(?:[Hh][Tt][Tt][Pp][Ss]://[^/?#@*\"\\x27\\\\\\s\\x00-\\x1f\\x7f-\\x9f]+|[Hh][Tt][Tt][Pp]://(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]*)?)(?:[/?][^#\\\\\\s\\x00-\\x1f\\x7f-\\x9f]*)?(?![\\s\\S])", "x-hint": "use an HTTPS URL without userinfo or a fragment, or use loopback HTTP for development" },
     "webCsp": {
       "description": "Directives by name in lower case, each a list of sources to add to Exact's, or a string that replaces Exact's value (the word `exact` standing for Exact's sources).",
       "type": "object",

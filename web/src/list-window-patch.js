@@ -20,7 +20,7 @@ function windowPatchBand(state,rows,keys){
   if(before)for(const slot of before)observer.unobserve(slot);
 }
 function windowPatchItem(slot,row){
-  if(slot._windowItem===row)return;
+  /*control.patch-resolve*/if(slot._windowItem===row)return;
   patch(slot,[row]);
   slot._windowItem=row;
 }

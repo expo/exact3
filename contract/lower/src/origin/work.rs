@@ -60,8 +60,8 @@ fn counted(controls: u32, passes: u32, rescan_seed: bool) -> Work {
     let mut work = Work::default();
     for _ in 0..passes {
         let mut origin = Origin::new(&file).unwrap().unwrap();
-        origin.work = work;
-        origin.rescan_seed = rescan_seed;
+        origin.state.work = work;
+        origin.state.rescan_seed = rescan_seed;
         let (LoweredPlan::Collection(plan, bytes), _) =
             lower_origin(&checked, None, CaptureSites::None, &mut origin).unwrap()
         else {
@@ -72,7 +72,7 @@ fn counted(controls: u32, passes: u32, rescan_seed: bool) -> Work {
             CollectionPlan::decode_extended(&bytes, Admission::Open).unwrap(),
             plan
         );
-        work = origin.work;
+        work = origin.state.work;
     }
     println!(
         "controls={controls}, passes={passes}, {work:?}, {:?}",
@@ -139,6 +139,22 @@ fn seeded_repeated_descriptor_pass_exceeds_the_same_bound() {
     for controls in [32, 256] {
         assert!(!within_descriptor_bound(visits(controls, 2), controls));
     }
+}
+
+#[path = "../../../tests/account_work.rs"]
+mod account;
+
+fn compile_account_work(source: &str, _: usize) -> (CollectionPlan, Vec<u8>) {
+    let file = contract_syntax::parse(source).unwrap();
+    let checked = contract_types::check(&file, tags::style).unwrap();
+    contract_analyze::check(&checked).unwrap();
+    let mut origin = Origin::new(&file).unwrap().unwrap();
+    let (LoweredPlan::Collection(plan, envelope), _) =
+        lower_origin(&checked, None, CaptureSites::None, &mut origin).unwrap()
+    else {
+        panic!("the generated collection must select a frame");
+    };
+    (plan, envelope)
 }
 
 fn admitted(controls: u32) -> CollectionPlan {

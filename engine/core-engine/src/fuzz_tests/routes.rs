@@ -20,7 +20,7 @@ pub(super) fn source(keyed: &str) -> String {
             ),
             (
                 "  action refresh\n",
-                "  action follow(url: string)\n    let was = nav\n    nav = push(was, \"/rows/9#x\")\n    nav = go(was, url)\n  action refresh\n",
+                "  action follow(url: string)\n    let was = nav\n    nav = push(was, \"/rows/9?x=1\")\n    nav = go(was, url)\n  action refresh\n",
             ),
         ],
     )
@@ -66,24 +66,24 @@ pub(super) fn step(rng: &mut Rng) -> Step {
 /// refuses it.
 fn spelled(url: &str) -> Option<&str> {
     match url {
-        "/rows/a b" | "/rows/1#top" | "/rows/1?x=1" => None,
+        "/rows/a b" | "/rows/1?x=1" => None,
         "/rows/../about" => Some("/about"),
         url => Some(url),
     }
 }
 
-/// The visits a fresh session holds after the generated navigations: ids and URLs, root
-/// first, and the next id.
+/// The visits a fresh session holds after the generated navigations: ids, base URLs and
+/// fragments, root first, and the next id.
 #[derive(Clone, Debug)]
 pub(super) struct Stack {
-    pub visits: Vec<(u64, String)>,
+    pub visits: Vec<(u64, String, String)>,
     pub next: u64,
 }
 
 impl Default for Stack {
     fn default() -> Self {
         Self {
-            visits: vec![(0, "/".into())],
+            visits: vec![(0, "/".into(), String::new())],
             next: 1,
         }
     }
@@ -92,10 +92,17 @@ impl Default for Stack {
 impl Stack {
     /// Go to a location: back to it where it is on the stack, else a new visit on top.
     fn go(&mut self, url: &str) {
-        match self.visits.iter().rposition(|(_, u)| u == url) {
-            Some(at) => self.visits.truncate(at + 1),
+        let (base, frag) = url.split_once('#').unwrap_or((url, ""));
+        match self.visits.iter().rposition(|(_, u, _)| u == base) {
+            Some(at) => {
+                let is_top = at + 1 == self.visits.len();
+                self.visits.truncate(at + 1);
+                if is_top || !frag.is_empty() {
+                    self.visits[at].2 = frag.into();
+                }
+            }
             None => {
-                self.visits.push((self.next, url.into()));
+                self.visits.push((self.next, base.into(), frag.into()));
                 self.next += 1;
             }
         }
@@ -129,9 +136,14 @@ impl Stack {
     pub(super) fn router(&self, plan: &Plan) -> Option<exact_route::Router> {
         let routes = exact_core_eval::routes::Routes::new(plan).ok()?;
         let (mut router, _) = exact_route::Router::launch(&routes.table, "/");
-        for (id, url) in &self.visits[1..] {
+        for (id, url, frag) in &self.visits[1..] {
             router.next = *id;
-            router = exact_route::push(&routes.table, router, url).0;
+            let full = if frag.is_empty() {
+                url.clone()
+            } else {
+                format!("{url}#{frag}")
+            };
+            router = exact_route::push(&routes.table, router, &full).0;
         }
         router.next = self.next;
         Some(router)
@@ -149,9 +161,9 @@ pub(super) fn differs(
         return Some(format!("verdict {verdict:?}, the stack's {expected:?}"));
     }
     let committed = committed(e)?;
-    let visits: Vec<(u64, String)> = exact_route::stack(&committed)
+    let visits: Vec<(u64, String, String)> = exact_route::stack(&committed)
         .iter()
-        .map(|v| (v.id, v.url.clone()))
+        .map(|v| (v.id, v.url.clone(), v.fragment.clone()))
         .collect();
     if visits != stack.visits || committed.next != stack.next {
         return Some(format!(
@@ -159,8 +171,13 @@ pub(super) fn differs(
             committed.next, stack.visits, stack.next
         ));
     }
-    let top = &stack.visits.last()?.1;
-    if &e.url != top {
+    let (_, base, frag) = stack.visits.last()?;
+    let top = if frag.is_empty() {
+        base.clone()
+    } else {
+        format!("{base}#{frag}")
+    };
+    if e.url != top {
         return Some(format!("url {}, the stack's {top}", e.url));
     }
     match exact_engine_host::canonical_url(&e.plan, Some(&e.url)) {

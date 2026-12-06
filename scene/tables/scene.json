@@ -2303,6 +2303,31 @@
       }
     },
     {
+      "name": "Gesture",
+      "rows": "gestures",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "spec",
+          "str"
+        ]
+      ],
+      "raises": {
+        "uikit": "View",
+        "appkit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      }
+    },
+    {
       "name": "Chrome",
       "rows": "chrome",
       "feature": "native",

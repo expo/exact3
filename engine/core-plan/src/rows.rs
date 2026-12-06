@@ -66,7 +66,7 @@ impl<'a> Sources<'a> {
     }
 
     pub(crate) fn kind<'b>(&self, source: &'b str) -> &'b str {
-        if exact_plan::runner_owned_source(source) {
+        if exact_plan::host_owned_source(source) {
             source
         } else {
             self.0.get(source).copied().unwrap_or("sources")

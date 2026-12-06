@@ -313,4 +313,55 @@ mod tests {
         assert_eq!(regular[1].modal_group, None);
         assert_eq!(regular[1].order, 1);
     }
+
+    #[test]
+    fn context_query_seats_cold_open_on_context_tab() {
+        let t = sample_table();
+        // Default tab for `note` is `notes`. Opening with `_context=/settings` seats
+        // `settings` underneath `note` on the `settings` tab!
+        let (r, err) = Router::launch(&t, "/notes/42?_context=%2Fsettings");
+        assert!(err.is_none(), "{err:?}");
+        assert_eq!(r.tab, "settings");
+        let s = crate::stack(&r);
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].name, "settings");
+        assert_eq!(s[0].url, "/settings");
+        assert_eq!(s[1].name, "note");
+        assert_eq!(s[1].url, "/notes/42?_context=%2Fsettings");
+    }
+
+    #[test]
+    fn dismiss_group_pops_entire_modal_stack_atomically() {
+        let t = sample_table();
+        let presentations = [
+            StackPresentation::Push,
+            StackPresentation::Push,
+            StackPresentation::Sheet,
+            StackPresentation::Push,
+        ];
+        let (r, _) = Router::launch(&t, "/");
+        let (r, _) = push(&t, r, "/notes/1");
+        let (r, _) = push(&t, r, "/compose");
+        let modal_root = crate::top(&r).unwrap().id;
+        let (r, _) = push(&t, r, "/notes/2");
+        assert_eq!(crate::stack(&r).len(), 4);
+
+        // Single back pops only the top pushed child inside the sheet (group still exists).
+        let (after_back, err) = crate::back(&t, r.clone());
+        assert!(err.is_none());
+        assert_eq!(crate::stack(&after_back).len(), 3);
+        assert_eq!(crate::top(&after_back).unwrap().id, modal_root);
+
+        // Atomic dismiss_group pops BOTH the modal root and its pushed child in one step.
+        let (after_dismiss, err) = crate::dismiss_group(&t, r.clone(), modal_root);
+        assert!(err.is_none(), "{err:?}");
+        assert_eq!(crate::stack(&after_dismiss).len(), 2);
+        assert_eq!(crate::top(&after_dismiss).unwrap().url, "/notes/1");
+
+        // Presentation-aware dismiss finds the modal root automatically.
+        let (after_auto, err) = crate::dismiss(&t, r, &presentations, WidthClass::Compact);
+        assert!(err.is_none(), "{err:?}");
+        assert_eq!(crate::stack(&after_auto).len(), 2);
+        assert_eq!(crate::top(&after_auto).unwrap().url, "/notes/1");
+    }
 }

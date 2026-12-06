@@ -80,6 +80,62 @@ fn navigation_records_destinations_and_refuses_ambiguous_platform_intent() {
 }
 
 #[test]
+fn gesture_side_table_projects_contract_dsl_raises_view_and_updates_incrementally() {
+    let Gesture { node: _, spec_offset: _, spec_count: _ } = Gesture::default();
+    let source = r#"component App
+  state open = true
+  action toggle
+    open = not open
+  view
+    column
+      button press=toggle testId="toggle"
+        text "Toggle"
+      if open
+        column testId="sheet" gesture="detents(translate, 0, 300, 600, resistance=0.2)"
+          text "Sheet"
+"#;
+    let plan = contract::compile(source).expect("compile contract");
+    let mut runner = exact_runner::Runner::boot(
+        plan,
+        (),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let sheet_key = runner.kernel().find_by_test_id("sheet")[0];
+    let sheet_id = runner.kernel().node_by_key(sheet_key).unwrap().id;
+    let toggle_key = runner.kernel().find_by_test_id("toggle")[0];
+    let toggle_view = runner.kernel().node_by_key(toggle_key).unwrap().id;
+
+    let mut producer = Producer::new(1, 1).unwrap();
+    let rev1 = producer.publish(runner.kernel(), &Facts::default()).unwrap().unwrap();
+    let mut snapshot = Snapshot::default();
+    snapshot.apply(&rev1).unwrap();
+
+    // Gesture row is atomically projected in Revision 1 and raises a plain `column` to UIKit View!
+    let (row, spec) = snapshot.row::<Gesture>(sheet_id).expect("projected Gesture row");
+    assert_eq!(row.node, sheet_id);
+    assert_eq!(spec, "detents(translate, 0, 300, 600, resistance=0.2)");
+    assert_eq!(snapshot.tier(sheet_id, Host::Uikit), Some(Tier::View));
+    producer
+        .acknowledge(&Acknowledgement {
+            session: 1,
+            revision: rev1.header.revision,
+            generation: 1,
+            ..Acknowledgement::default()
+        })
+        .unwrap();
+
+    // Unmount via kernel commit: incremental Revision 2 cleanly removes the sheet & Gesture row.
+    runner.dispatch(toggle_view, exact_runner::Event::Press).unwrap();
+    let rev2 = producer.publish(runner.kernel(), &Facts::default()).unwrap().unwrap();
+    assert_eq!(rev2.header.whole, 0);
+    snapshot.apply(&rev2).unwrap();
+    assert!(snapshot.row::<Gesture>(sheet_id).is_none());
+}
+
+#[test]
 fn navigation_scroll_without_a_mounted_match_has_no_target() {
     let t = tables(
         r#"navigationScroll="body""#,

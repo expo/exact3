@@ -149,7 +149,12 @@ fails closed on TOCTOU drift and clears proposed changes while preserving
 `DelegationPolicy::allowed_collections` statically before calling `reads`.
 `authorize_and_evaluate` enforces `EffectCeiling`, `allowed_collections`,
 `CommitReceipt` verification and row/field mutation caps fail-closed before
-commit.
+commit. The `*_with_nonce` variants (`dry_run_with_nonce`,
+`dry_run_authorized_with_nonce`, `verify_receipt_with_nonce`,
+`probe_affordances_with_nonce`, `authorize_and_evaluate_with_nonce`, LLP
+1216.000 D1) optionally mix a domain-separated 64-bit monotonic snapshot nonce
+into `CommitReceipt` for O(1) unbounded A-B-A replay protection while
+preserving identical `LLP 1213.000` digests when `snapshot_nonce` is `None`.
 
 Evaluation reaches each instruction at most once and calls the snapshot
 at most once per Key, Field and named Set field. The table bounds rows,

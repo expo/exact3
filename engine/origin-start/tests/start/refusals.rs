@@ -133,6 +133,16 @@ fn cases() -> Vec<(Why, Retry, String)> {
             "regenerate its product links".into(),
         ),
         (
+            Why::AccountDirectory,
+            Retry::Never,
+            "requires an account-capable directory".into(),
+        ),
+        (
+            Why::AccountSource("exactAccount".into()),
+            Retry::Never,
+            "Declare `partition account keep-sealed`".into(),
+        ),
+        (
             Why::Catalog("no key".into()),
             Retry::Never,
             "cannot open: no key".into(),
@@ -195,6 +205,8 @@ fn cases() -> Vec<(Why, Retry, String)> {
             | Why::Catalog(_)
             | Why::Engine(_)
             | Why::Links
+            | Why::AccountDirectory
+            | Why::AccountSource(_)
             | Why::Store(_)
             | Why::Descriptor
             | Why::OtherApp { .. }
@@ -232,7 +244,7 @@ fn each_refusal_says_what_to_show_and_whether_a_retry_may_succeed() {
             .collect();
         assert!(shown.is_empty(), "{why:?} shows {shown:?}: {message}");
     }
-    assert_eq!(cases.len(), 10 + 13 + 2 * 22 + 3);
+    assert_eq!(cases.len(), 12 + 13 + 2 * 22 + 3);
 }
 
 /// An engine whose build takes longer than the start's bound.
@@ -684,4 +696,137 @@ fn a_joining_start_has_released_its_store_when_its_refusal_returns() {
 #[test]
 fn seeded_a_start_that_does_not_join_is_refused() {
     assert_eq!(refused_then_started(false), (false, Ok(())));
+}
+
+#[test]
+fn account_envelope_never_opens_or_advances_an_installation_directory() {
+    use exact_plan::collection::{AccountPartition, Admission};
+    use exact_store_api::StoreDirectory;
+    use exact_store_file_host::{collection_partition, NativeDirectory};
+
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../contract/tests/fixtures/account/app.contract");
+    let app = contract::compile_path_collection_mapped(&fixture).unwrap();
+    let (plan, partition) =
+        CollectionPlan::decode_account(&app.envelope, Admission::Open, CollectionPlan::decode)
+            .unwrap();
+    assert_eq!(
+        plan.account_partition(),
+        Some(AccountPartition::keep_sealed())
+    );
+    assert_eq!(plan.account_partition(), Some(partition));
+    let app_id = &plan.plan().app_id;
+    let name = &plan.declaration().name;
+    let directory_for =
+        || NativeDirectory::new(collection_partition(app_id, name), Default::default());
+    let (_temp, path) = directory();
+    let dir = directory_for();
+    let (handle, epoch) = dir.open_next(&path).unwrap();
+    assert_eq!(epoch, 1);
+    dir.close(handle).unwrap();
+
+    fn files(path: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut contents = Vec::new();
+        for entry in path.read_dir().unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_dir() {
+                contents.extend(files(&entry.path()));
+            } else {
+                contents.push((entry.path(), std::fs::read(entry.path()).unwrap()));
+            }
+        }
+        contents.sort();
+        contents
+    }
+    let before = files(path.parent().unwrap());
+    let opened = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let used = opened.clone();
+    let refused = exact_origin_start::start_reading(
+        |bytes, admission| {
+            CollectionPlan::decode_with_account(bytes, admission, CollectionPlan::decode_flat)
+        },
+        |_| ProductLinks {
+            collection: CollectionLinks::FLAT,
+            writer: None,
+        },
+        &app.envelope,
+        path.clone(),
+        move || {
+            used.store(true, std::sync::atomic::Ordering::SeqCst);
+            dir
+        },
+        exact_engine_origin::descriptor,
+        BOUND,
+        || {},
+        open,
+    )
+    .err()
+    .expect("admission must refuse synchronously");
+    assert_eq!(&refused.name, name);
+    assert_eq!(refused.why, Why::AccountDirectory);
+    assert!(refused.message().contains("account-capable directory"));
+    assert!(!opened.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(files(path.parent().unwrap()), before);
+    let dir = directory_for();
+    let (handle, next) = dir.open_next(&path).unwrap();
+    assert_eq!(next, epoch + 1);
+    dir.close(handle).unwrap();
+}
+
+#[test]
+fn account_calls_without_the_partition_never_start_an_installation_writer() {
+    use exact_store_api::StoreDirectory;
+    use exact_store_file_host::{collection_partition, NativeDirectory};
+
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../contract/tests/fixtures/account");
+    let source = std::fs::read_to_string(fixture.join("app.contract")).unwrap();
+    let partition = "  partition account keep-sealed\n";
+    assert_eq!(source.matches(partition).count(), 1);
+    let source = source.replace(partition, "");
+    std::fs::copy(fixture.join("app.json"), app.path().join("app.json")).unwrap();
+    for (source, expected) in [
+        (source.clone(), "exactAccount"),
+        (
+            source.replace("exactAccount()", "readAccount()"),
+            "exactSignIn",
+        ),
+    ] {
+        std::fs::write(&entry, source).unwrap();
+        let compiled = contract::compile_path_collection_mapped(&entry).unwrap();
+        assert_eq!(compiled.plan.account_partition(), None);
+        let factory = || {
+            let app_id = compiled.plan.plan().app_id.clone();
+            let name = compiled.plan.declaration().name.clone();
+            move || NativeDirectory::new(collection_partition(&app_id, &name), Default::default())
+        };
+        let (_temp, path) = directory();
+        let check = || {
+            let refusal = exact_origin_start::start(
+                CollectionLinks::FLAT,
+                &compiled.envelope,
+                path.clone(),
+                factory(),
+                exact_engine_origin::descriptor,
+                BOUND,
+                || {},
+                open,
+            )
+            .err()
+            .expect("account calls must be refused before the writer starts");
+            assert_eq!(refusal.why, Why::AccountSource(expected.into()));
+        };
+        check();
+        assert!(!path.exists());
+        let dir = factory()();
+        let (handle, epoch) = dir.open_next(&path).unwrap();
+        assert_eq!(epoch, 1);
+        dir.close(handle).unwrap();
+        check();
+        let (handle, next) = dir.open_next(&path).unwrap();
+        assert_eq!(next, epoch + 1);
+        dir.close(handle).unwrap();
+    }
 }

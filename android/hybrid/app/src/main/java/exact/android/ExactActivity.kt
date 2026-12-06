@@ -1,6 +1,8 @@
 package exact.android
 
 import android.app.Activity
+import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -10,6 +12,7 @@ import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
@@ -60,6 +63,7 @@ class ExactActivity : Activity() {
     private var lastInsetBottom: Float = -1f
     private var lastInsetLeft: Float = -1f
     private var suppressFieldWatch = false
+    private var darkMode = false
 
     private data class HttpAnswer(val status: Int, val body: ByteArray?)
 
@@ -98,6 +102,9 @@ class ExactActivity : Activity() {
         super.onCreate(savedInstanceState)
         bootStartMs = SystemClock.uptimeMillis()
 
+        darkMode = isNightMode(resources.configuration)
+        applyEdgeToEdge(darkMode)
+
         val dm = resources.displayMetrics
         val density = dm.density
         measurer = TextMeasurer(density)
@@ -130,6 +137,7 @@ class ExactActivity : Activity() {
         val bootRight = insetRightDp
         val bootBottom = insetBottomDp
         val bootLeft = insetLeftDp
+        val bootDark = darkMode
 
         owner.execute {
             Native.ensureLoaded()
@@ -142,6 +150,9 @@ class ExactActivity : Activity() {
             }
             val h = Native.create(plan, initW, initH, 16f, bootTop, bootRight, bootBottom, bootLeft, measurer)
             if (h != 0L) {
+                if (bootDark) {
+                    Native.setDark(h, true)
+                }
                 sessionHandle = h
                 drainOwner()
             }
@@ -187,6 +198,7 @@ class ExactActivity : Activity() {
                 }
             },
         )
+        canvasView.isDarkMode = darkMode
         rootLayout.addView(
             canvasView,
             FrameLayout.LayoutParams(
@@ -195,6 +207,7 @@ class ExactActivity : Activity() {
             ),
         )
         setContentView(rootLayout)
+        canvasView.requestFocus()
 
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
@@ -226,6 +239,49 @@ class ExactActivity : Activity() {
         rootLayout.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             if (v.width > 0 && v.height > 0) {
                 maybeResize(v.width / density, v.height / density)
+            }
+        }
+        applySystemBarAppearance(darkMode)
+    }
+
+    private fun isNightMode(config: Configuration): Boolean =
+        (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    @Suppress("DEPRECATION")
+    private fun applyEdgeToEdge(dark: Boolean) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+        }
+        if (Build.VERSION.SDK_INT < 35) {
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        window.decorView.setBackgroundColor(if (dark) 0xFF0F172A.toInt() else 0xFFF8FAFC.toInt())
+    }
+
+    private fun applySystemBarAppearance(dark: Boolean) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (dark) 0 else mask, mask)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val nextDark = isNightMode(newConfig)
+        if (nextDark != darkMode) {
+            darkMode = nextDark
+            canvasView.isDarkMode = nextDark
+            applySystemBarAppearance(nextDark)
+            owner.execute {
+                val h = sessionHandle
+                if (h != 0L && Native.setDark(h, nextDark)) {
+                    drainOwner()
+                }
             }
         }
     }
@@ -293,7 +349,9 @@ class ExactActivity : Activity() {
             val settled = pendingHttp.get() == 0 && (!sawInitialHttp || reqs == null)
             runOnUiThread {
                 scene.applyDelta(delta)
-                syncNativeFields()
+                if (scene.editableChanged) {
+                    syncNativeFields()
+                }
                 if (!windowBgCleared && scene.roots.isNotEmpty()) {
                     windowBgCleared = true
                     window.setBackgroundDrawable(null)
@@ -460,12 +518,13 @@ class ExactActivity : Activity() {
                 binding.fontSize = fSize
                 edit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, fSize)
             }
-            val tColor = if (node.textColor != 0) node.textColor else 0xFF0F172A.toInt()
+            val tColor = if (node.textColor != 0) node.textColor else if (darkMode) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
             if (binding.textColor != tColor) {
                 binding.textColor = tColor
                 edit.setTextColor(tColor)
+                edit.setHintTextColor(if (darkMode) 0xFF94A3B8.toInt() else 0xFF64748B.toInt())
             }
-            val bg = if (node.bgColor != 0) node.bgColor else 0xFFF1F5F9.toInt()
+            val bg = if (node.bgColor != 0) node.bgColor else if (darkMode) 0xFF1E293B.toInt() else 0xFFF1F5F9.toInt()
             val rad = node.radiusTL * density
             val bPx = if (node.borderTop > 0f && node.borderColorTop != 0) {
                 (node.borderTop * density).roundToInt().coerceAtLeast(1)
