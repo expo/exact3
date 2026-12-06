@@ -9,27 +9,42 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub(crate) fn reading(
+    targets: &crate::hourly::artifacts::Targets,
     unit: &Unit,
     mut execute: impl FnMut(&str, bool, bool) -> Result<Output, String>,
 ) -> Result<Output, String> {
     let build = build_command(&unit.check);
-    let check = (unit.check.as_str(), false, true);
+    let check_steps = if build.as_deref() == Some(&unit.check) {
+        Vec::new()
+    } else if unit.gate() {
+        crate::hourly::artifacts::chained_bun_steps(&unit.check)
+            .unwrap_or_else(|| vec![unit.check.clone()])
+    } else {
+        vec![unit.check.clone()]
+    };
+    let check_count = check_steps.len();
     let mut cpu = 0;
     let mut elapsed = 0;
-    for (step, building, last) in unit
+    for (step, building, check_step, last) in unit
         .prepare
         .as_deref()
         .map(|s| {
             let building =
                 s.split(" && ").any(|p| build_command(p).is_some() || prepare_part_only_builds(p));
-            (s, building, false)
+            (s.to_owned(), building, false, false)
         })
         .into_iter()
-        .chain(build.as_deref().map(|s| (s, true, s == unit.check)))
-        .chain((build.as_deref() != Some(&unit.check)).then_some(check))
+        .chain(build.as_deref().map(|s| (s.to_owned(), true, s == unit.check, s == unit.check)))
+        .chain(
+            check_steps
+                .into_iter()
+                .enumerate()
+                .map(|(i, s)| (s, false, true, i + 1 == check_count)),
+        )
     {
-        let mut output = command_output(execute(step, building, last))?;
-        crate::hourly::artifacts::refuse_empty_tests(step, &mut output);
+        let mut output = command_output(execute(&step, building, last))?;
+        let blocking = unit.gate() && check_step;
+        crate::hourly::artifacts::refuse_empty_tests(&step, &mut output, blocking, targets);
         elapsed += output.elapsed_ms;
         if !building {
             cpu += output.cpu_ms;
@@ -51,7 +66,7 @@ pub(crate) fn reading(
 /// Five fresh readings; all checks must pass before any table is written.
 pub fn measure(root: &Path, ids: &[String], check: bool) -> Result<serde_json::Value, String> {
     ids.first().ok_or("measure needs one or more complete row ids")?;
-    let units = Units::load_for(root, None, true)?;
+    let units = Units::load_measuring(root)?;
     crate::gate::deps_files(
         &units.build,
         crate::BUILD_FILES,
@@ -65,17 +80,36 @@ pub fn measure(root: &Path, ids: &[String], check: bool) -> Result<serde_json::V
         let unit = units
             .units
             .iter()
-            .find(|u| u.id == *id && !id.starts_with("default:"))
-            .ok_or_else(|| format!("{id}: no declared row; use the file stem (or file#table[index] for a copy row)"))?;
+            .find(|u| u.id == *id)
+            .ok_or_else(|| format!("{id}: no unit; use the file stem, file#table[index] for a copy row, or default:<package> for an unnamed member"))?;
+        if unit.source.is_none() && !check {
+            return Err(format!("{id}: implicit package defaults have no file to update; pass --check and declare a row with the readings"));
+        }
         if !done.insert((&unit.prepare, &unit.check)) {
             continue;
         }
+        let receives = |u: &&Unit| {
+            u.prepare == unit.prepare && u.check == unit.check && !u.id.starts_with("default:")
+        };
+        // Every row that receives the readings must have qualified them: one blocking row
+        // makes the shared command run under the blocking environment and completion rules.
+        let reader = if unit.source.is_none() {
+            unit
+        } else {
+            units.units.iter().filter(receives).find(|u| u.gate()).unwrap_or(unit)
+        };
         let mut readings_ms = Vec::new();
         let mut loads = Vec::new();
         for _ in 0..5 {
             loads.push(crate::process::capture(root, &["uptime"], &[], None)?.trim().to_string());
             let deadline = Instant::now() + Duration::from_secs(1200);
-            let output = reading(unit, |step, _, _| shell(root, step, deadline))?;
+            let output = reading(&units.targets, reader, |step, _, _| {
+                if reader.gate() {
+                    units.environment.as_ref().unwrap().shell(root, step, deadline)
+                } else {
+                    shell(root, step, deadline)
+                }
+            })?;
             readings_ms.push(output.cpu_ms);
             if !output.success {
                 let log = crate::process::tail(&output.log, 2000);
@@ -84,9 +118,11 @@ pub fn measure(root: &Path, ids: &[String], check: bool) -> Result<serde_json::V
         }
         let measured_ms = *readings_ms.iter().max().unwrap();
         let budget_ms = measured_ms.saturating_mul(2).max(1).div_ceil(100) * 100;
-        for row in units.units.iter().filter(|u| {
-            u.prepare == unit.prepare && u.check == unit.check && !u.id.starts_with("default:")
-        }) {
+        if unit.source.is_none() {
+            measurements.push(serde_json::json!({"unit": unit.id, "readings_ms": readings_ms, "load_before": loads, "measured_ms": measured_ms, "budget_ms": budget_ms}));
+            continue;
+        }
+        for row in units.units.iter().filter(receives) {
             let file = row.source.as_deref().unwrap();
             let at = row.id.strip_prefix(file).and_then(|s| s.strip_prefix('#')).unwrap_or("");
             let raw = std::fs::read_to_string(root.join(file)).map_err(|e| e.to_string())?;

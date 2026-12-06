@@ -605,20 +605,24 @@ fn words(manifest: &Manifest, kind: &Words) -> Result<Vec<String>, String> {
 /// Every module tag, `data-` word and `hatch` word in `file` against what the
 /// app at `app_root` declares; the package views the file places, for the
 /// plan's `views` table.
-pub(super) fn check(file: &File, app_root: &Path) -> Result<Vec<PackageView>, Vec<CompileError>> {
-    let (views, mut errors) = match check_modules(file, app_root) {
+pub(super) fn check(
+    file: &File,
+    manifest: &Manifest,
+    packages: &std::collections::BTreeMap<String, PackageView>,
+) -> Result<Vec<PackageView>, Vec<CompileError>> {
+    let (views, mut errors) = match check_modules(file, manifest, packages) {
         Ok(views) => (views, Vec::new()),
         Err(errors) => (Vec::new(), errors),
     };
     errors.extend(check_words(
         contract_lower::data_words(file),
-        app_root,
         &Words::DATA,
+        manifest,
     ));
     errors.extend(check_words(
         contract_lower::hatch_words(file),
-        app_root,
         &Words::HATCHES,
+        manifest,
     ));
     if errors.is_empty() {
         Ok(views)
@@ -627,16 +631,7 @@ pub(super) fn check(file: &File, app_root: &Path) -> Result<Vec<PackageView>, Ve
     }
 }
 
-fn stale_manifest_hint(app_root: &Path) -> &'static str {
-    if Manifest::generated_stale(app_root) {
-        "; .shells/app.json is stale, generated from an earlier app.json: \
-         `bun exact.mjs shells` regenerates it, as the web and test builds do"
-    } else {
-        ""
-    }
-}
-
-fn check_words(used: Vec<(String, Span)>, app_root: &Path, kind: &Words) -> Vec<CompileError> {
+fn check_words(used: Vec<(String, Span)>, kind: &Words, manifest: &Manifest) -> Vec<CompileError> {
     if used.is_empty() {
         return Vec::new();
     }
@@ -649,11 +644,10 @@ fn check_words(used: Vec<(String, Span)>, app_root: &Path, kind: &Words) -> Vec<
         related: Box::new([]),
     };
     // `hatches` has two forms (a list, or each word with its platforms).
-    let read = |m: Manifest| match kind.key {
-        "hatches" => hatch_words(&m),
-        _ => words(&m, kind),
-    };
-    let declared = match Manifest::read(app_root).and_then(read) {
+    let declared = match match kind.key {
+        "hatches" => hatch_words(manifest),
+        _ => words(manifest, kind),
+    } {
         Ok(declared) => declared,
         Err(message) => return vec![refusal("app-manifest", message, Span::default())],
     };
@@ -677,13 +671,9 @@ fn check_words(used: Vec<(String, Span)>, app_root: &Path, kind: &Words) -> Vec<
             } else {
                 format!("the app's words are {}", declared.join(", "))
             };
-            let stale = stale_manifest_hint(app_root);
             refusal(
                 kind.refusal,
-                format!(
-                    "{} is not declared: {listed}{hint}{stale}",
-                    kind.written(&word)
-                ),
+                format!("{} is not declared: {listed}{hint}", kind.written(&word)),
                 span,
             )
         })
@@ -692,7 +682,11 @@ fn check_words(used: Vec<(String, Span)>, app_root: &Path, kind: &Words) -> Vec<
 
 /// Each module tag `file` places against the app's roster and the views its
 /// packages serve (`crate::package_views`); the package views it places.
-fn check_modules(file: &File, app_root: &Path) -> Result<Vec<PackageView>, Vec<CompileError>> {
+fn check_modules(
+    file: &File,
+    manifest: &Manifest,
+    packages: &std::collections::BTreeMap<String, PackageView>,
+) -> Result<Vec<PackageView>, Vec<CompileError>> {
     let used = contract_lower::module_tags(file);
     if used.is_empty() {
         return Ok(Vec::new());
@@ -705,11 +699,8 @@ fn check_modules(file: &File, app_root: &Path) -> Result<Vec<PackageView>, Vec<C
         file: None,
         related: Box::new([]),
     };
-    let roster = Manifest::read(app_root)
-        .and_then(|m| roster(&m))
+    let roster = roster(manifest)
         .map_err(|message| vec![refusal("app-manifest", message, Span::default())])?;
-    let packages = crate::package_views::declared(app_root)
-        .map_err(|e| vec![refusal(e.id, e.message, Span::default())])?;
     if let Some(view) = packages.values().find(|v| roster.contains(&v.tag)) {
         return Err(vec![refusal(
             "bake-view-twice",
@@ -746,10 +737,9 @@ fn check_modules(file: &File, app_root: &Path) -> Result<Vec<PackageView>, Vec<C
             let add = crate::package_views::standard_with(&tag)
                 .map(|m| format!("; exact3's `{m}` module serves it: `bun exact.mjs add {m}` adds it to the app's package.json"))
                 .unwrap_or_default();
-            let stale = stale_manifest_hint(app_root);
             refusal(
                 "bake-unknown-module",
-                format!("`{tag}` is not a native module of this app: {listed}{hint}{add}{stale}"),
+                format!("`{tag}` is not a native module of this app: {listed}{hint}{add}"),
                 span,
             )
         })

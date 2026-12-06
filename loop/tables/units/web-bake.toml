@@ -11,7 +11,7 @@ measured_ms = 461
 budget_ms = 1000
 readings_ms = [430, 461, 445, 433, 441]
 
-gate = true
+gate = false
 
 package = "exact-web-bake"
 paths = ["apps/web-fixture/data"]

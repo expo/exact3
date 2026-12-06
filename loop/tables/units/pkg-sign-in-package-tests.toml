@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-sign-in"
+measured_ms = 415
+budget_ms = 900
+readings_ms = [406, 415, 394, 411, 410]
+
+gate = true
+
+package = "exact-pkg-sign-in"

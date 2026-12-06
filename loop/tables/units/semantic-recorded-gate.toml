@@ -1,0 +1,16 @@
+check = "cargo test -p contract-difftest --test recorded_gate"
+measured_ms = 489
+budget_ms = 1000
+readings_ms = [489, 462, 419, 402, 400]
+
+gate = true
+
+platform = "linux"
+linux_budget_ms = 1000
+
+package = "contract-difftest"
+block_on_dependency_change = true
+
+paths = ["semantics", "contract", "tools/browser/cargo.rs"]
+
+reason = "The recorded semantic gate checks the recording's checksum, then runs every selected program and scripted variant on the compiler and runner against the committed Lean observations."

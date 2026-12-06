@@ -45,6 +45,7 @@ grow = [
   [41, "Choose the overlap position from stored candidate counts, one counted visit per literal position, with a walked-count replica and an exact per-segment count"],
   [11, "Count each candidate shape where the shared candidate walk yields it"],
   [900, "Layer route over location, absorb WHATWG URL canonicalization, add SafeUint/SafeInt/Enum params, fragments, and statically acyclic redirects (LLP 1212 D1)."],
+  [55, "Wire E5 tab contexts, canonical_resolved static redirects, and leading-zero SafeUint/SafeInt agreement in location/declared (LLP 1212 D1)."],
 ]
 
 [[piece]]
@@ -79,6 +80,8 @@ grow = [
   [1050, "Compile per-app Web typed route codec, non-precommit protocol, cold/keyed/typed launch sets, reset, and P9 checks (LLP 1212 D4)."],
   [64, "Add opt-in .well-known/exact-agent.json static web sidecar emission and tests (LLP 1213.001 D3)."],
   [64, "Reconcile web ceiling after merging main and adding lazy composite virtualized list windows, slot scope retirement, and shape-matched DOM slot reuse."],
+  [162, "Add E5 _context codec/session handling, static redirects in routes.json, standalone routeAdmit/routeGuardEnforce, auth-fence, Navigation API fallback, and cross-host difftests (LLP 1212 D4)."],
+  [50, "Admit selected package web providers, classify web account refusals, and publish atomic stages in web builds (LLP 1172.008)."],
   [154, "Add Contract vNext expression opcodes, native mutation failure hooks, and parity tests (LLP 1217.000 D4/D5)."],
 ]
 
@@ -154,6 +157,24 @@ grow = [
   [14, "Merge with main: the native-position revision check and main's Apple growth both used the base's 146 unused lines; this lane's part is 14."],
   [30, "Clip image views to painted corner geometry and match partial-shape children during virtualized row reuse."],
   [254, "Add launch-set HTTP preloading in apple/transport, cross-revision view/layer pooling, and per-container stacking prefix/suffix ordering."],
+  [21, "Transform sibling Paint CALayer in lockstep with UIView in ExactGestureBridge (LLP 1215.002)."],
+  [8, "Feed view-center-relative coordinates and guard multitouch lift transitions in GestureBridge (LLP 1215.002)."],
+  [10, "Guard transform/haptics until UIKit grants recognition and cancel speculative holds on reset in GestureBridge (LLP 1215.002)."],
+  [31, "Add atomic modal-group dismissal FFI, visit-keyed changesNavigation, webpageOrigin resolution, and per-route detents (LLP 1212 D3)."],
+  [239, "Share one AppleGestureSession + 120Hz CADisplayLink per SessionView, add continuous scroll=handoff detent coordination, and configure PlatformFeel::ios (LLP 1215.002)."],
+  [68, "Select the release origin clock and preserve the host's launch facts."],
+  [62, "Select Notebook write stamps and elapsed-only origin open at native link time."],
+  [41, "Select Apple wall facts and live clocks independently and sample the local UTC offset."],
+  [14, "Calibrate sampled wall time and keep elapsed-only startup independent of its wall opener."],
+  [155, "Support scheduled timer wakes, bracketed wall calibration, and pre-capability link checks in Apple origin startup."],
+  [80, "Order timed origin inputs after due timers, select origin wakes in product links, and calibrate the live clock from one zero."],
+  [175, "Queue timed origin arrivals and wakes for the deferred run, refuse a boot clock past the clock range, select the wake by archive, and keep the clock faults as seeded tests."],
+  [168, "Add delayed-drain cutoff, refused-timer continuation, clipped-row visibility, request-driver link checks, and mock-clock reset tests, and extract product recording from build.rs."],
+  [41, "Unify Apple origin Product and Registry::Origin across selected write-stamp/clock entries and account-scoped envelopes after merging main."],
+  [9, "Add test-only Product::as_flat helper in apple/origin for feature-independent flat startup tests."],
+  [104, "Build image-capable core Apple products without companion archives, expose core snapshot image lookups, and wire core viewport/native/back-guard entries."],
+  [1, "Emit exact_session_dismiss_modal link alias in captured_inputs.rs."],
+  [17, "Apple builds admit the selected package declarations and the whole entry graph before publication."],
 ]
 
 [[piece]]
@@ -182,6 +203,7 @@ grow = [
     [143, "Held edits prove their node and keep their own selection, replay cites mounts by the rebuilt plan, and argument edits replay as their splice."],
     [167, "Merge with main: the held-edit and lookup growth and main's session-path growth both used the base's 246 unused lines; this lane's part is 167."],
     [97, "Merge with main: thread CompileMode through startup::prepare and PreparedCollection::compile_in, and reconcile the base slack spent by both branches."],
+    [37, "Admit selected package declarations and verify manifest provider entries in session/src/edit.rs, session/src/lookup.rs, and session/src/origin_tests/manifest.rs (LLP 1172.008)."],
     [530, "Add zero-annotation UI safety verifier with replayable .test.contract counterexamples in session/verify/src/vnext_safety.rs and Map/Set symmetry arms (LLP 1217.000 D6)."],
 ]
 
@@ -239,6 +261,15 @@ grow = [
   [79, "Read mounted Contract revisions and retain lexical dependencies and plain mount traversal."],
   [238, "Merge with main: the development lookup growth and main's Core growth both used the base's 252 unused lines; this lane's part is 238."],
   [2, "Initialize contract_revision and instance in core-engine DevelopmentSites::node_site."],
+  [94, "Route engine/core-route redirects and engine/host canonical_url through exact_location::canonical_resolved with fragments and E5 tab contexts (LLP 1212 D1)."],
+  [36, "Add atomic CoreEngine::dismiss_modal/dismiss and non-colliding modal_group encoding (LLP 1212 D3)."],
+  [116, "Enforce compiled bytecode route_guards in engine/core-plan boot and turn settlement with ?next= forwarding (LLP 1212 D1/D2)."],
+  [130, "Select origin collection links and settle live-clock timers by absolute cutoff past refused firings."],
+  [26, "Preserve selected write-stamp capture entry across generic OriginSource and Collecting after merging main."],
+  [4, "Keep notebook_write_stamps check behind Projected links so flat origin startup does not link projected_order."],
+  [295, "Admit light-dark literals, intrinsic virtualized list rows, and image nodes in core plans, add incremental stacking retention and scroll quiet-interval queries, and add the exact-core-link CLI."],
+  [34, "Account for engine/core-link CLI binary source lines in engine piece ceiling."],
+  [149, "Admit scroll-snap styles with native SnapPort/SnapArea projection and dynamic href LayoutKind::Link switching in engine/core."],
 ]
 
 [[piece]]
@@ -257,6 +288,9 @@ grow = [
   [14, "Match whitespace-tolerant [ workspace ] boundaries and .git roots while admitting generated single-package target opt-out shims."],
   [1, "Require target opt-out shims to reference a checkout-owned path dependency under guard_root."],
   [139, "Reconcile loop headroom shared with main after merging origin/main."],
+  [1023, "Closed blocking command policy, scrubbed blocking environment, active Cargo configuration and alias-symlink receipt keying, transitive include tracking, per-workspace Cargo metadata target classification with normalized manifest paths, harness-scoped completion evidence, step-delimited Bun summaries, and post-merge defects/deadlines wiring (LLP 1172.025)."],
+  [6, "Normalize checkout-relative parent manifest segments during game workspace discovery (LLP 1172.025)."],
+  [9, "Verify canonical manifest resolution in Scope::cargo before granting the game/GPU blocking exemption (LLP 1172.025)."],
 ]
 
 [[piece]]
@@ -503,6 +537,7 @@ ceiling = 900
 grow = [
   [1, "Add no_std + alloc support for core Hello product (LLP 1190 C8)."],
   [46, "Add encoded-plan launch-set request derivation helper and unit test."],
+  [1, "Pass Declared.tab into exact_location from loader/src/launch.rs (LLP 1212 D1)."],
 ]
 
 [[piece]]
@@ -911,6 +946,7 @@ grow = [
   [38, "Count production Java sources in android/session under the piece-table Java extension rule."],
   [381, "Add opt-in Android hybrid gesture session and Java 8 ExactGestureBridge (LLP 1215.002)."],
   [268, "Expose feature-gated JNI gesture session entries and Java 8 ExactGestureBridge native bindings (LLP 1215.002)."],
+  [148, "Seed Android spring/transform defaults, return primary GestureId, and expose sampleTransform and handoffBounds across JNI and Java 8 (LLP 1215.002)."],
 ]
 
 [[piece]]
@@ -922,6 +958,8 @@ ceiling = 1400
 grow = [
   [130, "Support live dark-mode palette switching, single-line text drawing, nested RenderNode caching, and edge-to-edge system bars."],
   [158, "Add bitmask delta wire encoding, pooled SceneNode/UTF-8 decoding, tactile press ripple overlay, and build-std/version-script release stripping."],
+  [574, "Project Table::Gesture into hybrid deltas and add session-scoped HybridGestureSession with Choreographer spring sampling, scroll=handoff, and haptics (LLP 1215.002)."],
+  [219, "Add opt-in exact_core_product session backend on CoreEngine with direct scene table encoding and zero interim/kernel dependencies."],
 ]
 
 [[piece]]

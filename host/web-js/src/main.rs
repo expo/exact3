@@ -9,7 +9,6 @@
 //! reuses the host's element and CSS rules (`exact_web::host::template`),
 //! and `exact-web` already depends on `contract`.
 
-#[cfg(test)]
 mod aria_tests;
 mod base_scale;
 #[cfg(test)]
@@ -44,6 +43,7 @@ mod paint_tests;
 mod presence;
 #[cfg(test)]
 mod presence_tests;
+mod publish;
 #[cfg(test)]
 mod reader_tests;
 mod reads;
@@ -56,7 +56,7 @@ mod timelines;
 use std::process::ExitCode;
 
 const USAGE: &str =
-    "usage: exact-web-js js <app.contract | app.plan> -o <dir> [--dump] [--sites] [--dev-reload] [--app <dir>]\n       exact-web-js normalize-grants <file>\n       exact-web-js design <app.contract> <design text file, or - for stdin>\n       exact-web-js design-serve <app.contract>\n       exact-web-js inspect-table <app.plan> <out.json>";
+    "usage: exact-web-js js <app.contract | app.plan> -o <dir> [--dump] [--sites] [--dev-reload] [--app <dir>] [--stage-plan]\n       exact-web-js normalize-grants <file>\n       exact-web-js design <app.contract> <design text file, or - for stdin>\n       exact-web-js design-serve <app.contract>\n       exact-web-js inspect-table <app.plan> <out.json>";
 
 /// `inspect-table <app.plan> <out.json>` (LLP 1122 T2b, the JS target): the
 /// plan's inspect table (inspect.rs), made when the dev loop is first asked
@@ -273,19 +273,32 @@ fn main() -> ExitCode {
     }
     let sites = all.iter().any(|a| a == "--sites");
     let dev_reload = all.iter().any(|a| a == "--dev-reload");
+    let stage_plan = all.iter().any(|a| a == "--stage-plan");
     // `--app <dir>`: the app a baked plan is of, whose design's `exports`
     // bound the declarations' token union (LLP 1121 D7).
-    let app = all
-        .iter()
-        .position(|a| a == "--app")
-        .and_then(|i| all.get(i + 1).cloned());
+    let value = |flag| {
+        all.iter()
+            .position(|a| a == flag)
+            .and_then(|i| all.get(i + 1).cloned())
+    };
+    let app = value("--app");
+    let manifest_file = value("--manifest-snapshot");
+    if all.iter().any(|arg| arg == "--manifest-snapshot")
+        && manifest_file
+            .as_deref()
+            .is_none_or(|file| file.starts_with("--"))
+    {
+        eprintln!("--manifest-snapshot needs the path to the captured manifest, or - for an absent manifest");
+        return ExitCode::from(2);
+    }
     let mut skip = false;
     let args: Vec<String> = all
         .into_iter()
         .filter(|a| {
-            let dropped = skip || a == "--app";
-            skip = a == "--app";
-            !dropped && a != "--sites" && a != "--dev-reload"
+            let option = matches!(a.as_str(), "--app" | "--manifest-snapshot");
+            let dropped = skip || option;
+            skip = option;
+            !dropped && !matches!(a.as_str(), "--sites" | "--dev-reload" | "--stage-plan")
         })
         .collect();
     let (input, out, dump) = match args.as_slice() {
@@ -303,33 +316,6 @@ fn main() -> ExitCode {
     // Direct compiler invocations use the same roles and metrics as web builds.
     exact_kernel::style::roles::set_column(exact_kernel::style::roles::Column::Neutral);
     let path = std::path::Path::new(input);
-    let app_dir = app
-        .as_deref()
-        .map(std::path::Path::new)
-        .or_else(|| path.parent());
-    if let Some(app_dir) = app_dir {
-        let manifest = app_dir.join("app.json");
-        let json = match std::fs::read(&manifest) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map(Some)
-                .map_err(|e| e.to_string()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.to_string()),
-        };
-        match json {
-            Ok(Some(json)) => {
-                if let Some((message, fix)) = contract::Manifest::web_account_refusal(&json) {
-                    eprintln!("{}: {message}. {fix}", manifest.display());
-                    return ExitCode::from(1);
-                }
-            }
-            Ok(None) => {}
-            Err(e) => {
-                eprintln!("{}: {e}", manifest.display());
-                return ExitCode::from(1);
-            }
-        }
-    }
     // The dev loop watches every package the Contract reads (LLP 1091 D10),
     // even when this compile fails: the fix may be in the library.
     let dev_sources = if dev_reload && !input.ends_with(".plan") {
@@ -418,11 +404,43 @@ fn main() -> ExitCode {
     };
     let watch = || {
         if let Some(json) = dev_sources.as_ref() {
-            let _ = std::fs::create_dir_all(out);
-            let _ = std::fs::write(std::path::Path::new(out).join("dev-sources.json"), json);
+            let dir = std::path::Path::new(out);
+            if std::fs::create_dir_all(dir).is_ok() {
+                let _ = contract::publish_plan_output(
+                    &dir.join("app.plan"),
+                    None,
+                    [(
+                        dir.join("dev-sources.json").as_path(),
+                        Some(json.as_bytes()),
+                    )],
+                );
+            }
         }
     };
+    let manifest_bytes = match manifest_file.as_deref().filter(|name| *name != "-") {
+        Some(file) => match std::fs::read(file) {
+            Ok(bytes) => Some(bytes),
+            Err(error) => {
+                eprintln!("{file}: {error}");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => None,
+    };
+    let captured = manifest_file
+        .as_deref()
+        .map(|name| contract::CapturedManifest {
+            bytes: manifest_bytes.as_deref(),
+            generated: std::path::Path::new(name).ends_with(".shells/app.json"),
+        });
     let mut map = None;
+    let mut saved_bytes = None;
+    let selected_app = app.as_deref().map(std::path::Path::new);
+    let app_dir = selected_app.unwrap_or_else(|| {
+        path.parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."))
+    });
     // The compiler's warnings, as `contract build` prints them: a build says
     // them too, and counts them, or they reach no one (LLP 1116.004 D7).
     let mut warned = Vec::new();
@@ -435,7 +453,10 @@ fn main() -> ExitCode {
             }
         };
         match exact_plan::Plan::decode(&bytes) {
-            Ok(p) => p,
+            Ok(p) => {
+                saved_bytes = Some(bytes);
+                p
+            }
             Err(e) => {
                 // Another format's plan: most often one a stale `target/debug/contract` wrote (the
                 // host tests compile with it), which says nothing on its own.
@@ -455,7 +476,8 @@ fn main() -> ExitCode {
         }
     } else {
         // Every refusal, each naming its own file, as `contract build` prints them.
-        let (compiled, warnings) = contract::compile_path_all_with_warnings_inline(path, true);
+        let (compiled, warnings) =
+            contract::compile_web_source_captured(path, selected_app, true, captured);
         warned = warnings;
         match compiled {
             Ok((p, m)) => {
@@ -488,20 +510,73 @@ fn main() -> ExitCode {
         );
         return ExitCode::from(1);
     }
+    let checked = if let Some(map) = &map {
+        contract::check_plan_target(&plan, "web", Some(map), path).map(|()| {
+            let (manifest, _) = map
+                .admitted_manifest()
+                .expect("publication holds its admitted manifest");
+            (
+                contract::web_package_bindings(&plan, map, manifest),
+                None,
+                None,
+            )
+        })
+    } else {
+        let carried = if stage_plan {
+            match carried_plans(path) {
+                Ok(entries) => entries,
+                Err(error) => {
+                    eprintln!("{error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        contract::admit_saved_web_plan(
+            &plan,
+            saved_bytes.as_deref().unwrap(),
+            path,
+            app_dir,
+            captured,
+            &carried,
+        )
+        .map(|(_, bindings, admission, declarations)| (bindings, Some(admission), declarations))
+    };
+    let (bindings, admission, saved_declarations) = match checked {
+        Ok(checked) => checked,
+        Err(errors) => {
+            for error in errors {
+                if map.is_some() {
+                    eprintln!("{error}{}", contract::excerpt(&error));
+                } else {
+                    eprintln!("{error}");
+                }
+            }
+            return ExitCode::from(1);
+        }
+    };
     // A precompiled plan's bake of a credentialed answer, or of one that
     // reads it, is one account's: no output of this build carries it.
     plan.clear_account_initials(&plan.resource_sources());
-    if let Err(errors) = contract::check_plan_target(&plan, "web", map.as_ref(), path) {
-        for error in errors {
-            if map.is_some() {
-                eprintln!("{error}{}", contract::excerpt(&error));
-            } else {
-                eprintln!("{error}");
-            }
+    // Refresh signatures come from the same loaded program as the app.
+    let declarations = match (&map, saved_declarations) {
+        (Some(map), _) => map
+            .publication_declarations(&plan, true, selected_app.is_some())
+            .map(|types| {
+                let types = types.expect("web builds write declarations");
+                (types.text, types.replay)
+            }),
+        (None, Some(types)) => Ok((types, true)),
+        (None, None) => contract::typescript(&plan).map(|types| (types, false)),
+    };
+    let (typescript, retain_declarations) = match declarations {
+        Ok(types) => types,
+        Err(error) => {
+            eprintln!("app.contract.d.ts: {error}");
+            return ExitCode::from(1);
         }
-        return ExitCode::from(1);
-    }
-    watch();
+    };
     if dump {
         dump_plan(&plan);
     }
@@ -519,175 +594,44 @@ fn main() -> ExitCode {
                 eprintln!("{out}: the output directory's {name} is the input plan {input}; write the pages to another directory");
                 return ExitCode::from(1);
             }
-            if let Err(e) = std::fs::create_dir_all(dir) {
-                eprintln!("{out}: {e}");
-                return ExitCode::from(1);
-            }
-            let due_input = (!plan.handlers.is_empty()).to_string();
-            for (name, text) in [
-                ("app.js", &out_files.js),
-                ("paint.js", &out_files.paint),
-                ("app.css", &out_files.css),
-                ("names.js", &out_files.names),
-                ("pages.json", &out_files.pages),
-                ("due-input.flag", &due_input),
-            ] {
-                if let Err(e) = std::fs::write(dir.join(name), text) {
-                    eprintln!("{name}: {e}");
-                    return ExitCode::from(1);
-                }
-            }
-            // A development build's design, for the dev loop's live table
-            // (LLP 1121): a value-only edit goes as a batch.
-            if dev_reload {
-                let _every = modes::every(true);
-                if let Err(e) = std::fs::write(
-                    dir.join("dev-design.json"),
-                    modes::design(&plan).to_string(),
-                ) {
-                    eprintln!("dev-design.json: {e}");
-                    return ExitCode::from(1);
-                }
-            }
-            // What a Rust data module binds with (rust-data.js): the plan
-            // without the bake's answers, which the page already has in
-            // `app.js` and which can be most of a baked plan's bytes.
-            if let Err(e) = replace_file(
-                &dir.join("app.bind.plan"),
-                &plan.without_compiled_values().encode(),
-            ) {
-                eprintln!("app.bind.plan: {e}");
-                return ExitCode::from(1);
-            }
-            // What `app.ts` is type-checked against, as the native bake
-            // checks it.
-            let contract_path = match (&app, input.ends_with(".plan")) {
-                (Some(app), _) => Some(std::path::Path::new(app).join("app.contract")),
-                (None, false) => Some(std::path::PathBuf::from(input)),
-                (None, true) => None,
-            };
-            let exports = contract_path.and_then(|p| contract::design_exports(&p));
-            // With the widget entries' refresh sources (LLP 1126 D2): the web
-            // draws no widget, but app.ts is one module for every host, and
-            // its `Sources` names each refresh.
-            let declared = match &app {
-                Some(app) => contract::snapshot::entries(std::path::Path::new(app))
-                    .and_then(|entries| contract::snapshot::source_plan(&entries, &plan)),
-                None => Ok(plan.clone()),
-            };
-            if let Err(e) = declared
-                .and_then(|declared| {
-                    contract::typescript_exporting(&declared, exports.as_deref(), &[])
-                })
-                .and_then(|d| {
-                    std::fs::write(dir.join("app.contract.d.ts"), d).map_err(|e| e.to_string())
-                })
-            {
-                eprintln!("app.contract.d.ts: {e}");
-                return ExitCode::from(1);
-            }
-            // The plan beside the pages (the build's `app.plan`): a Contract
-            // compiled here, so the build runs no second compile, or a
-            // precompiled plan with its account answers cleared above, so the
-            // build never publishes the input's bytes.
-            let bytes = plan.encode();
-            if let Err(e) = replace_file(&dir.join("app.plan"), &bytes) {
-                eprintln!("app.plan: {e}");
-                return ExitCode::from(1);
-            }
-            if !input.ends_with(".plan") {
-                // Keyed by this plan's digest; the driver joins it (LLP 1035.002 D6).
-                let map_path = dir.join("app.plan.map.json");
-                let _ = std::fs::remove_file(&map_path);
-                if let Some(map) = &map {
-                    if let Err(e) = std::fs::write(&map_path, map.json(&bytes)) {
-                        eprintln!("app.plan.map.json: {e}");
-                        return ExitCode::from(1);
+            let encoded = plan.encode();
+            let sanitized = saved_bytes
+                .as_deref()
+                .is_some_and(|raw| raw != encoded.as_slice());
+            let write_plan = saved_bytes.is_none() || stage_plan || sanitized;
+            let plan_bytes = write_plan.then_some(encoded.as_slice());
+            let publication = write_plan.then(|| {
+                let bytes = plan_bytes.expect("written plan carries plan bytes");
+                let locations = map.as_ref().map(|map| map.json(bytes));
+                let admission = match admission {
+                    Some(sidecar) if sanitized => {
+                        let mut value: serde_json::Value =
+                            serde_json::from_str(&sidecar).expect("saved admission is JSON");
+                        value["digest"] = contract::plan_digest(bytes).into();
+                        value.to_string()
                     }
-                }
-            }
-            // A file input, `saveFile` or `share` (files.js, LLP 1069.002,
-            // 1069.010 D3, 1069.003).
-            {
-                use exact_runner::uses::{uses, Capability};
-                let u = uses(&plan);
-                if [Capability::Picker, Capability::Documents, Capability::Share]
-                    .into_iter()
-                    .any(|c| u.has(c))
-                {
-                    let _ = std::fs::write(dir.join("files.flag"), "");
-                }
-                // A declared sound or a sound command (sounds.js, LLP 1096
-                // D5): the flag holds the table, `[src, frames, rate]` each.
-                let _ = std::fs::remove_file(dir.join("sounds.flag"));
-                if exact_runner::uses::runs_sounds(&plan) {
-                    let table: Vec<_> = plan
-                        .sounds
-                        .iter()
-                        .map(|r| serde_json::json!([plan.str(r.src), r.frames, r.rate]))
-                        .collect();
-                    let _ = std::fs::write(
-                        dir.join("sounds.flag"),
-                        serde_json::json!(table).to_string(),
-                    );
-                }
-            }
-            // A native module's names, its package views and their extensions
-            // (modules.js): the build writes each extension's web
-            // implementation beside the app.
-            let _ = std::fs::remove_file(dir.join("modules.flag"));
-            if !plan.package_extensions().is_empty() {
-                let sources: Vec<&str> = (plan.modules.iter())
-                    .map(|m| plan.str(plan.sources[m.source.0 as usize].name))
-                    .collect();
-                let flag = serde_json::json!({ "extensions": plan.package_extensions(), "sources": sources });
-                let _ = std::fs::write(dir.join("modules.flag"), flag.to_string());
-            }
-            // `wakelock` (wakelock.js, LLP 1125 D11).
-            let _ = std::fs::remove_file(dir.join("wakelock.flag"));
-            if exact_runner::wakelock::bound(&plan) {
-                let _ = std::fs::write(dir.join("wakelock.flag"), "");
-            }
-            // `orientationlock` (orientationlock.js, LLP 1133.029 D7).
-            let _ = std::fs::remove_file(dir.join("orientationlock.flag"));
-            if exact_runner::wakelock::bound_prop(&plan, exact_kernel::PropId::Orientationlock) {
-                let _ = std::fs::write(dir.join("orientationlock.flag"), "");
-            }
-            // Every portable symbol role, which symbols.js loads when a bound
-            // source names one the plan's strings don't (ledger ).
-            let roles = symbols::every();
-            if let Err(e) = std::fs::write(dir.join("symbol-roles.js"), roles) {
-                eprintln!("symbol-roles.js: {e}");
-                return ExitCode::from(1);
-            }
-            if out_files.markdown {
-                let _ = std::fs::write(dir.join("markdown.flag"), "");
-            }
-            if !out_files.canvas2d.is_empty() {
-                // Its surfaces, one a line: the build names them when nothing draws them.
-                let names: Vec<_> = out_files.canvas2d.iter().map(String::as_str).collect();
-                let _ = std::fs::write(dir.join("canvas2d.flag"), names.join("\n"));
-            }
-            if out_files.motion {
-                let _ = std::fs::write(dir.join("motion.flag"), "");
-            }
-            if out_files.editor {
-                let _ = std::fs::write(dir.join("editor.flag"), "");
-            }
-            // A dialog, an alert or a popover (prompt-glue.js, alert-message.js,
-            // menu-rows.js): glue the page adds for them (LLP 1047.002 D1).
-            let _ = std::fs::remove_file(dir.join("dialogs.flag"));
-            if out_files.dialogs {
-                let _ = std::fs::write(dir.join("dialogs.flag"), "");
-            }
-            if out_files.flow {
-                let _ = std::fs::write(dir.join("flow.flag"), "");
-            }
-            if !out_files.preloads.is_empty() {
-                let _ = std::fs::write(dir.join("preloads.html"), &out_files.preloads);
-            }
-            if let Some(meta) = &out_files.viewport {
-                let _ = std::fs::write(dir.join("viewport.txt"), meta);
+                    Some(sidecar) => sidecar,
+                    None => {
+                        let map = map.as_ref().expect("source publication holds its map");
+                        let declarations = retain_declarations.then(|| typescript.clone());
+                        contract::saved_package_admission(bytes, map, declarations)
+                    }
+                };
+                (locations, admission)
+            });
+            if let Err(error) = publish::install(
+                dir,
+                &plan,
+                &out_files,
+                &typescript,
+                plan_bytes,
+                publication,
+                dev_reload,
+                dev_sources,
+                bindings,
+            ) {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
             }
             let (web, rest): (Vec<_>, Vec<_>) = warned.iter().partition(|w| contract::web_only(w));
             for w in rest {
@@ -750,31 +694,35 @@ fn main() -> ExitCode {
     }
 }
 
-/// An emit refusal that names its plan node (`node 12: …`), resolved through
-/// the development source map to the declaration and its call sites.
-/// Write `bytes` at `path` as a new file: written beside it, then renamed over it. A file already
-/// at `path` is unlinked, never truncated, so another name for it (a hard link, such as the input
-/// plan) keeps its bytes.
-fn replace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("out");
-    let fresh = path.with_file_name(format!(".{name}.{}.new", std::process::id()));
-    let _ = std::fs::remove_file(&fresh);
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&fresh)
-        .and_then(|mut file| file.write_all(bytes))
-        .and_then(|()| std::fs::rename(&fresh, path));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&fresh);
+fn carried_plans(input: &std::path::Path) -> std::io::Result<Vec<(String, std::path::PathBuf)>> {
+    let directory = input.with_file_name("plans");
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut plans = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "plan") {
+            let kind = path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "saved entry kind must be UTF-8",
+                    )
+                })?;
+            plans.push((kind.to_owned(), path));
+        }
     }
-    written
+    plans.sort();
+    Ok(plans)
 }
 
+/// An emit refusal that names its plan node (`node 12: …`), resolved through
+/// the development source map to the declaration and its call sites.
 fn at_source(refusal: &str, map: &contract::SourceMap) -> Option<contract::CompileError> {
     let (node, message) = refusal.strip_prefix("node ")?.split_once(": ")?;
     let site = exact_plan::NodesId(node.parse().ok()?);

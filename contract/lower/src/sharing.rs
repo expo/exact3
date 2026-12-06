@@ -359,7 +359,7 @@ mod svg_cost {
                         };
                         let (plan, _) = crate::lower_with_sites(
                             &checked,
-                            None,
+                            (None, Vec::new()),
                             crate::sites::CaptureSites::None,
                             crate::Profile::Web,
                             None,

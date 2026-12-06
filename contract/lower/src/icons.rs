@@ -226,7 +226,7 @@ fn svg_of(icon: &forma::Icon, home: Home) -> Result<Option<crate::icon_svg::Svg>
 /// reads it ([`svg_of`], under `home`); one the build refuses draws as none.
 pub fn draws(icon: &forma::Icon, root: &Path, home: Home) -> Vec<(String, Option<&'static str>)> {
     let svg = svg_of(icon, home).ok().flatten();
-    targets(Some(root))
+    targets(Some(root), None)
         .into_iter()
         .map(|t| {
             let source = drawn(&t.name, icon, svg.as_ref());
@@ -238,7 +238,10 @@ pub fn draws(icon: &forma::Icon, root: &Path, home: Home) -> Vec<(String, Option
 /// The targets the app at `root` ships, by name, in order (what `draws` is
 /// keyed by).
 pub fn shipped_targets(root: &Path) -> Vec<String> {
-    targets(Some(root)).into_iter().map(|t| t.name).collect()
+    targets(Some(root), None)
+        .into_iter()
+        .map(|t| t.name)
+        .collect()
 }
 
 /// A target the app ships, and each thing in the app that makes it shipped,
@@ -260,14 +263,21 @@ impl Target {
 /// The targets an app ships: its manifest's `host`, `deploy.store` and
 /// `deploy.binaries` keys, and its target crates (`android/`, `linux/`,
 /// `web/`, `windows/`). An app with no manifest is checked for none.
-fn targets(root: Option<&Path>) -> Vec<Target> {
-    // A game's resolved manifest first, as the build reads it (`Manifest::read`).
-    let read = |file: &str| {
-        let text = std::fs::read_to_string(root?.join(file)).ok()?;
-        serde_json::from_str::<serde_json::Value>(&text).ok()
-    };
-    let Some(app) = read(".shells/app.json").or_else(|| read("app.json")) else {
-        return Vec::new();
+pub(crate) fn targets(root: Option<&Path>, admitted: Option<&serde_json::Value>) -> Vec<Target> {
+    let owned;
+    let app = if let Some(admitted) = admitted {
+        if admitted.is_null() {
+            return Vec::new();
+        }
+        admitted
+    } else {
+        let read = |file: &str| {
+            let text = std::fs::read_to_string(root?.join(file)).ok()?;
+            serde_json::from_str::<serde_json::Value>(&text).ok()
+        };
+        owned = read(".shells/app.json").or_else(|| read("app.json"));
+        let Some(app) = &owned else { return Vec::new() };
+        app
     };
     let mut out: Vec<Target> = Vec::new();
     let mut add = |name: &str, from: String| match out.iter_mut().find(|t| t.name == name) {
@@ -427,8 +437,8 @@ pub(crate) fn declare<'a>(
 
 /// Forget the last design's icons, and read the targets the app at `root`
 /// ships, which a bare `symbol:sf/…` is linted against with or without one.
-pub(crate) fn clear(root: Option<&Path>) {
-    ICONS.with(|i| *i.borrow_mut() = (Vec::new(), targets(root)));
+pub(crate) fn clear(targets: Vec<Target>) {
+    ICONS.with(|i| *i.borrow_mut() = (Vec::new(), targets));
     REFUSED.with(|r| r.borrow_mut().clear());
     USED.with(|u| *u.borrow_mut() = (Vec::new(), false));
 }

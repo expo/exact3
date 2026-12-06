@@ -20,6 +20,7 @@ async function pageFor(source, check) {
   const dir = mkdtempSync(resolve(target, 'shared-derive-'));
   let server, browser;
   try {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ app: { id: 'test.shared-derive', name: 'Shared Derive' } }));
     writeFileSync(resolve(dir, 'app.contract'), source);
     command(tool(root, "contract"), ['build', resolve(dir, 'app.contract'), '-o', resolve(dir, 'app.plan')]);
     command(tool(root, "exact-web-js"), ['js', resolve(dir, 'app.plan'), '-o', dir]);

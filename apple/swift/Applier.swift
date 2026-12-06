@@ -49,6 +49,10 @@ final class SessionView: UIView {
     var modalNavigation: [UInt32: UINavigationController] = [:]
     var modalGroupOutlet: [UInt32: UInt32] = [:]
     var modalOrder: [UInt32] = []
+    var routeDetents: [UInt32: [UISheetPresentationController.Detent]] = [:]
+    var webpageOrigin: URL? =
+      (Bundle.main.object(forInfoDictionaryKey: "ExactWebpageOrigin")
+      as? String).flatMap(URL.init(string:))
     var committedWebpageURL: String?
     var installing = false
     #if BACK_GUARDS

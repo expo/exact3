@@ -1,0 +1,8 @@
+check = "cargo test -p contract-validate"
+measured_ms = 360
+budget_ms = 800
+readings_ms = [234, 241, 268, 260, 360]
+
+gate = true
+
+package = "contract-validate"

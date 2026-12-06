@@ -54,6 +54,8 @@ pub struct Verdict {
     pub record: Option<String>,
     pub changed: Vec<String>,
     pub widened: Option<String>,
+    /// Always empty: no exception widens a budget. Schema-1 readers require the field.
+    #[serde(default)]
     pub exceptions: Vec<String>,
     pub passed_units: Vec<Pass>,
     pub failures: Vec<Finding>,
@@ -185,6 +187,8 @@ pub struct Pass {
 #[derive(Serialize, Deserialize)]
 struct Receipt {
     key: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    completed_tests: bool,
 }
 
 /// One verdict, whatever fails. Revision checks and units both always run.
@@ -193,7 +197,7 @@ pub fn gate(options: &GateOptions) -> Verdict {
 }
 
 pub fn gate_report(options: &GateOptions) -> GateReport {
-    evaluate(options, Invocation::Qualification, false)
+    evaluate(options, Invocation::Qualification, false, Default::default())
 }
 
 pub(crate) fn integrated_gate(
@@ -203,7 +207,12 @@ pub(crate) fn integrated_gate(
     refused: Option<&str>,
     admission: bool,
 ) -> GateReport {
-    evaluate(options, Invocation::Integration { revision, refused, admission }, dry)
+    evaluate(
+        options,
+        Invocation::Integration { revision, refused, admission },
+        dry,
+        Default::default(),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -218,12 +227,23 @@ pub(crate) enum Invocation<'a> {
     Fixture,
 }
 
-fn evaluate(options: &GateOptions, invocation: Invocation<'_>, dry: bool) -> GateReport {
-    let execute = |root: &Path, command: &str, budget| {
-        let start = Instant::now();
-        crate::process::shell_until(root, command, || start.elapsed() >= budget)
+pub(crate) fn evaluate(
+    options: &GateOptions,
+    invocation: Invocation<'_>,
+    dry: bool,
+    work: std::rc::Rc<crate::work::Work>,
+) -> GateReport {
+    let execute = |root: &Path,
+                   command: &str,
+                   budget,
+                   environment: Option<&crate::process::BlockingEnvironment>| {
+        let deadline = Instant::now() + budget;
+        match environment {
+            Some(environment) => environment.shell(root, command, deadline),
+            None => shell(root, command, deadline),
+        }
     };
-    let mut report = run_gate(options, execute, std::rc::Rc::default(), invocation);
+    let mut report = run_gate(options, execute, work, invocation);
     if !report.verdict.passed {
         let paths = regex::Regex::new(
             r#"(?m)(^|[\s"'\x60=(:,\[<>])(?:https?://[^\s"'\x60<>]+|(?:file://)?(?:[a-zA-Z]:[\\/]|\\\\|/+|~[^/\s]*/)[^\s"'\x60<>()\[\]{},;:]*)"#,
@@ -341,7 +361,12 @@ pub(crate) use crate::tests::{gate_with, gate_with_work};
 
 pub(crate) fn run_gate(
     options: &GateOptions,
-    mut execute: impl FnMut(&Path, &str, Duration) -> Result<Output, String>,
+    mut execute: impl FnMut(
+        &Path,
+        &str,
+        Duration,
+        Option<&crate::process::BlockingEnvironment>,
+    ) -> Result<Output, String>,
     work: std::rc::Rc<crate::work::Work>,
     invocation: Invocation<'_>,
 ) -> GateReport {
@@ -416,7 +441,12 @@ pub(crate) fn run_gate(
 
 fn run(
     options: &GateOptions,
-    execute: &mut impl FnMut(&Path, &str, Duration) -> Result<Output, String>,
+    execute: &mut impl FnMut(
+        &Path,
+        &str,
+        Duration,
+        Option<&crate::process::BlockingEnvironment>,
+    ) -> Result<Output, String>,
     report: &mut GateReport,
     work: std::rc::Rc<crate::work::Work>,
     pending: &mut Option<(Units, Selection)>,
@@ -434,7 +464,14 @@ fn run(
     let lock_deadline = discovery + Duration::from_secs(30);
     let root = options.root.canonicalize().map_err(|e| e.to_string())?;
     let lock = crate::units::read(&root, "Cargo.lock")?;
-    let units = Units::load(&root, Some(deadline));
+    let discover = Units::load_blocking;
+    #[cfg(test)]
+    let discover = if matches!(invocation, Invocation::Fixture) || work.fixture_unit_commands {
+        Units::load
+    } else {
+        discover
+    };
+    let units = discover(&root, Some(deadline));
     let after_lock = crate::units::read(&root, "Cargo.lock")?;
     work.add(|c| {
         c.file_content_reads += u64::from(lock.is_some()) + u64::from(after_lock.is_some())
@@ -566,17 +603,7 @@ fn run(
         Some(&controls),
     );
     let (units, selection) = &*pending.insert((units, selection));
-    let mut budget = options.budget;
-    if verdict.changed.iter().any(|p| crate::under(p, "loop"))
-        && units.budget_sum(&selection.gate) > 30000
-    {
-        if let Some(e) = &units.exception {
-            verdict.exceptions.push(e.name.clone());
-            // Twice the loop's bound and the ordinary bound, as a row's budget is twice its reading.
-            budget = budget.max(Duration::from_millis(2 * (e.bound_ms() + 30000)));
-            verdict.budget_ms = budget.as_millis() as u64;
-        }
-    }
+    let budget = options.budget;
     verdict.widened = selection.widened.clone();
     for (index, reason) in &selection.hourly {
         let unit = &units.units[*index];
@@ -594,7 +621,9 @@ fn run(
         )
     })?;
     selected.sort_by_key(|u| (u.price(), &u.id));
-    let (tools, tool_digests) = verdict.timed("tools", || tools(&root, Some(deadline)))?;
+    let (tools, tool_digests) =
+        verdict.timed("tools", || tools(&root, Some(deadline), units.environment.as_ref()))?;
+    let configuration = tool_digests["cargo-config"].clone();
     let prior: Option<Qualification> = if let Invocation::Integration { revision, .. } = invocation
     {
         read_json(&qualification_path(&options.cache, revision)).unwrap_or_else(|_| {
@@ -640,10 +669,14 @@ fn run(
         };
         let receipt_path = receipts.join(format!("{}.json", key.hash));
         if confirmation.is_none() {
-            if let Some(receipt) = read_json::<Receipt>(&receipt_path)?.filter(|_| {
-                !options.remeasure.as_ref().is_some_and(|r| {
-                    r == "all" || unit.id == *r || units.command_packages(unit).contains(r.as_str())
-                })
+            if let Some(receipt) = read_json::<Receipt>(&receipt_path)?.filter(|receipt| {
+                (receipt.completed_tests
+                    || !crate::hourly::artifacts::needs_test_evidence(&unit.check))
+                    && !options.remeasure.as_ref().is_some_and(|r| {
+                        r == "all"
+                            || unit.id == *r
+                            || units.command_packages(unit).contains(r.as_str())
+                    })
             }) {
                 if receipt.key != key.hash {
                     return Err(format!(
@@ -723,7 +756,7 @@ fn run(
         // receipt compatibility: command limits
         let mut ran_step = false;
         let mut phase = "test";
-        let output = crate::measure::reading(unit, |command, building, last| {
+        let output = crate::measure::reading(&units.targets, unit, |command, building, last| {
             step = command.into();
             phase = if building { "build" } else { "test" };
             let (limit, charged) = if building {
@@ -744,7 +777,12 @@ fn run(
             } else {
                 remaining.min(Duration::from_millis(120000_u64.saturating_sub(unit_wall_ms)))
             };
-            let mut output = crate::process::command_output(execute(&root, command, allowance))?;
+            let mut output = crate::process::command_output(execute(
+                &root,
+                command,
+                allowance,
+                units.environment.as_ref(),
+            ))?;
             ran_step = true;
             *charged += output.elapsed_ms as f64 / 1000.0;
             estimated_waiting_ms += output.elapsed_ms.saturating_sub(output.cpu_ms);
@@ -894,6 +932,17 @@ fn run(
         // Verification must finish even after a timeout, to retain earlier true passes.
         // receipt compatibility: receipt admission
         changed = !unchanged(&snapshot, &root, &before, &unit.check, verdict, allowance)?;
+        if !changed && component(&crate::process::cargo_configuration(&root)?) != configuration {
+            changed = true;
+            let reason =
+                "the Cargo configuration outside the tree changed; keep it stable during the gate";
+            verdict.failures.push(Finding {
+                unit: "tree-changed".into(),
+                append: None,
+                command: unit.check.clone(),
+                reason: reason.into(),
+            });
+        }
         if changed {
             continue;
         }
@@ -1111,7 +1160,10 @@ fn pass(verdict: &mut Verdict, unit: &Unit, reused: bool, key: Key) {
 }
 
 fn record_pass(verdict: &mut Verdict, unit: &Unit, path: &Path, key: Key, reused: bool) {
-    let receipt = Receipt { key: key.hash.clone() };
+    let receipt = Receipt {
+        key: key.hash.clone(),
+        completed_tests: crate::hourly::artifacts::needs_test_evidence(&unit.check),
+    };
     match write_json(path, &receipt) {
         Ok(()) => pass(verdict, unit, reused, key),
         Err(error) => verdict.failures.push(finding(unit, format!("check-failed: cannot write receipt: {error}; make the gate cache writable and retry"))),
@@ -1388,7 +1440,11 @@ pub(crate) fn tree_id(root: &Path, deadline: Option<Instant>) -> Result<(String,
     Ok((trees.working, trees.indexed))
 }
 
-fn tools(root: &Path, deadline: Option<Instant>) -> Result<(String, ToolDigests), String> {
+fn tools(
+    root: &Path,
+    deadline: Option<Instant>,
+    environment: Option<&crate::process::BlockingEnvironment>,
+) -> Result<(String, ToolDigests), String> {
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     let mac = cfg!(target_os = "macos");
     let commands = [
@@ -1403,7 +1459,7 @@ fn tools(root: &Path, deadline: Option<Instant>) -> Result<(String, ToolDigests)
         let (name, retry) = (args[0], args.join(" "));
         let failure =
             |kind| format!("{kind}: {name} version probe failed; run {retry} to diagnose it");
-        let version = match capture(root, args, &[], deadline) {
+        let version = match crate::process::capture_blocking(root, args, deadline, environment) {
             Ok(version) => version.trim().to_string(),
             Err(error) if error.starts_with(crate::process::MACHINE_LIMIT) => return Err(error),
             Err(error) if crate::process::stopped(&error) => {
@@ -1414,6 +1470,7 @@ fn tools(root: &Path, deadline: Option<Instant>) -> Result<(String, ToolDigests)
         };
         versions.push((args[0], version));
     }
+    versions.push(("cargo-config", crate::process::cargo_configuration(root)?));
     let raw =
         versions.iter().map(|(_, v): &(&str, String)| v.as_str()).collect::<Vec<_>>().join("\n");
     Ok((raw, versions.into_iter().map(|(name, v)| (name.into(), component(&v))).collect()))

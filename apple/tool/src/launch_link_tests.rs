@@ -54,10 +54,10 @@ fn wrong_manifest_value_refuses_before_compilation() {
     )
     .unwrap_err();
     fs::remove_dir_all(directory).unwrap();
+    let message = error.to_string();
     assert!(
-        error
-            .to_string()
-            .contains("apple.launchLink must be true or false; use false to opt out"),
+        message.contains("/apple/launchLink")
+            && message.contains("Write a value of type \"boolean\"."),
         "{error}"
     );
 }

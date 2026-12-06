@@ -1,6 +1,0 @@
-name = "loop-correctness"
-measured_ms = 169110
-headroom_percent = 15
-reason = "The loop path must run its own correctness partitions (receipts, selection, queue, leases, ownership, operation formatting and the table checks), the rows it selects that not every path selects; they summed to 169110 ms of five-reading processor maxima when stated, and the rows every path runs keep the ordinary 30000 ms bound. Headroom is 15%: one tree's five readings of these rows spread by up to 14% on the shared machine (receipts 28843 to 32507 ms, day two 16186 to 18395 ms), so a true remeasurement of unchanged rows can rise that far. A sum past the bound fails: a person moves a partition hourly or restates measured_ms with a reason."
-grow = [
-]

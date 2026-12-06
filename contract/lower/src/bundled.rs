@@ -15,11 +15,12 @@ const BUNDLED: &[&str] = &["assets", "deck"];
 
 /// Literal bundled paths, and SVG image files checked by the native parser
 /// (LLP 1011.001 D5), once per place written.
-pub(crate) fn check(view: &[Node], root: &Path) -> (Vec<LowerError>, Vec<LowerError>) {
+pub(crate) fn check(
+    view: &[Node],
+    root: &Path,
+    native: bool,
+) -> (Vec<LowerError>, Vec<LowerError>) {
     let (mut out, mut warnings) = (Vec::new(), Vec::new());
-    let native = crate::icons::shipped_targets(root)
-        .iter()
-        .any(|t| t != "web");
     let mut images = Vec::new();
     sources(view, |what, source, span| {
         if what == "image source" && !images.contains(&(source.clone(), span)) {

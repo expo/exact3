@@ -1,11 +1,13 @@
 use super::*;
 
+/// A passing fake reports the pass a successful Cargo test prints.
 fn charged(success: bool, timed_out: bool, ms: u64) -> process::Output {
+    let passed = "     Running unittests src/lib.rs (out/deps/leaf-0a1b)\ntest valid ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;\n";
     process::Output {
         success,
         timed_out,
         code: Some(if success { 0 } else { 1 }),
-        log: String::new(),
+        log: if success { passed.into() } else { String::new() },
         elapsed_ms: ms,
         cpu_ms: ms,
     }
@@ -124,7 +126,7 @@ fn prepare_command_classification() {
         let charges_build = only_builds || prepare == "cargo test -p x -- --no-run";
         unit.prepare = Some(prepare.into());
         let mut steps = Vec::new();
-        crate::measure::reading(&unit, |command, building, _| {
+        crate::measure::reading(&Default::default(), &unit, |command, building, _| {
             steps.push((command.to_owned(), building));
             Ok(charged(true, false, 1))
         })
@@ -366,7 +368,10 @@ fn prepare_supplies_the_build_input_once_and_doctests_run_as_declared() {
         let input = repo.directory.path().join("target/input.rs");
         fs::create_dir_all(input.parent().unwrap()).unwrap();
         let marker = repo.cache.path().join("prepared");
-        repo.write("leaf/src/lib.rs", "include!(\"../../target/input.rs\");\n");
+        repo.write(
+            "leaf/src/lib.rs",
+            "include!(\"../../target/input.rs\");\n/// ```\n/// leaf::value();\n/// ```\npub fn documented() {}\n#[test]\nfn valid() {\n    value();\n}\n",
+        );
         repo.write_units(&format!(
             r#"---
 prepare = "test ! -e {} && touch {} && echo 'pub fn value() {{}}' > {}"

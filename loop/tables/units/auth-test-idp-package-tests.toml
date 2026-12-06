@@ -1,0 +1,8 @@
+check = "cargo test -p exact-auth-test-idp"
+measured_ms = 275
+budget_ms = 600
+readings_ms = [271, 241, 275, 252, 242]
+
+gate = true
+
+package = "exact-auth-test-idp"

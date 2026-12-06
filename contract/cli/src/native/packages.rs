@@ -39,6 +39,7 @@ pub struct Bound {
 /// is left out: it answers as absent there.
 pub fn bound(app_root: &Path, extensions: &[&str], target: &str) -> Result<Vec<Bound>, String> {
     let mut out = Vec::new();
+    let mut manifest = None;
     for (name, root) in interfaces(app_root) {
         let extension = name.rsplit('/').next().unwrap_or(&name).to_owned();
         if !extensions.contains(&extension.as_str())
@@ -46,7 +47,10 @@ pub fn bound(app_root: &Path, extensions: &[&str], target: &str) -> Result<Vec<B
         {
             continue;
         }
-        let Some((_, dir, json)) = implementation_for(app_root, &name, &root, target)? else {
+        let manifest =
+            manifest.get_or_insert_with(|| read(&app_root.join("app.json")).unwrap_or_default());
+        let Some((_, dir, json)) = implementation_for(app_root, &name, &root, target, manifest)?
+        else {
             continue;
         };
         if !matches!(json["platform"].as_str(), Some("linux" | "windows")) {
@@ -197,6 +201,7 @@ fn implementation_for(
     name: &str,
     root: &Path,
     target: &str,
+    manifest: &Value,
 ) -> Result<Option<(String, PathBuf, Value)>, String> {
     let covers = |json: &Value| {
         json["kind"] == "implementation"
@@ -223,7 +228,6 @@ fn implementation_for(
         let file = dir.join(export(&manifest["exports"], &key)?);
         Some((file.parent()?.to_path_buf(), read(&file)?))
     };
-    let manifest = read(&app_root.join("app.json")).unwrap_or_default();
     if let Some(named) = manifest["implementations"][name][target].as_str() {
         return match at(named) {
             Some((dir, json)) if covers(&json) => Ok(Some((named.to_owned(), dir, json))),
@@ -306,6 +310,7 @@ pub(crate) fn implementation_imports(
     path: &Path,
     app_root: &Path,
     plan: &mut exact_plan::Plan,
+    manifest: &Value,
 ) -> Result<(), Vec<crate::CompileError>> {
     let refuse = |message: String| {
         vec![crate::CompileError {
@@ -321,7 +326,6 @@ pub(crate) fn implementation_imports(
             related: Box::new([]),
         }]
     };
-    let manifest = read(&app_root.join("app.json")).unwrap_or_default();
     for index in 0..plan.modules.len() {
         let row = &plan.modules[index];
         let mut sub: Value = serde_json::from_str(plan.str(row.substitute)).unwrap_or_default();
@@ -342,7 +346,7 @@ pub(crate) fn implementation_imports(
                 continue;
             };
             let selected =
-                implementation_for(app_root, interface, &root, target).map_err(refuse)?;
+                implementation_for(app_root, interface, &root, target, manifest).map_err(refuse)?;
             if selected.as_ref().is_some_and(|(name, _, _)| name == owner) {
                 continue;
             }

@@ -47,6 +47,18 @@
     "linux": "Embedded MapLibre Native view is gated on LLP 1185.003 E1.; Google Maps SDK is Android-only here.; MapKit is Apple-only.",
     "windows": "Embedded MapLibre Native view is gated on LLP 1185.003 E1.; Google Maps SDK is Android-only here.; MapKit is Apple-only."
   },
+  "targetRequirements": {
+    "android": {
+      "requiredConfigKeys": [
+        "styleUrl"
+      ]
+    },
+    "web": {
+      "requiredConfigKeys": [
+        "styleUrl"
+      ]
+    }
+  },
   "version": "0.1.0",
   "views": {
     "MapView": {

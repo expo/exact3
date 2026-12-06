@@ -1,0 +1,15 @@
+check = "cargo test -p exact-governs --test pieces every_fresh_piece_is_under_its_ceiling"
+measured_ms = 1859
+budget_ms = 3800
+readings_ms = [1812, 1779, 1799, 1859, 1812]
+
+gate = true
+
+platform = "linux"
+linux_budget_ms = 3800
+
+package = "exact-governs"
+
+paths = [".", "pieces.toml"]
+
+reason = "Source ceilings block source changes throughout the repository."

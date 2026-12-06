@@ -436,6 +436,7 @@ fn expand_prepared(
         extra_mutations: Vec::new(),
         extra_tasks: Vec::new(),
         extra_persist: Vec::new(),
+        route_entry: None,
         instance: 0,
         capture_callers,
         typed_props,
@@ -544,7 +545,7 @@ struct Ctx<'a> {
     thunks: Vec<Thunk>,
     /// The children's `action`s lifted into the root, with their instance.
     extra_actions: Vec<(Action, u32)>,
-    /// Lifted child non-device `resource`s from bounded sites (`LLP 1191` S4b).
+    /// Lifted child non-device or visit-keyed route `resource`s.
     extra_resources: Vec<ResourceDecl>,
     /// Lifted child `mutation`s from bounded sites (`LLP 1191` S4b).
     extra_mutations: Vec<MutationDecl>,
@@ -552,6 +553,9 @@ struct Ctx<'a> {
     extra_tasks: Vec<Task>,
     /// Lifted child `persist` declarations from bounded sites (`LLP 1191` S4b).
     extra_persist: Vec<Persist>,
+    /// Active declarative route arm `(route_name, entry_var)` when inlining
+    /// inside an expanded `outlet` branch.
+    route_entry: Option<(String, String)>,
     /// The instantiation whose view is being inlined: 0 at the root.
     instance: u32,
     capture_callers: bool,
@@ -777,9 +781,13 @@ fn inline_nodes(
             } => {
                 let tag = ctx.tag();
                 let sub_cond = subst_expr(cond, subst);
+                let prev_route = routes::route_arm_match(cond).map(|m| ctx.route_entry.replace(m));
                 ctx.guards.push(sub_cond.clone());
                 let then = ctx.in_arm(tag, 0, |ctx| inline_nodes(then, subst, ctx));
                 ctx.guards.pop();
+                if let Some(prev) = prev_route {
+                    ctx.route_entry = prev;
+                }
                 ctx.guards
                     .push(Expr::Unary(UnOp::Not, Box::new(sub_cond.clone()), *span));
                 let otherwise = ctx.in_arm(tag, 1, |ctx| inline_nodes(otherwise, subst, ctx));

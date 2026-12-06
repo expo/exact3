@@ -921,6 +921,7 @@ pub(crate) fn reached(plan: &Plan) -> Vec<u32> {
             .iter()
             .flat_map(|t| [t.gate, t.key, plan.action(t.action).body]),
     );
+    codes.extend(plan.route_guards.iter().map(|g| g.predicate));
     for code in codes {
         reached.extend(access(plan, code, Opcode::LoadSlot));
     }

@@ -6,7 +6,7 @@ readings_ms = [1491, 1508, 1505, 1502, 1511]
 
 quiet = true
 
-gate = true
+gate = false
 
 cargo_inputs = true
 

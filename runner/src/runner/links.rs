@@ -159,7 +159,7 @@ impl<D: DataSource> RunnerSelection<D> {
         self.links.router = router;
         // Construction boots next, and the boot refuses a plan its request
         // link cannot classify.
-        let required = requirements(plan, true);
+        let required = self::origin_or_ordinary!(D, plan);
         if let Some(source) = required.account {
             let name = plan.str(source);
             return Err(format!(
@@ -322,7 +322,7 @@ impl RunnerLinks {
 // Selection and refusal share this roster; admission never takes optional function addresses.
 macro_rules! roster {
     ($($field:ident),* $(,)?) => {
-        struct Required { account: Option<StrId>, seek: bool, $($field: bool),* }
+        pub(super) struct Required { account: Option<StrId>, seek: bool, $($field: bool),* }
         impl Required {
             fn links(self) -> RunnerLinks {
                 let links = RunnerLinks {
@@ -570,7 +570,7 @@ impl RunnerLinks {
 /// name. Seek is a list's alone, as there.
 fn requirements_units(units: &(impl crate::uses::Units + ?Sized)) -> Required {
     let p = units.plan();
-    let mut required = requirements(p, false);
+    let mut required = origin_requirements(p, false);
     units.each_unit(&mut |c| {
         for i in crate::vm::instructions(p.code(c)).flatten() {
             if i.op == Opcode::Command
@@ -851,3 +851,130 @@ mod selection;
 #[cfg(all(test, debug_assertions))]
 #[path = "links_classification_tests.rs"]
 mod classification_tests;
+
+// The origin path's reading at boot and at router installation. Kept at the end of the file,
+// so no line an ordinary product links moves, and with no impl, which would renumber the
+// impls above.
+
+/// `$links.check_data($program)` for an ordinary source `$D`, and an origin source's own check
+/// through its hooks ([`check_origin`]). An expression, not a function, so the
+/// runner over an ordinary source instantiates nothing it did not before.
+macro_rules! checked {
+    ($D:ty, $links:expr, $program:expr) => {
+        match <$D as $crate::DataSource>::origin_hooks() {
+            Some(hooks) => (hooks.check_boot)($links, $program),
+            None => $links.check_data($program),
+        }
+    };
+}
+pub(super) use checked;
+
+/// `requirements($plan, true)` for an ordinary source `$D`, and `origin_requirements($plan, true)`
+/// through its hooks ([`origin_router_requirements`]) for an origin source.
+macro_rules! origin_or_ordinary {
+    ($D:ty, $plan:expr) => {
+        match <$D as $crate::DataSource>::origin_hooks() {
+            Some(hooks) => (hooks.router_requirements)($plan),
+            None => requirements($plan, true),
+        }
+    };
+}
+use origin_or_ordinary;
+
+/// An origin source's router requirements: [`origin_requirements`] with account-source scanning.
+pub(super) fn origin_router_requirements<D: crate::DataSource>(plan: &Plan) -> Required {
+    origin_requirements(plan, true)
+}
+
+/// An origin source's boot check of `links`, by the reading its selection used: it checks
+/// the data links and account classification, and a resource the runner answers itself asks
+/// for no request part. Generic, so only an origin source's crate compiles it.
+pub(super) fn check_origin<D: crate::DataSource>(
+    links: RunnerLinks,
+    program: &crate::Program,
+) -> Result<(), String> {
+    let plan: &Plan = program;
+    let required = requirements(plan, false);
+    let missing = [
+        (asks_a_source(plan) && links.requests.is_none(), "requests"),
+        (required.transport && links.transport.is_none(), "transport"),
+        (
+            required.components && links.components.is_none(),
+            "components",
+        ),
+        (required.seek_missing(links), "seek"),
+    ];
+    let missing: Vec<&str> = (missing.iter())
+        .filter_map(|&(missing, link)| missing.then_some(link))
+        .collect();
+    if missing.is_empty() {
+        return links.check_classification(plan, || {
+            #[cfg(test)]
+            if links.requests.is_some_and(|requests| requests.recompute) {
+                return program.classify_again();
+            }
+            program.needs_account_classification()
+        });
+    }
+    Err(format!(
+        "missing links: {}; supply these capability links",
+        missing.join(", ")
+    ))
+}
+
+/// [`requirements`] by the origin path's reading of requests ([`asks_a_source`]).
+#[inline(always)]
+fn origin_requirements(p: &Plan, account_sources: bool) -> Required {
+    let mut required = requirements(p, account_sources);
+    required.requests = asks_a_source(p);
+    required
+}
+
+/// Whether `p` asks anything the request part answers: a fetch or mutation, or a source or
+/// resource the runner does not answer itself. `exactTime()` is the runner's clock, answered
+/// now, so a plan that reads only it links no request part. The origin path reads requests
+/// so; an ordinary product's [`requirements`] is unchanged.
+#[inline(always)]
+fn asks_a_source(p: &Plan) -> bool {
+    let answered = |name| p.str(name) == crate::time::SOURCE;
+    !p.fetches.is_empty()
+        || !p.mutations.is_empty()
+        || p.sources.iter().any(|source| !answered(source.name))
+        || (p.resources.iter()).any(|resource| !answered(resource.source))
+}
+
+#[cfg(test)]
+mod origin_reading_tests {
+    use super::*;
+
+    /// The origin path's reading selects no request part for a plan whose only resource is
+    /// the runner's clock, and one for any other resource. The ordinary reading, unchanged,
+    /// is the seed: it selects one for the clock alone.
+    #[test]
+    fn the_origin_reading_links_no_request_part_for_the_runner_clock_alone() {
+        let component = |declaration: &str| {
+            contract::compile(&format!(
+                "shape Clock\n  epochAtZero: number\ncomponent App\n{declaration}  view\n    text \"App\"\n"
+            ))
+            .unwrap()
+        };
+        let clock = component("  resource wall = exactTime() as shape Clock\n");
+        assert!(RunnerLinks::required_units(&clock).requests.is_none());
+        assert!(RunnerLinks::required_units(&clock)
+            .check_units(&clock)
+            .is_ok());
+        assert!(RunnerLinks::required(&clock).requests.is_some());
+        let asked = component(
+            "  resource wall = exactTime() as shape Clock\n  resource item = read() as shape number else empty()\n",
+        );
+        let selected = RunnerLinks::required_units(&asked);
+        assert!(selected.requests.is_some());
+        let unlinked = RunnerLinks {
+            requests: None,
+            ..selected
+        };
+        assert!(unlinked
+            .check_units(&asked)
+            .is_err_and(|error| error.contains("missing links: requests;")));
+    }
+}

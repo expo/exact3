@@ -2,6 +2,7 @@
 //! be shared by all instances of a row template.
 const INHERITS_INSET_VISIBILITY: u16 = 1 << 12;
 
+mod tokens;
 mod typography;
 mod wire;
 use crate::CoreFault::{self, MalformedStyle};
@@ -76,7 +77,9 @@ impl StylePropId {
     pub const TEXT_DECORATION_LINE: Self = Self::TEXT_DECORATION;
     pub const POINTER_EVENTS: Self = Self(63);
     pub const OPACITY: Self = Self(64);
-    const LAST: Self = Self::OPACITY;
+    pub const SCROLL_SNAP_TYPE: Self = Self(65);
+    pub const SCROLL_SNAP_ALIGN: Self = Self(66);
+    const LAST: Self = Self::SCROLL_SNAP_ALIGN;
     pub fn margin_side(self) -> Option<usize> {
         self.0
             .checked_sub(Self::MARGIN_TOP.0)
@@ -188,6 +191,8 @@ impl StylePropId {
             Self::TEXT_OVERFLOW => matches!(v, Keyword(0..=1)),
             Self::TEXT_DECORATION => matches!(v, Keyword(0..=3)),
             Self::POINTER_EVENTS => matches!(v, Keyword(0..=1)),
+            Self::SCROLL_SNAP_TYPE => matches!(v, Keyword(0..=6)),
+            Self::SCROLL_SNAP_ALIGN => matches!(v, Keyword(0..=15)),
             Self::OPACITY => matches!(
                 v,
                 Factor(bits) if f32::from_bits(bits).is_finite()
@@ -656,14 +661,14 @@ impl StyleSite {
                 winners[usize::from(property) - 1] = Some(operand);
             } else {
                 custom.try_reserve(1)?;
-                custom.push(Declaration {
-                    token: property & 0x7fff,
-                    order: custom.len(),
-                    resolution: Resolution::Fresh(operand),
-                });
+                custom.push(tokens::declaration(
+                    property & 0x7fff,
+                    custom.len(),
+                    operand,
+                ));
             }
         }
-        style.tokens = resolve_tokens(custom, parent, work)?;
+        style.tokens = tokens::resolve_tokens(custom, parent, work)?;
         let metadata = kind == crate::layout_seam::LayoutKind::Metadata;
         let resolve = |style: &ComputedStyle, op| match op {
             StyleOperand::Value(v) | StyleOperand::Implied(v) => Some(v),
@@ -689,10 +694,12 @@ impl StyleSite {
             let prop = StylePropId(i as u16 + 1);
             let value = resolve(&style, op);
             if let Some(v) = value.filter(|&v| prop.accepts(v)) {
-                if matches!(op, StyleOperand::Implied(_)) {
-                    implied |= 1 << i;
-                } else {
-                    style.written |= 1 << i;
+                if i < 64 {
+                    if matches!(op, StyleOperand::Implied(_)) {
+                        implied |= 1 << i;
+                    } else {
+                        style.written |= 1 << i;
+                    }
                 }
                 if let StyleValue::Em(bits) = v {
                     relative.try_reserve(1)?;
@@ -799,94 +806,6 @@ impl TokenWork {
         #[cfg(debug_assertions)]
         self.0.set(self.0.get() + 1);
     }
-}
-#[derive(Clone, Copy)]
-enum Resolution {
-    Fresh(StyleOperand),
-    Active(usize),
-    Done(Option<StyleValue>),
-}
-
-struct Declaration {
-    token: u16,
-    order: usize,
-    resolution: Resolution,
-}
-
-fn resolve_tokens(
-    mut local: Vec<Declaration>,
-    parent: Option<&ComputedStyle>,
-    work: &TokenWork,
-) -> Result<Vec<(u16, Option<StyleValue>)>, CoreFault> {
-    let inherited = parent.map_or(&[][..], ComputedStyle::custom_tokens);
-    if local.is_empty() {
-        return copy_slice(inherited);
-    }
-    // Within a token the last matching declaration wins the cascade.
-    local.sort_unstable_by(|a, b| {
-        work.visit();
-        a.token.cmp(&b.token).then_with(|| b.order.cmp(&a.order))
-    });
-    local.dedup_by_key(|d| d.token);
-    let mut path: Vec<(usize, Option<StyleValue>)> = Vec::new();
-    path.try_reserve_exact(local.len())?;
-    for start in 0..local.len() {
-        let mut at = start;
-        let mut value = loop {
-            work.visit();
-            match local[at].resolution {
-                Resolution::Done(v) => break v,
-                Resolution::Active(cycle) => {
-                    // Fallbacks inside a cycle do not validate any of its members.
-                    for (i, _) in path.drain(cycle..) {
-                        work.visit();
-                        local[i].resolution = Resolution::Done(None);
-                    }
-                    break None;
-                }
-                Resolution::Fresh(StyleOperand::Value(v) | StyleOperand::Implied(v)) => {
-                    local[at].resolution = Resolution::Done(Some(v));
-                    break Some(v);
-                }
-                Resolution::Fresh(StyleOperand::Var { token, fallback }) => {
-                    local[at].resolution = Resolution::Active(path.len());
-                    path.push((at, fallback));
-                    let next = local.binary_search_by_key(&token, |d| {
-                        work.visit();
-                        d.token
-                    });
-                    match next {
-                        Ok(i) => at = i,
-                        Err(_) => break parent.and_then(|p| p.token(token)),
-                    }
-                }
-            }
-        };
-        while let Some((i, fallback)) = path.pop() {
-            work.visit();
-            value = value.or(fallback);
-            local[i].resolution = Resolution::Done(value);
-        }
-    }
-
-    let mut tokens = Vec::new();
-    tokens.try_reserve_exact(local.len() + inherited.len())?;
-    let mut inherited = inherited.iter().copied().peekable();
-    for d in local {
-        while inherited.peek().is_some_and(|p| p.0 < d.token) {
-            work.visit();
-            tokens.push(inherited.next().unwrap());
-        }
-        if inherited.peek().is_some_and(|p| p.0 == d.token) {
-            inherited.next();
-        }
-        let Resolution::Done(value) = d.resolution else {
-            unreachable!()
-        };
-        tokens.push((d.token, value));
-    }
-    tokens.extend(inherited);
-    Ok(tokens)
 }
 
 /// A border as a host paints it, a side at a time from the top.
@@ -1265,6 +1184,19 @@ impl ComputedStyle {
         }
     }
 
+    /// Packed scroll-snap state: low nibble `ScrollSnapType` (0..=6), high nibble `ScrollSnapAlign` (0..=15).
+    pub fn snap(&self) -> u8 {
+        let ty = match self.extension(StylePropId::SCROLL_SNAP_TYPE) {
+            Some(StyleValue::Keyword(k)) => k as u8 & 0x0f,
+            _ => 0,
+        };
+        let align = match self.extension(StylePropId::SCROLL_SNAP_ALIGN) {
+            Some(StyleValue::Keyword(k)) => k as u8 & 0x0f,
+            _ => 0,
+        };
+        ty | (align << 4)
+    }
+
     pub fn grid_columns(&self) -> Option<u32> {
         match self.extension(StylePropId::GRID_COLUMNS) {
             Some(StyleValue::GridColumns(id)) => Some(id),
@@ -1465,7 +1397,9 @@ impl ComputedStyle {
                 | P::WHITE_SPACE
                 | P::TEXT_OVERFLOW
                 | P::TEXT_DECORATION
-                | P::POINTER_EVENTS,
+                | P::POINTER_EVENTS
+                | P::SCROLL_SNAP_TYPE
+                | P::SCROLL_SNAP_ALIGN,
                 v,
             ) => self.set_extension(p, v)?,
             // Resolve the share against the parent's binary32 size before rounding

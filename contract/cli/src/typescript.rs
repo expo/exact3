@@ -254,7 +254,11 @@ fn language_model_tools(plan: &Plan, out: &mut String) {
 /// `contract`, when it has a design that lists them (LLP 1121 D7).
 pub fn design_exports(contract: &std::path::Path) -> Option<Vec<String>> {
     let path = crate::design_path(contract)?;
-    let design = exact_forma::parse(&std::fs::read_to_string(path).ok()?).ok()?;
+    design_exports_from(&std::fs::read_to_string(path).ok()?)
+}
+
+pub(crate) fn design_exports_from(text: &str) -> Option<Vec<String>> {
+    let design = exact_forma::parse(text).ok()?;
     Some(design.exports?.into_iter().map(|e| e.value).collect())
 }
 

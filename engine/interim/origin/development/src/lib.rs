@@ -49,7 +49,7 @@ impl Development for Collecting {
             CollectionPlan::decode_extended,
         )
         .map_err(|error| error.to_string())?;
-        let selection = CollectionLinks::for_plan(plan.declaration()).select(plan)?;
+        let selection = CollectionLinks::for_admitted_plan(&plan).select(plan)?;
         Self::compiled_selected(app, session, origin, selection)
     }
 

@@ -1,0 +1,8 @@
+check = "cargo test -p duo-lab-data"
+measured_ms = 245
+budget_ms = 500
+readings_ms = [239, 245, 236, 239, 242]
+
+gate = true
+
+package = "duo-lab-data"

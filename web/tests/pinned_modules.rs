@@ -3,12 +3,7 @@ fn a_pinned_declaration_is_read_without_becoming_a_publication_file() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     std::fs::create_dir(&app).unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        include_str!("../../apps/hello/app.json"),
-    )
-    .unwrap();
-    copy_fixture(&app, "clipboard.contract");
+    write_fixture(&app, "clipboard.contract", "clipboard.read");
 
     for development in [false, true] {
         let out = temp.path().join(if development {
@@ -38,15 +33,10 @@ fn a_pinned_declaration_is_read_without_becoming_a_publication_file() {
 }
 
 #[test]
-fn static_publication_refuses_unsupported_packages_at_the_use() {
+fn static_publication_refuses_unsupported_packages_at_the_manifest_entry() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
-    std::fs::write(
-        app.join("app.json"),
-        include_str!("../../apps/hello/app.json"),
-    )
-    .unwrap();
-    copy_fixture(app, "local-auth.contract");
+    write_fixture(app, "local-auth.contract", "local-auth");
     for development in [false, true] {
         let out = app.join("out");
         let result = exact_static_web::build(&exact_static_web::Build {
@@ -58,16 +48,24 @@ fn static_publication_refuses_unsupported_packages_at_the_use() {
         let error = result.findings.first().unwrap();
         assert_eq!(error.id, "contract-module-target-unsupported");
         let range = error.range.as_ref().unwrap();
-        assert_eq!(range.file, "app.contract");
-        assert_eq!(range.line, 2);
+        assert_eq!(range.file, "app.json");
+        assert!(error.message.starts_with("/packages/0:"));
         assert_eq!(result.exit_code, 1);
         assert!(!out.exists());
     }
 }
 
-fn copy_fixture(app: &std::path::Path, name: &str) {
+fn write_fixture(app: &std::path::Path, name: &str, grant: &str) {
     let path = contract::root::sdk_root()
         .join("contract/cli/tests/fixtures/standard_modules")
         .join(name);
-    std::fs::copy(path, app.join("app.contract")).unwrap();
+    let entry = app.join("app.contract");
+    std::fs::copy(path, &entry).unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let packages: Vec<_> = plan.package_extensions().into_values().collect();
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../../apps/hello/app.json")).unwrap();
+    manifest["packages"] = serde_json::json!(packages);
+    manifest["grants"] = serde_json::json!([grant]);
+    std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
 }

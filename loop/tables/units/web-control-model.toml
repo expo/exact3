@@ -3,7 +3,7 @@ measured_ms = 3638
 budget_ms = 7300
 readings_ms = [3638, 3499, 3527, 3567, 3485]
 
-gate = true
+gate = false
 
 builds = "The Bun model reads source and recorded platform observations without compiling a Cargo product."
 exclusive = ["build-directory"]

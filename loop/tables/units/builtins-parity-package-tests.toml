@@ -1,0 +1,8 @@
+check = "cargo test -p exact-builtins-parity"
+measured_ms = 241
+budget_ms = 500
+readings_ms = [233, 241, 237, 236, 236]
+
+gate = true
+
+package = "exact-builtins-parity"

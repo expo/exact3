@@ -70,6 +70,23 @@ pub(crate) fn next_local(locals: &mut u16, span: Span) -> Result<u16, LowerError
     Ok(at)
 }
 
+pub(crate) fn merge_refusals(
+    mut all: Vec<LowerError>,
+    fatal: Vec<LowerError>,
+    limit: usize,
+) -> Vec<LowerError> {
+    for e in fatal {
+        if !all
+            .iter()
+            .any(|o| o.id == e.id && o.span == e.span && o.message == e.message)
+        {
+            all.push(e);
+        }
+    }
+    all.truncate(limit);
+    all
+}
+
 #[cfg(test)]
 #[test]
 fn an_operand_past_its_type_is_refused_and_a_local_past_the_last_is_not_bound() {

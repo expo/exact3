@@ -3,7 +3,7 @@ check = "cargo test -p exact-loop --lib tests::receipts"
 measured_ms = 36033
 budget_ms = 72100
 
-gate = true
+gate = false
 
 package = "exact-loop"
 

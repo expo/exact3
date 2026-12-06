@@ -59,7 +59,7 @@ fn mode_binding_shape_census() {
             // An origin collection source is read as its ported envelope's plan.
             let (raw, map) = match contract::compile_path_mapped_with_omissions(path, true) {
                 Ok(compiled) => compiled,
-                Err(e) if e.id == "lower-collection-port" => {
+                Err(errors) if errors.iter().any(|e| e.id == "lower-collection-port") => {
                     match contract::compile_path_ported(path) {
                         Ok(contract::PortCompiled::Collection(app)) => {
                             (app.plan.plan().clone(), app.map)

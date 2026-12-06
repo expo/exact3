@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-midi"
+measured_ms = 434
+budget_ms = 900
+readings_ms = [367, 402, 386, 416, 434]
+
+gate = true
+
+package = "exact-pkg-midi"

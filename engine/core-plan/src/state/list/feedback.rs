@@ -76,6 +76,66 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.list(id).is_some_and(|l| l.remeasure)
     }
 
+    /// Scroll offset interval along the main axis over which the currently mounted,
+    /// measured window keeps at least half a viewport of mounted buffer on both sides
+    /// and crosses no active end-edge threshold.
+    pub fn window_quiet_interval(&self, id: SlotId) -> Option<(f64, f64)> {
+        let list = self.list(id)?;
+        let port = self.core.scroll_port(id)?;
+        let (height, width) = (f64::from(port.height), f64::from(port.width));
+        if height <= 0.0 || list.remeasure {
+            return None;
+        }
+        let (last_h, last_w, last_body) = list.port?;
+        if last_w != width || last_body != self.core.body_font() || (last_h - height).abs() > 0.5 {
+            return None;
+        }
+        let mut first = None;
+        let mut last = None;
+        let mut count = 0usize;
+        for m in &list.mounted {
+            if let Child::Row(i) = m.child {
+                if first.is_none() {
+                    first = Some(i);
+                }
+                if let Some(prev) = last {
+                    if i != prev + 1 {
+                        return None;
+                    }
+                }
+                last = Some(i);
+                count += 1;
+            }
+        }
+        let (first, last) = (first?, last?);
+        if count != last.checked_sub(first)? + 1 {
+            return None;
+        }
+        let index = list.index.borrow();
+        if !index.range_measured(first..(last + 1)) {
+            return None;
+        }
+        let top_first = index.prefix(first)?;
+        let bottom_last = index.prefix(last + 1)?;
+        let guard = height * 0.15;
+        let lo = if first == 0 {
+            f64::NEG_INFINITY
+        } else {
+            top_first + guard
+        };
+        let mut hi = if last + 1 >= index.len() {
+            f64::INFINITY
+        } else {
+            bottom_last - height - guard
+        };
+        if list.edge_armed && self.handler(id, EventKind::Reachend).is_some() {
+            let band = list.options.margin.resolve(height)[1] + height * 2.0;
+            let last_top = index.prefix(index.len().saturating_sub(1)).unwrap_or(0.0);
+            hi = hi.min(last_top - height - band - 1.0);
+        }
+        (lo < hi).then_some((lo, hi))
+    }
+
     pub fn rearm_window_end(&mut self, id: SlotId) {
         if let Some((list, _)) = self.window_mut(id) {
             list.edge_armed = true;

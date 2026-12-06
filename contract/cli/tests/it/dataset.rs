@@ -317,7 +317,12 @@ fn a_hatch_word_may_name_the_platforms_that_handle_it() {
         (r#","hatches":{"Dot":["ios"]}"#, "is not a word"),
     ] {
         let app = App::new("hatchbad", bad, r#"column hatch="dot""#);
-        let error = contract::native::hatch_words(&app.manifest()).unwrap_err();
+        let document = std::fs::read_to_string(app.0.join("app.json")).unwrap();
+        let authored = contract::Manifest {
+            json: serde_json::from_str(&document).unwrap(),
+            ..manifest.clone()
+        };
+        let error = contract::native::hatch_words(&authored).unwrap_err();
         assert!(error.contains(said), "{bad}: {error}");
     }
 }
@@ -409,11 +414,9 @@ fn a_generated_painting_hosts_bake_writes_the_apps_hatches_install() {
     assert_eq!(write("macos"), "");
 }
 
-/// A game's compiler reads `.shells/app.json`, which the bake resolves from its
-/// `app.json`; edited since, the refusal says the copy is stale and how to
-/// regenerate it. The record is the authored file's content.
+/// A game build uses the generated manifest while its source digest matches.
 #[test]
-fn a_word_added_to_a_game_app_json_after_its_shells_names_the_stale_copy() {
+fn a_game_reads_authored_words_when_the_generated_manifest_is_stale() {
     use sha2::{Digest, Sha256};
     let app = App::new(
         "stale",
@@ -448,22 +451,7 @@ fn a_word_added_to_a_game_app_json_after_its_shells_names_the_stale_copy() {
         ),
     )
     .unwrap();
-    let stale = app.compile().unwrap_err();
-    assert_eq!(stale.len(), 3, "{stale:?}");
-    for id in [
-        "bake-undeclared-data",
-        "bake-undeclared-hatch",
-        "bake-unknown-module",
-    ] {
-        let error = stale.iter().find(|e| e.id == id).unwrap();
-        assert!(
-            error.message.contains(".shells/app.json is stale")
-                && error
-                    .message
-                    .contains("`bun exact.mjs shells` regenerates it"),
-            "{error}"
-        );
-    }
+    app.compile().unwrap_or_else(|e| panic!("{e:?}"));
     // Regenerated (the bake copies the resolved file and records its source), it builds.
     std::fs::copy(app.0.join("app.json"), generated.join("app.json")).unwrap();
     record(&app);

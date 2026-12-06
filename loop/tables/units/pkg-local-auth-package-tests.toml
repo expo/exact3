@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-local-auth"
+measured_ms = 445
+budget_ms = 900
+readings_ms = [303, 312, 353, 445, 405]
+
+gate = true
+
+package = "exact-pkg-local-auth"

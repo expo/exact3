@@ -1,8 +1,7 @@
 use super::{error, parent, Options};
 use contract::CompileError;
 use serde_json::{json, Value};
-use std::fs;
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -141,107 +140,38 @@ pub(super) fn build(
     })
 }
 
-pub(super) fn publish(
+pub(super) fn publish_ts(
     output: &Path,
     plan: &[u8],
-    map: Option<(&Path, &[u8])>,
+    sidecars: &[(&Path, &[u8])],
     built: &BuiltTs,
     declaration: Option<(&Path, &[u8])>,
 ) -> Result<(), CompileError> {
     let dir = parent(output);
-    let publication = [
-        Some((dir.join(BUNDLE), built.bundle.as_bytes())),
-        Some((dir.join(MANIFEST), built.manifest.as_bytes())),
-        built
-            .bytecode
-            .as_deref()
-            .map(|bytes| (dir.join(BYTECODE), bytes)),
-        map.map(|(path, bytes)| (path.to_owned(), bytes)),
-        declaration.map(|(path, bytes)| (path.to_owned(), bytes)),
-        Some((output.to_owned(), plan)),
-    ];
-    let mut staged = Vec::new();
-    for (path, bytes) in publication.into_iter().flatten() {
-        staged.push(Artifact::prepare(path, bytes)?);
-    }
-    for index in 0..staged.len() {
-        let artifact = &staged[index];
-        if let Err(cause) = fs::rename(artifact.stage.join("new"), &artifact.path) {
-            let path = artifact.path.clone();
-            let mut message = cause.to_string();
-            for previous in staged[..index].iter_mut().rev() {
-                if let Err(cause) = previous.restore() {
-                    previous.keep_backup = true;
-                    message.push_str(&format!(
-                        "; rollback failed, see {}: {cause}",
-                        previous.stage.display()
-                    ));
-                }
-            }
-            return Err(output_error(&path, message));
-        }
-    }
-    Ok(())
-}
-
-fn output_error(path: &Path, cause: impl std::fmt::Display) -> CompileError {
-    error("contract-output-write", cause.to_string(), path.to_str())
-}
-
-struct Artifact {
-    path: PathBuf,
-    stage: PathBuf,
-    had_file: bool,
-    keep_backup: bool,
-}
-
-impl Artifact {
-    fn prepare(path: PathBuf, bytes: &[u8]) -> Result<Self, CompileError> {
-        let name = path
-            .file_name()
-            .ok_or_else(|| output_error(&path, "output must name a file"))?;
-        let stage = parent(&path).join(format!(".{}.exact-publication", name.to_string_lossy()));
-        fs::create_dir(&stage).map_err(|e| output_error(&path, e))?;
-        let mut artifact = Self {
-            path,
-            stage,
-            had_file: false,
-            keep_backup: false,
-        };
-        let refusal = |e| output_error(&artifact.path, e);
-        match fs::symlink_metadata(&artifact.path) {
-            Ok(meta) if meta.is_file() => {
-                fs::hard_link(&artifact.path, artifact.stage.join("old")).map_err(refusal)?;
-                artifact.had_file = true;
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(refusal(e)),
-            Ok(_) => {
-                return Err(output_error(
-                    &artifact.path,
-                    "output destination must be a regular file",
-                ))
-            }
-        }
-        fs::write(artifact.stage.join("new"), bytes).map_err(refusal)?;
-        Ok(artifact)
-    }
-
-    fn restore(&self) -> io::Result<()> {
-        if self.had_file {
-            fs::rename(self.stage.join("old"), &self.path)
-        } else {
-            fs::remove_file(&self.path)
-        }
-    }
-}
-
-impl Drop for Artifact {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(self.stage.join("new"));
-        if !self.keep_backup {
-            let _ = fs::remove_file(self.stage.join("old"));
-            let _ = fs::remove_dir(&self.stage);
-        }
-    }
+    let bytecode = dir.join(BYTECODE);
+    contract::publish_plan(
+        output,
+        plan,
+        [
+            (dir.join(BUNDLE).as_path(), Some(built.bundle.as_bytes())),
+            (
+                dir.join(MANIFEST).as_path(),
+                Some(built.manifest.as_bytes()),
+            ),
+        ]
+        .into_iter()
+        .chain(
+            built
+                .bytecode
+                .as_deref()
+                .map(|bytes| (bytecode.as_path(), Some(bytes))),
+        )
+        .chain(
+            sidecars
+                .iter()
+                .copied()
+                .map(|(path, bytes)| (path, Some(bytes))),
+        )
+        .chain(declaration.map(|(path, bytes)| (path, Some(bytes)))),
+    )
 }

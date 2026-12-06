@@ -1,6 +1,6 @@
 //! Deterministic Contract declaration export from [`ModuleSchema`] (LLP 1172.008 E3, E7, E14).
 
-use crate::{ModuleSchema, Target, TypeRef};
+use crate::{BundleContribution, ModuleSchema, Target, TypeRef};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -45,10 +45,9 @@ pub fn export_declaration_json(schema: &ModuleSchema) -> Result<String, String> 
         .slices
         .iter()
         .map(|s| {
-            (
-                &s.name,
-                json!({ "linkUnit": s.link_unit, "grants": s.grants }),
-            )
+            let mut row = json!({ "linkUnit": s.link_unit, "grants": s.grants });
+            requirements(&mut row, &s.required_config_keys, &s.contributions);
+            (&s.name, row)
         })
         .collect();
     let mut ops: Vec<_> = schema.operations.iter().collect();
@@ -94,15 +93,66 @@ pub fn export_declaration_json(schema: &ModuleSchema) -> Result<String, String> 
         .iter()
         .map(|p| (&p.name, &p.slice))
         .collect();
-    let doc = json!({
+    let mut doc = json!({
         "kind": DECLARATION_KIND, "schemaVersion": DECLARATION_SCHEMA_VERSION,
         "name": schema.package_id, "version": schema.version, "slices": slices,
         "shapes": shapes, "enums": enums, "operations": operations, "streams": streams,
         "views": views, "publishedValues": published, "targetRefusals": refusals,
     });
+    for target in Target::ALL {
+        let Some(provider) = schema.default_provider(target) else {
+            continue;
+        };
+        if !doc["targetRefusals"][target.as_str()].is_null() {
+            continue;
+        }
+        let mut row = json!({});
+        requirements(
+            &mut row,
+            &provider.required_config_keys,
+            &provider.contributions,
+        );
+        if !target.is_apple() {
+            row.as_object_mut().unwrap().remove("usageDescriptions");
+        }
+        if target != Target::Android {
+            row.as_object_mut().unwrap().remove("androidPermissions");
+        }
+        if row.as_object().is_some_and(|fields| !fields.is_empty()) {
+            doc["targetRequirements"][target.as_str()] = row;
+        }
+    }
     serde_json::to_string_pretty(&doc)
         .map(|s| format!("{s}\n"))
         .map_err(|e| e.to_string())
+}
+
+fn requirements(row: &mut Value, config: &[String], contributions: &[BundleContribution]) {
+    if !config.is_empty() {
+        row["requiredConfigKeys"] = json!(config);
+    }
+    let usage: BTreeSet<_> = contributions
+        .iter()
+        .filter_map(|contribution| match contribution {
+            BundleContribution::InfoPlist { key, .. } if key.ends_with("UsageDescription") => {
+                Some(key)
+            }
+            _ => None,
+        })
+        .collect();
+    if !usage.is_empty() {
+        row["usageDescriptions"] = json!(usage);
+    }
+    let android: BTreeSet<_> = contributions
+        .iter()
+        .filter_map(|contribution| match contribution {
+            BundleContribution::AndroidPermission { name } => Some(name),
+            _ => None,
+        })
+        .collect();
+    if !android.is_empty() {
+        row["androidPermissions"] = json!(android);
+    }
 }
 
 fn type_string(ty: &TypeRef, enums: &BTreeMap<&str, &[String]>) -> Result<String, String> {

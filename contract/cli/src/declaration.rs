@@ -12,6 +12,9 @@ use contract_syntax::{
 use serde_json::{Map, Value};
 use std::path::Path;
 
+mod files;
+pub(crate) use files::DeclarationFiles;
+pub(crate) use implementation::{endorsed, exported_owner, group_members, Endorsed};
 mod implementation;
 mod json;
 mod permissions;
@@ -19,24 +22,28 @@ mod schema;
 
 use json::{is_json, json_holds};
 
-/// A refusal: its id and message; the caller adds the `use`'s span.
-type Refusal = (&'static str, String);
+pub(crate) enum Refusal {
+    AtUse(String),
+    AtDeclaration(Vec<crate::PreflightDiagnostic>),
+}
 
 /// Read `text`, the declaration at `path`, as unit `source_id`.
+pub(crate) struct Declaration {
+    pub file: File,
+    pub requirements: Option<crate::preflight::PackageRequirements>,
+    pub implementations: Vec<Endorsed>,
+}
+
 pub(crate) fn read(
     path: &Path,
     text: &str,
     source_id: u32,
     origin: &crate::resolve::Origin,
     consulted: &mut Vec<std::path::PathBuf>,
-) -> Result<File, Refusal> {
+    declarations: &mut DeclarationFiles,
+) -> Result<Declaration, Refusal> {
     let span = Span::at(1, 0, 0, source_id);
-    let refuse = |message: String| {
-        (
-            "contract-use-declaration",
-            format!("{}: {message}", path.display()),
-        )
-    };
+    let refuse = |message| Refusal::AtUse(format!("{}: {message}", path.display()));
     let json: Value = serde_json::from_str(text).map_err(|e| refuse(format!("not JSON: {e}")))?;
     let kind = json["kind"].as_str().unwrap_or_default();
     let selected = match origin {
@@ -50,19 +57,31 @@ pub(crate) fn read(
             "declaration `{declared}` does not match the selected first-party package {selected:?}"
         )));
     }
+    let shapes = shapes(&json, span);
+    if kind == "module-schema" {
+        let errors = crate::preflight::declaration_issues(path, &json, shapes.as_ref().err());
+        if !errors.is_empty() {
+            return Err(Refusal::AtDeclaration(errors));
+        }
+    }
     let mut file = File {
-        shapes: shapes(&json, span).map_err(refuse)?,
+        shapes: shapes.map_err(refuse)?,
         ..File::default()
     };
+    let metadata;
+    let mut implementations = Vec::new();
     match kind {
         "interface" => {
+            metadata = Some(crate::preflight::PackageRequirements::interface(&json).map_err(refuse)?);
             let package = json["name"]
                 .as_str()
                 .ok_or_else(|| refuse("an interface has a `name`".into()))?;
             let dir = path.parent().unwrap_or(Path::new("."));
-            let implementations = implementation::endorsed(dir).map_err(refuse)?;
-            for (subpath, implementation) in &implementations {
-                let names: Vec<UseName> = object(&implementation["shapes"])
+            let boundary = declarations.boundary.clone();
+            let root = origin.root(boundary.as_deref().unwrap_or(dir)).unwrap_or(dir);
+            implementations = endorsed(root, declarations).map_err(refuse)?;
+            for Endorsed { file: implementation, json, .. } in &implementations {
+                let names: Vec<UseName> = object(&json["shapes"])
                     .keys()
                     .map(|name| UseName {
                         name: name.clone(),
@@ -74,16 +93,21 @@ pub(crate) fn read(
                     file.uses.push(UseDecl {
                         names,
                         namespace: None,
-                        path: format!("./{subpath}/exact.json"),
+                        path: crate::module_targets::relative_source_root(dir, implementation)
+                            .map(|relative| {
+                                let prefix = if relative.starts_with("..") { "" } else { "./" };
+                                format!("{prefix}{}", crate::module_targets::portable_path(&relative))
+                            })
+                            .ok_or_else(|| refuse("implementation must be relative to its interface".into()))?,
                         span,
                     });
                 }
             }
             for entry in json["names"].as_array().into_iter().flatten() {
                 let mut decl = module(entry, package, &json, span).map_err(refuse)?;
-                for (subpath, implementation) in &implementations {
-                    let platform = implementation["platform"].as_str().unwrap_or(subpath);
-                    let words = &implementation["options"][&decl.declared];
+                for implementation::Endorsed { subpath, json, .. } in &implementations {
+                    let platform = json["platform"].as_str().unwrap_or(subpath);
+                    let words = &json["options"][&decl.declared];
                     let words = fields(object(words), span).map_err(refuse)?;
                     if !words.is_empty() {
                         decl.words.push(PlatformWords {
@@ -102,7 +126,7 @@ pub(crate) fn read(
                     file.modules.push(decl);
                 }
             }
-            groups(&json, &file).map_err(refuse)?;
+            implementation::groups(&json, &file).map_err(refuse)?;
             if let Value::Array(declared) = &json["permission"] {
                 permissions::acyclic(declared).map_err(refuse)?;
             }
@@ -114,11 +138,15 @@ pub(crate) fn read(
             }
         }
         "implementation" => {
-            implementation::read(path, &json, origin, consulted, span, &mut file)
+            metadata = Some(crate::preflight::PackageRequirements::interface(&json).map_err(refuse)?);
+            implementation::read(path, &json, origin, consulted, span, &mut file, declarations)
                 .map_err(refuse)?;
         }
         "module-schema" => {
             schema::read(&json, &crate::plan_digest(text.as_bytes()), span, &mut file).map_err(refuse)?;
+            metadata = Some(crate::preflight::PackageRequirements::Module(
+                crate::preflight::ModuleRequirements::read(&json).map_err(refuse)?,
+            ));
         }
         other => {
             return Err(refuse(format!(
@@ -126,51 +154,30 @@ pub(crate) fn read(
             )))
         }
     }
-    Ok(file)
-}
-
-/// The binding's groups (LLP 1133.011 D10 item 3): each object the binding
-/// exports, its members by the name the binding gives them, each a declared
-/// name, or a function over a source's field (`{"over": source, "field":
-/// f}`, which answers whether it is `true`). A list names its members as
-/// they are declared. The binding reads them; Contract names no group.
-fn groups(json: &Value, file: &File) -> Result<(), String> {
-    let declared = |name: &str| file.modules.iter().any(|m| m.declared == name);
-    for (group, members) in object(&json["groups"]) {
-        let members: Vec<(String, Value)> = match members {
-            Value::Array(names) => (names.iter())
-                .map(|n| (n.as_str().unwrap_or_default().to_owned(), n.clone()))
-                .collect(),
-            Value::Object(by) => by.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            _ => return Err(format!("group `{group}` is a list of names or an object")),
-        };
-        for (member, of) in members {
-            let ok = match &of {
-                Value::String(name) => declared(name),
-                Value::Object(o) => {
-                    o["over"].as_str().is_some_and(declared) && o["field"].is_string()
-                }
-                _ => false,
-            };
-            if !ok {
-                return Err(format!(
-                    "group `{group}`'s `{member}` is a declared name, or {{\"over\": a source, \"field\"}}"
-                ));
-            }
-        }
-    }
-    Ok(())
+    Ok(Declaration {
+        file,
+        requirements: metadata,
+        implementations,
+    })
 }
 
 /// Each shape, its fields in name order: `serde_json` here keeps no key
 /// order, and none is meant, since a record crosses the seam by name.
 fn shapes(json: &Value, span: Span) -> Result<Vec<ShapeDecl>, String> {
+    if json.get("shapes").is_some_and(|shapes| !shapes.is_object()) {
+        return Err("Set shapes to an object of shape definitions.".into());
+    }
     object(&json["shapes"])
         .iter()
         .map(|(name, fields_json)| {
             let fields = match keyed(fields_json) {
                 Some(keys) => keyed_fields(name, keys, span)?,
-                None => fields(object(fields_json), span)?,
+                None => fields(
+                    fields_json
+                        .as_object()
+                        .ok_or_else(|| format!("Set shape `{name}` to an object of fields."))?,
+                    span,
+                )?,
             };
             Ok(ShapeDecl {
                 name: name.clone(),

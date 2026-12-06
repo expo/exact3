@@ -381,7 +381,7 @@ fn authorize(
     for path in &paths {
         let check = match path.as_str() {
             checks::REVISION_TABLE | checks::PRIVACY_EXEMPTIONS => checks::check_schema,
-            units::SETTINGS | units::EXCEPTION => units::check_schema,
+            units::SETTINGS => units::check_schema,
             _ if units::file_unit(path).is_some()
                 || path.starts_with("copied/") && path.ends_with(".toml") =>
             {
@@ -634,6 +634,8 @@ fn add_view(root: &Path, path: &Path, candidate: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::submit as submit_fixture;
 
 #[cfg(test)]
 #[path = "queue/merge_tests.rs"]

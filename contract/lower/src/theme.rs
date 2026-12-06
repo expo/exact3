@@ -231,9 +231,10 @@ impl Lowerer<'_> {
         root: &Component,
         bindable: bool,
         asset_root: Option<&std::path::Path>,
+        targets: Vec<crate::icons::Target>,
     ) -> exact_kernel::style::theme::ThemeScope {
         crate::var_tokens::note(file);
-        crate::icons::clear(asset_root);
+        crate::icons::clear(targets);
         ROLES.with(|r| r.borrow_mut().clear());
         crate::control_roles::note_accent(None);
         AXES.with(|axes| axes.borrow_mut().clear());

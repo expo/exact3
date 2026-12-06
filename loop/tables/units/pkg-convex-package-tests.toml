@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-convex"
+measured_ms = 359
+budget_ms = 800
+readings_ms = [305, 359, 352, 349, 248]
+
+gate = true
+
+package = "exact-pkg-convex"

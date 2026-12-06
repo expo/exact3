@@ -349,10 +349,9 @@ fn mint(next: &mut u64, d: Destination) -> Result<Entry, Refusal> {
     })
 }
 
-/// Select the declared tab and replace its chain. Same URL at the same
-/// position keeps its id (and, above the leaf, its fragment); every other
-/// visit is fresh. The leaf takes the location's fragment. Other tabs are
-/// retained.
+/// Select the declared tab (or `_context` tab) and replace its chain. Same URL at the
+/// same position keeps its id (and, above the leaf, its fragment); every other visit is
+/// fresh. The leaf takes the location's fragment. Other tabs are retained.
 pub fn open(table: &Table, r: Router, location: &str) -> (Router, Option<Refusal>) {
     open_chain(table, r, location, table.chain(location), true, None)
 }
@@ -493,12 +492,7 @@ pub fn replace_entity(
             .stack
             .last()
             .ok_or_else(|| refusal("router has no top"))?;
-        let same_entity = old.name == d.name
-            && old.params == d.params
-            && identity_queries.iter().all(|q| {
-                exact_location::search_param_url(&old.url, q)
-                    == exact_location::search_param_url(&d.url, q)
-            });
+        let same_entity = same_entity(old, &d, identity_queries);
         let fragment = fragment_of(location);
         let replacement = if same_entity {
             Entry {
@@ -547,6 +541,73 @@ pub fn back(_table: &Table, mut r: Router) -> (Router, Option<Refusal>) {
         }
     }
     (r, None)
+}
+
+/// Atomically dismiss a modal group starting at `modal_root_visit` on the selected stack,
+/// popping `modal_root_visit` and every pushed descendant above it in one step (LLP 1212 D3).
+/// If `modal_root_visit` is the tab root (`position == 0`) or absent from the selected stack,
+/// returns `r` unchanged with a refusal.
+pub fn dismiss_group(
+    _table: &Table,
+    mut r: Router,
+    modal_root_visit: u64,
+) -> (Router, Option<Refusal>) {
+    let Ok(index) = selected(&r) else {
+        return (r, Some(refusal("router has no selected tab")));
+    };
+    let stack = &mut r.tabs[index].stack;
+    let Some(pos) = stack.iter().rposition(|e| e.id == modal_root_visit) else {
+        return (
+            r,
+            Some(refusal("modal root visit not on the selected stack")),
+        );
+    };
+    if pos == 0 {
+        return (r, Some(refusal("cannot dismiss the tab root visit")));
+    }
+    stack.truncate(pos);
+    (r, None)
+}
+
+/// Atomically dismiss the topmost modal presentation group on the selected stack according to
+/// `presentations` and `width_class` (LLP 1212 D3). Falls back to [`back`] when no modal root
+/// sits above the tab root.
+pub fn dismiss(
+    table: &Table,
+    r: Router,
+    presentations: &[crate::StackPresentation],
+    width_class: crate::WidthClass,
+) -> (Router, Option<Refusal>) {
+    let Ok(index) = selected(&r) else {
+        return (r, None);
+    };
+    let stack = &r.tabs[index].stack;
+    let modal_root = stack
+        .iter()
+        .enumerate()
+        .skip(1)
+        .rev()
+        .find_map(|(_, entry)| {
+            let route_idx = table.routes.iter().position(|row| row.name == entry.name)?;
+            let raw = presentations
+                .get(route_idx)
+                .copied()
+                .unwrap_or(crate::StackPresentation::Push);
+            let is_modal = matches!(
+                (raw, width_class),
+                (crate::StackPresentation::Sheet, _)
+                    | (crate::StackPresentation::FullScreen, _)
+                    | (
+                        crate::StackPresentation::ModalOnCompact,
+                        crate::WidthClass::Compact
+                    )
+            );
+            is_modal.then_some(entry.id)
+        });
+    match modal_root {
+        Some(root_visit) => dismiss_group(table, r, root_visit),
+        None => back(table, r),
+    }
 }
 
 /// Show a retained tab; reselecting the current tab pops it to its root position.
@@ -613,6 +674,15 @@ fn destination(table: &Table, r: &Router, location: &str) -> Result<Destination,
         url,
         tab: r.tab.clone(),
     })
+}
+
+fn same_entity(old: &Entry, d: &Destination, identity_queries: &[&str]) -> bool {
+    old.name == d.name
+        && old.params == d.params
+        && identity_queries.iter().all(|q| {
+            exact_location::search_param_url(&old.url, q)
+                == exact_location::search_param_url(&d.url, q)
+        })
 }
 
 fn commit(input: Router, result: Result<Router, Refusal>) -> (Router, Option<Refusal>) {

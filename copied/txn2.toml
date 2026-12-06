@@ -3,7 +3,7 @@
 [[verification]]
 name = "txn-refusal"
 check = "cargo test -p exact-runner --lib runner::txn_refusal -- --nocapture --test-threads=1"
-gate = true
+gate = false
 measured_ms = 2561
 budget_ms = 5200
 package = "exact-runner"

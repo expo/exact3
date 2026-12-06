@@ -17,7 +17,7 @@ pub(crate) fn compile_path_warned(
     profile: contract_lower::Profile,
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    compile_path_lowered(path, src, capture, surfaces, profile, warned, false, false).map(ordinary)
+    compile_path_lowered(path, src, capture, surfaces, profile, warned, false).map(ordinary)
 }
 
 pub(crate) fn compile_path_warned_inline(
@@ -28,19 +28,16 @@ pub(crate) fn compile_path_warned_inline(
     profile: contract_lower::Profile,
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    compile_path_lowered(path, src, capture, surfaces, profile, warned, false, true).map(ordinary)
+    compile_path_lowered(path, src, capture, surfaces, profile, warned, true).map(ordinary)
 }
 
-/// [`compile_path_warned`] for a target that carries the collection port when `port`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn compile_path_lowered(
+fn compile_path_lowered(
     path: &Path,
     src: &str,
     capture: CaptureSites,
     surfaces: bool,
     profile: contract_lower::Profile,
     warned: Option<&mut Vec<CompileError>>,
-    port: bool,
     inline: bool,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
     let app_root = app_root(path)?;
@@ -51,11 +48,78 @@ pub(crate) fn compile_path_lowered(
     let mut own = Vec::new();
     let compiled = loaded.and_then(|(file, sources)| {
         let warned = warned.is_some().then_some(&mut own);
-        let target = (capture, surfaces, profile, port, inline);
+        let target = (capture, surfaces, profile, false, inline);
         compile_loaded_lowered(path, &app_root, file, sources, target, warned)
     });
     // A warning about a program some of which was refused may be about what
     // is missing: none is said until the syntax is whole.
+    if let Some(warned) = warned.filter(|_| refused.errors.is_empty()) {
+        warned.extend(own);
+    }
+    refused.join(compiled)
+}
+
+/// Compile an admitted publication using the same loader as the build CLI.
+pub(crate) fn compile_publication(
+    path: &Path,
+    app: Option<&Path>,
+    capture: CaptureSites,
+    port: bool,
+    target: Option<&str>,
+    warned: Option<&mut Vec<CompileError>>,
+    captured: Option<CapturedManifest<'_>>,
+) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+    let source_dir = app_root(path)?;
+    let root = match app {
+        Some(app) => app.canonicalize().map_err(|error| {
+            let mut diagnostic = sources::name_error(
+                "contract-use-unreadable",
+                format!("{}: {error}", app.display()),
+                Span::default(),
+            );
+            diagnostic.file = Some(app.into());
+            vec![diagnostic]
+        })?,
+        None => source_dir.clone(),
+    };
+    let written_inside = app.is_some_and(|app| {
+        std::path::absolute(path).ok().is_some_and(|path| {
+            let path = crate::resolve::lexical(&path);
+            path.starts_with(&root)
+                || std::path::absolute(app)
+                    .ok()
+                    .is_some_and(|app| path.starts_with(crate::resolve::lexical(&app)))
+        })
+    });
+    let boundary = if source_dir.starts_with(&root) || written_inside {
+        &root
+    } else {
+        &source_dir
+    };
+    let source = sources::read_entry_source(boundary, path).map_err(|error| vec![error])?;
+    let mut refused = sources::Refused::default();
+    let loaded = sources::load_admitted(
+        path,
+        &source,
+        boundary,
+        &root,
+        &source_dir.join("app.ts"),
+        &mut refused,
+        target,
+        captured,
+    )
+    .map_err(|errors| {
+        errors
+            .into_iter()
+            .map(PreflightDiagnostic::compile_error)
+            .collect::<Vec<_>>()
+    })?;
+    let mut own = Vec::new();
+    let collect = warned.is_some().then_some(&mut own);
+    let compiled = loaded.and_then(|(file, sources)| {
+        let options = (capture, true, contract_lower::Profile::Web, port, !port);
+        compile_loaded_lowered(path, &root, file, sources, options, collect)
+    });
     if let Some(warned) = warned.filter(|_| refused.errors.is_empty()) {
         warned.extend(own);
     }
@@ -85,15 +149,33 @@ pub(crate) fn compile_loaded_lowered(
     path: &Path,
     app_root: &Path,
     file: File,
-    sources: sources::Sources,
+    mut sources: sources::Sources,
     (capture, surfaces, profile, port, inline): Target,
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+    if sources.manifest.is_none() {
+        let (manifest, bytes) = Manifest::read_with_source(app_root).map_err(|message| {
+            vec![CompileError {
+                pass: "app",
+                id: "app-manifest".into(),
+                message,
+                file: Some(path.into()),
+                span: Span::default(),
+                related: Box::new([]),
+            }]
+        })?;
+        sources.manifest = Some(manifest);
+        sources.manifest_bytes = bytes;
+    }
+    let manifest = sources
+        .manifest
+        .as_ref()
+        .expect("compiler holds its manifest");
     // A target without the port refuses a collection: what it reports first is the
     // types' refusals, then the port's.
     if !port && !file.collections().is_empty() {
         retained::keep_paths(sources.paths());
-        let strings = strings::load(app_root, path)?;
+        let strings = strings::load_with_manifest(app_root, manifest)?;
         let (plan, sites) =
             compile_file_once(&file, Some(app_root), strings, capture, profile, None).map_err(
                 |all| {
@@ -102,11 +184,11 @@ pub(crate) fn compile_loaded_lowered(
                         .collect::<Vec<_>>()
                 },
             )?;
-        let map = sites.map(|sites| SourceMap::new(sites, sources));
+        let map = sites.map(|sites| SourceMap::new(sites, sources, app_root, file));
         return Ok((LoweredPlan::Ordinary(plan), map));
     }
     let app_root = app_root.to_path_buf();
-    let views = native::check(&file, &app_root).map_err(|all| {
+    let views = native::check(&file, manifest, &sources.views).map_err(|all| {
         all.into_iter()
             .map(|e| sources.resolve(e))
             .collect::<Vec<_>>()
@@ -116,8 +198,8 @@ pub(crate) fn compile_loaded_lowered(
             .map(|v| (v.tag.clone(), v.declared.clone()))
             .collect(),
     );
-    picker::check(&file, Some(&app_root))
-        .and(orientationlock::check(&file, Some(&app_root)))
+    picker::check_manifest(&file, manifest)
+        .and(orientationlock::check_manifest(&file, manifest))
         .map_err(|all| {
             all.into_iter()
                 .map(|e| sources.resolve(e))
@@ -141,7 +223,7 @@ pub(crate) fn compile_loaded_lowered(
         cap_diagnostics(all)
     };
     retained::keep_paths(sources.paths());
-    let strings = strings::load(&app_root, path).map_err(joined)?;
+    let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
     let finish = |plan: &mut Plan| -> Result<(), Vec<CompileError>> {
         let placed = package_views::placed(plan);
         for v in views.iter().filter(|v| placed.contains(&v.tag)) {
@@ -154,8 +236,8 @@ pub(crate) fn compile_loaded_lowered(
                 &v.agent,
             );
         }
-        native::implementation_imports(path, &app_root, plan)?;
-        reach::from_manifest(path, &app_root, &file, plan, &sources)
+        native::implementation_imports(path, &app_root, plan, &manifest.json)?;
+        reach::from_manifest(path, &app_root, &file, plan, manifest, &sources)
     };
     let mut finalization_errors = None;
     let mut finish_account = |plan: &mut Plan| {
@@ -169,15 +251,25 @@ pub(crate) fn compile_loaded_lowered(
         })
     };
     let target = (capture, profile, port, inline);
+    let json = if manifest.declared {
+        &manifest.json
+    } else {
+        &serde_json::Value::Null
+    };
+    let assets = (Some(app_root.as_path()), Some(json));
     let compiled = match warned {
         Some(warned) => {
             let mut own = grants::check(&file, &app_root, strings.as_deref());
-            own.extend(shortcut_warnings(&file, &app_root));
+            own.extend(shortcut_warnings_with_manifest(
+                &file,
+                &app_root,
+                Some(manifest),
+            ));
             let fallbacks = contract_lower::var_tokens::fallback_warning(&sources.var_fallbacks);
             own.extend(fallbacks.map(CompileError::warning));
             let compiled = compile_file_lowered(
                 &file,
-                Some(&app_root),
+                assets,
                 strings,
                 target,
                 Some(&mut own),
@@ -188,7 +280,7 @@ pub(crate) fn compile_loaded_lowered(
         }
         None => compile_file_lowered(
             &file,
-            Some(&app_root),
+            assets,
             strings,
             target,
             None,
@@ -230,7 +322,10 @@ pub(crate) fn compile_loaded_lowered(
         }
         account => account,
     };
-    Ok((lowered, sites.map(|sites| SourceMap::new(sites, sources))))
+    Ok((
+        lowered,
+        sites.map(|sites| SourceMap::new(sites, sources, &app_root, file)),
+    ))
 }
 
 /// The collection envelope of `plan`, which the checks after lowering changed.
@@ -265,7 +360,7 @@ fn enveloped(
 
 /// The plan of a compile whose target has no collection port: such a compile refuses a
 /// collection before lowering.
-fn ordinary<T>((lowered, rest): (LoweredPlan, T)) -> (Plan, T) {
+pub(super) fn ordinary<T>((lowered, rest): (LoweredPlan, T)) -> (Plan, T) {
     match lowered {
         LoweredPlan::Ordinary(plan) => (plan, rest),
         LoweredPlan::Collection(..) => unreachable!("a target without the port lowered one"),
@@ -287,7 +382,7 @@ pub(crate) fn compile_file_once(
 ) -> Result<(Plan, Option<contract_lower::Sites>), Vec<CompileError>> {
     compile_file_lowered(
         file,
-        asset_root,
+        (asset_root, None),
         strings,
         (capture, profile, false, false),
         warned,
@@ -305,7 +400,7 @@ pub(crate) fn compile_file_inline(
 ) -> Result<(Plan, Option<contract_lower::Sites>), Vec<CompileError>> {
     compile_file_lowered(
         file,
-        asset_root,
+        (asset_root, None),
         strings,
         (capture, profile, false, true),
         None,
@@ -316,13 +411,13 @@ pub(crate) fn compile_file_inline(
 
 /// [`compile_file_once`] for a target that carries the collection port when `port`: the
 /// lowering call is the port's, and nothing else differs.
-fn compile_file_lowered(
+pub(crate) fn compile_file_lowered<'a>(
     file: &File,
-    asset_root: Option<&Path>,
+    (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
     (capture, profile, port, inline): (CaptureSites, contract_lower::Profile, bool, bool),
     warned: Option<&mut Vec<CompileError>>,
-    finalize_account: Option<&mut FinalizeAccount<'_>>,
+    finalize_account: Option<&'a mut FinalizeAccount<'a>>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     let mapped = capture.is_mapped();
     // Each pass runs on what the one before it accepted, and reports all of
@@ -391,16 +486,26 @@ fn compile_file_lowered(
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
     let result = match analysis {
-        Ok(analysis) => match (port, inline, finalize_account) {
-            (true, _, Some(finalize)) => {
+        Ok(analysis) => match (asset_root.zip(manifest), port, inline, finalize_account) {
+            (Some(assets), _, _, finalize) => contract_lower::lower_admitted(
+                &checked,
+                assets,
+                capture,
+                profile,
+                port,
+                !inline,
+                warned.as_ref().map(|_| &mut lower_warnings),
+                finalize,
+            ),
+            (None, true, _, Some(finalize)) => {
                 contract_lower::lower_with_collection_port_finalizing_account(
                     &checked, &analysis, asset_root, capture, finalize,
                 )
             }
-            (true, _, None) => contract_lower::lower_with_collection_port_captured(
+            (None, true, _, None) => contract_lower::lower_with_collection_port_captured(
                 &checked, &analysis, asset_root, capture,
             ),
-            (false, true, _) => contract_lower::lower_all_inline(
+            (None, false, true, _) => contract_lower::lower_all_inline(
                 &checked,
                 &analysis,
                 asset_root,
@@ -409,7 +514,7 @@ fn compile_file_lowered(
                 warned.as_ref().map(|_| &mut lower_warnings),
             )
             .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites)),
-            (false, false, _) => contract_lower::lower_all(
+            (None, false, false, _) => contract_lower::lower_all(
                 &checked,
                 &analysis,
                 asset_root,

@@ -21,7 +21,7 @@ pub fn compile_activity(src: &str, activity: &Activity) -> Result<Plan, Vec<Comp
 pub(super) fn compile_file(
     mut file: File,
     activity: &Activity,
-    app: Option<&Path>,
+    app: Option<(&Path, &crate::Manifest)>,
     capture: CaptureSites,
 ) -> Result<EntryPlan, Vec<CompileError>> {
     contract_lower::check_collection_port(&file).map_err(CompileError::from)?;

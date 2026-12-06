@@ -10,12 +10,24 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 exact-engine-api = { path = "../../engine/api" }
+exact-loader = { path = "../../loader" }
+exact-motion = { path = "../../motion" }
+exact-plan = { path = "../../plan" }
+
+[target.'cfg(not(exact_core_product))'.dependencies]
 exact-engine-images = { path = "../../engine/images" }
 exact-engine-interim = { path = "../../engine/interim" }
 exact-kernel = { path = "../../kernel" }
-exact-loader = { path = "../../loader" }
-exact-plan = { path = "../../plan" }
-exact-scene = { package = "exact-scene-images", path = "../../scene/images" }
+exact-scene-images = { path = "../../scene/images" }
+
+[target.'cfg(exact_core_product)'.dependencies]
+exact-core = { path = "../../engine/core" }
+exact-core-engine = { path = "../../engine/core-engine" }
+exact-core-plan = { path = "../../engine/core-plan" }
+exact-core-layout = { path = "../../engine/core-layout" }
+exact-core-eval = { path = "../../engine/core-eval" }
+exact-core-fetch = { path = "../../engine/core-fetch" }
+exact-scene = { path = "../../scene" }
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
@@ -26,4 +38,6 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_typography)',
   'cfg(exact_scene_admission)',
   'cfg(exact_canvas_measure)',
+  'cfg(exact_canvas_images)',
+  'cfg(exact_core_product)',
 ] }

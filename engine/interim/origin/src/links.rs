@@ -2,6 +2,63 @@
 use super::*;
 use records::origin::EditLink;
 
+/// Whether the admitted resource table reads the wall clock.
+pub fn reads_wall_clock(opened: &CollectionPlan) -> bool {
+    exact_runner::time::reads_wall_clock(opened.plan())
+}
+
+/// Whether the origin's executable code units read the elapsed clock.
+pub fn reads_elapsed_clock(opened: &CollectionPlan) -> bool {
+    use exact_plan::Stdlib;
+    use exact_runner::uses::Units;
+    let plan = opened.plan();
+    let mut clock = false;
+    opened.each_unit(&mut |code| {
+        clock |= exact_runner::vm::instructions(plan.code(code)).any(|instruction| {
+            let instruction = instruction.expect("the admitted plan reads each instruction");
+            instruction.op == Opcode::Call
+                && Stdlib::from_wire(instruction.args[0] as u8) == Some(Stdlib::PerformanceNow)
+        });
+    });
+    clock
+}
+
+/// The clock entries an origin product links, decided from its admitted plan: the opener's
+/// wall and elapsed reads, and the wake a scheduled timer needs. A timer reads the elapsed
+/// clock to arm, so a plan with one opens on the live clock whether or not it authors a read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClockEntries {
+    pub wall: bool,
+    pub elapsed: bool,
+    pub wake: bool,
+}
+
+impl ClockEntries {
+    /// The entries `opened` needs.
+    pub fn for_plan(opened: &CollectionPlan) -> Self {
+        let wake = !exact_engine_interim::never_wakes(opened.plan());
+        Self {
+            wall: reads_wall_clock(opened),
+            elapsed: wake || reads_elapsed_clock(opened),
+            wake,
+        }
+    }
+
+    /// The byte a generated product passes its collection constructor.
+    pub const fn bits(self) -> u8 {
+        self.wall as u8 | (self.elapsed as u8) << 1 | (self.wake as u8) << 2
+    }
+
+    /// The selection a generated product passed, as [`Self::bits`] wrote it.
+    pub const fn from_bits(bits: u8) -> Self {
+        Self {
+            wall: bits & 1 != 0,
+            elapsed: bits & 2 != 0,
+            wake: bits & 4 != 0,
+        }
+    }
+}
+
 pub(super) type CheckWindow =
     fn(&records::source::Plan, records::CollectionId, &[records::Presented]) -> bool;
 pub(super) type ReadPlan =
@@ -19,6 +76,9 @@ pub(super) struct Ranked {
 pub(super) struct Projected {
     pub(super) runner: &'static ProjectedOrderLinks,
     interim: EditLink,
+    /// The stamped capture, for Notebook's increasing write stamps alone.
+    stamped: Option<CaptureEntry<OriginSource>>,
+    check_stamps: fn(&CollectionPlan) -> bool,
 }
 
 /// The optional entries a product with a collection can reach.
@@ -68,6 +128,27 @@ impl CollectionLinks {
         projected: None,
     };
 
+    /// The generated collection entry for Notebook's increasing write stamps.
+    pub const NOTEBOOK: Self = {
+        let mut links = Self::FLAT.with_projected_order();
+        links.projected = Some(&Projected {
+            runner: &ProjectedOrderLinks::PROJECTED,
+            interim: EditLink::PROJECTED,
+            stamped: Some(CaptureEntry::STAMPED),
+            check_stamps: notebook_write_stamps,
+        });
+        links
+    };
+
+    /// Resolve the links from the admitted plan for a build or development host.
+    pub fn for_admitted_plan(opened: &CollectionPlan) -> Self {
+        if notebook_write_stamps(opened) {
+            Self::NOTEBOOK
+        } else {
+            Self::for_plan(opened.declaration())
+        }
+    }
+
     /// Select the decoder of a reply with mapped fields.
     pub const fn with_mapped_fields(mut self) -> Self {
         self.read_plan = CollectionPlan::decode_served_extended;
@@ -98,8 +179,22 @@ impl CollectionLinks {
         self.projected = Some(&Projected {
             runner: &ProjectedOrderLinks::PROJECTED,
             interim: EditLink::PROJECTED,
+            stamped: None,
+            check_stamps: notebook_write_stamps,
         });
         self
+    }
+
+    /// The capture the origin source holds as its action entry.
+    pub(super) fn capture(self) -> CaptureEntry<OriginSource> {
+        self.projected
+            .and_then(|links| links.stamped)
+            .unwrap_or_default()
+    }
+
+    /// Whether these links select Notebook's increasing write stamps.
+    pub(super) const fn has_write_stamps(self) -> bool {
+        matches!(self.projected, Some(links) if links.stamped.is_some())
     }
 
     /// The entry for a host opening the interim store with these collection links.
@@ -118,7 +213,7 @@ impl CollectionLinks {
 
     /// Pair an admitted plan with its product links, refusing a mismatched selection.
     pub fn select(self, plan: CollectionPlan) -> Result<SelectedCollection, String> {
-        self.check(plan.declaration())?;
+        self.check(&plan)?;
         Ok(SelectedCollection { plan, links: self })
     }
 
@@ -146,12 +241,16 @@ impl CollectionLinks {
         }
     }
 
-    pub(super) fn check(self, declaration: &Declaration) -> Result<(), String> {
+    pub(super) fn check(self, plan: &CollectionPlan) -> Result<(), String> {
+        let declaration = plan.declaration();
         let served_order = declaration.is_in_served_order();
         if self.decode_mapped.is_some() != declaration.has_mapped_fields()
             || self.window.is_some() != (declaration.has_composite_key() || served_order)
             || self.ranked.is_some() != served_order
             || self.has_projected_order() != declaration.has_projected_order()
+            || self
+                .projected
+                .is_some_and(|links| links.stamped.is_some() != (links.check_stamps)(plan))
         {
             return Err(format!(
                 "collection {:?}: regenerate its product links from the admitted plan",

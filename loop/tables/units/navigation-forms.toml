@@ -7,7 +7,7 @@ readings_ms = [94, 88, 88, 82, 82]
 builds = "The authored tests and hostless verifier run the built Exact CLI."
 exclusive = ["build-directory"]
 
-gate = true
+gate = false
 
 paths = ["apps/navigation-forms"]
 

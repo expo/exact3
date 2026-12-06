@@ -37,10 +37,6 @@ Leave blank lines between independent fields. Copy records
 still declare units in tables with a `check` in `copied/*.toml`.
 Shared settings stay in `loop/tables/units.toml`.
 
-For measured growth of the loop exception, append one
-`[milliseconds, "reason"]` entry with the changed row and reason. Headroom
-applies to the sum of the base and growth.
-
 The gate reads these keys:
 
 - `check`: the command.
@@ -59,15 +55,16 @@ The gate reads these keys:
   package's dependency closure changes.
 - `prepare`: a command run before `check`. A preparation containing a recognized
   Cargo build or test runs unchanged under the build allowance; other preparation
-  charges the unit. The complete command is one preparation action.
-  A blocking unit's `prepare` builds everything its `check` runs.
+  charges the unit. The complete command is one preparation action. A blocking
+  declaration may use a read-only probe here. Prepare binaries, Wasm and fixtures
+  in an hourly unit.
 - `measured_ms`: required on blocking rows, the largest of five process-tree user
   plus system time readings on the shared machine, excluding Cargo preparation.
 - `readings_ms`: the five readings written by `measure` into a unit file.
   Their maximum must equal `measured_ms`. Historical scalar measurements
   with no matching readings keep their recorded value.
 - `budget_ms`: required on blocking rows, twice `measured_ms`, rounded up to
-  100 ms, within 1..60000 (or the named loop exception). Identical prepare/check
+  100 ms, within 1..60000. Identical prepare/check
   commands have identical measurements and budgets.
 - `max_format_files`: hourly `cargo fmt --all -- --check` only; count distinct files
   with formatting diffs, accept shrinkage and refuse growth or execution errors.
@@ -89,11 +86,11 @@ The gate reads these keys:
 
 Other keys of a copy table are measurements the gate does not read. A table
 with `check` and no `gate`, or any unit with neither `paths` nor `package`,
-is refused by its identity. Unit files refuse unknown keys. A workspace
-package that no unit names gets `cargo test -p <name>`, blocking, selected by
-its directory. The record is the tier: no table overrides another's `gate`. A
-suite too slow to block is declared `gate = false`, and its blocking subset is
-declared as its own unit.
+is refused by its identity. Unit files refuse unknown keys. For a workspace
+package that no unit names, run `scripts/gate measure default:<name> --check`
+to measure `cargo test -p <name>`. Declare a row for the package with those
+readings or assign the suite hourly. The record is the tier. A slow suite
+can have a blocking subset declared in its own row.
 
 The paths of every unit naming a package are that package's declared inputs:
 they select all of its units. A package with a build script must declare them
@@ -107,46 +104,75 @@ within the unchanged 30000 ms ceiling. The 29500 ms margin leaves 500 ms of head
 `gate selections` prints every declared package and non-control path prefix,
 sorted by decreasing command-deduplicated measured processor time, with its rows.
 An optional `--margin-ms` probes another margin without changing the table. The
-same calculation checks the table, including copied declaration rows. The loop's
-own correctness rows retain their named exception; its every-path rows keep the
-ordinary margin. Workspace controls and undeclared paths still report their wide cost.
+same calculation checks the table, including copied declaration rows. The loop
+uses the ordinary margin. Workspace controls and undeclared paths still report
+their wide cost.
 `measure` records `uptime` before each of its five readings as `load_before`.
 
-The loop's core, receipt reuse and refusal, queue correctness and regressions,
-revision checks and operation formatting block. The queue CLI blocks on
-unmoved-main receipt reuse and verified-tree refusal. Its remaining receipt
-fixtures, the no-receipt audit, configured commit identity, unit-file merge
-composition, dispatcher regressions and signal cleanup run hourly.
-The artifact-execution partition blocks with a single generated dispatcher case.
-The dispatcher law at eightfold sizes has its own hourly row.
-Revision checks price the real table on every change. The table row keeps the
-tier and pricing refusal fixtures blocking. The full policy, source-wide tool
-audit, exhaustive oracle, schedule validation and scaled work checks run in
-the hourly table row.
-Owner coverage has a separate blocking command because it reads tracked names
-and `owners.toml`. The bound in `loop/tables/loop-exception.toml` is a rule for the
-`loop` path alone: the blocking rows it selects that not every path selects (its
-own correctness partitions) sum to at most `measured_ms`, their sum when stated,
-plus `headroom_percent` (1 to 25; the reason states it), and the rows every path
-selects keep the ordinary bound. A sum past it fails until a person moves a
-partition hourly or restates `measured_ms`. The Apple session's full library blocks. Forma,
-painted-reader, bounded shell and web browser-fixture partitions stay hourly
-where their shared inputs would push a single path over 30 s; the kernel library,
-scene, interim, worker and web library/binaries retain blocking checks.
-The whole scene suite is hourly; its blocking subset runs every test but the whole
-receipt shape product, and a seeded sample of that product's words.
-The native navigation check blocks on selected-tab publication and a quiet
-reopen of the current URL. Its other eight cases run hourly.
-The full host suite is hourly because kernel inputs exceed the measured bound.
-The full CLI suite is hourly because kernel/tables/schema.json otherwise selects
-31221 measured ms; the notes CLI slice and loop operation formatting block.
-The complete lowering unit suite blocks alongside captured-corpus behavior and
-the bounded engine-cost check. The serial full-web suite uses 36097 measured
-processor ms by itself and runs hourly; the hostless library and binaries, route
-carriers and recorder checks block.
-The copied emitter suite is hourly because the paint-order fixture selects
-more than 30 s with it; the module-seam suite blocks. Browser conformance, answer
-and picture tests remain hourly. Every command and assertion stays in its declared tier.
+Unit discovery and `gate check` check every blocking declaration, including
+copy records and package defaults. A check uses literal debug `cargo test`
+arguments, `bun test` naming test files in the tree (a relative path with a `/`,
+no `..` part and a `.test`, `_test`, `.spec` or `_spec` script name, never a
+directory, that resolves to a file in the checkout; the row's inputs cover it as
+written and as resolved) with listed options, or a command in `BLOCKING_SCRIPTS`
+with a reason. Join checks with
+`&&`. Numeric `CARGO_BUILD_JOBS` and `CARGO_INCREMENTAL` are the assignment
+prefixes. Blocking preparation uses a read-only probe.
+
+The gate resolves Cargo from the pinned toolchain before discovery and puts its
+binary directory first for blocking execution. Compiler and rustdoc flag,
+profile, wrapper, target runner and build target overrides, terminal settings
+(`CARGO_TERM_*`) and `RUST_TEST_NOCAPTURE` from the caller are removed before a
+blocking check runs. Cargo's configuration files outside the tree's inputs
+(`.cargo/config.toml` or `.cargo/config` in the checkout and each ancestor, and
+in `$CARGO_HOME`, and each file their `include` entries name, followed through
+nested includes and read once each) are one of the receipt's tools, so a run under
+one caller configuration is never reused under another. The gate reads their
+digest again after each run and records no pass if it changed.
+
+Completion evidence reads a command as the game-row admission does: steps split
+at `&&`, `||`, `;` and `|`, and a `sh -c` script read as its own steps. Cargo's
+run headers (`Running unittests …`, `Running tests/…`, `Doc-tests …`) assign
+each test summary to its harness; the target's kind and name come from the Cargo
+metadata of the workspace the step's `--manifest-path` selects (the root's without
+one, and the game and GPU workspaces', read at discovery when a blocking row names
+one) for the header's source and executable, and, for a manifest outside those,
+from Cargo's default paths and its `examples/` directory. The hourly runner
+prints the same header before each test executable it runs directly. Each
+harness the command names (`--test NAME`, `--lib`, `--bin NAME`, `--doc`,
+`--example NAME`, also written `--test=NAME`) needs its own passing test, with
+or without a filter; a harness selected only by default or by `--tests` may
+match nothing. Each `--exact` name needs a passing result, and each substring
+filter needs a matching passing result. A check with no filter that selects
+harnesses, or passes `--skip` or `--ignored`, needs a pass. A harness run's
+summary is its last `test result:` line, so a line a test prints does not stand
+for it, and under `--nocapture` a test's `ok` may follow its own output. A harness
+run lasts from its header to the next, so a `running N tests` line a test prints
+stays in it; only before any header (a quiet run) does such a line after a summary
+begin another run. A failed
+harness, or a zero-pass harness with a matching ignored test, refuses any form.
+`--no-run` is compile-only. Each blocking Bun invocation, from its
+`bun test v<version> (<build>)` header to the next, needs a positive pass count in
+its own summary, the count lines before its last `Ran <n> tests across` line. Reused receipts for these checks must record completion under these rules.
+`measure` reads a command shared by an hourly and a blocking row under the
+blocking environment and rules, since the blocking row receives the readings.
+
+The blocking measurement limit is 3,500 ms. Declared rows confined to
+`game/` and `gpu/` await a separate gate. Scope includes declared paths, the
+row's package, and the manifests and packages selected by its commands. Five
+shared controls are omitted from the path test (`Cargo.lock`, `rust-toolchain`,
+`rust-toolchain.toml`, `package.json`, and `bun.lock`). Only a missing
+`game/Cargo.toml` or `gpu/Cargo.toml` leaves its workspace out; a manifest that
+`cargo metadata` cannot read, or a stopped helper, refuses discovery.
+
+Revision checks price the real table on every change. Operation formatting,
+owner coverage, unmoved-main receipt reuse, the queue's verified-tree,
+second-writer and expired-lease refusals, and the receipt compatibility guard
+block.
+The larger loop correctness partitions, source-wide tool audit, schedule
+validation and scaled work checks run hourly. The full scene and native
+navigation suites, prepared publication and CLI checks, and optimized suites
+also run hourly. The existing per-package debug checks retain their declared tiers.
 
 ## Selection
 
@@ -190,8 +216,6 @@ with `<path>`. The cache keeps the eight newest failed records.
 
 Selected units run one at a time, cheapest first by declared `measured_ms`.
 A unit passes when `prepare` and `check` each exit 0 within the hard bounds.
-A landing using the loop exception prints its name in `exceptions` and runs
-within twice its bound plus twice the ordinary bound. A larger caller allowance remains in effect.
 A processor reading over `budget_ms` or three times the declared measurement
 is recorded in `budget_misses` without failing the unit. Each row gives `unit`,
 `observed_ms`, `measured_ms`, `budget_ms` and `deps_files`, the entry count of
@@ -329,10 +353,12 @@ absent markers) of the unit's declared
 inputs, its package and blocking dependency closure, its copy source, and every
 workspace control file and undeclared non-prose input, together with `prepare`,
 `check`, the unit budget, `rustc -V`, `bun --version`, OS name and version, architecture and, on
-macOS, both lines of `xcodebuild -version` or `absent`; `"."` includes the whole tree.
-The gate's key component is the compatibility version `unit-inputs-v12`.
+macOS, both lines of `xcodebuild -version` or `absent`, and the digest of the
+caller's Cargo configuration files; `"."` includes the whole tree.
+The gate's key component is the compatibility version `unit-inputs-v19`.
 The blocking compatibility check fingerprints the named key, projection,
-command execution, admission and limit source items. Bump the version and
+command execution, admission, limit, completion evidence and blocking
+environment source items. Bump the version and
 record the new digest when a passing receipt changes meaning. Restate the
 digest when the guarded source changes and the behaviour holds. The executable's build identity and checkout and build
 directory paths are absent from the key. Revision checks use their own

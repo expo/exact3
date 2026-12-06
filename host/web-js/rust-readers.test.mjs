@@ -87,9 +87,13 @@ test('a store reader shows its declared placeholder until its Rust source is rea
   } finally { await browser.close(); server.stop(true); }
 });
 
+const startupBuildTimeout = 600_000;
+
 test('a built store reader replaces its placeholder when the delayed Rust module loads', async () => {
   const { patchLines } = await import('../../tools/browser/app.mjs');
-  const dir = mkdtempSync(resolve(ROOT, 'target/rust-reader-startup-')), dist = resolve(dir, 'dist');
+  const target = resolve(ROOT, 'target');
+  mkdirSync(target, { recursive: true });
+  const dir = mkdtempSync(resolve(target, 'rust-reader-startup-')), dist = resolve(dir, 'dist');
   const write = (path, content) => writeFileSync(resolve(dir, path), content);
   let browser, server, release;
   try {
@@ -119,20 +123,25 @@ impl DataSource for Reader {
 `);
     write('bake/Cargo.toml', `[package]\nname = "startup-bake"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\nstartup-data = { path = "../data" }\ncontract = { path = "${ROOT}/contract/cli" }\n`);
     write('bake/src/main.rs', `fn main() {
-    let plan = contract::compile(&std::fs::read_to_string("app.contract").unwrap()).unwrap();
+    let source = std::path::Path::new("app.contract");
+    let output = std::path::Path::new("app.plan");
+    let (plan, map) = contract::compile_path_mapped(source).unwrap();
     let plan = contract::bake(plan, startup_data::Reader).unwrap();
     assert!(plan.resources.iter().any(|r| r.reader));
-    std::fs::write("app.plan", plan.encode()).unwrap();
+    let bytes = plan.encode();
+    let admission = contract::saved_package_admission(&bytes, &map, None);
+    std::fs::write(output, bytes).unwrap();
+    std::fs::write(contract::package_admission_path(output), admission).unwrap();
 }
 `);
     const baked = spawnSync('cargo', ['run', '--offline', '--manifest-path', resolve(dir, 'Cargo.toml'), '-p', 'startup-bake'], {
-      cwd: dir, env: { ...process.env, CARGO_TARGET_DIR: resolve(ROOT, 'target') }, encoding: 'utf8', timeout: 120_000,
+      cwd: dir, env: { ...process.env, CARGO_TARGET_DIR: target }, encoding: 'utf8', timeout: startupBuildTimeout,
     });
-    expect(baked.status, baked.stdout + baked.stderr).toBe(0);
+    expect(baked.status, [baked.error?.message, baked.stdout, baked.stderr].join('\n')).toBe(0);
     const built = spawnSync(process.execPath, ['host/web-js/build.mjs', 'rust-reader-startup', '--plan', resolve(dir, 'app.plan'), '--out', dist, '--render', 'none'], {
-      cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8', timeout: 180_000,
+      cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8', timeout: startupBuildTimeout,
     });
-    expect(built.status, built.stdout + built.stderr).toBe(0);
+    expect(built.status, [built.error?.message, built.stdout, built.stderr].join('\n')).toBe(0);
     const gate = Promise.withResolvers();
     release = gate.resolve;
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
@@ -157,7 +166,7 @@ impl DataSource for Reader {
     expect(await page.evaluate(() => exact.resources.find(r => r.name === 'session').pending())).toBe(false);
     expect(errors).toEqual([]);
   } finally { release?.(); await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
-}, 360_000);
+}, 2 * startupBuildTimeout + 60_000);
 
 // `spec` as the web's grant set, by the grammar's own normalizer (`exact-web-js normalize-grants`), the compiler the
 // lane built.

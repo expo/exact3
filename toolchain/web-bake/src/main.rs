@@ -74,7 +74,7 @@ fn build_app(
 fn compile_publication(entry: &Path, development: bool) -> Result<Plan, RustBakeRefusal> {
     contract::compile_path_mapped_with_omissions(entry, development)
         .map(|(plan, _)| plan)
-        .map_err(protocol)
+        .map_err(|errors| protocol(contract::format_compile_errors(&errors)))
 }
 
 #[test]

@@ -48,15 +48,17 @@ fn check(frame: &Value, expect_rows: bool, counted: bool, retired: bool) -> Resu
     assert!(labels.iter().any(|value| value == "Add note"), "{frame}");
     if expect_rows {
         check_row_frames(frame)?;
-        assert!(labels.iter().any(|value| value == "note 0"), "{frame}");
+        check_first_row(frame)?;
     } else {
-        assert!(frame["rows"].is_null(), "{frame}");
+        if !frame["rows"].is_null() {
+            return Err("a row appeared in the empty partition".into());
+        }
     }
     let identifiers = frame["identifiers"]
         .as_array()
         .expect("read the iOS automation tree");
     if !identifiers.iter().any(|value| value == "notes")
-        || expect_rows && !identifiers.iter().any(|value| value == "row-r00000000")
+        || expect_rows && !identifiers.iter().any(|value| value == &frame["newestRow"])
     {
         return Err(format!(
             "the automation tree cannot find the list or its visible rows: {identifiers:?}; the certified session reported {}",
@@ -89,6 +91,92 @@ fn check(frame: &Value, expect_rows: bool, counted: bool, retired: bool) -> Resu
     Ok(())
 }
 
+fn check_first_row(frame: &Value) -> Result<()> {
+    let actual = (&frame["firstRow"], &frame["firstRowText"]);
+    let expected = (&frame["newestRow"], &frame["newestRowText"]);
+    if actual != expected || actual.0.as_str().is_none() || actual.1.as_str().is_none() {
+        return Err(format!(
+            "the first row-bearing frame showed {} with text {}, expected {} with text {}",
+            actual.0, actual.1, expected.0, expected.1,
+        )
+        .into());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_matching_first_row_id_with_the_wrong_label_is_refused() {
+    let mut frame = serde_json::json!({
+        "firstRow": "row-r00000036", "firstRowText": "note 35",
+        "newestRow": "row-r00000036", "newestRowText": "note 36"
+    });
+    assert!(check_first_row(&frame)
+        .unwrap_err()
+        .to_string()
+        .contains("with text \"note 35\""));
+    frame["firstRowText"] = "note 36".into();
+    check_first_row(&frame).unwrap();
+}
+
+/// The notebook fixture's list height and row height, in points, as its declaration states
+/// them.
+fn notebook_geometry() -> (usize, usize) {
+    let contract = include_str!("../../../apps/notebook/app.contract");
+    let number = |after: &str| -> usize {
+        let at = contract.find(after).expect(after) + after.len();
+        let digits = contract[at..].split(|c: char| !c.is_ascii_digit()).next();
+        digits.and_then(|n| n.parse().ok()).expect(after)
+    };
+    (
+        number("list virtualized=true height="),
+        number("row height="),
+    )
+}
+
+/// The seed lifts the list a third of its height past the window's top edge, so the rows
+/// above that edge are inside the list's bounds but off screen. The window then shows first
+/// the row that edge cuts, `lift / row` rows below the newest: with 37 seeded rows, a 384-pt
+/// list and 48-pt rows, `row-r00000034`. The check must refuse the lifted list and name exactly
+/// that row, with its own text.
+fn lifted_row(frame: &Value) -> Result<()> {
+    let (list, row) = notebook_geometry();
+    let n = 36 - list / 3 / row;
+    let (id, text) = (format!("row-r{n:08}"), format!("note {n}"));
+    let shown = (frame["firstRow"].as_str(), frame["firstRowText"].as_str());
+    match check_first_row(frame) {
+        Err(error) if shown == (Some(id.as_str()), Some(text.as_str())) => {
+            eprintln!("list lifted above the window seed refused: {error}");
+            Ok(())
+        }
+        refused => Err(format!(
+            "list lifted above the window seed: {refused:?}, expected {id} with text {text} ({frame})"
+        )
+        .into()),
+    }
+}
+
+#[test]
+fn a_lifted_list_is_refused_only_for_the_row_its_lift_cuts_with_its_own_text() {
+    assert_eq!(notebook_geometry(), (384, 48));
+    let frame = |row: &str, text: &str| {
+        serde_json::json!({
+            "firstRow": row, "firstRowText": text,
+            "newestRow": "row-r00000036", "newestRowText": "note 36"
+        })
+    };
+    lifted_row(&frame("row-r00000034", "note 34")).unwrap();
+    for (row, text) in [
+        ("row-r00000036", "note 36"),
+        ("row-r00000035", "note 35"),
+        ("row-r00000033", "note 33"),
+        ("row-r00000032", "note 32"),
+        ("row-r00000034", "note 33"),
+        ("row-r00000040", "note 40"),
+    ] {
+        assert!(lifted_row(&frame(row, text)).is_err(), "{row} {text}");
+    }
+}
+
 fn check_row_frames(frame: &Value) -> Result<()> {
     let first_labels = frame["firstLabels"].as_array().expect("read first frame");
     let first_frame = frame["firstFrame"].as_f64().expect("time the first frame");
@@ -99,7 +187,10 @@ fn check_row_frames(frame: &Value) -> Result<()> {
     let row_revision = frame["rowRevision"]
         .as_u64()
         .expect("read the row revision");
-    if first_labels.iter().any(|value| value == "note 0") {
+    if first_labels
+        .iter()
+        .any(|value| value.as_str().is_some_and(|s| s.starts_with("note ")))
+    {
         assert_eq!(
             (first_frame, first_revision),
             (rows, row_revision),
@@ -147,6 +238,41 @@ fn observe(device: &mut Simulator, product: &Product, args: &[&str]) -> Result<V
     let (frame, pid) = device.launch(product, "origin.json", args)?;
     device.stop(pid)?;
     Ok(frame)
+}
+
+fn observe_rows(
+    device: &mut Simulator,
+    product: &Product,
+    count: usize,
+    args: &[&str],
+) -> Result<Value> {
+    let mut frame = observe(device, product, args)?;
+    if count > 0 {
+        frame["newestRow"] = format!("row-r{:08}", count - 1).into();
+        frame["newestRowText"] = format!("note {}", count - 1).into();
+    }
+    Ok(frame)
+}
+
+fn changed_shape(device: &mut Simulator, product: &Product, data: &Path) -> Result<()> {
+    fs::create_dir_all(data.parent().unwrap()).map_err(|error| error.to_string())?;
+    let installed = seed::default_rows(data)?;
+    let before = seed::read_partition(data, &installed)?;
+    assert_eq!(before.head.seq, 1);
+    assert_eq!(before.rows.len(), 1);
+    let frame = observe(device, product, &[])?;
+    assert_eq!(
+        frame["refusal"],
+        "the collection `notes` was written by another declaration of its shape, and this build has no migration yet"
+    );
+    assert_eq!(frame["retryActions"], serde_json::json!([0]));
+    assert!(frame["firstRevision"].is_null());
+    assert_eq!(seed::read_partition(data, &installed)?, before);
+    eprintln!(
+        "Populated default-order partition refused: {}",
+        frame["refusal"]
+    );
+    Ok(())
 }
 
 fn busy(device: &mut Simulator, product: &Product, data: &Path, wake: bool) -> Result<Value> {
@@ -278,6 +404,9 @@ fn all_origin_seed_anchors_resolve_exactly_once() -> Result<()> {
 fn origin_first_window_follows_ready_without_blocking_main() -> Result<()> {
     let release = build_origin_product(RELEASE)?;
     let digest = artifact(&release.executable)?.revision;
+    let executable = fs::read(&release.executable).map_err(|error| error.to_string())?;
+    let reuse = b"--origin-order-reuse";
+    assert!(!executable.windows(reuse.len()).any(|bytes| bytes == reuse));
     let mut probes = Vec::new();
     // Build before boot so a refused build never consumes a simulator.
     for &case in fixtures::CASES {
@@ -299,6 +428,28 @@ fn origin_first_window_follows_ready_without_blocking_main() -> Result<()> {
     result.and(deleted)
 }
 
+fn check_first_row_change(mut frame: Value) -> Result<()> {
+    check_row_frames(&frame)?;
+    check_first_row(&frame)?;
+    assert_eq!(frame["laterFirstRow"], "row-r00000035", "{frame}");
+    assert_eq!(frame["laterFirstRowText"], "note 35", "{frame}");
+    let number = |key: &str| frame[key].as_u64().expect(key);
+    let ms = |key: &str| frame[key].as_f64().expect(key);
+    assert!(
+        number("laterRowRevision") > number("rowRevision"),
+        "{frame}"
+    );
+    assert!(ms("laterRows") > ms("rows"), "{frame}");
+    frame["newestRow"] = frame["laterFirstRow"].clone();
+    frame["newestRowText"] = frame["laterFirstRowText"].clone();
+    let refused = check_first_row(&frame).unwrap_err().to_string();
+    eprintln!(
+        "first row seed refused (revisions {} and {}): {refused}",
+        frame["rowRevision"], frame["laterRowRevision"],
+    );
+    Ok(())
+}
+
 fn qualify(device: &mut Simulator, release: &Product, probes: &[(&str, Product)]) -> Result<()> {
     let mut failures = Vec::new();
     let mut checked = |name: &str, result: Result<()>| {
@@ -312,13 +463,63 @@ fn qualify(device: &mut Simulator, release: &Product, probes: &[(&str, Product)]
     for count in [0, 300] {
         prepare(&data, count)?;
         let args: &[&str] = if count > 0 { &["--origin-rows"] } else { &[] };
-        let frame = observe(device, release, args)?;
+        let frame = observe_rows(device, release, count, args)?;
         eprintln!("release {count}: {frame}");
         checked(
             &format!("release {count}"),
             check(&frame, count > 0, false, false),
         );
     }
+    prepare(&data, 37)?;
+    let unexpected = observe_rows(device, release, 37, &[])?;
+    checked(
+        "populated window on the empty observation path",
+        match check(&unexpected, false, false, false) {
+            Err(error) if error.to_string() == "a row appeared in the empty partition" => {
+                eprintln!("empty partition seed refused: {error}");
+                Ok(())
+            }
+            other => Err(format!("empty partition seed: {other:?} ({unexpected})").into()),
+        },
+    );
+    for (name, seed, id) in [
+        (
+            "swapped mounted identifiers",
+            "--origin-swap-mounted-ids",
+            "\"row-r00000035\"",
+        ),
+        (
+            "missing mounted identifier",
+            "--origin-missing-mounted-id",
+            "null",
+        ),
+    ] {
+        prepare(&data, 37)?;
+        let frame = observe_rows(device, release, 37, &["--origin-rows", seed])?;
+        check_row_frames(&frame)?;
+        let refused = check_first_row(&frame);
+        let expected = format!(
+            "the first row-bearing frame showed {id} with text \"note 36\", expected \"row-r00000036\" with text \"note 36\""
+        );
+        checked(
+            name,
+            match refused {
+                Err(error) if error.to_string() == expected => {
+                    eprintln!("{name} seed refused: {error}");
+                    Ok(())
+                }
+                other => Err(format!("{name} seed: {other:?} ({frame})").into()),
+            },
+        );
+    }
+    prepare(&data, 37)?;
+    let lifted = observe_rows(
+        device,
+        release,
+        37,
+        &["--origin-rows", "--origin-list-above-window"],
+    )?;
+    checked("list lifted above the window", lifted_row(&lifted));
     checked(
         "release busy",
         check_busy(&busy(device, release, &data, false)?, false, false),
@@ -327,6 +528,10 @@ fn qualify(device: &mut Simulator, release: &Product, probes: &[(&str, Product)]
         "release later",
         check_refusal(&later(device, release, &data)?, 2),
     );
+    checked(
+        "release changed shape",
+        changed_shape(device, release, &data),
+    );
     for (case, product) in probes {
         device.install(product)?;
         let data = data_path(device, product)?;
@@ -334,7 +539,7 @@ fn qualify(device: &mut Simulator, release: &Product, probes: &[(&str, Product)]
             for count in [0, 37, 300] {
                 prepare(&data, count)?;
                 let args: &[&str] = if count > 0 { &["--origin-rows"] } else { &[] };
-                let frame = observe(device, product, args)?;
+                let frame = observe_rows(device, product, count, args)?;
                 eprintln!("counted {count}: {frame}");
                 checked(
                     &format!("counted {count}"),
@@ -342,9 +547,20 @@ fn qualify(device: &mut Simulator, release: &Product, probes: &[(&str, Product)]
                 );
             }
             prepare(&data, 37)?;
-            let frame = observe(device, product, &["--origin-rows", "--origin-teardown"])?;
+            let frame = observe_rows(device, product, 37, &["--origin-rows", "--origin-teardown"])?;
             eprintln!("teardown: {frame}");
             checked("teardown", check(&frame, true, true, true));
+            prepare(&data, 37)?;
+            let frame = observe_rows(
+                device,
+                product,
+                37,
+                &["--origin-rows", "--origin-first-row-out-of-order"],
+            )?;
+            checked(
+                "first presented row survives a later revision",
+                check_first_row_change(frame),
+            );
             checked(
                 "busy timer",
                 check_busy(&busy(device, product, &data, false)?, true, false),
@@ -358,11 +574,16 @@ fn qualify(device: &mut Simulator, release: &Product, probes: &[(&str, Product)]
                 check_refusal(&later(device, product, &data)?, 2),
             );
             prepare(&data, 300)?;
-            let frame = observe(device, product, &["--origin-rows", "--origin-waiting"])?;
+            let frame = observe_rows(device, product, 300, &["--origin-rows", "--origin-waiting"])?;
             eprintln!("certification held: {frame}");
             checked("certification held", check_waiting(&frame));
             checked("resized startup", check(&frame, true, true, false));
-            let frame = observe(device, product, &["--origin-rows", "--origin-coalescing"])?;
+            let frame = observe_rows(
+                device,
+                product,
+                300,
+                &["--origin-rows", "--origin-coalescing"],
+            )?;
             eprintln!("report during drain: {frame}");
             checked("report during drain", check_coalescing(&frame));
             continue;
@@ -393,7 +614,7 @@ fn qualify(device: &mut Simulator, release: &Product, probes: &[(&str, Product)]
                     "late-drain-mark" => "--origin-coalescing",
                     _ => "--origin-normal",
                 };
-                let frame = observe(device, product, &["--origin-rows", arg])?;
+                let frame = observe_rows(device, product, 300, &["--origin-rows", arg])?;
                 eprintln!("{case}: {frame}");
                 let startup = || check(&frame, true, true, case == "retired-callback");
                 match case {

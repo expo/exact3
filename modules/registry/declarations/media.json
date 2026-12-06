@@ -65,22 +65,34 @@
   },
   "slices": {
     "audio": {
+      "androidPermissions": [
+        "android.permission.RECORD_AUDIO"
+      ],
       "grants": [
         {
           "kind": "capability",
           "name": "media.microphone"
         }
       ],
-      "linkUnit": "exact_pkg_media_audio"
+      "linkUnit": "exact_pkg_media_audio",
+      "usageDescriptions": [
+        "NSMicrophoneUsageDescription"
+      ]
     },
     "camera": {
+      "androidPermissions": [
+        "android.permission.CAMERA"
+      ],
       "grants": [
         {
           "kind": "capability",
           "name": "media.camera"
         }
       ],
-      "linkUnit": "exact_pkg_media_camera"
+      "linkUnit": "exact_pkg_media_camera",
+      "usageDescriptions": [
+        "NSCameraUsageDescription"
+      ]
     }
   },
   "streams": {

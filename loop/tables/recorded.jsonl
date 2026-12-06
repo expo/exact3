@@ -1278,3 +1278,4 @@
 {"command":"cargo test --locked -p exact-android-tool --test apk -- --include-ignored --nocapture","seconds":2134.47,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test -p exact-js-ibex","seconds":7.032,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test -p tui-fire","seconds":0.2,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-native-sound --test ring --test output","seconds":0.329,"build_seconds":0.0,"evidence":"apportioned"}

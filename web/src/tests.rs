@@ -152,3 +152,25 @@ fn literal_static_routes_have_their_own_documents() {
 
 #[path = "../tests/support/standalone-actions.rs"]
 mod standalone_actions;
+
+#[test]
+fn an_app_name_titles_a_package_free_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::copy(hello().join("app.contract"), app.join("app.contract")).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.hello","name":"Nested title"}}"#,
+    )
+    .unwrap();
+    for (mode, development) in [("release", false), ("development", true)] {
+        let out = app.join(mode);
+        let mut request = options(app, &out);
+        request.development = development;
+        let result = build(&request);
+        assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+        assert!(std::fs::read_to_string(out.join("index.html"))
+            .unwrap()
+            .contains("<title>Nested title</title>"));
+    }
+}

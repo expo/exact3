@@ -1,0 +1,8 @@
+check = "cargo test -p exact-auth-oauth"
+measured_ms = 586
+budget_ms = 1200
+readings_ms = [586, 536, 503, 499, 479]
+
+gate = true
+
+package = "exact-auth-oauth"

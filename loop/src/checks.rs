@@ -307,12 +307,24 @@ pub(crate) fn submission_message(message: &str, deny: Option<&Path>) -> Result<(
 
 /// Checks the working tree and the commit messages of `range`.
 pub fn check(options: &CheckOptions) -> Result<CheckReport, String> {
+    check_with(options, Units::load_blocking)
+}
+
+#[cfg(test)]
+pub(crate) fn check_fixture(options: &CheckOptions) -> Result<CheckReport, String> {
+    check_with(options, Units::load)
+}
+
+fn check_with(
+    options: &CheckOptions,
+    discover: impl FnOnce(&Path, Option<Instant>) -> Result<Units, String>,
+) -> Result<CheckReport, String> {
     let start = Instant::now();
     let root = options.root.canonicalize().map_err(|e| e.to_string())?;
+    let units = discover(&root, None)?;
     let inputs = inputs::inventory(&root, None)?;
     let mut report = check_inputs(options, &inputs, None, None, &crate::work::Work::default())?;
     generators(&root, &inputs, &mut report, None)?;
-    let units = Units::load(&root, None)?;
     report.declare(&units, &inputs, None)?;
     report.wall_ms = start.elapsed().as_millis() as u64;
     Ok(report)

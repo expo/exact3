@@ -3,8 +3,7 @@
 //! what the later passes find in the declarations around it.
 
 use crate::CompileError;
-use contract_syntax::scope::{Kind, Scope};
-use contract_syntax::{Hidden, Span, UseDecl, UseName};
+use contract_syntax::Hidden;
 
 /// The syntax refusals of every source the loader read, and the names the
 /// refused declarations and members declared.
@@ -148,80 +147,4 @@ fn caused(e: &CompileError, source: u32, h: &Hidden) -> bool {
         "type-arity" => callable && message.starts_with(&format!("`{name}` takes ")),
         _ => false,
     }
-}
-
-/// `use A, B from "path"` as a refusal names it.
-pub(super) fn described(u: &UseDecl) -> String {
-    let names = u
-        .names
-        .iter()
-        .map(|n| n.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("`use {names} from \"{}\"`", u.path)
-}
-
-pub(super) fn unknown(u: &UseDecl, n: &UseName, from: &Scope) -> CompileError {
-    let mut choices = Vec::new();
-    for (kind, label) in [
-        (Kind::Component, "components"),
-        (Kind::Call, "shapes and functions"),
-        (Kind::Style, "styles"),
-        (Kind::Decoration, "decorations"),
-        (Kind::Atom, "atoms"),
-        (Kind::Keyframes, "keyframes"),
-        (Kind::Timeline, "timelines"),
-    ] {
-        let mut names: Vec<_> = from
-            .names
-            .keys()
-            .filter(|(k, _)| *k == kind)
-            .map(|(_, name)| format!("`{name}`"))
-            .collect();
-        names.sort();
-        if !names.is_empty() {
-            choices.push(format!("{label}: {}", names.join(", ")));
-        }
-    }
-    let available = if choices.is_empty() {
-        "this file declares nothing that can be used".to_owned()
-    } else {
-        format!("available {}", choices.join("; "))
-    };
-    name_error(
-        "contract-use-unknown",
-        format!(
-            "`{}` declares no component, shape, style, function, keyframes, or timeline `{}`; {available}",
-            u.path, n.name
-        ),
-        n.span,
-    )
-}
-
-/// A `use` refused because the source it names is unreadable: that source's public name,
-/// apart from the importing line the refusal is reported at.
-pub(crate) fn unreadable_target(mut error: CompileError, target: Option<String>) -> CompileError {
-    if let Some(target) = target {
-        error.related = Box::new([crate::RelatedLocation {
-            span: Span::at(1, 1, 1, error.span.source_id),
-            file: Some(target.into()),
-            note: "the source this `use` names is unreadable".into(),
-        }]);
-    }
-    error
-}
-
-pub(crate) fn name_error(id: &str, message: String, span: Span) -> CompileError {
-    CompileError {
-        pass: "use",
-        id: id.into(),
-        message,
-        span,
-        file: None,
-        related: Box::new([]),
-    }
-}
-
-pub(super) fn use_error(id: &str, message: String, u: &UseDecl) -> CompileError {
-    name_error(id, message, u.span)
 }

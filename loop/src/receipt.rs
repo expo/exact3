@@ -11,8 +11,12 @@ pub(crate) mod history;
 
 // Bump when a passing receipt could mean something different under the new
 // input projection or execution rules. Revision checks use their own cache.
-const GATE_VERSION: &str = "unit-inputs-v16";
-// Receipt compatibility unit-inputs-v16 fe6d40985e95c6337a518c1f9b56588479f708c59a4dc96668a2e04bc8a4ef5e
+const GATE_VERSION: &str = "unit-inputs-v20";
+// Receipt compatibility unit-inputs-v20 cdf11221ef4283156a972652900a4be57466b08fe1b4631461be362ec23c1d38
+// A v20 receipt records a run in the scrubbed blocking environment, keyed by Cargo's active
+// caller configuration and symlink paths, under the completion rules: shell-wrapped steps,
+// checkout-relative manifests, run headers read by Cargo metadata, every named harness, each
+// run's own summary, and step-delimited Bun summaries.
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Key {

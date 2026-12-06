@@ -6,7 +6,7 @@ readings_ms = [579, 561, 552, 558, 611]
 
 builds = "The native field cases compile the selected core, drawing and image carriers."
 exclusive = ["build-directory"]
-gate = true
+gate = false
 package = "exact-engine-interim"
 paths = ["engine/api", "engine/interim", "scene", "llp/1172.015-accessibility-and-input-at-full-speed.rfc.md", "apps/caltrain", "apps/hello/app.contract", "apps/navigation-forms/app.contract", "contract/cli/src/map.rs", "contract/corpus/records.contract", "engine/calls/src/source.rs", "engine/carrier", "engine/slice", "logic/abi", "plan/src/collection.rs", "runner/src/runner/canvas2d", "runner/src/runner/canvas2d.rs", "runner/src/runner/commit.rs", "runner/src/runner/held.rs", "runner/src/runner/kept_declared.rs", "runner/src/runner/modules/retirement_tests.rs", "runner/src/runner/origin"]
 

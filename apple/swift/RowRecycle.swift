@@ -28,7 +28,7 @@ extension SessionView {
   func poolRemovedView(_ id: UInt32, _ view: UIView) -> Bool {
     let vt = type(of: view)
     let k = ObjectIdentifier(vt)
-    guard isPoolableView(vt), (pool.views[k]?.count ?? 0) < 24 else { return false }
+    guard isPoolableView(vt), (pool.views[k]?.count ?? 0) < 128 else { return false }
     resetRecycledCommon(id, view)
     (view as? UIControl)?.isEnabled = true
     (view.isHidden, view.alpha, view.accessibilityElementsHidden, view.accessibilityLabel) = (
@@ -48,7 +48,7 @@ extension SessionView {
   }
   func poolRemovedLayer(_ layer: CALayer) {
     layer.removeFromSuperlayer()
-    guard pool.layers.count < 32, canPoolLayer(layer) else { return }
+    guard pool.layers.count < 128, canPoolLayer(layer) else { return }
     (layer.sublayers, layer.mask, layer.backgroundColor, layer.borderColor) = (nil, nil, nil, nil)
     (layer.borderWidth, layer.cornerRadius, layer.zPosition) = (0, 0, 0)
     pool.layers.append(layer)

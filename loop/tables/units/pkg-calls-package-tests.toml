@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-calls"
+measured_ms = 410
+budget_ms = 900
+readings_ms = [397, 399, 410, 398, 394]
+
+gate = true
+
+package = "exact-pkg-calls"

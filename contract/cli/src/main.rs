@@ -62,6 +62,7 @@ mod vocab;
 
 fn usage() -> String {
     let build = build::USAGE.trim_start_matches("usage: ");
+    let preflight = build::PREFLIGHT_USAGE;
     let verify = verify::USAGE
         .lines()
         .next()
@@ -69,6 +70,7 @@ fn usage() -> String {
         .trim_start_matches("usage: ");
     format!("usage:
   {build}
+  {preflight}
   contract migrate <file.contract>
   contract symbols <file.contract> [--stdin] [--editor] [--name <exact-name>]
   contract sources <file.contract>
@@ -114,6 +116,7 @@ fn run() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("build") => build::run(&args[1..]),
+        Some("preflight") => build::preflight(&args[1..]),
         Some("migrate") => migrate::run(&args[1..]),
         Some("symbols") => symbols(&args[1..]),
         Some("sources") => sources(&args[1..]),

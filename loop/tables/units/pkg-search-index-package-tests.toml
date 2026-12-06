@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-search-index"
+measured_ms = 392
+budget_ms = 800
+readings_ms = [318, 392, 380, 274, 271]
+
+gate = true
+
+package = "exact-pkg-search-index"

@@ -608,6 +608,29 @@ pub(crate) fn unreached(root: &Path, reached: impl Fn(&Path) -> bool) -> Vec<Pat
     out
 }
 
+type UniqueNames = Vec<HashMap<(Kind, String), String>>;
+pub(super) type ImportScopes = (UniqueNames, Vec<Scope>);
+
+impl Loader<'_> {
+    pub(super) fn import_scopes(&mut self) -> Result<ImportScopes, Vec<CompileError>> {
+        let unique = self.unique_names();
+        let mut scopes: Vec<Option<Scope>> = (0..self.units.len()).map(|_| None).collect();
+        let mut by_local: Vec<Option<ByLocal>> = (0..self.units.len()).map(|_| None).collect();
+        self.sources.imports.clear();
+        for index in 0..self.units.len() {
+            self.scope_of(index, &unique, &mut scopes, &mut by_local)
+                .map_err(|error| vec![error])?;
+        }
+        Ok((
+            unique,
+            scopes
+                .into_iter()
+                .map(|scope| scope.expect("every unit is scoped"))
+                .collect(),
+        ))
+    }
+}
+
 impl Loader<'_> {
     /// A unit's scope: its own declarations and the names its uses bring.
     /// A used file's scope is what can be named from it, its uses included,
@@ -629,8 +652,8 @@ impl Loader<'_> {
             }
         }
         let mut names = unique[index].clone();
-        let unit = &self.units[index];
-        for (u, &target) in unit.file.uses.iter().zip(&targets) {
+        let uses = self.units[index].file.uses.clone();
+        for (u, &target) in uses.iter().zip(&targets) {
             // These imports read direct shape declarations, so reciprocal
             // interface/implementation imports need no recursive scope walk.
             let direct = self.declaration_shapes(index, target, u).then(|| Scope {
@@ -654,53 +677,60 @@ impl Loader<'_> {
                 continue;
             }
             for n in &u.names {
-                let found: Vec<_> = index_of_from
-                    .get(n.name.as_str())
-                    .cloned()
-                    .unwrap_or_default();
-                if found.is_empty() {
-                    if let Some(err) = unadmitted_refusal(&self.sources.texts[target], n) {
-                        return Err(err);
-                    }
-                    if self.units[target]
-                        .file
-                        .collections()
-                        .iter()
-                        .any(|decl| decl.name == n.name)
-                    {
-                        return Err(name_error(
+                let mut imported = Vec::new();
+                let result = (|| {
+                    let found: Vec<_> = index_of_from
+                        .get(n.name.as_str())
+                        .cloned()
+                        .unwrap_or_default();
+                    if found.is_empty() {
+                        if let Some(err) = unadmitted_refusal(&self.sources.texts[target], n) {
+                            return Err(err);
+                        }
+                        if self.units[target]
+                            .file
+                            .collections()
+                            .iter()
+                            .any(|decl| decl.name == n.name)
+                        {
+                            return Err(name_error(
                             "contract-use-collection",
                             format!("`{}` is a collection; declare the collection in the file that uses it", n.name),
                             n.span,
                         ));
+                        }
+                        return Err(unknown(u, n, from));
                     }
-                    return Err(unknown(u, n, from));
-                }
-                if let Some(m) = self.data_only(unique, &found) {
-                    // Bytes are data code's (LLP 1133.006 D8 item 1; LLP
-                    // 1133.022 D19 item 4).
-                    if m.substitute.contains(r#""bytes":true"#) {
-                        return Err(name_error(
-                            "contract-module-bytes",
-                            format!(
-                                "`{}` of `{}` carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs (LLP 1133.006 D8)",
-                                m.declared, m.package
-                            ),
-                            n.span,
-                        ));
+                    if let Some(m) = self.data_only(unique, &found) {
+                        // These declarations still identify the reached operation when
+                        // admission reports its other refusals.
+                        let error = if m.substitute.contains(r#""bytes":true"#) {
+                            name_error(
+                                "contract-module-bytes",
+                                format!(
+                                    "`{}` of `{}` carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs (LLP 1133.006 D8)",
+                                    m.declared, m.package
+                                ),
+                                n.span,
+                            )
+                        } else {
+                            name_error(
+                                "module-name-data-only",
+                                format!(
+                                    "`{}` of `{}` is called from data code alone (LLP 1133.011 D12): its answer would become a mutation's value in `state`; call it in `app.ts`, and send what the server answers",
+                                    m.declared, m.package
+                                ),
+                                n.span,
+                            )
+                        };
+                        if !self.keep_going {
+                            return Err(error);
+                        }
+                        self.edge_errors.push(error);
                     }
-                    return Err(name_error(
-                        "module-name-data-only",
-                        format!(
-                            "`{}` of `{}` is called from data code alone (LLP 1133.011 D12): its answer would become a mutation's value in `state`; call it in `app.ts`, and send what the server answers",
-                            m.declared, m.package
-                        ),
-                        n.span,
-                    ));
-                }
-                for (kind, to) in found {
-                    let key = (kind, n.local().to_owned());
-                    match names.get(&key) {
+                    for (kind, to) in found {
+                        let key = (kind, n.local().to_owned());
+                        match names.get(&key) {
                         Some(prior) if *prior == to => {}
                         Some(_) if unique[index].contains_key(&key) => {
                             return Err(name_error(
@@ -742,11 +772,20 @@ impl Loader<'_> {
                             names.insert(key, to.clone());
                         }
                     }
-                    self.sources.imports.push(Import {
-                        span: n.span,
-                        kind,
-                        name: to,
-                    });
+                        imported.push(Import {
+                            span: n.span,
+                            kind,
+                            name: to,
+                        });
+                    }
+                    Ok(())
+                })();
+                self.sources.imports.extend(imported);
+                if let Err(error) = result {
+                    if !self.keep_going {
+                        return Err(error);
+                    }
+                    self.edge_errors.push(error);
                 }
             }
         }

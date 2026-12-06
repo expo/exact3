@@ -62,7 +62,6 @@ mod budget_work {
         result.packages.clear();
         result.inputs.clear();
         result.copy_rows.clear();
-        result.exception = None;
         for shard in 0..scale {
             let namespace = |name: &str| format!("batch/{shard}/{name}");
             let path = |name: &str| match name {
@@ -251,25 +250,11 @@ fn blocking_checks(name: &str) -> Vec<String> {
 #[test]
 fn blocking_loop_row_keeps_its_correctness_suites() {
     let expected = [
-        // Selection, receipt key compatibility, gate refusals and lock fixtures block.
-        "cargo test -p exact-loop --lib tests:: -- --skip queue::tests --skip checks::tests --skip day_two:: --skip followup:: --skip receipts:: --skip hourly:: --skip tests::a_gate_that_never_publishes --skip interrupt_and_terminate_reap_the_active_group_without_receipts --skip tests::environment:: --skip tests::work_law:: --skip tests::hourly_ --skip tests::lock::cargo_inputs_read_all --skip tests::lock::lockfiles_excess_work --skip failed_record_retention --skip real_processor_overrun --skip linux_gate_records_a_mac_processor_overrun --skip busy_budget_misses --skip a_build_at_its_allowance --skip a_build_that_never_publishes --skip hourly_format_drift --skip hourly_smallest_of_three --skip the_cheapest_measured_unit_runs_first --skip compound_tests_and_build_preparation --skip a_deleted_base_only_input --skip a_loop_exception_is_named --skip an_explicit_unit_file_input --skip copied_rows_and_explicit_control_readers --skip direct_unit_directory_readers --skip hourly_settings_select_the_policy --skip new_workspace_member --skip profile_and_global_setting_changes --skip workspace_dependency_entry_selects --skip nested_copy_changes_bound_ancestors --skip discovery_uses_the_requested_allowance --skip a_dependency_directory_keeps_its_lock_deadline --test-threads=8",
-        // Queue refusal, leases and ownership fixtures block.
-        "cargo test -p exact-loop --lib queue::tests -- --skip regressions:: --skip blank_separated_own_row_ --skip admission_preview_shows_the_qualified_processor_verdict --skip a_fold_alone_lands --skip a_fold_and_an_append --skip command_edits_cannot_pick_up_readings --skip lane_merges_main_then_three_lanes_land --skip recorded_timings_refuse_two_remeasurements --skip union_deletion_cannot_return --skip union_growths_land --skip papercut_rows_own --skip squash_preserves_main_only_paths --skip three_way_merge_preserves_both_edits --test-threads=4",
-        // Privacy, formatting, generator, timing and trace refusal fixtures block.
-        "cargo test -p exact-loop --lib checks::tests -- --skip repository_discovery_counts_owner_and_cargo_input_probes --skip trace_audit_bounds_decoding_and_rename_visits --skip renaming_a_unit_requires_moving_its_trace --skip changing_any_preparation_stales_the_recorded_identity --skip the_gate_prints_appendable_json_for_commands_with_paths --skip appended_timings_supply_evidence_and_retired_identities_are_kept --skip replay_charges_the_larger_temperature --skip replay_accepts_an_off_path --skip a_model_only_edit_replays --skip malformed_timings_print_a_reproducer --skip seeded_adjacent_three_kind_requirement --test-threads=4",
-        // A single dispatch case, the undeclared build refusal and calibrated processor policy block.
-        "cargo test -p exact-loop --lib hourly::artifact_tests -- --skip dispatcher_law_counts_commands_and_artifacts_at_eightfold_sizes --skip artifacts_restore_toolchain_selection --skip artifacts_keep_filters_cwd --skip binary_and_integration_only_packages --skip build_preparation_precedes --skip declared_relinker_excludes --skip doctest_failures_and_declared_clippy --skip dynamic_library_products --skip preparations_stay_with_the_generated_input --skip worker_and_test_thread_settings",
-        // Preparation, requirements, interruption and the awaited diagnostic fixtures block.
-        "cargo test -p exact-loop --lib tests::followup -- --skip an_awaited_red_row_is_listed_apart --skip declared_unavailable_exit_is_skipped --skip extraction_rows_accept_a_configured_path --skip interruption_during_the_first_of_three",
-        // Build and test deadline fixtures guard both preparation phases.
-        "cargo test -p exact-loop --lib tests::day_two",
-        // Ownership and record-before-ref regressions guard the landing boundary.
-        "cargo test -p exact-loop --lib queue::tests::regressions",
-        // Operation tests guard the declared entry points and formatting.
+        "cargo test -p exact-loop --lib -- --exact queue::tests::ownership_and_message_refusals_precede_discovery_and_select_no_units queue::tests::a_verified_tree_with_an_unignored_untracked_file_cannot_land queue::tests::lock_excludes_second_writer_and_releases_on_drop queue::tests::expired_lease_refuses_landing_and_cannot_be_stolen_while_live",
+        "cargo test -p exact-loop --lib checks::tests::cap_privacy_external_list_and_vendor_exemption -- --exact",
+        "cargo test -p exact-loop --lib queue::tests::regressions::a_record_directory_becoming_unwritable_respects_the_ref_boundary -- --exact",
+        "cargo test -p exact-loop --lib -- --exact tests::receipts::disjoint_inputs_invalidate_only_their_reader receipt::tests::receipt_compatibility_is_guarded",
         "cargo test -p exact-loop --test operation",
-        // Receipt fixtures exercise reuse and invalidation through the gate.
-        "cargo test -p exact-loop --lib tests::receipts",
-        // Queue receipt cases guard byte-identical qualification and reuse.
         "cargo test -p exact-loop --test queue_receipts -- blocking_queue_",
     ];
     let mut expected = expected.map(String::from);
@@ -287,6 +272,574 @@ fn blocking_apple_row_keeps_its_full_library() {
             .any(|c| c == "cargo test -p exact-apple-session --lib"),
         "the median whole suite fits"
     );
+}
+
+#[test]
+fn blocking_policy_refuses_each_invariant() {
+    let repo = crate::tests::Repo::new();
+    repo.write("game/fixture", "game input");
+    repo.write(
+        "game/Cargo.toml",
+        "[package]\nname = 'game-fixture'\nversion = '0.1.0'\nedition = '2021'\n[workspace]\n",
+    );
+    repo.write("game/src/lib.rs", "");
+
+    repo.write("gpu/fixture", "gpu input");
+    repo.write("package.json", "{}\n");
+    repo.write("loop/tables/seed-exemptions.toml", "");
+    repo.write("host/web-js/unit.test.mjs", "");
+    repo.write("host/web-js/helper.mjs", "");
+    repo.write(
+        "loop/tables/units/bun-file.toml",
+        "check = 'bun test ./host/web-js/unit.test.mjs'\ngate = true\npaths = ['host']\nmeasured_ms = 1\nbudget_ms = 100\n",
+    );
+    let seeds = [
+        ("bun-directory", "check = 'bun test ./host/web-js'", "./host/web-js is not a test file"),
+        ("bun-absent", "check = 'bun test host/web-js/absent.test.mjs'", "not a test file"),
+        ("bun-helper", "check = 'bun test ./host/web-js/helper.mjs'", "not a test file"),
+        ("preload", "check = 'bun test --preload ./setup.mjs ./unit.test.mjs'", "--preload"),
+        ("env-file", "check = 'bun test --env-file=.env ./unit.test.mjs'", "--env-file"),
+        (
+            "redirect",
+            r#"check = '''printf 'build.rustflags=["-C","opt-level=3"]' > .cargo/config.toml'''"#,
+            "literal",
+        ),
+        ("pipe", "check = 'cargo test -p leaf | bun test ./unit.test.mjs'", "literal"),
+        ("substitution", "check = 'cargo test -p $(printf leaf)'", "literal"),
+        ("empty-step", "check = 'cargo test -p leaf &&'", "literal"),
+        ("package-scope", "check = 'cargo test -p leaf --release'", "--release"),
+        ("cli-scope", "check = 'cargo test -p exact-cli --release'", "--release"),
+        (
+            "pipe-scope",
+            "check = 'cargo test --manifest-path game/Cargo.toml | cargo test --release'",
+            "literal",
+        ),
+        (
+            "manifest-scope",
+            "check = 'cargo test --manifest-path leaf/Cargo.toml --release'",
+            "--release",
+        ),
+        (
+            "manifest-traversal",
+            "check = 'cargo test --manifest-path game/../leaf/Cargo.toml --release'",
+            "--release",
+        ),
+        ("release", "check = 'cargo test --release'", "--release"),
+        ("short-release", "check = 'cargo test -r -p leaf'", "-r"),
+        ("combined-release", "check = 'cargo test -qr -p leaf'", "-qr"),
+        ("rustflags", "check = 'RUSTFLAGS=flags cargo test'", "RUSTFLAGS"),
+        ("env-program", "check = 'env cargo test -p leaf'", "cannot use env"),
+        (
+            "encoded",
+            "check = 'CARGO_ENCODED_RUSTFLAGS=flags cargo test'",
+            "CARGO_ENCODED_RUSTFLAGS",
+        ),
+        ("profile", "check = 'cargo test --profile host-dev'", "--profile"),
+        ("profile-assign", "check = 'CARGO_PROFILE_DEV_OPT_LEVEL=3 cargo test'", "CARGO_PROFILE_"),
+        ("profile-equals", "check = 'cargo test --profile=web'", "--profile"),
+        ("config", "check = 'cargo test --config apple/tool/release.toml'", "--config"),
+        ("source", "check = 'source flags.sh && cargo test'", "source"),
+        ("dot", "check = '. flags.sh && cargo test'", "cannot use ."),
+        ("script", "check = 'bun leaf/script.mjs'", "script"),
+        (
+            "wasm",
+            "check = 'cargo test --lib'\nprepare = 'cargo build --target wasm32-unknown-unknown'",
+            "prepare",
+        ),
+        ("measured", "check = 'cargo test --lib measured'\nmeasured_ms = 3501", "3501 ms"),
+    ];
+    for (name, body, _) in seeds {
+        let measurement = if name == "measured" { "" } else { "measured_ms = 3500\n" };
+        let paths = if name.contains("scope") || name == "manifest-traversal" {
+            "['game', 'package.json']"
+        } else {
+            "['leaf']"
+        };
+        repo.write(
+            &format!("loop/tables/units/{name}.toml"),
+            &format!("{body}\n{measurement}budget_ms = 7100\ngate = true\npaths = {paths}\n"),
+        );
+    }
+    let outside_sub = repo.cache.path().join("outside/sub");
+    std::fs::create_dir_all(&outside_sub).unwrap();
+    std::fs::create_dir_all(repo.cache.path().join("outside/game")).unwrap();
+    std::fs::write(repo.cache.path().join("outside/game/Cargo.toml"), "").unwrap();
+    std::fs::create_dir_all(repo.directory.path().join("toolchain")).unwrap();
+    std::os::unix::fs::symlink(&outside_sub, repo.directory.path().join("alias")).unwrap();
+    for (name, manifest, paths, gate) in [
+        ("game", "game/Cargo.toml", "['game', 'gpu/fixture', 'package.json']", true),
+        ("game-parent", "toolchain/../game/Cargo.toml", "['game']", true),
+        ("game-symlink-parent", "alias/../game/Cargo.toml", "['game']", true),
+        ("mixed", "game/Cargo.toml", "['game', 'leaf']", true),
+        ("mixed-table", "game/Cargo.toml", "['game', 'loop/tables/seed-exemptions.toml']", true),
+        ("hourly", "game/Cargo.toml", "['leaf']", false),
+    ] {
+        repo.write(
+            &format!("loop/tables/units/{name}.toml"),
+            &format!("check = 'cargo test --manifest-path {manifest} --release --test {name}'\ngate = {gate}\npaths = {paths}\nmeasured_ms = 1\nbudget_ms = 100\n"),
+        );
+    }
+    repo.write(
+        "loop/tables/units/debug.toml",
+        "check = 'cargo test --profile dev --lib'\nprepare = 'test -f Cargo.toml'\ngate = true\npaths = ['leaf']\nmeasured_ms = 3500\nbudget_ms = 7000\n",
+    );
+    repo.write(
+        "loop/tables/units/mixed-package.toml",
+        "check = 'cargo test -p leaf --release'\ngate = true\npaths = ['game']\npackage = 'leaf'\nmeasured_ms = 1\nbudget_ms = 100\n",
+    );
+    repo.write(
+        "copied/fixture.toml",
+        "[[verification]]\ncheck = 'cargo test -p app -r'\ngate = true\npackage = 'app'\nmeasured_ms = 1\nbudget_ms = 100\n",
+    );
+    // Bun files outside the checkout, or outside the unit's inputs as written or as resolved.
+    let outside = repo.cache.path().join("outside.test.mjs");
+    std::fs::write(&outside, "").unwrap();
+    repo.write("other/unit.test.mjs", "");
+    let links = repo.directory.path().join("host/web-js");
+    std::os::unix::fs::symlink(&outside, links.join("outside.test.mjs")).unwrap();
+    std::os::unix::fs::symlink("../../other/unit.test.mjs", links.join("other.test.mjs")).unwrap();
+    // The same links under game/ lose the game scope's exemption; a game file of its own keeps it.
+    let game = repo.directory.path().join("game");
+    std::os::unix::fs::symlink(&outside, game.join("outside.test.mjs")).unwrap();
+    std::os::unix::fs::symlink("../other/unit.test.mjs", game.join("other.test.mjs")).unwrap();
+    repo.write("game/unit.test.mjs", "");
+    repo.write("game/suite/unit.test.mjs", "");
+    for (name, path) in [("bun-game", "game/unit.test.mjs"), ("bun-game-directory", "game/suite")] {
+        repo.write(
+            &format!("loop/tables/units/{name}.toml"),
+            &format!("check = 'bun test {path}'\ngate = true\npaths = ['game']\nmeasured_ms = 1\nbudget_ms = 100\n"),
+        );
+    }
+    let sibling = repo.cache.path().file_name().unwrap().to_str().unwrap();
+    let files = [
+        ("bun-absolute", outside.to_str().unwrap().to_owned()),
+        ("bun-parent", format!("../{sibling}/outside.test.mjs")),
+        ("bun-traversal", "host/../host/web-js/unit.test.mjs".into()),
+        ("bun-external-link", "host/web-js/outside.test.mjs".into()),
+        ("bun-uncovered-link", "host/web-js/other.test.mjs".into()),
+        ("bun-uncovered", "other/unit.test.mjs".into()),
+        ("bun-game-external-link", "game/outside.test.mjs".into()),
+        ("bun-game-uncovered-link", "game/other.test.mjs".into()),
+    ];
+    for (name, file) in &files {
+        let paths = if name.starts_with("bun-game") { "game" } else { "host" };
+        repo.write(
+            &format!("loop/tables/units/{name}.toml"),
+            &format!("check = 'bun test {file}'\ngate = true\npaths = ['{paths}']\nmeasured_ms = 1\nbudget_ms = 100\n"),
+        );
+    }
+    let root = repo.directory.path();
+    let refusal = Units::load_blocking(root, None).err().expect("invalid rows survived discovery");
+    let refused: Vec<_> =
+        refusal.lines().skip(1).filter_map(|line| line.split_once(": ")).collect();
+    let expected = seeds.map(|(name, _, reason)| (name, reason));
+    let expected = expected.into_iter().chain([
+        ("game-symlink-parent", "--release"),
+        ("mixed", "--release"),
+        ("mixed-table", "--release"),
+        ("mixed-package", "--release"),
+        ("copied/fixture.toml#verification[0]", "-r"),
+        ("default:spare", "scripts/gate measure default:spare --check"),
+    ]);
+    let expected = expected.chain(files.iter().map(|(name, _)| (*name, "is not a test file")));
+    let missed: Vec<_> = expected
+        .filter(|(name, reason)| {
+            !refused.iter().any(|(id, rule)| id == name && rule.contains(reason))
+        })
+        .collect();
+    let count = seeds.len() + 6 + files.len();
+    assert_eq!((missed, refused.len()), (vec![], count), "refusals: {refused:?}");
+}
+
+#[test]
+fn blocking_policy_refuses_before_scheduling_and_in_static_check() {
+    let repo = crate::tests::Repo::new();
+    repo.write(
+        "loop/tables/units/release.toml",
+        "check = 'cargo test -p leaf --release'\ngate = true\npackage = 'leaf'\nmeasured_ms = 1\nbudget_ms = 100\n",
+    );
+    let options = repo.options();
+    let run = crate::gate::run_gate(
+        &options,
+        |_, _, _, _| panic!("the gate scheduled a command with invalid blocking rows"),
+        Default::default(),
+        crate::gate::Invocation::Qualification,
+    );
+    assert_eq!(run.verdict.cost.units_run, 0);
+    let static_error = crate::checks::check(&crate::checks::CheckOptions {
+        root: options.root,
+        range: None,
+        deny: options.deny,
+    })
+    .err()
+    .expect("static check admitted an invalid blocking row");
+    for reason in ["release: blocking Cargo does not admit --release", "default:app"] {
+        assert!(run.verdict.failures.iter().any(|f| f.reason.contains(reason)), "{run:?}");
+        assert!(static_error.contains(reason), "{static_error}");
+    }
+}
+
+#[test]
+fn named_blocking_filter_refuses_renamed_and_ignored_tests() {
+    let repo = crate::tests::Repo::new();
+    repo.write("leaf/tests/second.rs", "#[test] fn sibling() {}");
+    for (name, gate) in [("leaf", true), ("app", false), ("spare", false)] {
+        repo.write(
+            &format!("loop/tables/units/{name}.toml"),
+            &format!("check = 'cargo test -p {name} --lib --test second -- --exact valid sibling'\npackage = '{name}'\ngate = {gate}\nmeasured_ms = 100\nbudget_ms = 200\n"),
+        );
+    }
+    let options = repo.options();
+    let first = crate::gate(&options);
+    assert!(first.passed, "{first:?}");
+    assert_eq!(first.cost.units_run, 1, "{first:?}");
+    let key = &first.passed_units[0].key.hash;
+    let reused = crate::gate(&options);
+    assert_eq!(reused.cost.units_reused, 1, "{reused:?}");
+    std::fs::write(
+        options.cache.join("receipts").join(format!("{key}.json")),
+        serde_json::json!({"key": key, "completed_filter": true}).to_string(),
+    )
+    .unwrap();
+    let checked = crate::gate(&options);
+    assert!(checked.passed, "{checked:?}");
+    assert_eq!(checked.cost.units_run, 1, "{checked:?}");
+    for (seed, result) in [
+        ("#[test] fn renamed() {}", "0 passed; 0 failed; 0 ignored"),
+        ("#[test] #[ignore] fn valid() {}", "0 passed; 0 failed; 1 ignored"),
+    ] {
+        repo.write("leaf/src/lib.rs", seed);
+        let verdict = crate::gate(&options);
+        assert_eq!(verdict.cost.units_run, 1, "{verdict:?}");
+        assert!(verdict.passed_units.is_empty(), "{verdict:?}");
+        assert!(
+            verdict.failures.iter().any(|failure| {
+                failure.unit == "leaf"
+                    && failure.reason.contains(result)
+                    && failure.reason.contains("test-filter-empty")
+            }),
+            "{verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn named_harnesses_and_examples_are_admitted_and_read_from_cargo_headers() {
+    let repo = crate::tests::Repo::new();
+    repo.write("leaf/src/lib.rs", "#[test] fn selected() {}\n");
+    repo.write("leaf/tests/second.rs", "#[test] fn other() {}\n");
+    repo.write("leaf/examples/demo.rs", "fn main() {}\n#[test] fn selected() {}\n");
+    let rows = [
+        ("harnesses", "cargo test -p leaf --lib --tests selected", "leaf", true),
+        ("example", "cargo test -p leaf --example demo selected", "leaf", true),
+        ("app", "cargo test -p app", "app", false),
+        ("spare", "cargo test -p spare", "spare", false),
+    ];
+    for (name, check, package, gate) in rows {
+        repo.write(
+            &format!("loop/tables/units/{name}.toml"),
+            &format!("check = '{check}'\npackage = '{package}'\ngate = {gate}\nmeasured_ms = 100\nbudget_ms = 200\n"),
+        );
+    }
+    let root = repo.directory.path();
+    let units = Units::load_blocking(root, None).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(units.units.iter().filter(|u| u.gate()).count(), 2);
+    let options = repo.options();
+    let first = crate::gate(&options);
+    assert!(first.passed, "an implicit integration harness with no match was refused: {first:?}");
+    assert_eq!(first.cost.units_run, 2, "{first:?}");
+    for (seed, path, refused) in [
+        ("#[test] fn renamed() {}\n", "leaf/src/lib.rs", "harnesses"),
+        ("fn main() {}\n#[test] #[ignore] fn selected() {}\n", "leaf/examples/demo.rs", "example"),
+    ] {
+        let kept = std::fs::read_to_string(root.join(path)).unwrap();
+        repo.write(path, seed);
+        let verdict = crate::gate(&options);
+        let failed: Vec<_> = verdict.failures.iter().map(|f| f.unit.as_str()).collect();
+        assert_eq!(failed, [refused], "{verdict:?}");
+        assert!(verdict.failures[0].reason.contains("test-filter-empty"), "{verdict:?}");
+        repo.write(path, &kept);
+    }
+}
+
+#[test]
+fn blocking_evidence_requires_each_harness_and_exact_name() {
+    let check = "cargo test -p leaf --test first --test second -- --exact first second";
+    let success = "     Running tests/first.rs (out/deps/first-0a1b2c3d)\ntest first ... ok\ntest result: ok. 1 passed; 0 failed;\n     Running tests/second.rs (out/deps/second-0a1b2c3d)\ntest second ... ok\ntest result: ok. 1 passed; 0 failed;";
+    for (log, passed) in [
+        (success.into(), true),
+        (success.replace("test first ... ok", "test first - should panic ... ok"), true),
+        (success.replace("test second ... ok", "test renamed ... ok"), false),
+        (success.replace("test result: ok. 1 passed; 0 failed;\n", ""), false),
+        (
+            success.replace(
+                "test first ... ok\ntest result: ok. 1 passed",
+                "test result: ok. 0 passed",
+            ),
+            false,
+        ),
+        ("running 0 tests".into(), false),
+    ] {
+        let mut output = crate::process::Output {
+            success: true,
+            log,
+            code: Some(0),
+            elapsed_ms: 0,
+            cpu_ms: 0,
+            timed_out: false,
+        };
+        crate::hourly::artifacts::refuse_empty_tests(check, &mut output, true, &Default::default());
+        assert_eq!(output.success, passed, "{}", output.log);
+        if !passed {
+            assert!(output.log.contains("test-filter-empty"), "{}", output.log);
+        }
+    }
+}
+
+#[test]
+fn blocking_evidence_accepts_game_store_filter_across_default_harnesses() {
+    let check =
+        "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-store derive_metadata";
+    let positive = "\nrunning 1 test\ntest derive_metadata_stays_stable ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n";
+    let empty = "\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out\n";
+    let log = format!("{}{positive}{}", empty.repeat(10), empty.repeat(10));
+    assert_blocking_evidence(check, log.clone(), true);
+    assert_blocking_evidence(
+        check,
+        log.replace("derive_metadata_stays_stable", "unrelated"),
+        false,
+    );
+}
+
+#[test]
+fn blocking_evidence_accepts_game_core_registration_across_test_targets() {
+    let check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-core --tests -- every_test_file_is_registered --exact";
+    assert_registration_evidence(check);
+}
+
+#[test]
+fn blocking_evidence_accepts_game_scene_registration_across_test_targets() {
+    let check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-scene --tests -- every_test_file_is_registered --exact";
+    assert_registration_evidence(check);
+}
+
+#[test]
+fn blocking_evidence_keeps_joined_cargo_results_with_their_command() {
+    let check = "cargo test -p leaf --tests -- --exact first && cargo test -p leaf --test second -- --exact second";
+    let finished = "    Finished `test` profile target(s) in 0.01s\n";
+    let empty = "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out\n";
+    let log = |first, second| {
+        format!("{finished}{empty}test {first} ... ok\ntest result: ok. 1 passed; 0 failed;\n{finished}     Running tests/second.rs (out/deps/second-0a1b2c3d)\ntest {second} ... ok\ntest result: ok. 1 passed; 0 failed;")
+    };
+    assert_blocking_evidence(check, log("first", "second"), true);
+    assert_blocking_evidence(check, log("second", "first"), false);
+}
+
+fn assert_registration_evidence(check: &str) {
+    let empty = "\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out\n";
+    let positive = "\nrunning 1 test\ntest every_test_file_is_registered ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out\n";
+    let log = format!("{empty}{positive}{empty}");
+    assert_blocking_evidence(check, log.clone(), true);
+    assert_blocking_evidence(check, log.replace("every_test_file_is_registered", "renamed"), false);
+    assert_blocking_evidence(
+        check,
+        format!("{log}{}", empty.replace("ok. 0 passed; 0 failed", "FAILED. 0 passed; 1 failed")),
+        false,
+    );
+    assert_blocking_evidence(
+        check,
+        format!(
+            "{log}{}",
+            empty.replace("0 ignored", "1 ignored").replacen(
+                "running 0 tests\n",
+                "running 1 test\ntest every_test_file_is_registered ... ignored, reason\n",
+                1
+            )
+        ),
+        false,
+    );
+}
+
+fn assert_blocking_evidence(check: &str, log: String, passed: bool) {
+    let mut output =
+        crate::process::Output { success: true, log, code: Some(0), ..Default::default() };
+    crate::hourly::artifacts::refuse_empty_tests(check, &mut output, true, &Default::default());
+    assert_eq!(output.success, passed, "{}\n{}", check, output.log);
+    if !passed {
+        assert!(output.log.contains("test-filter-empty"), "{}", output.log);
+    }
+}
+
+#[test]
+fn blocking_bun_requires_passes_for_plain_and_named_checks() {
+    for check in
+        ["bun test ./fixture.test.mjs", "bun test ./fixture.test.mjs --test-name-pattern fixture"]
+    {
+        let ran = "Ran 1 test across 1 file. [4.00ms]";
+        for (passed, log) in [
+            (true, format!(" 1 pass\n 0 fail\n{ran}")),
+            (false, format!(" 0 pass\n 1 skip\n 0 fail\n{ran}")),
+            (false, " 1 pass\n 0 fail".into()),
+            (false, String::new()),
+        ] {
+            let mut output = crate::process::Output {
+                success: true,
+                log: log.into(),
+                code: Some(0),
+                elapsed_ms: 0,
+                cpu_ms: 0,
+                timed_out: false,
+            };
+            crate::hourly::artifacts::refuse_empty_tests(
+                check,
+                &mut output,
+                true,
+                &Default::default(),
+            );
+            assert_eq!(output.success, passed, "{}", output.log);
+        }
+    }
+}
+
+#[test]
+fn restored_blocking_checks_select_their_inputs() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let units = Units::load_blocking(root, None).unwrap_or_else(|error| panic!("{error}"));
+    for (path, id) in [
+        ("loop/src/gate.rs", "governs-pieces"),
+        ("kernel/src/lib.rs", "loop-blocking-table-checks"),
+        ("loop/src/queue.rs", "loop-queue-record-boundary"),
+        ("loop/src/queue.rs", "loop-queue-ownership-refusal"),
+        ("owners.toml", "loop-revision-deny-list"),
+        ("loop/src/lease.rs", "loop-queue-ownership-refusal"),
+        ("loop/src/receipt.rs", "loop-smoke"),
+        ("loop/src/hourly/artifacts/evidence.rs", "loop-smoke"),
+        ("loop/src/process.rs", "loop-smoke"),
+        ("semantics/gate/expectations.json", "semantic-recorded-gate"),
+        ("semantics/difftest/tests/recorded_gate.rs", "semantic-recorded-gate"),
+        ("tools/browser/cargo.rs", "semantic-recorded-gate"),
+        ("kernel/src/lib.rs", "semantic-recorded-gate"),
+        ("runner/src/runner/gates.rs", "semantic-recorded-gate"),
+        ("contract/cli/src/main.rs", "semantic-recorded-gate"),
+        ("contract/lib/content.contract", "semantic-recorded-gate"),
+        ("contract/corpus/branch.contract", "semantic-recorded-gate"),
+        ("plan/src/lib.rs", "semantic-recorded-gate"),
+        ("motion/src/lib.rs", "semantic-recorded-gate"),
+    ] {
+        let selection = units.select(&[path.into()].into(), |_| false, false, None);
+        assert!(
+            selection.widened.is_none(),
+            "{path}: {selection:?}",
+            selection = selection.widened
+        );
+        assert!(selection.gate.iter().any(|&i| units.units[i].id == id), "{path}: {id}");
+    }
+    for (id, test) in [
+        (
+            "loop-queue-ownership-refusal",
+            "a_verified_tree_with_an_unignored_untracked_file_cannot_land",
+        ),
+        ("loop-queue-ownership-refusal", "lock_excludes_second_writer_and_releases_on_drop"),
+        (
+            "loop-queue-ownership-refusal",
+            "expired_lease_refuses_landing_and_cannot_be_stolen_while_live",
+        ),
+        ("loop-smoke", "receipt::tests::receipt_compatibility_is_guarded"),
+    ] {
+        let unit = units.units.iter().find(|u| u.id == id).unwrap();
+        assert!(unit.gate() && unit.measured_ms.is_some(), "{id} blocks with a reading");
+        assert!(unit.check.split_whitespace().any(|w| w.ends_with(test)), "{id}: {test}");
+    }
+    assert_eq!(units.selection_margin_ms, 29500, "the margin keeps 500 ms of headroom");
+}
+
+#[test]
+fn game_scope_failures_reach_discovery_and_only_a_missing_workspace_is_absent() {
+    use super::game_scope::Scope;
+    use std::time::Instant;
+    let repo = crate::tests::Repo::new();
+    let root = repo.directory.path();
+    let wrapped = "cargo test --manifest-path game/Cargo.toml -p game-fixture";
+    assert!(!Scope::new(root, None, None).unwrap().command(wrapped), "absent workspace admitted");
+    repo.write("game/src/lib.rs", "");
+    repo.write("game/Cargo.toml", "[package\n");
+    let error = Scope::new(root, None, None).err().expect("a broken manifest left the scope empty");
+    assert!(error.starts_with("game/Cargo.toml: cargo metadata"), "{error}");
+    let refusal = Units::load_blocking(root, None).err().expect("discovery hid the failure");
+    assert!(refusal.starts_with("game/Cargo.toml: cargo metadata"), "{refusal}");
+    let manifest =
+        "[package]\nname = 'game-fixture'\nversion = '0.1.0'\nedition = '2021'\n[workspace]\n";
+    repo.write("game/Cargo.toml", manifest);
+    let stopped = Scope::new(root, Some(Instant::now()), None).err().unwrap();
+    assert!(stopped.starts_with("budget-exceeded:"), "a stop lost its kind: {stopped}");
+    assert!(Scope::new(root, None, None).unwrap().command(&format!("sh -c '{wrapped}'")));
+    fs::rename(root.join("game/Cargo.toml"), root.join("game/real.toml")).unwrap();
+    std::os::unix::fs::symlink("real.toml", root.join("game/Cargo.toml")).unwrap();
+    let linked = Scope::new(root, None, None).err().expect("a linked manifest was read as absent");
+    assert!(linked.contains("symbolic link"), "{linked}");
+}
+
+#[test]
+fn a_game_binary_at_a_custom_path_meets_its_selector_through_discovery() {
+    use crate::hourly::artifacts::{refuse_empty_tests, Targets};
+    let repo = crate::tests::Repo::new();
+    let root = repo.directory.path();
+    let bin = "[[bin]]\nname = 'publish'\npath = 'src/publish.rs'\n";
+    let package = "[package]\nname = 'game-fixture'\nversion = '0.1.0'\nedition = '2021'\n";
+    let leaf_manifest = fs::read_to_string(root.join("leaf/Cargo.toml")).unwrap();
+    repo.write("leaf/Cargo.toml", &format!("{leaf_manifest}\n{bin}"));
+    repo.write("leaf/src/publish.rs", "fn main() {}\n");
+    repo.write("game/Cargo.toml", &format!("{package}[workspace]\n{bin}"));
+    repo.write("game/src/lib.rs", "");
+    repo.write("game/src/publish.rs", "fn main() {}\n");
+    fs::create_dir(root.join("toolchain")).unwrap();
+    let check = "cargo test --manifest-path game/Cargo.toml -p game-fixture --bin publish selected";
+    let parent_game = check.replace("game/Cargo.toml", "toolchain/../game/Cargo.toml");
+    repo.write_units(&format!(
+        "---\ncheck = {parent_game:?}\ngate = true\npaths = ['game']\nbudget_ms = 200\n"
+    ));
+    repo.commit();
+    let header = "     Running unittests src/publish.rs (out/deps/publish-0a1b2c3d)\n";
+    let log = format!("{header}\nrunning 1 test\ntest selected ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n");
+    let passes = |check: &str, targets: &Targets| {
+        let mut output =
+            crate::process::Output { success: true, log: log.clone(), ..Default::default() };
+        refuse_empty_tests(check, &mut output, true, targets);
+        output.success
+    };
+    let units = Units::load(root, None).unwrap();
+    assert!(passes(&parent_game, &units.targets), "a .. game manifest selected no workspace");
+    assert!(passes(check, &units.targets), "the game binary was read as a library");
+    let dotted = check.replace("game/Cargo.toml", "./game/Cargo.toml");
+    assert!(passes(&dotted, &units.targets), "a ./ manifest selected no workspace");
+    let root_parent =
+        "cargo test --manifest-path toolchain/../Cargo.toml -p leaf --bin publish selected";
+    assert!(passes(root_parent, &units.targets), "toolchain/../Cargo.toml misclassified root bin");
+    assert!(
+        !passes(&root_parent.replace("--bin publish", "--lib"), &units.targets),
+        "toolchain/../Cargo.toml let the root binary stand for the library"
+    );
+    assert!(
+        !passes(&root_parent.replace("toolchain/../Cargo.toml", "../Cargo.toml"), &units.targets),
+        "a manifest escaping the checkout selected a workspace"
+    );
+    let library = check.replace("--bin publish", "--lib");
+    assert!(!passes(&library, &units.targets), "the binary's run stood for the library");
+    // The seed: the root workspace's targets alone guess a library from the source path.
+    let packages = units.packages.values();
+    let root_only = Targets::new(packages.map(|p| (p.directory.as_str(), &p.targets[..])));
+    assert!(!passes(check, &root_only), "without the game workspace's targets it passed");
+}
+
+#[test]
+fn game_and_gpu_rows_waiting_for_a_separate_gate() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let units = Units::load(root, None).unwrap();
+    assert!(units.units.iter().any(|u| u.id == "governs-fast" && !u.gate()));
+
+    for (id, reason) in super::blocking_policy::check(root, &units, None, true).unwrap() {
+        println!("{id}: {reason}");
+    }
 }
 
 #[test]
@@ -358,7 +911,7 @@ fn generated_turn_inputs_select_the_short_campaign() {
     for input in inputs.map(str::to_string).chain(manifests) {
         let selected = units.select(&[input.clone()].into(), |_| false, false, None);
         assert!(
-            selected.widened.is_none() && selected.gate.contains(&short),
+            selected.widened.is_none() && selected.hourly.iter().any(|(i, _)| *i == short),
             "{input} must select the short turn campaign"
         );
     }
@@ -405,7 +958,7 @@ fn real_table_policy_uses_one_discovery() {
     }
     {
         // real table budget distribution.
-        for u in units.units.iter().filter(|u| u.gate()) {
+        for u in units.units.iter().filter(|u| u.gate() && u.source.is_some()) {
             let measured = u.measured_ms.expect("blocking rows carry measured processor time");
             assert_eq!(u.budget_ms, Some((measured * 2).div_ceil(100) * 100), "{}", u.id);
         }
@@ -432,16 +985,27 @@ fn real_table_policy_uses_one_discovery() {
         assert!(missing.is_empty(), "unseedable units need a reason: {missing:?}");
     }
     {
-        // semantic set blocks dependency changes.
+        // Dependency changes select the semantic set for hourly qualification.
         let oracle = units
             .units
             .iter()
             .position(|u| u.check == "cargo run -p contract-difftest -- gate")
             .unwrap();
-        assert!(units.units[oracle].block_on_dependency_change, "semantic dependencies must block");
+        assert!(units.units[oracle].block_on_dependency_change);
+        assert!(!units.units[oracle].gate());
+        let recorded = units
+            .units
+            .iter()
+            .position(|u| u.check == "cargo test -p contract-difftest --test recorded_gate")
+            .unwrap();
+        assert!(units.units[recorded].gate());
         for path in ["kernel", "runner", "contract", "plan"] {
             let selected = units.select(&[path.into()].into(), |_| false, false, None);
-            assert!(selected.gate.contains(&oracle), "{path} must select the semantic set");
+            assert!(
+                selected.hourly.iter().any(|(i, _)| *i == oracle)
+                    && selected.gate.contains(&recorded),
+                "{path} must select the semantic set"
+            );
         }
     }
     {
@@ -485,6 +1049,9 @@ fn real_table_policy_uses_one_discovery() {
 
 #[path = "tool_paths_tests.rs"]
 pub(crate) mod tool_paths;
+
+#[path = "units/census_tests.rs"]
+mod census_tests;
 
 #[test]
 fn budget_projection_preserves_every_path_and_its_selected_rows() {
@@ -661,14 +1228,6 @@ fn budget_and_selection_match_the_exhaustive_walk() {
     for file in ["leaf/deleted.txt", "leaf/from.txt", "spare/edit.txt", "loop/input"] {
         repo.write(file, file);
     }
-    repo.write(
-        crate::units::EXCEPTION,
-        r#"name = "fixture"
-measured_ms = 31000
-headroom_percent = 1
-reason = "Fixture checks the exception before the ordinary margin."
-"#,
-    );
     repo.write_units(
         r#"
 [settings]
@@ -785,7 +1344,7 @@ budget_ms = 10000
     assert_eq!(compare_report(|_| {}), expected);
     assert!(expected.1.iter().any(|e| e.contains("identical commands")));
     assert!(expected.1.iter().any(|e| e.contains("every path selects it")));
-    assert!(expected.1.iter().any(|e| e.contains("loop: its own rows sum")));
+    assert!(expected.1.iter().any(|e| e.contains("loop: blocking measurements sum to 36000 ms")));
     assert!(expected.1.iter().any(|e| e.contains("blocking measurements sum")));
     assert!(expected.1.iter().any(|e| e.contains("copied declaration selects")));
     let seed = compare_report(|candidate| {
@@ -793,40 +1352,6 @@ budget_ms = 10000
     });
     assert!(seed.1.iter().all(|e| !e.contains("copied declaration selects")), "{seed:?}");
     assert_ne!(seed, expected, "the oracle must reject a missing copied ancestor");
-}
-
-#[test]
-fn loop_budget_message_and_legacy_walk_include_growth_before_headroom() {
-    let repo = crate::tests::Repo::new();
-    repo.write(
-        crate::units::EXCEPTION,
-        "name='fixture'\nmeasured_ms=32000\ngrow=[[3000,'added check']]\nheadroom_percent=10\nreason='fixture'\n",
-    );
-    let record = crate::hourly::timings::RECORD_PATHS.0[1];
-    repo.write(record, "");
-    let report = |ms, paths| {
-        repo.write(
-            "loop/tables/units/loop-check.toml",
-            &format!(
-                "check = 'true'\ngate=true\npaths={paths}\nmeasured_ms={ms}\nbudget_ms=50000\n"
-            ),
-        );
-        let units = Units::load(repo.directory.path(), None).unwrap();
-        let result = units.budget_report().1;
-        assert_eq!(result, super::legacy::Walk(&units).report().1);
-        result
-    };
-    let directory = report(39000, "['loop']");
-    assert_eq!(directory.len(), 1, "{directory:?}");
-    assert!(directory[0].starts_with("loop: "), "{directory:?}");
-    let named = format!("['loop', '{record}']");
-    assert!(report(38000, &named).is_empty());
-    let over = report(39000, &named);
-    for path in ["loop: ", &format!("{record}: ")] {
-        assert!(over.iter().any(|e| {
-            e.starts_with(path) && e.contains("bound 38500 ms (35000 ms including growth + 10%)")
-        }));
-    }
 }
 
 #[test]

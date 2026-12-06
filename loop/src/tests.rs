@@ -5,6 +5,21 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+pub(crate) fn fixture_commands(mut work: crate::work::Work) -> std::rc::Rc<crate::work::Work> {
+    work.fixture_unit_commands = true;
+    std::rc::Rc::new(work)
+}
+
+pub(crate) fn gate(options: &GateOptions) -> Verdict {
+    crate::gate::evaluate(
+        options,
+        crate::gate::Invocation::Qualification,
+        false,
+        fixture_commands(Default::default()),
+    )
+    .verdict
+}
+
 pub(crate) fn gate_with(
     options: &GateOptions,
     execute: impl FnMut(&Path, &str, Duration) -> Result<process::Output, String>,
@@ -13,10 +28,16 @@ pub(crate) fn gate_with(
 }
 pub(crate) fn gate_with_work(
     options: &GateOptions,
-    execute: impl FnMut(&Path, &str, Duration) -> Result<process::Output, String>,
+    mut execute: impl FnMut(&Path, &str, Duration) -> Result<process::Output, String>,
     work: std::rc::Rc<crate::work::Work>,
 ) -> Verdict {
-    crate::gate::run_gate(options, execute, work, crate::gate::Invocation::Fixture).verdict
+    crate::gate::run_gate(
+        options,
+        |root, step, budget, _| execute(root, step, budget),
+        work,
+        crate::gate::Invocation::Fixture,
+    )
+    .verdict
 }
 
 /// A temporary repository with three small crates; `app` depends on `leaf`.
@@ -518,7 +539,7 @@ fn undeclared_rust_and_build_inputs_are_revision_findings() {
     repo.write("app/build.rs", "fn main() {}\n");
     let options =
         checks::CheckOptions { root: repo.directory.path().into(), range: None, deny: None };
-    let report = checks::check(&options).unwrap();
+    let report = checks::check_fixture(&options).unwrap();
     let found: Vec<_> = report
         .findings
         .iter()
@@ -528,7 +549,7 @@ fn undeclared_rust_and_build_inputs_are_revision_findings() {
     assert_eq!(found, [("app/build.rs", 1), ("leaf/src/lib.rs", 3)], "{report:?}");
     repo.write_units("---\ncheck = \"cargo test -p leaf\"\ngate = true\nbudget_ms = 1000\npackage = \"leaf\"\npaths = [\"spare/data.txt\"]\n---\ncheck = \"cargo test -p app\"\ngate = true\nbudget_ms = 1000\npackage = \"app\"\npaths = [\"app\"]\n",
     );
-    let report = checks::check(&options).unwrap();
+    let report = checks::check_fixture(&options).unwrap();
     assert!(
         report
             .findings
@@ -539,7 +560,7 @@ fn undeclared_rust_and_build_inputs_are_revision_findings() {
     let table = repo.units_text();
     for outside in ["spare/data.txt", "."] {
         repo.write_units(&table.replace("paths = [\"app\"]", &format!("paths = [{outside:?}]")));
-        let report = checks::check(&options).unwrap();
+        let report = checks::check_fixture(&options).unwrap();
         assert!(!report.findings.iter().any(|f| f.category == "undeclared-input"), "{report:?}");
     }
     // The declared input now selects the unit that reads it.
@@ -728,7 +749,7 @@ fn multiline_includes_report_the_macro_line() {
             "leaf/src/lib.rs",
             &format!("// input\n{macro_name}!(\n    \"../../spare/data.txt\"\n);\n"),
         );
-        let report = checks::check(&checks::CheckOptions {
+        let report = checks::check_fixture(&checks::CheckOptions {
             root: repo.directory.path().into(),
             range: None,
             deny: None,

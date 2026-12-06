@@ -20,6 +20,19 @@ function list(manifest, scheme) {
     : { field: 'icons', entries: manifest.icons ?? [] };
 }
 
+/** The `assets/` files a manifest's icons name: what a reader of another tree captures. A name
+ * is inside `assets/` as written (no `..`), then read without its `.` and empty segments, as the
+ * source tree resolves it. */
+export function iconSources(manifest) {
+  return ['light', 'dark'].flatMap((scheme) => {
+    const { entries } = list(manifest, scheme);
+    return Array.isArray(entries) ? entries.map((entry) => entry?.src)
+      .filter((src) => typeof src === 'string' && src.startsWith('assets/') && !src.split('/').includes('..'))
+      .map((src) => src.split('/').filter((part) => part && part !== '.').join('/'))
+      .filter((name) => name !== 'assets') : [];
+  });
+}
+
 const facts = new Map();
 
 /** What the file at `src` is, read from its bytes: its format, pixel size and the `sizes` a link
@@ -62,16 +75,18 @@ function readFacts(path) {
 export function appIconProblems(manifest, dir) {
   return ['light', 'dark'].flatMap((scheme) => {
     const { field, entries } = list(manifest, scheme);
+    if (!Array.isArray(entries)) return [];
     return entries.flatMap((entry, i) => {
       const at = `${field}[${i}]`, problems = [];
-      if (scheme === 'dark' && purposes(entry).some((p) => p !== 'any'))
+      if (typeof entry?.src !== 'string') return problems;
+      if (scheme === 'dark' && typeof (entry.purpose ?? 'any') === 'string' && purposes(entry).some((p) => p !== 'any'))
         problems.push(`${at}.purpose: "${entry.purpose}"; a dark icon is "any" only, since no host varies a mask or a glyph with the scheme`);
       if (!entry.src.startsWith('assets/') || entry.src.split('/').includes('..'))
         return [...problems, `${at}.src: ${entry.src} is outside assets/, the directory the web root serves; move it under assets/`];
       if (!existsSync(resolve(dir, entry.src))) return [...problems, `${at}.src: ${entry.src} does not exist`];
       const file = iconFile(dir, entry.src);
       if (!file) return [...problems, `${at}.src: ${entry.src} is not a PNG, SVG or ICO`];
-      if (entry.sizes !== undefined && entry.sizes.split(' ').filter(Boolean).sort().join(' ') !== file.sizes.split(' ').sort().join(' '))
+      if (typeof entry.sizes === 'string' && entry.sizes.split(' ').filter(Boolean).sort().join(' ') !== file.sizes.split(' ').sort().join(' '))
         problems.push(`${at}.sizes: "${entry.sizes}", but ${entry.src} is ${file.sizes}; write "${file.sizes}" or leave sizes out`);
       const types = file.format === 'ico' ? ICO_TYPES : [TYPES[file.format]];
       if (entry.type !== undefined && !types.includes(entry.type))

@@ -61,7 +61,9 @@ fn entries() -> Vec<(&'static str, Entry)> {
             contract::compile_path_mapped(p).map(drop)
         }),
         ("compile_path_mapped_with_omissions", |p| {
-            contract::compile_path_mapped_with_omissions(p, true).map(drop)
+            contract::compile_path_mapped_with_omissions(p, true)
+                .map(drop)
+                .map_err(|errors| errors.into_iter().next().unwrap())
         }),
         ("compile_path_source_mapped", |p| {
             let source = std::fs::read_to_string(p).unwrap();

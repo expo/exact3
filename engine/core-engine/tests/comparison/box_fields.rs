@@ -75,6 +75,12 @@ pub(super) fn row(k: K, s: &ComputedStyle) -> Option<RowValue<'static>> {
         } else {
             "auto"
         }),
+        K::ScrollSnapType => {
+            RowValue::Enum(exact_kernel::ScrollSnapType::from_wire(s.snap() & 0x0f)?.name())
+        }
+        K::ScrollSnapAlign => {
+            RowValue::Enum(exact_kernel::ScrollSnapAlign::from_wire(s.snap() >> 4)?.name())
+        }
         K::LetterSpacing => RowValue::Number(f64::from(f32::from_bits(s.typography().spacing))),
         K::LineClamp => RowValue::Number(s.typography().clamp.into()),
         K::WhiteSpace => {

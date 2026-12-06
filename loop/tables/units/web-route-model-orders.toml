@@ -3,6 +3,6 @@ measured_ms = 4183
 budget_ms = 8400
 readings_ms = [4143, 4183, 4000, 3986, 3969]
 
-gate = true
+gate = false
 paths = ["web/src", "web/tests/routes/model", "web/tests/routes/check.rs", "web/tests/routes/Cargo.toml", "web/tests/routes/generate.rs", "web/tests/routes/history-app.json", "web/tests/saves-hostless.mjs", "web/tests/support/differential.mjs"]
 reason = "The named delivery-order walks and a fixed sample of each generated class check the first violation in both profiles."

@@ -16,6 +16,18 @@ crate-type = ["rlib"]
 [[bin]]
 name = "contract"
 path = "src/main.rs"
+required-features = ["ts-imports"]
+
+[features]
+default = ["ts-imports"]
+# Scan TypeScript data modules for package imports; disabled on runtime products (P9).
+ts-imports = [
+    "dep:oxc_allocator",
+    "dep:oxc_ast",
+    "dep:oxc_ast_visit",
+    "dep:oxc_parser",
+    "dep:oxc_span",
+]
 
 [dependencies]
 contract-analyze = { path = "../analyze" }
@@ -23,12 +35,24 @@ contract-lower = { path = "../lower" }
 contract-syntax = { path = "../syntax" }
 contract-types = { path = "../types" }
 exact-kernel = { path = "../../kernel" }
+exact-module-schema = { path = "../../modules/schema" }
+exact-filesystem = { path = "../../filesystem" }
 # `contract forma`: the design's own check, eval and IR (LLP 1121 D2).
 exact-forma = { path = "../../forma" }
 exact-plan = { path = "../../plan" }
 exact-runner = { path = "../../runner" }
 # The app manifest, diagnostics and source maps as JSON; plan digests.
+serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+regex = "1"
+glob = "0.3"
+# npm version ranges of a web provider's `implements`.
+semver = "1"
+oxc_allocator = { version = "=0.154.0", optional = true }
+oxc_ast = { version = "=0.154.0", optional = true }
+oxc_ast_visit = { version = "=0.154.0", optional = true }
+oxc_parser = { version = "=0.154.0", optional = true }
+oxc_span = { version = "=0.154.0", optional = true }
 sha2 = "0.10"
 
 [target.'cfg(unix)'.dependencies]

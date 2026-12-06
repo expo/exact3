@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-model-viewer"
+measured_ms = 429
+budget_ms = 900
+readings_ms = [409, 429, 423, 390, 412]
+
+gate = true
+
+package = "exact-pkg-model-viewer"

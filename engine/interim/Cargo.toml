@@ -21,7 +21,7 @@ exact-route = { path = "../../route" }
 exact-kernel = { path = "../../kernel" }
 exact-plan = { path = "../../plan" }
 contract-syntax = { path = "../../contract/syntax" }
-contract = { path = "../../contract/cli" }
+contract = { path = "../../contract/cli", default-features = false }
 serde_json = "1"
 
 [dev-dependencies]

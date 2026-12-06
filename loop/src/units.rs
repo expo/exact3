@@ -12,13 +12,15 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Instant;
 
+#[path = "units/table_checks.rs"]
+mod blocking_policy;
 mod budget;
+mod game_scope;
 #[cfg(test)]
 #[path = "units/legacy_tests.rs"]
 mod legacy;
 
 pub(crate) const SETTINGS: &str = "loop/tables/units.toml";
-pub(crate) const EXCEPTION: &str = "loop/tables/loop-exception.toml";
 
 type Command<'a> = (Option<&'a str>, &'a str);
 type CopySignature<'a> = [Option<&'a str>; 3];
@@ -198,47 +200,24 @@ pub(crate) struct Units {
     #[cfg(test)]
     pub(crate) work: crate::work::SelectionWork,
     pub(crate) units: Vec<Unit>,
-    pub(crate) exception: Option<BudgetException>,
     pub(crate) selection_margin_ms: u64,
     pub(crate) simulator_limit: usize,
     pub(crate) packages: BTreeMap<String, Package>,
+    /// Each local target's kind, per workspace, which completion evidence reads Cargo's run
+    /// headers by: the root's, and the game and GPU workspaces' when a blocking row names one.
+    pub(crate) targets: crate::hourly::artifacts::Targets,
+    scope: Option<game_scope::Scope>,
     owner_by_directory: HashMap<String, String>,
     pub(crate) metadata_seconds: f64,
+    pub(crate) environment: Option<crate::process::BlockingEnvironment>,
     /// Cargo's build directory; every compiler a check starts lists its `<profile>/deps`.
     pub(crate) build: PathBuf,
     pub(crate) target: PathBuf,
-    pub(crate) copy_rows: BTreeMap<String, Vec<(String, toml::Value)>>,
+    pub(crate) copy_rows: CopyRows,
     /// All external inputs declared by each package, for declaration checks and hourly selection.
     pub(crate) inputs: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// The `loop` path's rule: the blocking rows it selects that not every path selects (its own
-/// correctness rows) sum to at most `measured_ms` plus `headroom_percent`; the rows every path
-/// selects keep the ordinary bound.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct BudgetException {
-    pub(crate) name: String,
-    /// The loop's own rows' sum when the bound was stated.
-    pub(crate) measured_ms: u64,
-    #[serde(default)]
-    grow: Vec<(u64, String)>,
-    pub(crate) headroom_percent: u64,
-    pub(crate) reason: String,
-}
-impl BudgetException {
-    fn effective_ms(&self) -> u64 {
-        self.measured_ms + self.grow.iter().map(|entry| entry.0).sum::<u64>()
-    }
-
-    pub(crate) fn bound_ms(&self) -> u64 {
-        self.effective_ms().saturating_mul(100 + self.headroom_percent).div_ceil(100)
-    }
-
-    fn exceeded(&self, path: &str, own: u64) -> String {
-        format!("{path}: its own rows sum to {own} ms; bound {} ms ({} ms including growth + {}%); move a partition hourly, or append measured growth with a reason", self.bound_ms(), self.effective_ms(), self.headroom_percent)
-    }
-}
 /// A row every path selects may measure a tenth of the per-path bound: every change pays it.
 const EVERY_PATH_MS: u64 = 3000;
 #[derive(Default, Deserialize)]
@@ -301,25 +280,43 @@ struct Node {
 }
 
 impl Units {
-    pub(crate) fn load(root: &Path, deadline: Option<Instant>) -> Result<Self, String> {
-        Self::load_for(root, deadline, false)
+    pub(crate) fn load_blocking(root: &Path, deadline: Option<Instant>) -> Result<Self, String> {
+        let root = root.canonicalize().map_err(|e| e.to_string())?;
+        let environment = crate::process::BlockingEnvironment::resolve(&root, deadline)?;
+        let units = Self::load_with(&root, deadline, false, Some(environment))?;
+        let violations = blocking_policy::check(&root, &units, deadline, false)?;
+        if !violations.is_empty() {
+            let reasons = violations
+                .into_iter()
+                .map(|(id, reason)| format!("{id}: {reason}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(format!("blocking unit policy refused:\n{reasons}"));
+        }
+        Ok(units)
     }
 
-    pub(crate) fn load_for(
+    pub(crate) fn load(root: &Path, deadline: Option<Instant>) -> Result<Self, String> {
+        Self::load_with(root, deadline, false, None)
+    }
+
+    pub(crate) fn load_measuring(root: &Path) -> Result<Self, String> {
+        let environment = crate::process::BlockingEnvironment::resolve(root, None)?;
+        Self::load_with(root, None, true, Some(environment))
+    }
+
+    fn load_with(
         root: &Path,
         deadline: Option<Instant>,
         measuring: bool,
+        environment: Option<crate::process::BlockingEnvironment>,
     ) -> Result<Self, String> {
         let root = &root.canonicalize().map_err(|e| format!("{}: {e}", root.display()))?;
         let start = Instant::now();
-        let (packages, target, build) = packages(root, deadline)?;
+        let (packages, target, build) = packages(root, deadline, environment.as_ref())?;
         let metadata_seconds = start.elapsed().as_secs_f64();
         let (visible, in_git) = declaration_paths(root, deadline)?;
-        let declaration = |file| if visible.contains(file) { read(root, file) } else { Ok(None) };
-        let mut units = Vec::new();
-        let rows = declaration(SETTINGS)?.unwrap_or_default();
-        let rows: Declarations = toml::from_str(&rows).map_err(|e| table_error(SETTINGS, e))?;
-        let settings = rows.settings;
+        let settings = settings(root, &visible)?;
         let selection_margin_ms = settings.selection_margin_ms.unwrap_or(30000);
         let simulator_limit =
             settings.simulator_limit.unwrap_or_else(crate::hourly::schedule::default_simulators);
@@ -329,59 +326,7 @@ impl Units {
         if !(1..=30000).contains(&selection_margin_ms) {
             return Err("selection_margin_ms must be within 1..30000".into());
         }
-        let exception: Option<BudgetException> = declaration(EXCEPTION)?
-            .map(|text| toml::from_str(&text).map_err(|e| table_error(EXCEPTION, e)))
-            .transpose()?;
-        if exception.as_ref().is_some_and(|e| {
-            e.name.trim().is_empty()
-                || e.reason.trim().is_empty()
-                || e.measured_ms <= 30000
-                || e.grow.iter().collect::<BTreeSet<_>>().len() != e.grow.len()
-                || e.grow.iter().any(|(ms, reason)| *ms == 0 || reason.trim().is_empty())
-                || e.grow
-                    .iter()
-                    .try_fold(e.measured_ms, |sum, (ms, _)| sum.checked_add(*ms))
-                    .is_none()
-                || !(1..=25).contains(&e.headroom_percent)
-        }) {
-            return Err(format!("{EXCEPTION}: state a named loop exception with reason, measured_ms over 30000, positive grow entries with reasons, and headroom_percent within 1..=25"));
-        }
-        for file in toml_files(root, "loop/tables/units", &visible)? {
-            let id = file_unit(&file)
-                .filter(|n| *n != "all" && n.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-                    && n.split('-').all(|part| !part.is_empty()
-                        && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())))
-                .ok_or_else(|| format!("{file}: choose a unit name matching [a-z][a-z0-9]*(-[a-z0-9]+)* other than all"))?;
-            let text = read(root, &file)?.ok_or_else(|| format!("{file}: disappeared"))?;
-            let (row, has_requires) = parse_unit(&file, &text)?;
-            units.push(unit(&file, id.into(), row, has_requires, measuring, &settings)?);
-        }
-        let mut identities = HashMap::new();
-        for unit in &units {
-            let file = unit.source.as_deref().unwrap();
-            if let Some(first) = identities.insert(unit.copy_signature(), file) {
-                return Err(format!("{first} and {file}: duplicate unit package, prepare and check; keep one declaration"));
-            }
-        }
-        let mut copy_rows = BTreeMap::new();
-        for file in toml_files(root, "copied", &visible)? {
-            let text = read(root, &file)?.unwrap_or_default();
-            let table: toml::Value = toml::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
-            let mut rows = Vec::new();
-            visit("", &table, &mut rows);
-            for (at, row) in &rows {
-                let id = format!("{file}#{at}");
-                units.push(unit(
-                    &file,
-                    id.clone(),
-                    decode_copy_unit(&id, row)?,
-                    row.get("requires").is_some(),
-                    measuring,
-                    &settings,
-                )?);
-            }
-            copy_rows.insert(file, rows);
-        }
+        let (mut units, copy_rows) = read_declarations(root, &visible, &settings, measuring)?;
         let commands: BTreeSet<_> = units.iter().map(|u| &u.check).collect();
         if !settings.hourly_tools.keys().all(|c| commands.contains(c)) {
             return Err("settings.hourly_tools: name an existing command".into());
@@ -419,7 +364,7 @@ impl Units {
             }
         }
         if in_git {
-            crate::hourly::artifacts::identify(root, &mut units, deadline)?;
+            crate::hourly::artifacts::identify(root, &mut units, deadline, environment.as_ref())?;
         }
         for u in &mut units {
             if crate::hourly::artifacts::shared_writer(u)
@@ -500,23 +445,37 @@ impl Units {
         }
         let owner_by_directory =
             packages.iter().map(|(name, p)| (p.directory.clone(), name.clone())).collect();
+        let mut targets = crate::hourly::artifacts::Targets::new(
+            packages.values().map(|p| (p.directory.as_str(), p.targets.as_slice())),
+        );
+        let scope = units
+            .iter()
+            .any(|unit| unit.gate() && game_scope::selects(&unit.check))
+            .then(|| game_scope::Scope::new(root, deadline, environment.as_ref()))
+            .transpose()?;
+        if let Some(scope) = &scope {
+            scope.add_targets(&mut targets);
+        }
         Ok(Self {
             #[cfg(test)]
             work,
             units,
+            targets,
+            scope,
             packages,
             owner_by_directory,
             inputs,
             metadata_seconds,
+            environment,
             build,
             target,
             copy_rows,
-            exception,
             selection_margin_ms,
             simulator_limit,
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn budget_sum(&self, selected: &[usize]) -> u64 {
         selected
             .iter()
@@ -693,6 +652,64 @@ fn validate_product_resources(units: &[Unit], simulator_limit: usize) -> Result<
     Ok(())
 }
 
+type CopyRows = BTreeMap<String, Vec<(String, toml::Value)>>;
+
+fn settings(root: &Path, visible: &BTreeSet<String>) -> Result<Settings, String> {
+    let rows = if visible.contains(SETTINGS) {
+        read(root, SETTINGS)?.unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let declarations: Declarations = toml::from_str(&rows).map_err(|e| table_error(SETTINGS, e))?;
+    Ok(declarations.settings)
+}
+
+fn read_declarations(
+    root: &Path,
+    visible: &BTreeSet<String>,
+    settings: &Settings,
+    measuring: bool,
+) -> Result<(Vec<Unit>, CopyRows), String> {
+    let mut units = Vec::new();
+    for file in toml_files(root, "loop/tables/units", visible)? {
+        let id = file_unit(&file)
+            .filter(|n| *n != "all" && n.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                && n.split('-').all(|part| !part.is_empty()
+                    && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())))
+            .ok_or_else(|| format!("{file}: choose a unit name matching [a-z][a-z0-9]*(-[a-z0-9]+)* other than all"))?;
+        let text = read(root, &file)?.ok_or_else(|| format!("{file}: disappeared"))?;
+        let (row, has_requires) = parse_unit(&file, &text)?;
+        units.push(unit(&file, id.into(), row, has_requires, measuring, settings)?);
+    }
+    let mut identities = HashMap::new();
+    for unit in &units {
+        let file = unit.source.as_deref().unwrap();
+        if let Some(first) = identities.insert(unit.copy_signature(), file) {
+            return Err(format!("{first} and {file}: duplicate unit package, prepare and check; keep one declaration"));
+        }
+    }
+    let mut copy_rows = BTreeMap::new();
+    for file in toml_files(root, "copied", visible)? {
+        let text = read(root, &file)?.unwrap_or_default();
+        let table: toml::Value = toml::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
+        let mut rows = Vec::new();
+        visit("", &table, &mut rows);
+        for (at, row) in &rows {
+            let id = format!("{file}#{at}");
+            units.push(unit(
+                &file,
+                id.clone(),
+                decode_copy_unit(&id, row)?,
+                row.get("requires").is_some(),
+                measuring,
+                settings,
+            )?);
+        }
+        copy_rows.insert(file, rows);
+    }
+    Ok((units, copy_rows))
+}
+
 pub(crate) fn read(root: &Path, file: &str) -> Result<Option<String>, String> {
     match std::fs::read_to_string(root.join(file)) {
         Ok(text) => Ok(Some(text)),
@@ -740,9 +757,6 @@ pub(crate) fn check_schema(file: &str, text: &str) -> Result<(), String> {
     match file {
         SETTINGS => {
             toml::from_str::<Declarations>(text).map(|_| ()).map_err(|e| table_error(file, e))
-        }
-        EXCEPTION => {
-            toml::from_str::<BudgetException>(text).map(|_| ()).map_err(|e| table_error(file, e))
         }
         _ if file_unit(file).is_some() => parse_unit(file, text).map(|_| ()),
         _ => {
@@ -824,7 +838,7 @@ fn unit(
         _ if unit.max_format_files.is_some() && (unit.gate() || unit.check != "cargo fmt --all -- --check") => Some("max_format_files requires the hourly cargo fmt --all -- --check row"),
         _ if unit.exclusive.iter().any(|r| r.trim().is_empty()) => Some("exclusive resources need nonempty names"),
         _ if unit.check.trim().is_empty() => Some("check is empty"),
-        (Some(true), _) if !measuring && unit.budget_ms.is_none_or(|b| b == 0 || b > 60000 && unit.package.as_deref() != Some("exact-loop")) => Some("a blocking row needs budget_ms within 1..60000, or exact-loop under its named exception"),
+        (Some(true), _) if !measuring && unit.budget_ms.is_none_or(|b| b == 0 || b > 60000) => Some("a blocking row needs budget_ms within 1..60000"),
         (Some(true), _) if !measuring && unit.measured_ms.is_none() => Some("a blocking row needs measured_ms; run scripts/gate measure <row id>"),
         (Some(true), _) if has_requires || unit.unavailable_exit.is_some() => {
             Some("a blocking unit may not declare requires or unavailable_exit; install its tools everywhere or declare it hourly")
@@ -856,7 +870,11 @@ fn unit(
 }
 
 type Packages = (BTreeMap<String, Package>, PathBuf, PathBuf);
-fn packages(root: &Path, deadline: Option<Instant>) -> Result<Packages, String> {
+fn packages(
+    root: &Path,
+    deadline: Option<Instant>,
+    environment: Option<&crate::process::BlockingEnvironment>,
+) -> Result<Packages, String> {
     if !root.join("Cargo.toml").exists() {
         let target = std::env::var_os("CARGO_TARGET_DIR").map(|path| root.join(path));
         return Ok((BTreeMap::new(), target.unwrap_or_default(), PathBuf::new()));
@@ -865,8 +883,12 @@ fn packages(root: &Path, deadline: Option<Instant>) -> Result<Packages, String> 
     let (workspace, fixture) = (root, crate::tests::metadata_fixture(root, deadline)?);
     #[cfg(test)]
     let root = fixture.as_ref().map_or(root, |(_, path)| path.as_path());
-    let text =
-        capture(root, &["cargo", "metadata", "--format-version", "1", "--offline"], &[], deadline)?;
+    let text = crate::process::capture_blocking(
+        root,
+        &["cargo", "metadata", "--format-version", "1", "--offline"],
+        deadline,
+        environment,
+    )?;
     let metadata: Metadata =
         serde_json::from_str(&text).map_err(|e| format!("cargo metadata: {e}"))?;
     let edges: BTreeMap<_, _> =
@@ -931,7 +953,6 @@ fn declaration_paths(
             "loop/tables/units",
             "copied",
             SETTINGS,
-            EXCEPTION,
         ],
         &[],
         deadline,
@@ -955,7 +976,7 @@ fn declaration_paths(
 
 // Measurement and selection also accept standalone declarations, which have no Git ignore rules.
 fn standalone_declaration_paths(root: &Path) -> Result<BTreeSet<String>, String> {
-    let mut paths = BTreeSet::from([SETTINGS.to_string(), EXCEPTION.to_string()]);
+    let mut paths = BTreeSet::from([SETTINGS.to_string()]);
     for directory in ["loop/tables/units", "copied"] {
         let entries = match std::fs::read_dir(root.join(directory)) {
             Ok(entries) => entries,

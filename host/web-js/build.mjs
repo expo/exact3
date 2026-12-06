@@ -2,8 +2,8 @@ import { grantWords, trimGrant } from '../web/grant-admission.js';
 import { asyncContext, bundleOptions } from './bundle-context.mjs';
 import { packageConfig, webImplementations } from './module-packages.mjs';
 import { buildPageFiles, writeCrawlerFiles } from '../web/crawl.mjs';
-import { hatchWords, injectedProfiles, moduleDirectory, webAppManifest, webToolchainEnv } from '../../tools/browser/app.mjs';
-import { webIconLinks, webThemeColors } from '../../tools/browser/app-icons.mjs';
+import { captureManifest, hatchWords, injectedProfiles, moduleDirectory, readManifest, webAppManifest, webToolchainEnv } from '../../tools/browser/app.mjs';
+import { appIconProblems, iconSources, webIconLinks, webThemeColors } from '../../tools/browser/app-icons.mjs';
 import { webAudioSession, webCspFile, webHead } from '../../tools/browser/web-head.mjs';
 import { launchModules } from '../../tools/browser/launch-modules.mjs';
 import { installedFileDependencies } from '../../tools/browser/file-dependencies.mjs';
@@ -23,16 +23,17 @@ import { installedFileDependencies } from '../../tools/browser/file-dependencies
 // adapter (`agent.js`, only under `?agent`) are separate files.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { analyze } from './page-style.mjs';
 import { bundleHostModule, gateAgent, localImports, stageHostGlue } from './glue.mjs';
 import { bakedRustSource, buildEditor, buildFlow, buildMarkdown, buildModule, buildMotion, fresh, leafTaken, moduleGrants, webCompiler, inspectHooked, withInspectHooks, withoutDev, withRuntimeStamp } from './module.mjs';
 import { developmentStore } from '../../tools/browser/launch.mjs';
 import { colorSchemeMeta, interfaceStyle, withInterfaceStyle, withLook } from '../web/look.mjs';
-import { beside as besideDist } from '../web/beside.mjs';
-import { copyStaticTreeIfPresent } from '../web/serve.mjs';
+import { beside as besideDist, generationAdmissionPath } from '../web/beside.mjs';
+import { appManifestDigest, copyPublicTreeIfPresent, planRouteTable, replaceBuild } from '../web/serve.mjs';
+import { captureSavedBake, moveSavedBake, storeAdmission } from './saved-bake.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../..');
@@ -47,14 +48,14 @@ const opt = (name) => { const i = args.indexOf(name); return i < 0 ? null : args
 if (!app) { console.error('usage: bun host/web-js/build.mjs <app> [--plan <app.plan> | --contract <file>] [--out <dir>] [--inline] [--render js|none] [--check]'); process.exit(2); }
 // An app outside this repo is where `EXACT_APP_DIR` says (tools/browser/app.mjs).
 const appDir = process.env.EXACT_APP_DIR ? resolve(process.env.EXACT_APP_DIR) : resolve(root, 'apps', app);
+const planPath = opt('--plan') && resolve(opt('--plan'));
 // Before anything reads a package: the dev loop runs this build directly, not through resolveApp.
 try { installedFileDependencies(appDir); } catch (error) { console.error(`error: ${error.message}`); process.exit(1); }
-const out = resolve(opt('--out') ?? `/tmp/exact-web-js-dist/${app}`);
+const dist = resolve(opt('--out') ?? `/tmp/exact-web-js-dist/${app}`);
 // `--production` (delivery, tools/browser/deploy.mjs): a release, agent mode
 // refused. Over a wasm bake's baked plan (`--plan <dist>/app.plan`), the
-// bake's origin files (the envelope, the web manifest, install and auth
-// pages, sitemap) and head links are carried, so the web root it publishes
-// is the wasm root's in everything but the program (LLP 1071 §7, delivery).
+// bake's origin files and alternate links are carried (LLP 1071 §7).
+// The web manifest and its tags come from the admitted app manifest.
 // With no bake (an app that names no native platform, LLP 1153 D3.6), it
 // builds the app's own Contract, links its web manifest, and has no envelope.
 const production = args.includes('--production');
@@ -80,22 +81,57 @@ const git = (...a) => new Promise((done) => {
   c.stdout?.on('data', (d) => { text += d; });
 });
 const revision = production ? null : Promise.all([git('rev-parse', '--short=10', 'HEAD'), git('status', '--porcelain')]);
+mkdirSync(dirname(dist), { recursive: true });
+const out = mkdtempSync(`${dist}.stage-`);
+let published = false, privateRecord;
+process.on('exit', () => {
+  if (!published) {
+    const plan = resolve(out, 'app.plan');
+    if (privateRecord && existsSync(plan) && generationAdmissionPath(plan) === privateRecord) {
+      rmSync(privateRecord, { force: true });
+    }
+    rmSync(out, { recursive: true, force: true });
+  }
+});
 const gen = resolve(out, '.gen');
-rmSync(out, { recursive: true, force: true });
-mkdirSync(gen, { recursive: true });
-
-const input = opt('--plan') ?? opt('--contract') ?? resolve(appDir, 'app.contract');
-const manifest = JSON.parse(readFileSync(resolve(appDir, 'app.json'), 'utf8'));
+mkdirSync(gen);
+const captured = planPath && resolve(out, '.plan-input');
+let input = opt('--contract') ?? resolve(appDir, 'app.contract');
+let saved, manifestInput, manifest, rust;
+const rustSource = bakedRustSource(appDir);
+const takeManifest = () => {
+  manifestInput = captureManifest(appDir);
+  // A saved plan's icons are read from the assets this build publishes, once captured.
+  manifest = readManifest(appDir, basename(appDir), manifestInput, captured ? null : appDir);
+  rust = !!manifest.rust?.module || !!rustSource;
+  return rust;
+};
+if (captured) {
+  mkdirSync(captured);
+  input = resolve(captured, 'app.plan');
+  saved = captureSavedBake(planPath, captured, { release: production && !checkOnly && !prerequisitesOnly, captureManifest: takeManifest,
+    icons: () => iconSources(manifest) });
+} else takeManifest();
+// The asset tree this build publishes: a saved release's own, else the app's.
+const assetRoot = (production && saved?.assets) || appDir;
+if (captured) {
+  const problems = appIconProblems(manifest, assetRoot);
+  if (problems.length) throw new Error(`${manifestInput.path} does not conform to tools/browser/app.schema.json:\n  ${problems.join('\n  ')}`);
+}
+let manifestSnapshot = '-';
+if (manifestInput.bytes !== null) {
+  manifestSnapshot = resolve(out, '.manifest-input', manifestInput.generated ? '.shells/app.json' : 'app.json');
+  mkdirSync(dirname(manifestSnapshot), { recursive: true });
+  writeFileSync(manifestSnapshot, manifestInput.bytes, { mode: 0o600 });
+}
 // documents-glue reads the app's web manifest lazily. The JS path exits from
 // host/web/build.mjs after this builder succeeds, so it owns the same artifact.
 const manifestNotes = [];
-const webManifest = webAppManifest(manifest, manifest.app?.name ?? manifest.name, manifestNotes, appDir);
+const webManifest = webAppManifest(manifest, manifest.app?.name ?? manifest.name, manifestNotes, assetRoot);
 for (const note of manifestNotes) console.log(note);
 writeFileSync(resolve(out, 'manifest.json'), JSON.stringify(webManifest, null, 2) + '\n');
 // Rust data: the app's own module (`rust.module`), or a module generated
 // from the DataSource its web build bakes with (host/web-js/module.mjs).
-const rustSource = bakedRustSource(appDir);
-const rust = !!manifest.rust?.module || !!rustSource;
 // TypeScript baking is unavailable until its compiler checks return.
 if (existsSync(resolve(appDir, 'app.ts'))) {
   console.error('error [contract-typescript-unsupported]: TypeScript data modules are not supported yet in exact3; replace app.ts with Rust data or declared sources before building');
@@ -104,12 +140,15 @@ if (existsSync(resolve(appDir, 'app.ts'))) {
 const devLogic = [];
 // Native modules (LLP 1024): the app's module artifact, `modules/web/` beside
 // the page as `modules/`, with the web host's adapter (native.js).
-const pageModules = existsSync(resolve(moduleDirectory(appDir, 'web'), 'index.js'));
+const pageModuleSource = moduleDirectory(appDir, 'web');
+const pageModules = existsSync(resolve(pageModuleSource, 'index.js'));
+// The public tree alone: a compiled plan's build record stays private.
+if (pageModules) copyPublicTreeIfPresent(pageModuleSource, resolve(out, 'modules'));
 // The page module's container, app and window hatches (LLP 1075.003.000 §3.7, 1075.003.000.001 §2.1): their glue loads
 // only for a page module that exports one. Its exports are read by Bun's
 // parser, never run: a browser module may touch the DOM as it loads. An
 // `export *` may export one.
-const pageSource = pageModules ? readFileSync(resolve(moduleDirectory(appDir, 'web'), 'index.js'), 'utf8') : '';
+const pageSource = pageModules ? readFileSync(resolve(out, 'modules/index.js'), 'utf8') : '';
 const pageExports = pageModules ? new Bun.Transpiler({ loader: 'js' }).scan(pageSource) : { exports: [], imports: [] };
 const containerHatches = pageExports.exports.some(n => ['navigation', 'route', 'routeEnded', 'tabs', 'app', 'appEnded', 'window', 'windowEnded'].includes(n))
   || /\bexport\s*\*\s*from\b/.test(pageSource);
@@ -132,18 +171,22 @@ const gpuSurfaces = manifest.worlds && typeof manifest.worlds === 'object' ? Obj
 const rustMissing = (error) => { if (!error.rustMissing) throw error; console.error(error.message); process.exit(1); };
 let compiler;
 try { compiler = webCompiler(); } catch (error) { rustMissing(error); }
-const cargo = spawnSync(compiler.cmd, [...compiler.pre, 'js', input, '-o', gen, '--app', appDir, ...(production ? [] : ['--sites']), ...(devReload ? ['--dev-reload'] : [])], { cwd: root, stdio: checkOnly ? ['ignore', 'ignore', 'pipe'] : 'inherit', encoding: 'utf8', env: { ...compiler.env, EXACT_JS_GPU_SURFACES: (gpuSurfaces ?? []).join(',') } });
+const cargo = spawnSync(compiler.cmd, [...compiler.pre, 'js', input, '-o', gen, '--app', appDir, '--manifest-snapshot', manifestSnapshot, '--stage-plan', ...(production ? [] : ['--sites']), ...(devReload ? ['--dev-reload'] : [])], { cwd: root, stdio: checkOnly ? ['ignore', 'ignore', 'pipe'] : 'inherit', encoding: 'utf8', env: { ...compiler.env, EXACT_JS_GPU_SURFACES: (gpuSurfaces ?? []).join(',') } });
 if (cargo.status !== 0) { if (checkOnly) process.stderr.write(cargo.stderr ?? ''); process.exit(cargo.status ?? 1); }
 compiler.done();
+rmSync(resolve(out, '.manifest-input'), { recursive: true, force: true });
+const runtimePlan = readFileSync(resolve(gen, 'app.plan'));
 // A production root carries a bake's origin files (below). The bake's update streams (`.exact/` but
 // its auth pages) are refused before anything is published, whatever the plan read: their blobs are
 // opaque and may hold the plan of any earlier bake, with that account's answers, which this build
 // cannot verify. The envelope's plan card is restated from the compiler's plan when it cleared the
 // bake's account answers.
 const bake = production && opt('--plan') ? dirname(resolve(opt('--plan'))) : null;
-const packagedPlan = bake && readFileSync(resolve(gen, 'app.plan'));
-const replanned = !!bake && !packagedPlan.equals(readFileSync(resolve(opt('--plan'))));
-const streams = bake && existsSync(resolve(bake, '.exact')) ? readdirSync(resolve(bake, '.exact')).filter(name => name !== 'auth') : [];
+const replanned = !!bake && !runtimePlan.equals(readFileSync(input));
+const exactDir = saved?.bake && existsSync(resolve(saved.bake, '.exact'))
+  ? resolve(saved.bake, '.exact')
+  : bake && existsSync(resolve(bake, '.exact')) ? resolve(bake, '.exact') : null;
+const streams = exactDir ? readdirSync(exactDir).filter(name => name !== 'auth') : [];
 if (streams.length) {
   rmSync(out, { recursive: true, force: true });
   console.error(`error [web-plan-update-streams]: ${opt('--plan')}'s bake holds update streams (.exact/${streams.join(', .exact/')}) whose plans the web build cannot verify free of an account's answers; publish the app's update streams apart from this root, from a plan without account answers, or build without --production`);
@@ -151,6 +194,17 @@ if (streams.length) {
 }
 const leaves = [['markdown', buildMarkdown, 'markdown.wasm'], ['motion', buildMotion, 'motion.wasm'], ['editor', buildEditor, 'markup-editor.wasm'], ['flow', buildFlow, 'textflow.wasm']]
   .filter(([flag]) => existsSync(resolve(gen, `${flag}.flag`)));
+// A native module's names and extensions (modules.js, LLP 1133.002 D13): each
+// extension's web implementation is a chunk of its own, `ext-<name>.js`, loaded
+// outside the agent on first use; an extension with none answers by name. Each
+// selected provider's entry is checked before any exit a check takes.
+const flag = resolve(gen, 'modules.flag');
+const moduleFlag = existsSync(flag) ? JSON.parse(readFileSync(flag, 'utf8')) : { extensions: {}, sources: [] };
+rmSync(flag, { force: true });
+let bound = new Map();
+if (Object.keys(moduleFlag.extensions).length) {
+  try { bound = webImplementations(moduleFlag.bindings); } catch (e) { console.error(`${app}: ${e.message}`); process.exit(1); }
+}
 if (!checkOnly || prerequisitesOnly) {
   // Not for a leaf built and fresh, or a tool set's (LLP 1174 D5).
   if (rust || leaves.some(([flag]) => !leafTaken(flag))) webToolchainEnv(process.env);
@@ -187,21 +241,19 @@ cpSync(resolve(here, 'picture-in-picture.js'), resolve(gen, 'picture-in-picture.
 // (`advance`, a nested shape) once hid `exactTime` and its app could not boot.
 const sources = JSON.parse(readFileSync(resolve(gen, 'app.js'), 'utf8').match(/export const sources=(\{.*?\});export const wait=/)?.[1] ?? '{}');
 const time = Object.hasOwn(sources, 'exactTime');
-// A native module's names and extensions (modules.js, LLP 1133.002 D13): each
-// extension's web implementation is a chunk of its own, `ext-<name>.js`, loaded
-// outside the agent on first use; an extension with none answers by name.
-const moduleFlag = existsSync(resolve(gen, 'modules.flag')) ? JSON.parse(readFileSync(resolve(gen, 'modules.flag'), 'utf8')) : { extensions: {}, sources: [] };
+const bindingStubs = [];
 if (Object.keys(moduleFlag.extensions).length) {
-  const bound = webImplementations(appDir, moduleFlag.extensions);
   // `app.json`'s package configuration (LLP 1133.021 §9 item 7): refused here when a required key is absent.
   let configs;
-  try { configs = packageConfig(appDir, 'web', { extensions: moduleFlag.extensions }); } catch (e) { console.error(`${app}: ${e.message}`); process.exit(1); }
+  try { configs = packageConfig(moduleFlag.bindings, { release: production }); } catch (e) { console.error(`${app}: ${e.message}`); process.exit(1); }
   for (const extension of Object.keys(moduleFlag.extensions)) {
     const at = bound.get(extension);
     // `roster`: the views it serves (views.js), where it exports one.
     const views = at && /\bexport\s+(const|let|var|function)\s+roster\b|\bexport\s*\{[^}]*\broster\b/.test(readFileSync(at, 'utf8'));
     const config = `export const config = ${JSON.stringify(configs.get(extension) ?? {})};\n`;
-    writeFileSync(resolve(gen, `ext-${extension}.js`), at ? `export { implementation${views ? ', roster' : ''} } from ${JSON.stringify(at)};\n${config}` : 'export const implementation = null;\n');
+    const stub = resolve(gen, `ext-${extension}.js`);
+    writeFileSync(stub, at ? `export { implementation${views ? ', roster' : ''} } from ${JSON.stringify(at)};\n${config}` : 'export const implementation = null;\n');
+    if (at) bindingStubs.push(stub);
   }
 }
 // A source a data module answers: not one the runtime reserves (`exact…`), nor a native module's.
@@ -232,8 +284,8 @@ const tsGrantSet = normalizeGrants('Browser module', grants, 'typescript');
 let moduleStorage = false, rustGrants = '', rustGrantSet = normalizeGrants('Rust module', '', 'rust');
 if (rust) {
   mkdirSync(resolve(out, 'rust/wasm'), { recursive: true });
-  const from = opt('--data') ?? (opt('--plan') && dirname(resolve(opt('--plan'))));
-  const built = from && existsSync(resolve(from, 'rust/wasm/app.module.wasm')) ? resolve(from, 'rust/wasm/app.module.wasm') : buildModule(app, undefined, canvas2d, appDir);
+  const from = saved?.envelope ? saved.bake : opt('--data') ?? saved?.bake;
+  const built = from && existsSync(resolve(from, 'rust/wasm/app.module.wasm')) ? resolve(from, 'rust/wasm/app.module.wasm') : buildModule(app, undefined, canvas2d, appDir, manifest);
   cpSync(built, resolve(out, 'rust/wasm/app.module.wasm'));
   if (devReload) devLogic.push(['rust', createHash('sha256').update(readFileSync(resolve(out, 'rust/wasm/app.module.wasm'))).digest('hex')]);
   rustGrants = await moduleGrants(built);
@@ -252,7 +304,7 @@ if (launchWeb.length) cpSync(resolve(here, 'marks.js'), resolve(gen, 'marks.js')
 
 const rustAdmissionImports = rust ? ["import { setAppGrantSet } from './admission.js'; import { tsGrantSet, rustGrantSet } from './admission-data.js';"] : [];
 const rustAdmission = rust ? [
-  `data.appId ??= ${JSON.stringify((await import('../../tools/browser/app.mjs')).readManifest(appDir, app).app.id)};`,
+  `data.appId ??= ${JSON.stringify(manifest.app.id)};`,
   'data.grants = setAppGrantSet(tsGrantSet, rustGrantSet);',
 ] : [];
 writeFileSync(resolve(gen, 'main.js'), [
@@ -306,7 +358,7 @@ writeFileSync(resolve(gen, 'main.js'), [
   `  globalThis.exact = Object.assign(globalThis.exact ?? {}, { ready: true, journal, clock, views: Views, viewId, After${production ? '' : ', advance, commit, data, state, inflight, heldAsks, heldReplies, resources: Resources, mutations: Mutations, writes: writeRecords'} });`,
   // A development page counts its work and samples its frames (LLP 1079); the agent adapter, only when the agent drives it.
   // The served plan's digest, which a development page's `perf` names (LLP 1079 D2).
-  ...(production ? [] : [`  globalThis.exact.plan = ${JSON.stringify(createHash('sha256').update(readFileSync(resolve(gen, 'app.plan'))).digest('hex'))};`, "  globalThis.exact.goTo = goTo;", "  develop(globalThis.exact).catch(console.error);", "  if (clock.agent) globalThis.exact.ready = import('./agent.js').then(m => m.install(globalThis.exact));"]),
+  ...(production ? [] : [`  globalThis.exact.plan = ${JSON.stringify(createHash('sha256').update(runtimePlan).digest('hex'))};`, "  globalThis.exact.goTo = goTo;", "  develop(globalThis.exact).catch(console.error);", "  if (clock.agent) globalThis.exact.ready = import('./agent.js').then(m => m.install(globalThis.exact));"]),
   "  booted?.();",
   "};",
   // The declared fonts are the stylesheet's `font-display: optional` faces (src/faces.rs): a face first needed while it
@@ -553,9 +605,9 @@ const runtimeDefines = { 'globalThis.__exactVersion': JSON.stringify(version.ver
   'globalThis.__exactInputDrain': dueInput };
 if (how !== 'none' || markdownReaders) {
   const b = await rolldown({ input: resolve(gen, 'main-server.js'),
-    transform: { ...bundleOptions.transform, define: { ...bundleOptions.transform.define, ...runtimeDefines, 'globalThis.__exactRender': 'true', 'import.meta.url': JSON.stringify(pathToFileURL(resolve(out, 'app.js')).href) } },
+    transform: { ...bundleOptions.transform, define: { ...bundleOptions.transform.define, ...runtimeDefines, 'globalThis.__exactRender': 'true', 'import.meta.url': 'globalThis.__exactEntryUrl' } },
     plugins: scopedPlugins(), logLevel: 'warn', onLog });
-  try { await b.write({ file: resolve(gen, 'server.js'), format: 'iife', codeSplitting: false }); }
+  try { await b.write({ file: resolve(gen, 'server.js'), format: 'iife', codeSplitting: false, ...(production ? { minify: true, comments: false } : {}) }); }
   finally { await b.close(); }
 }
 // Bundle the page's module and its chunks with Rolldown. Its minifier
@@ -604,7 +656,7 @@ const base = shell.match(/<style>([\s\S]*?)<\/style>/)[1]
   .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s*\n\s*/g, '').replace(/\s*([{};,>])\s*/g, '$1').replace(/:\s+/g, ':').replace(/;}/g, '}');
 const attr = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 // The manifest's favicons and Apple touch icon, else the shell's default favicon (LLP 1163 D7).
-const icon = webIconLinks(manifest, appDir, shell.match(/<link rel="icon"[^>]*>/)[0]);
+const icon = webIconLinks(manifest, assetRoot, shell.match(/<link rel="icon"[^>]*>/)[0]);
 const css = readFileSync(resolve(gen, 'app.css'), 'utf8');
 const viewport = existsSync(resolve(gen, 'viewport.txt')) ? readFileSync(resolve(gen, 'viewport.txt'), 'utf8') : 'width=device-width, initial-scale=1';
 // Declared fonts: a preload each, from the head (LLP 1019; the faces are in app.css).
@@ -621,6 +673,10 @@ writeFileSync(resolve(gen, 'page-style.json'), JSON.stringify(analyze(base + css
 const cspFile = webCspFile(manifest);
 if (cspFile) writeFileSync(resolve(gen, 'csp.json'), cspFile);
 if (manifest.audio_session) cpSync(resolve(root, 'host/web/audio-session.js'), resolve(out, 'audio-session.js'));
+const releaseLinks = production
+  ? [...(saved?.alternates ?? []), '<link rel="manifest" href="./manifest.json">', ...webThemeColors(manifest)]
+    .map(link => link + '\n').join('')
+  : '';
 // app.json's `host.web.head` goes after the sheet, where no search for the shell's places (its sheet, preloads and
 // title) can find a tag in an entry's text; every page composed over the shell keeps it (LLP 1048.000 D3).
 writeFileSync(resolve(out, 'index.html'), `<!doctype html>
@@ -629,35 +685,20 @@ writeFileSync(resolve(out, 'index.html'), `<!doctype html>
 <base href="/">
 <title>${attr(manifest.name)}</title>
 <meta name="viewport" content="${viewport}">
-${colorSchemeMeta(interfaceStyle(manifest))}${icon}
+${releaseLinks}${colorSchemeMeta(interfaceStyle(manifest))}${icon}
 ${preloads}<style>${base}${css}</style>
 ${webHead(manifest)}<div id="exact-root"${manifest.audio_session ? ` data-audio-session="${manifest.audio_session}"` : ''}></div>
 ${webAudioSession(manifest)}${args.includes('--inline') ? `<script type="module">${readFileSync(resolve(out, 'app.js'), 'utf8').replaceAll('</script', '<\\/script')}</script>` : '<script type="module" src="./app.js"></script>'}
 `);
-if (production && !opt('--plan')) {
-  // No bake, so no envelope to link: the web manifest written above, as a bake's page links it.
-  const links = ['<link rel="manifest" href="./manifest.json">', ...webThemeColors(manifest)];
-  writeFileSync(resolve(out, 'index.html'), readFileSync(resolve(out, 'index.html'), 'utf8').replace(/(<meta name="viewport"[^>]*>\n)/, `$1${links.map(l => l + '\n').join('')}`));
-} else if (production) {
-  const links = readFileSync(resolve(bake, 'index.html'), 'utf8').match(/^<(?:link rel="(?:alternate|manifest)"|meta name="theme-color")[^>]*>$/gm) ?? [];
-  writeFileSync(resolve(out, 'index.html'), readFileSync(resolve(out, 'index.html'), 'utf8').replace(/(<meta name="viewport"[^>]*>\n)/, `$1${links.map(l => l + '\n').join('')}`)); // its `<html lang>` is already the manifest's, as the bake's is
-  for (const f of ['exact.json', 'assets.json', 'manifest.json', 'robots.txt', 'sitemap.xml', '.well-known', '.exact', 'rust', 'plans', 'activities']) if (existsSync(resolve(bake, f))) cpSync(resolve(bake, f), resolve(out, f), { recursive: true });
-  // What the envelope names beside the plan and assets, for a native client
-  // following the page's link (LLP 1023 D1): the Rust module's files (above,
-  // the bytes this page loads) and a TypeScript module's, under `module/`,
-  // since this root's `app.js` is its runtime.
-  const envelope = existsSync(resolve(bake, 'exact.json')) && JSON.parse(readFileSync(resolve(bake, 'exact.json'), 'utf8'));
-  if (envelope?.module) {
-    mkdirSync(resolve(out, 'module'), { recursive: true });
-    for (const card of Object.values(envelope.module)) {
-      const name = card.url.replace(/^\.\//, '');
-      cpSync(resolve(bake, name), resolve(out, 'module', name));
-      card.url = `./module/${name}`;
-    }
+if (production && saved) {
+  if (replanned && existsSync(resolve(saved.bake, 'exact.json'))) {
+    const envelope = JSON.parse(readFileSync(resolve(saved.bake, 'exact.json'), 'utf8'));
+    envelope.plan = { ...envelope.plan, sha256: createHash('sha256').update(runtimePlan).digest('hex'), bytes: runtimePlan.length };
+    writeFileSync(resolve(saved.bake, 'exact.json'), JSON.stringify(envelope) + '\n');
   }
-  if (envelope && replanned) envelope.plan = { ...envelope.plan, sha256: createHash('sha256').update(packagedPlan).digest('hex'), bytes: packagedPlan.length };
-  if (envelope && (envelope.module || replanned)) writeFileSync(resolve(out, 'exact.json'), JSON.stringify(envelope) + '\n');
+  moveSavedBake(saved.bake, out);
 }
+if (captured) rmSync(captured, { recursive: true });
 // The web's auth callback page (host/web/build.mjs does the same for the wasm target).
 if (auth) {
   mkdirSync(resolve(out, '.exact/auth'), { recursive: true });
@@ -714,27 +755,26 @@ async function copyLazyModules(roots) {
 }
 
 
-if (pageModules) {
+if (pageModules && devReload) {
   const modules = resolve(out, 'modules');
-  cpSync(moduleDirectory(appDir, 'web'), modules, { recursive: true });
   // The artifact may import helpers or load data at stable URLs. Hash the copied tree the page loads.
-  if (devReload) {
-    const files = [];
-    const visit = dir => {
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        const file = resolve(dir, entry.name);
-        if (entry.isDirectory()) visit(file);
-        else files.push([relative(modules, file).split(sep).join('/'), createHash('sha256').update(readFileSync(file)).digest('hex')]);
-      }
-    };
-    visit(modules);
-    devLogic.push(['native', createHash('sha256').update(JSON.stringify(files.sort(([a], [b]) => a.localeCompare(b)))).digest('hex')]);
-  }
+  const files = [];
+  const visit = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const file = resolve(dir, entry.name);
+      if (entry.isDirectory()) visit(file);
+      else files.push([relative(modules, file).split(sep).join('/'), createHash('sha256').update(readFileSync(file)).digest('hex')]);
+    }
+  };
+  visit(modules);
+  devLogic.push(['native', createHash('sha256').update(JSON.stringify(files.sort(([a], [b]) => a.localeCompare(b)))).digest('hex')]);
 }
 // Launch modules' web services, which marks.js imports after startup.
 for (const m of launchWeb) cpSync(m.web, resolve(out, 'launch', m.name, 'service.js'));
-copyStaticTreeIfPresent(resolve(appDir, 'assets'), resolve(out, 'assets'));
-copyStaticTreeIfPresent(resolve(appDir, 'deck'), resolve(out, 'deck'));
+if (!production || !saved?.assets) {
+  copyPublicTreeIfPresent(resolve(appDir, 'assets'), resolve(out, 'assets'));
+  copyPublicTreeIfPresent(resolve(appDir, 'deck'), resolve(out, 'deck'));
+}
 if (devReload) writeFileSync(resolve(out, '.exact-dev-logic.json'), JSON.stringify({ version: 1, modules: devLogic.sort(([a], [b]) => a.localeCompare(b)) }) + '\n');
 // The web host's own picker and storage adapters beside the page, fetched on
 // first use (files.js; a source's `storage`, ts-data.js and rust-data.js; an
@@ -749,9 +789,12 @@ if (files || moduleStorage || extensionFiles || pageModules || storageGrants) {
   const roots = seeds.flatMap(seed => literalModuleURLs(readFileSync(seed, 'utf8'))).map(specifier => specifier.replace(/^\.\//, ''));
   await copyLazyModules(roots);
 }
-// The plan beside the pages: a render server (either renderer) reads it. It is the compiler's, never `--plan`'s
-// input, whose baked account answers the compiler cleared.
-cpSync(resolve(gen, 'app.plan'), resolve(out, 'app.plan'));
+// The plan beside the pages: a render server (either renderer) reads it. It is the compiler's,
+// never `--plan`'s raw input, whose baked account answers the compiler cleared.
+writeFileSync(resolve(out, 'app.plan'), runtimePlan);
+const replayAdmission = resolve(gen, 'app.plan.admission.json');
+const admissionBytes = readFileSync(replayAdmission);
+rmSync(replayAdmission);
 writeFileSync(resolve(out, 'app.version.json'), JSON.stringify(version) + '\n');
 // A development build's source map for that plan, for the agent driver only
 // (LLP 1012.001.000 D6): never in a production build, never a stale one.
@@ -769,8 +812,7 @@ const pages = JSON.parse(readFileSync(resolve(gen, 'pages.json'), 'utf8'));
 // over (a render server's, too). And the route table a host serves by
 // (LLP 1153 D3: host/web/serve.mjs `buildTreeFile` applies it).
 cpSync(resolve(out, 'index.html'), resolve(out, 'shell.html'));
-const { planRouteTable } = await import('../web/serve.mjs');
-const routes = planRouteTable(readFileSync(resolve(out, 'app.plan'))).map(({ name, pattern, render, notfound }) => ({ name, pattern, render, notfound }));
+const routes = planRouteTable(runtimePlan).map(({ name, pattern, render, notfound }) => ({ name, pattern, render, notfound }));
 writeFileSync(resolve(out, 'routes.json'), JSON.stringify({ routes }, null, 2) + '\n');
 // Compile known reader text even when the development build emits only a shell.
 if (markdownReaders) {
@@ -793,4 +835,21 @@ if (pages.length && how === 'js') {
 } else if (how !== 'none' && routes.length) {
   writeCrawlerFiles(out, [], null, routes); // robots.txt alone: no page made at build to list
 }
-console.log(`${out}: app.js ${statSync(resolve(out, 'app.js')).size} B, built`);
+if (production) {
+  // The bundle carries the implementations. Source locations and linker inputs serve the build.
+  rmSync(resolve(gen, 'app.plan.map.json'), { force: true });
+  rmSync(resolve(gen, 'app.contract.d.ts'), { force: true });
+  // The compiler has exited and this candidate has no other writer.
+  for (const name of readdirSync(gen)) {
+    if (name.startsWith('.') && name.endsWith('.exact-publication.lock')) rmSync(resolve(gen, name));
+  }
+  for (const stub of bindingStubs) rmSync(stub);
+}
+const size = statSync(resolve(out, 'app.js')).size;
+privateRecord = storeAdmission(resolve(out, 'app.plan'), admissionBytes, saved?.entries ?? {}, {
+  app: { id: manifest.app.id, name: manifest.app.name }, sha256: appManifestDigest({ manifest }),
+});
+chmodSync(out, 0o755);
+replaceBuild(out, dist);
+published = true;
+console.log(`${dist}: app.js ${size} B, built`);

@@ -4,6 +4,8 @@ export { webHostFiles } from '../../host/web-js/glue.mjs';
 
 import { spawnSync } from "node:child_process";
 
+import { createHash } from "node:crypto";
+
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 
 import { basename, delimiter, dirname, relative, resolve, sep } from "node:path";
@@ -179,10 +181,11 @@ export function resolveApp(nameOrCrate) {
   const outside = path ?? (process.env.EXACT_APP_DIR ? resolve(process.env.EXACT_APP_DIR) : null);
   const name = path ? basename(path) : String(nameOrCrate ?? (outside ? basename(outside) : 'caltrain')).replace(/-web$/, '');
   const dir = realpathSync(outside ?? resolve(ROOT, 'apps', name));
-  if (!existsSync(resolve(dir, 'app.contract'))) throw new Error(`no app.contract at ${dir}; select an app directory with EXACT_APP_DIR`);
+  if (!process.argv.includes('--plan') && !existsSync(resolve(dir, 'app.contract'))) throw new Error(`no app.contract at ${dir}; select an app directory with EXACT_APP_DIR`);
   installedModules();
   installedFileDependencies(dir);
-  const manifest = readManifest(dir, name);
+  // A saved replay's icons are its release's, which the builder checks.
+  const manifest = readManifest(dir, name, undefined, process.argv.includes('--plan') ? null : dir);
   if (manifest.game || manifest.gpu || existsSync(resolve(dir, 'gpu/Cargo.toml'))) throw new Error('The web JS build does not include GPU or game modules; remove their declarations to build this target.');
   const workspace = authoredWorkspace(dir) ?? ROOT;
   const target = resolve(process.env.CARGO_TARGET_DIR ?? resolve(workspace, 'target'));
@@ -208,12 +211,45 @@ export function parseManifest(text) {
   return JSON.parse(text);
 }
 
-/** `app.json` from `dir`, validated — or the defaults an app had before the manifest: `com.exact.<name>`, the name capitalized. */
-export function readManifest(dir, name) {
-  const path = resolve(dir, 'app.json');
-  if (!existsSync(path)) return { name, app: { id: `com.exact.${name}`, name }, host: {}, deploy: {} };
+const manifestUtf8 = () => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+/** Select and capture the authored or generated manifest for one build. */
+export function captureManifest(dir) {
+  const authored = resolve(dir, 'app.json');
+  const generated = resolve(dir, '.shells/app.json');
+  const read = path => {
+    try { return readFileSync(path); }
+    catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw new Error(`${path}: ${error.message}`);
+    }
+  };
+  let path = authored, bytes = read(authored);
+  let generatedFile = false;
+  try { generatedFile = statSync(generated).isFile(); }
+  catch { /* An unavailable generated file cannot be selected. */ }
+  if (generatedFile) {
+    const digest = bytes === null ? 'none' : createHash('sha256').update(bytes).digest('hex');
+    let stamp;
+    try {
+      const record = read(resolve(dir, '.shells/app-source.sha256'));
+      if (record) stamp = manifestUtf8().decode(record).replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+    } catch { /* An unreadable stamp cannot select the generated manifest. */ }
+    if (stamp === digest) {
+      path = generated;
+      bytes = read(generated);
+    }
+  }
+  return { path, bytes, generated: path === generated };
+}
+
+/** Validate the selected manifest, or use the app directory's defaults. `icons` is the directory
+ * its icon files are read from, or null where the caller checks them against its own assets. */
+export function readManifest(dir, name, { path, bytes } = captureManifest(dir), icons = dir) {
+  const utf8 = manifestUtf8();
+  if (bytes === null) return { name, app: { id: `com.exact.${name}`, name }, host: {}, deploy: {} };
   let parsed;
-  try { parsed = parseManifest(readFileSync(path, 'utf8')); }
+  try { parsed = parseManifest(utf8.decode(bytes)); }
   catch (error) { throw new Error(`${path}: ${error.message}`); }
   const manifestSchema = schema();
   const authSchema = manifestSchema.properties.auth.oneOf.find(
@@ -231,9 +267,16 @@ export function readManifest(dir, name) {
       }
     }
   }
-  problems.push(...webHeadProblems(parsed), ...webCspProblems(parsed), ...appIconProblems(parsed, dir), ...shareTargetProblems(parsed), ...protocolHandlerProblems(parsed));
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    problems.push(...webHeadProblems(parsed), ...webCspProblems(parsed), ...(icons ? appIconProblems(parsed, icons) : []), ...shareTargetProblems(parsed), ...protocolHandlerProblems(parsed));
+  }
   if (problems.length) throw new Error(`${path} does not conform to tools/browser/app.schema.json:\n  ${problems.join('\n  ')}`);
-  return { host: {}, deploy: {}, ...parsed };
+  return { host: {}, deploy: {}, ...parsed, name: parsed.name ?? parsed.app.name, packages: packageSettings(parsed.packages) };
+}
+
+/** The list spelling supplies empty settings for each named package. */
+function packageSettings(packages = {}) {
+  return Array.isArray(packages) ? Object.fromEntries(packages.map(name => [name, {}])) : packages;
 }
 
 import { DOCUMENT_UTIS } from "./document-utis.mjs";
@@ -249,11 +292,13 @@ export { DOCUMENT_UTIS };
  * no browser registers them (WHATWG HTML's protocol handler safelist). */
 export const isWebScheme = (protocol) => ['http', 'https'].includes(protocol.toLowerCase());
 
-function protocolHandlerProblems({ protocol_handlers = [], host }) {
-  const web = protocol_handlers.filter((h) => isWebScheme(h.protocol));
+function protocolHandlerProblems({ protocol_handlers, host }) {
+  const handlers = Array.isArray(protocol_handlers) ? protocol_handlers : [];
+  const valid = handlers.flatMap((handler, index) => typeof handler?.protocol === 'string' ? [{ ...handler, index }] : []);
+  const web = valid.filter((h) => isWebScheme(h.protocol));
   const pair = web.length && (new Set(web.map((h) => h.protocol.toLowerCase())).size !== 2 || web.some((h) => h.url !== web[0].url || !h.distribution_only !== !web[0].distribution_only));
-  const claimed = ['ios', 'macos'].flatMap((platform) => (host?.[platform]?.urlSchemes ?? []).filter(isWebScheme).map((s) => `host.${platform}.urlSchemes: ${s} is the web's own scheme; declare http and https together in protocol_handlers`));
-  return [...claimed, ...protocol_handlers.flatMap(({ protocol }, i) => protocol_handlers.findIndex(h => h.protocol.toLowerCase() === protocol.toLowerCase()) === i ? [] : [`protocol_handlers[${i}].protocol: ${protocol} is declared more than once`]),
+  const claimed = ['ios', 'macos'].flatMap((platform) => [host?.[platform]?.urlSchemes ?? []].flat().filter(s => typeof s === 'string' && isWebScheme(s)).map((s) => `host.${platform}.urlSchemes: ${s} is the web's own scheme; declare http and https together in protocol_handlers`));
+  return [...claimed, ...valid.flatMap(({ protocol, index }, i) => valid.findIndex(h => h.protocol.toLowerCase() === protocol.toLowerCase()) === i ? [] : [`protocol_handlers[${index}].protocol: ${protocol} is declared more than once`]),
     ...(host?.ios?.webBrowser && web.length === 0 ? ['host.ios.webBrowser: declare http and https together in protocol_handlers'] : []),
     ...(pair ? ['protocol_handlers: http and https come together, with one url and one distribution_only: a web browser claims both'] : [])];
 }
@@ -299,22 +344,28 @@ export function validate(value, node, at, root) {
     if (!target) return [`${where}: schema reference ${node.$ref} does not resolve`];
     return validate(value, target, at, root);
   }
-  if (node.oneOf) {
-    const fits = node.oneOf.filter((alt) => validate(value, alt, at, root).length === 0);
-    if (fits.length !== 1) problems.push(`${where}: ${JSON.stringify(value)} matches ${fits.length} of the allowed forms (needs exactly one)`);
+  for (const [forms, exactlyOne] of [[node.oneOf, true], [node.anyOf, false]]) {
+    if (!forms) continue;
+    const matches = forms.map(alt => validate(value, alt, at, root)).filter(errors => errors.length === 0);
+    if (!matches.length || (exactlyOne && matches.length !== 1)) problems.push(`${where}: use a value allowed by the manifest schema`);
     return problems;
   }
+  if (node.not && !validate(value, node.not, at, root).length) problems.push(`${where}: use a value allowed by the manifest schema`);
+  if (Object.hasOwn(node, 'const') && node.const !== value) problems.push(`${where}: expected ${JSON.stringify(node.const)}`);
   const types = node.type ? [].concat(node.type) : null;
   const actual = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
   if (types && !types.includes(actual) && !(types.includes('integer') && Number.isInteger(value))) { problems.push(`${where}: expected ${types.join(' or ')}, got ${actual}`); return problems; }
   if (node.enum && !node.enum.includes(value)) problems.push(`${where}: ${JSON.stringify(value)} is not one of ${node.enum.map((e) => JSON.stringify(e)).join(', ')}`);
   if (typeof value === 'string') {
-    if (node.minLength != null && value.length < node.minLength) problems.push(`${where}: shorter than ${node.minLength}`);
+    if (node.minLength != null && Array.from(value).length < node.minLength) problems.push(`${where}: shorter than ${node.minLength}`);
     if (node.pattern && !new RegExp(node.pattern).test(value)) problems.push(`${where}: ${JSON.stringify(value)} does not match ${node.pattern}${node['x-hint'] ? `: ${node['x-hint']}` : ''}`);
   }
   if (actual === 'number' && (!Number.isFinite(value) || (node.minimum != null && value < node.minimum) || (node.exclusiveMinimum != null && value <= node.exclusiveMinimum) || (node.maximum != null && value > node.maximum))) problems.push(`${where}: outside the allowed numeric range`);
   if (actual === 'array' && node.minItems != null && value.length < node.minItems) problems.push(`${where}: fewer than ${node.minItems} items`);
   if (actual === 'array' && node.maxItems != null && value.length > node.maxItems) problems.push(`${where}: more than ${node.maxItems} items`);
+  if (actual === 'array' && node.uniqueItems) value.forEach((v, i) => {
+    if (value.slice(0, i).some(item => JSON.stringify(item) === JSON.stringify(v))) problems.push(`${at}[${i}]: remove duplicate ${JSON.stringify(v)}`);
+  });
   if (actual === 'array' && node.items) value.forEach((v, i) => problems.push(...validate(v, node.items, `${at}[${i}]`, root)));
   if (actual === 'object') {
     if (node.maxProperties != null && Object.keys(value).length > node.maxProperties) problems.push(`${where}.${Object.keys(value)[node.maxProperties]}.name: at most ${node.maxProperties} entries`); if (node.propertyNames) for (const key of Object.keys(value)) problems.push(...validate(key, node.propertyNames, `${at}.${key}.name`, root));

@@ -465,11 +465,7 @@ outputs = ["app/src/lib.rs"]
             for index in 1..count {
                 fixture.write(
                     &format!("loop/tables/units/extra-{index}.toml"),
-                    &replace_once(
-                        COUNTED_ROW,
-                        "test -s app/src/lib.rs",
-                        &format!("test -s app/src/lib.rs # row {index}"),
-                    ),
+                    &replace_once(COUNTED_ROW, "^counted:0:", &format!("^counted:{index}:")),
                 );
             }
         });
@@ -556,12 +552,7 @@ fn assert_preview_receipt_miss(branch: &str) {
 
 #[test]
 fn passing_preview_reports_a_locked_worktree_as_cleanup() {
-    let row = replace_once(
-        PATH_ROW,
-        "test -s app/src/lib.rs",
-        r#"test -s app/src/lib.rs && git worktree lock "$PWD" "#,
-    );
-    let fixture = LandingFixture::with_inputs(&row, |_| {});
+    let fixture = LandingFixture::with_path_inputs();
     fixture.write("app/src/lib.rs", "pub fn value() -> u8 { 2 }\n");
     fixture.commit(fixture.root());
     let removals = fixture.root().join("target/removals");
@@ -569,8 +560,13 @@ fn passing_preview_reports_a_locked_worktree_as_cleanup() {
         fixture.root(),
         "git",
         r#"#!/bin/sh
-if [ "$1:$2" = worktree:remove ]; then printf . >> "$EXACT_LOOP_FIXTURE_REMOVALS"; fi
-PATH=${PATH#*:} exec git "$@"
+PATH=${PATH#*:}
+export PATH
+if [ "$1:$2" = worktree:remove ]; then
+    if [ ! -e "$EXACT_LOOP_FIXTURE_REMOVALS" ]; then git worktree lock "$4" || exit; fi
+    printf . >> "$EXACT_LOOP_FIXTURE_REMOVALS"
+fi
+exec git "$@"
 "#,
     );
     let mut command = fixture.command(&fixture.submit_root(), &["queue", "check", "lane/fixture"]);
@@ -770,9 +766,8 @@ PATH=${PATH#*:} exec cargo "$@"
     let output = fixture_output(&mut control);
     assert!(!output.status.success());
     assert_eq!(fs::read(&builds).unwrap(), b".");
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("The candidate gate must remain unbuilt")
-    );
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("The candidate gate must remain unbuilt"), "{error}");
 
     for verb in ["check", "submit"] {
         let output = fixture.output(
@@ -809,7 +804,7 @@ wait "$!"
         fixture.write("app/src/lib.rs", "pub fn value() -> u8 { 2 }\n");
         fixture.commit(fixture.root());
         assert_eq!(fixture.qualify()["passed"], true);
-        let row = replace_once(PATH_ROW, "'test -s app/src/lib.rs'", &format!("'''{script}'''"));
+        let row = replace_once(PATH_ROW, "^app:nonempty:", "^readiness:");
         fixture.write(APP_UNIT, &row);
         fixture.commit(fixture.root());
 
@@ -824,6 +819,17 @@ wait "$!"
             &fixture.submit_root(),
             &["queue", verb, "lane/fixture", "--message", "The fixture waits."],
         );
+        let bun = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join("bun"))
+            .find(|path| path.is_file())
+            .expect("Bun on the fixture tool path");
+        let bun = bun.to_str().unwrap().replace('\'', "'\\''");
+        let path = tool_wrapper(
+            fixture.root(),
+            "bun",
+            &format!("#!/bin/sh\nif [ \"$1\" = test ]; then\n{script}\nexit $?\nfi\nexec '{bun}' \"$@\"\n"),
+        );
+        command.env("PATH", path);
         command.env("EXACT_LOOP_FIXTURE_GROUP", &group);
         let observe = |pid| {
             if cancelled {
@@ -832,8 +838,12 @@ wait "$!"
             if members.is_none() {
                 if let Some((parent, child)) = read_pid("parent").zip(read_pid("child")) {
                     assert_ne!(parent, child);
-                    assert_eq!(unsafe { libc::getpgid(child) }, parent);
-                    assert_eq!(unsafe { libc::kill(-parent, libc::SIGTERM) }, 0);
+                    let group_id = unsafe { libc::getpgid(parent) };
+                    assert!(group_id > 0);
+                    assert_eq!(unsafe { libc::getpgid(child) }, group_id);
+                    for member in [parent, child] {
+                        assert_eq!(unsafe { libc::kill(member, libc::SIGTERM) }, 0);
+                    }
                     fs::File::create(group.join("signal")).unwrap();
                     members = Some([parent, child]);
                 }
@@ -964,7 +974,7 @@ fn stale_branch() -> LandingFixture {
 fn main_adds_rule(fixture: &LandingFixture) -> String {
     fixture.advance(
         "loop/tables/units/main-rule.toml",
-        r#"check = 'test ! -e app/forbidden || { echo remove the forbidden fixture input; exit 1; }'
+        r#"check = 'bun test ./app/queue.test.mjs --test-name-pattern ^permitted:'
 gate = true
 paths = ['app']
 budget_ms = 1000

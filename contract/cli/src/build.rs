@@ -5,6 +5,73 @@ use std::{io::Write, path::Path, process::ExitCode};
 mod ts;
 
 pub(crate) const USAGE: &str = "usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--map (requires -o)] [--entry <kind> (requires -o; no --map or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]";
+pub(crate) const PREFLIGHT_USAGE: &str = "contract preflight <app-directory> [--target <ios|macos|tvos|android|web|linux|windows>] [--json]";
+
+pub(crate) fn preflight(args: &[String]) -> ExitCode {
+    let Some((app, flags)) = args.split_first() else {
+        eprintln!("usage: {PREFLIGHT_USAGE}");
+        return ExitCode::from(2);
+    };
+    if matches!(app.as_str(), "--help" | "-h") && flags.is_empty() {
+        println!("usage: {PREFLIGHT_USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let (mut json, mut target) = (false, None);
+    let mut flags = flags.iter().map(String::as_str);
+    while let Some(flag) = flags.next() {
+        match flag {
+            "--json" if !json => json = true,
+            "--target" if target.is_none() => {
+                target = flags
+                    .next()
+                    .filter(|target| contract::MODULE_TARGETS.contains(target));
+                if target.is_none() {
+                    eprintln!("usage: {PREFLIGHT_USAGE}");
+                    return ExitCode::from(2);
+                }
+            }
+            _ => {
+                eprintln!("usage: {PREFLIGHT_USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    match contract::preflight(Path::new(app), target) {
+        Ok(()) => {
+            println!(
+                "{}",
+                if json {
+                    "[]"
+                } else {
+                    "Package preflight passed."
+                }
+            );
+            ExitCode::SUCCESS
+        }
+        Err(errors) => report_preflight(&errors, json),
+    }
+}
+
+fn report_preflight(errors: &[contract::PreflightDiagnostic], json: bool) -> ExitCode {
+    if json {
+        let rows: Vec<_> = errors
+            .iter()
+            .map(contract::PreflightDiagnostic::to_json)
+            .collect();
+        println!("{}", serde_json::Value::Array(rows));
+    } else {
+        for error in errors {
+            eprintln!(
+                "{}{} [{}] {}",
+                error.file.display(),
+                error.pointer,
+                error.code,
+                error.remedy
+            );
+        }
+    }
+    ExitCode::from(1)
+}
 
 struct Options<'a> {
     input: &'a str,
@@ -121,20 +188,11 @@ fn parent(path: &Path) -> &Path {
 fn build_entry(options: &Options, kind: &str, output: &str) -> ExitCode {
     let (input, json) = (options.input, options.json);
     let dir = parent(Path::new(input));
-    let manifest = match contract::Manifest::read(dir) {
-        Ok(manifest) => manifest,
-        Err(message) => {
-            return report(
-                &error("contract-build-manifest", message, Some(input)),
-                json,
-                1,
-            )
-        }
-    };
-    let entries =
-        match contract::snapshot::compile_entries_for_build(dir, &manifest, kind, options.target) {
-            Ok(entries) => entries,
-            Err(errors) => return report_all(&errors, &[], json, 1),
+    let (manifest, entries) =
+        match contract::snapshot::compile_entries_for_build(dir, kind, options.target) {
+            Ok((manifest, Ok(entries))) => (manifest, entries),
+            Ok((_, Err(errors))) => return report_all(&errors, &[], json, 1),
+            Err(errors) => return report_preflight(&errors, json),
         };
     let Some(entry) = entries.get(kind) else {
         let message = format!(
@@ -153,7 +211,16 @@ fn build_entry(options: &Options, kind: &str, output: &str) -> ExitCode {
         contract::snapshot::entry_build_warnings(dir, &manifest, kind, entry)
     };
     let bytes = entry.plan.encode();
-    if let Err(error) = write_output(output, &bytes) {
+    let output_path = Path::new(output);
+    let admission_path = contract::package_admission_path(output_path);
+    if let Err(error) = contract::publish_plan(
+        output_path,
+        &bytes,
+        [(
+            admission_path.as_path(),
+            entry.admission.as_deref().map(str::as_bytes),
+        )],
+    ) {
         return report(&error, json, 1);
     }
     if json {
@@ -296,11 +363,15 @@ fn build(options: &Options) -> ExitCode {
     } = options;
     // A game's surface arguments are checked apart: against a declaration older than the
     // game's Rust they are warnings, never hiding the compile's own refusals.
+    let advised = match contract::compile_path_for_build(Path::new(input), profile, target) {
+        Ok(advised) => advised,
+        Err(errors) => return report_preflight(&errors, json),
+    };
     let contract::Advised {
         compiled: (compiled, mut warnings),
         surfaces,
         clocks,
-    } = contract::compile_path_advised(Path::new(input), true, profile);
+    } = advised;
     let refused = match &surfaces {
         Ok(s) if s.newer.is_none() => s.findings.clone(),
         Ok(_) => Vec::new(),
@@ -362,71 +433,75 @@ fn build(options: &Options) -> ExitCode {
     // before touching declarations, the plan, or any bundle output (LLP 1207 D3).
     let dir = parent(Path::new(input));
     let module = dir.join("app.ts");
-    let mut generated_types = None;
-    let built_ts = if module.exists() {
-        let exports = contract::design_exports(Path::new(input));
-        let types = match contract::typescript_exporting(&plan, exports.as_deref(), &[]) {
+    let declaration = format!("{input}.d.ts");
+    let refresh_local = !stdin && Path::new(&declaration).is_file();
+    let has_module = module.exists();
+    let source_map = map.as_ref().expect("build captures its source map");
+    let declarations = if has_module || refresh_local || output.is_some() {
+        match source_map.publication_declarations(&plan, has_module || refresh_local, false) {
             Ok(types) => types,
             Err(message) => return report(&error("contract-types", message, Some(input)), json, 1),
-        };
-        match ts::build(options, &plan, &module, &types) {
-            Ok(built) => {
-                generated_types = Some(types);
-                Some(built)
-            }
+        }
+    } else {
+        None
+    };
+    let built_ts = if has_module {
+        let declarations = declarations.as_ref().expect("the module has declarations");
+        let source_plan = declarations.widget_sources.as_ref().unwrap_or(&plan);
+        match ts::build(options, source_plan, &module, &declarations.text) {
+            Ok(built) => Some(built),
             Err(refusal) => return report_all(&[refusal], &warnings, json, 1),
         }
     } else {
         None
     };
-    // Refresh existing declarations only on a successful build of saved sources.
-    let declaration = format!("{input}.d.ts");
-    let mut refresh = None;
-    if !stdin && Path::new(&declaration).is_file() {
-        let types = match generated_types {
-            Some(types) => types,
-            None => {
-                let exports = contract::design_exports(Path::new(input));
-                match contract::typescript_exporting(&plan, exports.as_deref(), &[]) {
-                    Ok(types) => types,
-                    Err(message) => {
-                        return report(&error("contract-types", message, Some(input)), json, 1)
-                    }
-                }
-            }
-        };
-        if std::fs::read(&declaration).ok().as_deref() != Some(types.as_bytes()) {
-            refresh = Some(types);
-        }
-    }
-    let bytes = plan.encode();
-    let map_json = map
+    let refresh = declarations
         .as_ref()
-        .and_then(|map| contract::module_plan_map(&plan, &bytes, map, options.map));
+        .map(|declarations| &declarations.text)
+        .filter(|types| {
+            refresh_local && std::fs::read(&declaration).ok().as_deref() != Some(types.as_bytes())
+        });
+    let bytes = plan.encode();
+    let map_json = contract::module_plan_map(&plan, &bytes, source_map, options.map);
+    let map_path = output.map(|output| format!("{output}.map.json"));
+    let admission_path = output.map(|output| contract::package_admission_path(Path::new(output)));
+    let admission_json = output.map(|_| {
+        let declarations = declarations
+            .as_ref()
+            .filter(|declarations| declarations.replay);
+        contract::saved_package_admission(
+            &bytes,
+            source_map,
+            declarations.map(|types| types.text.clone()),
+        )
+    });
+    let sidecars: Vec<_> = map_path
+        .as_deref()
+        .map(Path::new)
+        .zip(map_json.as_deref().map(str::as_bytes))
+        .into_iter()
+        .chain(
+            admission_path
+                .as_deref()
+                .zip(admission_json.as_deref().map(str::as_bytes)),
+        )
+        .collect();
+    let types = refresh.map(|types| (Path::new(&declaration), types.as_bytes()));
     if let (Some(output), Some(built)) = (output, built_ts.as_ref()) {
-        let map_path = format!("{output}.map.json");
-        let map = map_json
-            .as_ref()
-            .map(|map| (Path::new(&map_path), map.as_bytes()));
-        let types = refresh
-            .as_ref()
-            .map(|types| (Path::new(&declaration), types.as_bytes()));
-        if let Err(error) = ts::publish(Path::new(output), &bytes, map, built, types) {
+        if let Err(error) = ts::publish_ts(Path::new(output), &bytes, &sidecars, built, types) {
+            return report(&error, json, 1);
+        }
+    } else if let Some(output) = output {
+        let publication = sidecars
+            .into_iter()
+            .chain(types)
+            .map(|(path, bytes)| (path, Some(bytes)));
+        if let Err(error) = contract::publish_plan(Path::new(output), &bytes, publication) {
             return report(&error, json, 1);
         }
     } else {
-        if let Some(types) = &refresh {
+        if let Some(types) = refresh {
             if let Err(error) = write_output(&declaration, types.as_bytes()) {
-                return report(&error, json, 1);
-            }
-        }
-        if let Some(output) = output {
-            if let Some(map) = &map_json {
-                if let Err(error) = write_output(&format!("{output}.map.json"), map.as_bytes()) {
-                    return report(&error, json, 1);
-                }
-            }
-            if let Err(error) = write_output(output, &bytes) {
                 return report(&error, json, 1);
             }
         }

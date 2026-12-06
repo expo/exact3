@@ -23,19 +23,18 @@ pub(crate) fn authored_account(manifest: &serde_json::Value) -> Result<(), Box<D
 }
 
 pub(crate) fn compile_refusal(e: contract::CompileError, entry: &Path, app: &Path) -> Diagnostic {
-    let mut d = match e.id.as_str() {
-        "app-auth-required" => {
-            account_refusal(e.auth_required_construct().unwrap_or(&e.message), None)
-        }
-        _ => refusal(
-            crate::diagnostic::INPUT,
-            e.message.clone(),
-            "Repair the Contract source at the compiler's range",
-        ),
-    };
-    if e.id == "contract-module-target-unsupported" {
-        d.id = e.id;
+    if e.id == "target-account-unsupported" {
+        const FIX: &str = "Remove the account declaration or build for a native host";
+        let message = e
+            .message
+            .strip_suffix(&format!(". {FIX}"))
+            .unwrap_or(&e.message);
+        return refusal(STATIC, message, FIX);
     }
+    if e.id != "app-auth-required" {
+        return crate::diagnostic::compiler_refusal(e, entry, app);
+    }
+    let mut d = account_refusal(e.auth_required_construct().unwrap_or(&e.message), None);
     let file = e.file.as_deref().unwrap_or(entry);
     if let Ok(text) = std::fs::read_to_string(file) {
         let start = text

@@ -29,13 +29,20 @@
   "shapes": {},
   "slices": {
     "core": {
+      "androidPermissions": [
+        "android.permission.READ_CALENDAR",
+        "android.permission.WRITE_CALENDAR"
+      ],
       "grants": [
         {
           "kind": "capability",
           "name": "calendar"
         }
       ],
-      "linkUnit": "exact_pkg_calendar_core"
+      "linkUnit": "exact_pkg_calendar_core",
+      "usageDescriptions": [
+        "NSCalendarsFullAccessUsageDescription"
+      ]
     }
   },
   "streams": {},

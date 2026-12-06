@@ -145,11 +145,11 @@ fn origin_entry_points_refuse_at_declaration() {
         ),
         (
             "compile_path_mapped_with_omissions release",
-            one(contract::compile_path_mapped_with_omissions(path, false)),
+            many(contract::compile_path_mapped_with_omissions(path, false)),
         ),
         (
             "compile_path_mapped_with_omissions development",
-            one(contract::compile_path_mapped_with_omissions(path, true)),
+            many(contract::compile_path_mapped_with_omissions(path, true)),
         ),
         (
             "SourceMap::compile_path_capturing",

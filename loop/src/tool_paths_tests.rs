@@ -326,7 +326,7 @@ pub(crate) fn audit(root: &Path, units: &Units) {
 }
 
 #[test]
-fn fixed_lookup_in_another_package_selects_the_hourly_audit_and_invalidates_policy() {
+fn fixed_lookup_in_another_package_selects_the_hourly_audit() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let real_units = Units::load(root, None).unwrap();
     let policy = real_units
@@ -350,6 +350,7 @@ fn fixed_lookup_in_another_package_selects_the_hourly_audit_and_invalidates_poli
         .unwrap();
     let repo = crate::tests::Repo::new();
     let root = repo.directory.path();
+    repo.write("copied/fixture.toml", "");
     repo.write_units(&format!(
         "---\ncheck = 'true # policy'\ngate = true\nbudget_ms = 100\npaths = {:?}\n\n\
              ---\ncheck = 'true # audit'\ngate = false\npaths = {:?}\n\n\
@@ -376,13 +377,12 @@ fn fixed_lookup_in_another_package_selects_the_hourly_audit_and_invalidates_poli
     let path = "spare/src/lookup.rs";
     repo.write(path, r#"let _ = root.join("target/debug/tool");"#);
     let selection = units.select(&[path.into()].into(), |_| false, false, None);
-    let receipt_changed = before != key();
+    let after = key();
+    assert_ne!(before, after, "the table policy reads source edits");
+    assert!(selection.gate.contains(&0), "{:?}", selection.gate);
     assert!(
-        selection.gate.contains(&0)
-            && selection.hourly.iter().any(|(index, _)| *index == 1)
-            && receipt_changed,
-        "a new fixed lookup must select the hourly audit and invalidate the policy receipt; receipt_changed={receipt_changed}; blocking={:?}; hourly={:?}",
-        selection.gate,
+        selection.hourly.iter().any(|(index, _)| *index == 1),
+        "a new fixed lookup must select the hourly audit; hourly={:?}",
         selection.hourly
     );
 }

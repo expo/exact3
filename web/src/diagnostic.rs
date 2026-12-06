@@ -60,6 +60,52 @@ pub(crate) fn refusal(id: Id, message: impl Into<String>, fix: impl Into<String>
     d
 }
 
+pub(crate) fn compiler_refusal(
+    error: contract::CompileError,
+    entry: &std::path::Path,
+    app: &std::path::Path,
+) -> Diagnostic {
+    let file = error.file.as_deref().unwrap_or(entry);
+    let name = file.strip_prefix(app).unwrap_or(file).to_string_lossy();
+    if error.pass == "app" {
+        let (pointer, remedy) = error
+            .message
+            .strip_prefix('/')
+            .and_then(|_| error.message.split_once(": "))
+            .map_or((None, error.message.as_str()), |(pointer, remedy)| {
+                (Some(pointer.into()), remedy)
+            });
+        let mut diagnostic = refusal(INPUT, &error.message, remedy);
+        diagnostic.id = error.id;
+        diagnostic.actual = pointer;
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        diagnostic.range = Some(exact_diag::Range::in_text(name, &text, 0, text.len()));
+        return diagnostic;
+    }
+    let mut diagnostic = refusal(
+        INPUT,
+        error.message,
+        "Repair the Contract source at the compiler's range",
+    );
+    if error.id == "contract-module-target-unsupported" {
+        diagnostic.id = error.id;
+    }
+    if let Ok(text) = std::fs::read_to_string(file) {
+        let start = text
+            .split_inclusive('\n')
+            .take(error.span.line.saturating_sub(1) as usize)
+            .map(str::len)
+            .sum::<usize>();
+        diagnostic.range = Some(exact_diag::Range::in_text(
+            name,
+            &text,
+            start + error.span.col.saturating_sub(1) as usize,
+            start + error.span.end_col.saturating_sub(1) as usize,
+        ));
+    }
+    diagnostic
+}
+
 pub fn usage(message: impl Into<String>) -> exact_op::Envelope {
     exact_op::Envelope::new(
         None,

@@ -1,0 +1,15 @@
+use Recorder from "./recorder.contract"
+use playPattern from "@exact/haptics"
+use status from "@exact/tracking-consent"
+
+component App
+  mutation consent as shape string
+  action check
+    send consent = status()
+  action vibrate
+    playPattern()
+  view
+    column
+      Recorder()
+      button "Check" press=check
+      button "Vibrate" press=vibrate

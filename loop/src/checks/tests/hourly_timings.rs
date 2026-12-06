@@ -390,7 +390,13 @@ fn the_gate_prints_appendable_json_for_commands_with_paths() {
     let repo = fixture();
     let command = r"false # \\fixture\share";
     repo.write(FIRST, &format!("check = '{command}'\ngate = false\npaths = ['leaf']\n"));
-    let printed = serde_json::to_value(crate::gate_report(&repo.options())).unwrap();
+    let printed = serde_json::to_value(crate::gate::evaluate(
+        &repo.options(),
+        crate::gate::Invocation::Qualification,
+        false,
+        crate::tests::fixture_commands(Default::default()),
+    ))
+    .unwrap();
     assert_eq!(printed["passed"], false, "{printed}");
     let failure = printed["failures"]
         .as_array()
@@ -403,7 +409,7 @@ fn the_gate_prints_appendable_json_for_commands_with_paths() {
     assert_eq!(serde_json::from_str::<serde_json::Value>(line).unwrap()["command"], command);
     let records = std::fs::read_to_string(repo.directory.path().join(FILE)).unwrap();
     repo.write(FILE, &format!("{records}{line}\n"));
-    let result = crate::gate(&repo.options());
+    let result = crate::tests::gate(&repo.options());
     assert!(result.passed, "{:?}", result.failures);
 }
 
@@ -606,11 +612,11 @@ fn malformed_timings_print_a_reproducer_that_reads_them() {
     let repo = fixture();
     repo.write(FILE, "{bad json}\n");
     let mut options = repo.options();
-    let verdict = crate::gate(&options);
+    let verdict = crate::tests::gate(&options);
     let failure = verdict.failures.iter().find(|f| f.reason.contains(FILE)).unwrap();
     let base = failure.command.strip_prefix("scripts/gate --base ").expect(&failure.command);
     options.base = base.into();
-    let reproduced = crate::gate(&options);
+    let reproduced = crate::tests::gate(&options);
     assert!(reproduced.failures.iter().any(|f| f.reason == failure.reason), "{reproduced:?}");
 }
 

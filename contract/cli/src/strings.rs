@@ -45,6 +45,23 @@ pub(super) fn load(
     app_root: &Path,
     source: &Path,
 ) -> Result<Option<Arc<Strings>>, Vec<CompileError>> {
+    let manifest = Manifest::read(app_root).map_err(|message| {
+        vec![CompileError {
+            pass: "app",
+            id: "app-manifest".into(),
+            message,
+            span: Span::default(),
+            file: Some(source.into()),
+            related: Box::new([]),
+        }]
+    })?;
+    load_with_manifest(app_root, &manifest)
+}
+
+pub(super) fn load_with_manifest(
+    app_root: &Path,
+    manifest: &Manifest,
+) -> Result<Option<Arc<Strings>>, Vec<CompileError>> {
     let refusal = |id: &str, file: &Path, message: String| CompileError {
         pass: "strings",
         id: id.into(),
@@ -53,29 +70,16 @@ pub(super) fn load(
         file: Some(file.into()),
         related: Box::new([]),
     };
-    let manifest = app_root.join("app.json");
-    let declared = if manifest.is_file() {
-        let json = Manifest::read(app_root)
-            .map_err(|message| {
-                vec![CompileError {
-                    pass: "app",
-                    ..refusal("app-manifest", source, message)
-                }]
-            })?
-            .json;
-        match json.pointer("/strings/base") {
-            None => None,
-            Some(serde_json::Value::String(base)) if is_locale(base) => Some(base.clone()),
-            Some(_) => {
-                return Err(vec![refusal(
-                    "strings-base",
-                    &manifest,
-                    "`strings.base` is a BCP 47 locale, as in \"en\" or \"pt-BR\"".into(),
-                )])
-            }
+    let declared = match manifest.json.pointer("/strings/base") {
+        None => None,
+        Some(serde_json::Value::String(base)) if is_locale(base) => Some(base.clone()),
+        Some(_) => {
+            return Err(vec![refusal(
+                "strings-base",
+                &app_root.join("app.json"),
+                "`strings.base` is a BCP 47 locale, as in \"en\" or \"pt-BR\"".into(),
+            )])
         }
-    } else {
-        None
     };
     let dir = app_root.join("strings");
     let base = declared.clone().unwrap_or_else(|| "en".into());

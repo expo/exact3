@@ -1,0 +1,8 @@
+check = "cargo test -p exact-js-ibex-compile"
+measured_ms = 163
+budget_ms = 400
+readings_ms = [163, 161, 154, 148, 143]
+
+gate = true
+
+package = "exact-js-ibex-compile"

@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-hid"
+measured_ms = 412
+budget_ms = 900
+readings_ms = [407, 401, 382, 412, 373]
+
+gate = true
+
+package = "exact-pkg-hid"

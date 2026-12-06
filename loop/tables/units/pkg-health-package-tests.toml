@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-health"
+measured_ms = 309
+budget_ms = 700
+readings_ms = [271, 279, 309, 281, 284]
+
+gate = true
+
+package = "exact-pkg-health"

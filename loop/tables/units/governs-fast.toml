@@ -1,0 +1,17 @@
+check = "cargo test -p exact-governs --test record every_ -- --skip every_header_parses"
+measured_ms = 2448
+budget_ms = 4900
+readings_ms = [2448, 2297, 2251, 2223, 2303]
+
+gate = false
+
+platform = "linux"
+linux_budget_ms = 4900
+
+package = "exact-governs"
+
+paths = [".", "pieces.toml", "owners.toml"]
+
+whole_tables = true
+
+reason = "The record suite runs hourly to keep its processor cost outside the blocking tier. The piece ceiling remains blocking."

@@ -221,6 +221,8 @@ fn manifest_identity_survives_an_unnamed_data_standin_and_conflicts_fail() {
         directory.join(".shells/app.json"),
     )
     .unwrap();
+    assert!(contract::compile_path(&path).unwrap().app_id.is_empty());
+    std::fs::write(directory.join(".shells/app-source.sha256"), "none\n").unwrap();
     let generated = contract::compile_path(&path).unwrap();
     assert_eq!(
         contract::bake(generated, NoData).unwrap().app_id,

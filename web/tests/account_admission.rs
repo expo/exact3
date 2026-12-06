@@ -124,6 +124,12 @@ fn web_refusal_preserves_the_previous_publication() {
     .unwrap();
     let refusal = build();
     assert_eq!(refusal.findings.len(), 1);
+    assert_eq!(refusal.findings[0].id, "web.static-required");
+    assert!(
+        refusal.findings[0].range.is_none(),
+        "{:?}",
+        refusal.findings[0]
+    );
     assert!(refusal.findings[0].message.contains("`auth`"));
     assert_eq!(std::fs::read(index).unwrap(), saved);
 }

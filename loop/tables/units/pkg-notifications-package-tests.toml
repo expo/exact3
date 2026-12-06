@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-notifications"
+measured_ms = 438
+budget_ms = 900
+readings_ms = [435, 419, 438, 420, 432]
+
+gate = true
+
+package = "exact-pkg-notifications"

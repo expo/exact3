@@ -13,7 +13,7 @@ use crate::gate::tree_id;
 use crate::process::{capture, shell, tail, Output};
 use crate::units::{Platform, Units};
 pub use apple_trace::refresh_apple_trace;
-use deadlines::{Deadline, Limits, PhaseError, HELPER_LIMIT};
+use deadlines::{setting, Deadline, Limits, PhaseError, HELPER_LIMIT};
 pub use deadlines::{Phase, Timeout};
 use logs::{failure_log, LOG_LIMIT};
 use serde::{Deserialize, Serialize};
@@ -632,11 +632,14 @@ fn run_one(
                 Ok(output)
             };
             let mut output = match unit.filter(|_| !prepared) {
-                Some(unit) => crate::measure::reading(unit, |step, _, _| execute(step)),
+                Some(unit) => {
+                    crate::measure::reading(&units.targets, unit, |step, _, _| execute(step))
+                }
                 None => crate::process::command_output(execute(&command.command)),
             }?;
             if prepared {
-                artifacts::refuse_empty_tests(check, &mut output);
+                let blocking = unit.is_some_and(|u| u.gate());
+                artifacts::refuse_empty_tests(check, &mut output, blocking, &units.targets);
                 if let Some(ceiling) = unit.and_then(|u| u.max_format_files) {
                     crate::measure::format_drift(&mut output, ceiling);
                 }
@@ -1470,18 +1473,6 @@ fn source_key(root: &std::path::Path) -> Result<String, String> {
 #[cfg(test)]
 #[path = "tests/artifacts.rs"]
 mod artifact_tests;
-
-fn setting(name: &str, default: impl FnOnce() -> Result<usize, String>) -> Result<usize, String> {
-    match std::env::var(name) {
-        Ok(value) => value
-            .parse::<usize>()
-            .ok()
-            .filter(|v| *v > 0)
-            .ok_or_else(|| format!("{name} needs a positive integer")),
-        Err(std::env::VarError::NotPresent) => default(),
-        Err(e) => Err(format!("{name}: {e}")),
-    }
-}
 
 #[cfg(test)]
 #[path = "tests/hourly_measure.rs"]

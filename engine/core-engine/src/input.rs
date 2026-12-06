@@ -334,6 +334,51 @@ where
         Some(ScrollPosition { offset, maximum })
     }
 
+    /// Safe scroll-offset interval over which active drag/deceleration frames
+    /// need not wake the engine.
+    pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
+        let session = self.session.as_ref()?;
+        let id = self.numbers.resolve(&session.reader(), node)?;
+        if !matches!(self.sites.site(session.core(), id), Some((Kind::Scroll, _))) {
+            return None;
+        }
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            if session.window_position(id).is_some() {
+                return session.window_quiet_interval(id);
+            }
+        }
+        Some((f64::NEG_INFINITY, f64::INFINITY))
+    }
+
+    /// Mark whether subsequent scroll reports come from active user interaction.
+    pub fn set_scroll_interactive(&mut self, _active: bool) {}
+
+    /// Live views renewed in place by row rebinding since the previous read.
+    /// The incremental core retires and creates row slots rather than rebinding in place.
+    pub fn take_renewed_views(&mut self) -> Vec<u32> {
+        Vec::new()
+    }
+
+    #[cfg(exact_native)]
+    pub fn key_payload_bound(
+        &self,
+    ) -> Option<fn(exact_scene::NativeEvent, usize) -> Result<(), &'static str>> {
+        None
+    }
+
+    #[cfg(exact_native)]
+    pub fn native_decision(&self) -> exact_scene::NativeDecision {
+        exact_scene::NativeDecision::default()
+    }
+
+    #[cfg(exact_native)]
+    pub fn live_alert_target(&self, target: Target) -> bool {
+        self.scene
+            .snapshot()
+            .item(target.node)
+            .is_some_and(|item| item.node.generation == target.generation)
+    }
+
     fn scroll(
         &mut self,
         node: u32,

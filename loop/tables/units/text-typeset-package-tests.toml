@@ -1,0 +1,8 @@
+check = "cargo test -p exact-text-typeset"
+measured_ms = 400
+budget_ms = 800
+readings_ms = [400, 375, 380, 358, 378]
+
+gate = true
+
+package = "exact-text-typeset"

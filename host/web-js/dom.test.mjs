@@ -200,46 +200,46 @@ component App
     label = "c"
   view
     column
-      select value=pick change=choose testId="plain"
+      select value=pick change=choose testId="plain" aria-label="Label choices"
         option "a"
         option "b"
-      select value=pick change=choose testId="valued"
+      select value=pick change=choose testId="valued" aria-label="Value choices"
         option "b" value="a"
         option "B" value="b"
-      select value="b c" testId="spaces"
+      select value="b c" testId="spaces" aria-label="Spaced choices"
         option "a"
         option
           text "  b\\t"
           text " c\\n "
-      select value=pick testId="empty"
+      select value=pick testId="empty" aria-label="Alternate choices"
         option "a"
         option "b" value=""
         option "b"
-      select value="b" testId="duplicate"
+      select value="b" testId="duplicate" aria-label="Repeated choices"
         option "First" value="b"
         option "b"
-      select value="" testId="empty-label"
+      select value="" testId="empty-label" aria-label="Label choices with a blank"
         option "a"
-        option ""
-      select value="" testId="empty-value"
+        option "" aria-label="Blank choice"
+      select value="" testId="empty-value" aria-label="Value choices with a blank"
         option "a"
         option "B" value=""
-      select value="b\u00a0c" testId="nbsp"
+      select value="b\u00a0c" testId="nbsp" aria-label="Unbroken choices"
         option "a"
         option "b\u00a0c"
-      select multiple=true value="a" testId="multiple-label"
+      select multiple=true value="a" testId="multiple-label" aria-label="Multiple labels"
         option "a"
         option "b"
-      select multiple=true value="a" testId="multiple-value"
+      select multiple=true value="a" testId="multiple-value" aria-label="Multiple values"
         option "A" value="a"
         option "B" value="b"
-      select value=pick testId="bound"
+      select value=pick testId="bound" aria-label="Bound choices"
         option "a"
         option label value=pick testId="bound-option"
-      select value="b" text-transform="uppercase" testId="uppercase"
+      select value="b" text-transform="uppercase" testId="uppercase" aria-label="Uppercase choices"
         option "a"
         option "b"
-      select value="bc" testId="mixed"
+      select value="bc" testId="mixed" aria-label="Mixed choices"
         option "a"
         option "b"
           text "c"
@@ -247,7 +247,7 @@ component App
       button "Change label" press=relabel testId="relabel"
       text pick testId="chosen"
 `);
-    const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'caltrain', '--contract', source, '--out', dist, '--render', how], {
+    const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', dir, '--out', dist, '--render', how], {
       cwd: root, env: process.env, stdout: 'pipe', stderr: 'pipe',
     });
     const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
@@ -386,7 +386,7 @@ component Pages
             image "https://example.com/one.png" width=10 alt="1 > 0"
             image "https://example.com/two.png" width=10 alt="second"
 `);
-    const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'caltrain', '--contract', source, '--out', dist, '--render', how], {
+    const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', dir, '--out', dist, '--render', how], {
       cwd: root, env: process.env, stdout: 'pipe', stderr: 'pipe',
     });
     const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);

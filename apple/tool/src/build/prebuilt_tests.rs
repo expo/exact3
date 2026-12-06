@@ -1263,5 +1263,46 @@ fn prebuilt_build_inputs_key_profile_env_and_cargo_configs() {
     assert_ne!(with_ancestor_cfg, with_home_cfg);
 }
 
+#[test]
+fn a_single_usage_description_refusal_is_resident_admission() {
+    let dir = crate::root().join(format!("target/resident-usage-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let _cleanup = Building(dir.clone());
+    let source = dir.join("app.contract");
+    fs::write(
+        &source,
+        include_str!("../../../../contract/cli/tests/fixtures/preflight/recorder.contract"),
+    )
+    .unwrap();
+    let plan = contract::compile_path(&source).unwrap();
+    let packages: Vec<_> = plan.package_extensions().into_values().collect();
+    fs::write(
+        dir.join("app.json"),
+        serde_json::json!({
+            "app": {"id": "test.record", "name": "Record"},
+            "packages": packages,
+            "grants": ["media.microphone"],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let product = dir.join("product");
+    let result = super::stamp("usage", &product, &source);
+    let Err(Failure::Admission(checks)) = result else {
+        panic!(
+            "expected resident admission refusal, got {:?}",
+            result.err()
+        );
+    };
+    assert_eq!(checks.len(), 1);
+    let error = Failure::Admission(checks).to_string();
+    assert!(
+        error.contains("manifest-usage-description-missing")
+            && error.contains("NSMicrophoneUsageDescription"),
+        "{error}"
+    );
+    assert!(!product.exists());
+}
+
 #[path = "device_inputs_tests.rs"]
 mod device_inputs;

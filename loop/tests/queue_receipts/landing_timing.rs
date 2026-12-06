@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 #[test]
 fn landing_reports_the_largest_wall_costs_and_the_whole() {
     let fixture = LandingFixture::with_inputs(
-        &row("test -s app/src/lib.rs", "cargo build -p app && sleep 0.7"),
+        &row("cargo test -p app --lib app_is_ready -- --exact"),
         |fixture| {
             fixture.write("Cargo.toml", "[workspace]\nmembers = ['app']\nresolver = '2'\n");
             fixture.write(
@@ -15,17 +15,28 @@ fn landing_reports_the_largest_wall_costs_and_the_whole() {
                 "Cargo.lock",
                 FIXTURE_LOCK.split_once("\n[[package]]\nname = \"fixture-loop\"").unwrap().0,
             );
-            for (name, check) in [
-                ("slow-check", "sleep 0.4"),
-                ("medium-check", "sleep 0.18"),
-                ("small-check", "sleep 0.02"),
-            ] {
-                fixture.write(&format!("loop/tables/units/{name}.toml"), &row(check, ""));
+            fixture.write(
+                "app/build.rs",
+                "fn main() {\n    std::thread::sleep(std::time::Duration::from_millis(700));\n}\n",
+            );
+            for (name, delay) in [("slow", 400), ("medium", 180), ("small", 20)] {
+                let path = format!("app/timing/{name}.test.mjs");
+                fixture.write(
+                    &path,
+                    &format!("import {{ test }} from 'bun:test';\ntest('waits', async () => {{ await Bun.sleep({delay}); }});\n"),
+                );
+                fixture.write(
+                    &format!("loop/tables/units/{name}-check.toml"),
+                    &row(&format!("bun test {path}")),
+                );
             }
         },
     );
     let land = |value| {
-        fixture.write("app/src/lib.rs", &format!("pub fn value() -> u8 {{ {value} }}\n"));
+        fixture.write(
+            "app/src/lib.rs",
+            &format!("pub fn value() -> u8 {{ {value} }}\n\n#[test]\nfn app_is_ready() {{\n    assert!(value() >= 2);\n}}\n"),
+        );
         fixture.commit(fixture.root());
         if value == 3 {
             assert_eq!(fixture.qualify()["cost"]["units_run"], 4);
@@ -82,11 +93,9 @@ fn landing_reports_the_largest_wall_costs_and_the_whole() {
     assert_eq!(check(&seeded, &reused), Err("number of timing lines"));
 }
 
-fn row(check: &str, prepare: &str) -> String {
-    let prepare =
-        if prepare.is_empty() { String::new() } else { format!("prepare = {prepare:?}\n") };
+fn row(check: &str) -> String {
     format!(
-        "{prepare}check = {check:?}\npackage = 'app'\ngate = true\nbudget_ms = 100\nmeasured_ms = 50\n"
+        "check = {check:?}\npackage = 'app'\npaths = ['.']\ngate = true\nbudget_ms = 100\nmeasured_ms = 50\n"
     )
 }
 

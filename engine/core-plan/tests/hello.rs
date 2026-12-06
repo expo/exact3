@@ -207,8 +207,8 @@ fn a_button_box_centres_its_content_and_fits_it() {
         let button = layout(&compile(&fitted))[1];
         assert_eq!((button.x, button.width), (x * 64, 16 * 64), "{parent}");
     }
-    let computed = "component App\n  state to = \"/a\"\n  view\n    column\n      link href=to\n        text \"Go\"\n";
-    assert!(keys(computed).contains_key("layout.button-table-item"));
+    let computed = "component App\n  state to = \"/a\"\n  view\n    column\n      link role=\"link\" href=to\n        text \"Go\"\n";
+    assert!(keys(computed).is_empty(), "{:?}", keys(computed));
 }
 
 /// An absolutely positioned box is out of flow and placed at its insets in its

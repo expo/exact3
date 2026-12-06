@@ -9,7 +9,6 @@
 use super::{CompileError, Manifest};
 use contract_syntax::{Expr, File, Node, Span};
 use exact_runner::orientation::{types, ALL};
-use std::path::Path;
 
 /// Every `orientationlock` in `file`: its value as written and whether it
 /// lies inside a `dialog` or popover of its own component.
@@ -55,7 +54,7 @@ fn bound(manifest: &Manifest) -> Option<(u8, String)> {
 
 /// Each `orientationlock` in `file` against the app at `app_root` (only the
 /// top-layer check when there is no manifest).
-pub(super) fn check(file: &File, app_root: Option<&Path>) -> Result<(), Vec<CompileError>> {
+pub(super) fn check_manifest(file: &File, manifest: &Manifest) -> Result<(), Vec<CompileError>> {
     let refusal = |id: &str, message: String, span: Span| CompileError {
         pass: "bake",
         id: id.into(),
@@ -68,14 +67,7 @@ pub(super) fn check(file: &File, app_root: Option<&Path>) -> Result<(), Vec<Comp
     if found.is_empty() {
         return Ok(());
     }
-    let manifest = match app_root.filter(|root| root.join("app.json").is_file()) {
-        Some(root) => Some(
-            Manifest::read(root)
-                .map_err(|message| vec![refusal("app-manifest", message, Span::default())])?,
-        ),
-        None => None,
-    };
-    let bound = manifest.as_ref().and_then(bound);
+    let bound = bound(manifest);
     let mut errors = Vec::new();
     for (value, span, boxed) in found {
         if boxed {

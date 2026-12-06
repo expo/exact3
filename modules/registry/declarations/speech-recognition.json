@@ -61,9 +61,15 @@
           "name": "speech.recognize"
         }
       ],
-      "linkUnit": "exact_pkg_speech_rec_file"
+      "linkUnit": "exact_pkg_speech_rec_file",
+      "usageDescriptions": [
+        "NSSpeechRecognitionUsageDescription"
+      ]
     },
     "microphone": {
+      "androidPermissions": [
+        "android.permission.RECORD_AUDIO"
+      ],
       "grants": [
         {
           "kind": "capability",
@@ -74,7 +80,10 @@
           "name": "media.microphone"
         }
       ],
-      "linkUnit": "exact_pkg_speech_rec_mic"
+      "linkUnit": "exact_pkg_speech_rec_mic",
+      "usageDescriptions": [
+        "NSMicrophoneUsageDescription"
+      ]
     }
   },
   "streams": {

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
@@ -24,7 +24,13 @@ test.each(['js'])('%s document pages defer large answers and recover after evict
   let server, browser;
   try {
     const source = resolve(dir, 'app.contract'), dist = resolve(dir, 'dist');
-    writeFileSync(source, `shape Departure
+    for (const name of ['activities.contract', 'widget.contract']) {
+      copyFileSync(resolve(root, 'apps/caltrain', name), resolve(dir, name));
+    }
+    writeFileSync(source, `use DepartureActivity, DepartureState, ServiceAlertActivity, ServiceAlertState from "./activities.contract"
+use NextTrains, NextTrainsProps from "./widget.contract"
+
+shape Departure
   id: string
   train: number
   service: string

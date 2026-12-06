@@ -29,13 +29,20 @@
   "shapes": {},
   "slices": {
     "core": {
+      "androidPermissions": [
+        "android.permission.READ_CONTACTS",
+        "android.permission.WRITE_CONTACTS"
+      ],
       "grants": [
         {
           "kind": "capability",
           "name": "contacts"
         }
       ],
-      "linkUnit": "exact_pkg_contacts_core"
+      "linkUnit": "exact_pkg_contacts_core",
+      "usageDescriptions": [
+        "NSContactsUsageDescription"
+      ]
     }
   },
   "streams": {},

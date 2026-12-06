@@ -45,6 +45,9 @@
   "shapes": {},
   "slices": {
     "core": {
+      "androidPermissions": [
+        "android.permission.ACCESS_NETWORK_STATE"
+      ],
       "grants": [],
       "linkUnit": "exact_pkg_translation_core"
     }

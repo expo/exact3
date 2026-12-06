@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-keyboard"
+measured_ms = 400
+budget_ms = 800
+readings_ms = [397, 400, 395, 309, 309]
+
+gate = true
+
+package = "exact-pkg-keyboard"

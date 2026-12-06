@@ -828,6 +828,11 @@ fn refused_web_candidate_does_not_expose_an_external_package_path() {
     fs::create_dir_all(app.join("node_modules")).unwrap();
     fs::create_dir(&package).unwrap();
     fs::write(
+        app.join("package.json"),
+        r#"{"dependencies":{"badges":"file:../package"}}"#,
+    )
+    .unwrap();
+    fs::write(
         package.join("package.json"),
         r#"{"name":"badges","version":"1.0.0"}"#,
     )

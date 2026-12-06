@@ -2,7 +2,7 @@ check = "cargo test -p exact-sync-device"
 measured_ms = 4948
 budget_ms = 9900
 readings_ms = [4893, 4948, 4869, 4795, 4855]
-gate = true
+gate = false
 # No package: the package's tests read store/collection/tests/model/counted.rs, and that
 # path's blocking selection has no room for this unit. The hourly rows name the package
 # and declare the file.

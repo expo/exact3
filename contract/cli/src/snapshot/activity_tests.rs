@@ -113,6 +113,7 @@ fn one_activity_plan_has_all_placements_and_no_refresh() {
     entries.insert(
         "train".into(),
         Entry {
+            admission: None,
             declaration: Declaration::Activity(activity()),
             plan: p,
         },

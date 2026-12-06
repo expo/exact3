@@ -106,7 +106,7 @@ fn check_record_array_waits(hosts: &[Option<&str>]) {
     std::fs::create_dir(&app).unwrap();
     std::fs::write(
         app.join("app.json"),
-        r#"{"name":"Rows","app":{"id":"wait-rows","name":"Rows"}}"#,
+        r#"{"name":"Rows","app":{"id":"com.example.wait-rows","name":"Rows"}}"#,
     )
     .unwrap();
     std::fs::write(
@@ -170,7 +170,7 @@ fn check_reordered_fields(hosts: &[Option<&str>]) {
     std::fs::create_dir(&app).unwrap();
     std::fs::write(
         app.join("app.json"),
-        r#"{"name":"Names","app":{"id":"wait-state-schema","name":"Names"}}"#,
+        r#"{"name":"Names","app":{"id":"com.example.wait-state-schema","name":"Names"}}"#,
     )
     .unwrap();
     let original = r#"shape Name

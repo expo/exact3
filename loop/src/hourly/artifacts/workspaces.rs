@@ -12,10 +12,10 @@ pub(crate) struct Workspaces {
     pub mismatched: bool,
 }
 
-fn tracked_path(root: &Path, tracked: &BTreeSet<&str>, text: &str) -> Option<PathBuf> {
-    let path = Path::new(text);
+/// A checkout-relative `Cargo.toml` path, folding `.` and `..` without escaping the checkout.
+pub(crate) fn relative_manifest(text: &str) -> Option<PathBuf> {
     let mut relative = PathBuf::new();
-    for component in path.components() {
+    for component in Path::new(text).components() {
         match component {
             Component::Normal(name) => relative.push(name),
             Component::CurDir => {}
@@ -23,10 +23,12 @@ fn tracked_path(root: &Path, tracked: &BTreeSet<&str>, text: &str) -> Option<Pat
             _ => return None,
         }
     }
-    if relative.file_name()? != "Cargo.toml" || !tracked.contains(relative.to_str()?) {
-        return None;
-    }
-    Some(root.join(relative))
+    (relative.file_name()? == "Cargo.toml").then_some(relative)
+}
+
+fn tracked_path(root: &Path, tracked: &BTreeSet<&str>, text: &str) -> Option<PathBuf> {
+    let relative = relative_manifest(text)?;
+    tracked.contains(relative.to_str()?).then(|| root.join(relative))
 }
 
 fn resolve(
@@ -34,17 +36,18 @@ fn resolve(
     tracked: &BTreeSet<&str>,
     manifest: &str,
     deadline: Option<Instant>,
+    environment: Option<&process::BlockingEnvironment>,
 ) -> Result<Option<PathBuf>, String> {
     let Some(expected) = tracked_path(root, tracked, manifest) else { return Ok(None) };
     let canonical = root.join(manifest).canonicalize();
     if canonical.as_ref().is_ok_and(|path| path != &expected || !path.is_file()) {
         return Ok(None);
     }
-    let text = process::capture(
+    let text = process::capture_blocking(
         root,
         &["cargo", "locate-project", "--workspace", "--manifest-path", manifest],
-        &[],
         deadline,
+        environment,
     )?;
     canonical.map_err(|error| format!("resolve tracked manifest {manifest}: {error}"))?;
     let project: serde_json::Value =
@@ -66,6 +69,7 @@ pub(crate) fn identify(
     root: &Path,
     units: &mut [Unit],
     deadline: Option<Instant>,
+    environment: Option<&process::BlockingEnvironment>,
 ) -> Result<(), String> {
     let candidates: Vec<_> = units
         .iter()
@@ -97,7 +101,7 @@ pub(crate) fn identify(
     let tracked = listing.split_terminator('\0').collect();
     let mut projects = BTreeMap::new();
     for name in names {
-        projects.insert(name, resolve(root, &tracked, name, deadline)?);
+        projects.insert(name, resolve(root, &tracked, name, deadline, environment)?);
     }
     let workspace = |cargo: &super::Cargo| match cargo.manifest.as_deref() {
         Some(manifest) => projects[manifest].as_deref(),

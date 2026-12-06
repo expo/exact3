@@ -3,7 +3,10 @@
 //! compiled into the compiler, and packages found through `node_modules` as
 //! Node finds them.
 
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 /// The modules every app can name without installing anything.
 const BUILTINS: &[(&str, &str)] = &[
@@ -53,6 +56,32 @@ pub(crate) struct Resolved {
     pub(crate) origin: Origin,
 }
 
+impl Resolved {
+    pub(crate) fn read(&self, app: &Path) -> io::Result<String> {
+        if matches!(self.origin, Origin::Pinned(_)) {
+            return read_under(&pinned_declarations(), &self.key);
+        }
+        let root = self
+            .origin
+            .root(app)
+            .ok_or_else(|| exact_filesystem::refuse("built-ins have no source file"))?;
+        read_under(root, &self.key)
+    }
+}
+
+/// The key was resolved within this root. Open each canonical component
+/// through an owned parent so later pathname changes cannot redirect the read.
+pub(crate) fn read_under(root: &Path, key: &Path) -> io::Result<String> {
+    let root_name = root
+        .to_str()
+        .ok_or_else(|| exact_filesystem::refuse("source root must be UTF-8"))?;
+    let relative = key
+        .strip_prefix(root)
+        .map_err(|_| exact_filesystem::refuse("source leaves its authorized root"))?;
+    let directory = exact_filesystem::Directory::root(root_name, false)?;
+    crate::sources::read_relative(directory, relative)
+}
+
 /// A refusal: its id and message; the caller adds the span.
 pub(crate) type Refusal = (&'static str, String);
 
@@ -66,7 +95,18 @@ pub(crate) fn resolve(
     app_root: &Path,
     consulted: &mut Vec<PathBuf>,
 ) -> Result<Resolved, Refusal> {
-    resolve_reading(spec, dir, from, app_root, consulted, &mut None)
+    resolve_within(spec, dir, from, app_root, consulted, false)
+}
+
+pub(crate) fn resolve_within(
+    spec: &str,
+    dir: &Path,
+    from: &Origin,
+    app_root: &Path,
+    consulted: &mut Vec<PathBuf>,
+    bounded: bool,
+) -> Result<Resolved, Refusal> {
+    resolve_reading(spec, dir, from, app_root, consulted, bounded, &mut None)
 }
 
 /// A file a `use` leads to that cannot be read: a file of the importer's
@@ -76,14 +116,15 @@ pub(crate) enum Unreadable {
     Export(String),
 }
 
-/// [`resolve`], setting `unreadable` to the file `spec` leads to when that
-/// file cannot be read, so a refusal can name it.
+/// [`resolve_within`], setting `unreadable` to the file `spec` leads to when
+/// that file cannot be read, so a refusal can name it.
 pub(crate) fn resolve_reading(
     spec: &str,
     dir: &Path,
     from: &Origin,
     app_root: &Path,
     consulted: &mut Vec<PathBuf>,
+    bounded: bool,
     unreadable: &mut Option<Unreadable>,
 ) -> Result<Resolved, Refusal> {
     if spec.starts_with("exact:") {
@@ -131,7 +172,26 @@ pub(crate) fn resolve_reading(
             format!("a built-in module uses only built-ins, not `{spec}`"),
         ));
     }
-    package(spec, dir, consulted, unreadable)
+    let importer = from.root(app_root).unwrap_or(app_root);
+    let boundary = if importer.starts_with(app_root) {
+        app_root
+    } else {
+        importer
+    };
+    let boundary =
+        bounded.then(|| package_boundary(spec, dir, boundary, importer, workspace_root(app_root)));
+    package(spec, dir, consulted, boundary, true, unreadable)
+}
+
+/// Implicit tags are served by a declared package view interface.
+pub(crate) fn resolve_view(
+    spec: &str,
+    app: &Path,
+    consulted: &mut Vec<PathBuf>,
+    bounded: bool,
+) -> Result<Resolved, Refusal> {
+    let boundary = bounded.then(|| package_boundary(spec, app, app, app, workspace_root(app)));
+    package(spec, app, consulted, boundary, false, &mut None)
 }
 
 fn relative(
@@ -227,23 +287,102 @@ fn contract_file(spec: &str, key: &Path, in_package: bool) -> Result<(), Refusal
     }
 }
 
+fn workspace_root(app: &Path) -> Option<&Path> {
+    app.ancestors().skip(1).find(|root| {
+        let manifest = read_under(root, &root.join("package.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        let Some(manifest) = manifest else {
+            return false;
+        };
+        let workspaces = &manifest["workspaces"];
+        let patterns = workspaces
+            .as_array()
+            .or_else(|| workspaces["packages"].as_array());
+        let Some(relative) = app.strip_prefix(root).ok() else {
+            return false;
+        };
+        let options = glob::MatchOptions {
+            require_literal_separator: true,
+            ..Default::default()
+        };
+        let mut included = false;
+        for pattern in patterns
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+        {
+            let (pattern, include) = pattern
+                .strip_prefix('!')
+                .map_or((pattern, true), |p| (p, false));
+            let pattern = pattern
+                .strip_prefix("./")
+                .unwrap_or(pattern)
+                .trim_end_matches('/');
+            if glob::Pattern::new(pattern).is_ok_and(|pat| pat.matches_path_with(relative, options))
+            {
+                included = include;
+            }
+        }
+        included
+    })
+}
+
+fn package_boundary<'a>(
+    spec: &str,
+    dir: &Path,
+    boundary: &'a Path,
+    importer: &Path,
+    workspace: Option<&'a Path>,
+) -> &'a Path {
+    let slashes = usize::from(spec.starts_with('@'));
+    let name = spec
+        .match_indices('/')
+        .nth(slashes)
+        .map_or(spec, |(at, _)| &spec[..at]);
+    workspace
+        .filter(|root| dir.starts_with(root) && member_declares(importer, name))
+        .unwrap_or(boundary)
+}
+
+/// Whether the package at `member`, a canonical directory, declares `name`
+/// in its own `package.json`, in any of its dependency lists.
+pub(crate) fn member_declares(member: &Path, name: &str) -> bool {
+    declared(member, name, Some(member)).is_some()
+}
+
 /// The nearest directory above `dir` whose `package.json` names `name` as a
 /// dependency (exact3's own packages are `workspace:*` ones). The install
-/// itself is watched.
-fn declared(dir: &Path, name: &str) -> Option<serde_json::Value> {
-    dir.ancestors().find_map(|root| {
-        let text = std::fs::read_to_string(root.join("package.json")).ok()?;
-        let manifest = serde_json::from_str::<serde_json::Value>(&text).ok()?;
-        [
-            "dependencies",
-            "devDependencies",
-            "optionalDependencies",
-            "peerDependencies",
-        ]
-        .iter()
-        .find_map(|key| manifest[key].get(name))
-        .cloned()
-    })
+/// itself is watched (`package`).
+fn declared(
+    dir: &Path,
+    name: &str,
+    boundary: Option<&Path>,
+) -> Option<(PathBuf, serde_json::Value)> {
+    dir.ancestors()
+        .take_while(|root| boundary.is_none_or(|bound| root.starts_with(bound)))
+        .find_map(|root| {
+            let path = root.join("package.json");
+            let text = if let Some(bound) = boundary {
+                let path = path.canonicalize().ok()?;
+                if !path.starts_with(bound) {
+                    return None;
+                }
+                read_under(bound, &path).ok()?
+            } else {
+                std::fs::read_to_string(path).ok()?
+            };
+            let manifest = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+            [
+                "dependencies",
+                "devDependencies",
+                "optionalDependencies",
+                "peerDependencies",
+            ]
+            .iter()
+            .find_map(|key| manifest[key].get(name))
+            .map(|version| (root.to_path_buf(), version.clone()))
+        })
 }
 
 /// `@scope/name[/sub]` or `name[/sub]`, found in the nearest `node_modules`
@@ -252,6 +391,8 @@ fn package(
     spec: &str,
     dir: &Path,
     consulted: &mut Vec<PathBuf>,
+    boundary: Option<&Path>,
+    pins: bool,
     unreadable: &mut Option<Unreadable>,
 ) -> Result<Resolved, Refusal> {
     let parts: Vec<&str> = spec.split('/').collect();
@@ -269,27 +410,30 @@ fn package(
     }
     let name = parts[..take].join("/");
     let sub = parts[take..].join("/");
-    let pinned = name.strip_prefix("@exact/").map(|short| {
-        let directory = crate::root::sdk_root().join("modules/registry/declarations");
-        directory.join(format!("{short}.json"))
-    });
-    let workspace = pinned.is_some()
-        && declared(dir, &name).is_some_and(|version| {
-            version
-                .as_str()
-                .is_some_and(|version| version.starts_with("workspace:"))
-        });
-    // Every nearer place an install would win from, watched even when one
-    // farther up resolves: installing there changes what the name means.
+    let pinned = name
+        .strip_prefix("@exact/")
+        .filter(|_| pins)
+        .map(|short| pinned_declarations().join(format!("{short}.json")));
+    // A selected local workspace override may be linked within the app.
+    // Pinned imports without an override do not read package manifests.
+    let ancestors = || {
+        dir.ancestors()
+            .take_while(|root| boundary.is_none_or(|bound| root.starts_with(bound)))
+    };
     let mut nearer = Vec::new();
-    let found = dir
-        .ancestors()
+    let specified = std::cell::LazyCell::new(|| declared(dir, &name, boundary));
+    let found = ancestors()
         .map(|a| a.join("node_modules").join(&name))
         .find(|candidate| {
             let manifest = candidate.join("package.json");
-            let allowed = pinned.is_none() || workspace && candidate.is_symlink();
+            let allowed = pinned.is_none()
+                || candidate.is_symlink()
+                    && specified.as_ref().is_some_and(|(_, version)| {
+                        version
+                            .as_str()
+                            .is_some_and(|version| version.starts_with("workspace:"))
+                    });
             let here = allowed && manifest.is_file();
-
             if !here {
                 nearer.push(manifest);
             }
@@ -297,8 +441,12 @@ fn package(
         });
     if let (None, Some(key)) = (&found, pinned) {
         if sub.is_empty() && key.is_file() {
+            let canonical = key.canonicalize().unwrap_or_else(|_| key.clone());
+            if boundary.is_some() && canonical.parent() != key.parent() {
+                return Err(outside(spec));
+            }
             return Ok(Resolved {
-                key: key.canonicalize().unwrap_or(key),
+                key: canonical,
                 builtin: None,
                 origin: Origin::Pinned(name),
             });
@@ -313,12 +461,12 @@ fn package(
             // Where an install would put it, nearest first, watched so that
             // installing it builds again.
             consulted.extend(
-                dir.ancestors()
+                ancestors()
                     .map(|a| a.join("node_modules").join(&name).join("package.json")),
             );
             // Declared above but never installed (a fresh checkout or
             // worktree): the fix is the install, not adding it again.
-            let message = match declared(dir, &name) {
+            let message = match declared(dir, &name, boundary) {
                 Some(_) => format!(
                     "package `{name}` is declared in an enclosing `package.json` but not installed: run `bun install --frozen-lockfile` in that directory"
                 ),
@@ -341,9 +489,18 @@ fn package(
             format!("{name}/package.json: {e}"),
         )
     })?;
+    if boundary.is_some_and(|bound| !manifest.starts_with(bound)) {
+        let linked = specified.as_ref().and_then(|(at, version)| {
+            let path = version.as_str()?.strip_prefix("file:")?;
+            at.join(path).join("package.json").canonicalize().ok()
+        });
+        if linked.as_deref() != Some(&manifest) {
+            return Err(outside(spec));
+        }
+    }
     consulted.push(manifest.clone());
     let root = manifest.parent().map(Path::to_path_buf).unwrap_or_default();
-    let text = std::fs::read_to_string(&manifest).map_err(|e| {
+    let text = read_under(&root, &manifest).map_err(|e| {
         (
             "contract-use-unreadable",
             format!("{name}/package.json: {e}"),
@@ -413,6 +570,20 @@ fn package(
     })
 }
 
+pub(crate) fn pinned_declarations() -> PathBuf {
+    let sdk = crate::root::sdk_root();
+    sdk.canonicalize()
+        .unwrap_or_else(|_| lexical(&sdk))
+        .join("modules/registry/declarations")
+}
+
+fn outside(spec: &str) -> Refusal {
+    (
+        "contract-use-package-outside",
+        format!("`{spec}` resolves outside the app and pinned declarations; install it inside the app or use the pinned declaration."),
+    )
+}
+
 /// Where a package's design is (LLP 1121 D11): the file its
 /// `package.json`'s `"forma"` names (`named`), else `<name>.forma` beside
 /// its entry (what `exports` maps `.` to, or `index.contract`), where
@@ -476,18 +647,21 @@ fn entry(exports: &serde_json::Value, sub: &str) -> Option<String> {
     } else {
         format!("./{sub}")
     };
+    export(exports, &key).map(str::to_owned)
+}
+
+pub(crate) fn export<'a>(exports: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     let target = match exports {
-        serde_json::Value::String(_) if sub.is_empty() => Some(exports),
-        serde_json::Value::Object(map) if map.keys().any(|k| k.starts_with('.')) => map.get(&key),
-        serde_json::Value::Object(_) if sub.is_empty() => Some(exports),
+        serde_json::Value::Object(map) if map.keys().any(|k| k.starts_with('.')) => map.get(key),
+        _ if key == "." => Some(exports),
         _ => None,
     }?;
     condition(target)
 }
 
-fn condition(target: &serde_json::Value) -> Option<String> {
+fn condition(target: &serde_json::Value) -> Option<&str> {
     match target {
-        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::String(s) => Some(s),
         serde_json::Value::Object(map) => ["contract", "default"]
             .iter()
             .filter_map(|c| map.get(*c))

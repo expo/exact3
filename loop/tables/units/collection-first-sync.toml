@@ -3,7 +3,7 @@ measured_ms = 1152
 budget_ms = 2400
 readings_ms = [1152, 1079, 1121, 1041, 1073]
 
-gate = true
+gate = false
 paths = [
   "store/collection",
   "store/collection-api",

@@ -34,6 +34,10 @@ impl App {
         path
     }
 
+    fn grant(&self, packages: &[&str], grants: &[&str]) {
+        self.write("app.json", &json!({"app": {"id": "example.modules", "name": "Modules"}, "packages": packages, "grants": grants}).to_string());
+    }
+
     fn run(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_contract"))
             .arg("build")
@@ -151,6 +155,10 @@ component App
 #[test]
 fn clipboard_operations_compile_record_slice_and_run_on_hostless_runner() {
     let app = App::new("clipboard");
+    app.grant(
+        &["@exact/clipboard"],
+        &["clipboard.read", "clipboard.write"],
+    );
     let path = app.write("app.contract", CLIPBOARD_APP);
     let errs = diagnostics(&app.run(&["app.contract", "--json", "-o", "app.plan"]), 0);
     assert!(errs.is_empty(), "{errs:?}");
@@ -250,6 +258,7 @@ fn network_wire_types(plan: &exact_plan::Plan) -> (Vec<String>, bool) {
 #[test]
 fn device_operations_compile_with_shapes_enums_optionals_and_run_on_double() {
     let app = App::new("device");
+    app.grant(&["@exact/device"], &[]);
     let path = app.write(
         "app.contract",
         r#"use getInfo, getNetwork, DeviceInfo, NetworkState from "@exact/device"
@@ -531,6 +540,10 @@ fn five_named_refusals_for_first_party_packages() {
     );
 
     // 2. Operation the package does not declare.
+    app.grant(
+        &["@exact/clipboard"],
+        &["clipboard.read", "clipboard.write"],
+    );
     app.write(
         "r2_unknown_op.contract",
         "use bogusOp from \"@exact/clipboard\"\ncomponent App\n  view\n    text \"x\"\n",
@@ -581,6 +594,7 @@ fn five_named_refusals_for_first_party_packages() {
     );
 
     // 4a. Stream used from Contract.
+    app.grant(&["@exact/device"], &[]);
     app.write(
         "r4a_stream.contract",
         "use networkChanges from \"@exact/device\"\ncomponent App\n  view\n    text \"x\"\n",
@@ -599,6 +613,7 @@ fn five_named_refusals_for_first_party_packages() {
     );
 
     // 4b. View used from Contract.
+    app.grant(&["@exact/webview"], &[]);
     app.write(
         "r4b_view.contract",
         "use WebView from \"@exact/webview\"\ncomponent App\n  view\n    text \"x\"\n",
@@ -617,6 +632,7 @@ fn five_named_refusals_for_first_party_packages() {
     );
 
     // 5. Target refusal (`@exact/local-auth` refused on `web`, accepted on `ios`).
+    app.write("app.json", r#"{"app":{"id":"example.auth","name":"Auth"},"packages":["@exact/local-auth"],"grants":["local-auth"],"apple":{"permissions":{"NSFaceIDUsageDescription":"Unlock the vault."}}}"#);
     let auth_path = app.write(
         "r5_local_auth.contract",
         r#"use authenticate from "@exact/local-auth"
@@ -761,6 +777,7 @@ fn dependency_graph_excludes_all_62_package_crates_from_contract_session_and_app
 #[test]
 fn optional_wire_result_cannot_be_bound_as_a_record_in_contract() {
     let app = App::new("optional-result");
+    app.grant(&["@exact/app-icon"], &[]);
     app.write(
         "valid.contract",
         r#"use getIcon from "@exact/app-icon"
@@ -813,6 +830,7 @@ component App
     text value
 "#,
     );
+    app.grant(&["legacy"], &[]);
     assert!(diagnostics(
         &app.run(&[
             "app.contract",
@@ -837,6 +855,10 @@ component App
 #[test]
 fn clipboard_uses_the_checkout_pin_unless_a_workspace_explicitly_overrides_it() {
     let app = App::new("pin-authority");
+    app.grant(
+        &["@exact/clipboard"],
+        &["clipboard.read", "clipboard.write"],
+    );
     app.write("app.contract", CLIPBOARD_APP);
     let manifest = r#"{"name":"@exact/clipboard","exports":"./exact.json"}"#;
     let override_decl = r#"{"kind":"interface","name":"@exact/clipboard","names":[{"source":"workspaceOnly","answers":"string"}]}"#;
@@ -883,6 +905,10 @@ fn clipboard_uses_the_checkout_pin_unless_a_workspace_explicitly_overrides_it() 
     );
     app.write("nested/app.contract", CLIPBOARD_APP);
     app.write(
+        "nested/app.json",
+        &std::fs::read_to_string(app.0.join("app.json")).unwrap(),
+    );
+    app.write(
         "nested/package.json",
         r#"{"dependencies":{"@exact/clipboard":"1.0.0"}}"#,
     );
@@ -921,14 +947,32 @@ component App
 "#
         )
     };
+    let declare = |source: &str| {
+        if source.contains("@exact/background") {
+            app.grant(&["@exact/background"], &["background.sync"]);
+        } else {
+            app.grant(&["@exact/notifications"], &["notifications.deliver"]);
+        }
+    };
     for (source, rule) in [
         (sync("15000.5"), "signed integer"),
         (sync("-1"), "at least 15000"),
         (remind(&"é".repeat(65), '"'), "128 UTF-8 bytes"),
         (remind(&"é".repeat(65), '`'), "128 UTF-8 bytes"),
     ] {
+        declare(&source);
         app.write("app.contract", &source);
-        let errors = diagnostics(&app.run(&["app.contract", "--json", "-o", "out.plan"]), 1);
+        let errors = diagnostics(
+            &app.run(&[
+                "app.contract",
+                "--json",
+                "--target",
+                "ios",
+                "-o",
+                "out.plan",
+            ]),
+            1,
+        );
         assert!(
             errors.iter().any(|e| e["id"] == "contract-module-bound"
                 && e["message"].as_str().unwrap().contains(rule)),
@@ -941,8 +985,11 @@ component App
         remind(&"é".repeat(64), '"'),
         remind(&"é".repeat(64), '`'),
     ] {
+        declare(&source);
         app.write("app.contract", &source);
-        assert!(diagnostics(&app.run(&["app.contract", "--json"]), 0).is_empty());
+        assert!(
+            diagnostics(&app.run(&["app.contract", "--json", "--target", "ios"]), 0).is_empty()
+        );
     }
 }
 
@@ -951,13 +998,15 @@ fn a_targeted_watch_entry_checks_the_selected_plan_before_writing() {
     let app = App::new("watch-target");
     app.write(
         "app.json",
-        r#"{"app":{"id":"example.watch","name":"Watch"},"watch":{"source":"watch.contract","component":"App"}}"#,
+        r#"{"app":{"id":"example.watch","name":"Watch"},"host":{"ios":{}},"watch":{"source":"watch.contract","component":"App"},"packages":["@exact/local-auth"],"grants":["local-auth"],"apple":{"permissions":{"NSFaceIDUsageDescription":"Unlock on demand."}}}"#,
     );
     app.write("app.contract", "component App\n  view\n    text \"app\"\n");
     app.write(
         "watch.contract",
         include_str!("fixtures/standard_modules/local-auth.contract"),
     );
+    let primary = diagnostics(&app.run(&["app.contract", "--target", "web", "--json"]), 1);
+    assert!(contract::preflight(&app.0, None).is_ok());
     let errors = diagnostics(
         &app.run(&[
             "app.contract",
@@ -971,12 +1020,10 @@ fn a_targeted_watch_entry_checks_the_selected_plan_before_writing() {
         ]),
         1,
     );
+    assert_eq!(errors, primary);
     assert_eq!(errors[0]["id"], "contract-module-target-unsupported");
-    assert_eq!(errors[0]["line"], 2);
-    assert!(errors[0]["file"]
-        .as_str()
-        .unwrap()
-        .ends_with("watch.contract"));
+    assert_eq!(errors[0]["pointer"], "/packages/0");
+    assert!(errors[0]["file"].as_str().unwrap().ends_with("app.json"));
     assert!(errors[0]["message"]
         .as_str()
         .unwrap()
@@ -1049,14 +1096,7 @@ export const read = () => readText();
         .iter()
         .map(|row| (with.str(row.package), with.str(row.declared)))
         .collect();
-    assert_eq!(
-        rows,
-        vec![
-            ("@exact/clipboard", "readText"),
-            ("@exact/clipboard", "writeHtml"),
-            ("@exact/clipboard", "writeText")
-        ]
-    );
+    assert_eq!(rows, [("@exact/clipboard", "readText")]);
     assert_eq!(
         contract::reached_module_slices(&with),
         vec![("@exact/clipboard".into(), "core".into())]

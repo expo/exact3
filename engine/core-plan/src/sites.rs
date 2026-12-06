@@ -89,15 +89,11 @@ pub(super) fn literal_prop(p: &Plan, node: &exact_plan::NodesRow, prop: PropId) 
         .and_then(|b| crate::direct(p.code(b.expr), Opcode::Str))
         .map(StrId)
 }
-/// A pressable with no destination declared: a button box. One whose destination is
-/// computed is decided at run time and is refused.
+/// A pressable that may lay out as a button box: any pressable without a literal
+/// destination. One with a computed destination starts as a button box and switches to
+/// `LayoutKind::Link` whenever `href` is set.
 pub fn button_box(p: &Plan, n: &exact_plan::NodesRow) -> bool {
-    n.node_type == NodeType::Pressable as u8
-        && !n
-            .bindings
-            .iter()
-            .map(|id| p.binding(id))
-            .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Href as u16)
+    n.node_type == NodeType::Pressable as u8 && literal_prop(p, n, PropId::Href).is_none()
 }
 pub(super) fn button(p: &Plan, n: &exact_plan::NodesRow) -> bool {
     n.node_type == NodeType::Control as u8
@@ -235,7 +231,7 @@ pub(super) fn clip_axes(p: &Plan, n: &exact_plan::NodesRow) -> [bool; 2] {
 
 /// The kind a node mounts as, before a text binding is read: a native button, a
 /// button box, or the kind its node type lowers to.
-pub(super) fn selected_layout_kind<const LISTS: bool>(
+pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
     p: &Plan,
     n: &exact_plan::NodesRow,
 ) -> Option<LayoutKind> {
@@ -251,7 +247,9 @@ pub(super) fn selected_layout_kind<const LISTS: bool>(
     let key = super::ordinal("node", catalog::NODES, n.node_type.into());
     let rule = crate::support::lookup(&key)
         .or_else(|| {
-            if p.surface == "terminal" && key == "node.Image" {
+            if (p.surface == "terminal" || crate::IMAGE_NODES || ROWS & crate::IMAGES != 0)
+                && key == "node.Image"
+            {
                 Some(crate::support::Lower::Node(LayoutKind::Container))
             } else {
                 None

@@ -3,7 +3,7 @@ measured_ms = 708
 budget_ms = 1500
 readings_ms = [708, 661, 582, 595, 602]
 
-gate = true
+gate = false
 
 paths = ["store/file-host/INTERFACE.md", "store/file-host/src", "store/file-host/tests/native", "store/file-host/tests/fixtures/format-2", "store/web/src/native", "store/reader/src/native.rs"]
 

@@ -2,6 +2,7 @@
 //!
 //! All session state lives inside the `Session` pointed to by the `jlong` handle (P12).
 
+use crate::gestures::HybridGestureSession;
 use crate::{AndroidMeasure, Session};
 use exact_engine_api::{Metrics, SafeAreaInsets, Viewport};
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -13,13 +14,17 @@ type JByte = i8;
 type JInt = i32;
 type JLong = i64;
 type JFloat = f32;
+type JDouble = f64;
 type JSize = i32;
 type JObject = *mut c_void;
 type JClass = JObject;
 type JString = JObject;
 type JArray = JObject;
 type JByteArray = JArray;
+type JIntArray = JArray;
+type JLongArray = JArray;
 type JFloatArray = JArray;
+type JDoubleArray = JArray;
 type JObjectArray = JArray;
 type JMethodId = *mut c_void;
 
@@ -53,12 +58,16 @@ const FN_GET_ARRAY_LENGTH: usize = 171;
 const FN_NEW_OBJECT_ARRAY: usize = 172;
 const FN_SET_OBJECT_ARRAY_ELEMENT: usize = 174;
 const FN_NEW_BYTE_ARRAY: usize = 176;
+const FN_NEW_INT_ARRAY: usize = 179;
 const FN_NEW_FLOAT_ARRAY: usize = 181;
 const FN_GET_BYTE_ARRAY_ELEMENTS: usize = 184;
 const FN_RELEASE_BYTE_ARRAY_ELEMENTS: usize = 192;
+const FN_GET_LONG_ARRAY_REGION: usize = 204;
 const FN_GET_FLOAT_ARRAY_REGION: usize = 205;
 const FN_SET_BYTE_ARRAY_REGION: usize = 208;
+const FN_SET_INT_ARRAY_REGION: usize = 211;
 const FN_SET_FLOAT_ARRAY_REGION: usize = 213;
+const FN_SET_DOUBLE_ARRAY_REGION: usize = 214;
 const FN_GET_JAVA_VM: usize = 219;
 
 // JNIInvokeInterface function table indices.
@@ -596,4 +605,193 @@ pub unsafe extern "C" fn Java_exact_android_Native_destroy(
     if handle != 0 {
         drop(Box::from_raw(handle as *mut Session));
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureCreate(
+    _env: JNIEnv,
+    _class: JClass,
+    scaled_touch_slop_dp: JDouble,
+) -> JLong {
+    Box::into_raw(Box::new(HybridGestureSession::new(scaled_touch_slop_dp))) as JLong
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureDestroy(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) {
+    if handle != 0 {
+        drop(Box::from_raw(handle as *mut HybridGestureSession));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureRegisterDsl(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    node_id: JLong,
+    dsl: JString,
+) -> JInt {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut HybridGestureSession);
+    let spec = read_jstring(env, dsl);
+    session.register_dsl(node_id as u64, &spec) as JInt
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureScrollArbitration(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    gesture_id: JInt,
+    scroller_axes: JInt,
+) -> JInt {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &*(handle as *const HybridGestureSession);
+    session.scroll_arbitration(gesture_id as u32, scroller_axes as u32) as JInt
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureStepPointer(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    pointer_id: JInt,
+    phase: JInt,
+    x: JDouble,
+    y: JDouble,
+    time_s: JDouble,
+    leading_edge: JDouble,
+    trailing_edge: JDouble,
+    hit_nodes: JLongArray,
+) -> JInt {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut HybridGestureSession);
+    let mut hit_u64 = Vec::new();
+    if !hit_nodes.is_null() {
+        let len_fn: extern "C" fn(JNIEnv, JArray) -> JSize =
+            std::mem::transmute(env_fn(env, FN_GET_ARRAY_LENGTH));
+        let len = len_fn(env, hit_nodes);
+        if len > 0 {
+            let mut raw = vec![0i64; len as usize];
+            let get: extern "C" fn(JNIEnv, JLongArray, JSize, JSize, *mut JLong) =
+                std::mem::transmute(env_fn(env, FN_GET_LONG_ARRAY_REGION));
+            get(env, hit_nodes, 0, len, raw.as_mut_ptr());
+            hit_u64 = raw.into_iter().map(|n| n as u64).collect();
+        }
+    }
+    session.step_pointer(
+        pointer_id as u32,
+        phase as u32,
+        x,
+        y,
+        time_s,
+        leading_edge,
+        trailing_edge,
+        &hit_u64,
+    ) as JInt
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureAdvance(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    now_s: JDouble,
+) -> JInt {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut HybridGestureSession);
+    session.advance(now_s) as JInt
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureDetachNode(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    node_id: JLong,
+) {
+    if handle != 0 {
+        let session = &mut *(handle as *mut HybridGestureSession);
+        session.detach_node(node_id as u64);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureSampleTransform(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    node_id: JLong,
+    now_s: JDouble,
+    out5: JDoubleArray,
+) -> JBoolean {
+    if handle == 0 || out5.is_null() {
+        return 0;
+    }
+    let session = &mut *(handle as *mut HybridGestureSession);
+    let (vals, active) = session.sample_transform(node_id as u64, now_s);
+    let set: extern "C" fn(JNIEnv, JDoubleArray, JSize, JSize, *const JDouble) =
+        std::mem::transmute(env_fn(env, FN_SET_DOUBLE_ARRAY_REGION));
+    set(env, out5, 0, 5, vals.as_ptr());
+    u8::from(active)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureHandoffBounds(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    node_id: JLong,
+    out2: JDoubleArray,
+) -> JBoolean {
+    if handle == 0 || out2.is_null() {
+        return 0;
+    }
+    let session = &*(handle as *const HybridGestureSession);
+    let Some((lo, hi)) = session.handoff_bounds(node_id as u64) else {
+        return 0;
+    };
+    let pair = [lo, hi];
+    let set: extern "C" fn(JNIEnv, JDoubleArray, JSize, JSize, *const JDouble) =
+        std::mem::transmute(env_fn(env, FN_SET_DOUBLE_ARRAY_REGION));
+    set(env, out2, 0, 2, pair.as_ptr());
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureTakeHaptics(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) -> JIntArray {
+    if handle == 0 {
+        return ptr::null_mut();
+    }
+    let session = &mut *(handle as *mut HybridGestureSession);
+    let codes = session.take_haptics();
+    if codes.is_empty() {
+        return ptr::null_mut();
+    }
+    let mk: extern "C" fn(JNIEnv, JSize) -> JIntArray =
+        std::mem::transmute(env_fn(env, FN_NEW_INT_ARRAY));
+    let arr = mk(env, codes.len() as JSize);
+    if !arr.is_null() {
+        let set: extern "C" fn(JNIEnv, JIntArray, JSize, JSize, *const JInt) =
+            std::mem::transmute(env_fn(env, FN_SET_INT_ARRAY_REGION));
+        set(env, arr, 0, codes.len() as JSize, codes.as_ptr());
+    }
+    arr
 }

@@ -94,6 +94,7 @@ fn check_app(
             &manifest,
             capture,
             None,
+            None,
             |name, entry, mapped| {
                 let check = Check::with_render_bindings(&entry.plan, render_bindings);
                 let mut report = summarize(&entry.plan, &check);

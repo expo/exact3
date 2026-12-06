@@ -789,6 +789,7 @@ fn refresh_checks_distinguish_pending_sources_and_result_mismatches() {
     let entries = std::collections::BTreeMap::from([(
         "next-trains".into(),
         Entry {
+            admission: None,
             declaration: Declaration::Widget(widget()),
             plan,
         },
@@ -1435,4 +1436,50 @@ fn a_configuration_is_read_fills_its_defaults_and_refuses_with_an_edit() {
         errors.iter().any(|e| e.id == "snapshot-props-name"),
         "{errors:?}"
     );
+}
+
+#[test]
+fn a_widget_icon_uses_the_admitted_manifest() {
+    let app = std::env::temp_dir().join(format!("exact-widget-manifest-{}", std::process::id()));
+    std::fs::create_dir_all(app.join(".shells")).unwrap();
+    let result = std::panic::catch_unwind(|| {
+        let authored = json!({
+            "app": {"id": "example.widget", "name": "Widget"},
+            "host": {"ios": {}},
+            "widgets": [{"kind": "card", "title": "Card", "description": "A card",
+                "families": ["systemSmall"], "component": "Card", "props": "Props",
+                "preview": {"title": "Card"}, "refresh": "refreshCard"}]
+        });
+        let mut stale = authored.clone();
+        stale["host"]["web"] = json!({});
+        for (file, value) in [("app.json", authored), (".shells/app.json", stale)] {
+            std::fs::write(app.join(file), value.to_string()).unwrap();
+        }
+        std::fs::write(app.join(".shells/app-source.sha256"), "none\n").unwrap();
+        std::fs::write(
+            app.join("app.contract"),
+            source(
+                "    column\n      text title\n      image \"symbol:icon.share\"",
+                "",
+                "",
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            app.join("app.forma"),
+            "forma widget\n\nicons\n  icon.share = icon(sf \"square.and.arrow.up.circle\")\n",
+        )
+        .unwrap();
+        let (_, plans) = compile_entries_for_build(&app, "card", Some("ios")).unwrap();
+        let plans = plans.unwrap();
+        assert!(plans["card"]
+            .plan
+            .strings
+            .iter()
+            .any(|s| s.contains("square.and.arrow.up.circle")));
+    });
+    std::fs::remove_dir_all(app).unwrap();
+    if let Err(error) = result {
+        std::panic::resume_unwind(error);
+    }
 }

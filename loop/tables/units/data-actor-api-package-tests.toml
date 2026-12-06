@@ -1,0 +1,8 @@
+check = "cargo test -p exact-data-actor-api"
+measured_ms = 247
+budget_ms = 500
+readings_ms = [237, 241, 243, 247, 236]
+
+gate = true
+
+package = "exact-data-actor-api"

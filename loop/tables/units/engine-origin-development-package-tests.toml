@@ -1,0 +1,8 @@
+check = "cargo test -p exact-engine-origin-development"
+measured_ms = 338
+budget_ms = 700
+readings_ms = [332, 332, 330, 338, 331]
+
+gate = true
+
+package = "exact-engine-origin-development"

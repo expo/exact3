@@ -524,6 +524,178 @@ fn run_observed_with(
     })
 }
 
+pub(crate) struct BlockingEnvironment {
+    path: std::ffi::OsString,
+    toolchain: std::ffi::OsString,
+}
+
+impl BlockingEnvironment {
+    pub(crate) fn resolve(root: &Path, deadline: Option<Instant>) -> Result<Self, String> {
+        let pinned = if let Some(text) = crate::units::read(root, "rust-toolchain.toml")? {
+            let table: toml::Value =
+                text.parse().map_err(|e| format!("rust-toolchain.toml: {e}"))?;
+            let channel = table
+                .get("toolchain")
+                .and_then(|toolchain| toolchain.get("channel"))
+                .and_then(toml::Value::as_str)
+                .ok_or("rust-toolchain.toml: declare toolchain.channel")?;
+            Some(channel.to_owned())
+        } else {
+            crate::units::read(root, "rust-toolchain")?
+        };
+        let mut args = vec!["rustup", "which", "cargo"];
+        if let Some(channel) = &pinned {
+            args.extend(["--toolchain", channel.trim()]);
+        }
+        let cargo = capture(root, &args, &[], deadline)
+            .map_err(|e| format!("{e}; install the pinned toolchain with rustup"))?;
+        let cargo = Path::new(cargo.trim());
+        let bin = cargo
+            .parent()
+            .filter(|_| cargo.is_absolute() && cargo.is_file())
+            .ok_or("rustup which cargo did not resolve the pinned Cargo executable")?;
+        let toolchain = bin
+            .parent()
+            .and_then(Path::file_name)
+            .ok_or("rustup which cargo returned no toolchain directory")?
+            .to_owned();
+        let inherited_path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::join_paths(
+            std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&inherited_path)),
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(Self { path, toolchain })
+    }
+
+    fn apply(&self, command: &mut Command) {
+        command
+            .env("PATH", &self.path)
+            .env("RUSTUP_TOOLCHAIN", &self.toolchain)
+            .env("NO_COLOR", "1")
+            .env_remove("FORCE_COLOR");
+        for (name, _) in std::env::vars_os() {
+            if scrubbed(&name.to_string_lossy()) {
+                command.env_remove(name);
+            }
+        }
+    }
+
+    pub(crate) fn shell(
+        &self,
+        root: &Path,
+        check: &str,
+        deadline: Instant,
+    ) -> Result<Output, String> {
+        let mut command = Command::new("sh");
+        command.args(["-c", check]).current_dir(root);
+        self.apply(&mut command);
+        run_until(command, || Instant::now() >= deadline, true)
+    }
+}
+
+/// Caller settings that change what a blocking check compiles, documents or runs, or how its
+/// output reads.
+pub(crate) fn scrubbed(name: &str) -> bool {
+    matches!(
+        name,
+        "RUSTFLAGS"
+            | "CARGO_ENCODED_RUSTFLAGS"
+            | "CARGO_BUILD_RUSTFLAGS"
+            | "RUSTDOCFLAGS"
+            | "CARGO_ENCODED_RUSTDOCFLAGS"
+            | "RUSTC"
+            | "RUSTDOC"
+            | "CARGO_BUILD_TARGET"
+            | "RUST_TEST_NOCAPTURE"
+    ) || [
+        "RUSTC_",
+        "RUSTDOC_",
+        "CARGO_BUILD_RUSTC",
+        "CARGO_BUILD_RUSTDOC",
+        "CARGO_PROFILE_",
+        "CARGO_TERM_",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
+        || name.starts_with("CARGO_TARGET_")
+            && ["_RUSTFLAGS", "_RUSTDOCFLAGS", "_RUNNER"].iter().any(|end| name.ends_with(end))
+}
+
+/// The Cargo configuration files a command in `root` reads outside the repository's inputs:
+/// `.cargo/config` (preferred when present) or `.cargo/config.toml` in `root` and each ancestor,
+/// then in `$CARGO_HOME` (`$HOME/.cargo` when unset), and every file their `include` entries name.
+/// Their digest is one of the receipt's tools, so a run under one caller configuration is never
+/// reused under another, and the gate samples it again before it records a pass.
+pub(crate) fn cargo_configuration(root: &Path) -> Result<String, String> {
+    let home = std::env::var_os("CARGO_HOME").map(|home| root.join(home)).or_else(|| {
+        std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".cargo"))
+    });
+    configuration_digest(root, home.as_deref())
+}
+
+pub(crate) fn configuration_digest(root: &Path, home: Option<&Path>) -> Result<String, String> {
+    let directories = root.ancestors().map(|directory| directory.join(".cargo"));
+    let (mut files, mut seen) = (Vec::new(), std::collections::BTreeSet::new());
+    for directory in directories.chain(home.map(Path::to_path_buf)) {
+        if let Some(path) = ["config", "config.toml"]
+            .into_iter()
+            .map(|name| directory.join(name))
+            .find(|path| std::fs::metadata(path).is_ok())
+        {
+            configuration_file(&path, &mut seen, &mut files)?;
+        }
+    }
+    if files.is_empty() {
+        return Ok("none".into());
+    }
+    Ok(crate::tree::digest(
+        files.iter().flat_map(|(tag, path, bytes)| [*tag, path.as_bytes(), bytes.as_slice()]),
+    ))
+}
+
+/// One configuration file, then each file its `include` names, relative to its directory:
+/// a path, a list of paths, or a list of tables with a `path`. Each file's logical path is
+/// recorded before deduplicating reads by resolved path, so an alias to an already-seen file
+/// still changes the digest while an include cycle ends.
+fn configuration_file(
+    path: &Path,
+    seen: &mut std::collections::BTreeSet<std::path::PathBuf>,
+    files: &mut Vec<(&'static [u8], String, Vec<u8>)>,
+) -> Result<(), String> {
+    // As for Cargo, a path whose metadata cannot be read is absent.
+    let Ok(resolved) = std::fs::metadata(path).and_then(|_| path.canonicalize()) else {
+        return Ok(());
+    };
+    let logical = path.to_string_lossy().into_owned();
+    if !seen.insert(resolved.clone()) {
+        files.push((b"seen", logical, resolved.to_string_lossy().into_owned().into_bytes()));
+        return Ok(());
+    }
+    let refusal = |reason: String| {
+        let path = path.display();
+        format!("{path}: {reason}; Cargo reads this configuration, so it must be a readable file")
+    };
+    let bytes = std::fs::read(path).map_err(|e| refusal(e.to_string()))?;
+    let text = std::str::from_utf8(&bytes).map_err(|e| refusal(e.to_string()))?;
+    let table: toml::Table = text.parse().map_err(|e: toml::de::Error| refusal(e.to_string()))?;
+    files.push((b"file", logical, bytes));
+    let named = |item: &toml::Value| match item {
+        toml::Value::String(path) => Some(path.clone()),
+        toml::Value::Table(table) => table.get("path")?.as_str().map(str::to_owned),
+        _ => None,
+    };
+    let includes = match table.get("include") {
+        None => Some(Vec::new()),
+        Some(toml::Value::Array(items)) => items.iter().map(named).collect::<Option<_>>(),
+        Some(item) => named(item).map(|path| vec![path]),
+    }
+    .ok_or_else(|| refusal("include names a path, a list of paths or tables with a path".into()))?;
+    for include in includes {
+        configuration_file(&path.parent().unwrap_or(path).join(include), seen, files)?;
+    }
+    Ok(())
+}
+
 /// Runs a shell command as written, with the inherited environment.
 pub(crate) fn shell(root: &Path, command: &str, deadline: Instant) -> Result<Output, String> {
     shell_until(root, command, || Instant::now() >= deadline)
@@ -587,7 +759,16 @@ pub(crate) fn capture(
     envs: &[(&str, &Path)],
     deadline: Option<Instant>,
 ) -> Result<String, String> {
-    capture_unless(root, args, envs, deadline, || None)
+    capture_unless(root, args, envs, deadline, || None, None)
+}
+
+pub(crate) fn capture_blocking(
+    root: &Path,
+    args: &[&str],
+    deadline: Option<Instant>,
+    environment: Option<&BlockingEnvironment>,
+) -> Result<String, String> {
+    capture_unless(root, args, &[], deadline, || None, environment)
 }
 
 /// `capture`, ended with its process group by a reason `stop` gives while the helper runs.
@@ -597,9 +778,13 @@ pub(crate) fn capture_unless(
     envs: &[(&str, &Path)],
     deadline: Option<Instant>,
     stop: impl Fn() -> Option<String>,
+    environment: Option<&BlockingEnvironment>,
 ) -> Result<String, String> {
     let mut command = Command::new(args[0]);
     command.args(&args[1..]).current_dir(root).envs(envs.iter().map(|(k, v)| (k, v)));
+    if let Some(environment) = environment {
+        environment.apply(&mut command);
+    }
     let expired = || deadline.is_some_and(|d| Instant::now() >= d);
     let output = run_unless(command, expired, stop, false)?;
     if output.timed_out {
@@ -626,134 +811,5 @@ pub(crate) fn program(command: Command, deadline: Instant) -> Result<Output, Str
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    #[test]
-    fn pending_stop_prevents_spawn_and_takes_precedence_over_fast_completion() {
-        let dir = tempfile::tempdir().unwrap();
-        let marker = dir.path().join("ran");
-        let cmd = shell_command(dir.path(), &format!("touch '{}'; echo witness", marker.display()));
-        let mut saw_output = false;
-        let err = observed(
-            cmd,
-            Instant::now() + Duration::from_secs(10),
-            || Some("interrupted: pending".into()),
-            |_| saw_output = true,
-        )
-        .err()
-        .unwrap();
-        assert_eq!(err, "interrupted: pending");
-        assert!(!marker.exists(), "command spawned despite pending stop");
-        assert!(!saw_output, "observe ran despite pending stop");
-
-        // Second case: stop becomes pending after watcher readiness, immediately before spawn.
-        let groups = tempfile::tempdir().unwrap();
-        let calls = AtomicUsize::new(0);
-        let marker = dir.path().join("after-watch");
-        let cmd = shell_command(dir.path(), &format!("touch '{}'; echo witness", marker.display()));
-        let mut saw_output = false;
-        let err = run_observed_with(
-            cmd,
-            || false,
-            || {
-                (calls.fetch_add(1, Ordering::Relaxed) >= 1)
-                    .then(|| "interrupted: during watcher startup".into())
-            },
-            true,
-            |_| saw_output = true,
-            || {
-                #[cfg(unix)]
-                {
-                    Watch::start_with(Some(groups.path()), true)
-                }
-                #[cfg(not(unix))]
-                {
-                    Ok(None)
-                }
-            },
-        )
-        .err()
-        .unwrap();
-        assert_eq!(err, "interrupted: during watcher startup");
-        assert!(!marker.exists(), "command spawned despite interrupt during watcher startup");
-        assert!(!saw_output, "observe ran after pending stop");
-
-        // Third case: deadline expires during watcher startup, immediately before spawn.
-        let exp_calls = AtomicUsize::new(0);
-        let marker = dir.path().join("after-watch-expired");
-        let cmd = shell_command(dir.path(), &format!("touch '{}'; echo witness", marker.display()));
-        let err = run_observed_with(
-            cmd,
-            || exp_calls.fetch_add(1, Ordering::Relaxed) >= 1,
-            || None,
-            true,
-            |_| {},
-            || {
-                #[cfg(unix)]
-                {
-                    Watch::start_with(Some(groups.path()), true)
-                }
-                #[cfg(not(unix))]
-                {
-                    Ok(None)
-                }
-            },
-        )
-        .err()
-        .unwrap();
-        assert!(err.starts_with("budget-exceeded:"), "{err}");
-        assert!(!marker.exists(), "command spawned despite expiry during watcher startup");
-
-        // Fourth case: stop becomes pending after spawn while a fast command exits 0.
-        let calls = AtomicUsize::new(0);
-        let cmd = shell_command(dir.path(), "echo witness");
-        let mut saw_output = false;
-        let err = observed(
-            cmd,
-            Instant::now() + Duration::from_secs(10),
-            || (calls.fetch_add(1, Ordering::Relaxed) >= 2).then(|| "interrupted: late".into()),
-            |_| saw_output = true,
-        )
-        .err()
-        .unwrap();
-        assert_eq!(err, "interrupted: late");
-        assert!(!saw_output, "observe ran after pending stop");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn reap_child_groups_verifies_identity_and_propagates_timeout() {
-        use std::os::unix::process::CommandExt;
-
-        let groups = tempfile::tempdir().unwrap();
-        let mut unrelated = Command::new("sleep");
-        unrelated.arg("300").process_group(0);
-        let mut unrelated = unrelated.spawn().unwrap();
-        let pid = unrelated.id() as i32;
-        let record = groups.path().join(pid.to_string());
-        // Stale record whose token and start time do not match the live unrelated process.
-        std::fs::write(&record, "exact-watch-stale-999\tThu Jan  1 00:00:00 1970\n").unwrap();
-        reap_child_groups_for(groups.path(), Duration::from_secs(2)).unwrap();
-        assert!(!record.exists(), "stale record should be cleared");
-        assert_eq!(
-            unsafe { libc::kill(pid, 0) },
-            0,
-            "reaper signaled an unrelated process whose PID matched a stale record"
-        );
-
-        // With a matching identity and a zero cleanup deadline, reaper fails and retains the record.
-        let started = process_lstart(pid).unwrap();
-        std::fs::write(&record, format!("sleep 300\t{started}\n")).unwrap();
-        let err = reap_child_groups_for(groups.path(), Duration::ZERO).unwrap_err();
-        assert!(err.starts_with("cleanup-failed:"), "{err}");
-        assert!(record.exists(), "live group record must be kept when cleanup times out");
-
-        // With a normal deadline, reaper kills the verified group and removes the record.
-        reap_child_groups_for(groups.path(), Duration::from_secs(5)).unwrap();
-        let _ = unrelated.wait();
-        assert!(!record.exists(), "reaped group record should be removed");
-        assert_ne!(unsafe { libc::kill(-pid, 0) }, 0, "verified group should be dead");
-    }
-}
+#[path = "process_tests.rs"]
+mod tests;

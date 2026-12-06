@@ -1,0 +1,15 @@
+check = "cargo test -p exact-loop --lib -- --exact tests::receipts::disjoint_inputs_invalidate_only_their_reader receipt::tests::receipt_compatibility_is_guarded"
+measured_ms = 2689
+budget_ms = 5400
+readings_ms = [2689, 2437, 2085, 2238, 2261]
+
+gate = true
+
+platform = "linux"
+linux_budget_ms = 5400
+
+package = "exact-loop"
+
+paths = ["loop", "owners.toml"]
+
+reason = "A change invalidates its reader and reuses the other receipt, and a change to what a passing receipt means, in its key, admission, completion evidence or blocking environment, must bump the receipt version or restate its digest. The full receipt suite runs hourly."

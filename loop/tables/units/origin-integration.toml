@@ -1,0 +1,7 @@
+check = "cargo test -p exact-engine-origin"
+
+gate = false
+
+package = "exact-engine-origin"
+
+reason = "Origin collection and engine integration run hourly. The separate device graph check blocks."

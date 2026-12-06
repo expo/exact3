@@ -1,12 +1,12 @@
 check = "cargo test -p exact-loop --lib units::table_checks::blocking_"
-measured_ms = 276
-budget_ms = 600
-readings_ms = [272, 266, 265, 265, 276]
+measured_ms = 1475
+budget_ms = 3000
+readings_ms = [1475, 1429, 1413, 1418, 1419]
 
 gate = true
 
 whole_tables = true
 
-paths = ["loop", "."]
+paths = ["."]
 
-reason = "The tier and pricing refusal fixtures block every change. Revision checks price the real table."
+reason = "The blocking policy and pricing fixtures qualify every source change."

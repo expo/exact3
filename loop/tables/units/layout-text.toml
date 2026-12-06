@@ -55,7 +55,7 @@ readings_ms = [289, 277, 254, 292, 317]
 
 builds = "Preparation builds the library tests and eleven named integration tests of ten layout and text packages in the root workspace's development profile and records their executables in target/layout-text-tests.jsonl; the check runs twenty-two named tests from those executables and compiles nothing."
 exclusive = ["build-directory"]
-gate = true
+gate = false
 paths = [
     "layout/unit",
     "layout/api",

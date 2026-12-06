@@ -94,6 +94,9 @@
   },
   "slices": {
     "local": {
+      "androidPermissions": [
+        "android.permission.POST_NOTIFICATIONS"
+      ],
       "grants": [
         {
           "kind": "capability",

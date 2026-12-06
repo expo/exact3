@@ -327,7 +327,16 @@ pub(crate) fn script(
     if crate::resource::sources::extended(plan) {
         js.push_str(&crate::resource::sources::helpers(plan));
     }
-    js.push_str("function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}}");
+    if routed && !plan.route_guards.is_empty() {
+        js.push_str("function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}routeGuardEnforce();}");
+        js.push_str(&crate::routes::emit_guards(plan)?);
+        js.push_str("function routeGuardEnforce(){const top=routeTop();if(!top)return;const d=routeURL(top[2]+(top[5]?'#'+top[5]:''),true),adm=routeAdmit(d);if(adm.redirected)nav=routeMove('open',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);}");
+        if !startup {
+            js.push_str("routeGuardEnforce();");
+        }
+    } else {
+        js.push_str("function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}}");
+    }
     if visit {
         js.push_str(&crate::routes::visit_runtime(
             &excluded,

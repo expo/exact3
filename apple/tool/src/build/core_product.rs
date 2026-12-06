@@ -40,6 +40,7 @@ impl Own {
 pub(super) struct Selected {
     own: Option<Own>,
     observed: bool,
+    images: bool,
     links: Option<String>,
 }
 
@@ -130,8 +131,14 @@ impl Selected {
         Self {
             own,
             observed,
+            images: false,
             links: None,
         }
+    }
+
+    /// Whether the product builds on the incremental core.
+    pub(super) fn is_core(&self) -> bool {
+        self.own == Some(Own::Core)
     }
 
     /// Whether the product is the pair's second link, which a device build observes.
@@ -181,13 +188,20 @@ impl Selected {
         &mut self,
         plan: &exact_plan::Plan,
         router: bool,
+        images: bool,
         header: &mut String,
         registry: &mut String,
     ) -> Result<()> {
         if self.own != Some(Own::Core) {
             return Ok(());
         }
-        self.links = Some(exact_core_link::emit(plan).map_err(|refusal| {
+        self.images = images;
+        let emitted = if images {
+            exact_core_link::emit_images(plan)
+        } else {
+            exact_core_link::emit(plan)
+        };
+        self.links = Some(emitted.map_err(|refusal| {
             Failure::finding(
                 format!("the incremental core does not admit this plan whole: {refusal}; build it on the current engine"),
                 &FIX,
@@ -199,7 +213,8 @@ impl Selected {
         } else {
             "extension SessionView { func presentEntries() throws {} }\n"
         };
-        *registry = format!("import UIKit\n{OPENS}\n{entries}");
+        let image_shims = if images { CORE_IMAGE_SHIMS } else { "" };
+        *registry = format!("import UIKit\n{OPENS}\n{entries}{image_shims}");
         Ok(())
     }
 
@@ -213,7 +228,7 @@ impl Selected {
         (catalogue, target, piece): (&str, &str, &str),
     ) -> Result<PathBuf> {
         match self.own {
-            Some(_) => archive(out, options, (catalogue, piece), &self.links),
+            Some(_) => archive(out, options, (catalogue, piece), self.images, &self.links),
             None => Ok(prebuilt.join(format!(
                 "{catalogue}/{target}/release/libexact_apple_{piece}.a"
             ))),
@@ -223,6 +238,18 @@ impl Selected {
 
 /// What a core product's host passes where another product passes its link registry.
 const OPENS: &str = "func appLinks(_ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { openAtCreation ? nil : UnsafeMutableRawPointer(bitPattern: 1) }";
+
+/// Core products with images publish `ImageSource` and `ImageStyle` directly through the
+/// primary scene tables, so `ImageHost.swift` reads sources from `exact_snapshot_side_text`
+/// without linking the companion image archive.
+const CORE_IMAGE_SHIMS: &str = "\
+func exact_images_snapshot_source(_ raw: UnsafeRawPointer?, _ id: UInt32, _ count: UnsafeMutablePointer<Int>?) -> UnsafePointer<UInt8>? {
+  exact_snapshot_side_text(raw, SceneTable.imagesource.rawValue, UInt64(id), count)
+}
+func exact_images_sizes(_ session: UnsafeMutableRawPointer?, _ rows: UnsafePointer<ExactSceneNaturalImageSize>?, _ count: Int, _ bytes: UnsafePointer<UInt8>?, _ len: Int) -> Bool {
+  true
+}
+";
 
 /// Map a supported core product piece to its Cargo package and library target name.
 fn package_for(piece: &str) -> Option<(&'static str, &'static str)> {
@@ -236,9 +263,12 @@ fn package_for(piece: &str) -> Option<(&'static str, &'static str)> {
 }
 
 /// Core products support the session, transport, shown, and inputs archives of the
-/// base and typography catalogues, in both release and development builds.
+/// base, typography, native, and admission catalogues, in both release and development builds.
 fn admit(_development: bool, catalogue: &str, piece: &str) -> Result<(&'static str, &'static str)> {
-    if !matches!(catalogue, "rust" | "rust-typography") {
+    if !matches!(
+        catalogue,
+        "rust" | "rust-typography" | "rust-native" | "rust-admission"
+    ) {
         return Err(Failure::finding(
             format!(
                 "a core product's session has no {piece} archive of the {catalogue} catalogue; build this product on the current engine"
@@ -264,7 +294,7 @@ const NO_STD: &str = "exact_core_no_std";
 
 /// Cargo's arguments for one product's session archive: the catalogue's recipe for the
 /// piece, into `directory`; with the generated `links`, the core selected for them.
-/// Minimal release `hello` (`!development && catalogue == "rust" && piece == "session"`)
+/// Minimal release `hello` (`!development && !images && catalogue == "rust" && piece == "session"`)
 /// compiles with `exact_core_no_std` to keep zero std/symbolizer/parser bytes.
 fn recipe(
     directory: &str,
@@ -272,6 +302,7 @@ fn recipe(
     development: bool,
     catalogue: &str,
     piece: &str,
+    images: bool,
     links: Option<&str>,
 ) -> Vec<String> {
     let (package, _) = package_for(piece).expect("admitted core product piece");
@@ -300,12 +331,26 @@ fn recipe(
             "--remap-path-prefix=/rustc/=/rustc/",
         ]);
     }
-    if catalogue == "rust-typography" {
-        flags.extend(["--cfg", "exact_typography"]);
+    match catalogue {
+        "rust-admission" => flags.extend([
+            "--cfg",
+            "exact_typography",
+            "--cfg",
+            "exact_native",
+            "--cfg",
+            "exact_scene_admission",
+        ]),
+        "rust-native" => flags.extend(["--cfg", "exact_typography", "--cfg", "exact_native"]),
+        "rust-typography" => flags.extend(["--cfg", "exact_typography"]),
+        _ if images => flags.extend(["--cfg", "exact_typography"]),
+        _ => {}
+    }
+    if images {
+        flags.extend(["--cfg", "exact_canvas_images"]);
     }
     if let Some(links) = links {
         flags.extend(["--cfg", SELECTS]);
-        if !development && catalogue == "rust" && piece == "session" {
+        if !development && !images && catalogue == "rust" && piece == "session" {
             flags.extend(["--cfg", NO_STD]);
         }
         args.push("--config".into());
@@ -332,19 +377,31 @@ fn archive(
     out: &Path,
     options: Options,
     selected: (&str, &str),
+    images: bool,
     links: &Option<String>,
 ) -> Result<PathBuf> {
     let (_, library) = admit(options.development, selected.0, selected.1)?;
-    let (cargo, args) = command(out, options, selected, links)?;
+    let (cargo, args) = command_with_images(out, options, selected, images, links)?;
     let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
     artifact_archive(&messages, library)
         .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
 }
 
+#[cfg(test)]
 pub(super) fn command(
     out: &Path,
     options: Options,
+    selected: (&str, &str),
+    links: &Option<String>,
+) -> Result<(std::process::Command, Vec<String>)> {
+    command_with_images(out, options, selected, false, links)
+}
+
+fn command_with_images(
+    out: &Path,
+    options: Options,
     (catalogue, piece): (&str, &str),
+    images: bool,
     links: &Option<String>,
 ) -> Result<(std::process::Command, Vec<String>)> {
     admit(options.development, catalogue, piece)?;
@@ -368,6 +425,7 @@ pub(super) fn command(
         options.development,
         catalogue,
         piece,
+        images,
         generated.as_deref(),
     );
     Ok((
@@ -401,7 +459,7 @@ mod tests {
     #[test]
     fn core_products_admit_session_transport_shown_and_inputs_and_refuse_companions() {
         for development in [false, true] {
-            for catalogue in ["rust", "rust-typography"] {
+            for catalogue in ["rust", "rust-typography", "rust-native", "rust-admission"] {
                 for piece in ["session", "transport", "shown", "inputs"] {
                     assert!(
                         admit(development, catalogue, piece).is_ok(),
@@ -411,7 +469,6 @@ mod tests {
             }
         }
         for (development, catalogue, piece, lacks) in [
-            (false, "rust-native", "session", "rust-native"),
             (false, "rust-vectors", "vectors", "rust-vectors"),
             (false, "rust", "images", "images archive"),
             (false, "rust", "images_shown", "images_shown archive"),
@@ -425,6 +482,7 @@ mod tests {
             false,
             "rust",
             "session",
+            false,
             Some("links.rs"),
         );
         assert!(hello.iter().any(|a| a.contains(NO_STD)), "{hello:?}");
@@ -434,11 +492,27 @@ mod tests {
             false,
             "rust",
             "shown",
+            false,
             Some("links.rs"),
         );
         assert!(notes.iter().any(|a| a.contains(SELECTS)), "{notes:?}");
         assert!(!notes.iter().any(|a| a.contains(NO_STD)), "{notes:?}");
         assert!(notes.iter().any(|a| a == "exact-apple-shown"), "{notes:?}");
+        let imaged = recipe(
+            "out",
+            "aarch64-apple-ios",
+            false,
+            "rust-native",
+            "inputs",
+            true,
+            Some("links.rs"),
+        );
+        assert!(
+            imaged
+                .iter()
+                .any(|a| a.contains("exact_native") && a.contains("exact_canvas_images")),
+            "{imaged:?}"
+        );
     }
 
     /// The reference app links no engine, so neither build of the pair exists for it.
@@ -497,10 +571,11 @@ mod tests {
             let mut selected = Selected {
                 own,
                 observed: false,
+                images: false,
                 links: None,
             };
             selected
-                .register(&plan, false, &mut header, &mut registry)
+                .register(&plan, false, false, &mut header, &mut registry)
                 .unwrap();
             let core = own == Some(Own::Core);
             assert_eq!(selected.links.is_some(), core, "{}", selected.suffix());
@@ -529,6 +604,7 @@ mod tests {
             false,
             "rust",
             "session",
+            false,
             Some("links.rs")
         )));
         assert!(names(&recipe(
@@ -537,6 +613,7 @@ mod tests {
             false,
             "rust",
             "session",
+            false,
             None
         )));
         for simulator in [true, false] {

@@ -362,6 +362,11 @@ pub fn live_alert_target<S: Answering>(engine: &Calling<S>, target: Target) -> b
         .unwrap_or(false)
 }
 
+#[cfg(all(exact_native, exact_core_product))]
+pub fn live_alert_target(engine: &exact_apple_session::CoreEngine, target: Target) -> bool {
+    engine.live_alert_target(target)
+}
+
 #[cfg(not(any(exact_apple_canvas, exact_core_product)))]
 macro_rules! constructors {
     ($prefix:literal, $($name:ident: $suffix:literal, $factory:ident, $measure:ty, $scroll:literal $(, $select:path)?);+ $(;)?) => {
@@ -392,7 +397,7 @@ macro_rules! constructors {
 
 #[cfg(exact_core_product)]
 macro_rules! core_constructors {
-    ($prefix:literal, $($name:ident: $suffix:literal, $factory:ident, $measure:ty);+ $(;)?) => {
+    ($prefix:literal, $($name:ident: $suffix:literal, $factory:ident, $measure:ty $(, $select:path)?);+ $(;)?) => {
         $(
             /// # Safety
             /// Nonempty plan bytes must be readable for `len` bytes during this call, and a supplied
@@ -409,7 +414,7 @@ macro_rules! core_constructors {
                 links: *mut c_void,
             ) -> *mut c_void {
                 let open = links.is_null();
-                create($factory((bytes, len), id, Viewport { width, height, font }, measure), open)
+                create($factory((bytes, len), id, Viewport { width, height, font }, measure)$(.and_then($select))?, open)
             }
         )+
     };
@@ -417,7 +422,7 @@ macro_rules! core_constructors {
 
 macro_rules! shown_entries {
     ($prefix:literal, $e:ty) => {
-        #[cfg(all(exact_native, not(exact_core_product)))]
+        #[cfg(exact_native)]
         #[export_name = concat!($prefix, "alert_target")]
         unsafe extern "C" fn alert_target(raw: *mut c_void, target: *const Target) -> bool {
             (&mut *raw.cast::<Session<$e>>()).engine().is_ok_and(|e| live_alert_target(&e.engine, *target))
@@ -631,7 +636,7 @@ macro_rules! host {
             exact_apple_session::core_entries!($prefix, E);
             host_entries!($prefix, E);
             exact_apple_session::drive_entries!($prefix, E);
-            #[cfg(all(exact_native, not(exact_core_product)))]
+            #[cfg(exact_native)]
             exact_apple_session::viewport_entries!($prefix, E);
             $(enable!($extra, $prefix $(, $flag)?);)*
             #[cfg(not(any(exact_apple_canvas, exact_core_product)))]
@@ -655,7 +660,7 @@ macro_rules! host {
 macro_rules! enable {
     (shown, $prefix:literal) => {
         shown_entries!($prefix, E);
-        #[cfg(all(exact_native, not(exact_core_product)))]
+        #[cfg(exact_native)]
         exact_apple_session::native_entries!($prefix, E);
         #[cfg(all(exact_native, not(exact_core_product)))]
         exact_apple_session::native_input_installers!(
@@ -842,6 +847,26 @@ pub(crate) mod dialogs {
         };
         loaded.engine.set_presented_dialogs(open);
     }
+}
+
+#[cfg(exact_core_product)]
+pub fn select_back_guard_carrier(
+    mut engine: exact_apple_session::CoreEngine,
+) -> Result<exact_apple_session::CoreEngine, String> {
+    engine.select_back_guards()?;
+    Ok(engine)
+}
+
+#[cfg(all(exact_core_product, not(exact_apple_canvas)))]
+mod back_guards {
+    use super::*;
+
+    core_constructors!("exact_clock_shown_",
+        plain: "create_back_guards", core_unstyled_engine, Option<Measure>, select_back_guard_carrier;
+        styled: "create_styled_back_guards", core_styled_engine, StyledMeasure, select_back_guard_carrier;
+        plain_scroll: "create_inputs_back_guards", core_unstyled_engine, Option<Measure>, select_back_guard_carrier;
+        styled_scroll: "create_styled_inputs_back_guards", core_styled_engine, StyledMeasure, select_back_guard_carrier;
+    );
 }
 
 #[cfg(not(exact_core_product))]

@@ -54,6 +54,14 @@ impl Failure {
         Failure::Findings(vec![check_failed(message, rerun)])
     }
 
+    pub fn compilation_refusals(errors: Vec<contract::CompileError>, rerun: &[&str]) -> Self {
+        let findings = errors
+            .into_iter()
+            .map(|error| check_failed(format!("app compilation refused: {error}"), rerun))
+            .collect();
+        Failure::Admission(findings)
+    }
+
     pub fn class(&self) -> Class {
         match self {
             Failure::Usage(..) => Class::Usage,

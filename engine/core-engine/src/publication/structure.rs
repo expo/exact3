@@ -875,6 +875,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         let mut fresh = Sides::default();
         let record = self.row(core, host, &mut fresh)?.node;
+        self.keep_paint_order(node, &last.tables.sides, &mut fresh);
         core.table_work().count(|c| {
             c.sites_projected += 1;
             c.entries_compared += 1;

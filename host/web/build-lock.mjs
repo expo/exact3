@@ -85,6 +85,22 @@ export function withLock(lock, fn) {
   try { return fn(); } finally { release(); }
 }
 
+/** Read a recognized build under the producer's shared lock. */
+export function withReadLock(lock, fn, { waitMs = 30000 } = {}) {
+  const osLock = kernel();
+  let handle;
+  try { handle = osLock.open(lock, false); }
+  catch (error) { if (error.code === 'ENOENT') return fn(); throw error; }
+  try {
+    const started = Date.now();
+    while (!osLock.take(handle, false)) {
+      if (Date.now() - started >= waitMs) throw new Error(`${lock}: waiting for the build to finish timed out; retry after publication`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+    return fn();
+  } finally { osLock.close(handle); }
+}
+
 /** `lock` taken, waiting up to 30 s for another holder: what releases it. */
 export function takeLock(lock, { waitMs = 30000 } = {}) {
   const osLock = kernel(), handle = osLock.open(lock, true), started = Date.now();

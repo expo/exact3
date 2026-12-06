@@ -1185,6 +1185,12 @@ pub fn mapped_source(
 ) -> Result<exact_session_host::CompiledStyle, contract::CompileError> {
     let plan = contract::with_contract_texts(texts, || {
         contract::compile_path_mapped_with_omissions(entry, true)
+    })
+    .map_err(|errors| {
+        errors
+            .into_iter()
+            .next()
+            .expect("compiler refused with a diagnostic")
     })?;
     Ok(exact_session_host::CompiledStyle { path, plan })
 }

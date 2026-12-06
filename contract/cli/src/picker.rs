@@ -8,7 +8,6 @@
 
 use super::{CompileError, Manifest};
 use contract_syntax::{Expr, File, Node, Span, Stmt};
-use std::path::Path;
 
 /// The `accept` lists in `file`, with where each is written.
 fn accepts(file: &File) -> Vec<(String, Span)> {
@@ -114,7 +113,7 @@ fn share_target_route(file: &File, manifest: &Manifest) -> Option<String> {
 
 /// Every file input's `accept` in `file` against the app at `app_root`
 /// (media alone when there is none).
-pub(super) fn check(file: &File, app_root: Option<&Path>) -> Result<(), Vec<CompileError>> {
+pub(super) fn check_manifest(file: &File, manifest: &Manifest) -> Result<(), Vec<CompileError>> {
     let used = accepts(file);
     let refusal = |id: &str, message: String, span: Span| CompileError {
         pass: "bake",
@@ -124,16 +123,9 @@ pub(super) fn check(file: &File, app_root: Option<&Path>) -> Result<(), Vec<Comp
         file: None,
         related: Box::new([]),
     };
-    let manifest = match app_root.filter(|root| root.join("app.json").is_file()) {
-        Some(root) => Some(
-            Manifest::read(root)
-                .map_err(|message| vec![refusal("app-manifest", message, Span::default())])?,
-        ),
-        None => None,
-    };
-    let declared = manifest.as_ref().map(handled).unwrap_or_default();
+    let declared = handled(manifest);
     let mut errors = missing_targets(file);
-    if let Some(message) = manifest.as_ref().and_then(|m| share_target_route(file, m)) {
+    if let Some(message) = share_target_route(file, manifest) {
         errors.push(refusal("bake-share-target", message, Span::default()));
     }
     for (list, span) in used {

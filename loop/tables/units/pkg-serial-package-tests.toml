@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-serial"
+measured_ms = 398
+budget_ms = 800
+readings_ms = [398, 380, 378, 375, 368]
+
+gate = true
+
+package = "exact-pkg-serial"

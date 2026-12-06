@@ -237,8 +237,10 @@ export function bakedRustSource(dir) {
   return { call: mixed ? 'exact_js_bake::build_mixed_with' : 'contract::bake', ty: source?.ty, expr: source?.expr };
 }
 
-export function buildModule(app, out = resolve(MODULES, app), draw = false, dir = resolve(root, 'apps', app)) {
-  if (JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8')).rust?.module?.package) return ownModule(app, out, dir);
+export function buildModule(app, out = resolve(MODULES, app), draw = false, dir = resolve(root, 'apps', app),
+  manifest = JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8'))) {
+  const ownPackage = manifest.rust?.module?.package;
+  if (ownPackage) return ownModule(app, out, dir, ownPackage);
   const source = bakedRustSource(dir), expr = source?.expr;
   // The source is copied as written into a generated crate whose one dependency is the data crate, where build.rs's
   // `use`s and locals are not. A call it cannot copy, outside comments and strings, is named rather than taken for none.
@@ -246,7 +248,7 @@ export function buildModule(app, out = resolve(MODULES, app), draw = false, dir 
     throw new Error(`${app}: ${resolve(dir, 'web/build.rs')} passes contract::bake a source the web build does not copy into the module it generates. It copies a path to the data crate's source (\`<data crate>::<Type>\`), or its \`::default()\` or \`::new(…)\` whose arguments are literals (\`<data crate>::<Type>::new(true)\`), as the module has none of build.rs's \`use\`s and locals. For anything else, write a crate that exports the source (\`exact_logic_abi::export!(<Type>, <constructor>)\`, as apps/update-lab/logic does) and name it in app.json's rust.module.package`);
   }
   if (!expr && source) throw new Error(`${app}: ${resolve(dir, 'web/build.rs')} passes ${source.call} a Rust source the web build cannot copy. Use a path to a data-crate value, or its ::default() or ::new(…) whose arguments are literals, or export it in app.json's rust.module.package`);
-  if (!expr) return ownModule(app, out, dir);
+  if (!expr) return ownModule(app, out, dir, ownPackage);
   const ty = source.ty;
   const dataToml = readFileSync(resolve(dir, 'data/Cargo.toml'), 'utf8');
   const pkg = /^name\s*=\s*"([^"]+)"/m.exec(dataToml)[1];
@@ -282,8 +284,7 @@ ${patch}
 
 /** The app's explicit logic module (`rust.module.package`, LLP 1029.000):
  * its crate already exports the ABI, built as the generated one is. */
-function ownModule(app, out, dir) {
-  const pkg = JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8')).rust?.module?.package;
+function ownModule(app, out, dir, pkg) {
   if (!pkg) throw new Error(`${app}: its web build bakes with no Rust data source, and app.json names no rust.module.package`);
   const manifest = readdirSync(dir).map(d => resolve(dir, d, 'Cargo.toml')).find(f => existsSync(f) && new RegExp(`^name\\s*=\\s*"${pkg}"`, 'm').test(readFileSync(f, 'utf8')));
   if (!manifest) throw new Error(`${app}: no crate in ${dir} is ${pkg}`);

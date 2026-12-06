@@ -216,7 +216,7 @@ fn the_queue_reuses_worktree_receipts_after_an_unrelated_main_change() {
     let parent = process::capture(other.path(), &["git", "rev-parse", "HEAD"], &[], None).unwrap();
     repo.command(&["git", "update-ref", "refs/heads/main", parent.trim()]);
     repo.command(&["git", "worktree", "remove", other.path().to_str().unwrap()]);
-    let result = crate::queue::submit(&crate::queue::SubmitOptions {
+    let result = crate::queue::submit_fixture(&crate::queue::SubmitOptions {
         root: repo.directory.path().into(),
         branch: "lane/fixture".into(),
         message: "The package inputs hold.".into(),

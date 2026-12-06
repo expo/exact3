@@ -32,7 +32,13 @@
   "slices": {
     "att": {
       "grants": [],
-      "linkUnit": "exact_pkg_tracking_consent_core"
+      "linkUnit": "exact_pkg_tracking_consent_core",
+      "requiredConfigKeys": [
+        "usageDescription"
+      ],
+      "usageDescriptions": [
+        "NSUserTrackingUsageDescription"
+      ]
     }
   },
   "streams": {},

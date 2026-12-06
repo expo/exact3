@@ -54,7 +54,7 @@ struct Used {
 /// earlier compile's, so no `forma-unreachable` reads them.
 pub(crate) fn unlowered() {
     note_accent(None);
-    crate::icons::clear(None);
+    crate::icons::clear(Vec::new());
     crate::theme::forget_roles();
 }
 

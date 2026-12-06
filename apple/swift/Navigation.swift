@@ -278,7 +278,7 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       default:
         nav.modalPresentationStyle = .pageSheet
         if let sheet = nav.sheetPresentationController {
-          sheet.detents = [.medium(), .large()]
+          sheet.detents = routeDetents[item.entries.first?.route ?? 0] ?? [.medium(), .large()]
           sheet.prefersGrabberVisible = true
         }
       }
@@ -302,42 +302,33 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
     let canonical = stringBytes { exact_session_url(session, $0) }
     guard !canonical.isEmpty, canonical != committedWebpageURL else { return }
     committedWebpageURL = canonical
-    guard let url = URL(string: canonical),
+    guard let url = URL(string: canonical, relativeTo: webpageOrigin)?.absoluteURL,
       let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https"
     else { return }
     let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
     activity.webpageURL = url
-    if let controller = hostViewController() {
-      controller.userActivity = activity
-    } else {
-      userActivity = activity
-    }
+    (hostViewController() ?? self).userActivity = activity
+  }
+  private func modalGroup(for controller: UIPresentationController) -> UInt32? {
+    modalNavigation.first { $0.value === controller.presentedViewController }?.key
   }
   func presentationControllerShouldDismiss(_ presentationController: UIPresentationController)
     -> Bool
   {
-    guard
-      let group = modalNavigation.first(where: {
-        $0.value === presentationController.presentedViewController
-      })?.key
-    else { return true }
+    guard let group = modalGroup(for: presentationController) else { return true }
     let rows = (snapshot?.entries ?? []).filter { $0.modal_group == group }
-    if rows.contains(where: { $0.backGuarded }) {
-      if let outlet = modalGroupOutlet[group] { postBack(outlet) }
-      return false
-    }
-    return true
+    guard rows.contains(where: { $0.backGuarded }) else { return true }
+    if let outlet = modalGroupOutlet[group] { postBack(outlet) }
+    return false
   }
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-    guard
-      let group = modalNavigation.first(where: {
-        $0.value === presentationController.presentedViewController
-      })?.key
-    else { return }
+    guard let group = modalGroup(for: presentationController) else { return }
+    let rows = (snapshot?.entries ?? []).filter { $0.modal_group == group }
+    let rootVisit = rows.first?.visit ?? (group > 0 ? UInt64(group - 1) : 0)
     modalNavigation.removeValue(forKey: group)
     modalOrder.removeAll { $0 == group }
     let outlet = modalGroupOutlet.removeValue(forKey: group) ?? 0
-    if !installing { postBack(outlet) }
+    if !installing { postBack(outlet, dismissModal: (rootVisit, UInt32(max(1, rows.count)))) }
   }
   #if BACK_GUARDS
     func finishGuardedPops() {
@@ -431,13 +422,11 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       let rows = UnsafeBufferPointer(
         start: exact_snapshot_entries(snapshot.raw, &count), count: count)
       return entries.contains { entry in
-        let index = Int(entry.stackOrder)
-        guard rows.indices.contains(index) else { return true }
-        let old = rows[index]
+        guard let old = rows.first(where: { $0.visit == entry.visit }) else { return true }
         #if NATIVE_HINTS
           if old.presented_stack != entry.presented_stack { return true }
         #endif
-        return old.visit != entry.visit || old.node != entry.node || old.outlet != entry.outlet
+        return old.node != entry.node || old.outlet != entry.outlet
           || old.presentation != entry.presentation || old.route != entry.route
           || old.modal_group != entry.modal_group || old.stackOrder != entry.stackOrder
           || old.backGuarded != entry.backGuarded
@@ -787,7 +776,7 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
     postBack(outlet)
   }
 
-  private func postBack(_ outlet: UInt32) {
+  private func postBack(_ outlet: UInt32, dismissModal: (UInt64, UInt32)? = nil) {
     #if BACK_GUARDS && DEVELOPMENT
       operationWork["back-deliveries", default: 0] += 1
     #endif
@@ -801,7 +790,8 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
         ])
       }
       if let sink = backSink {
-        sink(seed == "wrong-pop-outlet" ? outlet &+ 1 : outlet)
+        let count = Int(dismissModal?.1 ?? 1)
+        for _ in 0..<max(1, count) { sink(seed == "wrong-pop-outlet" ? outlet &+ 1 : outlet) }
         return
       }
     #endif
@@ -809,7 +799,10 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       refuse("pop needs an event sink; attach a session")
       return
     }
-    if !exact_session_back(session) { refuse(sessionError()) }
+    let ok =
+      dismissModal.map { exact_session_dismiss_modal(session, $0.0, $0.1) }
+      ?? exact_session_back(session)
+    if !ok { refuse(sessionError()) }
     runPosted()
   }
 }

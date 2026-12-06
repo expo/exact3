@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-photos"
+measured_ms = 414
+budget_ms = 900
+readings_ms = [383, 383, 395, 414, 402]
+
+gate = true
+
+package = "exact-pkg-photos"

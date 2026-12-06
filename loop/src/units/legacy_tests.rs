@@ -223,27 +223,12 @@ impl<'a> Walk<'a> {
         let mut cases = Vec::new();
         let margin = self.0.selection_margin_ms;
         for (selected, path) in rows {
-            let (mut own, mut common) = (0, selected);
-            if let Some(e) = self
-                .0
-                .exception
-                .as_ref()
-                .filter(|_| path == "loop" || crate::hourly::timings::is_data(&path))
-            {
-                let (local, wide): (Vec<_>, Vec<_>) =
-                    common.into_iter().partition(|i| !everywhere.contains(i));
-                common = wide;
-                own = self.price(&local);
-                if own > e.bound_ms() {
-                    errors.push(e.exceeded(&path, own));
-                }
-            }
-            let sum = self.price(&common);
+            let sum = self.price(&selected);
             if sum > margin {
-                let checks: Vec<_> = common.iter().map(|&i| &self.0.units[i].check).collect();
+                let checks: Vec<_> = selected.iter().map(|&i| &self.0.units[i].check).collect();
                 errors.push(format!("{path}: blocking measurements sum to {sum} ms; ceiling 30000 ms; margin {margin} ms; units: {checks:?}; move dependent checks hourly or split the blocking subset"));
             }
-            cases.push((path, sum + own));
+            cases.push((path, sum));
         }
         for unit in &self.0.units {
             if let Some(file) = unit.source.as_ref().filter(|_| unit.id.starts_with("copied/")) {

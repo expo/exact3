@@ -213,3 +213,18 @@ impl Deadline {
         }
     }
 }
+
+pub(super) fn setting(
+    name: &str,
+    default: impl FnOnce() -> Result<usize, String>,
+) -> Result<usize, String> {
+    match std::env::var(name) {
+        Ok(value) => value
+            .parse::<usize>()
+            .ok()
+            .filter(|v| *v > 0)
+            .ok_or_else(|| format!("{name} needs a positive integer")),
+        Err(std::env::VarError::NotPresent) => default(),
+        Err(e) => Err(format!("{name}: {e}")),
+    }
+}

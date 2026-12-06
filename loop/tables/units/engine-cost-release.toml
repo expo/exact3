@@ -3,7 +3,7 @@ measured_ms = 1344
 budget_ms = 2700
 readings_ms = [1100, 1245, 1205, 1344, 1140]
 
-gate = true
+gate = false
 
 package = "exact-engine-cost"
 

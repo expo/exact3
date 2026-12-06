@@ -14,7 +14,7 @@ readings_ms = [200, 190, 180, 169, 210]
 measured_ms = 210
 budget_ms = 500
 
-gate = true
+gate = false
 
 package = "exact-static-web"
 paths = ["apps/duo-lab", "web/src", "web/tests/duo_lab_publication.rs", "toolchain/web-bake", "apps/caltrain", "bun.lock", "contract", "engine", "explore-runner/programs/mutation.contract", "kernel", "location", "model", "package.json", "plan", "route", "runner", "tools/browser"]

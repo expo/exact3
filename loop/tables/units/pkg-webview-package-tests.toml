@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-webview"
+measured_ms = 454
+budget_ms = 1000
+readings_ms = [454, 428, 438, 439, 422]
+
+gate = true
+
+package = "exact-pkg-webview"

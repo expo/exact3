@@ -16,6 +16,8 @@ pub const STATE_SLOT: &str = "snapshot_state";
 pub use activities::{compile_activity, payload_bytes, shape_digest, state_schema};
 #[cfg(test)]
 mod activity_tests;
+#[cfg(all(test, unix))]
+mod publication_tests;
 #[cfg(test)]
 mod tests;
 
@@ -28,7 +30,7 @@ pub const VIEWPORT_SLOT: &str = "snapshot_viewport";
 /// holds the chosen values, initially the defaults, and the host replaces
 /// them with the person's choices at render.
 pub const CONFIGURATION_SLOT: &str = "snapshot_configuration";
-pub(crate) use entry::inspect_entries;
+pub(crate) use entry::{admitted_source_plan, inspect_entries};
 pub use entry::{
     compile, compile_entries, compile_entries_for_build, entry_build_warnings, write_entries,
     Declaration, Entry,

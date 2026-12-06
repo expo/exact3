@@ -385,7 +385,7 @@ fn node_display<const SELECT: u32>(
         if b.kind != exact_plan::BindingKind::Style || b.id != display {
             continue;
         }
-        if crate::sites::selected_layout_kind::<false>(p, node).is_some_and(|kind| {
+        if crate::sites::selected_layout_kind::<false, 0>(p, node).is_some_and(|kind| {
             kind.is_text()
                 || matches!(
                     kind,

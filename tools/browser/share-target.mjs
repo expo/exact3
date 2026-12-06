@@ -35,13 +35,13 @@ export function shareTargetProblems(manifest) {
   const target = manifest.share_target;
   if (!target) return [];
   const problems = [];
-  const files = target.params?.files ?? [];
+  const files = Array.isArray(target.params?.files) ? target.params.files : [];
   if (files.length && (target.method !== 'POST' || target.enctype !== 'multipart/form-data'))
     problems.push('share_target: params.files needs "method": "POST" and "enctype": "multipart/form-data", as the Web Share Target draft has it');
-  files.forEach((file, i) => list(file.accept).forEach(entry => {
-    if (!acceptUTI(entry)) problems.push(`share_target.params.files[${i}].accept: ${entry} names no type the hosts map (they map ${[...Object.keys(DOCUMENT_UTIS), ...Object.keys(WILDCARD_UTIS), ...Object.keys(EXTRA_UTIS)].join(', ')}, and the extensions ${Object.keys(EXTENSION_TYPES).join(' ')})`);
+  files.forEach((file, i) => list(file?.accept).forEach(entry => {
+    if (typeof entry === 'string' && !acceptUTI(entry)) problems.push(`share_target.params.files[${i}].accept: ${entry} names no type the hosts map (they map ${[...Object.keys(DOCUMENT_UTIS), ...Object.keys(WILDCARD_UTIS), ...Object.keys(EXTRA_UTIS)].join(', ')}, and the extensions ${Object.keys(EXTENSION_TYPES).join(' ')})`);
   }));
-  const names = [target.params?.title, target.params?.text, target.params?.url, ...files.map(f => f.name)].filter(Boolean);
+  const names = [target.params?.title, target.params?.text, target.params?.url, ...files.map(f => f?.name)].filter(Boolean);
   for (const name of new Set(names.filter((n, i) => names.indexOf(n) !== i))) problems.push(`share_target.params: the parameter ${name} is named twice`);
   return problems;
 }

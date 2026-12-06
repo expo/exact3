@@ -40,6 +40,9 @@
   "shapes": {},
   "slices": {
     "alarms": {
+      "androidPermissions": [
+        "android.permission.SCHEDULE_EXACT_ALARM"
+      ],
       "grants": [
         {
           "kind": "capability",

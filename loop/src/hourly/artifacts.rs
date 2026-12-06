@@ -6,10 +6,18 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
+mod evidence;
+#[cfg(test)]
+mod evidence_tests;
 #[cfg(test)]
 mod workspace_tests;
 mod workspaces;
-pub(crate) use workspaces::{directory as workspace_directory, identify, Workspaces};
+pub(crate) use evidence::{
+    chained_bun_steps, libtest_count, needs_test_evidence, refuse_empty_tests, steps, Step, Targets,
+};
+pub(crate) use workspaces::{
+    directory as workspace_directory, identify, relative_manifest, Workspaces,
+};
 
 type Env = BTreeMap<String, String>;
 
@@ -43,7 +51,8 @@ fn capture_before(root: &Path, args: &[&str], deadline: Instant) -> Result<Strin
 
 #[derive(Clone, Default)]
 pub(crate) struct Plan {
-    pub runs: Vec<(PathBuf, PathBuf, Env)>,
+    /// Each executable, its directory, its environment and the run header Cargo prints for it.
+    pub runs: Vec<(PathBuf, PathBuf, Env, String)>,
     args: Vec<String>,
     snapshots: Vec<std::sync::Arc<tempfile::TempPath>>,
     documentation: Option<Output>,
@@ -92,57 +101,6 @@ const CARGO_VALUE_FLAGS: &[&str] = &[
     "--jobs",
     "--color",
 ];
-const LIBTEST_VALUE_FLAGS: &[&str] =
-    &["--skip", "--test-threads", "--format", "--logfile", "--shuffle-seed", "--color", "-Z"];
-
-fn has_positional(words: &[String], options: &[&str]) -> bool {
-    let mut words = words.iter();
-    while let Some(word) = words.next() {
-        if options.contains(&word.as_str()) {
-            words.next();
-        } else if !word.starts_with('-') {
-            return true;
-        }
-    }
-    false
-}
-
-fn names_tests(text: &str) -> bool {
-    let Some(words) = shlex::split(text) else { return false };
-    words.split(|word| matches!(word.as_str(), "&&" | "||" | ";" | "|")).any(|command| {
-        let Some(i) = command.windows(2).position(|pair| pair == ["cargo", "test"]) else {
-            return false;
-        };
-        let args = &command[i + 2..];
-        if args.iter().any(|w| matches!(w.as_str(), "--no-run" | "--list" | "--help" | "-h")) {
-            return false;
-        }
-        let separator = args.iter().position(|w| w == "--").unwrap_or(args.len());
-        has_positional(&args[..separator], CARGO_VALUE_FLAGS)
-            || has_positional(args.get(separator + 1..).unwrap_or_default(), LIBTEST_VALUE_FLAGS)
-    })
-}
-
-pub(crate) fn libtest_count(log: &str) -> u64 {
-    log.lines()
-        .filter_map(|line| {
-            let (number, kind) = line.strip_prefix("running ")?.split_once(' ')?;
-            matches!(kind.trim_end(), "test" | "tests")
-                .then(|| number.parse::<u64>().ok())
-                .flatten()
-        })
-        .sum()
-}
-
-pub(crate) fn refuse_empty_tests(text: &str, output: &mut Output) {
-    if output.success && names_tests(text) && libtest_count(&output.log) == 0 {
-        output.success = false;
-        output.code = Some(1);
-        output.log.push_str(
-            "\ntest-filter-empty: no named test ran; update the row to match a test in its harness",
-        );
-    }
-}
 
 fn parse(text: &str) -> Option<Cargo> {
     if text.contains(['$', '\n', '\r', ';', '|', '&', '<', '>', '`']) {
@@ -565,10 +523,24 @@ impl Plan {
             std::fs::copy(exe, &snapshot).map_err(|e| e.to_string())?;
             let path = snapshot.to_path_buf();
             result.snapshots.push(std::sync::Arc::new(snapshot));
-            result.runs.push((path, if cargo.run { root.into() } else { cwd }, env));
+            let header = if cargo.run {
+                String::new()
+            } else {
+                let source = value["target"]["src_path"].as_str().map(Path::new);
+                let source = source.map(|s| s.strip_prefix(&cwd).unwrap_or(s).display());
+                let kind = value["target"]["kind"].as_array();
+                let integration =
+                    kind.is_some_and(|k| k.iter().any(|v| v == "test" || v == "bench"));
+                let unit = if integration { "" } else { "unittests " };
+                format!(
+                    "     Running {unit}{} ({exe})\n",
+                    source.ok_or("artifact has no src_path")?
+                )
+            };
+            result.runs.push((path, if cargo.run { root.into() } else { cwd }, env, header));
         }
         result.binaries = binaries.clone();
-        for (_, _, env) in &mut result.runs {
+        for (_, _, env, _) in &mut result.runs {
             env.extend(binaries.clone());
         }
         if result.runs.is_empty() && cargo.run && !cargo.build_only {
@@ -590,7 +562,7 @@ impl Plan {
             elapsed_ms: 0,
             cpu_ms: 0,
         };
-        for (path, cwd, env) in &self.runs {
+        for (path, cwd, env, header) in &self.runs {
             let mut command = Command::new(path);
             command.current_dir(cwd).envs(env).args(&self.args);
             guard.environment(&mut command);
@@ -608,6 +580,7 @@ impl Plan {
                 total.code = output.code;
             }
             total.timed_out |= output.timed_out;
+            total.log.push_str(header);
             total.log.push_str(&output.log);
             if total.timed_out {
                 return Ok(total);
@@ -615,7 +588,13 @@ impl Plan {
         }
         if let Some(docs) = &self.documentation {
             total.success &= docs.success;
-            if !docs.success {
+            if docs.success {
+                // A passing doctest run is completion evidence; Cargo's JSON messages are not.
+                for line in docs.log.lines().filter(|line| !line.starts_with('{')) {
+                    total.log.push_str(line);
+                    total.log.push('\n');
+                }
+            } else {
                 total.code = docs.code;
                 total.log.push_str(&docs.log);
             }

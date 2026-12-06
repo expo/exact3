@@ -1258,3 +1258,131 @@ fn an_implied_direction_flags_no_right_to_left_text() {
         }
     }
 }
+
+#[cfg(exact_native)]
+#[test]
+fn apple_text_and_appearance_scroll_snap_match_interim() {
+    use contract_difftest::script::Event;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
+
+    let text_plan = contract::compile_path(&root.join("apple-text/app.contract")).unwrap();
+    let missing = exact_core_link::admit(&text_plan).unwrap().missing;
+    assert!(missing.is_empty(), "apple-text: {missing:?}");
+    let (mut core, mut interim) = hosts(&text_plan, false).unwrap();
+    let mut run = Run::default();
+    open(&mut run, &mut core, &mut interim);
+    assert!(run.other.is_none(), "apple-text: {:?}", run.other);
+    assert_eq!(core.scene.tables().sides.snapports.len(), 1);
+    assert_eq!(core.scene.tables().sides.snapareas.len(), 2);
+
+    let app_plan = contract::compile_path(&root.join("apple-appearance/app.contract")).unwrap();
+    let missing = exact_core_link::admit(&app_plan).unwrap().missing;
+    assert!(missing.is_empty(), "apple-appearance: {missing:?}");
+    let (mut core, mut interim) = hosts(&app_plan, false).unwrap();
+    let mut run = Run::default();
+    open(&mut run, &mut core, &mut interim);
+    assert!(
+        run.other.is_none(),
+        "apple-appearance open: {:?}",
+        run.other
+    );
+    assert_eq!(core.scene.tables().sides.snapports.len(), 1);
+    assert_eq!(core.scene.tables().sides.snapareas.len(), 3);
+
+    for (label, target, ports, areas) in [
+        ("stage-1-proximity", "advance", 1, 3),
+        ("stage-2-none", "advance", 0, 0),
+        ("toggle-disabled", "toggle-disabled", 0, 0),
+    ] {
+        let ev = Event::Tap(target.into());
+        let verdicts = (case_input(&mut core, &ev), case_input(&mut interim, &ev));
+        run.compare(label, "input verdicts", verdicts.0, verdicts.1);
+        run.checkpoint(label, &mut core, &mut interim);
+        assert!(
+            run.other.is_none(),
+            "apple-appearance {label}: {:?}",
+            run.other
+        );
+        assert_eq!(core.scene.tables().sides.snapports.len(), ports, "{label}");
+        assert_eq!(core.scene.tables().sides.snapareas.len(), areas, "{label}");
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn web_fixture_products_and_dynamic_href_match_interim() {
+    use contract_difftest::script::Event;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
+    let products = contract::compile_path(&root.join("web-fixture/products/app.contract")).unwrap();
+    let missing = exact_core_link::admit(&products).unwrap().missing;
+    assert!(missing.is_empty(), "web-fixture/products: {missing:?}");
+    let (mut core, mut interim) = hosts(&products, false).unwrap();
+    let mut run = Run::default();
+    open(&mut run, &mut core, &mut interim);
+    assert!(run.other.is_none(), "products open: {:?}", run.other);
+    for target in ["filter-storage", "filter-light", "filter-all"] {
+        let ev = Event::Tap(target.into());
+        let verdicts = (case_input(&mut core, &ev), case_input(&mut interim, &ev));
+        run.compare(target, "input verdicts", verdicts.0, verdicts.1);
+        run.checkpoint(target, &mut core, &mut interim);
+        assert!(run.other.is_none(), "products {target}: {:?}", run.other);
+    }
+
+    let toggle = r#"component App
+  state step = 0
+  action next
+    step = step + 1
+  view
+    column width=200
+      button press=next testId="next"
+        text "Next"
+      button appearance="none" height=60 href=(step == 0 ? "/a" : step == 1 ? "" : step == 2 ? "https://example.com" : "mailto:hi@example.com") testId="dyn"
+        text "Go"
+"#;
+    let plan = contract::compile(toggle).unwrap();
+    let missing = exact_core_link::admit(&plan).unwrap().missing;
+    assert!(missing.is_empty(), "dynamic href toggle: {missing:?}");
+    let (mut core, mut interim) = hosts(&plan, false).unwrap();
+    let mut run = Run::default();
+    open(&mut run, &mut core, &mut interim);
+    assert!(run.other.is_none(), "toggle open: {:?}", run.other);
+    for step in 1..=3 {
+        let label = format!("step-{step}");
+        let ev = Event::Tap("next".into());
+        let verdicts = (case_input(&mut core, &ev), case_input(&mut interim, &ev));
+        run.compare(&label, "input verdicts", verdicts.0, verdicts.1);
+        run.checkpoint(&label, &mut core, &mut interim);
+        assert!(run.other.is_none(), "toggle {label}: {:?}", run.other);
+    }
+
+    let invalid = r#"component App
+  state bad = false
+  action break_href
+    bad = true
+  view
+    column
+      button press=break_href testId="go"
+        text "Break"
+      button appearance="none" href=(bad ? "relative-no-slash" : "/ok") testId="dyn"
+        text "Go"
+"#;
+    let plan = contract::compile(invalid).unwrap();
+    assert!(exact_core_link::admit(&plan).unwrap().missing.is_empty());
+    let (mut core, mut interim) = hosts(&plan, false).unwrap();
+    let mut run = Run::default();
+    open(&mut run, &mut core, &mut interim);
+    assert!(run.other.is_none(), "invalid open: {:?}", run.other);
+    let ev = Event::Tap("go".into());
+    assert_eq!(
+        case_input(&mut core, &ev),
+        Ok((Verdict::Queued, Verdict::Accepted))
+    );
+    assert_eq!(
+        case_input(&mut interim, &ev),
+        Ok((Verdict::Queued, Verdict::Accepted))
+    );
+    let core_err = core.receive().unwrap_err();
+    let interim_err = interim.receive().unwrap_err();
+    assert_eq!(core_err, interim_err, "invalid href refusal message");
+    assert!(core_err.contains("relative-no-slash"), "{core_err}");
+}

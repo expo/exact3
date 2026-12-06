@@ -3,7 +3,7 @@ measured_ms = 4604
 budget_ms = 9300
 readings_ms = [4477, 4483, 4521, 4568, 4604]
 
-gate = true
+gate = false
 
 package = "exact-store-reader"
 

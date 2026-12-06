@@ -3,7 +3,7 @@ measured_ms = 1441
 budget_ms = 2900
 readings_ms = [1027, 1118, 1130, 1441, 1221]
 
-gate = true
+gate = false
 
 package = "exact-governs"
 

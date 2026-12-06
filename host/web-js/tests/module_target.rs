@@ -1,17 +1,37 @@
 use std::path::Path;
 use std::process::Command;
 
+fn compile_saved(source: &Path, plan: &Path) {
+    let (built, _) = contract::compile_path_for_build(source, Default::default(), Some("ios"))
+        .unwrap()
+        .compiled;
+    let (compiled, map) = built.unwrap();
+    let map = map.unwrap();
+    let bytes = compiled.encode();
+    std::fs::write(plan, &bytes).unwrap();
+    let sidecar = contract::saved_package_admission(&bytes, &map, None);
+    std::fs::write(contract::package_admission_path(plan), sidecar).unwrap();
+    if let Some(locations) = contract::module_plan_map(&compiled, &bytes, &map, false) {
+        std::fs::write(plan.with_extension("plan.map.json"), locations).unwrap();
+    }
+}
+
 #[test]
 fn web_js_inlines_source_and_names_the_use_in_a_compiled_component_refusal() {
     let dir =
         std::env::temp_dir().join(format!("exact-web-component-target-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"example.inline","name":"Inline"}}"#,
+    )
+    .unwrap();
     let source = dir.join("app.contract");
     std::fs::write(&source, "component App\n  view\n    column\n      Badge(label=\"a\")\n      Badge(label=\"b\")\ncomponent Badge\n  props\n    label: string\n  view\n    text label\n").unwrap();
     let compiled = contract::compile_path(&source).unwrap();
     assert_eq!(compiled.component_uses.len(), 2);
     let encoded = dir.join("app.plan");
-    std::fs::write(&encoded, compiled.encode()).unwrap();
+    compile_saved(&source, &encoded);
 
     let mut failures = Vec::new();
     for (mode, flags) in [
@@ -71,17 +91,30 @@ fn run(dir: &Path) -> Result<(), String> {
     let fixture = contract::root::sdk_root()
         .join("contract/cli/tests/fixtures/standard_modules/local-auth.contract");
     std::fs::copy(fixture, &source).unwrap();
-    let (plan, map) = contract::compile_path_all(&source, true).unwrap();
-    let bytes = plan.encode();
+    let (plan, _) = contract::compile_path_all(&source, true).unwrap();
+    let package = plan.str(plan.modules[0].package);
+    let capability = package.rsplit('/').next().unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        serde_json::json!({
+            "app": {"id": "example.target", "name": "Target fixture"},
+            "packages": [package],
+            "grants": [capability],
+            "apple": {"permissions": {"NSFaceIDUsageDescription": "Authenticate the app user."}},
+        })
+        .to_string(),
+    )
+    .unwrap();
     let encoded = dir.join("app.plan");
-    std::fs::write(&encoded, &bytes).unwrap();
-    let map = map.unwrap();
-    let sidecar = contract::module_plan_map(&plan, &bytes, &map, false).unwrap();
-    std::fs::write(dir.join("app.plan.map.json"), sidecar).unwrap();
+    compile_saved(&source, &encoded);
 
     let mut failures = Vec::new();
     for input in [&source, &encoded] {
-        let out = dir.join("out");
+        let out = dir.join(if input == &source {
+            "source-out"
+        } else {
+            "encoded-out"
+        });
         let output = Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
             .arg("js")
             .arg(input)
@@ -91,11 +124,26 @@ fn run(dir: &Path) -> Result<(), String> {
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
+        let location = if input == &source {
+            stderr.contains("app.json:0:0") && stderr.contains("/packages/0")
+        } else {
+            stderr.contains("app.contract:2:") && !stderr.contains("use authenticate")
+        };
+        let published = match std::fs::read_dir(&out) {
+            Ok(entries) => entries.into_iter().any(|entry| {
+                let name = entry.unwrap().file_name();
+                name != "dev-sources.json"
+                    && name != ".app.plan.exact-publication.lock"
+                    && name != ".dev-sources.json.exact-publication.lock"
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error.to_string()),
+        };
         if output.status.code() != Some(1)
-            || out.exists()
-            || !stderr.contains("app.contract:2:")
+            || published
+            || !location
             || !stderr.contains("contract-module-target-unsupported")
-            || (input == &source) != stderr.contains("use authenticate")
+            || !stderr.contains(&format!("`{package}`"))
         {
             failures.push(format!("{}: {output:?}\n{stderr}", input.display()));
         }
@@ -192,18 +240,18 @@ fn encoded_web_admits_only_the_declaration_selected_at_compile() {
             serde_json::json!({"workspaces": ["packages/*"], "dependencies": { (package.clone()): "workspace:*" }}).to_string(),
         )
         .unwrap();
-        let link = dir.join("node_modules").join(package);
+        let link = dir.join("node_modules").join(&package);
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&workspace, &link).unwrap();
-        let (plan, map) = contract::compile_path_all(&source, true).unwrap();
-        let bytes = plan.encode();
         let encoded = dir.join("app.plan");
-        std::fs::write(&encoded, &bytes).unwrap();
         std::fs::write(
-            dir.join("app.plan.map.json"),
-            contract::module_plan_map(&plan, &bytes, &map.unwrap(), false).unwrap(),
+            dir.join("app.json"),
+            serde_json::json!({"app": {"id": "example.override", "name": "Override"},
+                "packages": [package], "grants": ["clipboard.read"]})
+            .to_string(),
         )
         .unwrap();
+        compile_saved(&source, &encoded);
         let out = dir.join("out");
         for input in [&source, &encoded] {
             let result = web(input, &out);
@@ -231,409 +279,852 @@ fn encoded_web_admits_only_the_declaration_selected_at_compile() {
 }
 
 #[test]
-fn inline_web_js_validates_required_account_manifest_before_emitting() {
-    let dir = std::env::temp_dir().join(format!("exact-web-account-{}", std::process::id()));
+fn a_saved_plan_refuses_a_revoked_grant_before_creating_output() {
+    let dir = std::env::temp_dir().join(format!("exact-web-revoked-grant-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
-    let source = dir.join("app.contract");
-    std::fs::write(&source, "shape Account\n  state: string\ncomponent App\n  resource account = exactAccount() as shape Account\n  view\n    text account.state\n").unwrap();
-    for (mode, flags) in [
-        ("release", &[][..]),
-        ("development", &["--sites", "--dev-reload"][..]),
-    ] {
-        let out = dir.join(mode);
-        let result = Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
+    let result = std::panic::catch_unwind(|| {
+        let source = dir.join("app.contract");
+        std::fs::write(
+            &source,
+            concat!(
+                include_str!("../../../contract/cli/tests/fixtures/standard_modules/clipboard.contract"),
+                "\nshape Props\n  label: string\ncomponent Status\n  props\n    label: string\n  view\n    text label\n",
+            ),
+        )
+        .unwrap();
+        let declaration: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../modules/registry/declarations/clipboard.json"
+        ))
+        .unwrap();
+        let mut manifest = serde_json::json!({"app": {"id": "example.clipboard", "name": "Clipboard"},
+            "packages": [declaration["name"]], "grants": ["clipboard.read"],
+            "widgets": [{"kind": "status", "title": "Status", "description": "A card",
+                "component": "Status", "props": "Props", "families": ["systemSmall"],
+                "refresh": "refreshStatus", "preview": {"label": "Card"}}]});
+        let write_manifest = |value: &serde_json::Value| {
+            std::fs::write(dir.join("app.json"), value.to_string()).unwrap()
+        };
+        write_manifest(&manifest);
+        let built = dir.join("built");
+        let output = Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
             .arg("js")
             .arg(&source)
+            .arg("--app")
+            .arg(&dir)
             .arg("-o")
-            .arg(&out)
-            .args(flags)
+            .arg(&built)
             .output()
             .unwrap();
-        assert!(!result.status.success());
-        let stderr = String::from_utf8_lossy(&result.stderr);
-        assert!(
-            stderr.contains("app-auth-required") && stderr.contains("exactAccount"),
-            "{stderr}"
-        );
-        assert!(!out.join("app.js").exists());
-    }
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn web_js_refuses_manifest_only_pkce_from_the_source_or_explicit_app() {
-    let dir = std::env::temp_dir().join(format!("exact-web-pkce-{}", std::process::id()));
-    let explicit = dir.join("explicit");
-    std::fs::create_dir_all(&explicit).unwrap();
-    let source = dir.join("app.contract");
-    std::fs::write(&source, "component App\n  view\n    text \"Hello\"\n").unwrap();
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../contract/tests/fixtures/account/app.json");
-    for (app, flags) in [
-        (&dir, &[][..]),
-        (&explicit, &["--app", explicit.to_str().unwrap()][..]),
-    ] {
-        let declared = app.join("app.json");
-        std::fs::copy(&fixture, &declared).unwrap();
-        for mode in [&[][..], &["--sites", "--dev-reload"][..]] {
-            let out = app.join("web");
-            let result = Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
+        assert!(output.status.success(), "{output:?}");
+        let declarations = std::fs::read_to_string(built.join("app.contract.d.ts")).unwrap();
+        assert!(declarations.contains("refreshStatus"), "{declarations}");
+        let plan = built.join("app.plan");
+        let publish = |out: &Path, flags: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
                 .arg("js")
-                .arg(&source)
+                .arg(&plan)
+                .args(["--app", "."])
                 .arg("-o")
-                .arg(&out)
+                .arg(out)
                 .args(flags)
-                .args(mode)
+                .current_dir(&dir)
                 .output()
-                .unwrap();
-            let stderr = String::from_utf8_lossy(&result.stderr);
-            assert!(!result.status.success());
-            assert!(
-                stderr.contains("`auth`: account sign-in is not yet supported on the web target"),
-                "{stderr}"
-            );
-            assert!(!out.exists());
-        }
-        std::fs::remove_file(declared).unwrap();
-    }
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn precompiled_web_plans_cannot_hide_account_calls_by_omitting_signatures() {
-    let root =
-        std::env::temp_dir().join(format!("exact-web-account-bytecode-{}", std::process::id()));
-    std::fs::create_dir(&root).unwrap();
-    let resource = "shape Account\n  state: string\ncomponent App\n  resource account = exactAccount() as shape Account\n  view\n    text account.state\n";
-    let send = |name| {
-        format!("shape Attempt\n  ok: bool\ncomponent App\n  mutation attempt as shape Attempt\n  action sign\n    send attempt = {name}()\n  view\n    button \"Sign\" press=sign\n")
-    };
-    for (name, source, forged_send) in [
-        ("exactAccount", resource.to_owned(), false),
-        ("exactAccount", send("exactSignIn"), true),
-        ("exactSignIn", send("exactSignIn"), false),
-        ("exactSignOut", send("exactSignOut"), false),
-    ] {
-        let mut plan = contract::compile(&source).unwrap();
-        assert!(!plan.sources.is_empty());
-        plan.sources.clear();
-        if forged_send {
-            let id = plan
-                .strings
-                .iter()
-                .position(|name| name == "exactSignIn")
-                .unwrap();
-            plan.strings.set(id, "exactAccount");
-        }
-        let bytes = plan.encode();
-        assert!(exact_plan::Plan::decode(&bytes).unwrap().sources.is_empty());
-        let input = root.join(format!("{name}.plan"));
-        std::fs::write(&input, bytes).unwrap();
+                .unwrap()
+        };
+        std::fs::remove_file(&source).unwrap();
+        let allowed = dir.join("allowed");
+        let accepted = publish(&allowed, &[]);
+        assert!(accepted.status.success(), "{accepted:?}");
+        assert_eq!(
+            std::fs::read(allowed.join("app.contract.d.ts")).unwrap(),
+            declarations.as_bytes()
+        );
+        assert!(!contract::package_admission_path(&allowed.join("app.plan")).exists());
+        assert!(!allowed.join("app.plan").exists());
+        std::fs::write(
+            &source,
+            "component App\n  view\n    text \"Clipboard removed\"\n",
+        )
+        .unwrap();
+        manifest["grants"] = serde_json::json!([]);
+        write_manifest(&manifest);
         for (mode, flags) in [
             ("release", &[][..]),
             ("development", &["--sites", "--dev-reload"][..]),
         ] {
-            let out = root.join(mode);
-            let result = Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
-                .arg("js")
-                .arg(&input)
-                .arg("-o")
-                .arg(&out)
-                .args(flags)
-                .output()
-                .unwrap();
-            let stderr = String::from_utf8_lossy(&result.stderr);
-            assert_eq!(result.status.code(), Some(1), "{stderr}");
+            let out = dir.join(mode);
+            let output = publish(&out, flags);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{mode}: {stderr}");
             assert!(
-                stderr.contains(&format!("cannot answer `{name}`")),
+                stderr.contains("manifest-grant-missing") && stderr.contains("clipboard.read"),
                 "{stderr}"
             );
             assert!(!out.exists());
         }
-    }
-    std::fs::remove_dir_all(root).unwrap();
-}
 
-/// A precompiled plan baked with one account's answers (a credentialed
-/// profile and notes that read it; a list over it has no bake) publishes none
-/// of them: not in the compiler's output, not in the distribution the web
-/// build packages. The page leaves those answers, the list's elements with
-/// them, out of its checkpoint and never seeds them from one; the public
-/// answer is emitted, packaged and checkpointed as before.
-#[test]
-fn account_answers_leave_precompiled_web_output_and_the_page_checkpoint() {
-    use exact_plan::{ResourcesId, Value};
-    const SUBJECT: &str = "subject-of-account-a";
-    let dir = std::env::temp_dir().join(format!("exact-web-baked-account-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
-    let plan = contract::compile("shape Profile\n  subject: string\nsource whoAmI() as shape Profile\n  url \"https://example.test/me\"\n  header \"Authorization\" \"Bearer test\"\ncomponent App\n  state ids = [\"one\"]\n  resource profile = whoAmI() as shape Profile else empty(subject=\"\")\n  resource notes = notesFor(profile.subject) as shape Profile else empty(subject=\"\")\n  resource publicNote = publicNotes() as shape Profile else empty(subject=\"\")\n  resource details = detailFor(profile.subject, x) for x in ids as shape string\n  view\n    text profile.subject + notes.subject + publicNote.subject + details.join(\",\")\n").unwrap();
-    let mut b = exact_plan::builder::PlanBuilder::from_plan(plan);
-    let record = |value| Value::record(vec![Value::str(value)]);
-    for (i, value, args) in [
-        (0, record(SUBJECT), vec![]),
-        (1, record(SUBJECT), vec![Value::str(SUBJECT)]),
-        (2, record("everyone"), vec![]),
-    ] {
-        b.set_resource_initial(ResourcesId(i), &value);
-        b.set_resource_initial_args(ResourcesId(i), &args);
-    }
-    let baked = b.finish().unwrap();
-    let scoped: Vec<_> = (baked.resource_sources().iter())
-        .map(|source| source.account_scoped())
-        .collect();
-    assert_eq!(scoped, [true, true, false, true]);
-    assert!(baked.resource_each(&baked.resources[3]).is_some());
-    let holds = |bytes: &[u8], text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
-    let encoded = dir.join("app.plan");
-    let input = baked.encode();
-    std::fs::write(&encoded, &input).unwrap();
-    assert!(holds(&input, SUBJECT));
-    let mut failures = Vec::new();
-    for (mode, flags) in [
-        ("release", &[][..]),
-        ("development", &["--sites", "--dev-reload"][..]),
-    ] {
-        let out = dir.join(mode);
-        let result = Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
-            .arg("js")
-            .arg(&encoded)
-            .arg("-o")
-            .arg(&out)
-            .args(flags)
-            .output()
+        manifest["watch"] =
+            serde_json::json!({"source": "watch.contract", "component": "Clipboard"});
+        let watch = include_str!(
+            "../../../contract/cli/tests/fixtures/standard_modules/clipboard.contract"
+        );
+        let component = watch
+            .lines()
+            .find_map(|line| line.strip_prefix("component "))
             .unwrap();
-        if !result.status.success() {
-            failures.push(format!("{mode}: {result:?}"));
-            continue;
-        }
-        for entry in std::fs::read_dir(&out).unwrap() {
-            let path = entry.unwrap().path();
-            if holds(&std::fs::read(&path).unwrap(), SUBJECT) {
-                failures.push(format!(
-                    "{mode}: {} holds the account's answer",
-                    path.display()
-                ));
-            }
-        }
-        let written = std::fs::read(out.join("app.plan")).unwrap();
-        let sanitized = exact_plan::Plan::decode(&written).unwrap();
-        let initial = |i: usize| sanitized.bytes(sanitized.resources[i].initial).len();
-        if !holds(&written, "everyone") || (initial(0), initial(1)) != (0, 0) {
-            failures.push(format!(
-                "{mode}: app.plan keeps account answers or lost the public one"
-            ));
-        }
-        let js = std::fs::read_to_string(out.join("app.js")).unwrap();
-        let marked = |i: usize| js.contains(&format!("r_{i}.r.account=true;"));
-        let unkept = |name: &str| js.contains(&format!("checkpoint().kept?.delete(\"{name}\");"));
-        // A development reload carries none of them (checkpoint.js
-        // `devResource`'s `account`): the two account rows a reload could
-        // carry pass it, and no other row does.
-        let flagged = |i: usize| js.contains(&format!(",0,1);r_{i}.r.account=true;"));
-        let reloads = if mode == "development" { 2 } else { 0 };
-        if js.matches(",0,1);").count() != reloads || (reloads > 0 && !(flagged(0) && flagged(1))) {
-            failures.push(format!("{mode}: the reload's account flag: {js}"));
-        }
-        if !js.contains("everyone")
-            || !(marked(0) && marked(1) && !marked(2) && marked(3))
-            || !(unkept("profile") && unkept("notes") && !unkept("publicNote") && unkept("details"))
-        {
-            failures.push(format!("{mode}: {js}"));
-        }
-    }
-    // The compiler writes its own `app.plan` and `app.bind.plan`, so it
-    // refuses an output directory where either is the plan it reads, before
-    // writing anything, and leaves that plan as it was.
-    for name in ["app.plan", "app.bind.plan"] {
-        let held = dir.join("over").join(name);
-        std::fs::create_dir_all(held.parent().unwrap()).unwrap();
-        std::fs::write(&held, &input).unwrap();
-        let over = Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
-            .arg("js")
-            .arg(&held)
-            .arg("-o")
-            .arg(held.parent().unwrap())
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&over.stderr);
-        if over.status.success()
-            || !said.contains(&format!("output directory's {name} is the input plan"))
-            || std::fs::read(&held).unwrap() != input
-            || std::fs::read_dir(held.parent().unwrap()).unwrap().count() != 1
-        {
-            failures.push(format!("over its input as {name}: {over:?}"));
-        }
-        std::fs::remove_dir_all(held.parent().unwrap()).unwrap();
-    }
-    // An output `app.plan` that is another name for the input (a hard link)
-    // is replaced, and the input keeps its bytes.
-    let linked = dir.join("linked");
-    std::fs::create_dir_all(&linked).unwrap();
-    std::fs::hard_link(&encoded, linked.join("app.plan")).unwrap();
-    let beside = Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
-        .arg("js")
-        .arg(&encoded)
-        .arg("-o")
-        .arg(&linked)
-        .output()
+        manifest["watch"]["component"] = component.into();
+        std::fs::write(dir.join("watch.contract"), watch).unwrap();
+        write_manifest(&manifest);
+        let source_out = dir.join("watch-source");
+        let output = web(&source, &source_out);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.contains("manifest-grant-missing") && stderr.contains("clipboard.read"),
+            "{stderr}"
+        );
+        assert!(!source_out.exists());
+        let contacts: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../modules/registry/declarations/contacts.json"
+        ))
         .unwrap();
-    let replaced = std::fs::read(linked.join("app.plan")).unwrap();
-    if !beside.status.success()
-        || std::fs::read(&encoded).unwrap() != input
-        || holds(&replaced, SUBJECT)
-    {
-        failures.push(format!("a hard link to its input: {beside:?}"));
-    }
-    failures.extend(packaged_without(&dir, &encoded, SUBJECT));
-    std::fs::remove_dir_all(dir).unwrap();
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-/// The command that runs Bun.
-fn bun() -> Command {
-    Command::new(std::env::var_os("BUN").unwrap_or_else(|| "bun".into()))
-}
-
-/// The SHA-256 of the file at `path`, in lowercase hex, as an envelope's card states it.
-fn sha256(path: &Path) -> String {
-    let script = "console.log(new Bun.CryptoHasher('sha256').update(require('fs').readFileSync(process.argv[1])).digest('hex'))";
-    let out = bun().args(["-e", script]).arg(path).output().unwrap();
-    assert!(out.status.success(), "{out:?}");
-    String::from_utf8(out.stdout).unwrap().trim().into()
-}
-
-/// What `host/web-js/build.mjs` packages from the precompiled plan `plan` of
-/// the app at `app`, for a development and a production root, over a bake
-/// whose envelope and update stream hold the plan: each file holding
-/// `private`, a packaged plan that is not the compiler's, a production
-/// envelope whose plan card is not the packaged plan's, and an update stream
-/// carried rather than refused.
-fn packaged_without(app: &Path, plan: &Path, private: &str) -> Vec<String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::fs::write(
-        app.join("app.json"),
-        r#"{"name":"Account","app":{"id":"test.account","name":"Account"}}"#,
-    )
-    .unwrap();
-    // The production root carries the bake's head links from its page, its
-    // envelope, and its auth pages under `.exact/`.
-    std::fs::write(app.join("index.html"), "<!doctype html>\n").unwrap();
-    let card = |path: &Path| {
-        let bytes = std::fs::metadata(path).unwrap().len();
-        serde_json::json!({ "url": "./app.plan", "sha256": sha256(path), "bytes": bytes })
-    };
-    let envelope = serde_json::json!({
-        "exact": 1,
-        "app": { "id": "test.account", "name": "Account" },
-        "plan": card(plan),
-        "assets": [],
+        let contacts = contacts["name"].as_str().unwrap();
+        manifest["grants"] = serde_json::json!(["clipboard.read"]);
+        manifest["watch"]["component"] = "Wrist".into();
+        manifest["packages"] = serde_json::json!([declaration["name"], contacts]);
+        write_manifest(&manifest);
+        let watch = format!(
+            "use listContacts from {contacts:?}\nroutes nav\n  home \"/\"\n  contact \"/contacts/:id\" render=build pages=listContacts()\ncomponent Wrist\n  view\n    text \"Contacts\"\n"
+        );
+        std::fs::write(dir.join("watch.contract"), watch).unwrap();
+        std::fs::remove_file(&source).unwrap();
+        let saved_out = dir.join("watch-saved");
+        let output = publish(&saved_out, &[]);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{error}");
+        assert!(
+            error.contains("manifest-grant-missing") && error.contains("contacts"),
+            "{error}"
+        );
+        assert!(!saved_out.exists());
     });
-    std::fs::write(app.join("exact.json"), envelope.to_string()).unwrap();
-    std::fs::create_dir_all(app.join(".exact/auth")).unwrap();
-    std::fs::write(app.join(".exact/auth/client.json"), "{}\n").unwrap();
-    let build = |plan: &Path, dist: &Path, flags: &[&str]| {
-        bun()
-            .arg("host/web-js/build.mjs")
-            .arg("account")
-            .arg("--plan")
-            .arg(plan)
-            .arg("--out")
-            .arg(dist)
-            .args(["--render", "none"])
-            .args(flags)
-            .current_dir(&root)
-            .env("EXACT_APP_DIR", app)
-            .env("EXACT_WEB_COMPILER", env!("CARGO_BIN_EXE_exact-web-js"))
-            .output()
-            .unwrap()
-    };
-    let mut failures = Vec::new();
-    // Each file under `dist` that holds `private`, as failures; the count of files.
-    let scan = |mode: &str, dist: &Path, failures: &mut Vec<String>| {
-        let mut files = 0;
-        let mut stack = vec![dist.to_path_buf()];
-        while let Some(at) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&at) else {
-                continue;
-            };
-            for entry in entries {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    stack.push(path);
-                    continue;
-                }
-                files += 1;
-                let bytes = std::fs::read(&path).unwrap();
-                if bytes
-                    .windows(private.len())
-                    .any(|w| w == private.as_bytes())
-                {
-                    failures.push(format!(
-                        "{mode}: {} holds the account's answer",
-                        path.display()
-                    ));
-                }
-            }
-        }
-        files
-    };
-    for (mode, flags) in [("dev", &[][..]), ("production", &["--production"][..])] {
-        let dist = app.join(format!("dist-{mode}"));
-        let built = build(plan, &dist, flags);
-        if !built.status.success() {
-            failures.push(format!("{mode} build: {built:?}"));
-            continue;
-        }
-        let files = scan(mode, &dist, &mut failures);
-        let packaged = std::fs::read(dist.join("app.plan")).unwrap();
-        if files < 10 || packaged != std::fs::read(dist.join(".gen/app.plan")).unwrap() {
-            failures.push(format!(
-                "{mode}: {files} files; app.plan is not the compiler's"
-            ));
-        }
-        if mode == "production" {
-            let published: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(dist.join("exact.json")).unwrap()).unwrap();
-            if published["plan"] != card(&dist.join("app.plan")) {
-                failures.push(format!(
-                    "{mode}: exact.json states another plan: {published}"
-                ));
-            }
-        }
+    std::fs::remove_dir_all(dir).unwrap();
+    if let Err(error) = result {
+        std::panic::resume_unwind(error);
     }
-    // An update stream's blob holds a plan with the account's answers: a
-    // production root refuses it before publishing anything, both over that
-    // plan and over a later bake whose own plan is already clean.
-    let clean = app.join("clean");
-    std::fs::create_dir_all(&clean).unwrap();
-    std::fs::copy(app.join("dist-production/app.plan"), clean.join("app.plan")).unwrap();
-    std::fs::copy(app.join("index.html"), clean.join("index.html")).unwrap();
-    let envelope =
-        serde_json::json!({ "exact": 1, "plan": card(&clean.join("app.plan")), "assets": [] });
-    std::fs::write(clean.join("exact.json"), envelope.to_string()).unwrap();
-    // The clean bake's plan is the one the compiler packages from it.
-    let dist = clean.join("dist-dev");
-    let built = build(&clean.join("app.plan"), &dist, &[]);
-    let packaged = std::fs::read(dist.join("app.plan")).ok();
-    if !built.status.success() || packaged != std::fs::read(clean.join("app.plan")).ok() {
-        failures.push(format!("the clean bake's plan is not clean: {built:?}"));
-    }
-    for (bake, input) in [(app, plan), (&*clean, &*clean.join("app.plan"))] {
-        let blobs = bake.join(".exact/blobs");
-        std::fs::create_dir_all(&blobs).unwrap();
-        std::fs::copy(plan, blobs.join(sha256(plan))).unwrap();
-        let dist = bake.join("dist-streams");
-        let refused = build(input, &dist, &["--production"]);
-        let said = String::from_utf8_lossy(&refused.stderr);
-        if refused.status.success() || !said.contains("[web-plan-update-streams]") || dist.exists()
-        {
-            failures.push(format!(
-                "update streams of {}: {refused:?}",
-                input.display()
-            ));
-        }
-        scan("update streams", &dist, &mut failures);
-        std::fs::remove_dir_all(bake.join(".exact")).unwrap();
-    }
-    failures
 }
+
+#[test]
+fn selected_app_owns_source_admission() {
+    let dir = std::env::temp_dir().join(format!("exact-web-selected-app-{}", std::process::id()));
+    let app = dir.join("app");
+    let source_root = dir.join("source");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir(&source_root).unwrap();
+    let result = std::panic::catch_unwind(|| {
+        let source = source_root.join("app.contract");
+        std::fs::write(
+            &source,
+            include_str!(
+                "../../../contract/cli/tests/fixtures/standard_modules/clipboard.contract"
+            ),
+        )
+        .unwrap();
+        let declaration: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../modules/registry/declarations/clipboard.json"
+        ))
+        .unwrap();
+        let manifest = |grants: &[&str]| {
+            serde_json::json!({
+                "app": {"id": "example.selected", "name": "Selected"},
+                "packages": [declaration["name"]], "grants": grants,
+            })
+            .to_string()
+        };
+        std::fs::write(source_root.join("app.json"), manifest(&["clipboard.read"])).unwrap();
+        std::fs::write(app.join("app.json"), manifest(&[])).unwrap();
+        let out = dir.join("published");
+        let build = || {
+            Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
+                .arg("js")
+                .arg(&source)
+                .arg("--app")
+                .arg(&app)
+                .arg("-o")
+                .arg(&out)
+                .output()
+                .unwrap()
+        };
+        let refused = build();
+        let error = String::from_utf8_lossy(&refused.stderr);
+        assert_eq!(refused.status.code(), Some(1), "{error}");
+        assert!(
+            error.contains("manifest-grant-missing") && error.contains("clipboard.read"),
+            "{error}"
+        );
+        assert!(
+            error.contains(&app.join("app.json").display().to_string()),
+            "{error}"
+        );
+        assert!(!out.exists());
+        std::fs::write(app.join("app.json"), manifest(&["clipboard.read"])).unwrap();
+        let accepted = build();
+        assert!(accepted.status.success(), "{accepted:?}");
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+    if let Err(error) = result {
+        std::panic::resume_unwind(error);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn saved_plan_requires_the_shape_roster_and_replays_the_canonical_importer() {
+    use std::{fs, os::unix::fs::symlink};
+
+    let dir = std::env::temp_dir().join(format!("exact-web-shape-importer-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let result = std::panic::catch_unwind(|| {
+        let app = dir.join("app");
+        let ui = app.join("ui");
+        fs::create_dir_all(&ui).unwrap();
+        let implementation = app.join("node_modules/fixture-shapes");
+        fs::create_dir_all(&implementation).unwrap();
+        fs::write(
+            implementation.join("package.json"),
+            r#"{"name":"fixture-shapes","exports":"./exact.json"}"#,
+        )
+        .unwrap();
+        fs::write(implementation.join("exact.json"), r#"{"kind":"implementation","name":"fixture-shapes","shapes":{"Opaque":{"label":"string"}}}"#).unwrap();
+        fs::write(
+            app.join("app.json"),
+            r#"{"app":{"id":"example.shapes","name":"Shapes"},"packages":["fixture-shapes"]}"#,
+        )
+        .unwrap();
+        fs::write(ui.join("main.contract"), "use Opaque from \"./providers.contract\"\ncomponent App\n  view\n    text \"Shapes\"\n").unwrap();
+        fs::write(
+            ui.join("providers.contract"),
+            "use Opaque from \"fixture-shapes\"\n",
+        )
+        .unwrap();
+        let source = app.join("app.contract");
+        symlink("ui/main.contract", &source).unwrap();
+        let built = dir.join("compiled");
+        let compiled = web(&source, &built);
+        assert!(compiled.status.success(), "{compiled:?}");
+        let plan = built.join("app.plan");
+        let bytes = fs::read(&plan).unwrap();
+        assert!(exact_plan::Plan::decode(&bytes)
+            .unwrap()
+            .package_extensions()
+            .is_empty());
+        let record: serde_json::Value =
+            serde_json::from_slice(&fs::read(contract::package_admission_path(&plan)).unwrap())
+                .unwrap();
+        assert_eq!(record["packages"][0]["name"], "fixture-shapes");
+        assert_eq!(record["importer"], "ui");
+        let publish = |plan: &Path, out: &Path| {
+            Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
+                .arg("js")
+                .arg(plan)
+                .arg("--app")
+                .arg(&app)
+                .arg("-o")
+                .arg(out)
+                .output()
+                .unwrap()
+        };
+        fs::remove_file(source).unwrap();
+        let missing = dir.join("missing.plan");
+        fs::write(&missing, bytes).unwrap();
+        let manifest = fs::read(app.join("app.json")).unwrap();
+        fs::write(
+            app.join("app.json"),
+            r#"{"app":{"id":"example.shapes","name":"Shapes"}}"#,
+        )
+        .unwrap();
+        let refused = publish(&missing, &dir.join("refused"));
+        let error = String::from_utf8_lossy(&refused.stderr);
+        assert_eq!(refused.status.code(), Some(1), "{error}");
+        assert!(
+            error.contains("sidecar is missing") && error.contains("rebuild from source"),
+            "{error}"
+        );
+        assert!(!dir.join("refused").exists());
+        fs::write(app.join("app.json"), manifest).unwrap();
+        let saved = publish(&plan, &dir.join("accepted"));
+        assert!(saved.status.success(), "{saved:?}");
+    });
+    fs::remove_dir_all(dir).unwrap();
+    if let Err(error) = result {
+        std::panic::resume_unwind(error);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn saved_plan_replays_nested_installations_and_preserves_a_shape_only_implementation() {
+    use serde_json::json;
+    use std::{fs, os::unix::fs::symlink};
+
+    let dir = std::env::temp_dir().join(format!("exact-web-saved-roster-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let result = std::panic::catch_unwind(|| {
+        let app = dir.join("app");
+        let library = dir.join("library");
+        let camera = library.join("node_modules/fixture-camera");
+        let implementation = app.join("node_modules/fixture-shapes");
+        for path in [&camera, &implementation, &library.join("ui")] {
+            fs::create_dir_all(path).unwrap();
+        }
+        let write =
+            |path: &Path, value: serde_json::Value| fs::write(path, value.to_string()).unwrap();
+        write(
+            &app.join("package.json"),
+            json!({"dependencies": {"fixture-library": "file:../library"}}),
+        );
+        write(
+            &library.join("package.json"),
+            json!({"name": "fixture-library", "exports": "./ui/card.contract"}),
+        );
+        symlink(&library, app.join("node_modules/fixture-library")).unwrap();
+        write(
+            &camera.join("package.json"),
+            json!({"name": "fixture-camera", "exports": "./exact.json"}),
+        );
+        let declaration = camera.join("exact.json");
+        write(
+            &declaration,
+            json!({"kind": "interface", "name": "fixture-camera",
+            "names": [{"send": "capture", "answers": null, "grants": ["device.camera"]}]}),
+        );
+        write(
+            &implementation.join("package.json"),
+            json!({"name": "fixture-shapes", "exports": "./exact.json"}),
+        );
+        write(
+            &implementation.join("exact.json"),
+            json!({"kind": "implementation", "name": "fixture-shapes",
+            "shapes": {"Opaque": {"label": "string"}}}),
+        );
+        write(
+            &app.join("app.json"),
+            json!({"app": {"id": "example.roster", "name": "Roster"},
+            "packages": ["fixture-camera", "fixture-shapes"], "grants": ["device.camera"]}),
+        );
+        fs::write(library.join("ui/card.contract"), "use capture from \"fixture-camera\"\ncomponent Card\n  action take\n    capture()\n  view\n    button \"Take\" press=take\n").unwrap();
+        let source = app.join("app.contract");
+        fs::write(&source, "use Card from \"fixture-library\"\nuse Opaque from \"fixture-shapes\"\ncomponent App\n  view\n    Card()\n").unwrap();
+        let built = dir.join("compiled");
+        let output = web(&source, &built);
+        assert!(output.status.success(), "{output:?}");
+        let plan = built.join("app.plan");
+        let data = fs::read(&plan).unwrap();
+        let decoded = exact_plan::Plan::decode(&data).unwrap();
+        assert!(!decoded
+            .package_extensions()
+            .into_values()
+            .any(|name| name == "fixture-shapes"));
+        let sidecar = fs::read(contract::package_admission_path(&plan)).unwrap();
+        assert!(!sidecar
+            .windows(dir.as_os_str().as_encoded_bytes().len())
+            .any(|window| window == dir.as_os_str().as_encoded_bytes()));
+        fs::remove_file(&source).unwrap();
+        let publish = |out: &Path| {
+            Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
+                .arg("js")
+                .arg(&plan)
+                .arg("--app")
+                .arg(&app)
+                .arg("-o")
+                .arg(out)
+                .output()
+                .unwrap()
+        };
+        let output = publish(&dir.join("accepted"));
+        assert!(output.status.success(), "{output:?}");
+        fs::rename(&declaration, declaration.with_extension("removed")).unwrap();
+        let refused = dir.join("refused");
+        let output = publish(&refused);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{error}");
+        assert!(error.contains("cannot verify `fixture-camera`"), "{error}");
+        assert!(!refused.exists());
+    });
+    fs::remove_dir_all(dir).unwrap();
+    if let Err(error) = result {
+        std::panic::resume_unwind(error);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn saved_workspace_admission_checks_only_reached_operations_and_the_selected_digest() {
+    use serde_json::json;
+
+    let dir = std::env::temp_dir().join(format!(
+        "exact-web-workspace-admission-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let result = std::panic::catch_unwind(|| {
+        let source = dir.join("app.contract");
+        let manifest = dir.join("app.json");
+        let library = dir.join("library");
+        let installs = dir.join("node_modules/@fixture");
+        std::fs::create_dir(&library).unwrap();
+        std::fs::create_dir_all(&installs).unwrap();
+        std::os::unix::fs::symlink(&library, installs.join("camera")).unwrap();
+        let package = "@fixture/camera";
+        let clipboard: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../modules/registry/declarations/clipboard.json"
+        ))
+        .unwrap();
+        let clipboard = clipboard["name"].as_str().unwrap();
+        let write = |path: &Path, value: &serde_json::Value| {
+            std::fs::write(path, value.to_string()).unwrap()
+        };
+        write(
+            &dir.join("package.json"),
+            &json!({"workspaces": ["library"], "dependencies": {(package): "workspace:*"}}),
+        );
+        write(
+            &library.join("package.json"),
+            &json!({"name": package, "exports": "./exact.json"}),
+        );
+        let interface = library.join("exact.json");
+        let mut declaration = json!({
+            "kind": "interface", "name": package,
+            "names": [
+                {"send": "readCamera", "answers": null, "grants": {"*": {"line": "device.camera"}}},
+                {"send": "writeCamera", "answers": null, "grants": ["camera.write"]},
+                {"event": "shutter", "on": "root", "raised": "emit", "hold": 1, "grants": ["camera.shutter"]}
+            ]
+        });
+        write(&interface, &declaration);
+        let mut app = json!({"app": {"id": "test.camera", "name": "Camera"},
+            "packages": [package, clipboard], "grants": ["camera.shutter"]});
+        write(&manifest, &app);
+        let base = format!(
+            "use readText from {clipboard:?}\nuse readCamera, shutter as heard from {package:?}\n{}",
+            concat!(
+            "component App\n  state open = false\n",
+            "  action opened\n    open = true\n",
+            "  action read\n    readCamera()\n",
+            "  view\n    column heard=opened\n      button \"Read\" press=read\n",
+            "      text \"exact.package-admission.v1\"\n",
+            ),
+        );
+        let built = dir.join("built");
+        std::fs::write(
+            &source,
+            base.replace("    readCamera()\n", "    open = false\n"),
+        )
+        .unwrap();
+        let event_only = web(&source, &built);
+        assert!(event_only.status.success(), "{event_only:?}");
+        let plan = built.join("app.plan");
+        let bytes = std::fs::read(&plan).unwrap();
+        let decoded = exact_plan::Plan::decode(&bytes).unwrap();
+        assert_eq!(decoded.module_events.len(), 1);
+        assert_eq!(decoded.str(decoded.module_events[0].declared), "shutter");
+        // A saved event row independently carries the operation even
+        // when the recorded source reach omits it.
+        let sidecar = contract::package_admission_path(&plan);
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&sidecar).unwrap()).unwrap();
+        assert_eq!(record["digest"], contract::plan_digest(&bytes));
+        assert_eq!(
+            decoded
+                .strings
+                .iter()
+                .filter(|s| *s == "exact.package-admission.v1")
+                .count(),
+            1
+        );
+        assert!(!decoded
+            .strings
+            .iter()
+            .any(|s| s.contains(&record["packages"].to_string())));
+        let camera = record["packages"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["name"] == package)
+            .unwrap();
+        assert_eq!(camera["operations"], json!(["shutter"]));
+        camera["operations"] = json!([]);
+        let event_row_plan = dir.join("event.plan");
+        std::fs::write(&event_row_plan, &bytes).unwrap();
+        write(&contract::package_admission_path(&event_row_plan), &record);
+        let publish = |input: &Path, out: &Path| {
+            Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
+                .arg("js")
+                .arg(input)
+                .arg("--app")
+                .arg(&dir)
+                .arg("-o")
+                .arg(out)
+                .output()
+                .unwrap()
+        };
+        app["grants"] = json!([]);
+        write(&manifest, &app);
+        for input in [&source, &plan, &event_row_plan] {
+            let refused = publish(input, &dir.join("refused"));
+            let error = String::from_utf8_lossy(&refused.stderr);
+            assert_eq!(refused.status.code(), Some(1), "{error}");
+            assert!(
+                error.contains("manifest-grant-missing") && error.contains("camera.shutter"),
+                "{error}"
+            );
+        }
+
+        std::fs::write(&source, base).unwrap();
+        app["grants"] = json!(["camera.shutter"]);
+        write(&manifest, &app);
+        let refused = web(&source, &dir.join("no-camera"));
+        let error = String::from_utf8_lossy(&refused.stderr);
+        assert_eq!(refused.status.code(), Some(1), "{error}");
+        assert!(
+            error.contains("manifest-grant-missing") && error.contains("device.camera"),
+            "{error}"
+        );
+
+        app["grants"] = json!(["device.camera", "camera.shutter"]);
+        write(&manifest, &app);
+        let compiled = web(&source, &built);
+        assert!(compiled.status.success(), "{compiled:?}");
+        let decoded = exact_plan::Plan::decode(&std::fs::read(&plan).unwrap()).unwrap();
+        assert!(decoded
+            .modules
+            .iter()
+            .any(|row| decoded.str(row.declared) == "writeCamera"));
+        std::fs::remove_file(&source).unwrap();
+        let accepted = publish(&plan, &dir.join("saved"));
+        assert!(accepted.status.success(), "{accepted:?}");
+        let current = std::fs::read(&sidecar).unwrap();
+        write(&sidecar, &record);
+        let mismatch = publish(&plan, &dir.join("mismatched"));
+        let error = String::from_utf8_lossy(&mismatch.stderr);
+        assert_eq!(mismatch.status.code(), Some(1), "{error}");
+        assert!(
+            error.contains("sidecar belongs to different plan bytes"),
+            "{error}"
+        );
+        assert!(!dir.join("mismatched").exists());
+        std::fs::write(&sidecar, current).unwrap();
+
+        app["packages"] = json!([package, clipboard, "@fixture/unused"]);
+        write(&manifest, &app);
+        let refused = publish(&plan, &dir.join("unused"));
+        let error = String::from_utf8_lossy(&refused.stderr);
+        assert_eq!(refused.status.code(), Some(1), "{error}");
+        assert!(
+            error.contains("manifest-package-unused") && error.contains("@fixture/unused"),
+            "{error}"
+        );
+
+        declaration["names"][0]["grants"] = json!([]);
+        write(&interface, &declaration);
+        app["packages"] = json!([package, clipboard]);
+        write(&manifest, &app);
+        let refused = publish(&plan, &dir.join("changed"));
+        let error = String::from_utf8_lossy(&refused.stderr);
+        assert_eq!(refused.status.code(), Some(1), "{error}");
+        assert!(
+            error.contains("cannot verify") && error.contains(package),
+            "{error}"
+        );
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+    if let Err(error) = result {
+        std::panic::resume_unwind(error);
+    }
+}
+
+#[test]
+fn rendering_a_saved_plan_preserves_the_installed_plan_pair() {
+    let dir = std::env::temp_dir().join(format!("exact-web-plan-pair-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let result = std::panic::catch_unwind(|| {
+        std::fs::write(
+            dir.join("app.json"),
+            r#"{"app":{"id":"example.plan-pair","name":"Plan pair"}}"#,
+        )
+        .unwrap();
+        let source = dir.join("app.contract");
+        let installed = dir.join("installed");
+        let plan = installed.join("app.plan");
+        let sidecar = contract::package_admission_path(&plan);
+        let capture = || {
+            (
+                std::fs::read(&plan).unwrap(),
+                std::fs::read(&sidecar).unwrap(),
+            )
+        };
+        std::fs::write(&source, "component App\n  view\n    text \"First\"\n").unwrap();
+        let first = web(&source, &installed);
+        assert!(first.status.success(), "{first:?}");
+        let a = capture();
+        let next = dir.join("saved.plan");
+        std::fs::write(&source, "component App\n  view\n    text \"Second\"\n").unwrap();
+        compile_saved(&source, &next);
+        assert_ne!(std::fs::read(&next).unwrap(), a.0);
+        let second = web(&next, &installed);
+        assert!(second.status.success(), "{second:?}");
+        assert_eq!(capture(), a);
+        assert!(std::fs::read_to_string(installed.join("app.js"))
+            .unwrap()
+            .contains("Second"));
+        let all_output = || -> std::collections::BTreeMap<_, _> {
+            std::fs::read_dir(&installed)
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .filter(|entry| entry.file_type().unwrap().is_file())
+                .map(|entry| (entry.file_name(), std::fs::read(entry.path()).unwrap()))
+                .collect()
+        };
+        let before = all_output();
+        std::fs::write(
+            &source,
+            "component Changed\n  view\n    text \"Third\" font-size=32\n",
+        )
+        .unwrap();
+        let lock = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(installed.join(".app.plan.exact-publication.lock"))
+            .unwrap();
+        lock.try_lock().unwrap();
+        let busy = web(&source, &installed);
+        assert_eq!(busy.status.code(), Some(1), "{busy:?}");
+        assert!(String::from_utf8_lossy(&busy.stderr).contains("contract-output-write"));
+        assert_eq!(all_output(), before);
+        assert!(!installed.join(".app.plan.exact-publication").exists());
+        drop(lock);
+        let changed = web(&source, &installed);
+        assert!(changed.status.success(), "{changed:?}");
+        let (plan_bytes, record) = capture();
+        assert_ne!(plan_bytes, a.0);
+        let record: serde_json::Value = serde_json::from_slice(&record).unwrap();
+        assert_eq!(record["digest"], contract::plan_digest(&plan_bytes));
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+    if let Err(error) = result {
+        std::panic::resume_unwind(error);
+    }
+}
+
+fn with_instrument(label: &str, check: impl FnOnce(&Path, &Path)) {
+    use serde_json::json;
+    use std::fs;
+    let app = std::env::temp_dir().join(format!(
+        "exact-web-instrument-{label}-{}",
+        std::process::id()
+    ));
+    fs::create_dir(&app).unwrap();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let package = app.join("node_modules/fixture-instrument");
+        fs::create_dir_all(package.join("web")).unwrap();
+        fs::write(
+            package.join("package.json"),
+            json!({
+                "name": "fixture-instrument", "version": "1.0.0",
+                "exports": {".": "./exact.json", "./web": "./web/exact.json"}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            package.join("exact.json"),
+            json!({
+                "kind": "interface", "name": "fixture-instrument",
+                "names": [{"send": "measure", "answers": null}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        check(&app, &package.join("web/exact.json"));
+    }));
+    fs::remove_dir_all(&app).unwrap();
+    if let Err(error) = result {
+        std::panic::resume_unwind(error);
+    }
+}
+
+#[test]
+fn implementation_only_operation_requires_its_grant_in_source_and_saved_plans() {
+    use serde_json::json;
+    use std::fs;
+    with_instrument("grant", |app, implementation| {
+        let manifest = app.join("app.json");
+        let mut policy = json!({"app": {"id": "test.instrument", "name": "Instrument"},
+            "packages": ["fixture-instrument"], "grants": []});
+        let source = app.join("app.contract");
+        fs::write(&source, "use calibrate from \"fixture-instrument/web\"\ncomponent App\n  action adjust\n    calibrate()\n  view\n    button \"Calibrate\" press=adjust\n").unwrap();
+        fs::write(
+            implementation,
+            json!({
+                "kind": "implementation", "name": "fixture-instrument",
+                "implements": "fixture-instrument@^1.0.0", "targets": ["web"],
+                "names": [{"send": "calibrate", "answers": null, "grants": ["device.camera"]}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(&manifest, policy.to_string()).unwrap();
+        let errors = contract::preflight(app, Some("web")).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.code == "manifest-grant-missing"
+                    && error.name.as_deref() == Some("device.camera")),
+            "{errors:?}"
+        );
+        policy["grants"] = json!(["device.camera"]);
+        fs::write(&manifest, policy.to_string()).unwrap();
+        let built = app.join("built");
+        let first = web(&source, &built);
+        assert!(first.status.success(), "{first:?}");
+        let saved = built.join("app.plan");
+        policy["grants"] = json!([]);
+        fs::write(&manifest, policy.to_string()).unwrap();
+        let attempt = Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
+            .arg("js")
+            .arg(saved)
+            .arg("--app")
+            .arg(app)
+            .arg("-o")
+            .arg(app.join("refused"))
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&attempt.stderr);
+        assert_eq!(attempt.status.code(), Some(1), "{error}");
+        assert!(
+            error.contains("manifest-grant-missing") && error.contains("device.camera"),
+            "{error}"
+        );
+        assert!(!app.join("refused").exists());
+    });
+}
+
+#[test]
+fn implementation_subpath_accepts_interface_settings_and_still_refuses_unknown_keys() {
+    use serde_json::json;
+    use std::fs;
+    with_instrument("settings", |app, implementation| {
+        let interface = implementation
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("exact.json");
+        let mut declaration: serde_json::Value =
+            serde_json::from_slice(&fs::read(&interface).unwrap()).unwrap();
+        declaration["config"] = json!({"web":{"endpoint":{"type":"string","required":true}}});
+        fs::write(interface, declaration.to_string()).unwrap();
+        fs::write(
+            implementation,
+            json!({
+                "kind":"implementation","implements":"fixture-instrument@1.x","targets":["web"],
+                "names":[{"send":"calibrate","answers":null}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(app.join("app.contract"), "use calibrate from \"fixture-instrument/web\"\ncomponent App\n  action adjust\n    calibrate()\n  view\n    button \"Calibrate\" press=adjust\n").unwrap();
+        let mut manifest = json!({"app":{"id":"test.settings","name":"Settings"},
+            "packages":{"fixture-instrument":{"web":{"endpoint":"example.test"}}}});
+        let write = |manifest: &serde_json::Value| {
+            fs::write(app.join("app.json"), manifest.to_string()).unwrap()
+        };
+        write(&manifest);
+        contract::preflight(app, Some("web")).unwrap();
+        let out = app.join("built");
+        let first = web(&app.join("app.contract"), &out);
+        assert!(first.status.success(), "{first:?}");
+        let replay = || {
+            Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
+                .arg("js")
+                .arg(out.join("app.plan"))
+                .arg("--app")
+                .arg(app)
+                .arg("-o")
+                .arg(app.join("replay"))
+                .output()
+                .unwrap()
+        };
+        assert!(replay().status.success());
+        manifest["packages"]["fixture-instrument"]["web"]["unknown"] = json!(true);
+        write(&manifest);
+        let errors = contract::preflight(app, Some("web")).unwrap_err();
+        assert_eq!(
+            errors
+                .iter()
+                .filter(|e| e.pointer.ends_with("/unknown"))
+                .count(),
+            1
+        );
+        let refused = replay();
+        assert!(!refused.status.success());
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains("/web/unknown"),
+            "{refused:?}"
+        );
+    });
+}
+
+#[test]
+fn replay_refuses_an_edited_shapeless_implementation_declaration() {
+    use serde_json::json;
+    use std::fs;
+    with_instrument("options", |app, implementation| {
+        let source = app.join("app.contract");
+        fs::write(
+            app.join("app.json"),
+            json!({"app": {"id": "test.instrument", "name": "Instrument"},
+            "packages": ["fixture-instrument"]})
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(&source, "use measure from \"fixture-instrument\"\ncomponent App\n  action read\n    measure(web.scale=12)\n  view\n    button \"Measure\" press=read\n").unwrap();
+        let mut declaration = json!({
+            "kind": "implementation", "name": "fixture-instrument", "platform": "web",
+            "implements": "fixture-instrument@^1.0.0", "options": {"measure": {"scale": "number"}}
+        });
+        fs::write(implementation, declaration.to_string()).unwrap();
+        let built = app.join("built");
+        let first = web(&source, &built);
+        assert!(first.status.success(), "{first:?}");
+        let saved = built.join("app.plan");
+        let replay = || {
+            Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
+                .arg("js")
+                .arg(&saved)
+                .arg("--app")
+                .arg(app)
+                .arg("-o")
+                .arg(app.join("replay"))
+                .output()
+                .unwrap()
+        };
+        let accepted = replay();
+        assert!(accepted.status.success(), "{accepted:?}");
+        let previous = fs::read(app.join("replay/app.js")).unwrap();
+        declaration["options"]["measure"]["scale"] = json!("string");
+        fs::write(implementation, declaration.to_string()).unwrap();
+        let attempt = replay();
+        let error = String::from_utf8_lossy(&attempt.stderr);
+        assert_eq!(attempt.status.code(), Some(1), "{error}");
+        assert!(
+            error.contains("compiled implementation declaration digest")
+                && error.contains("fixture-instrument"),
+            "{error}"
+        );
+        assert_eq!(fs::read(app.join("replay/app.js")).unwrap(), previous);
+    });
+}
+
+#[path = "module_target/account.rs"]
+mod account;

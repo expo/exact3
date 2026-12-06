@@ -47,6 +47,9 @@
   "shapes": {},
   "slices": {
     "voip": {
+      "androidPermissions": [
+        "android.permission.MANAGE_OWN_CALLS"
+      ],
       "grants": [
         {
           "kind": "capability",

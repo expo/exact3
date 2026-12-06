@@ -66,6 +66,7 @@ pub fn source(case: &str) -> Result<String> {
         source.push_str(
             r#"
 private func originSampleDirectory() -> String {
+  if CommandLine.arguments.contains("--origin-order-reuse") { return "OriginOrder" }
   guard let sample = argument("--origin-sample"), let group = Int(sample), (1...4).contains(group)
   else { return "Origin" }
   return "OriginSample-\(group)"

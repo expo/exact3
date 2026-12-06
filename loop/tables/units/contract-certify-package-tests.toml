@@ -1,0 +1,8 @@
+check = "cargo test -p contract-certify"
+measured_ms = 356
+budget_ms = 800
+readings_ms = [284, 280, 356, 332, 260]
+
+gate = true
+
+package = "contract-certify"

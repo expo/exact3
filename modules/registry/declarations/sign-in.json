@@ -128,7 +128,10 @@
           "name": "signin.apple"
         }
       ],
-      "linkUnit": "exact_pkg_sign_in_apple"
+      "linkUnit": "exact_pkg_sign_in_apple",
+      "requiredConfigKeys": [
+        "apple.clientId"
+      ]
     },
     "google": {
       "grants": [
@@ -137,7 +140,10 @@
           "name": "signin.google"
         }
       ],
-      "linkUnit": "exact_pkg_sign_in_google"
+      "linkUnit": "exact_pkg_sign_in_google",
+      "requiredConfigKeys": [
+        "google.serverClientId"
+      ]
     }
   },
   "streams": {},

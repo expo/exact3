@@ -51,7 +51,7 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
 ) -> Result<Template, &'static str> {
     Template::declared(
         p,
-        |n| selected_layout_kind::<LISTS>(p, n),
+        |n| selected_layout_kind::<LISTS, ROWS>(p, n),
         |b| {
             // A literal no host here reads is nobody's: an arm publishes none, and the
             // row's ordinal is asked before a key or a value is made of it. The constant
@@ -91,7 +91,9 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
                     }
                     Ok(Some(f))
                 }
-                None if p.surface == "terminal"
+                None if (p.surface == "terminal"
+                    || crate::IMAGE_NODES
+                    || ROWS & crate::IMAGES != 0)
                     && b.kind == exact_plan::BindingKind::Prop
                     && b.id == crate::vocab::PropId::ImageSource as u16 =>
                 {
@@ -152,6 +154,8 @@ impl crate::Links {
         let mut region = self.regions?;
         if self.selects_list_shape::<SELECT>(p) {
             region.shape = check::<true, SELECT>;
+        } else if SELECT & self.property_mask & crate::IMAGES != 0 {
+            region.shape = check::<false, SELECT>;
         }
         Some(region)
     }

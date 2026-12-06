@@ -138,10 +138,12 @@ impl Directory {
         let mut names = Vec::new();
         loop {
             // SAFETY: stream is owned and each name is copied before readdir advances.
-            #[cfg(target_os = "macos")]
+            #[cfg(target_vendor = "apple")]
             let errno = unsafe { libc::__error() };
             #[cfg(target_os = "linux")]
             let errno = unsafe { libc::__errno_location() };
+            #[cfg(target_os = "android")]
+            let errno = unsafe { libc::__errno() };
             unsafe { *errno = 0 };
             let entry = unsafe { libc::readdir(entries.0) };
             if entry.is_null() {
@@ -191,6 +193,32 @@ impl Directory {
     }
     pub fn unlink(&self, leaf: &str) -> io::Result<()> {
         checked(unsafe { libc::unlinkat(self.0.as_raw_fd(), name(leaf)?.as_ptr(), 0) })?;
+        Ok(())
+    }
+    pub fn remove_dir(&self, leaf: &str) -> io::Result<()> {
+        let leaf = name(leaf)?;
+        // SAFETY: the parent is owned and leaf is NUL terminated.
+        checked(unsafe { libc::unlinkat(self.0.as_raw_fd(), leaf.as_ptr(), libc::AT_REMOVEDIR) })?;
+        Ok(())
+    }
+    pub fn link(&self, from: &str, to: &str) -> io::Result<()> {
+        let (from, to) = (name(from)?, name(to)?);
+        let parent = self.0.as_raw_fd();
+        // SAFETY: this directory and both names remain live throughout the call.
+        checked(unsafe { libc::linkat(parent, from.as_ptr(), parent, to.as_ptr(), 0) })?;
+        Ok(())
+    }
+    pub fn rename(&self, from: &str, target: &Self, to: &str) -> io::Result<()> {
+        let (from, to) = (name(from)?, name(to)?);
+        // SAFETY: both directories and both names remain live throughout the call.
+        checked(unsafe {
+            libc::renameat(
+                self.0.as_raw_fd(),
+                from.as_ptr(),
+                target.0.as_raw_fd(),
+                to.as_ptr(),
+            )
+        })?;
         Ok(())
     }
     pub fn write(

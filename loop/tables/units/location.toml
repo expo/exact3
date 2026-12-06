@@ -3,7 +3,7 @@ measured_ms = 3969
 budget_ms = 8000
 readings_ms = [3822, 3672, 3910, 3742, 3969]
 
-gate = true
+gate = false
 
 package = "exact-location"
 

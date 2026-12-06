@@ -35,8 +35,16 @@ pub enum PortCompiled {
 /// carries the collection port: a device build, release or development, and the development
 /// session. Each passes what every device build passes [`compile_path_mapped`] today: the
 /// `Web` profile, sites captured with the style rows they omit, surface arguments checked.
-pub fn compile_path_ported(path: &Path) -> Result<PortCompiled, CompileError> {
-    PortCompiled::captured(path, CaptureSites::from(true))
+pub fn compile_path_ported(path: &Path) -> Result<PortCompiled, Vec<CompileError>> {
+    ported(path, CaptureSites::from(true), None)
+}
+
+/// Compile a collection-capable publication against an explicit platform.
+pub fn compile_path_ported_for_target(
+    path: &Path,
+    target: &str,
+) -> Result<PortCompiled, Vec<CompileError>> {
+    ported(path, CaptureSites::from(true), Some(target))
 }
 
 impl PortCompiled {
@@ -44,16 +52,17 @@ impl PortCompiled {
     /// caller that builds passes [`compile_path_ported`]'s capture.
     #[doc(hidden)]
     pub fn captured(path: &Path, capture: CaptureSites) -> Result<Self, CompileError> {
-        ported(path, capture)
+        ported(path, capture, None).map_err(first)
     }
 }
 
-fn ported(path: &Path, capture: CaptureSites) -> Result<PortCompiled, CompileError> {
-    let src = read_source(path)?;
-    let (profile, port) = (contract_lower::Profile::Web, true);
-    let lowered =
-        lowered::compile_path_lowered(path, &src, capture, true, profile, None, port, false);
-    let (lowered, map) = lowered.map_err(first)?;
+fn ported(
+    path: &Path,
+    capture: CaptureSites,
+    target: Option<&str>,
+) -> Result<PortCompiled, Vec<CompileError>> {
+    let (lowered, map) =
+        lowered::compile_publication(path, None, capture, true, target, None, None)?;
     let map = map.expect("a mapped compile has a map");
     Ok(match lowered {
         contract_lower::LoweredPlan::Ordinary(plan) => PortCompiled::Ordinary(plan, map),
@@ -62,7 +71,7 @@ fn ported(path: &Path, capture: CaptureSites) -> Result<PortCompiled, CompileErr
                 envelope,
                 plan,
                 map,
-                directory: app_root(path).map_err(first)?,
+                directory: app_root(path)?,
             })
         }
     })
@@ -72,7 +81,7 @@ fn ported(path: &Path, capture: CaptureSites) -> Result<PortCompiled, CompileErr
 /// [`compile_path_ported`] does. A source with no collection is refused by name:
 /// [`compile_path_mapped`] compiles it.
 pub fn compile_path_collection_mapped(path: &Path) -> Result<CompiledCollection, CompileError> {
-    match compile_path_ported(path)? {
+    match compile_path_ported(path).map_err(first)? {
         PortCompiled::Collection(app) => Ok(app),
         PortCompiled::Ordinary(..) => Err(CompileError {
             pass: "lower",

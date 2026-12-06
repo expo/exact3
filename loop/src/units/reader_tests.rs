@@ -3,7 +3,7 @@ use crate::units::{Unit, Units};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-// Inputs read by the blocking commands that used to rely on another row's declaration.
+// Inputs read by commands that used to rely on another row's declaration.
 // Keep this independent of the current unit declarations so removing a path is caught.
 const RETAINED: &[(&str, &[&str])] = &[
     (
@@ -318,6 +318,8 @@ fn blocking_rows_retain_their_inputs_from_the_pooled_selection() {
                 }
             }
         }
+    }
+    for row in &units.units {
         if let Some(inputs) = retained.get(row.id.as_str()) {
             missing.extend(missing_inputs(&units, &paths, row, inputs));
             audited.insert(row.id.as_str());

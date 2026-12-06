@@ -45,7 +45,7 @@ pub fn lower_all(
     check_collection_port(checked.file).map_err(|error| vec![error])?;
     lower_for_port(
         checked,
-        asset_root,
+        (asset_root, None),
         capture.into(),
         profile,
         warned,
@@ -66,7 +66,7 @@ pub fn lower_all_inline(
     check_collection_port(checked.file).map_err(|error| vec![error])?;
     lower_for_port(
         checked,
-        asset_root,
+        (asset_root, None),
         capture.into(),
         profile,
         warned,
@@ -75,9 +75,77 @@ pub fn lower_all_inline(
     )
 }
 
+/// Lower with the app manifest already read by the publication compiler.
+#[allow(clippy::too_many_arguments)]
+pub fn lower_admitted(
+    checked: &Checked<'_>,
+    (root, manifest): (&Path, &serde_json::Value),
+    capture: CaptureSites,
+    profile: Profile,
+    port: bool,
+    compile_components: bool,
+    warned: Option<&mut Vec<LowerError>>,
+    finalize_account: Option<&mut dyn FnMut(&mut Plan) -> Result<(), LowerError>>,
+) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
+    let assets = (Some(root), Some(manifest));
+    if port && !checked.file.collections().is_empty() {
+        return lower_admitted_port(
+            checked,
+            assets,
+            capture,
+            profile,
+            compile_components,
+            warned,
+            finalize_account,
+        );
+    }
+    check_collection_port(checked.file)?;
+    lower_for_port(
+        checked,
+        assets,
+        capture,
+        profile,
+        warned,
+        None,
+        compile_components,
+    )
+    .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites))
+}
+
+fn lower_admitted_port(
+    checked: &Checked<'_>,
+    assets: (Option<&Path>, Option<&serde_json::Value>),
+    capture: CaptureSites,
+    profile: Profile,
+    compile_components: bool,
+    warned: Option<&mut Vec<LowerError>>,
+    finalize_account: Option<&mut dyn FnMut(&mut Plan) -> Result<(), LowerError>>,
+) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
+    let mut origin = Origin::new(checked.file)?;
+    if let Some(origin) = origin.as_mut() {
+        origin.finalize_account = finalize_account;
+    }
+    let (plan, sites) = lower_for_port(
+        checked,
+        assets,
+        capture,
+        profile,
+        warned,
+        origin.as_mut(),
+        compile_components,
+    )?;
+    let plan = if let Some(mut origin) = origin {
+        let (plan, bytes) = origin.encode(plan)?;
+        LoweredPlan::Collection(plan, bytes)
+    } else {
+        LoweredPlan::Ordinary(plan)
+    };
+    Ok((plan, sites))
+}
+
 fn lower_for_port(
     checked: &Checked<'_>,
-    asset_root: Option<&Path>,
+    (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
     capture: CaptureSites,
     profile: Profile,
     warned: Option<&mut Vec<LowerError>>,
@@ -91,9 +159,16 @@ fn lower_for_port(
             span: checked.expanded.root.span,
         }]);
     }
+    let targets = crate::icons::targets(asset_root, manifest);
     let (mut asset_errors, asset_warnings) = asset_root
         .filter(|_| !theme::retained::stops_at_retention())
-        .map(|root| bundled::check(&checked.expanded.root.view, root))
+        .map(|root| {
+            bundled::check(
+                &checked.expanded.root.view,
+                root,
+                targets.iter().any(|target| target.name != "web"),
+            )
+        })
         .unwrap_or_default();
     let mut text_styles = warnings::TextStyles::new();
     let selective = if compile_components && origin.is_none() {
@@ -108,7 +183,7 @@ fn lower_for_port(
     };
     let result = lower_with_sites(
         checked,
-        asset_root,
+        (asset_root, targets),
         capture,
         profile,
         warned.as_ref().map(|_| &mut text_styles),
@@ -217,7 +292,7 @@ pub(super) fn lower_origin(
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
     let (plan, sites) = lower_for_port(
         checked,
-        asset_root,
+        (asset_root, None),
         capture,
         Profile::Web,
         None,

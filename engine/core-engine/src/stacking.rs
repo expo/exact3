@@ -54,6 +54,10 @@ pub(super) struct Stacking(BTreeMap<u32, (Own, Potentials)>);
 pub(super) struct Inputs(Own, bool);
 
 impl Inputs {
+    pub fn has_effect(self) -> bool {
+        self.0 != Own::default()
+    }
+
     pub fn read(core: &Reader<'_>, row: &TextNode, site: Site, button: bool) -> Self {
         let layout = row.layout;
         let positioned = layout.is_some_and(|l| l.relative);
@@ -176,6 +180,10 @@ impl Retained {
     pub fn insert(&mut self, id: exact_core::SlotId, inputs: Inputs) {
         self.count(1);
         self.inputs.insert(id, inputs);
+    }
+
+    pub fn remove(&mut self, id: &exact_core::SlotId) {
+        self.inputs.remove(id);
     }
 
     pub fn get(&self, id: &exact_core::SlotId) -> Option<&Inputs> {

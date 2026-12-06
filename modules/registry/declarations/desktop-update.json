@@ -68,7 +68,10 @@
           "name": "desktop.update"
         }
       ],
-      "linkUnit": "exact_pkg_desktop_update_core"
+      "linkUnit": "exact_pkg_desktop_update_core",
+      "requiredConfigKeys": [
+        "desktopUpdate.feedUrl"
+      ]
     }
   },
   "streams": {

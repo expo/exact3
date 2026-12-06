@@ -1,0 +1,15 @@
+check = "cargo test -p exact-loop --lib checks::tests::cap_privacy_external_list_and_vendor_exemption -- --exact"
+measured_ms = 617
+budget_ms = 1300
+readings_ms = [605, 602, 581, 559, 617]
+
+gate = true
+
+platform = "linux"
+linux_budget_ms = 1300
+
+package = "exact-loop"
+
+paths = ["loop", "owners.toml"]
+
+reason = "The revision check reports a match from the external deny list by its category, beside the line cap, privacy and vendor exemption findings."

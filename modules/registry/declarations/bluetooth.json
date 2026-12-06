@@ -54,13 +54,20 @@
   },
   "slices": {
     "gatt": {
+      "androidPermissions": [
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.BLUETOOTH_SCAN"
+      ],
       "grants": [
         {
           "kind": "capability",
           "name": "bluetooth.gatt"
         }
       ],
-      "linkUnit": "exact_pkg_bluetooth_gatt"
+      "linkUnit": "exact_pkg_bluetooth_gatt",
+      "usageDescriptions": [
+        "NSBluetoothAlwaysUsageDescription"
+      ]
     }
   },
   "streams": {

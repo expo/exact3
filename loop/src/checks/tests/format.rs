@@ -75,7 +75,7 @@ fn the_gate_refuses_an_added_misformatted_line_beside_old_drift() {
         "pub fn value() -> u8 { 1 }\n#[test] fn valid() { assert_eq!(value(), 1); }\nfn added( ) {}\n",
     )
     .unwrap();
-    let verdict = crate::gate(&repo.options());
+    let verdict = crate::tests::gate(&repo.options());
     let found: Vec<_> = verdict.failures.iter().filter(|f| f.unit == "revision:rustfmt").collect();
     assert_eq!(found.len(), 1, "{:?}", verdict.failures);
     let fix = format!("rustfmt +{} --edition 2021 leaf/src/lib.rs", channel());

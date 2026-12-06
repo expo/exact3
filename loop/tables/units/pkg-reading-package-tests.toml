@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-reading"
+measured_ms = 365
+budget_ms = 800
+readings_ms = [365, 355, 356, 269, 325]
+
+gate = true
+
+package = "exact-pkg-reading"

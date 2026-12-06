@@ -3,7 +3,7 @@
 //! component bound, and spliced into the component at its line.
 
 use super::{name_error, Loader};
-use crate::resolve::resolve;
+use crate::resolve::resolve_within;
 use crate::{CompileError, RelatedLocation};
 use contract_syntax::members::{declared, splice};
 use contract_syntax::{File, Span};
@@ -14,11 +14,11 @@ use std::path::Path;
 #[derive(Clone, Copy)]
 pub(super) struct Part {
     /// The listing component, by its index in its file.
-    component: usize,
+    pub(super) component: usize,
     /// The line, by its index among the component's.
     line: usize,
     /// The members file's unit.
-    unit: usize,
+    pub(super) unit: usize,
 }
 
 impl super::Unit {
@@ -74,11 +74,17 @@ impl Loader<'_> {
             return Err(vec![name_error("contract-use-path", message, span)]);
         }
         let consulted = &mut self.sources.consulted;
-        let resolved =
-            resolve(&written, dir, from, self.app_root, consulted).map_err(|(id, message)| {
-                vec![name_error(id, format!("{described}: {message}"), span)]
-            })?;
-        let unit = self.load_resolved(resolved, &described, span)?;
+        let resolved = resolve_within(
+            &written,
+            dir,
+            from,
+            self.app_root,
+            consulted,
+            self.declaration_files.boundary.is_some(),
+        )
+        .map_err(|(id, message)| vec![name_error(id, format!("{described}: {message}"), span)])?;
+        let step = crate::module_targets::PackageStep::source(&written);
+        let unit = self.load_resolved(resolved, step, &described, span)?;
         let part = Part {
             component,
             line,

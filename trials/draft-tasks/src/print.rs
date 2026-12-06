@@ -57,6 +57,51 @@ pub fn expr(e: &Expr) -> String {
             expr(some),
             expr(none)
         ),
+        Expr::ParseId {
+            entity,
+            carrier,
+            expr: value,
+            ..
+        } => {
+            format!("parseId<{entity}, {carrier}>({})", expr(value))
+        }
+        Expr::EnumVariant {
+            enum_name,
+            variant,
+            args,
+            ..
+        } => {
+            let payload = if args.is_empty() {
+                String::new()
+            } else {
+                format!("({})", list(args))
+            };
+            format!("{enum_name}.{variant}{payload}")
+        }
+        Expr::EnumMatch { subject, arms, .. } => {
+            let arms = arms
+                .iter()
+                .map(|arm| {
+                    let qualifier = arm
+                        .qualifier
+                        .as_ref()
+                        .map(|name| format!("{name}."))
+                        .unwrap_or_default();
+                    let payload = if arm.bindings.is_empty() {
+                        String::new()
+                    } else {
+                        format!("({})", arm.bindings.join(", "))
+                    };
+                    format!(
+                        "case {qualifier}{}{payload} => {}",
+                        arm.variant,
+                        expr(&arm.body)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("(match {} {{ {arms} }})", expr(subject))
+        }
         Expr::Arrow { params, body, .. } => format!("({}) => {}", params.join(", "), expr(body)),
         // Compiler-only forms: no surface syntax spells them, and the
         // authored tree the rewrite reads never holds one.

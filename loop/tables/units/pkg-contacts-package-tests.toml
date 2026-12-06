@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-contacts"
+measured_ms = 396
+budget_ms = 800
+readings_ms = [386, 374, 396, 392, 365]
+
+gate = true
+
+package = "exact-pkg-contacts"

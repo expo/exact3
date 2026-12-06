@@ -12,6 +12,7 @@ struct Stream {
 impl DataSource for Stream {
     fn origin_hooks() -> Option<OriginHooks<Self>> {
         Some(OriginHooks::new(
+            |_| CaptureEntry::PLAIN,
             |source: &Self| source.origin.as_ref(),
             |source: &mut Self| source.origin.as_mut(),
         ))

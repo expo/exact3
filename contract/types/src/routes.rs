@@ -132,7 +132,14 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
         }
         Ok(())
     };
+    shapes.route_slot = Some(routes.slot.clone());
     for row in &routes.rows {
+        if let Some(comp) = &row.component {
+            shapes.route_components.insert(comp.clone());
+        }
+        if !row.notfound && row.tab {
+            shapes.route_tabs.insert(row.name.clone());
+        }
         if let Some(message) = escape_spelling(&row.pattern) {
             return err(
                 "route-pattern",
@@ -148,6 +155,9 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
         }
         for qp in &row.query_params {
             check_enum(&qp.kind, qp.span)?;
+            shapes
+                .route_query_kinds
+                .insert((row.name.clone(), qp.name.clone()), qp.kind.clone());
         }
         if let Some(guard) = &row.guard {
             if !routes
@@ -559,13 +569,34 @@ pub fn expand_path(
             span,
         );
     };
+    let mut positional: Vec<&Expr> = Vec::new();
+    let mut named: Vec<(&str, &Expr, Span)> = Vec::new();
+    for arg in args.iter().skip(1) {
+        if let Expr::NamedArg(qname, qval, qspan) = arg {
+            if named.iter().any(|(prev, _, _)| *prev == qname.as_str()) {
+                return err(
+                    "route-query-duplicate",
+                    format!("`path(\"{name}\", ...)` sets query parameter `{qname}` twice"),
+                    *qspan,
+                );
+            }
+            named.push((qname.as_str(), qval, *qspan));
+        } else if !named.is_empty() {
+            return err(
+                "type-argument",
+                "`path()` positional path arguments must come before named query arguments",
+                arg.span(),
+            );
+        } else {
+            positional.push(arg);
+        }
+    }
     // Table::path is the arity/name authority, including refusal of notfound.
     table
         .path(
             name,
-            &args
+            &positional
                 .iter()
-                .skip(1)
                 .map(|arg| match arg {
                     Expr::Str(value, _) => value.as_str(),
                     _ => "parameter",
@@ -582,7 +613,39 @@ pub fn expand_path(
         .iter()
         .find(|r| &r.name == name)
         .ok_or_else(unknown)?;
-    let mut values = args.iter().skip(1);
+    let check_route_kind =
+        |declared_kind: &contract_syntax::RouteParamKindAst, arg_ty: &Ty| -> bool {
+            use contract_syntax::RouteParamKindAst;
+            match declared_kind {
+                RouteParamKindAst::Text => {
+                    arg_ty.is_string() || matches!(arg_ty, Ty::Number | Ty::Id(..))
+                }
+                RouteParamKindAst::SafeUint | RouteParamKindAst::SafeInt => matches!(
+                    arg_ty,
+                    Ty::Number | Ty::Id(_, contract_syntax::IdCarrier::Number)
+                ),
+                RouteParamKindAst::Bool => *arg_ty == Ty::Bool,
+                RouteParamKindAst::Enum(_) => arg_ty.is_string() || matches!(arg_ty, Ty::Enum(_)),
+            }
+        };
+    let stringify_arg = |arg: &Expr, arg_ty: Ty| -> Result<Expr, TypeError> {
+        match arg_ty {
+            ty if ty.is_string() => Ok(arg.clone()),
+            Ty::Id(_, contract_syntax::IdCarrier::String) => Ok(arg.clone()),
+            Ty::Id(_, contract_syntax::IdCarrier::Number) => {
+                Ok(Expr::Call("formatId".into(), vec![arg.clone()], arg.span()))
+            }
+            Ty::Number | Ty::Bool | Ty::Enum(_) => {
+                Ok(Expr::Call("toString".into(), vec![arg.clone()], arg.span()))
+            }
+            ty => err(
+                "type-argument",
+                format!("`path()` expects a string, number, bool, enum, or `Id<T>`, given `{ty}`"),
+                arg.span(),
+            ),
+        }
+    };
+    let mut values = positional.into_iter();
     let mut parts = Vec::new();
     for (i, segment) in route.pattern.split('/').enumerate() {
         if i > 0 {
@@ -595,23 +658,7 @@ pub fn expand_path(
                 .route_param_kinds
                 .get(&(route.name.clone(), param_name.to_owned()))
             {
-                use contract_syntax::RouteParamKindAst;
-                let ok = match declared_kind {
-                    RouteParamKindAst::Text => {
-                        arg_ty.is_string() || matches!(arg_ty, Ty::Number | Ty::Id(..))
-                    }
-                    RouteParamKindAst::SafeUint | RouteParamKindAst::SafeInt => {
-                        matches!(
-                            arg_ty,
-                            Ty::Number | Ty::Id(_, contract_syntax::IdCarrier::Number)
-                        )
-                    }
-                    RouteParamKindAst::Bool => arg_ty == Ty::Bool,
-                    RouteParamKindAst::Enum(_) => {
-                        arg_ty.is_string() || matches!(&arg_ty, Ty::Enum(_))
-                    }
-                };
-                if !ok {
+                if !check_route_kind(declared_kind, &arg_ty) {
                     return err(
                         "type-argument",
                         format!(
@@ -622,26 +669,7 @@ pub fn expand_path(
                     );
                 }
             }
-            let value = match arg_ty {
-                ty if ty.is_string() => arg.clone(),
-                Ty::Id(_, contract_syntax::IdCarrier::String) => arg.clone(),
-                Ty::Id(_, contract_syntax::IdCarrier::Number) => {
-                    Expr::Call("formatId".into(), vec![arg.clone()], arg.span())
-                }
-                Ty::Number | Ty::Bool => {
-                    Expr::Call("toString".into(), vec![arg.clone()], arg.span())
-                }
-                Ty::Enum(_) => Expr::Call("toString".into(), vec![arg.clone()], arg.span()),
-                ty => {
-                    return err(
-                        "type-argument",
-                        format!(
-                        "`path()` expects a string, number, bool, enum, or `Id<T>`, given `{ty}`"
-                    ),
-                        arg.span(),
-                    )
-                }
-            };
+            let value = stringify_arg(arg, arg_ty)?;
             parts.push(TemplatePart::Expr(Expr::Call(
                 "encodeRouteSegment".into(),
                 vec![value],
@@ -649,6 +677,66 @@ pub fn expand_path(
             )));
         } else if !segment.is_empty() {
             parts.push(TemplatePart::Text(segment.into()));
+        }
+    }
+    if !named.is_empty() {
+        named.sort_by(|a, b| a.0.cmp(b.0));
+        for (idx, (qname, qval, qspan)) in named.into_iter().enumerate() {
+            let arg_ty = infer(qval, scope, shapes)?;
+            if qname == "_context" {
+                if shapes.route_tabs.len() < 2 {
+                    return err(
+                        "route-query-unknown",
+                        format!(
+                            "`path(\"{}\", ...)` cannot set `_context` without multiple declared tabs",
+                            route.name
+                        ),
+                        qspan,
+                    );
+                }
+                if !arg_ty.is_string() {
+                    return err(
+                        "type-argument",
+                        format!(
+                            "`path(\"{}\", ...)` `_context` expects `string`, given `{arg_ty}`",
+                            route.name
+                        ),
+                        qval.span(),
+                    );
+                }
+            } else {
+                let Some(declared_kind) = shapes
+                    .route_query_kinds
+                    .get(&(route.name.clone(), qname.to_owned()))
+                else {
+                    return err(
+                        "route-query-unknown",
+                        format!(
+                            "route `{}` has no declared query parameter `{qname}`",
+                            route.name
+                        ),
+                        qspan,
+                    );
+                };
+                if !check_route_kind(declared_kind, &arg_ty) {
+                    return err(
+                        "type-argument",
+                        format!(
+                            "`path(\"{}\", ...)` query parameter `{qname}` expects `{declared_kind:?}`, given `{arg_ty}`",
+                            route.name
+                        ),
+                        qval.span(),
+                    );
+                }
+            }
+            let value = stringify_arg(qval, arg_ty)?;
+            let sep = if idx == 0 { "?" } else { "&" };
+            parts.push(TemplatePart::Text(format!("{sep}{qname}=")));
+            parts.push(TemplatePart::Expr(Expr::Call(
+                "encodeURIComponent".into(),
+                vec![value],
+                qval.span(),
+            )));
         }
     }
     Ok(Expr::Template(parts, span))

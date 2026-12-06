@@ -281,7 +281,20 @@ pub(crate) fn compile_watch_with_sites(
 ) -> Result<(Plan, Option<crate::SourceMap>), Vec<CompileError>> {
     let path = app.join(&entry.source);
     let src = crate::read_source(&path).map_err(|e| vec![e])?;
-    let (file, sources) = crate::sources::load(&path, &src, &crate::app_root(&path)?)?;
+    // The app directory's manifest and packages, wherever the source sits.
+    let root = crate::app_root(&app.join("app.json"))?;
+    let (file, sources) = crate::sources::load(&path, &src, &root)?;
+    compile_loaded_watch(app, entry, capture, file, sources)
+}
+
+pub(crate) fn compile_loaded_watch(
+    app: &Path,
+    entry: &crate::manifest::WatchEntry,
+    capture: contract_lower::CaptureSites,
+    file: File,
+    sources: crate::sources::Sources,
+) -> Result<(Plan, Option<crate::SourceMap>), Vec<CompileError>> {
+    let path = app.join(&entry.source);
     check(&file).map_err(|all| {
         all.into_iter()
             .map(|e| sources.resolve(e))
@@ -301,9 +314,13 @@ pub(crate) fn compile_watch_with_sites(
         }]);
     }
     // The app's own plan's profile: the watch runs the same runner and kernel.
-    crate::compile_path_warned(
+    // Its manifest and package selection are the app directory's, wherever
+    // the watch source sits below it.
+    crate::compile_loaded(
         &path,
-        &src,
+        &crate::app_root(&app.join("app.json"))?,
+        file,
+        sources,
         capture,
         true,
         contract_lower::Profile::Web,
@@ -390,16 +407,19 @@ mod tests {
             Self(dir)
         }
         fn compile(&self, component: &str) -> Vec<String> {
-            let entry = crate::manifest::WatchEntry {
-                source: "watch.contract".into(),
-                component: component.into(),
-            };
-            crate::compile_watch(&self.0, &entry)
+            self.compile_at("watch.contract", component)
                 .err()
                 .unwrap_or_default()
                 .into_iter()
                 .map(|e| e.id)
                 .collect()
+        }
+        fn compile_at(&self, source: &str, component: &str) -> Result<Plan, Vec<CompileError>> {
+            let entry = crate::manifest::WatchEntry {
+                source: source.into(),
+                component: component.into(),
+            };
+            crate::compile_watch(&self.0, &entry)
         }
     }
     impl Drop for App {
@@ -416,6 +436,48 @@ mod tests {
         )]);
         assert_eq!(app.compile("Root"), Vec::<String>::new());
         assert_eq!(app.compile("Other"), ["watch-component"]);
+    }
+
+    /// A source below the app directory compiles against the app's manifest,
+    /// files and packages, never its own directory's.
+    #[test]
+    fn a_watch_source_below_the_app_reads_the_apps_manifest_and_packages() {
+        let app = App::new(&[]);
+        let package = app.0.join("node_modules/@fixture/dial");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::create_dir_all(app.0.join("sub")).unwrap();
+        let files = [
+            (
+                "app.json",
+                r#"{"name":"W","app":{"id":"dev.exact.w","name":"W"},"packages":["@fixture/dial"]}"#,
+            ),
+            ("package.json", r#"{"dependencies":{"@fixture/dial":"1.0.0"}}"#),
+            (
+                "node_modules/@fixture/dial/package.json",
+                r#"{"name":"@fixture/dial","version":"1.0.0","exports":"./exact.json"}"#,
+            ),
+            (
+                "node_modules/@fixture/dial/exact.json",
+                r#"{"kind":"interface","name":"@fixture/dial","names":[{"send":"calibrate","answers":null}]}"#,
+            ),
+            (
+                "card.contract",
+                "component Card\n  view\n    text \"Card\"\n",
+            ),
+            (
+                "sub/watch.contract",
+                "use calibrate from \"@fixture/dial\"\nuse Card from \"../card.contract\"\ncomponent Root\n  action adjust\n    calibrate()\n  view\n    column\n      Card()\n      button \"Calibrate\" press=adjust\n",
+            ),
+        ];
+        for (name, text) in files {
+            std::fs::write(app.0.join(name), text).unwrap();
+        }
+        let plan = app.compile_at("sub/watch.contract", "Root").unwrap();
+        assert_eq!(plan.app_id, "dev.exact.w");
+        assert!(plan
+            .modules
+            .iter()
+            .any(|row| plan.str(row.package) == "@fixture/dial"));
     }
 
     #[test]

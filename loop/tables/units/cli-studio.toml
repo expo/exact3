@@ -9,7 +9,7 @@ exclusive = ["build-directory"]
 
 quiet = true
 
-gate = true
+gate = false
 
 paths = ["cli/tests/studio.rs", "cli/src", "cli/tables/operations.toml", "session/src", "session/api", "session/host", "studio/src", "studio/api"]
 

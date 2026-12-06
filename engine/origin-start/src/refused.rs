@@ -34,8 +34,6 @@ pub enum Why {
     Catalog(String),
     /// The host's engine refused to open at the writer's epoch.
     Engine(String),
-    /// The product's collection links and the plan disagree.
-    Links,
     /// An account origin requires a directory selected for the account.
     AccountDirectory,
     /// An executable account source requires an account partition.
@@ -65,11 +63,23 @@ pub enum Retry {
     Never,
 }
 
+impl Why {
+    /// Report a collection whose product links do not match its admitted plan.
+    pub fn product_links(name: &str) -> Self {
+        Self::Store(Refused::Partition(OriginRefusal::ProductLinks {
+            name: name.into(),
+        }))
+    }
+}
+
 impl StartRefused {
     /// Report a failure to decode a collection before startup.
     pub fn envelope(path: &Path, error: exact_plan::collection::Error) -> Self {
         let (name, why) = match error {
-            exact_plan::collection::Error::ProductLinks { name } => (name, Why::Links),
+            exact_plan::collection::Error::ProductLinks { name } => {
+                let why = Why::product_links(&name);
+                (name, why)
+            }
             error => (String::new(), Why::Envelope(error.to_string())),
         };
         Self {
@@ -93,9 +103,6 @@ impl StartRefused {
                 )
             }
             Why::Catalog(e) | Why::Engine(e) => format!("the collection `{name}` cannot open: {e}"),
-            Why::Links => {
-                exact_plan::collection::Error::ProductLinks { name: name.clone() }.to_string()
-            }
             Why::AccountDirectory => format!(
                 "the collection `{name}` requires an account-capable directory. Select a host with account support."
             ),
@@ -138,7 +145,6 @@ impl StartRefused {
             | Why::NoAppId
             | Why::Catalog(_)
             | Why::Engine(_)
-            | Why::Links
             | Why::AccountDirectory
             | Why::AccountSource(_)
             | Why::Descriptor

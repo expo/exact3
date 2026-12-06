@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-tracking-consent"
+measured_ms = 402
+budget_ms = 900
+readings_ms = [402, 290, 375, 381, 364]
+
+gate = true
+
+package = "exact-pkg-tracking-consent"

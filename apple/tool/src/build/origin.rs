@@ -1,6 +1,7 @@
 //! Apple build admission for a compiled collection envelope.
 
 use super::{Failure, Result};
+use crate::selection::OriginCollection;
 use contract::{CompileError, CompiledCollection, PortCompiled, SourceMap};
 use exact_diag::{Applicability, Diagnostic, Fix, Range};
 use exact_plan::{
@@ -18,12 +19,14 @@ pub(super) enum Target<'a> {
 pub(super) struct Origin {
     pub(super) envelope: Vec<u8>,
     range: Option<Range>,
+    /// The collection entries the product's archive compiles.
+    pub(super) collection: OriginCollection,
 }
 
 pub(super) fn compile(
     source: &Path,
     target: Target<'_>,
-    compiler_error: impl Fn(CompileError) -> Failure,
+    compiler_error: impl Fn(Vec<CompileError>) -> Failure,
 ) -> Result<(Plan, SourceMap)> {
     compile_for_build(source, target, false, compiler_error).map(|(compiled, _)| compiled)
 }
@@ -32,15 +35,15 @@ pub(super) fn compile_for_build(
     source: &Path,
     target: Target<'_>,
     qualify: bool,
-    compiler_error: impl Fn(CompileError) -> Failure,
+    compiler_error: impl Fn(Vec<CompileError>) -> Failure,
 ) -> Result<((Plan, SourceMap), Option<Origin>)> {
-    let compiled = contract::compile_path_ported(source).map_err(&compiler_error)?;
+    let compiled =
+        contract::compile_path_ported_for_target(source, "ios").map_err(&compiler_error)?;
     let (plan, map) = match &compiled {
         PortCompiled::Ordinary(plan, map) => (plan, map),
         PortCompiled::Collection(app) => (app.plan.plan(), &app.map),
     };
-    contract::check_plan_target(plan, "ios", Some(map), source)
-        .map_err(|errors| compiler_error(errors.into_iter().next().unwrap()))?;
+    contract::check_plan_target(plan, "ios", Some(map), source).map_err(compiler_error)?;
     match compiled {
         PortCompiled::Ordinary(plan, map) => Ok(((plan, map), None)),
         PortCompiled::Collection(compiled) => {
@@ -87,11 +90,14 @@ impl Origin {
             Target::Standalone(app_dir, compile_only) => {
                 let plan = compiled.plan.plan();
                 if !crate::selection::app_drawers_requested(plan, app_dir, compile_only) {
+                    let collection = OriginCollection::for_envelope(&compiled.envelope)
+                        .map_err(|reason| refusal(source, range.clone(), reason.to_string()))?;
                     return Ok((
                         (plan.clone(), compiled.map),
                         Self {
                             envelope: compiled.envelope,
                             range,
+                            collection,
                         },
                     ));
                 }

@@ -139,3 +139,24 @@ impl Lowerer<'_> {
         Ok(())
     }
 }
+
+/// Legacy unit sends share the Command opcode with host commands.
+/// The checked source table identifies which module effects the app calls.
+pub(crate) fn mark_compiled_effects(
+    plan: &mut exact_plan::Plan,
+    sources: &std::collections::BTreeMap<String, (Vec<Ty>, Ty)>,
+) {
+    for index in 0..plan.modules.len() {
+        let module = &plan.modules[index];
+        let name = plan.str(plan.sources[module.source.0 as usize].name);
+        if !sources.contains_key(name) {
+            continue;
+        }
+        let mut substitute: serde_json::Value =
+            serde_json::from_str(plan.str(module.substitute)).unwrap_or_default();
+        if substitute["effect"] == true {
+            substitute["compiledEffect"] = true.into();
+            plan.set_module_substitute(index, &substitute.to_string());
+        }
+    }
+}

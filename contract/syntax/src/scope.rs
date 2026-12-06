@@ -224,6 +224,22 @@ pub fn sources(file: &mut File) -> std::collections::HashSet<String> {
     seen.sources
 }
 
+/// Collect module calls inside one component using the same scope walk as a file.
+pub fn component_sources(component: &mut Component) -> std::collections::HashSet<String> {
+    let mut seen = Seen::default();
+    let mut rewriter = Rewriter {
+        scope: &Scope::default(),
+        locals: Vec::new(),
+        bound: HashMap::new(),
+        callable: Vec::new(),
+        seen: Some(&mut seen),
+    };
+    rewriter
+        .component(component, true)
+        .expect("an empty scope refuses nothing");
+    seen.sources
+}
+
 /// Every named type referenced by annotations in `file`.
 pub fn type_names(file: &mut File) -> std::collections::HashSet<String> {
     let mut seen = Seen::default();

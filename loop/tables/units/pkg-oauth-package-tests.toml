@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-oauth"
+measured_ms = 406
+budget_ms = 900
+readings_ms = [388, 388, 404, 406, 403]
+
+gate = true
+
+package = "exact-pkg-oauth"

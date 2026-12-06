@@ -3,7 +3,7 @@ measured_ms = 5997
 budget_ms = 12000
 readings_ms = [5838, 5783, 5892, 5997, 5946]
 
-gate = true
+gate = false
 
 paths = ["store/web-host/owner.mjs", "store/web-host/tests/owner-model.mjs", "store/web-host/tests/owner-explorer.test.mjs"]
 

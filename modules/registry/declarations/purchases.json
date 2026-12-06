@@ -53,6 +53,9 @@
   },
   "slices": {
     "core": {
+      "androidPermissions": [
+        "com.android.vending.BILLING"
+      ],
       "grants": [
         {
           "kind": "capability",

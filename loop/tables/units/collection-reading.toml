@@ -3,7 +3,7 @@ measured_ms = 6037
 budget_ms = 12100
 readings_ms = [5327, 4808, 4920, 5263, 6037]
 
-gate = true
+gate = false
 package = "exact-collection"
 
 paths = ["store/api", "store/collection-api", "store/memory", "store/sqlite"]

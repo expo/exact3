@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-store-review"
+measured_ms = 401
+budget_ms = 900
+readings_ms = [397, 384, 401, 376, 388]
+
+gate = true
+
+package = "exact-pkg-store-review"

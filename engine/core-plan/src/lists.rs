@@ -107,45 +107,6 @@ impl Options {
     }
 }
 
-/// A text measure between layout units must never change which row meets an
-/// edge. A definite height between the measured leaf and the row bounds it.
-fn text_sets_row_height(p: &Plan, port: NodesId) -> bool {
-    let length = |v: Value| {
-        let points = v
-            .as_number()
-            .or_else(|| v.as_str()?.strip_suffix("px")?.parse().ok())?;
-        (points.is_finite() && points >= 0.).then_some(())
-    };
-    let definite = |id| {
-        bindings(p, id).any(|b| {
-            b.kind == BindingKind::Style
-                && b.id == StyleId::Height as u16
-                && match crate::literal_value(p, &b) {
-                    Some(v) => length(v).is_some(),
-                    None => crate::code::closed_values(p, &b, length).is_some(),
-                }
-        })
-    };
-    p.nodes.iter().enumerate().any(|(i, n)| {
-        if ![NodeType::Text, NodeType::TextInput, NodeType::Control]
-            .iter()
-            .any(|&ty| n.node_type == ty as u8)
-        {
-            return false;
-        }
-        let mut bounded = false;
-        for id in core::iter::successors(Some(NodesId(i as u32)), |&id| {
-            crate::sites::enclosing(p, id)
-        }) {
-            if id == port {
-                return !bounded;
-            }
-            bounded |= definite(id);
-        }
-        false
-    })
-}
-
 pub(crate) fn every_value(p: &Plan, b: &BindingsRow, allows: impl Fn(&Value) -> bool) -> bool {
     match crate::literal_value(p, b) {
         Some(v) => allows(&v),
@@ -248,7 +209,9 @@ fn box_shape(p: &Plan, id: NodesId, window: bool, count: &mut impl FnMut(String,
             "margin_top" | "margin_bottom" if block && !every_value(p, &b, zero) => {
                 "list.collapsing-margin"
             }
-            "flex_basis" if flex && !every_value(p, &b, absolute) => "list.percentage-box",
+            "flex_basis" if flex && !every_value(p, &b, |v| absolute(v) || zero(v)) => {
+                "list.percentage-box"
+            }
             "padding_left" | "padding_right" if horizontal && !every_value(p, &b, absolute) => {
                 "list.percentage-box"
             }
@@ -263,14 +226,20 @@ fn box_shape(p: &Plan, id: NodesId, window: bool, count: &mut impl FnMut(String,
 
 /// Both the flow of eager siblings and the measured index add each row's extent.
 /// Resolve authored nodes through region arms so conditional descendants count too.
-fn row_geometry(p: &Plan, port: NodesId, window: bool, count: &mut impl FnMut(String, usize)) {
+fn row_geometry(
+    p: &Plan,
+    port: NodesId,
+    window: bool,
+    images: bool,
+    count: &mut impl FnMut(String, usize),
+) {
     for i in 0..p.nodes.len() {
         let id = NodesId(i as u32);
         let parent = crate::sites::enclosing(p, id);
         if !core::iter::successors(parent, |&n| crate::sites::enclosing(p, n)).any(|n| n == port) {
             continue;
         }
-        if p.node(id).node_type == NodeType::Image as u8 {
+        if !images && p.node(id).node_type == NodeType::Image as u8 {
             count("list.row-image".into(), 1);
         }
         let root = parent == Some(port);
@@ -371,8 +340,9 @@ pub(super) fn inspect<const SELECT: u32>(
         count("list.grouped-cells".into(), 1);
     }
     if list {
+        let images = crate::IMAGE_NODES || (SELECT & links.property_mask & crate::IMAGES != 0);
         box_shape(p, id, virtualized, count);
-        row_geometry(p, id, virtualized, count);
+        row_geometry(p, id, virtualized, images, count);
     }
     if !virtualized {
         return;
@@ -401,8 +371,6 @@ pub(super) fn inspect<const SELECT: u32>(
                 .any(|r| r.arm == Some(arm) && r.parent.is_none())
         {
             count("list.row-root".into(), 1);
-        } else if text_sets_row_height(p, id) {
-            count("list.intrinsic-row-height".into(), 1);
         }
     }
     if core::iter::successors(crate::sites::enclosing(p, id), |&n| {

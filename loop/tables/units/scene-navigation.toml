@@ -7,7 +7,7 @@ builds = "The native scene test compiles a separate catalogue configuration."
 
 exclusive = ["build-directory"]
 
-gate = true
+gate = false
 
 package = "exact-scene"
 

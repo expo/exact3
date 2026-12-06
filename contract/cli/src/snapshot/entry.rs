@@ -3,6 +3,7 @@
 use super::{check, referenced_styles, refusal};
 use crate::{
     manifest::{Activity, Configuration, WatchEntry, Widget, WATCH_KIND},
+    sources::Sources,
     CompileError, Manifest,
 };
 use contract_lower::{CaptureSites, Sites};
@@ -21,6 +22,8 @@ pub struct Entry {
     pub declaration: Declaration,
     /// Pure render plan, with a typed `snapshot_props` or `snapshot_state` slot.
     pub plan: Plan,
+    /// The private build record for these exact plan bytes.
+    pub admission: Option<String>,
 }
 
 /// The entry kind determines whether a timeline refresh exists.
@@ -69,48 +72,90 @@ pub fn compile_entries(
     app: &Path,
     manifest: &Manifest,
 ) -> Result<BTreeMap<String, Entry>, Vec<CompileError>> {
-    inspect_entries(app, manifest, CaptureSites::None, None, |_, entry, _| entry)
-}
-
-/// Compile the entries and check the selected plan against the build's target.
-pub fn compile_entries_for_build(
-    app: &Path,
-    manifest: &Manifest,
-    selected: &str,
-    target: Option<&str>,
-) -> Result<BTreeMap<String, Entry>, Vec<CompileError>> {
-    let Some(target) = target else {
-        return compile_entries(app, manifest);
-    };
+    if manifest.widgets().is_ok_and(|entries| entries.is_empty())
+        && manifest
+            .live_activities()
+            .is_ok_and(|entries| entries.is_empty())
+        && manifest.watch().is_ok_and(|entry| entry.is_none())
+    {
+        return Ok(BTreeMap::new());
+    }
+    let (_, loaded) = crate::sources::load_snapshot_entries(app, None, None, Some(manifest))
+        .map_err(|errors| {
+            errors
+                .into_iter()
+                .map(crate::PreflightDiagnostic::compile_error)
+                .collect::<Vec<_>>()
+        })?;
     inspect_entries(
         app,
         manifest,
         CaptureSites::Mapped,
         None,
-        |name, entry, map| {
-            if name == selected {
-                let path = app.join(entry.declaration.source());
-                // The web's account admission, by the app's manifest, as
-                // `check_plan_target` admits the app's own plan.
-                if let Some(refusal) = (target == "web")
-                    .then(|| Manifest::web_account_of(&entry.plan, Some(&manifest.json), &path))
-                    .flatten()
-                {
-                    return Err(vec![refusal]);
-                }
-                crate::module_targets::check_target(
-                    &entry.plan,
-                    target,
-                    map.map(|(_, sources)| sources),
-                    &path,
-                )?;
-            }
-            Ok(entry)
+        Some(("", loaded?)),
+        |_, mut entry, map| {
+            let (_, sources) = map.expect("a carried entry captures its loaded sources");
+            entry.admission = Some(crate::module_targets::saved_entry_admission(
+                &entry.plan,
+                sources,
+                entry.declaration.kind(),
+            ));
+            entry
         },
-    )?
-    .into_iter()
-    .map(|(name, result)| result.map(|entry| (name, entry)))
-    .collect()
+    )
+}
+
+type Entries = Result<BTreeMap<String, Entry>, Vec<CompileError>>;
+
+/// Admit the selected entry and compile it using the loaded sources.
+pub fn compile_entries_for_build(
+    app: &Path,
+    selected: &str,
+    target: Option<&str>,
+) -> Result<(Manifest, Entries), Vec<crate::PreflightDiagnostic>> {
+    let (manifest, loaded) = crate::sources::load_snapshot_entry(app, selected, target)?;
+    let entries = loaded.and_then(|loaded| {
+        let capture = CaptureSites::Mapped;
+        inspect_entries(
+            app,
+            &manifest,
+            capture,
+            None,
+            Some((selected, loaded)),
+            |name, mut entry, map| {
+                if let Some(target) = target.filter(|_| name == selected) {
+                    let path = app.join(entry.declaration.source());
+                    // The web's account admission, by the app's manifest, as
+                    // `check_plan_target` admits the app's own plan.
+                    if let Some(refusal) = (target == "web")
+                        .then(|| Manifest::web_account_of(&entry.plan, Some(&manifest.json), &path))
+                        .flatten()
+                    {
+                        return Err(vec![refusal]);
+                    }
+                    crate::module_targets::check_target(
+                        &entry.plan,
+                        target,
+                        map.map(|(_, sources)| sources),
+                        &path,
+                    )?;
+                }
+                if name == selected {
+                    let (_, sources) = map.expect("a build entry captures its loaded sources");
+                    entry.admission = Some(crate::module_targets::saved_entry_admission(
+                        &entry.plan,
+                        sources,
+                        entry.declaration.kind(),
+                    ));
+                }
+                Ok(entry)
+            },
+        )?
+        .into_iter()
+        .map(|(name, result)| result.map(|entry| (name, entry)))
+        .collect()
+    });
+    Ok((manifest, entries))
 }
 
 /// Place the selected entry's build warnings without changing its compiled plan.
@@ -132,6 +177,7 @@ pub fn entry_build_warnings(
         manifest,
         CaptureSites::Mapped,
         Some(name),
+        None,
         |_, candidate, mapped| {
             let (sites, sources) = mapped?;
             if candidate.plan.encode() != bytes {
@@ -162,11 +208,138 @@ pub fn entry_build_warnings(
     })
 }
 
+fn loaded_widget(
+    widget: Widget,
+    file: &File,
+    sources: &Sources,
+    (root, manifest): (&Path, &Manifest),
+    capture: CaptureSites,
+) -> Result<(String, Entry, Option<Sites>), Vec<CompileError>> {
+    let component = sources.entry_name(contract_syntax::scope::Kind::Component, &widget.component);
+    let props = sources.entry_name(contract_syntax::scope::Kind::Call, &widget.props);
+    let (mut plan, sites) = compile_widget(
+        file.clone(),
+        &widget,
+        component,
+        props,
+        Some((root, manifest)),
+        capture,
+    )
+    .map_err(|all| {
+        all.into_iter()
+            .map(|e| sources.resolve(e))
+            .collect::<Vec<_>>()
+    })?;
+    plan.app_id.clone_from(&manifest.id);
+    Ok((
+        widget.kind.clone(),
+        Entry {
+            declaration: Declaration::Widget(widget),
+            plan,
+            admission: None,
+        },
+        sites,
+    ))
+}
+
+fn loaded_activity(
+    activity: Activity,
+    file: &File,
+    sources: &Sources,
+    (root, manifest): (&Path, &Manifest),
+    capture: CaptureSites,
+) -> Result<(String, Entry, Option<Sites>), Vec<CompileError>> {
+    let component =
+        sources.entry_name(contract_syntax::scope::Kind::Component, &activity.component);
+    let state = sources.entry_name(contract_syntax::scope::Kind::Call, &activity.state);
+    let resolved = Activity {
+        component: component.to_owned(),
+        state: state.to_owned(),
+        ..activity.clone()
+    };
+    let (mut plan, sites) =
+        super::activities::compile_file(file.clone(), &resolved, Some((root, manifest)), capture)
+            .map_err(|all| {
+            all.into_iter()
+                .map(|e| sources.resolve(e))
+                .collect::<Vec<_>>()
+        })?;
+    plan.app_id.clone_from(&manifest.id);
+    Ok((
+        activity.kind.clone(),
+        Entry {
+            declaration: Declaration::Activity(activity),
+            plan,
+            admission: None,
+        },
+        sites,
+    ))
+}
+
+pub(crate) fn admitted_source_plan(
+    root: &Path,
+    file: &File,
+    sources: &Sources,
+    plan: &Plan,
+    check_secondary: bool,
+) -> Result<Option<Plan>, String> {
+    let manifest = sources
+        .manifest
+        .as_ref()
+        .expect("mapped compilation holds its manifest");
+    let mut entries = BTreeMap::new();
+    let mut errors = Vec::new();
+    let widgets = manifest.widgets()?;
+    if widgets.is_empty() && !check_secondary {
+        return Ok(None);
+    }
+    let has_widgets = !widgets.is_empty();
+    for widget in widgets {
+        match loaded_widget(widget, file, sources, (root, manifest), CaptureSites::None) {
+            Ok((kind, entry, _)) => {
+                entries.insert(kind, entry);
+            }
+            Err(all) => errors.extend(all),
+        }
+    }
+    for activity in manifest.live_activities()? {
+        if let Err(all) = loaded_activity(
+            activity,
+            file,
+            sources,
+            (root, manifest),
+            CaptureSites::None,
+        ) {
+            errors.extend(all);
+        }
+    }
+    if let Some(watch) = manifest.watch()? {
+        let loaded = sources
+            .admitted_watch
+            .as_deref()
+            .cloned()
+            .unwrap_or_else(|| Ok((file.clone(), sources.clone())));
+        let compiled = loaded.and_then(|(file, sources)| {
+            crate::watch::compile_loaded_watch(root, &watch, CaptureSites::None, file, sources)
+        });
+        if let Err(all) = compiled {
+            errors.extend(all);
+        }
+    }
+    if !errors.is_empty() {
+        return Err(crate::format_compile_errors(&errors));
+    }
+    has_widgets
+        .then(|| super::source_plan(&entries, plan))
+        .transpose()
+}
+
 pub(crate) fn inspect_entries<T>(
     app: &Path,
     manifest: &Manifest,
     capture: CaptureSites,
     only: Option<&str>,
+    loaded: Option<(&str, (File, Sources))>,
     mut inspect: impl FnMut(&str, Entry, Option<(&Sites, &crate::sources::Sources)>) -> T,
 ) -> Result<BTreeMap<String, T>, Vec<CompileError>> {
     let widgets = manifest
@@ -185,8 +358,19 @@ pub(crate) fn inspect_entries<T>(
         .canonicalize()
         .map_err(|e| refusal("snapshot-app", e.to_string(), Span::default()))?;
     let path = app.join("app.contract");
-    let src = crate::read_source(&path)?;
-    let (file, sources) = crate::sources::load(&path, &src, &root)?;
+    let (mut watch_loaded, app_loaded) = match loaded {
+        Some((WATCH_KIND, loaded)) if watch.is_some() => (Some(loaded), None),
+        Some((_, loaded)) => (None, Some(loaded)),
+        None => (None, None),
+    };
+    let (file, mut sources) = match app_loaded {
+        Some(loaded) => loaded,
+        None => {
+            let src = crate::read_source(&path)?;
+            crate::sources::load(&path, &src, &root)?
+        }
+    };
+    sources.manifest = Some(manifest.clone());
     contract_lower::check_collection_port(&file).map_err(|e| sources.resolve(e.into()))?;
     let mut entries = BTreeMap::new();
     let mut errors = Vec::new();
@@ -194,45 +378,48 @@ pub(crate) fn inspect_entries<T>(
         .into_iter()
         .filter(|w| only.is_none_or(|name| name == w.kind))
     {
-        match compile_widget(file.clone(), &widget, Some(&root), capture) {
-            Ok((mut plan, sites)) => {
-                plan.app_id.clone_from(&manifest.id);
-                let kind = widget.kind.clone();
-                let entry = Entry {
-                    declaration: Declaration::Widget(widget),
-                    plan,
-                };
+        match loaded_widget(widget, &file, &sources, (&root, manifest), capture) {
+            Ok((kind, entry, sites)) => {
                 let result = inspect(&kind, entry, sites.as_ref().map(|sites| (sites, &sources)));
                 entries.insert(kind, result);
             }
-            Err(all) => errors.extend(all.into_iter().map(|e| sources.resolve(e))),
+            Err(all) => errors.extend(all),
         }
     }
     for activity in activities
         .into_iter()
         .filter(|a| only.is_none_or(|name| name == a.kind))
     {
-        match super::activities::compile_file(file.clone(), &activity, Some(&root), capture) {
-            Ok((mut plan, sites)) => {
-                plan.app_id.clone_from(&manifest.id);
-                let kind = activity.kind.clone();
-                let entry = Entry {
-                    declaration: Declaration::Activity(activity),
-                    plan,
-                };
+        match loaded_activity(activity, &file, &sources, (&root, manifest), capture) {
+            Ok((kind, entry, sites)) => {
                 let result = inspect(&kind, entry, sites.as_ref().map(|sites| (sites, &sources)));
                 entries.insert(kind, result);
             }
-            Err(all) => errors.extend(all.into_iter().map(|e| sources.resolve(e))),
+            Err(all) => errors.extend(all),
         }
     }
+
     if let Some(watch) = watch.filter(|_| only.is_none_or(|name| name == WATCH_KIND)) {
-        match crate::watch::compile_watch_with_sites(app, &watch, capture) {
+        let loaded = watch_loaded
+            .take()
+            .map(Ok)
+            .or_else(|| sources.admitted_watch.as_deref().cloned())
+            .or_else(|| {
+                (app.join(&watch.source) == path).then(|| Ok((file.clone(), sources.clone())))
+            });
+        let compiled = match loaded {
+            Some(loaded) => loaded.and_then(|(file, sources)| {
+                crate::watch::compile_loaded_watch(app, &watch, capture, file, sources)
+            }),
+            None => crate::watch::compile_watch_with_sites(app, &watch, capture),
+        };
+        match compiled {
             Ok((mut plan, map)) => {
                 plan.app_id.clone_from(&manifest.id);
                 let entry = Entry {
                     declaration: Declaration::Watch(watch),
                     plan,
+                    admission: None,
                 };
                 entries.insert(
                     WATCH_KIND.to_owned(),
@@ -276,8 +463,17 @@ pub fn write_entries(entries: &BTreeMap<String, Entry>, out: &Path) -> Result<()
     }
     super::activities::write(entries, out)?;
     for (kind, entry) in entries {
-        std::fs::write(directory.join(format!("{kind}.plan")), entry.plan.encode())
-            .map_err(|e| e.to_string())?;
+        let output = directory.join(format!("{kind}.plan"));
+        let sidecar = crate::package_admission_path(&output);
+        crate::publish_plan(
+            &output,
+            &entry.plan.encode(),
+            [(
+                sidecar.as_path(),
+                entry.admission.as_deref().map(str::as_bytes),
+            )],
+        )
+        .map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -448,13 +644,23 @@ fn configuration(
 pub fn compile(src: &str, widget: &Widget) -> Result<Plan, Vec<CompileError>> {
     let file = contract_syntax::parse(src).map_err(CompileError::from)?;
     crate::sources::standalone_members(&file)?;
-    compile_widget(file, widget, None, CaptureSites::None).map(|(plan, _)| plan)
+    compile_widget(
+        file,
+        widget,
+        &widget.component,
+        &widget.props,
+        None,
+        CaptureSites::None,
+    )
+    .map(|(plan, _)| plan)
 }
 
 fn compile_widget(
     file: File,
     widget: &Widget,
-    app: Option<&Path>,
+    component: &str,
+    props: &str,
+    app: Option<(&Path, &Manifest)>,
     capture: CaptureSites,
 ) -> Result<EntryPlan, Vec<CompileError>> {
     contract_lower::check_collection_port(&file).map_err(CompileError::from)?;
@@ -468,8 +674,8 @@ fn compile_widget(
         file,
         &RenderEntry {
             kind: &widget.kind,
-            component: &widget.component,
-            props: &widget.props,
+            component,
+            props,
             preview: &widget.preview,
             families: &admission_families,
             refresh: Some(&widget.refresh),
@@ -483,7 +689,7 @@ fn compile_widget(
 pub(super) fn compile_file(
     mut file: File,
     widget: &RenderEntry<'_>,
-    app: Option<&Path>,
+    app: Option<(&Path, &Manifest)>,
     capture: CaptureSites,
 ) -> Result<EntryPlan, Vec<CompileError>> {
     let fail = |m: String| refusal("snapshot-entry", m, Span::default());
@@ -706,17 +912,19 @@ pub(super) fn compile_file(
     file.components.insert(0, wrapper);
     super::paragraphs::check(&file, widget.families)?;
     let strings = match app {
-        Some(app) => crate::strings::load(app, &app.join("app.contract"))?,
+        Some((app, manifest)) => crate::strings::load_with_manifest(app, manifest)?,
         None => None,
     };
-    let (plan, sites) = crate::compile_file_once(
+    let (root, manifest) = app.unzip();
+    let (plan, sites) = crate::lowered::compile_file_lowered(
         &file,
-        app,
+        (root, manifest.map(|manifest| &manifest.json)),
         strings,
-        capture,
-        contract_lower::Profile::Web,
+        (capture, contract_lower::Profile::Web, false, false),
         None,
-    )?;
+        None,
+    )
+    .map(crate::lowered::ordinary)?;
     let props = plan
         .slots
         .iter()

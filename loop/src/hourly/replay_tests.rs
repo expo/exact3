@@ -491,12 +491,8 @@ fn merge_records(legacy: bool) {
                 records
             });
             repo.write(timing, &format!("{}{extra}", RECORD_PATHS.checkout().1));
-            let (seconds, writers, budget) = addition.map_or_else(Default::default, |(b, s)| {
-                (
-                    format!("  [{}, '{b} duration'],\n", s + 10),
-                    format!("  [2, '{b} writers'],\n"),
-                    format!("  [{s}, '{b} measurement'],\n"),
-                )
+            let (seconds, writers) = addition.map_or_else(Default::default, |(b, s)| {
+                (format!("  [{}, '{b} duration'],\n", s + 10), format!("  [2, '{b} writers'],\n"))
             });
             repo.write(ceiling, &format!(
                 "[seconds]\nceiling = {base_seconds}\ngrow = [\n{seconds}]\n\n[shared_writers]\nceiling = {base_writers}\ngrow = [\n{writers}]\n\n[measured_seconds]\nceiling = {base_measured}\ngrow = []\n"
@@ -512,7 +508,6 @@ fn merge_records(legacy: bool) {
                         "check = 'cargo test -p leaf --lib merge_{tier}_{branch}'\ngate = {blocking}\npaths = ['leaf']\n{price}"));
                 }
             }
-            repo.write(crate::units::EXCEPTION, &format!("name = 'fixture'\nreason = 'fixture'\nmeasured_ms = 40000\nheadroom_percent = 10\ngrow = [\n{budget}]\n"));
             repo.write(readme, include_str!("../../README.md"));
         }
     };
@@ -558,7 +553,6 @@ fn merge_records(legacy: bool) {
     assert_eq!(rows.iter().filter(|row| !row.gate()).count(), 2);
     assert_eq!(rows.iter().filter(|row| row.gate()).map(|row| row.price()).sum::<u64>(), 5);
     assert_eq!(rows.iter().filter_map(|row| row.budget_ms).sum::<u64>(), 200);
-    assert_eq!(fixture.exception.unwrap().bound_ms(), 44006);
     actual.units.extend(rows);
     let ceilings = fs::read_to_string(root.join(ceiling)).unwrap();
     let [seconds, writers, _] = crate::pieces::replay_bounds(ceiling, &ceilings).unwrap();
@@ -630,4 +624,45 @@ fn replay_refuses_distinct_jobs_with_one_reading() {
     let units = Units::load(repo.directory.path(), None).unwrap();
     let (ceiling, ceilings) = REPLAY_PATHS.checkout();
     check_replay(&units, (FILE, ""), (ceiling, &ceilings), false);
+}
+
+#[test]
+fn a_prepared_hourly_harness_applies_the_blocking_tier() {
+    use std::time::{Duration, Instant};
+
+    let repo = crate::tests::Repo::new();
+    let root = repo.directory.path();
+    let table = "---\ncheck = 'cargo test -p leaf --lib selected -- --exact'\ngate = true\npackage = 'leaf'\nmeasured_ms = 100\nbudget_ms = 200\n";
+    for (blocking, ignored, status) in
+        [(true, false, "passed"), (true, true, "failed"), (false, true, "passed")]
+    {
+        repo.write_units(&table.replace("gate = true", &format!("gate = {blocking}")));
+        let units = Units::load(root, None).unwrap();
+        let unit = units.units.iter().find(|u| u.check.contains("selected")).unwrap();
+        let test =
+            if ignored { "#[test] #[ignore] fn selected() {}" } else { "#[test] fn selected() {}" };
+        repo.write("leaf/src/lib.rs", test);
+        let mut command = hourly::commands_for(&units, unit.hourly_host())
+            .into_iter()
+            .find(|job| job.units.contains(&unit.id))
+            .unwrap();
+        let limit = hourly::Deadline::new(Instant::now(), Duration::from_secs(30));
+        hourly::run_one(
+            root,
+            &mut command,
+            (&units, Some(unit)),
+            limit,
+            None,
+            true,
+            crate::process::shell,
+        );
+        assert_eq!(command.status, status, "{command:?}");
+        if status == "failed" {
+            let log = command.log_tail.as_deref().unwrap();
+            assert!(
+                log.contains("test-filter-empty") && log.contains("0 passed; 0 failed; 1 ignored"),
+                "{log}"
+            );
+        }
+    }
 }

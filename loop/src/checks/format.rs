@@ -96,7 +96,7 @@ fn batch(
             Some(stop) => Err(String::clone(stop)),
             None => {
                 let stop = || stop.get().cloned();
-                capture_unless(file.parent().unwrap(), args, &tools, deadline, stop)
+                capture_unless(file.parent().unwrap(), args, &tools, deadline, stop, None)
             }
         };
         if let Some(e) = result.as_ref().err().filter(|e| stopped(e)) {

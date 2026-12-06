@@ -48,11 +48,15 @@ fn build(binary: &Path, app: &Path, env: &[(&str, &Path)]) -> Output {
 fn under_exact_root_a_standard_module_is_that_checkouts() {
     let app = Dir::new("app");
     app.write("app.contract", APP);
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.probe","name":"Probe"},"packages":["@exact/root-probe"]}"#,
+    );
     let root = Dir::new("checkout");
     root.write("contract/cli/Cargo.toml", "");
     root.write(
         "modules/registry/declarations/root-probe.json",
-        r#"{"kind":"module-schema","schemaVersion":1,"name":"@exact/root-probe","operations":[{"name":"probe","slice":"core","answers":null}]}"#,
+        r#"{"kind":"module-schema","schemaVersion":1,"name":"@exact/root-probe","operations":[{"name":"probe","slice":"core","answers":null,"grants":[]}],"slices":{"core":{"linkUnit":"probe","grants":[]}},"targetRefusals":{}}"#,
     );
     let binary = Path::new(env!("CARGO_BIN_EXE_contract"));
 

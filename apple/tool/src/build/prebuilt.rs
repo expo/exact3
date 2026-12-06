@@ -1081,8 +1081,15 @@ pub(super) fn stamp_with<'a>(
             "captured app.json is missing; restore it or close and reopen the iOS host".into(),
         );
     }
-    let (plan, map) = origin::compile(source, origin::Target::Resident, |error| {
-        Failure::Compile(Box::new(error))
+    let (plan, map) = origin::compile(source, origin::Target::Resident, |errors| {
+        Failure::Admission(
+            errors
+                .into_iter()
+                .map(|error| {
+                    crate::failure::check_failed(error.to_string(), &["exact", "build", "ios"])
+                })
+                .collect(),
+        )
     })?;
     if previous.is_some() {
         resident::Resident::check(session, app)?;

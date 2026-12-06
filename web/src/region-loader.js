@@ -38,6 +38,6 @@ const regionDoor=event=>{
     /*}else{*/const activate=kernel.default({r,regionState,destination:url.pathname+url.search,regionInitial:initial,signal:event.signal,regionFallback});
     navigation.removeEventListener('navigate',regionDoor);
     activate();/*}redirect*/
-    }catch(error){if(loaded)regionFallback(event,error);if(!event.signal.aborted&&regionState.entry){const entry=regionState.entry,st=regionState.depart?.state??null;navigation.addEventListener('navigateerror',()=>{if(location.pathname+location.search!==entry){regionState.native=true;try{history.replaceState(st,'',entry);}finally{regionState.native=false;}}},{once:true});}throw error;}
+    }catch(error){if(loaded)regionFallback(event,error);if(!event.signal.aborted&&regionState.entry){const entry=regionState.entry,st=regionState.depart?.state??null,dk=regionState.depart?.key,pushed=event.navigationType==='push';navigation.addEventListener('navigateerror',()=>{if(location.pathname+location.search!==entry){regionState.native=true;try{if(pushed&&dk&&navigation.entries().some(e=>e.key===dk))navigation.traverseTo(dk).finished?.catch?.(()=>{});else history.replaceState(st,'',entry);}finally{regionState.native=false;}}},{once:true});}throw error;}
   }});};
-navigation.addEventListener('navigate',regionDoor);
+if(typeof navigation!=='undefined')navigation.addEventListener('navigate',regionDoor);

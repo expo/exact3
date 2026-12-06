@@ -1,4 +1,4 @@
-use super::tests::setup;
+use super::tests::{setup, submit};
 use super::*;
 
 #[test]

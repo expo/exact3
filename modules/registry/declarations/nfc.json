@@ -31,13 +31,19 @@
   "shapes": {},
   "slices": {
     "ndef": {
+      "androidPermissions": [
+        "android.permission.NFC"
+      ],
       "grants": [
         {
           "kind": "capability",
           "name": "device.nfc"
         }
       ],
-      "linkUnit": "exact_pkg_nfc_ndef"
+      "linkUnit": "exact_pkg_nfc_ndef",
+      "usageDescriptions": [
+        "NFCReaderUsageDescription"
+      ]
     }
   },
   "streams": {},

@@ -3,7 +3,7 @@ measured_ms = 5782
 budget_ms = 11600
 readings_ms = [5782, 5780, 5759, 5627, 5630]
 
-gate = true
+gate = false
 
 paths = ["store/web", "llp/1172.026.004-the-byte-store.spec.md", "llp/1172.026.004.000-the-byte-stores-files.spec.md"]
 

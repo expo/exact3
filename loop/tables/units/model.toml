@@ -3,7 +3,7 @@ measured_ms = 6297
 budget_ms = 12600
 readings_ms = [6031, 6297, 6120, 6071, 5865]
 
-gate = true
+gate = false
 
 package = "exact-model"
 

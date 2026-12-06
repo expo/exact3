@@ -1,6 +1,33 @@
 use super::*;
 use crate::tests::Repo;
 
+fn integrated_gate(
+    options: &GateOptions,
+    revision: &str,
+    dry: bool,
+    refused: Option<&str>,
+    admission: bool,
+) -> GateReport {
+    crate::gate::evaluate(
+        options,
+        crate::gate::Invocation::Integration { revision, refused, admission },
+        dry,
+        crate::tests::fixture_commands(Default::default()),
+    )
+}
+
+pub(crate) fn submit(options: &SubmitOptions) -> QueueVerdict {
+    run(options, Mode::Submit, integrated_gate)
+}
+
+fn check(options: &SubmitOptions, use_tip_message: bool) -> QueueVerdict {
+    run(options, Mode::Check { use_tip_message, admission: false }, integrated_gate)
+}
+
+fn check_admission(options: &SubmitOptions, use_tip_message: bool) -> QueueVerdict {
+    run(options, Mode::Check { use_tip_message, admission: true }, integrated_gate)
+}
+
 pub(super) fn setup() -> (Repo, SubmitOptions, String) {
     let repo = Repo::new();
     let table = [
@@ -51,7 +78,7 @@ fn admission_preview_shows_the_qualified_processor_verdict_for_the_same_tree() {
     let mut calls = 0;
     let soft = crate::gate::run_gate(
         &options,
-        |root, command, allowance| {
+        |root, command, allowance, _| {
             let mut output = crate::process::shell(root, command, Instant::now() + allowance)?;
             if command == fixture_command {
                 calls += 1;
@@ -59,7 +86,7 @@ fn admission_preview_shows_the_qualified_processor_verdict_for_the_same_tree() {
             }
             Ok(output)
         },
-        std::rc::Rc::default(),
+        crate::tests::fixture_commands(Default::default()),
         crate::gate::Invocation::Qualification,
     );
     assert!(soft.verdict.passed, "{soft:?}");
@@ -75,7 +102,7 @@ fn admission_preview_shows_the_qualified_processor_verdict_for_the_same_tree() {
         work.fixture_processor_bounds = true;
         let qualified = crate::gate::run_gate(
             &options,
-            |root, command, allowance| {
+            |root, command, allowance, _| {
                 let mut output = crate::process::shell(root, command, Instant::now() + allowance)?;
                 if command == fixture_command {
                     calls += 1;
@@ -83,7 +110,7 @@ fn admission_preview_shows_the_qualified_processor_verdict_for_the_same_tree() {
                 }
                 Ok(output)
             },
-            std::rc::Rc::new(work),
+            crate::tests::fixture_commands(work),
             crate::gate::Invocation::Qualification,
         );
         let admission = check_admission(&queue_options, false);
@@ -264,7 +291,7 @@ fn budget_misses_land_once_with_a_record_and_hard_failures_never_retry() {
             calls += 1;
             crate::gate::run_gate(
                 o,
-                |_, command, _| {
+                |_, command, _, _| {
                     let build = command.ends_with("--no-run");
                     Ok(crate::process::Output {
                         success: build || success,
@@ -533,7 +560,6 @@ fn ignored_declarations_cannot_hide_a_failing_default_check() {
             "[[copy]]\npath = 'leaf'\nfrom = 'fixture'\noracle = 'fixture'\ncheck = 'true'\ngate = false\npackage = 'leaf'\n",
         ),
         ("loop/tables/units.toml", "[settings]\nsimulator_limit = 0\n"),
-        ("loop/tables/loop-exception.toml", "name = 'incomplete'\n"),
     ] {
         let (repo, options, main) = setup();
         repo.write(".gitignore", &format!("target/\n/{path}\n"));

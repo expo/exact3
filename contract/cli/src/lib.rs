@@ -12,9 +12,13 @@
 #![deny(missing_docs)]
 mod build_advice;
 mod collection;
-pub use build_advice::{compile_path_advised, resource_clock_warnings, surface_findings, Advised};
+pub use build_advice::{
+    compile_path_advised, compile_path_for_build, resource_clock_warnings, surface_findings,
+    Advised,
+};
 pub use collection::{
-    compile_path_collection_mapped, compile_path_ported, CompiledCollection, PortCompiled,
+    compile_path_collection_mapped, compile_path_ported, compile_path_ported_for_target,
+    CompiledCollection, PortCompiled,
 };
 
 mod activities;
@@ -41,6 +45,8 @@ use lowered::{
     compile_path_warned_inline,
 };
 mod manifest;
+mod preflight;
+pub use preflight::{preflight, PreflightDiagnostic};
 mod map;
 mod midi;
 mod module_events;
@@ -59,6 +65,8 @@ pub mod root;
 mod shape_schema;
 pub use retained::{check_path_reusing, retention_build, Check, Kept, Retained, Stop};
 mod properties;
+mod publication;
+pub use publication::{publish_plan, publish_plan_output};
 mod reach;
 mod rust;
 mod sources;
@@ -99,7 +107,9 @@ pub use logic::{
     apple_linked, linux_entry, native_storage_constructor, rust_entry, rust_entry_naming,
     web_linked, web_rust_mode,
 };
-pub use manifest::{Activity, AuthManifest, Configuration, Manifest, Parameter, Widget};
+pub use manifest::{
+    Activity, AuthManifest, CapturedManifest, Configuration, Manifest, Parameter, Widget,
+};
 pub use map::{
     compile_path_mapped_with_omissions, contract_revision, contract_revision_label, paint_row,
     plan_digest, ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap,
@@ -241,6 +251,15 @@ impl CompileError {
         .to_string()
     }
 }
+/// Render all findings in their compiler order.
+pub fn format_compile_errors(errors: &[CompileError]) -> String {
+    errors
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 impl std::fmt::Display for CompileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(file) = &self.file {
@@ -402,8 +421,8 @@ pub fn compile_terminal(src: &str) -> Result<Plan, CompileError> {
     params(&mut file)?;
     vars(&mut file)?;
     terminal::check(&file).map_err(first)?;
-    picker::check(&file, None)
-        .and(orientationlock::check(&file, None))
+    picker::check_manifest(&file, &Manifest::default())
+        .and(orientationlock::check_manifest(&file, &Manifest::default()))
         .map_err(first)?;
     compile_file_output(&file, None, None, false, contract_lower::Profile::Terminal)
         .map(|(plan, _)| plan)
@@ -763,10 +782,18 @@ pub fn shortcut_findings(path: &Path) -> Result<Vec<CompileError>, Vec<CompileEr
 }
 
 fn shortcut_warnings(file: &contract_syntax::File, app_root: &Path) -> Vec<CompileError> {
+    shortcut_warnings_with_manifest(file, app_root, None)
+}
+
+fn shortcut_warnings_with_manifest(
+    file: &contract_syntax::File,
+    app_root: &Path,
+    manifest: Option<&Manifest>,
+) -> Vec<CompileError> {
     if !contract_analyze::declares_shortcuts(file) {
         return Vec::new();
     }
-    let mut out: Vec<CompileError> = match windows_host(app_root) {
+    let mut out: Vec<CompileError> = match windows_host(app_root, manifest) {
         true => contract_analyze::check_windows_shortcuts(file)
             .into_iter()
             .map(|e| CompileError {
@@ -782,10 +809,12 @@ fn shortcut_warnings(file: &contract_syntax::File, app_root: &Path) -> Vec<Compi
 
 /// Whether the app has a Windows host: `app.json` declares `host.windows`,
 /// or the app has a Windows crate (`windows/Cargo.toml`) to build one.
-fn windows_host(app_root: &Path) -> bool {
+fn windows_host(app_root: &Path, manifest: Option<&Manifest>) -> bool {
     app_root.join("windows/Cargo.toml").is_file()
-        || Manifest::read(app_root)
-            .is_ok_and(|manifest| manifest.json.pointer("/host/windows").is_some())
+        || manifest.map_or_else(
+            || Manifest::read(app_root).is_ok_and(|m| m.json.pointer("/host/windows").is_some()),
+            |m| m.json.pointer("/host/windows").is_some(),
+        )
 }
 
 fn game_shortcut_warnings(file: &contract_syntax::File, app_root: &Path) -> Vec<CompileError> {
@@ -844,7 +873,7 @@ pub type Warned = (
 /// [`contract_lower::MAX_WARNINGS`] cap. Termination findings on admitted
 /// plans are reported once per site. A file the type checker refuses has none.
 pub fn compile_path_all_warned(path: &Path, mapped: bool) -> Warned {
-    compile_path_all_warned_with(path, mapped, false, false)
+    compile_path_all_warned_with(path, mapped, false)
 }
 
 /// [`compile_path_all`], surface arguments checked, with the warnings beside
@@ -852,23 +881,45 @@ pub fn compile_path_all_warned(path: &Path, mapped: bool) -> Warned {
 /// web's, a bake) prints, so they reach whoever ran it and not only
 /// `contract build` (LLP 1116.004 D7).
 pub fn compile_path_all_with_warnings(path: &Path, mapped: bool) -> Warned {
-    compile_path_all_warned_with(path, mapped, true, false)
+    compile_path_all_warned_with(path, mapped, true)
 }
 
-/// Compile with warnings and inline expansion for a host without component frames.
+/// Compile an admitted web publication with warnings and inline expansion.
 pub fn compile_path_all_with_warnings_inline(path: &Path, mapped: bool) -> Warned {
-    compile_path_all_warned_with(path, mapped, true, true)
+    compile_web_source(path, None, mapped)
 }
 
-fn compile_path_all_warned_with(path: &Path, mapped: bool, surfaces: bool, inline: bool) -> Warned {
+/// Compile the web entry against the selected application's manifest.
+pub fn compile_web_source(path: &Path, app: Option<&Path>, mapped: bool) -> Warned {
+    compile_web_source_captured(path, app, mapped, None)
+}
+
+/// Compile a web publication using the manifest bytes selected by its driver.
+pub fn compile_web_source_captured(
+    path: &Path,
+    app: Option<&Path>,
+    mapped: bool,
+    captured: Option<CapturedManifest<'_>>,
+) -> Warned {
+    let mut warnings = Vec::new();
+    let result = lowered::compile_publication(
+        path,
+        app,
+        mapped.into(),
+        false,
+        Some("web"),
+        Some(&mut warnings),
+        captured,
+    )
+    .map(lowered::ordinary);
+    warnings.sort_by_key(warning_rank);
+    (result, warnings)
+}
+
+fn compile_path_all_warned_with(path: &Path, mapped: bool, surfaces: bool) -> Warned {
     let mut warned = Vec::new();
-    let compile = if inline {
-        compile_path_warned_inline
-    } else {
-        compile_path_warned
-    };
     let result = read_source(path).map_err(|e| vec![e]).and_then(|src| {
-        compile(
+        compile_path_warned(
             path,
             &src,
             mapped.into(),
@@ -967,8 +1018,8 @@ fn check_text_profile(file: &File) -> Result<(), CompileError> {
         return Ok(());
     }
     // A text has no app, so no `file_handlers` (LLP 1069.002 D1).
-    picker::check(file, None)
-        .and(orientationlock::check(file, None))
+    picker::check_manifest(file, &Manifest::default())
+        .and(orientationlock::check_manifest(file, &Manifest::default()))
         .map_err(first)
 }
 
@@ -1362,7 +1413,10 @@ fn hidden(kernel: &Kernel, node: exact_kernel::NodeRef<'_>) -> bool {
 }
 
 mod module_targets;
-pub use module_targets::{module_plan_map, reached_module_slices, MODULE_TARGETS};
+pub use module_targets::{
+    admit_saved_web_plan, module_plan_map, package_admission_path, reached_module_slices,
+    saved_package_admission, web_package_bindings, MODULE_TARGETS,
+};
 
 /// Check the reached package declarations for the build's target; the web
 /// target also refuses account sign-in ([`Manifest::web_account`]).
@@ -1372,11 +1426,14 @@ pub fn check_plan_target(
     map: Option<&SourceMap>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
-    if let Some(refusal) = (target == "web")
-        .then(|| Manifest::web_account(plan, input))
-        .flatten()
-    {
-        return Err(vec![refusal]);
+    if target == "web" {
+        let refusal = match map.and_then(|map| map.admitted_manifest()) {
+            Some((manifest, _)) => Manifest::web_account_of(plan, Some(&manifest.json), input),
+            None => Manifest::web_account(plan, input),
+        };
+        if let Some(refusal) = refusal {
+            return Err(vec![refusal]);
+        }
     }
     module_targets::check_plan_target(plan, target, map, input)
 }

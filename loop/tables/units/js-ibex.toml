@@ -2,7 +2,7 @@ check = "cargo test -p exact-js-ibex"
 measured_ms = 7032
 budget_ms = 14100
 readings_ms = [5377, 5378, 5545, 5668, 7032]
-gate = true
+gate = false
 
 package = "exact-js-ibex"
 paths = ["js", "host/web-js/typed-slab.js"]

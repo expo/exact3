@@ -1,0 +1,9 @@
+{
+  "name": "Preflight",
+  "app": {"id": "example.preflight", "name": "Preflight"},
+  "host": {"ios": {}},
+  "packages": ["@exact/haptics", "@exact/media", "@exact/tracking-consent"],
+  "grants": ["media.microphone"],
+  "config": {"@exact/tracking-consent": {"usageDescription": "Ask before tracking."}},
+  "apple": {"permissions": {"NSMicrophoneUsageDescription": "Record an audio note.", "NSUserTrackingUsageDescription": "Ask before tracking."}}
+}

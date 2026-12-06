@@ -1,5 +1,6 @@
 //! Compilation and advice share a loaded program while retaining separate diagnostics.
 
+use crate::PreflightDiagnostic;
 use crate::{
     app_root, read_source, sources, surface, warning_rank, CompileError, SurfaceFindings, Warned,
 };
@@ -32,21 +33,58 @@ pub fn compile_path_advised(
     mapped: bool,
     profile: contract_lower::Profile,
 ) -> Advised {
+    compile(path, mapped, profile, None).expect("advice has no admission diagnostics")
+}
+
+/// Run offline package preflight on the same source graph the build compiles.
+pub fn compile_path_for_build(
+    path: &Path,
+    profile: contract_lower::Profile,
+    target: Option<&str>,
+) -> Result<Advised, Vec<PreflightDiagnostic>> {
+    compile(path, true, profile, Some(target))
+}
+
+fn compile(
+    path: &Path,
+    mapped: bool,
+    profile: contract_lower::Profile,
+    publication: Option<Option<&str>>,
+) -> Result<Advised, Vec<PreflightDiagnostic>> {
     let mut refused = sources::Refused::default();
-    let loaded = read_source(path).map_err(|e| vec![e]).and_then(|src| {
-        let root = app_root(path)?;
-        let (file, sources) = sources::load_partial(path, &src, &root, &mut refused)?;
-        Ok((root, file, sources))
-    });
+    let loaded = match app_root(path) {
+        Ok(root) => {
+            let loaded = match publication {
+                Some(target) => match sources::read_entry_source(&root, path) {
+                    Ok(source) => sources::load_admitted(
+                        path,
+                        &source,
+                        &root,
+                        &root,
+                        &root.join("app.ts"),
+                        &mut refused,
+                        target,
+                        None,
+                    )?,
+                    Err(error) => Err(vec![error]),
+                },
+                None => read_source(path)
+                    .map_err(|error| vec![error])
+                    .and_then(|text| sources::load_partial(path, &text, &root, &mut refused)),
+            };
+            loaded.map(|(file, sources)| (root, file, sources))
+        }
+        Err(errors) => Err(errors),
+    };
     let (root, file, sources) = match loaded {
         Ok(loaded) => loaded,
         Err(errors) => {
             let errors = refused.join::<()>(Err(errors)).unwrap_err();
-            return Advised {
+            return Ok(Advised {
                 surfaces: Err(errors.clone()),
                 clocks: Vec::new(),
                 compiled: (Err(errors), Vec::new()),
-            };
+            });
         }
     };
     let collection = !file.collections().is_empty();
@@ -88,12 +126,11 @@ pub fn compile_path_advised(
         warnings.clear();
     }
     warnings.sort_by_key(warning_rank);
-    let compiled = refused.join(compiled);
-    Advised {
-        compiled: (compiled, warnings),
+    Ok(Advised {
+        compiled: (refused.join(compiled), warnings),
         surfaces,
         clocks,
-    }
+    })
 }
 
 /// Surface findings for a complete program; unreadable sources or declarations refuse.

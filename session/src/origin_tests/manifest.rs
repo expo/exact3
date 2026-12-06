@@ -1,7 +1,7 @@
 //! The start reads the app's identity once, with the compile, and opens the rows only when
 //! the authored `app.json` states that same id: a manifest that changes after the compile,
-//! or a generated `.shells/app.json` (which the compile prefers) naming another id, refuses
-//! the start by name. A generated manifest alone does not state the app's id.
+//! or a generated `.shells/app.json` with a current source stamp naming another id,
+//! refuses the start by name. The authored manifest supplies the partition identity.
 
 use super::super::origin::{launch_prepared, PreparedCollection};
 use super::*;
@@ -12,6 +12,15 @@ fn manifest(id: &str) -> String {
     let text = std::fs::read_to_string(app().join("app.json")).unwrap();
     assert_eq!(text.matches("dev.exact.notes").count(), 1);
     text.replace("dev.exact.notes", id)
+}
+
+fn stamp(app: &Path) {
+    let digest = match std::fs::read(app.join("app.json")) {
+        Ok(bytes) => contract::plan_digest(&bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "none".into(),
+        Err(error) => panic!("read the manifest fixture: {error}"),
+    };
+    std::fs::write(app.join(".shells/app-source.sha256"), digest).unwrap();
 }
 
 /// Compiled under `dev.exact.a`, its manifest then changed to `dev.exact.b`: the start is
@@ -65,6 +74,7 @@ fn a_generated_manifest_does_not_state_the_apps_id() {
             Some(text) => std::fs::write(app.join("app.json"), text).unwrap(),
             None => std::fs::remove_file(app.join("app.json")).unwrap(),
         }
+        stamp(app);
         let data = tempfile::tempdir().unwrap();
         let data = data.path().join("rows");
         let started = launched_at(app, &data, Counting).map(drop);
@@ -73,11 +83,8 @@ fn a_generated_manifest_does_not_state_the_apps_id() {
     }
 }
 
-/// Authored and generated manifests both name `dev.exact.a`; a note is added. With the
-/// authored id changed to `dev.exact.b` and `.shells/app.json` left at `dev.exact.a`, the
-/// start is refused by name, naming both ids and the generated file, and nothing is
-/// opened: `dev.exact.a`'s rows are not served to the app whose authored id is
-/// `dev.exact.b`.
+/// A stale generated id cannot reopen another app's partition. A generated
+/// manifest with a current stamp and a conflicting id also refuses the start.
 #[test]
 fn a_generated_manifest_that_names_another_id_is_refused() {
     let dir = tempfile::tempdir().unwrap();
@@ -86,6 +93,7 @@ fn a_generated_manifest_that_names_another_id_is_refused() {
     std::fs::create_dir(app.join(".shells")).unwrap();
     std::fs::write(app.join(".shells/app.json"), manifest("dev.exact.a")).unwrap();
     std::fs::write(app.join("app.json"), manifest("dev.exact.a")).unwrap();
+    stamp(app);
     let scratch = tempfile::tempdir().unwrap();
     let data = scratch.path().join("data");
     let mut first = launched_at(app, &data, Counting).unwrap();
@@ -94,6 +102,14 @@ fn a_generated_manifest_that_names_another_id_is_refused() {
     drop(first);
     std::fs::write(app.join("app.json"), manifest("dev.exact.b")).unwrap();
     let before = super::shape::files(scratch.path());
+    let stale = launched_at(app, &data, Counting).map(drop).unwrap_err();
+    assert!(
+        stale.contains("its rows were written under another app id")
+            && stale.contains("`dev.exact.b`"),
+        "{stale}"
+    );
+    super::shape::assert_files(scratch.path(), &before);
+    stamp(app);
     let started = launched_at(app, &data, Counting).map(drop);
     let generated = app.join(".shells/app.json");
     let refusal = format!(
@@ -118,6 +134,7 @@ fn a_plain_app_starts_whatever_its_generated_manifest_names() {
     std::fs::create_dir(app.join(".shells")).unwrap();
     let generated = text.replace("com.exact.hello", "com.exact.other");
     std::fs::write(app.join(".shells/app.json"), generated).unwrap();
+    stamp(&app);
     let session = dir.path().join("session");
     let data = dir.path().join("data");
     let hosts = crate::Hosts::default();
@@ -134,7 +151,7 @@ fn a_plain_app_starts_whatever_its_generated_manifest_names() {
 
 /// Rows under `dev.exact.a`, its authored and generated manifests both then changed to
 /// `dev.exact.b`: the partition refuses the other id. Restoring `dev.exact.a` in both
-/// opens the rows. Restoring it in the authored file alone leaves the manifests in conflict.
+/// opens the rows. Restoring the authored id invalidates the earlier stamp.
 #[test]
 fn restoring_the_app_id_in_both_manifests_opens_its_rows() {
     let dir = tempfile::tempdir().unwrap();
@@ -145,6 +162,7 @@ fn restoring_the_app_id_in_both_manifests_opens_its_rows() {
     let state = |id: &str| {
         std::fs::write(&authored, manifest(id)).unwrap();
         std::fs::write(&generated, manifest(id)).unwrap();
+        stamp(app);
     };
     state("dev.exact.a");
     let scratch = tempfile::tempdir().unwrap();
@@ -165,8 +183,14 @@ fn restoring_the_app_id_in_both_manifests_opens_its_rows() {
     assert_eq!(refused, Err(whose));
     super::shape::assert_files(scratch.path(), &before);
     std::fs::write(&authored, manifest("dev.exact.a")).unwrap();
-    let half = launched_at(app, &data, Counting).map(drop).unwrap_err();
-    assert!(half.contains("make both state one id"), "{half}");
+    let restored = launched_at(app, &data, Counting).unwrap();
+    let titles: Vec<_> = restored
+        .window()
+        .into_iter()
+        .map(|(_, title)| title)
+        .collect();
+    assert_eq!(titles, ["under a"]);
+    drop(restored);
     state("dev.exact.a");
     let opened = launched_at(app, &data, Counting).unwrap();
     let titles: Vec<_> = opened.window().into_iter().map(|(_, t)| t).collect();

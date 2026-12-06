@@ -286,6 +286,7 @@ exact_logic_abi::export!(Reply, Reply);
     const app = join(dir, fixture);
     mkdirSync(app);
     writeFileSync(join(app, 'app.json'), JSON.stringify({ name: fixture, app: { id: `test.input-drain-${fixture}`, name: fixture },
+      ...(fixture === 'alarm' ? { packages: [alarmInterface.name] } : {}),
       ...(fixture === 'hatch' ? { hatches: ['clock'] } : {}) }));
     writeFileSync(join(app, 'app.contract'), program);
   }

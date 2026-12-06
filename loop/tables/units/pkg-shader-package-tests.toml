@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-shader"
+measured_ms = 384
+budget_ms = 800
+readings_ms = [384, 367, 355, 349, 368]
+
+gate = true
+
+package = "exact-pkg-shader"

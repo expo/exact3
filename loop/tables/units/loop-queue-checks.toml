@@ -4,7 +4,7 @@ measured_ms = 10378
 budget_ms = 20800
 readings_ms = [10378, 9628, 9220, 9299, 9567]
 
-gate = true
+gate = false
 
 package = "exact-loop"
 

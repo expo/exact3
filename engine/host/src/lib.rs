@@ -829,7 +829,7 @@ fn visible(_kernel: &Kernel, _node: Node, _facts: &Facts) -> bool {
 pub type Url = fn(&exact_plan::Plan, Option<&str>) -> Result<String, Refusal>;
 /// `None` validates the plan's table at construction; `Some` opens a URL.
 pub fn canonical_url(plan: &exact_plan::Plan, raw: Option<&str>) -> Result<String, Refusal> {
-    use exact_location::{canonical, undeclared, Declared};
+    use exact_location::{canonical_resolved, undeclared, Declared, DeclaredParam, Kind, Redirect};
     let mut ty = plan.slot(plan.router.ok_or_else(undeclared)?).ty;
     for name in ["tabs", "stack", "params"] {
         let fields = plan.type_(ty).fields;
@@ -855,48 +855,76 @@ pub fn canonical_url(plan: &exact_plan::Plan, raw: Option<&str>) -> Result<Strin
             name: plan.str(r.name),
             pattern: plan.str(r.pattern),
             parent: r.parent.map(|p| p.0 as usize),
+            tab: r.tab,
             notfound: r.notfound,
         })
         .collect();
-    if plan.route_params.is_empty() {
-        canonical(&rows, &params, &queries, raw)
-    } else {
-        let enum_lists: Vec<Vec<&str>> = plan
-            .route_params
-            .iter()
-            .map(|p| {
-                let raw = plan.str(p.enum_values);
-                if raw.is_empty() {
-                    Vec::new()
-                } else {
-                    raw.split(',').collect()
-                }
+    let enum_lists: Vec<Vec<&str>> = plan
+        .route_params
+        .iter()
+        .map(|p| {
+            let raw = plan.str(p.enum_values);
+            if raw.is_empty() {
+                Vec::new()
+            } else {
+                raw.split(',').collect()
+            }
+        })
+        .collect();
+    let typed_params: Vec<DeclaredParam<'_>> = plan
+        .route_params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let kind = match p.kind {
+                exact_plan::RouteParamKind::Text => Kind::Text,
+                exact_plan::RouteParamKind::SafeUint => Kind::SafeUint,
+                exact_plan::RouteParamKind::SafeInt => Kind::SafeInt,
+                exact_plan::RouteParamKind::Bool => Kind::Bool,
+                exact_plan::RouteParamKind::Enum => Kind::Enum(enum_lists[i].as_slice()),
+            };
+            DeclaredParam {
+                route_index: p.route.0 as usize,
+                name: plan.str(p.name),
+                kind,
+                required: p.required,
+            }
+        })
+        .collect();
+    let redirect_maps: Vec<Vec<(&str, &str)>> = plan
+        .redirects
+        .iter()
+        .map(|rd| {
+            plan.str(rd.param_map)
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .filter_map(|pair| pair.split_once('='))
+                .collect()
+        })
+        .collect();
+    let redirects: Vec<Redirect<'_>> = plan
+        .redirects
+        .iter()
+        .enumerate()
+        .filter_map(|(i, rd)| {
+            let target = plan.routes.get(rd.to_route.0 as usize)?;
+            Some(Redirect {
+                from_pattern: plan.str(rd.from_pattern),
+                to_route: plan.str(target.name),
+                param_map: &redirect_maps[i],
+                status: rd.status as u16,
             })
-            .collect();
-        let typed_params: Vec<exact_location::DeclaredParam<'_>> = plan
-            .route_params
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let kind = match p.kind {
-                    exact_plan::RouteParamKind::Text => exact_location::Kind::Text,
-                    exact_plan::RouteParamKind::SafeUint => exact_location::Kind::SafeUint,
-                    exact_plan::RouteParamKind::SafeInt => exact_location::Kind::SafeInt,
-                    exact_plan::RouteParamKind::Bool => exact_location::Kind::Bool,
-                    exact_plan::RouteParamKind::Enum => {
-                        exact_location::Kind::Enum(enum_lists[i].as_slice())
-                    }
-                };
-                exact_location::DeclaredParam {
-                    route_index: p.route.0 as usize,
-                    name: plan.str(p.name),
-                    kind,
-                    required: p.required,
-                }
-            })
-            .collect();
-        exact_location::canonical_typed(&rows, &params, &queries, &typed_params, false, raw)
-    }
+        })
+        .collect();
+    canonical_resolved(
+        &rows,
+        &params,
+        &queries,
+        &typed_params,
+        &redirects,
+        true,
+        raw,
+    )
 }
 
 /// A styled host receives the complete kernel request without flattening its runs.

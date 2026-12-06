@@ -18,6 +18,7 @@ pub(crate) fn from_manifest(
     app_root: &Path,
     file: &File,
     plan: &mut Plan,
+    manifest: &Manifest,
     sources: &crate::sources::Sources,
 ) -> Result<(), Vec<CompileError>> {
     let refused = |id: &str, message: String| {
@@ -30,16 +31,17 @@ pub(crate) fn from_manifest(
             related: Box::new([]),
         }]
     };
-    let declared =
-        app_root.join("app.json").is_file() || app_root.join(".shells/app.json").is_file();
-    let manifest = declared
-        .then(|| Manifest::read(app_root))
-        .transpose()
-        .map_err(|m| refused("app-manifest", m))?;
-    crate::manifest::auth::check_build(path, app_root, file, plan, manifest.as_ref(), sources)?;
-    let Some(manifest) = manifest else {
+    crate::manifest::auth::check_build(
+        path,
+        app_root,
+        file,
+        plan,
+        manifest.declared.then_some(manifest),
+        sources,
+    )?;
+    if !manifest.declared {
         return Ok(());
-    };
+    }
     if !plan.app_id.is_empty() && plan.app_id != manifest.id {
         return Err(refused(
             "app-identity",
@@ -52,7 +54,7 @@ pub(crate) fn from_manifest(
     // @ref LLP 1075.003.000.001 §4.3 — each hatch word with the platforms
     // that handle it, under the plan's signature: a host calls a word only
     // where the plan says its platform handles it.
-    let rows = native::hatch_rows(&manifest).map_err(|m| refused("app-manifest", m))?;
+    let rows = native::hatch_rows(manifest).map_err(|m| refused("app-manifest", m))?;
     for (word, platforms) in rows {
         plan.add_hatch(&word, platforms);
     }
@@ -108,7 +110,7 @@ pub(crate) fn from_manifest(
     if let Some(intents) = manifest.json.get("intents") {
         faces(intents, plan).map_err(|(id, m)| refused(id, m))?;
     }
-    plan.app_id = manifest.id;
+    plan.app_id.clone_from(&manifest.id);
     Ok(())
 }
 

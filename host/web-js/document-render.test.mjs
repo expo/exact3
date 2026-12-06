@@ -663,7 +663,7 @@ component Tabs
           text "Second"
 `);
     for (const how of ['js']) {
-      const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'caltrain', '--contract', source, '--out', resolve(dir, how), '--render', how], {
+      const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', dir, '--out', resolve(dir, how), '--render', how], {
         cwd: root, env: process.env, stdout: 'pipe', stderr: 'pipe',
       });
       const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);

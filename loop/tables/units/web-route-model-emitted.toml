@@ -2,6 +2,6 @@ check = "cargo test -p exact-web-routes-check --release publish_model::route_mod
 measured_ms = 6562
 budget_ms = 13200
 readings_ms = [6434, 6562, 6482, 6399, 6484]
-gate = true
+gate = false
 paths = ["web/src", "web/tests/routes/model", "web/tests/routes/check.rs", "web/tests/routes/generate.rs", "web/tests/routes/history-app.json", "web/tests/saves-hostless.mjs"]
 reason = "Route check fixtures compare the emitted session's history and records with the executable model through length two."

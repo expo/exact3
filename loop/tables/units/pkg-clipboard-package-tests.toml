@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-clipboard"
+measured_ms = 403
+budget_ms = 900
+readings_ms = [403, 393, 392, 392, 287]
+
+gate = true
+
+package = "exact-pkg-clipboard"

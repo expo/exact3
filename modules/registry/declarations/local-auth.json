@@ -68,13 +68,19 @@
   },
   "slices": {
     "core": {
+      "androidPermissions": [
+        "android.permission.USE_BIOMETRIC"
+      ],
       "grants": [
         {
           "kind": "capability",
           "name": "local-auth"
         }
       ],
-      "linkUnit": "exact_pkg_local_auth_core"
+      "linkUnit": "exact_pkg_local_auth_core",
+      "usageDescriptions": [
+        "NSFaceIDUsageDescription"
+      ]
     }
   },
   "streams": {},

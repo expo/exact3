@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-print"
+measured_ms = 411
+budget_ms = 900
+readings_ms = [395, 411, 393, 409, 377]
+
+gate = true
+
+package = "exact-pkg-print"

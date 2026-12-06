@@ -1024,7 +1024,7 @@ fn seeded_token_edits_write_the_manifest_selected_design() {
     let decoy = app.join("app.forma");
     fs::write(
         app.join("app.json"),
-        r#"{"forma":"active.forma","app":{"id":"named-design","name":"Named Design"}}"#,
+        r#"{"forma":"active.forma","app":{"id":"com.example.named-design","name":"Named Design"}}"#,
     )
     .unwrap();
     fs::write(

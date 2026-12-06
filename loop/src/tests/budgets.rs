@@ -382,7 +382,7 @@ mod hourly {
                 work.seed_extra_confirmations = seed;
                 let report = crate::gate::run_gate(
                     &options,
-                    |root, command, allowance| {
+                    |root, command, allowance, _| {
                         let mut output = process::shell(root, command, Instant::now() + allowance)?;
                         if checks[..hard].iter().any(|check| check == command) {
                             output.cpu_ms = 6_000;
@@ -915,7 +915,7 @@ fn selection_cli_prices_and_renders_with_one_projection() {
 fn linux_gate_records_a_mac_processor_overrun_without_refusing_the_unit() {
     let repo = Repo::new();
     table(&repo, &[("true # measured", 200)]);
-    let real = crate::gate_report(&repo.options()).verdict;
+    let real = gate(&repo.options());
     assert!(real.passed, "{real:?}");
     assert_eq!(real.cost.units_run, 1);
 
@@ -934,7 +934,7 @@ fn linux_gate_records_a_mac_processor_overrun_without_refusing_the_unit() {
             options.budget = Duration::from_millis(budget_ms);
             let report = crate::gate::run_gate(
                 &options,
-                |_, _, _| {
+                |_, _, _, _| {
                     Ok(process::Output {
                         success,
                         timed_out: false,
@@ -944,7 +944,7 @@ fn linux_gate_records_a_mac_processor_overrun_without_refusing_the_unit() {
                         elapsed_ms,
                     })
                 },
-                std::rc::Rc::default(),
+                fixture_commands(Default::default()),
                 crate::gate::Invocation::Qualification,
             );
             let verdict = report.verdict;

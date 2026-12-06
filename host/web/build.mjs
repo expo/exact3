@@ -26,8 +26,8 @@ async function main(args) {
   };
   const outDir = value('--out'), json = args.includes('--json'), checkOnly = args.includes('--check');
   args = args.filter(arg => !['--js', '--json', '--check'].includes(arg));
-  const [{ resolveApp, webDist }, { webInputDigests }, { appManifestDigest, appSources, buildFileCards, hostingNotes, replaceBuild }, { foreignBeside }] = await Promise.all([
-    import('../../tools/browser/app.mjs'), import('../../tools/browser/launch.mjs'), import('./serve.mjs'), import('./generations.mjs'),
+  const [{ resolveApp, webDist }, { webInputDigests }, { appSources, buildFileCards, hostingNotes, replaceBuild }, { foreignBeside }, { discardBuild }, { readAdmission }] = await Promise.all([
+    import('../../tools/browser/app.mjs'), import('../../tools/browser/launch.mjs'), import('./serve.mjs'), import('./generations.mjs'), import('./beside.mjs'), import('../web-js/saved-bake.mjs'),
   ]);
   // Resolve packages first, so missing dependencies name `bun install`
   // before output admission or build work starts.
@@ -59,7 +59,8 @@ async function main(args) {
   // Build beside the output and publish only the complete stage, so
   // concurrent builds cannot mix files. Keep the prior generation for
   // readers that still need its chunks (replaceBuild).
-  let stage = mkdtempSync(`${dist}.stage-`);
+  const stage = mkdtempSync(`${dist}.stage-`);
+  let published = false;
   try {
     const renderAt = args.indexOf('--render'), render = renderAt < 0 ? 'js' : args[renderAt + 1];
     // Snapshot inputs before compilation: edits, removals and concurrent
@@ -94,8 +95,9 @@ async function main(args) {
     // changed or removed sources during compilation leave sources null,
     // forcing the server to rebuild rather than certify those inputs.
     // Input digests compare bytes, not timestamps.
-    writeFileSync(resolve(stage, '.exact-build.json'), JSON.stringify({ exactBuild: 1, target: 'js', app: { id: app.id, name: app.displayName },
-      manifestSha256: appManifestDigest(app), files: buildFileCards(stage), ...(inputs ? { inputs, inputsAt, inputRoots } : {}),
+    const captured = readAdmission(resolve(stage, 'app.plan')).manifest;
+    writeFileSync(resolve(stage, '.exact-build.json'), JSON.stringify({ exactBuild: 1, target: 'js', app: captured.app,
+      manifestSha256: captured.sha256, files: buildFileCards(stage), ...(inputs ? { inputs, inputsAt, inputRoots } : {}),
       sources: appSources(app.dir, dist).digest === sources ? sources : null, ...(release ? { release: true } : {}) }) + '\n');
     if (release) {
       // Publish the site without captured sources or other intermediates.
@@ -109,11 +111,15 @@ async function main(args) {
       for (const [name, bytes] of kept) writeFileSync(resolve(stage, '.gen', name), bytes);
     }
     replaceBuild(stage, dist);
-    stage = null;
+    published = true;
     if (outDir) console.log(hostingNotes(dist, 'bun host/web/serve.mjs').join('\n'));
     if (json) console.log(JSON.stringify({ path: dist, target: 'web', trust: release ? 'production' : 'development' }));
     return 0;
-  } finally { if (stage) rmSync(stage, { recursive: true, force: true }); }
+  } finally {
+    if (!published) discardBuild(stage);
+    // The child has exited and this stage was private to this build.
+    rmSync(`${stage}.lock`, { force: true });
+  }
 }
 
 if (import.meta.main) {

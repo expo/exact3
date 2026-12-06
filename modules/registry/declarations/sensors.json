@@ -64,13 +64,19 @@
       "linkUnit": "exact_pkg_sensors_motion"
     },
     "pedometer": {
+      "androidPermissions": [
+        "android.permission.ACTIVITY_RECOGNITION"
+      ],
       "grants": [
         {
           "kind": "capability",
           "name": "sensors.activity"
         }
       ],
-      "linkUnit": "exact_pkg_sensors_pedometer"
+      "linkUnit": "exact_pkg_sensors_pedometer",
+      "usageDescriptions": [
+        "NSMotionUsageDescription"
+      ]
     }
   },
   "streams": {

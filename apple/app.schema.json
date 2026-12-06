@@ -10,6 +10,9 @@
           "type": "boolean",
           "default": true,
           "description": "Retain SafariServices as an iOS launch link (LLP 1177.013). False opts out for an executable without browser dependencies, platform policy or a changed OS."
+        },
+        "permissions": {
+          "$ref": "../tools/browser/app.schema.json#/$defs/packageUsageDescriptions"
         }
       },
       "additionalProperties": false

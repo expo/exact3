@@ -280,8 +280,9 @@ fn parse_scroll(raw: &str) -> Result<ScrollPolicy, GestureError> {
         "block" => Ok(ScrollPolicy::BlockScroll),
         "simultaneous" => Ok(ScrollPolicy::SimultaneousWithScroll),
         "directional" => Ok(ScrollPolicy::DirectionalLock),
+        "handoff" => Ok(ScrollPolicy::HandoffScroll),
         _ => Err(GestureError::InvalidSpec(
-            "scroll policy must be yield, block, simultaneous, or directional",
+            "scroll policy must be yield, block, simultaneous, directional, or handoff",
         )),
     }
 }

@@ -53,7 +53,10 @@
           "name": "net.dns-sd"
         }
       ],
-      "linkUnit": "exact_pkg_local_network_dnssd"
+      "linkUnit": "exact_pkg_local_network_dnssd",
+      "usageDescriptions": [
+        "NSLocalNetworkUsageDescription"
+      ]
     }
   },
   "streams": {

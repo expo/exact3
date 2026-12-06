@@ -406,6 +406,34 @@ fn doctest_failures_and_declared_clippy_flags_are_not_lost() {
 }
 
 #[test]
+fn blocking_doctest_rows_keep_their_passing_evidence() {
+    let repo = fixture();
+    let documented = |name: &str| {
+        format!("/// ```\n/// assert_eq!(leaf::{name}(), 1);\n/// ```\npub fn {name}() -> u8 {{\n    1\n}}\n")
+    };
+    repo.write("leaf/src/lib.rs", &documented("selected"));
+    repo.write_units("---\ncheck = 'cargo test --offline -p leaf --doc selected'\ngate = true\nbudget_ms = 1000\npackage = 'leaf'\n");
+    repo.commit();
+    let row = || {
+        let (record, _) = hourly::hourly_fixture(repo.directory.path(), repo.cache.path()).unwrap();
+        record.commands.into_iter().find(|c| c.command.ends_with("--doc selected")).unwrap()
+    };
+    let passed = row();
+    assert_eq!(
+        (passed.status.as_str(), passed.execution.as_str()),
+        ("passed", "artifacts"),
+        "{passed:?}"
+    );
+    #[cfg(debug_assertions)]
+    assert_eq!(passed.test_cases, 1, "{passed:?}");
+    repo.write("leaf/src/lib.rs", &documented("renamed"));
+    repo.commit();
+    let refused = row();
+    assert_eq!(refused.status, "failed", "{refused:?}");
+    assert!(refused.log_tail.as_deref().is_some_and(|log| log.contains("test-filter-empty")));
+}
+
+#[test]
 fn preparations_stay_with_the_generated_input_they_check() {
     let repo = fixture();
     repo.write("leaf/build.rs", r#"

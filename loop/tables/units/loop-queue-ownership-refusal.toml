@@ -1,0 +1,15 @@
+check = "cargo test -p exact-loop --lib -- --exact queue::tests::ownership_and_message_refusals_precede_discovery_and_select_no_units queue::tests::a_verified_tree_with_an_unignored_untracked_file_cannot_land queue::tests::lock_excludes_second_writer_and_releases_on_drop queue::tests::expired_lease_refuses_landing_and_cannot_be_stolen_while_live"
+measured_ms = 2928
+budget_ms = 5900
+readings_ms = [2928, 2845, 2882, 2829, 2830]
+
+gate = true
+
+platform = "linux"
+linux_budget_ms = 5900
+
+package = "exact-loop"
+
+paths = ["loop", "owners.toml"]
+
+reason = "A submission from the wrong owner or with a refused message is refused before discovery and runs no unit, and the queue refuses to land a verified tree that differs from the merge tree, a second writer while the lease is held, and a landing whose lease expired."

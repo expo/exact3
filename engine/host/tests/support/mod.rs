@@ -15,6 +15,9 @@ impl Entry {
         }
     }
     pub fn expected(self, plan: &Plan, raw: &str) -> Result<String, Refusal> {
+        if matches!(self, Self::Web) && raw.contains('#') {
+            return exact_location::web_entry_query(raw, |_| false);
+        }
         let filtered = reference(plan, raw);
         canonical_url(
             plan,

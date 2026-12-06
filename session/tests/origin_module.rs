@@ -113,6 +113,7 @@ fn data_path(app: &Path, failure: &str) -> Option<PathBuf> {
                 r#"{"app":{"id":"test.origin.other","name":"Origin Module"}}"#,
             )
             .unwrap();
+            stamp(app);
             return None;
         }
         "relative" => return Some(PathBuf::from(RELATIVE)),
@@ -752,6 +753,7 @@ fn manifest_mismatch(name: &str, module: bool) {
         r#"{"app":{"id":"test.origin.compiled","name":"Origin Module"}}"#,
     )
     .unwrap();
+    stamp(&app);
     if !module {
         fs::remove_file(app.join("app.ts")).unwrap();
         fs::create_dir(app.join("data")).unwrap();
@@ -775,6 +777,11 @@ fn manifest_mismatch(name: &str, module: bool) {
     assert!(why.contains(".shells/app.json"), "{why}");
     assert!(!app.join(".exact/carrier").exists());
     assert!(!app.join(".exact/data").exists());
+}
+
+fn stamp(app: &Path) {
+    let digest = contract::plan_digest(&fs::read(app.join("app.json")).unwrap());
+    fs::write(app.join(".shells/app-source.sha256"), digest).unwrap();
 }
 
 fn refused_start(session: &Path, started: Result<Started, String>) -> String {

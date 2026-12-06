@@ -9,12 +9,12 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { BESIDE } from './beside.mjs';
+import { BESIDE, discardBuild, GENERATION } from './beside.mjs';
 import { lockHeld } from './build-lock.mjs';
 import { buildTreeFileAsync } from './serve.mjs';
 
 /** A generation's form: 32 lowercase hex digits, nothing else. */
-export const GENERATION = /^[0-9a-f]{32}$/;
+export { GENERATION };
 export const KEEP = { newest: 3, ageMs: 15 * 60_000, bytes: 2 * 2 ** 30 };
 const PREFIX = '/.exact/gen/';
 const realDirectory = (path) => { try { return lstatSync(path).isDirectory(); } catch { return false; } };
@@ -72,7 +72,7 @@ export function generationOf(dir) {
  * time is its age), or removed when it has no generation or one is kept already (the same bytes). */
 export function keepGeneration(old, dist) {
   const id = generationOf(old), to = id && resolve(generationsOf(dist), id);
-  if (!to || existsSync(to) || id === generationOf(dist)) { rmSync(old, { recursive: true, force: true }); return null; }
+  if (!to || existsSync(to) || id === generationOf(dist)) { discardBuild(old); return null; }
   mkdirSync(generationsOf(dist), { recursive: true });
   renameSync(old, to);
   const now = new Date(); utimesSync(to, now, now);
@@ -152,7 +152,7 @@ export function reapGenerations(dist, keep = KEEP, now = Date.now()) {
   const reaped = [];
   const gone = (g) => {
     refuseForeign();
-    rmSync(resolve(generationsOf(dist), g.id), { recursive: true, force: true });
+    discardBuild(resolve(generationsOf(dist), g.id));
     reaped.push(g.id);
     // A later ownership check can abort the pass; completed deletions must still answer 410.
     const ids = [...reapedIds(dist)].filter((id) => id !== g.id);

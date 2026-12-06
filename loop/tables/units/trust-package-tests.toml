@@ -1,0 +1,8 @@
+check = "cargo test -p exact-trust"
+measured_ms = 403
+budget_ms = 900
+readings_ms = [396, 397, 395, 403, 398]
+
+gate = true
+
+package = "exact-trust"

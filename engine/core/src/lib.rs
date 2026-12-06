@@ -574,7 +574,7 @@ impl CoreSession {
                 if seeds.clip_blind {
                     e.scroll = None;
                 }
-                (e.bits() != 0).then_some(e)
+                (e.bits() != 0 || e.has_extra()).then_some(e)
             });
             let new = self.nodes.get(id).map(|(text, properties)| TextNode {
                 properties: properties.clone(),
@@ -717,6 +717,8 @@ impl Turn<'_> {
     ) -> Result<(), CoreFault> {
         if kind == scene_delta::StringProperty::SemanticTag {
             self.field_multiline(id, value == "textarea")?;
+        } else if kind == scene_delta::StringProperty::Href {
+            self.pressable_link(id, true)?;
         }
         self.stage(|s| {
             let text = s.text(value)?;
@@ -733,6 +735,8 @@ impl Turn<'_> {
     ) -> Result<(), CoreFault> {
         if kind == scene_delta::StringProperty::SemanticTag {
             self.field_multiline(id, false)?;
+        } else if kind == scene_delta::StringProperty::Href {
+            self.pressable_link(id, false)?;
         }
         self.stage(|s| {
             s.stage(Write::Property(

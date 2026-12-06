@@ -3,7 +3,7 @@ measured_ms = 353
 budget_ms = 800
 readings_ms = [278, 353, 235, 203, 196]
 
-gate = true
+gate = false
 
 package = "contract"
 

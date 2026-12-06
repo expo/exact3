@@ -1,0 +1,9 @@
+check = "cargo test -p exact-apple-origin"
+
+gate = false
+
+package = "exact-apple-origin"
+
+platform = "macos"
+
+reason = "The complete suite links Security framework symbols supplied by the Apple host."

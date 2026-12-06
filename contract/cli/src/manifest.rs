@@ -7,6 +7,7 @@ use std::path::Path;
 
 pub(crate) mod auth;
 pub use auth::AuthManifest;
+mod schema;
 mod widgets;
 pub use widgets::{Configuration, Parameter, Widget};
 mod activities;
@@ -17,7 +18,7 @@ pub use watch::{WatchEntry, WATCH_KIND};
 /// The app manifest (`app.json`, LLP 1030 D2; 1030.000 D7) as the bake
 /// reads it — the JSON, and the identity every platform derives from it.
 /// An app without one gets the defaults `scripts/app.mjs` gives it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Manifest {
     /// The manifest's JSON (an object; empty when the app declares none).
     pub json: serde_json::Value,
@@ -28,6 +29,22 @@ pub struct Manifest {
     /// Whether the app has an `app.json` at all.
     pub declared: bool,
 }
+
+/// The selected manifest bytes previously captured by a publication driver.
+#[derive(Clone, Copy)]
+pub struct CapturedManifest<'a> {
+    /// The selected file's exact bytes, or absence for an app without a manifest.
+    pub bytes: Option<&'a [u8]>,
+    /// Whether the selected file is the generated app manifest.
+    pub generated: bool,
+}
+
+pub(crate) type Inspected = (
+    Manifest,
+    std::path::PathBuf,
+    Vec<crate::PreflightDiagnostic>,
+    Vec<u8>,
+);
 
 impl Manifest {
     /// Resolve the replacement executor baked into a platform/environment.
@@ -127,81 +144,175 @@ impl Manifest {
 
     /// `app.json` in `app_dir`, or the derived defaults: `com.exact.<name>`
     /// and the directory's name capitalized.
-    pub fn read(app_dir: &Path) -> Result<Manifest, String> {
-        let name = app_dir
-            .canonicalize()
-            .ok()
-            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-            .or_else(|| {
-                app_dir
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-            })
-            .unwrap_or_else(|| "app".into());
-        let display = {
-            let mut c = name.chars();
-            match c.next() {
-                Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-                None => String::new(),
-            }
-        };
-        // Game bakes resolve authored defaults once; the compiler reads that same dialect.
-        let resolved = app_dir.join(".shells/app.json");
-        let path = if resolved.is_file() {
-            resolved
-        } else {
-            app_dir.join("app.json")
-        };
-        if !path.exists() {
-            return Ok(Manifest {
-                json: serde_json::json!({}),
-                id: format!("com.exact.{name}"),
-                name: display,
-                declared: false,
-            });
-        }
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let json: serde_json::Value =
-            serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        let app = json.get("app").and_then(|a| a.as_object());
-        let id = app
-            .and_then(|a| a.get("id"))
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| format!("{}: `app.id` is required", path.display()))?
-            .to_string();
-        let name = app
-            .and_then(|a| a.get("name"))
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| format!("{}: `app.name` is required", path.display()))?
-            .to_string();
-        let manifest = Manifest {
-            json,
-            id,
-            name,
-            declared: true,
-        };
-        manifest.widgets()?;
-        manifest.live_activities()?;
-        manifest.auth()?;
-        Ok(manifest)
+    pub fn read(app_dir: &Path) -> Result<Self, String> {
+        Self::read_with_source(app_dir).map(|(manifest, _)| manifest)
     }
 
-    /// Whether a game's generated `.shells/app.json`, which [`Manifest::read`]
-    /// prefers, was resolved from another `app.json` than `app_dir` holds now.
-    /// The bake records the authored file's content digest beside it
-    /// (`game/app/shells.mjs`); a missing record counts as another.
-    pub fn generated_stale(app_dir: &Path) -> bool {
-        use sha2::{Digest, Sha256};
-        if !app_dir.join(".shells/app.json").is_file() {
-            return false;
+    pub(crate) fn read_with_source(app_dir: &Path) -> Result<(Self, Vec<u8>), String> {
+        let (manifest, _, errors, bytes) = Self::inspect(app_dir);
+        if errors.is_empty() {
+            Ok((manifest, bytes))
+        } else {
+            Err(errors
+                .iter()
+                .map(|error| {
+                    format!(
+                        "{}{}: {}",
+                        error.file.display(),
+                        error.pointer,
+                        error.remedy
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"))
         }
-        let authored = std::fs::read(app_dir.join("app.json")).map_or_else(
-            |_| "none".to_owned(),
+    }
+
+    /// The manifest and the structured refusals from its publication reader.
+    pub fn read_diagnostics(app_dir: &Path) -> Result<Self, Vec<crate::PreflightDiagnostic>> {
+        let (manifest, _, errors, _) = Self::inspect(app_dir);
+        if errors.is_empty() {
+            Ok(manifest)
+        } else {
+            Err(errors)
+        }
+    }
+
+    pub(crate) fn inspect(app_dir: &Path) -> Inspected {
+        let authored = app_dir.join("app.json");
+        let generated = app_dir.join(".shells/app.json");
+        let read = |path: &Path| match std::fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(format!("Read or repair the manifest: {error}")),
+        };
+        let mut input = read(&authored);
+        let path = if generated.is_file()
+            && matches!(&input, Ok(bytes) if Self::generated_matches(app_dir, bytes.as_deref()))
+        {
+            input = read(&generated);
+            generated
+        } else {
+            authored
+        };
+        Self::inspect_bytes(app_dir, path, input)
+    }
+
+    pub(crate) fn inspect_captured(
+        app_dir: &Path,
+        captured: Option<CapturedManifest<'_>>,
+    ) -> Inspected {
+        let Some(captured) = captured else {
+            return Self::inspect(app_dir);
+        };
+        let name = if captured.generated {
+            ".shells/app.json"
+        } else {
+            "app.json"
+        };
+        Self::inspect_bytes(
+            app_dir,
+            app_dir.join(name),
+            Ok(captured.bytes.map(<[u8]>::to_vec)),
+        )
+    }
+
+    fn inspect_bytes(
+        app_dir: &Path,
+        path: std::path::PathBuf,
+        input: Result<Option<Vec<u8>>, String>,
+    ) -> Inspected {
+        let mut diagnostics = Vec::new();
+        let mut issues = crate::preflight::Issues::new(&path, &mut diagnostics);
+        let mut declared = false;
+        let json = match &input {
+            Ok(Some(bytes)) => {
+                declared = true;
+                serde_json::from_slice::<serde_json::Value>(bytes).unwrap_or_else(|error| {
+                    issues.add(
+                        "manifest-unreadable",
+                        "",
+                        format!("Repair the manifest JSON: {error}"),
+                    );
+                    serde_json::Value::Null
+                })
+            }
+            Ok(None) => serde_json::json!({}),
+            Err(remedy) => {
+                issues.add("manifest-unreadable", "", remedy.as_str());
+                serde_json::Value::Null
+            }
+        };
+        if declared && issues.diagnostics.is_empty() {
+            schema::check(&json, &mut issues);
+        }
+        let directory = app_dir
+            .canonicalize()
+            .unwrap_or_else(|_| app_dir.to_path_buf());
+        let name = directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("app");
+        let mut letters = name.chars();
+        let display = letters
+            .next()
+            .map(|first| format!("{}{}", first.to_uppercase(), letters.as_str()))
+            .unwrap_or_default();
+        let manifest = Manifest {
+            id: json
+                .pointer("/app/id")
+                .and_then(|id| id.as_str())
+                .map_or_else(|| format!("com.exact.{name}"), str::to_owned),
+            name: json
+                .pointer("/app/name")
+                .and_then(|name| name.as_str())
+                .map_or(display, str::to_owned),
+            json,
+            declared,
+        };
+        for (at, result) in [
+            ("/widgets", manifest.widgets().map(|_| ())),
+            ("/live_activities", manifest.live_activities().map(|_| ())),
+            ("/watch", manifest.watch().map(|_| ())),
+        ] {
+            if let Err(message) = result {
+                if !issues
+                    .diagnostics
+                    .iter()
+                    .any(|error| error.pointer.starts_with(at))
+                {
+                    issues.add("manifest-value", at, message);
+                }
+            }
+        }
+        if let Err(message) = manifest.auth() {
+            issues.add("manifest-value", "/auth", message);
+        }
+        (
+            manifest,
+            path,
+            diagnostics,
+            input.ok().flatten().unwrap_or_default(),
+        )
+    }
+
+    /// Whether a generated manifest was resolved from another authored manifest.
+    pub fn generated_stale(app_dir: &Path) -> bool {
+        app_dir.join(".shells/app.json").is_file()
+            && !Self::generated_matches(
+                app_dir,
+                std::fs::read(app_dir.join("app.json")).ok().as_deref(),
+            )
+    }
+
+    fn generated_matches(app_dir: &Path, authored: Option<&[u8]>) -> bool {
+        use sha2::{Digest, Sha256};
+        let digest = authored.map_or_else(
+            || "none".into(),
             |bytes| format!("{:x}", Sha256::digest(bytes)),
         );
         std::fs::read_to_string(app_dir.join(".shells/app-source.sha256"))
-            .map_or(true, |recorded| recorded.trim() != authored)
+            .is_ok_and(|record| record.trim() == digest)
     }
 
     /// `host.<platform>` as an object (empty when absent).

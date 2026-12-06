@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-device"
+measured_ms = 405
+budget_ms = 900
+readings_ms = [396, 398, 405, 397, 391]
+
+gate = true
+
+package = "exact-pkg-device"

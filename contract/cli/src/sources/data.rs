@@ -5,9 +5,18 @@
 //! (`js/bake/src/typescript.mjs`).
 
 use super::{Loader, Package};
-use crate::resolve::{lexical, resolve, Origin};
+#[cfg(feature = "ts-imports")]
+use crate::resolve::lexical;
+use crate::resolve::{resolve_view, resolve_within, Origin, Resolved};
 use contract_syntax::Span;
-use std::collections::BTreeSet;
+#[cfg(feature = "ts-imports")]
+use oxc_ast::ast::{
+    ExportAllDeclaration, ExportFromDeclaration, Expression, ImportDeclaration,
+    ImportDeclarationSpecifier, ImportExpression,
+};
+#[cfg(feature = "ts-imports")]
+use oxc_ast_visit::{walk, Visit};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 impl Loader<'_> {
@@ -40,108 +49,230 @@ impl Loader<'_> {
     }
 
     /// Load the declaration of each package `app.ts` reaches an import of,
-    /// when the program's root is the app's `app.contract`, and mark its
-    /// names `imported`. A package that is not a module declaration (a
-    /// library, a component package) is left to the bake.
-    pub(super) fn load_data_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
-        if self
-            .root_given
-            .file_name()
-            .is_none_or(|n| n != "app.contract")
+    /// and mark the names imported by the primary data module.
+    pub(super) fn load_data_packages(
+        &mut self,
+        module: &Path,
+    ) -> Result<(), Vec<crate::CompileError>> {
+        let directory = module.parent().unwrap_or(self.app_root);
+        let names = imported(module, directory)?;
+        self.load_packages(names)
+    }
+
+    pub(super) fn load_implicit_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
+        if self.sources.manifest.is_none() {
+            if self
+                .root_given
+                .file_name()
+                .is_some_and(|name| name == "app.contract")
+            {
+                if let Some(module) = ts_file(&self.app_root.join("app")) {
+                    self.load_data_packages(&module)?;
+                }
+            }
+            let tags = self
+                .units
+                .iter()
+                .flat_map(|u| contract_lower::module_tags(&u.file))
+                .map(|(tag, _)| tag)
+                .collect();
+            self.load_view_packages(&tags)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn load_view_packages(
+        &mut self,
+        tags: &BTreeSet<String>,
+    ) -> Result<(), Vec<crate::CompileError>> {
+        if tags.is_empty()
+            && !self
+                .units
+                .iter()
+                .any(|unit| !contract_lower::module_tags(&unit.file).is_empty())
         {
             return Ok(());
         }
-        self.load_packages(imported(self.app_root), true)
-    }
-
-    /// Read view packages' declarations without marking their names used:
-    /// lowering decides which views the expanded root actually places.
-    pub(super) fn load_view_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
-        let tags: BTreeSet<String> = self
-            .units
-            .iter()
-            .flat_map(|u| contract_lower::module_tags(&u.file))
-            .map(|(tag, _)| tag)
-            .collect();
-        if tags.is_empty() {
-            return Ok(());
-        }
-        let views = crate::package_views::declared(self.app_root)
-            .map_err(|e| vec![super::name_error(e.id, e.message, Span::default())])?;
-        let packages = views
+        let app = self.app_root;
+        let mut selected = BTreeMap::new();
+        let bounded = self.declaration_files.boundary.is_some();
+        let views = crate::package_views::declared_with(app, |name| {
+            let resolved = resolve_view(name, app, &mut self.sources.consulted, bounded).ok()?;
+            let Origin::Package { root, .. } = &resolved.origin else {
+                return None;
+            };
+            if resolved.key.file_name()? != "exact.json" {
+                return None;
+            }
+            let text = self.declaration_files.read(&resolved, app).ok()?;
+            let declaration = (root.clone(), serde_json::from_str(&text).ok()?);
+            selected.insert(name.to_owned(), resolved);
+            Some(declaration)
+        });
+        self.sources.views =
+            views.map_err(|e| vec![super::name_error(e.id, e.message, Span::default())])?;
+        let packages: BTreeSet<_> = self
+            .sources
+            .views
             .values()
-            .filter(|v| tags.contains(&v.tag))
-            .map(|v| v.package.clone())
+            .filter(|view| tags.contains(&view.tag))
+            .map(|view| view.package.clone())
             .collect();
-        self.load_packages(packages, false)
+        for name in packages {
+            let Some(resolved) = selected.remove(&name) else {
+                continue;
+            };
+            let depth = self.active.len();
+            let linked = if self
+                .sources
+                .origins
+                .iter()
+                .any(|origin| matches!(origin, Origin::Pinned(pkg) if pkg == &name))
+            {
+                Err(vec![super::name_error(
+                    "contract-use-declaration",
+                    format!("`{name}` selects both a pinned module and a view interface; use a single workspace declaration for the operations and view."),
+                    Span::default(),
+                )])
+            } else {
+                let step = crate::module_targets::PackageStep::view(&name);
+                self.load_package(resolved, &name, None, step)
+            };
+            self.kept(depth, linked)?;
+        }
+        Ok(())
     }
 
+    /// Each bare specifier resolves from the directory of the file importing it.
     fn load_packages(
         &mut self,
-        names: BTreeSet<String>,
-        imported: bool,
+        names: BTreeMap<(PathBuf, String), ImportedNames>,
     ) -> Result<(), Vec<crate::CompileError>> {
         let app_root = self.app_root;
-        for name in names {
+        for ((directory, name), imported) in names {
+            let depth = self.active.len();
             let mut consulted = Vec::new();
-            let resolved = match resolve(&name, app_root, &Origin::App, app_root, &mut consulted) {
+            let resolved = match resolve_within(
+                &name,
+                &directory,
+                &Origin::App,
+                app_root,
+                &mut consulted,
+                self.declaration_files.boundary.is_some(),
+            ) {
                 Ok(resolved) => resolved,
-                Err((id @ "contract-use-standard-unavailable", message)) => {
-                    return Err(vec![super::name_error(id, message, Span::at(1, 0, 0, 0))]);
+                Err((
+                    id @ ("contract-use-standard-unavailable" | "contract-use-package-outside"),
+                    message,
+                )) => {
+                    self.kept(
+                        depth,
+                        Err(vec![super::name_error(id, message, Span::at(1, 0, 0, 0))]),
+                    )?;
+                    continue;
+                }
+                // A package the importer's own manifest does not declare is
+                // refused when an installation beyond it is an Exact
+                // declaration; any other module is TypeScript's alone.
+                Err((id @ "contract-use-package", message))
+                    if resolve_within(
+                        &name,
+                        &directory,
+                        &Origin::App,
+                        app_root,
+                        &mut Vec::new(),
+                        false,
+                    )
+                    .is_ok_and(|beyond| beyond.key.file_name() == Some("exact.json".as_ref())) =>
+                {
+                    self.kept(
+                        depth,
+                        Err(vec![super::name_error(id, message, Span::at(1, 0, 0, 0))]),
+                    )?;
+                    continue;
                 }
                 Err(_) => continue,
             };
-            let Origin::Package {
+            self.sources.consulted.extend(consulted);
+            let within = crate::module_targets::relative_source_root(app_root, &directory)
+                .map(|within| crate::module_targets::portable_path(&within))
+                .unwrap_or_default();
+            let step = crate::module_targets::PackageStep::data(&name, within);
+            let linked = self.load_package(resolved, &name, Some(&imported), step);
+            self.kept(depth, linked)?;
+        }
+        Ok(())
+    }
+
+    fn load_package(
+        &mut self,
+        resolved: Resolved,
+        name: &str,
+        imported: Option<&ImportedNames>,
+        step: crate::module_targets::PackageStep,
+    ) -> Result<(), Vec<crate::CompileError>> {
+        let span = Span::at(1, 0, 0, 0);
+        match &resolved.origin {
+            Origin::Pinned(_) if imported.is_some() => (),
+            Origin::Package {
                 version,
                 root,
                 manifest,
                 ..
-            } = &resolved.origin
-            else {
-                if imported && matches!(resolved.origin, Origin::Pinned(_)) {
-                    let unit = self.load_resolved(resolved, &name, Span::at(1, 0, 0, 0))?;
-                    for module in &mut self.units[unit].file.modules {
-                        module.imported = true;
-                    }
+            } if resolved.key.file_name().is_some_and(|f| f == "exact.json") => {
+                let package = Package {
+                    name: name.to_owned(),
+                    version: version.clone(),
+                    root: root.clone(),
+                    manifest: manifest.clone(),
+                };
+                if !self.sources.packages.contains(&package) {
+                    self.sources.packages.push(package);
                 }
-                continue;
-            };
-            if resolved.key.file_name().is_none_or(|f| f != "exact.json") {
-                continue;
             }
-            let package = Package {
-                name: name.clone(),
-                version: version.clone(),
-                root: root.clone(),
-                manifest: manifest.clone(),
-            };
-            if !self.sources.packages.contains(&package) {
-                self.sources.packages.push(package);
-            }
-            self.sources.consulted.extend(consulted);
-            let described = if imported {
-                format!("`{name}`, which the app's data code imports")
-            } else {
-                format!("`{name}`, which serves a view the app places")
-            };
-            let span = Span::at(1, 0, 0, 0);
-            let view_only = !imported && !self.cache.contains_key(&resolved.key);
-            let unit = self.load_resolved(resolved, &described, span)?;
-            for m in &mut self.units[unit].file.modules {
-                m.imported |= imported;
-                m.view_only |= view_only;
-            }
+            _ => return Ok(()),
+        }
+        let described = if imported.is_some() {
+            format!("`{name}`, which the app's data code imports")
+        } else {
+            format!("`{name}`, which serves a view the app places")
+        };
+        let view = imported.is_none();
+        let view_only = view && !self.cache.contains_key(&resolved.key);
+        let unit = self.load_resolved(resolved, step, &described, span)?;
+        // An imported group reaches each member it names.
+        let declaration = imported.map(|_| {
+            serde_json::from_str::<serde_json::Value>(&self.sources.texts[unit]).unwrap_or_default()
+        });
+        let names: BTreeSet<String> = imported
+            .into_iter()
+            .flat_map(|bindings| &bindings.names)
+            .flat_map(|name| {
+                let members = declaration
+                    .as_ref()
+                    .map(|declaration| crate::declaration::group_members(declaration, name));
+                std::iter::once(name.clone()).chain(members.into_iter().flatten())
+            })
+            .collect();
+        let all = imported.is_some_and(|bindings| bindings.all);
+        for module in &mut self.units[unit].file.modules {
+            module.imported |= all || names.contains(&module.declared);
+            module.view_only |= view_only;
         }
         Ok(())
     }
 }
 
 /// The package names TypeScript reached from `app.ts` through relative
-/// imports, in name order: a bare specifier (`@scope/name/subpath` or `name`), never `exact:` or `node:`, and not a type-only import's.
-fn imported(app: &Path) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
+/// imports, by importing directory and name: a bare specifier (`@scope/name/subpath` or `name`), never `exact:` or `node:`, and not a type-only import's.
+#[cfg(feature = "ts-imports")]
+fn imported(
+    module: &Path,
+    app: &Path,
+) -> Result<BTreeMap<(PathBuf, String), ImportedNames>, Vec<crate::CompileError>> {
+    let mut names = BTreeMap::<_, ImportedNames>::new();
     let mut seen = BTreeSet::new();
-    let mut next: Vec<PathBuf> = ts_file(&app.join("app")).into_iter().collect();
+    let mut next = vec![module.to_path_buf()];
     while let Some(file) = next.pop() {
         if !seen.insert(file.clone()) || file.components().any(|c| c.as_os_str() == "node_modules")
         {
@@ -151,15 +282,39 @@ fn imported(app: &Path) -> BTreeSet<String> {
             continue;
         };
         let dir = file.parent().unwrap_or(app);
-        for spec in specifiers(&text) {
+        for (spec, bindings) in imports_in_file(&file, &text) {
             if spec.starts_with('.') {
                 next.extend(ts_file(&lexical(&dir.join(&spec))));
             } else if !spec.starts_with("exact:") && !spec.starts_with("node:") {
-                names.insert(spec);
+                let package = names.entry((dir.to_path_buf(), spec)).or_default();
+                package.all |= bindings.all;
+                package.names.extend(bindings.names);
             }
         }
     }
-    names
+    Ok(names)
+}
+
+#[cfg(not(feature = "ts-imports"))]
+fn imported(
+    module: &Path,
+    _app: &Path,
+) -> Result<BTreeMap<(PathBuf, String), ImportedNames>, Vec<crate::CompileError>> {
+    match std::fs::metadata(module) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        _ => {
+            let mut error = super::name_error(
+                "contract-ts-imports-disabled",
+                format!(
+                    "{}: cannot inspect TypeScript data module imports without `contract`'s `ts-imports` feature; rebuild `contract` with default features",
+                    module.display()
+                ),
+                Span::default(),
+            );
+            error.file = Some(module.to_path_buf().into());
+            Err(vec![error])
+        }
+    }
 }
 
 /// The file an import of `base` names, as the bake finds it: as written,
@@ -193,220 +348,144 @@ fn ts_file(base: &Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// A token of JavaScript as ECMA-262 §12 reads source text, to the degree
-/// the import walk needs: a comment is no token, and a string, template or
-/// regular expression is one token, so nothing inside one is code.
-#[derive(Debug, PartialEq)]
-enum Token<'a> {
-    /// An identifier or keyword.
-    Word(&'a str),
-    /// A string literal's text between its quotes, as written.
-    Str(&'a str),
-    Punct(u8),
-    /// A number, a template or a regular expression.
-    Other,
+/// Runtime imports are expression and module nodes. TypeScript import types
+/// use separate AST nodes, including when nested in a type query.
+#[derive(Default)]
+struct ImportedNames {
+    all: bool,
+    names: BTreeSet<String>,
 }
 
-fn space_at(text: &str, at: usize) -> Option<char> {
-    text.get(at..)?
-        .chars()
-        .next()
-        .filter(|&c| c.is_whitespace() || c == '\u{feff}')
-}
+#[cfg(feature = "ts-imports")]
+#[derive(Default)]
+struct Imports(Vec<(String, ImportedNames)>);
 
-fn word_byte(text: &str, at: usize) -> bool {
-    let b = text.as_bytes()[at];
-    b.is_ascii_alphanumeric()
-        || matches!(b, b'_' | b'$')
-        || (b >= 0x80 && space_at(text, at).is_none())
-}
-
-/// After `prev`, whether a `/` begins a regular expression rather than a
-/// division (§12, "the InputElementRegExp goal"): after an operator, an
-/// opening bracket or a keyword that takes an expression, not after a
-/// value. A `}` is read as ending an expression.
-fn regex_allowed(prev: Option<&Token>) -> bool {
-    match prev {
-        None => true,
-        Some(Token::Punct(c)) => !matches!(c, b')' | b']' | b'}'),
-        Some(Token::Word(w)) => matches!(
-            *w,
-            "return"
-                | "typeof"
-                | "instanceof"
-                | "in"
-                | "of"
-                | "new"
-                | "delete"
-                | "void"
-                | "throw"
-                | "case"
-                | "do"
-                | "else"
-                | "yield"
-                | "await"
-        ),
-        Some(Token::Str(_) | Token::Other) => false,
+#[cfg(feature = "ts-imports")]
+impl Imports {
+    fn namespace(&mut self, source: &str) {
+        self.0.push((
+            source.into(),
+            ImportedNames {
+                all: true,
+                ..Default::default()
+            },
+        ));
     }
 }
 
-/// From `at`, inside a template, past its next part: the index after its
-/// closing backquote, or after a `${`, where `opened` records the brace
-/// depth the substitution's `}` returns to.
-fn template(code: &[u8], mut at: usize, opened: &mut Vec<usize>, braces: usize) -> usize {
-    while at < code.len() {
-        match code[at] {
-            b'\\' => at += 2,
-            b'`' => return at + 1,
-            b'$' if code.get(at + 1) == Some(&b'{') => {
-                opened.push(braces);
-                return at + 2;
-            }
-            _ => at += 1,
+#[cfg(feature = "ts-imports")]
+impl<'a> Visit<'a> for Imports {
+    fn visit_import_expression(&mut self, node: &ImportExpression<'a>) {
+        if let Expression::StringLiteral(source) = &node.source {
+            self.namespace(source.value.as_str());
         }
+        walk::walk_import_expression(self, node);
     }
-    at
-}
 
-fn tokens(text: &str) -> Vec<Token<'_>> {
-    let code = text.as_bytes();
-    let mut out = Vec::new();
-    // The brace depth at each open template substitution, innermost last.
-    let mut opened: Vec<usize> = Vec::new();
-    let mut braces = 0;
-    let mut at = 0;
-    while at < code.len() {
-        let c = code[at];
-        let next = code.get(at + 1).copied();
-        if let Some(space) = space_at(text, at) {
-            at += space.len_utf8();
-        } else if c == b'/' && next == Some(b'/') {
-            at = text[at..]
-                .find(['\n', '\r', '\u{2028}', '\u{2029}'])
-                .map_or(code.len(), |n| at + n);
-        } else if c == b'/' && next == Some(b'*') {
-            at = text[at + 2..].find("*/").map_or(code.len(), |n| at + n + 4);
-        } else if c == b'\'' || c == b'"' {
-            // A string ends at its quote; one left open ends at the line.
-            let start = at + 1;
-            at = start;
-            while at < code.len() && code[at] != c && code[at] != b'\n' {
-                at += match &code[at..] {
-                    [b'\\', b'\r', b'\n', ..] => 3,
-                    [b'\\', ..] => 2,
-                    _ => 1,
-                };
-            }
-            at = at.min(code.len());
-            out.push(Token::Str(&text[start..at]));
-            at += 1;
-        } else if c == b'`' {
-            at = template(code, at + 1, &mut opened, braces);
-            out.push(Token::Other);
-        } else if c == b'}' && opened.last() == Some(&braces) {
-            opened.pop();
-            at = template(code, at + 1, &mut opened, braces);
-            out.push(Token::Other);
-        } else if c == b'/' && regex_allowed(out.last()) {
-            let mut class = false;
-            at += 1;
-            while at < code.len() && code[at] != b'\n' && (class || code[at] != b'/') {
-                match code[at] {
-                    b'\\' => at += 1,
-                    b'[' => class = true,
-                    b']' => class = false,
-                    _ => {}
+    fn visit_import_declaration(&mut self, node: &ImportDeclaration<'a>) {
+        if node.import_kind.is_type() {
+            return;
+        }
+        let mut bindings = ImportedNames::default();
+        for specifier in node.specifiers.iter().flatten() {
+            match specifier {
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => bindings.all = true,
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => {
+                    bindings.names.insert("default".into());
                 }
-                at += 1;
-            }
-            at += 1;
-            while at < code.len() && word_byte(text, at) {
-                at += 1;
-            }
-            out.push(Token::Other);
-        } else if c.is_ascii_digit() {
-            while at < code.len() && (word_byte(text, at) || code[at] == b'.') {
-                at += 1;
-            }
-            out.push(Token::Other);
-        } else if word_byte(text, at) {
-            let start = at;
-            while at < code.len() && word_byte(text, at) {
-                at += 1;
-            }
-            out.push(Token::Word(&text[start..at]));
-        } else {
-            match c {
-                b'{' => braces += 1,
-                b'}' => braces = braces.saturating_sub(1),
-                _ => {}
-            }
-            out.push(Token::Punct(c));
-            at += 1;
-        }
-    }
-    out
-}
-
-/// The specifiers `code` imports and re-exports from, read from its tokens
-/// as the bake reads them from its syntax tree: `import … from "x"` and
-/// `export … from "x"` (not `import type` or `export type`), `import "x"`
-/// and `import("x")`.
-fn specifiers(code: &str) -> Vec<String> {
-    let tokens = tokens(code);
-    let mut out = Vec::new();
-    for (at, token) in tokens.iter().enumerate() {
-        let Token::Word(keyword @ ("import" | "export")) = token else {
-            continue;
-        };
-        // A property of that name (`x.import`) is no statement.
-        if at > 0 && tokens[at - 1] == Token::Punct(b'.') {
-            continue;
-        }
-        let mut k = at + 1;
-        if *keyword == "import" {
-            match (tokens.get(k), tokens.get(k + 1)) {
-                (Some(Token::Str(spec)), _)
-                | (Some(Token::Punct(b'(')), Some(Token::Str(spec))) => {
-                    out.push(spec.to_string());
-                    continue;
+                ImportDeclarationSpecifier::ImportSpecifier(row) if !row.import_kind.is_type() => {
+                    bindings.names.insert(row.imported.name().to_string());
                 }
-                (Some(Token::Punct(b'(' | b'.')), _) => continue,
-                _ => {}
+                ImportDeclarationSpecifier::ImportSpecifier(_) => {}
             }
         }
-        // `type` is a default import's name before `from` or `,`.
-        if tokens.get(k) == Some(&Token::Word("type"))
-            && !matches!(
-                tokens.get(k + 1),
-                Some(Token::Word("from") | Token::Punct(b','))
-            )
+        if bindings.all
+            || !bindings.names.is_empty()
+            || node.specifiers.as_ref().is_none_or(|rows| rows.is_empty())
         {
-            continue;
-        }
-        // The clause, to its `from "x"`; a `;`, a string that is no name
-        // (`{ "a-b" as ab }`) or the next statement's keyword ends one that
-        // has none (`export const`).
-        while let Some(token) = tokens.get(k) {
-            let named =
-                tokens[k - 1] == Token::Word("as") || tokens.get(k + 1) == Some(&Token::Word("as"));
-            match (token, tokens.get(k + 1)) {
-                (Token::Word("from"), Some(Token::Str(spec))) => {
-                    out.push(spec.to_string());
-                    break;
-                }
-                (Token::Str(_), _) if !named => break,
-                (Token::Punct(b';') | Token::Word("import" | "export"), _) => break,
-                _ => k += 1,
-            }
+            self.0.push((node.source.value.to_string(), bindings));
         }
     }
-    out
+
+    fn visit_export_from_declaration(&mut self, node: &ExportFromDeclaration<'a>) {
+        if node.export_kind.is_type() {
+            return;
+        }
+        let names: BTreeSet<_> = node
+            .specifiers
+            .iter()
+            .filter(|row| !row.export_kind.is_type())
+            .map(|row| row.local.name().to_string())
+            .collect();
+        if !names.is_empty() || node.specifiers.is_empty() {
+            self.0.push((
+                node.source.value.to_string(),
+                ImportedNames { all: false, names },
+            ));
+        }
+    }
+
+    fn visit_export_all_declaration(&mut self, node: &ExportAllDeclaration<'a>) {
+        if !node.export_kind.is_type() {
+            self.namespace(node.source.value.as_str());
+        }
+    }
 }
 
-#[cfg(test)]
+#[cfg(feature = "ts-imports")]
+fn imports_in_file(file: &Path, code: &str) -> Vec<(String, ImportedNames)> {
+    let source =
+        oxc_span::SourceType::from_path(file).unwrap_or_else(|_| oxc_span::SourceType::ts());
+    imports(code, source)
+}
+
+#[cfg(feature = "ts-imports")]
+fn imports(code: &str, source: oxc_span::SourceType) -> Vec<(String, ImportedNames)> {
+    let arena = oxc_allocator::Allocator::default();
+    let parsed = oxc_parser::Parser::new(&arena, code, source).parse();
+    let mut imports = Imports::default();
+    imports.visit_program(&parsed.program);
+    imports.0
+}
+
+#[cfg(all(test, not(feature = "ts-imports")))]
+mod disabled_tests {
+    #[test]
+    fn typescript_data_module_refuses_when_ts_imports_is_disabled() {
+        let dir = (0u64..)
+            .find_map(|n| {
+                let candidate = std::env::temp_dir().join(format!(
+                    "exact-ts-imports-disabled-{}-{n}",
+                    std::process::id()
+                ));
+                match std::fs::create_dir(&candidate) {
+                    Ok(()) => Some(candidate),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                    Err(error) => panic!("create temp dir {}: {error}", candidate.display()),
+                }
+            })
+            .unwrap();
+        let source = dir.join("app.contract");
+        std::fs::write(&source, "component App\n  view\n    text \"Hello\"\n").unwrap();
+        std::fs::write(dir.join("app.ts"), "export const data = {};\n").unwrap();
+        let result = crate::compile_path_mapped(&source);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let error = result.err().unwrap();
+        assert_eq!(error.id, "contract-ts-imports-disabled", "{error}");
+        assert!(error.message.contains("ts-imports"), "{error}");
+    }
+}
+
+#[cfg(all(test, feature = "ts-imports"))]
 mod tests {
     use super::*;
+
+    fn specifiers(code: &str) -> Vec<String> {
+        imports(code, oxc_span::SourceType::ts())
+            .into_iter()
+            .map(|(spec, _)| spec)
+            .collect()
+    }
 
     #[test]
     fn imports_are_read_as_the_bake_reads_them() {
@@ -427,7 +506,6 @@ mod tests {
             specifiers(code),
             [
                 "@exact/notifications",
-                "zod/v4",
                 "./local.js",
                 "./side",
                 "lazy-pkg",
@@ -442,7 +520,7 @@ mod tests {
     /// neither imports nor hides an import (ECMA-262 §12).
     #[test]
     fn a_string_or_a_comment_neither_adds_nor_drops_an_import() {
-        let read = |code: &str| specifiers(code);
+        let read = specifiers;
         assert_eq!(
             read("const note = \"/*\";\nimport { rows } from \"@exact/ledger\";\nconst end = \"*/\";\n"),
             ["@exact/ledger"]

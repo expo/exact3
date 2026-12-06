@@ -387,7 +387,7 @@ impl Layout {
     /// Compile the app entry and derive the Rust layout for the named drawer.
     pub fn from_contract(entry: &Path, name: &str) -> Result<Self, String> {
         let (plan, map) = contract::compile_path_mapped_with_omissions(entry, false)
-            .map_err(|err| err.to_string())?;
+            .map_err(|errors| contract::format_compile_errors(&errors))?;
         Self::selected(&plan, &map, |surface| surface == name)?
             .remove(name)
             .ok_or_else(|| format!("Drawer {name}: no surface call in {}", entry.display()))

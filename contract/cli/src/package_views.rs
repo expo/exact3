@@ -10,6 +10,7 @@
 //! `package.json` above it: its own for an app `exact new` made, the
 //! repository's for an app in it.
 
+pub(crate) use crate::resolve::export;
 use contract_syntax::{Attr, Expr, Span};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,10 +68,13 @@ pub struct DeclarationError {
 
 /// Every view the app's direct dependencies declare, by tag. Layout prop
 /// names and two packages declaring one tag are refused.
-pub fn declared(app_root: &Path) -> Result<BTreeMap<String, PackageView>, DeclarationError> {
+pub(crate) fn declared_with(
+    app_root: &Path,
+    mut selected: impl FnMut(&str) -> Option<(PathBuf, Value)>,
+) -> Result<BTreeMap<String, PackageView>, DeclarationError> {
     let mut out: BTreeMap<String, PackageView> = BTreeMap::new();
     for name in dependencies(app_root) {
-        let Some((root, json)) = located(app_root, &name) else {
+        let Some((root, json)) = selected(&name) else {
             continue;
         };
         let mut found = Vec::new();
@@ -100,7 +104,7 @@ pub fn declared(app_root: &Path) -> Result<BTreeMap<String, PackageView>, Declar
                 } else {
                     interface
                 };
-                let declaration = located(app_root, interface)
+                let declaration = selected(interface)
                     .map(|(_, json)| json)
                     .unwrap_or_default();
                 let agent = &declaration["agent"];
@@ -317,19 +321,6 @@ fn carried(root: &Path) -> Vec<Value> {
         .filter_map(|at| read(&root.join(at)))
         .filter(|json| json["kind"] == "implementation")
         .collect()
-}
-
-pub(crate) fn export<'a>(exports: &'a Value, key: &str) -> Option<&'a str> {
-    let target = match exports {
-        Value::String(s) if key == "." => return Some(s),
-        Value::Object(map) => map.get(key)?,
-        _ => return None,
-    };
-    match target {
-        Value::String(s) => Some(s),
-        Value::Object(t) => t.get("contract").or(t.get("default"))?.as_str(),
-        _ => None,
-    }
 }
 
 pub(crate) fn read(path: &Path) -> Option<Value> {

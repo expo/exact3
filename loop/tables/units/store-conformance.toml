@@ -3,7 +3,7 @@ measured_ms = 2381
 budget_ms = 4800
 readings_ms = [2366, 2257, 2381, 2348, 2350]
 
-gate = true
+gate = false
 
 paths = ["store"]
 

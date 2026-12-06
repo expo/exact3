@@ -174,7 +174,9 @@ fn set(
 }
 
 impl<D: DataSource> Runner<D> {
-    pub(super) fn capture(
+    /// Capture an action's write points. `STAMPED` also prepares each added or put row's
+    /// write stamp; the plain capture compiles none of it.
+    pub(super) fn capture<const STAMPED: bool>(
         &self,
         action: ActionsId,
         body: &[u8],
@@ -198,6 +200,11 @@ impl<D: DataSource> Runner<D> {
             .collect();
         let mut points = Vec::new();
         let mut named = Vec::new();
+        let mut unnamed: Option<Vec<(ActionsId, u32)>> = None;
+        let stamps = match STAMPED {
+            true => state.projected.map(|(order, _)| order.index),
+            false => None,
+        };
         // A status load in an argument sees the pre-turn snapshot: a named write's slots that
         // an earlier commit of this public turn wrote read as they were before the turn.
         let snapshot = (!capture.kept.named.is_empty()).then(|| {
@@ -266,6 +273,10 @@ impl<D: DataSource> Runner<D> {
                         before: (slot(pending), slot(result)),
                     });
                 }
+            } else if STAMPED && stamps.is_some() {
+                unnamed
+                    .get_or_insert_with(Default::default)
+                    .push((action, site.statement_offset));
             }
             points.push(point);
             Ok(made_value)
@@ -286,7 +297,7 @@ impl<D: DataSource> Runner<D> {
             return Ok(outcome);
         }
         // Admission is prepared here, so its status writes publish with this turn.
-        let busy = match state.phase {
+        let mut busy = match state.phase {
             Phase::Open if state.waiting() >= MAX_WAITING => Some((
                 "collection-busy",
                 "eight edits wait for their outcome: wait for one, then submit again",
@@ -313,6 +324,19 @@ impl<D: DataSource> Runner<D> {
                 "reopen and reconcile the pending operation",
             )),
         };
+        let latest = capture
+            .staged
+            .run
+            .as_ref()
+            .or(capture.kept.run.as_ref())
+            .unwrap_or(&state.presented);
+        if let Some(field) = stamps.filter(|_| STAMPED && busy.is_none()) {
+            busy = (capture.kept.journal.stamp_refusal())
+                .or(capture.staged.journal.stamp_refusal())
+                .or_else(|| {
+                    state.prepare_stamps(&mut points, latest, field, &capture, &named, &mut outcome)
+                });
+        }
         for &Named {
             pending, result, ..
         } in &named
@@ -330,21 +354,33 @@ impl<D: DataSource> Runner<D> {
                 }
             }
         }
-        let journal = busy.filter(|_| named.is_empty()).map(|(code, message)| {
-            format!(
-                "write to {} refused at admission ({code}): {message}",
-                decl.name
-            )
-        });
+        let journal = match (unnamed, busy) {
+            // A stamped refusal is recorded for the turn's later commits even with no site.
+            (Some(sites), refusal) => {
+                AdmissionJournal::Unnamed(Box::new(Unnamed { sites, refusal }))
+            }
+            (None, Some(refusal)) if STAMPED && stamps.is_some() => {
+                AdmissionJournal::Unnamed(Box::new(Unnamed {
+                    sites: Vec::new(),
+                    refusal: Some(refusal),
+                }))
+            }
+            (None, Some((code, message))) if named.is_empty() => AdmissionJournal::Line(
+                format!(
+                    "write to {} refused at admission ({code}): {message}",
+                    decl.name
+                )
+                .into_boxed_str(),
+            ),
+            (None, _) => AdmissionJournal::None,
+        };
         // An admitted edit's rows are in the list in the turn that admits it: its points
         // apply to a copy of the run this public turn presents so far (one copy of the
         // run's row references), and the slot takes the rows the list presents (a second).
         let (mut steps, mut run) = (Vec::new(), None);
         if busy.is_none() {
+            let mut latest = latest.clone();
             steps = points.iter().map(step).collect();
-            let mut latest = (capture.staged.run.clone())
-                .or_else(|| capture.kept.run.clone())
-                .unwrap_or_else(|| state.presented.clone());
             let copied = latest.row_references();
             let moved = state.shape().apply(&mut latest, &steps);
             let shown = latest.shown(state.limit);
@@ -371,5 +407,90 @@ impl<D: DataSource> Runner<D> {
             run,
         });
         Ok(outcome)
+    }
+}
+
+impl OriginState {
+    /// Prepare above the window's leading row and the last point already prepared
+    /// this turn. A colliding add may leave the leading row unchanged.
+    #[inline(never)]
+    pub(super) fn prepare_stamps(
+        &self,
+        points: &mut [Point],
+        run: &Run,
+        field: usize,
+        capture: &Capture,
+        named: &[Named],
+        outcome: &mut Outcome,
+    ) -> Option<(&'static str, &'static str)> {
+        let prior = capture.staged.points.last().or(capture.kept.points.last());
+        let (floor, leading) = match prior {
+            Some(Point::Add(fields) | Point::Put(fields)) => {
+                #[cfg(debug_assertions)]
+                self.count(|c| c.stamp_floor_reads += 1);
+                let Field::Number(value) = fields[field] else {
+                    unreachable!("the selected order field is numeric");
+                };
+                (value, &[][..])
+            }
+            None => (f64::NEG_INFINITY, run.shown(1)),
+            _ => unreachable!("the selected writes add or put rows"),
+        };
+        let fix = self.stamp_rows(points, leading, field, floor).err()?;
+        let code = "collection-exhausted";
+        if prior.is_some() {
+            outcome.writes.push((self.window.0, self.presented_value()));
+            // Kept names come first so a repeated site restores its oldest status.
+            let mut restored = Vec::new();
+            for name in capture.kept.named.iter().chain(&capture.staged.named) {
+                if restored.contains(&name.result) {
+                    continue;
+                }
+                restored.push(name.result);
+                outcome.writes.push((name.pending.0, name.before.0.clone()));
+                if !named.iter().any(|current| current.result == name.result) {
+                    outcome
+                        .writes
+                        .push((name.result.0, failure_value(code, fix, "admission")));
+                }
+            }
+        }
+        Some((code, fix))
+    }
+
+    pub(super) fn stamp_rows(
+        &self,
+        points: &mut [Point],
+        rows: &[Value],
+        field: usize,
+        mut floor: f64,
+    ) -> Result<(), &'static str> {
+        for row in rows {
+            #[cfg(debug_assertions)]
+            self.count(|c| c.stamp_floor_reads += 1);
+            let Value::Record(fields) = row else {
+                unreachable!("the ordered window holds rows");
+            };
+            let Value::Number(value) = fields[field] else {
+                unreachable!("the selected order field is numeric");
+            };
+            floor = floor.max(value);
+        }
+        for point in points {
+            #[cfg(debug_assertions)]
+            self.count(|c| c.stamped_points += 1);
+            let (Point::Add(fields) | Point::Put(fields)) = point else {
+                unreachable!("the selected writes add or put rows");
+            };
+            let Field::Number(value) = &mut fields[field] else {
+                unreachable!("the selected order field is numeric");
+            };
+            *value = value.max(floor.next_up());
+            if !value.is_finite() {
+                return Err("a collection with room above its highest write stamp");
+            }
+            floor = *value;
+        }
+        Ok(())
     }
 }

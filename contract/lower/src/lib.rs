@@ -45,7 +45,7 @@ pub mod editor_grammar;
 mod edits;
 mod entry;
 pub use entry::{
-    lower, lower_all, lower_all_inline, lower_inline, lower_with_collection_port,
+    lower, lower_admitted, lower_all, lower_all_inline, lower_inline, lower_with_collection_port,
     lower_with_collection_port_captured, lower_with_collection_port_finalizing_account,
     lower_with_collection_port_mapped, LoweredPlan,
 };
@@ -380,7 +380,7 @@ impl From<LowerError> for Vec<LowerError> {
 #[rustfmt::skip] // Keep cfg-only hooks from moving linked panic locations.
 fn lower_with_sites(
     checked: &Checked<'_>,
-    asset_root: Option<&Path>,
+    (asset_root, targets): (Option<&Path>, Vec<icons::Target>),
     capture: CaptureSites,
     profile: Profile,
     text_styles: Option<&mut warnings::TextStyles>,
@@ -489,7 +489,7 @@ fn lower_with_sites(
         checked,
         ex,
         selective.map(|(_, c, e)| (c.as_slice(), e)),
-        asset_root,
+        (asset_root, targets),
     );
     #[cfg(test)] if let Some(meter) = svg_meter { *meter = std::mem::take(&mut l.sharing.svg_fold); }
     match lowered {
@@ -499,6 +499,7 @@ fn lower_with_sites(
                 message: format!("{e:?}"),
                 span: root.span,
             })?;
+            module_sources::mark_compiled_effects(&mut plan, &types.components[0].sources);
             // LLP 1101.003 D9: the plan says which medium it was written for.
             plan.surface = match profile {
                 Profile::Terminal => "terminal",
@@ -508,19 +509,11 @@ fn lower_with_sites(
             l.selection_program(&plan, file)?;
             Ok((plan, l.sites))
         }
-        Err(fatal) => {
-            let mut all = std::mem::take(&mut l.errors);
-            for e in fatal {
-                if !all
-                    .iter()
-                    .any(|o| o.id == e.id && o.span == e.span && o.message == e.message)
-                {
-                    all.push(e);
-                }
-            }
-            all.truncate(MAX_REFUSALS);
-            Err(all)
-        }
+        Err(fatal) => Err(error::merge_refusals(
+            std::mem::take(&mut l.errors),
+            fatal,
+            MAX_REFUSALS,
+        )),
     }
 }
 
@@ -532,7 +525,7 @@ fn lower_body<'a>(
     checked: &'a Checked<'a>,
     ex: &'a contract_syntax::Expanded,
     compiled: Option<(&'a [contract_syntax::Component], &BTreeMap<String, bool>)>,
-    asset_root: Option<&Path>,
+    (asset_root, targets): (Option<&Path>, Vec<icons::Target>),
 ) -> Result<(), Vec<LowerError>> {
     let Checked {
         file,
@@ -551,6 +544,7 @@ fn lower_body<'a>(
         &full_ex.root,
         names_tokens_outside_views(file, root_types),
         asset_root,
+        targets,
     );
     // The design server's build: what it reads is known (`retention_only`).
     if theme::retained::stops_at_retention() {

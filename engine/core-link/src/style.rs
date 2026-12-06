@@ -137,6 +137,8 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
                 | K::Direction
                 | K::PlaceholderColor
                 | K::PointerEvents
+                | K::ScrollSnapType
+                | K::ScrollSnapAlign
                 | K::LetterSpacing
                 | K::LineClamp
                 | K::WhiteSpace
@@ -221,6 +223,18 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
         K::PointerEvents => match patch.get(id) {
             RowValue::Enum(word @ ("auto" | "none")) => {
                 StyleValue::Keyword(u16::from(word == "auto"))
+            }
+            _ => return None,
+        },
+        K::ScrollSnapType => match patch.get(id) {
+            RowValue::Enum(word) => {
+                StyleValue::Keyword(exact_core::style_ir::literal::scroll_snap_type(word)?)
+            }
+            _ => return None,
+        },
+        K::ScrollSnapAlign => match patch.get(id) {
+            RowValue::Enum(word) => {
+                StyleValue::Keyword(exact_core::style_ir::literal::scroll_snap_align(word)?)
             }
             _ => return None,
         },

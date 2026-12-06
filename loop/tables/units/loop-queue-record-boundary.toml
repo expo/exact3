@@ -1,0 +1,15 @@
+check = "cargo test -p exact-loop --lib queue::tests::regressions::a_record_directory_becoming_unwritable_respects_the_ref_boundary -- --exact"
+measured_ms = 3214
+budget_ms = 6500
+readings_ms = [3122, 3179, 3165, 3209, 3214]
+
+gate = true
+
+platform = "linux"
+linux_budget_ms = 6500
+
+package = "exact-loop"
+
+paths = ["loop", "owners.toml"]
+
+reason = "An unwritable qualification directory cannot let the queue advance the ref without its record."

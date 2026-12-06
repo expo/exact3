@@ -153,6 +153,13 @@ fn a_record_directory_becoming_unwritable_respects_the_ref_boundary() {
     use std::os::unix::fs::PermissionsExt;
     for during_ref_update in [false, true] {
         let (repo, options, before) = setup();
+        for package in ["leaf", "app", "spare"] {
+            repo.write(
+                &format!("loop/tables/units/{package}.toml"),
+                &unit(package, &format!("cargo test -p {package}")),
+            );
+        }
+        repo.commit();
         let records = options.cache.join("qualifications");
         fs::create_dir(&records).unwrap();
         if during_ref_update {

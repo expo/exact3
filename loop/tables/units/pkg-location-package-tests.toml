@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-location"
+measured_ms = 412
+budget_ms = 900
+readings_ms = [409, 394, 412, 408, 403]
+
+gate = true
+
+package = "exact-pkg-location"

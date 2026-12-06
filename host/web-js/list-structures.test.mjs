@@ -24,7 +24,7 @@ beforeAll(async () => {
     expect(compiled.status, compiled.stderr).toBe(0);
     for (const renderer of ['js', 'none']) {
       const dist = resolve(directory, `${fixture}-${renderer}`);
-      const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'caltrain', '--contract', source, '--out', dist, '--render', renderer], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
+      const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', directory, '--contract', source, '--out', dist, '--render', renderer], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
       const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
       expect({ status, error: status ? stdout + stderr : '' }).toEqual({ status: 0, error: '' });
       builds.set(`${fixture}-${renderer}`, dist);

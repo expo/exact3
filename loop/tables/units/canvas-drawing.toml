@@ -5,7 +5,7 @@ budget_ms = 800
 readings_ms = [323, 338, 351, 337, 333]
 builds = "The selected test compiles a separate Canvas 2D configuration."
 exclusive = ["build-directory"]
-gate = true
+gate = false
 
 package = "exact-engine-interim"
 

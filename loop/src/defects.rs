@@ -224,7 +224,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<Value, String> {
                             ..super::Command::default()
                         };
                         let limits = Limits::for_row(&command, Some(unit), &recorded);
-                        execute_unit(root, unit, limits, &interrupts)
+                        execute_unit(root, &units.targets, unit, limits, &interrupts)
                     });
                     interrupted |= run.interrupted;
                     let (status, refusal) = judge(row, run);
@@ -337,7 +337,13 @@ struct UnitRun {
     interrupted: bool,
 }
 
-fn execute_unit(root: &Path, unit: &Unit, limits: Limits, interrupts: &Interrupts) -> UnitRun {
+fn execute_unit(
+    root: &Path,
+    targets: &super::artifacts::Targets,
+    unit: &Unit,
+    limits: Limits,
+    interrupts: &Interrupts,
+) -> UnitRun {
     let (mut phase, mut check_bytes) = ("requirements", None);
     let mut guard = None;
     let output = (|| {
@@ -363,7 +369,7 @@ fn execute_unit(root: &Path, unit: &Unit, limits: Limits, interrupts: &Interrupt
             }
         }
         let until = Instant::now() + limits.run;
-        reading(unit, |step, _, last| {
+        reading(targets, unit, |step, _, last| {
             phase = if last { "check" } else { "preparation" };
             let command = match &guard {
                 Some(guard) => guard.shell_command(step),

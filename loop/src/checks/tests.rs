@@ -1,3 +1,4 @@
+use super::check_fixture as check;
 use super::*;
 use crate::tests::Repo;
 

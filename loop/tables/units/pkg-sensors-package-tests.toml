@@ -1,0 +1,8 @@
+check = "cargo test -p exact-pkg-sensors"
+measured_ms = 393
+budget_ms = 800
+readings_ms = [275, 271, 274, 385, 393]
+
+gate = true
+
+package = "exact-pkg-sensors"

@@ -1,7 +1,7 @@
-check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-native-sound --lib --test ring --test output"
-measured_ms = 331
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-native-sound --test ring --test output"
+measured_ms = 329
 budget_ms = 700
-readings_ms = [331, 311, 290, 290, 289]
+readings_ms = [302, 323, 274, 317, 329]
 
 gate = true
 

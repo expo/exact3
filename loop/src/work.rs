@@ -42,6 +42,8 @@ pub(crate) struct Work {
     #[cfg(test)]
     pub(crate) fixture_processor_bounds: bool,
     #[cfg(test)]
+    pub(crate) fixture_unit_commands: bool,
+    #[cfg(test)]
     pub(crate) seed_extra_confirmations: bool,
     #[cfg(test)]
     pub(crate) replay_workers: Option<usize>,

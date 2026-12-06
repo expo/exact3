@@ -3,7 +3,7 @@ measured_ms = 1075
 budget_ms = 2200
 readings_ms = [1071, 1075, 1055, 1045, 1037]
 
-gate = true
+gate = false
 
 package = "exact-scene"
 

@@ -362,26 +362,25 @@ fn a_refused_turn_through_the_three_rules_restores_every_record() {
     assert!(texts.contains(&"c".to_string()), "{texts:?}");
 }
 
-/// An edit admission excludes before any turn: a pressable whose destination a run can
-/// set, and an absolute box whose parent height is an open expression.
+/// An edit admission excludes before any turn: an absolute box whose parent height is an
+/// open expression; a pressable whose destination a run can set is admitted and switches
+/// layout kind cleanly.
 #[test]
 fn edits_the_rules_cannot_follow_are_refused_at_admission() {
     let app =
         "component App\n  state v = \"0\"\n  action go(value: string)\n    v = value\n  view\n";
-    for (source, key) in [
-        (
-            format!("{app}    column\n      button press=go(\"p\") appearance=\"none\" href=(v == \"1\" ? \"/x\" : \"/y\")\n        text \"Go\"\n      text v input=go testId=\"label\"\n"),
-            "layout.button-table-item",
-        ),
-        (
-            format!("{app}    view width=\"100%\" height=\"100%\"\n      view position=\"relative\" width=200 height=(v.length + 10)\n        view position=\"absolute\" inset=0\n          text v input=go testId=\"label\"\n"),
-            "style-binding.computed",
-        ),
-    ] {
-        let plan = contract::compile(&source).unwrap();
-        let missing = exact_core_link::admit(&plan).unwrap().missing;
-        assert!(missing.contains_key(key), "{key}: {missing:?}");
-    }
+    let dynamic_href = format!("{app}    column\n      button press=go(\"p\") appearance=\"none\" href=(v == \"1\" ? \"/x\" : \"/y\")\n        text \"Go\"\n      text v input=go testId=\"label\"\n");
+    let plan = contract::compile(&dynamic_href).unwrap();
+    let missing = exact_core_link::admit(&plan).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+
+    let open_height = format!("{app}    view width=\"100%\" height=\"100%\"\n      view position=\"relative\" width=200 height=(v.length + 10)\n        view position=\"absolute\" inset=0\n          text v input=go testId=\"label\"\n");
+    let plan = contract::compile(&open_height).unwrap();
+    let missing = exact_core_link::admit(&plan).unwrap().missing;
+    assert!(
+        missing.contains_key("style-binding.computed"),
+        "{missing:?}"
+    );
 }
 
 /// The cost of a keyed move of one out-of-flow box: it lays the parent out again, one

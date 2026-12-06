@@ -25,9 +25,13 @@ pub(super) enum Binding {
 
 pub(super) fn href(s: &str) -> bool {
     s.is_empty()
-        || s.starts_with('/') && !s.starts_with("//")
-        || s.starts_with("https://")
-        || s.starts_with("http://")
+        || (s.starts_with('/') && !s.starts_with("//"))
+        || s.split_once(':').is_some_and(|(scheme, _)| {
+            !scheme.is_empty()
+                && scheme.chars().enumerate().all(|(i, c)| {
+                    c.is_ascii_alphabetic() || (i > 0 && (c.is_ascii_digit() || "+-.".contains(c)))
+                })
+        })
 }
 
 /// A named value that cannot produce the first revision in this catalogue.

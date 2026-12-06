@@ -85,22 +85,34 @@
   },
   "slices": {
     "foreground": {
+      "androidPermissions": [
+        "android.permission.ACCESS_FINE_LOCATION"
+      ],
       "grants": [
         {
           "kind": "capability",
           "name": "location.foreground"
         }
       ],
-      "linkUnit": "exact_pkg_location_foreground"
+      "linkUnit": "exact_pkg_location_foreground",
+      "usageDescriptions": [
+        "NSLocationWhenInUseUsageDescription"
+      ]
     },
     "geofencing": {
+      "androidPermissions": [
+        "android.permission.ACCESS_BACKGROUND_LOCATION"
+      ],
       "grants": [
         {
           "kind": "capability",
           "name": "location.background"
         }
       ],
-      "linkUnit": "exact_pkg_location_geofencing"
+      "linkUnit": "exact_pkg_location_geofencing",
+      "usageDescriptions": [
+        "NSLocationAlwaysAndWhenInUseUsageDescription"
+      ]
     }
   },
   "streams": {

@@ -117,7 +117,8 @@ fn an_engine_keeps_the_router_check_its_product_links() {
     for (url, verdict, then) in [
         ("/p/3", Verdict::Accepted, "/p/3"),
         ("/p/2", Verdict::CommitRefused, "/p/3"),
-        ("/p/4#frag", Verdict::CommitRefused, "/p/3"),
+        ("/p/4#frag", Verdict::Accepted, "/p/4#frag"),
+        ("/p/5?undeclared=1", Verdict::CommitRefused, "/p/4#frag"),
     ] {
         let event = script::Event::Type("take".into(), url.into());
         assert_eq!(

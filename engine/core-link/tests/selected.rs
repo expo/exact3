@@ -1212,6 +1212,7 @@ fn grid_insets_and_native_tables_are_selected_by_use() {
             ("input aria-label=\"Name\" enterkeyhint=\"next\"", 1),
             ("main viewport-fit=\"cover\"", 2),
             ("view opacity=0.5", 8),
+            ("scroll height=100 scroll-snap-type=\"x mandatory\"", 64),
         ] {
             let plan =
                 contract::compile(&format!("component App\n  view\n    {markup}\n")).unwrap();

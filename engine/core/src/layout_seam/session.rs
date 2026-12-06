@@ -206,6 +206,9 @@ impl Turn<'_> {
     pub(crate) fn field_multiline(&mut self, id: SlotId, multiline: bool) -> Result<(), CoreFault> {
         self.change_kind(id, LayoutKind::Field, LayoutKind::TextArea, multiline)
     }
+    pub(crate) fn pressable_link(&mut self, id: SlotId, linked: bool) -> Result<(), CoreFault> {
+        self.change_kind(id, LayoutKind::ButtonBox, LayoutKind::Link, linked)
+    }
     fn change_kind(
         &mut self,
         id: SlotId,

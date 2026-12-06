@@ -416,6 +416,8 @@ pub const PROPERTY_WORDS: u32 = 128;
 pub const LISTS: u32 = 256;
 /// A list whose plan declares a virtual window.
 pub const WINDOWS: u32 = 1 << 16;
+/// A product whose scene catalogue carries image nodes and sources.
+pub const IMAGES: u32 = 1 << 17;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
 /// the bit of each row its plan declares ([`unread_rows`]), and the dynamic loader's hold
 /// them all; an entry compiled without a row's bit holds nothing of the row.
@@ -434,7 +436,7 @@ pub const TABS: u32 = 1 << 13;
 /// The plan needs subtree stacking ranks in the scene.
 pub const PAINT_ORDER: u32 = 1 << 12;
 const _: () = assert!(
-    (UNREAD_ROWS | GUARD_CALLS | NATIVE_BAR | TABS | PAINT_ORDER | WINDOWS)
+    (UNREAD_ROWS | GUARD_CALLS | NATIVE_BAR | TABS | PAINT_ORDER | WINDOWS | IMAGES)
         & (CARRIED
             | SCHEDULED
             | STATEFUL
@@ -445,7 +447,8 @@ const _: () = assert!(
             | PROPERTY_WORDS
             | LISTS)
         == 0
-        && (UNREAD_ROWS | DELIVERED) & (GUARD_CALLS | NATIVE_BAR | TABS | PAINT_ORDER | WINDOWS)
+        && (UNREAD_ROWS | DELIVERED)
+            & (GUARD_CALLS | NATIVE_BAR | TABS | PAINT_ORDER | WINDOWS | IMAGES)
             == 0
 );
 
@@ -485,6 +488,7 @@ impl Links {
                 & (PROPERTY_WORDS
                     | LISTS
                     | WINDOWS
+                    | IMAGES
                     | UNREAD_ROWS
                     | DELIVERED
                     | GUARD_CALLS
@@ -526,6 +530,28 @@ impl Links {
                         lists::lookup(key)
                     } else {
                         None
+                    }
+                })
+                .or_else(|| {
+                    let images = catalog::IMAGE_NODES
+                        || (SELECT & IMAGES != 0 && self.property_mask & IMAGES != 0);
+                    if !images {
+                        return None;
+                    }
+                    match key {
+                        "node.Image" => {
+                            Some(Lower::Node(exact_core::layout_seam::LayoutKind::Container))
+                        }
+                        "prop.imageSource" => Some(Lower::Property(support::Field::String(
+                            exact_core::scene_delta::StringProperty::ImageSource,
+                        ))),
+                        "layout.image-paint-order"
+                            if SELECT & PAINT_ORDER != 0
+                                && self.property_mask & PAINT_ORDER != 0 =>
+                        {
+                            Some(Lower::Metadata)
+                        }
+                        _ => None,
                     }
                 })
                 // A row with no unit is in the table of the links that select it.
@@ -1006,18 +1032,6 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                 }
                 Err(code::ExpressionError::Shape) => mapped("expression.literal-shape".into(), 1),
                 Err(code::ExpressionError::Opcode(op)) => {
-                    if matches!(
-                        rule,
-                        Lower::Property(support::Field::String(
-                            exact_core::scene_delta::StringProperty::Href
-                        ))
-                    ) && code::closed_values(p, &b, |v| {
-                        translate::href(v.as_str()?).then_some(())
-                    })
-                    .is_none()
-                    {
-                        mapped("value.prop.href".into(), 1);
-                    }
                     if SELECT & PROPERTY_WORDS != 0
                         && matches!(
                             rule,
@@ -1246,15 +1260,6 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         let button_box = sites::button_box(p, &n);
         if name == Some("Control") && !button && !progress {
             mapped("layout.control-metrics".into(), 1);
-        }
-        // A pressable without a destination is a button box and one with a destination
-        // a link: two layouts. One whose destination is computed is either at run time,
-        // and the seam fixes a node's kind when it mounts.
-        if name == Some("Pressable")
-            && !button_box
-            && sites::literal_prop(p, &n, crate::vocab::PropId::Href).is_none()
-        {
-            mapped("layout.button-table-item".into(), 1);
         }
         for h in n.handlers.iter().map(|id| p.handler(id)) {
             if fields_selected

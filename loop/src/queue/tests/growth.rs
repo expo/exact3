@@ -344,12 +344,6 @@ fn union_deletion_cannot_return_when_a_neighbour_changes() {
             "simulator_limit = 3".into(),
         ),
         (
-            "loop/tables/loop-exception.toml",
-            "name = 'old'".into(),
-            "reason = 'old'".into(),
-            "reason = 'new'".into(),
-        ),
-        (
             "loop/src/hourly/replay-ceilings.toml",
             "[measured_seconds]\nceiling = 10".into(),
             "[seconds]\nceiling = 10".into(),

@@ -207,8 +207,8 @@ fn build_at(
             _ => origin::Target::Standalone(app_dir, compile_only),
         };
         let (compiled, selected) =
-            origin::compile_for_build(source, target, qualify_origin, |e| {
-                Failure::finding(format!("app compilation refused: {e}"), &fix)
+            origin::compile_for_build(source, target, qualify_origin, |errors| {
+                Failure::compilation_refusals(errors, &fix)
             })?;
         if qualify_origin && selected.is_none() {
             return Err("origin qualification requires a collection envelope".into());
@@ -387,6 +387,7 @@ fn build_at(
     let mut hrefs = resident.is_some();
     let mut viewport = resident.is_some();
     let mut gestures = false;
+    let mut companion = false;
     let navigation_acceptance = simulator
         && (matches!(app, "apple-navigation" | "navigation-inset-work")
             || app.starts_with("navigation-late-scroll-"));
@@ -488,7 +489,7 @@ fn build_at(
             sources.push(root().join("apple/tool/tests/navigation/Checks.swift"));
             sources.push(root().join("apple/tool/tests/navigation/LateScroll.swift"));
         }
-        let companion = !canvas && (images || vectors);
+        companion = !canvas && !(own.is_core() && !vectors) && (images || vectors);
         let dialogs =
             captured_inputs::DialogEntries::for_plan(&plan, canvas, resident.is_some(), companion);
         (dialog_commands, back_guards) =
@@ -550,7 +551,8 @@ fn build_at(
         if (development || simulator) && app == "apple-alerts" {
             sources.push(root().join("apple/tool/tests/alerts/Checks.swift"));
         }
-        typography |= crate::selection::typography(&plan) || native_hints;
+        typography |=
+            crate::selection::typography(&plan) || native_hints || (own.is_core() && images);
         let every_row = resident.is_some() || (canvas && alerts && authored_inert);
         let ((mut header, mut registry), router) = if let Some(origin) = &origin {
             crate::selection::swift_origin_registry(&origin.envelope)?
@@ -558,7 +560,13 @@ fn build_at(
             let lists = resident.is_some() || crate::selection::reports(&plan);
             prebuilt::registry(every_row, lists, &bytes)?
         };
-        own.register(&plan, router, &mut header, &mut registry)?;
+        own.register(
+            &plan,
+            router,
+            images && !vectors,
+            &mut header,
+            &mut registry,
+        )?;
         navigation = router;
         appearance = canvas || colour_scopes || hover || crate::selection::appearance(&plan);
         let plan_paints = crate::selection::emits_paint(&plan);
@@ -695,7 +703,14 @@ fn build_at(
         match canvas_product {
             Some(canvas) => canvas.emit_clock(&mut header, &mut registry),
             None if origin.is_some() => {
-                origin_product::startup(&mut header, &mut registry, &mut sources, simulator, probe);
+                origin_product::startup(
+                    &mut header,
+                    &mut registry,
+                    &mut sources,
+                    simulator,
+                    clock,
+                    probe,
+                );
             }
             None => {
                 registry += &swift_hooks::create_app_session(&create, measure, resident.is_some())
@@ -836,7 +851,7 @@ fn build_at(
                 || (origin.is_none() && selected_inputs.is_some_and(|s| s.shown)),
             captured_clock: ordinary_resident
                 || canvas_product.is_some_and(|c| c.clock)
-                || selected_inputs.is_some_and(|s| s.clock),
+                || (origin.is_none() && selected_inputs.is_some_and(|s| s.clock)),
             canvas,
             worlds: !app_worlds.is_empty(),
             canvas_field_events,
@@ -1125,6 +1140,10 @@ fn build_at(
             ),
             (accessibility, "ACCESSIBILITY"),
             (test_identifiers, "TEST_IDENTIFIERS"),
+            (
+                probe.is_some_and(|p| p.name == "counted"),
+                "ORIGIN_ROW_REUSE",
+            ),
             (navigation, "NAVIGATION"),
             (routed_paint, "ROUTED_PAINT"),
             (app == "notes", "NOTES"),
@@ -1225,7 +1244,7 @@ fn build_at(
         "image_reports"
     } else if vectors && clock {
         "vectors"
-    } else if images || vectors {
+    } else if companion {
         if clock {
             "images"
         } else {
@@ -1234,7 +1253,7 @@ fn build_at(
     } else if input_catalogue {
         if !clock {
             "shown"
-        } else if typography && !native_hints {
+        } else if typography && !native_hints && !own.is_core() {
             "images"
         } else {
             "inputs"
@@ -1278,8 +1297,13 @@ fn build_at(
         let archive = if gestures {
             swift_hooks::gesture_session_archive(target, &catalogue, piece)?
         } else if let Some(origin) = &origin {
-            let archive =
-                origin_product::archive(&out, target, &catalogue, piece, probe.is_some())?;
+            let archive = origin_product::archive(
+                &out,
+                target,
+                &catalogue,
+                piece,
+                (probe.is_some(), origin.collection, clock),
+            )?;
             origin_product::link(&mut args, &bundle, origin)?;
             archive
         } else {
@@ -1451,29 +1475,9 @@ fn build_at(
             ],
         )?;
     }
-    let executable_bytes = fs::metadata(&executable).map_err(|e| e.to_string())?.len();
-    let ledger = ledger::of_bundle(&out.join("link.map"), &bundle, &executable)?;
-    let bundle_bytes = directory_bytes(&bundle)?;
-    if ledger.values().sum::<u64>() != bundle_bytes {
-        return Err(Failure::Internal(format!(
-            "the ledger attributes {} of the bundle's {bundle_bytes} bytes",
-            ledger.values().sum::<u64>()
-        )));
-    }
-    let product = Product {
-        bundle_bytes,
-        bundle,
-        executable,
-        identifier,
-        executable_bytes,
-        ledger,
-    };
-    fs::write(
-        out.join("product.json"),
-        serde_json::to_vec_pretty(&product).unwrap(),
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(Some(product))
+    Ok(Some(publication::record_product(
+        &out, bundle, executable, identifier,
+    )?))
 }
 
 #[path = "../../transport/build.rs"]

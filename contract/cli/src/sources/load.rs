@@ -1,9 +1,17 @@
 //! Loading the file a `use` or a `members` line resolved to.
 
-use super::{contract_text, digest, name_error, Loader, Unit};
+use super::{entry_file::held_contract_text, name_error, File, Kind, Loader, Sources, Unit};
 use crate::resolve::Resolved;
 use crate::CompileError;
 use contract_syntax::Span;
+
+impl Sources {
+    pub(crate) fn entry_name<'a>(&'a self, kind: Kind, name: &'a str) -> &'a str {
+        self.entry_names
+            .get(&(kind, name.to_owned()))
+            .map_or(name, String::as_str)
+    }
+}
 
 impl Loader<'_> {
     /// The unit of the file `resolved` names, loaded and linked unless an
@@ -12,10 +20,11 @@ impl Loader<'_> {
     pub(super) fn load_resolved(
         &mut self,
         resolved: Resolved,
+        step: crate::module_targets::PackageStep,
         described: &str,
         span: Span,
     ) -> Result<usize, Vec<CompileError>> {
-        let key = resolved.key;
+        let key = resolved.key.clone();
         if self.active.contains(&key) {
             return Err(vec![name_error(
                 "contract-use-cycle",
@@ -26,43 +35,72 @@ impl Loader<'_> {
         if let Some(&used) = self.cache.get(&key) {
             return Ok(used);
         }
+        let is_declaration = key.file_name().is_some_and(|f| f == "exact.json")
+            || matches!(resolved.origin, crate::resolve::Origin::Pinned(_));
         let used_src = match resolved.builtin {
-            Some(text) => text.to_owned(),
-            None => contract_text(&key)
-                .map_or_else(|| std::fs::read_to_string(&key), Ok)
-                .map_err(|e| {
-                    let public = super::home(&key, &resolved.origin, self.app_root)
-                        .filter(|name| crate::map::public_path(name));
-                    let source = public.as_deref().unwrap_or("the resolved source");
-                    let error = name_error(
-                        "contract-use-unreadable",
-                        format!("{described}: {source}: {e}"),
-                        span,
-                    );
-                    vec![super::unreadable_target(error, public.clone())]
-                })?,
-        };
+            Some(text) => Ok(std::sync::Arc::<str>::from(text)),
+            None if is_declaration => self.declaration_files.read(&resolved, self.app_root),
+            None => match held_contract_text(&key) {
+                Some(text) => Ok(text.into()),
+                None => resolved.read(self.app_root).map(Into::into),
+            },
+        }
+        .map_err(|error| {
+            let public = super::home(&key, &resolved.origin, self.app_root)
+                .filter(|name| crate::map::public_path(name));
+            let source = public.as_deref().unwrap_or("the resolved source");
+            let error = name_error(
+                "contract-use-unreadable",
+                format!("{described}: {source}: {error}"),
+                span,
+            );
+            vec![super::unreadable_target(error, public)]
+        })?;
         let used = self.sources.paths.len();
+        if self.declaration_files.boundary.is_some() {
+            self.package_paths
+                .insert(used, (span.source_id as usize, step));
+        }
         self.sources.paths.push(key.clone());
         self.sources.origins.push(resolved.origin.clone());
         self.sources.digests.push(digest(&used_src));
-        self.sources.texts.push(used_src.as_str().into());
+        self.sources.texts.push(used_src.clone());
         self.active.push(key.clone());
-        let is_declaration = key.file_name().is_some_and(|f| f == "exact.json")
-            || matches!(resolved.origin, crate::resolve::Origin::Pinned(_));
         if is_declaration {
             // A package's module declaration (LLP 1133.001), whose
             // `use`s name its implementations' files.
-            let file = crate::declaration::read(
+            let crate::declaration::Declaration {
+                file,
+                requirements,
+                implementations,
+            } = crate::declaration::read(
                 &key,
                 &used_src,
                 used as u32,
                 &resolved.origin,
                 &mut self.sources.consulted,
+                &mut self.declaration_files,
             )
-            .map_err(|(id, message)| {
-                let message = public_declaration(message, &key, &resolved.origin, self.app_root);
-                vec![name_error(id, format!("{described}: {message}"), span)]
+            .map_err(|refusal| match refusal {
+                crate::declaration::Refusal::AtUse(message) => {
+                    let message =
+                        public_declaration(message, &key, &resolved.origin, self.app_root);
+                    vec![name_error(
+                        "contract-use-declaration",
+                        format!("{described}: {message}"),
+                        span,
+                    )]
+                }
+                crate::declaration::Refusal::AtDeclaration(errors)
+                    if self.keep_going && self.declaration_files.boundary.is_some() =>
+                {
+                    self.declaration_diagnostics.extend(errors);
+                    Vec::new()
+                }
+                crate::declaration::Refusal::AtDeclaration(errors) => errors
+                    .into_iter()
+                    .map(crate::PreflightDiagnostic::compile_error)
+                    .collect(),
             })?;
             // One package declares a member of a name (LLP 1133.014 D10 item 1).
             let member = |m: &contract_syntax::ModuleDecl| {
@@ -85,6 +123,10 @@ impl Loader<'_> {
                     )]);
                 }
             }
+            self.package_metadata.insert(used, requirements);
+            if !implementations.is_empty() {
+                self.sources.endorsed.insert(used, implementations);
+            }
             self.units.push(Unit {
                 file,
                 targets: Vec::new(),
@@ -98,6 +140,28 @@ impl Loader<'_> {
         self.cache.insert(key, used);
         Ok(used)
     }
+
+    pub(super) fn package_path(&self, mut unit: usize) -> Vec<crate::module_targets::PackageStep> {
+        let mut path = Vec::new();
+        while let Some((parent, step)) = self.package_paths.get(&unit) {
+            path.push(step.clone());
+            unit = *parent;
+        }
+        path.reverse();
+        path
+    }
+}
+
+// Lowering selects the first component in this merged list.
+pub(super) fn take_components(files: &mut [File]) -> Vec<contract_syntax::Component> {
+    files
+        .iter_mut()
+        .flat_map(|file| std::mem::take(&mut file.components))
+        .collect()
+}
+
+pub(super) fn digest(text: &str) -> String {
+    crate::plan_digest(text.as_bytes())
 }
 
 /// A declaration's refusal, naming its files by public paths: a linked package's directory is

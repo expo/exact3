@@ -68,13 +68,20 @@
   },
   "slices": {
     "library": {
+      "androidPermissions": [
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO"
+      ],
       "grants": [
         {
           "kind": "capability",
           "name": "photos.library"
         }
       ],
-      "linkUnit": "exact_pkg_photos_library"
+      "linkUnit": "exact_pkg_photos_library",
+      "usageDescriptions": [
+        "NSPhotoLibraryUsageDescription"
+      ]
     },
     "picker": {
       "grants": [],

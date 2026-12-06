@@ -218,7 +218,7 @@ fn android_piece_ceilings_are_independent() {
     let table: toml::Value = toml::from_str(include_str!("../../../pieces.toml")).unwrap();
     let pieces = table["piece"].as_array().unwrap();
     for (path, bound, un_grown) in [
-        ("android", 1587, false),
+        ("android", 1735, false),
         ("android/tool", 1353, false),
         ("android/hello", 85, true),
         ("android/shell", 3496, true),

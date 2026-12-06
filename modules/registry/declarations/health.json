@@ -56,7 +56,10 @@
           "name": "health.read"
         }
       ],
-      "linkUnit": "exact_pkg_health_core"
+      "linkUnit": "exact_pkg_health_core",
+      "usageDescriptions": [
+        "NSHealthShareUsageDescription"
+      ]
     }
   },
   "streams": {},

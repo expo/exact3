@@ -114,7 +114,12 @@ fn development(
         .map_or(r.cwd.as_path(), |sources| sources.root())
         .join("app.contract");
     let (plan, map) = if r.host == Some("web") {
-        contract::compile_path_mapped_with_omissions(&entry, true)
+        contract::compile_path_mapped_with_omissions(&entry, true).map_err(|errors| {
+            errors
+                .into_iter()
+                .next()
+                .expect("compiler refused with a diagnostic")
+        })
     } else {
         contract::compile_path_mapped(&entry)
     }

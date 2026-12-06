@@ -14,6 +14,7 @@ import { arch, cpus, networkInterfaces, platform } from 'node:os';
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { filesystem, filesystemRead, filesystemTree } from '../../tools/browser/filesystem.mjs';
+import { discardBuild } from './beside.mjs';
 import { withLock } from './build-lock.mjs';
 import { canonicalBytes, readAssetIndex } from '../../tools/browser/artifact-record.mjs';
 import { resolveApp, webDist, webHostFiles } from '../../tools/browser/app.mjs';
@@ -124,6 +125,7 @@ function* devGenerationRead(cache, pathname) {
     const match = /^\/__dev\/generation\/([0-9a-f]{32})\/([0-9]+)\/(.+)$/.exec(pathname);
     if (!match) return null;
     const name = staticRelative(decodeURIComponent(match[3]));
+    if (privateBuildPath(name)) return null;
     if (!['app.plan', 'app.plan.map.json', 'assets.json', 'exact.json', ...Object.values(MODULE_FILES)].includes(name) && !PUBLIC_TREES.some((tree) => ('/' + name).startsWith(tree))) return null;
     const prefix = `${match[1]}/${match[2]}`;
     const raw = (yield { op: 'get', root: resolve(cache), path: `${prefix}/exact.json` });
@@ -199,6 +201,16 @@ function optionalInfo(path) {
  * distinction and must not guard an app-visible copy. */
 export function copyStaticTreeIfPresent(source, target) {
   return filesystem({ op: 'copy', root: resolve(source), target: resolve(target), optionalRoot: true }) === true;
+}
+
+/** Copy only public files into a private build candidate. */
+export function copyPublicTreeIfPresent(source, target) {
+  for (const [name, bytes] of filesystemTree(resolve(source)) ?? []) {
+    if (privateBuildPath(name)) continue;
+    const file = resolve(target, staticRelative(name));
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, bytes);
+  }
 }
 
 /** Mirror one complete source tree into a live dist at startup. A missing
@@ -341,6 +353,7 @@ export function staticFile(dist, pathname) {
   try { route = installRoute(decodeURIComponent(pathname === '/' ? '/index.html' : pathname)); }
   catch { return null; }
   if (!route.startsWith('/') || route.includes('\\') || route.includes('\0')) return null;
+  if (privateBuildPath(route)) return null;
   const parts = route.split('/').filter(Boolean);
   const update = route.startsWith(UPDATE_TREE);
   if (parts.some((part, i) => part.startsWith('.') && !(update && i === 0)) && !PUBLIC_FILES.has(route)) return null;
@@ -439,7 +452,7 @@ export function listPublicFiles(dist) {
     }
     out.push(asset.name);
   }
-  for (const tree of ['rust', 'gpu', 'stages']) if (existsSync(resolve(root, tree))) for (const name of listStaticFiles(resolve(root, tree))) out.push(`${tree}/${name}`);
+  for (const tree of ['rust', 'gpu', 'stages']) if (existsSync(resolve(root, tree))) for (const name of listStaticFiles(resolve(root, tree))) if (!privateBuildPath(name)) out.push(`${tree}/${name}`);
   return out.sort();
 }
 
@@ -646,12 +659,17 @@ export async function builtAppMatches(dist, app) {
 // path has no dot component, never through a symlink. Its completion marker
 // (`host/web/build.mjs`) says `target: 'js'`.
 const JS_BUILD_FILES = ['app.js', 'app.plan', 'index.html'];
+const privateBuildPath = path => path === '.exact-build-inputs/admission.json' || path.split('/').some(part =>
+  part.endsWith('.admission.json')
+  || part.startsWith('.exact-admission-')
+  || (part.startsWith('.') && /\.exact-publication(?:\.lock)?$/.test(part))
+  || part.startsWith('.exact-publication-'));
 export function listBuildFiles(dist) {
   const root = realpathSync(dist), out = [];
   const walk = (sub) => {
     for (const entry of readdirSync(resolve(root, sub), { withFileTypes: true })) {
-      if (entry.name.startsWith('.')) continue;
       const name = sub ? `${sub}/${entry.name}` : entry.name;
+      if (entry.name.startsWith('.') || privateBuildPath(name)) continue;
       if (entry.isDirectory()) walk(name);
       else if (entry.isFile()) out.push(name);
     }
@@ -669,6 +687,8 @@ export const buildFileCards = (dist) => listBuildFiles(dist).map((name) => {
  * another is writing. */
 export function replaceBuild(stage, dist) {
   mkdirSync(dirname(dist), { recursive: true });
+  const adjacent = foreignBeside(dist);
+  if (adjacent) throw new Error(adjacent);
   withLock(`${dist}.lock`, () => {
     // Before `.previous` goes: it may be the only tree left by a swap that
     // was killed between its renames.
@@ -685,7 +705,7 @@ export function replaceBuild(stage, dist) {
       reapGenerations(dist);
       return;
     }
-    rmSync(`${dist}.previous`, { recursive: true, force: true });
+    discardBuild(`${dist}.previous`);
     // One step where the system has one: dist is the new tree from one
     // instant to the next, never absent, and the old tree is left at the
     // stage's path. Else two renames, between which a reader falls back to
@@ -776,6 +796,7 @@ function* treeFile(dist, pathname, accept, miss) {
   // Hidden paths serve only a declared build page, the auth callback (LLP 1069.006 D4: `/.exact/auth/…`), the
   // install pages and their data (LLP 1030.003 D6a), or the deep-link association file (`PUBLIC_FILES`).
   if (!path.startsWith('/') || path.includes('\\') || path.includes('\0') || path.split('/').some(part => part === '.' || part === '..')) return null;
+  if (privateBuildPath(path)) return null;
   const hidden = !PUBLIC_FILES.has(path) && path.replace(/^\/\.exact\/auth\//, '/').split('/').some(part => part.startsWith('.'));
   const navigation = acceptsHTML(accept), page = navigation && appDocumentPath(pathname, true);
   // Asked again, three times at most: a build put in place as it was looked up
@@ -926,7 +947,9 @@ const assetTrees = (rust) => ['assets', 'deck', 'shaders', 'plans', 'activities'
 export function captureAssets(dir, rust = false) {
   const files = new Map();
   for (const tree of assetTrees(rust)) {
-    for (const [relative, bytes] of filesystemTree(resolve(dir, tree)) ?? []) files.set(`${tree}/${relative}`, bytes);
+    for (const [relative, bytes] of filesystemTree(resolve(dir, tree)) ?? []) {
+      if (!privateBuildPath(relative)) files.set(`${tree}/${relative}`, bytes);
+    }
   }
   return files;
 }
@@ -947,6 +970,7 @@ export function listAssets(dir, rust = false, extraTrees = []) {
     if (!existsSync(abs)) return;
     for (const entry of readdirSync(abs, { withFileTypes: true })) {
       const rel = `${sub}/${entry.name}`;
+      if (privateBuildPath(rel)) continue;
       if (entry.isDirectory()) walk(rel);
       else if (entry.isFile()) {
         const bytes = readFileSync(resolve(dir, rel));

@@ -31,7 +31,7 @@ impl Resident {
         let (plan, map) = origin::compile(
             &app.join("app.contract"),
             origin::Target::Resident,
-            |error| error.to_string().into(),
+            |errors| contract::format_compile_errors(&errors).into(),
         )?;
         let mut admission = Admission::default();
         inspect(&plan, &map, app, app, &mut admission)?;

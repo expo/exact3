@@ -20,7 +20,7 @@ readings_ms = [106, 97, 92, 95, 91]
 
 builds = "Preparation builds the generated-turn test executable in the workspace target."
 exclusive = ["build-directory"]
-gate = true
+gate = false
 package = "exact-core-engine"
 paths = [
     "apps/hello/app.contract",
@@ -74,7 +74,9 @@ paths = [
     "tools/browser/cargo.rs",
     "vendor/taffy",
     # Workspace resolution opens these manifests without compiling their source.
+    "agent/mcp/Cargo.toml",
     "android/hello/Cargo.toml",
+    "android/hybrid/Cargo.toml",
     "android/session/Cargo.toml",
     "android/shell/Cargo.toml",
     "android/tool/Cargo.toml",
@@ -94,7 +96,15 @@ paths = [
     "apps/caltrain/logic/Cargo.toml",
     "apps/duo-lab/rust/Cargo.toml",
     "apps/forma-workload/Cargo.toml",
+    "apps/harness/Cargo.toml",
     "apps/hello/data/Cargo.toml",
+    "apps/llp/Cargo.toml",
+    "apps/tui-fire/Cargo.toml",
+    "apps/tui-git/Cargo.toml",
+    "apps/tui-kanban/Cargo.toml",
+    "apps/tui-log/Cargo.toml",
+    "apps/tui-monitor/Cargo.toml",
+    "apps/vim/Cargo.toml",
     "auth/oauth/Cargo.toml",
     "auth/test-idp/Cargo.toml",
     "canvas-painter/Cargo.toml",
@@ -135,6 +145,7 @@ paths = [
     "gpu/ring/fixture/Cargo.toml",
     "gpu/web/fixture/Cargo.toml",
     "gpu/wgpu/Cargo.toml",
+    "host/terminal/Cargo.toml",
     "host/web-capabilities/Cargo.toml",
     "host/web-js/Cargo.toml",
     "host/web-js/motion/Cargo.toml",

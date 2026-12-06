@@ -59,7 +59,10 @@
           "name": "passkeys"
         }
       ],
-      "linkUnit": "exact_pkg_passkeys_webauthn"
+      "linkUnit": "exact_pkg_passkeys_webauthn",
+      "requiredConfigKeys": [
+        "passkeys.rpId"
+      ]
     }
   },
   "streams": {},

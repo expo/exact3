@@ -1,21 +1,6 @@
 # Gate commands without a Cargo test harness must state their acceptance path.
 # A row is named by its control file and its exact check command; a default unit by `unit = "default:<package>"`.
 [[exemption]]
-file = "loop/tables/units/scene-navigation.toml"
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography' cargo test -p exact-scene --test navigation -- --exact presented_stack::cold_and_live_tab_urls_publish_the_router_stack presented_stack::first_second_and_opening_the_current_url_publish_no_extra_revision"
-reason = "The environment selects the native catalogue. The blocking harness refuses a duplicate revision, and the hourly partition runs the selected-stack mutations through the same assertion."
-
-[[exemption]]
-file = "copied/fixture.toml"
-check = "cargo run --locked -p contract -- build apps/duo-lab/app.contract -o target/duo-lab.plan"
-reason = "Compiles a source fixture through cargo run; compiler rejection is its failure path."
-
-[[exemption]]
-file = "copied/semantics.toml"
-check = "cargo run -p contract-difftest -- gate"
-reason = "Runs the recorded differential corpus through cargo run; expectation mismatches fail the command."
-
-[[exemption]]
 file = "loop/tables/units/caltrain-logic.toml"
 check = "cargo test -p caltrain-logic"
 reason = "Its library declares test = false; no Cargo test harness executes a seeded test."

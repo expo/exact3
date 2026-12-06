@@ -11,7 +11,7 @@ use contract_lower::CaptureSites;
 use exact_plan::collection::{Admission, CollectionPlan};
 use std::path::{Path, PathBuf};
 
-type Ported = fn(&Path) -> Result<PortCompiled, CompileError>;
+type Ported = fn(&Path) -> Result<PortCompiled, Vec<CompileError>>;
 
 /// The fewest apps under `apps/` the ordinary entry compiles; the census is refused under it.
 const FLOOR: usize = 60;
@@ -76,12 +76,14 @@ fn compared(path: &Path, ported: Ported) -> Result<Agreed, String> {
                 false => Err("the envelope opens another plan".into()),
             }
         }
-        (Err(ordinary), Err(port)) if ordinary.id == port.id => Ok(Agreed::Refused),
+        (Err(ordinary), Err(port)) if port.iter().any(|error| ordinary.id == error.id) => {
+            Ok(Agreed::Refused)
+        }
         (ordinary, port) => Err(format!(
             "ordinary {:?}, ported {:?}",
             ordinary.map(drop).map_err(|e| e.id),
             port.map(|c| matches!(c, PortCompiled::Collection(_)))
-                .map_err(|e| e.id)
+                .map_err(|errors| errors.into_iter().map(|error| error.id).collect::<Vec<_>>())
         )),
     }
 }
@@ -145,7 +147,8 @@ fn a_ported_entry_whose_plan_differs_is_refused() {
 /// the map: each app whose lowering omits an inherited style row is refused by its records.
 #[test]
 fn a_ported_entry_that_keeps_no_omissions_is_refused() {
-    let seeded: Ported = |path| PortCompiled::captured(path, CaptureSites::Mapped);
+    let seeded: Ported =
+        |path| PortCompiled::captured(path, CaptureSites::Mapped).map_err(|error| vec![error]);
     let refused = census(&root().join("apps"), FLOOR, seeded).unwrap_err();
     assert!(!refused.is_empty());
     let omitted = |r: &String| r.ends_with("the omission records differ");

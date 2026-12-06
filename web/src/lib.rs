@@ -362,7 +362,7 @@ fn prepare_for(
             Ok(prepared)
         }
         (Err(d), true) => {
-            let mut errors = std::mem::take(&mut census.address_refusals);
+            let mut errors = std::mem::take(&mut census.additional_refusals);
             errors.push(*d);
             Err(errors)
         }
@@ -391,7 +391,7 @@ fn prepare_for(
 fn compile_publication(
     entry: &Path,
     census: &mut census::Census,
-) -> Result<(exact_plan::Plan, contract::SourceMap), contract::CompileError> {
+) -> Result<(exact_plan::Plan, contract::SourceMap), Vec<contract::CompileError>> {
     let development = census.development;
     #[cfg(test)]
     let development = development || census.seed_release_omissions;
@@ -439,7 +439,6 @@ fn prepare_inner(
     use diagnostic::{refusal, INPUT, IO};
     let edit_measure = census.edit_only;
     let timed = || edit_measure.then(edit_timing::start).flatten();
-    let reading = timed();
     let app = options.app.canonicalize().map_err(|e| {
         refusal(
             IO,
@@ -458,21 +457,49 @@ fn prepare_inner(
         }
         census.fragment_mode = Some(format!("--exact-mode-{root}--"));
     }
-    let manifest_bytes = std::fs::read(app.join("app.json")).map_err(|e| {
-        refusal(
+    let entry = app.join("app.contract");
+    let compiled_here;
+    let (compiled, map) = if let Some(checked) = checked {
+        checked
+    } else {
+        let compiling = timed();
+        let (compiled, map) = compile_publication(&entry, census).map_err(|errors| {
+            let mut diagnostics = errors
+                .into_iter()
+                .map(|error| admission::compile_refusal(error, &entry, &app));
+            census.additional_refusals.extend(&mut diagnostics);
+            Box::new(
+                census
+                    .additional_refusals
+                    .pop()
+                    .expect("compiler refused with a diagnostic"),
+            )
+        })?;
+
+        if compiling.is_some() {
+            edit_timing::finish(
+                compiling,
+                "compile source",
+                json!({"nodes":compiled.nodes.len(),"bindings":compiled.bindings.len()}),
+            );
+        }
+        compiled_here = (compiled, map);
+        &compiled_here
+    };
+    let reading = timed();
+    let (admitted, manifest_bytes) = map
+        .admitted_manifest()
+        .expect("publication holds its admitted manifest");
+    if !admitted.declared {
+        return Err(refusal(
             IO,
-            format!("Cannot read app.json: {e}"),
+            "Cannot read app.json",
             "Provide the app manifest with its name",
         )
-    })?;
-    let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes).map_err(|e| {
-        refusal(
-            INPUT,
-            format!("Invalid app.json: {e}"),
-            "Repair the JSON manifest",
-        )
-    })?;
-    admission::authored_account(&manifest)?;
+        .into());
+    }
+    let manifest = &admitted.json;
+    admission::authored_account(manifest)?;
     census.edit_scheme = match manifest
         .get("userInterfaceStyle")
         .and_then(|style| style.as_str())
@@ -485,13 +512,7 @@ fn prepare_inner(
         .get("name")
         .and_then(|v| v.as_str())
         .filter(|v| !v.is_empty())
-        .ok_or_else(|| {
-            refusal(
-                INPUT,
-                "app.json needs a nonempty name",
-                "Set the manifest's name",
-            )
-        })?;
+        .unwrap_or(&admitted.name);
     let lang = match manifest.get("lang") {
         None => "en",
         Some(value) => value.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
@@ -503,41 +524,22 @@ fn prepare_inner(
         })?,
     };
     census.title = title.into();
-    let entry = app.join("app.contract");
     if reading.is_some() {
         edit_timing::finish(
             reading,
-            "read manifest",
+            "select admitted manifest",
             json!({"bytes":manifest_bytes.len()}),
         );
     }
-    let compiled_here;
-    let (compiled, map) = if let Some(checked) = checked {
-        checked
-    } else {
-        let compiling = timed();
-        let (compiled, map) = compile_publication(&entry, census)
-            .map_err(|e| admission::compile_refusal(e, &entry, &app))?;
-
-        if compiling.is_some() {
-            edit_timing::finish(
-                compiling,
-                "compile source",
-                json!({"nodes":compiled.nodes.len(),"bindings":compiled.bindings.len()}),
-            );
-        }
-        compiled_here = (compiled, map);
-        &compiled_here
-    };
     admission::account_sources(compiled, map, &app)?;
     let mut addresses = address_check::diagnostics(compiled, map, &app)
         .map_err(|why| refusal(INPUT, why, "Repair the plan expression or URL template"))?;
     if let Some(last) = addresses.pop() {
-        census.address_refusals = addresses;
+        census.additional_refusals = addresses;
         return Err(last.into());
     }
     let mut compiled = compiled.clone();
-    admission::authored_data(&manifest)?;
+    admission::authored_data(manifest)?;
     admission::omit_native_hatch_props(&mut compiled);
     grouped::neutral(&mut compiled);
     let reading = timed();
@@ -549,7 +551,10 @@ fn prepare_inner(
             .iter()
             .map(|(&path, &text)| (path.into(), text.into()))
             .collect(),
-        || contract::source_graph(&entry),
+        || match contract::source_graph_base(&entry) {
+            Ok(base) => base.tail_with_design(map.compiled_design()),
+            Err(graph) => graph,
+        },
     );
     if !graph.errors.is_empty() {
         return Err(refusal(
@@ -562,7 +567,7 @@ fn prepare_inner(
     let editable = census.paint.is_some();
     let selected_design = map.compiled_design();
     let mut editable_inputs = std::collections::BTreeSet::new();
-    let mut inputs = BTreeMap::from([("app.json".to_string(), manifest_bytes)]);
+    let mut inputs = BTreeMap::from([("app.json".to_string(), manifest_bytes.to_vec())]);
     let pinned: std::collections::BTreeSet<_> = graph
         .sources
         .iter()
@@ -624,7 +629,7 @@ fn prepare_inner(
     let mut readers = markup::row::Readers::inspect(&plan::Plan::new(&compiled), map, &app)?;
     let app_data_wasm_sha256 =
         match resource::sources::preserve_viewport_rows(&mut compiled, |plan| {
-            app_data::specialize(plan, map, &app, &manifest)
+            app_data::specialize(plan, map, &app, manifest)
         })? {
             Some(app_data::Input::TypeScript(bytes)) => {
                 inputs.insert(app_data::MODULE.into(), bytes);
@@ -699,7 +704,7 @@ fn prepare_inner(
     let drag = height_drag::admit(&plan, map, &app, snapshot.is_some())?;
     admission::admit(
         &plan,
-        &manifest,
+        manifest,
         map,
         &app,
         snapshot.is_some(),

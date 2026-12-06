@@ -480,9 +480,7 @@ fn a_package_holding_its_own_test_app_names_its_files_by_its_name() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// An app's file linked into its tree from elsewhere (conform's corpus
-/// fixtures: `conformance/tabs.contract` a link to the corpus's) is the
-/// app's own, named where the link sits: no package, so no refusal.
+/// Navigation names an explicitly linked source where its link sits.
 #[cfg(unix)]
 #[test]
 fn a_file_linked_into_the_app_is_the_apps_own_named_where_it_sits() {
@@ -497,8 +495,7 @@ fn a_file_linked_into_the_app_is_the_apps_own_named_where_it_sits() {
     let params = contract::forma_params::params_of(&path);
     let ids: Vec<&str> = params.tokens.iter().map(|p| p.identity.as_str()).collect();
     assert_eq!(ids, ["tabs.contract#Card"]);
-    // `contract sources` reads it as the build does, and so does a bare
-    // file name, from the app's directory.
+    // The source graph keeps the canonical location for navigation.
     let graph = contract::source_graph(&path);
     assert!(graph.errors.is_empty(), "{:?}", graph.errors);
     let target = root.join("corpus/fixture.contract").canonicalize().unwrap();
@@ -507,8 +504,7 @@ fn a_file_linked_into_the_app_is_the_apps_own_named_where_it_sits() {
         "the graph's paths stay canonical"
     );
     for args in [
-        &["build", "tabs.contract", "-o", "tabs.plan"][..],
-        &["sources", "tabs.contract"],
+        &["sources", "tabs.contract"][..],
         &["fmt", "--uses", "tabs.contract"],
     ] {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
@@ -522,6 +518,15 @@ fn a_file_linked_into_the_app_is_the_apps_own_named_where_it_sits() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+        .args(["build", "tabs.contract", "-o", "tabs.plan"])
+        .current_dir(root.join("app"))
+        .output()
+        .unwrap();
+    let diagnostic = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{diagnostic}");
+    assert!(diagnostic.contains("contract-use-path"), "{diagnostic}");
+    assert!(!root.join("app/tabs.plan").exists());
     // A file a `use` reaches through a link outside the app is still the
     // link's target's, refused at the `use`.
     std::os::unix::fs::symlink("../corpus/fixture.contract", root.join("app/card.contract"))

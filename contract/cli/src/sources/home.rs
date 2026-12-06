@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 /// the app would spell this machine's directories, so it is refused
 /// ([`UNNAMED`]).
 pub(super) fn home(path: &Path, origin: &Origin, app_root: &Path) -> Option<String> {
-    named_home(path, origin, app_root).map(|(home, _)| home)
+    named_home(path, origin, app_root, false).map(|(home, _)| home)
 }
 
 /// [`home`], and the named package it is under, by its name and directory: the package that
@@ -27,6 +27,7 @@ pub(super) fn named_home(
     path: &Path,
     origin: &Origin,
     app_root: &Path,
+    bounded: bool,
 ) -> Option<(String, Option<(String, PathBuf)>)> {
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let app = app_root
@@ -37,16 +38,26 @@ pub(super) fn named_home(
             .ok()
             .map(|p| p.to_string_lossy().replace('\\', "/"))
     };
-    let named = |root: &Path| {
-        std::fs::read_to_string(root.join("package.json"))
-            .ok()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .and_then(|m| m["name"].as_str().map(str::to_string))
-    };
     // A directory above a linked package's root is none of the package's.
     let root = match origin {
         Origin::Package { root, .. } => Some(root.as_path()),
         _ => None,
+    };
+    let named = |dir: &Path| {
+        let manifest = dir.join("package.json");
+        let manifest = if bounded {
+            let path = manifest.canonicalize().ok()?;
+            if !path.starts_with(&app) && !root.is_some_and(|root| path.starts_with(root)) {
+                return None;
+            }
+            path
+        } else {
+            manifest
+        };
+        std::fs::read_to_string(manifest)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|m| m["name"].as_str().map(str::to_string))
     };
     for dir in path.ancestors().skip(1) {
         // The app's own directory and those above it are no package of it,

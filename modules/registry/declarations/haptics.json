@@ -19,6 +19,9 @@
   "shapes": {},
   "slices": {
     "waveforms": {
+      "androidPermissions": [
+        "android.permission.VIBRATE"
+      ],
       "grants": [],
       "linkUnit": "exact_pkg_haptics_waveforms"
     }

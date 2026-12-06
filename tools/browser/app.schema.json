@@ -4,7 +4,6 @@
   "title": "The app manifest (LLP 1030 D2, 1030.000 D7): the W3C Web App Manifest's own keys, plus `app` (identity), `host.<platform>` (host metadata bake generates per platform), and `deploy` (policy, never identity).",
   "type": "object",
   "required": [
-    "name",
     "app"
   ],
   "properties": {
@@ -166,48 +165,110 @@
       }
     },
     "packages": {
-      "description": "Each package's configuration by target (LLP 1133.021 \u00a79 item 7), as its interface's `config` declares it, read at bake and written into the bundle: {\"@exact/maps\": {\"web\": {\"tiles\": \"https://tile.openstreetmap.org/{z}/{x}/{y}.png\"}, \"android\": {\"apiKey\": {\"env\": \"EXACT_GOOGLE_MAPS_API_KEY\"}}}}. A secret is named by the environment variable that holds it, never written here.",
+      "description": "Packages named by Contract imports and their target settings. A list of names gives each package empty settings.",
+      "oneOf": [
+        {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "\\S"}
+        },
+        {
+          "description": "Each package's configuration by target (LLP 1133.021 \u00a79 item 7), as its interface's `config` declares it, read at bake and written into the bundle: {\"@exact/maps\": {\"web\": {\"tiles\": \"https://tile.openstreetmap.org/{z}/{x}/{y}.png\"}, \"android\": {\"apiKey\": {\"env\": \"EXACT_GOOGLE_MAPS_API_KEY\"}}}}. A secret is named by the environment variable that holds it, never written here.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "propertyNames": {
+              "enum": [
+                "ios",
+                "tvos",
+                "macos",
+                "web",
+                "linux",
+                "windows",
+                "android"
+              ]
+            },
+            "additionalProperties": {
+              "type": "object",
+              "x-manifest-value": true,
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "env": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "env"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "grants": {
+      "description": "Requested capability names from reached first-party module declarations.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "\\S"}
+    },
+    "permissions": {
+      "description": "Shared permission names and their usage descriptions.",
+      "$ref": "#/$defs/packageUsageDescriptions"
+    },
+    "config": {
+      "description": "Named configuration strings by first-party package id.",
+      "type": "object",
+      "additionalProperties": {"type": "object", "additionalProperties": {"type": "string"}}
+    },
+    "apple": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "launchLink": {"type": "boolean", "default": true},
+        "permissions": {"$ref": "#/$defs/packageUsageDescriptions"}
+      }
+    },
+    "web": {
+      "type": "object",
+      "required": ["url_states", "snapshots"],
+      "additionalProperties": false,
+      "properties": {
+        "url_states": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "snapshots": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "web_drawers": {
       "type": "object",
       "additionalProperties": {
         "type": "object",
-        "propertyNames": {
-          "enum": [
-            "ios",
-            "tvos",
-            "macos",
-            "web",
-            "linux",
-            "windows",
-            "android"
-          ]
-        },
-        "additionalProperties": {
-          "type": "object",
-          "additionalProperties": {
-            "anyOf": [
-              {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean"
-                ]
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "env": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "env"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          }
+        "required": ["wasm", "memory_pages"],
+        "additionalProperties": false,
+        "properties": {
+          "wasm": {"type": "string", "minLength": 1},
+          "memory_pages": {"type": "integer", "minimum": 1, "maximum": 65536}
         }
       }
+    },
+    "web_host": {"enum": ["patterns", "exact-path"]},
+    "web_entries": {"type": "array", "items": {"type": "string"}},
+    "worlds": {
+      "type": "object",
+      "propertyNames": {"pattern": "\\S"},
+      "additionalProperties": {"type": "string", "pattern": "\\S"}
     },
     "$schema": {
       "description": "The path or URL of this schema (tools/browser/app.schema.json). Editors use it to complete and explain manifest keys. Builds ignore it.",
@@ -461,13 +522,15 @@
           "title": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*(?![\\s\\S])",
+            "pattern": "\\S",
+            "not": {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]"},
             "description": "Literal platform label; no control characters."
           },
           "description": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*(?![\\s\\S])",
+            "pattern": "\\S",
+            "not": {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]"},
             "description": "Literal platform label; no control characters."
           },
           "preview": {
@@ -674,7 +737,8 @@
           "minItems": 1,
           "items": {
             "type": "string",
-            "pattern": "^(?!(?:https?|mailto|tel|file|filesystem|javascript|vbscript|data|blob|about|view-source|jar|intent|content|doc|app|app-settings)$)[a-z][a-z0-9+.-]*$"
+            "pattern": "^[a-z][a-z0-9+.-]*$",
+            "not": {"enum": ["http", "https", "mailto", "tel", "file", "filesystem", "javascript", "vbscript", "data", "blob", "about", "view-source", "jar", "intent", "content", "doc", "app", "app-settings"]}
           }
         }
       }
@@ -696,7 +760,8 @@
           },
           "url": {
             "type": "string",
-            "pattern": "^/(?!/)(?:(?!%s|#).)*%s(?:(?!%s|#).)*$"
+            "pattern": "^/.*%s.*$",
+            "not": {"pattern": "^//|%s.*%s|[#\\r\\n\\u2028\\u2029]"}
           },
           "distribution_only": {
             "type": "boolean",
@@ -729,7 +794,8 @@
           },
           "url": {
             "type": "string",
-            "pattern": "^/(?!/)"
+            "pattern": "^/",
+            "not": {"pattern": "^//"}
           },
           "icons": {
             "type": "array",
@@ -742,7 +808,7 @@
               "properties": {
                 "src": {
                   "type": "string",
-                  "pattern": "^(?![A-Za-z][A-Za-z0-9+.-]*://)"
+                  "not": {"pattern": "^[A-Za-z][A-Za-z0-9+.-]*://"}
                 },
                 "sizes": {
                   "type": "string"
@@ -1516,6 +1582,10 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "packageUsageDescriptions": {
+      "type": "object",
+      "additionalProperties": {"type": "string", "pattern": "\\S"}
+    },
     "pkceEndpoint": { "type": "string", "pattern": "^(?:[Hh][Tt][Tt][Pp][Ss]://[^/?#@*\"\\x27\\\\\\s\\x00-\\x1f\\x7f-\\x9f]+|[Hh][Tt][Tt][Pp]://(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]*)?)(?:[/?][^#\\\\\\s\\x00-\\x1f\\x7f-\\x9f]*)?(?![\\s\\S])", "x-hint": "use an HTTPS URL without userinfo or a fragment, or use loopback HTTP for development" },
     "webCsp": {
       "description": "Directives by name in lower case, each a list of sources to add to Exact's, or a string that replaces Exact's value (the word `exact` standing for Exact's sources).",

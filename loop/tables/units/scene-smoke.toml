@@ -1,0 +1,13 @@
+check = "cargo test -p exact-scene --test layout_schedule layout"
+measured_ms = 243
+budget_ms = 500
+readings_ms = [242, 243, 242, 243, 243]
+
+gate = true
+
+platform = "linux"
+linux_budget_ms = 500
+
+package = "exact-scene"
+
+reason = "Scheduled layout must publish the same revision bytes, including late text layout."

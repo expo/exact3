@@ -48,6 +48,8 @@ struct Prepared {
     view: Vec<Node>,
     /// What the callee's names read at this use.
     subst: BTreeMap<String, Expr>,
+    /// Lifted route-component resource identifiers for `pending`/`failed`/`refresh`.
+    resources: BTreeMap<String, String>,
     value_only: BTreeSet<String>,
     fill: Option<Rc<Fill>>,
     instance: u32,
@@ -112,6 +114,9 @@ fn inline_use_inner(
     };
     let outer_fill = std::mem::replace(&mut ctx.fill, prepared.fill);
     let outer_instance = std::mem::replace(&mut ctx.instance, prepared.instance);
+    // Only the direct route component owns `ctx.route_entry`; nested child
+    // components inside its view are ordinary uses and must not inherit it.
+    let outer_route = ctx.route_entry.take();
     // The child's `provide` section covers its whole view, after
     // the fill took the use site's (LLP 1035.005.000 D9).
     let outer_provides = ctx.provides.len();
@@ -119,14 +124,47 @@ fn inline_use_inner(
     ctx.depth += 1;
     ctx.path.push(name.clone());
     let records = ctx.records;
-    let mut child = Subst::new(&prepared.subst, records).with_value_only(&prepared.value_only);
+    let mut child = Subst::new(&prepared.subst, records)
+        .with_value_only(&prepared.value_only)
+        .with_resources(&prepared.resources);
     let body = inline_nodes(&prepared.view, &mut child, ctx);
     ctx.path.pop();
     ctx.depth -= 1;
     ctx.provides.truncate(outer_provides);
+    ctx.route_entry = outer_route;
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
-    body
+    let mut body = body?;
+    if let Some((_, entry_var)) = &ctx.route_entry {
+        let root_has_nav_key = matches!(
+            ctx.file.components.first().and_then(|c| c.view.first()),
+            Some(Node::Element { attrs, .. }) if attrs.iter().any(|a| a.name == "navigationKey")
+        );
+        if root_has_nav_key && body.len() == 1 {
+            if let Some(Node::Element { attrs, span, .. }) = body.first_mut() {
+                if !attrs.iter().any(|a| a.name == "navigationKey") {
+                    let sp = *span;
+                    attrs.insert(
+                        0,
+                        Attr {
+                            name: "navigationKey".into(),
+                            value: Expr::Template(
+                                vec![crate::ast::TemplatePart::Expr(Expr::Member(
+                                    Box::new(Expr::Ident(entry_var.clone(), sp)),
+                                    "id".into(),
+                                    sp,
+                                ))],
+                                sp,
+                            ),
+                            span: sp,
+                            written: false,
+                        },
+                    );
+                }
+            }
+        }
+    }
+    Ok(body)
 }
 
 /// Check a use, lift the callee's declarations into the root, and rename
@@ -274,6 +312,17 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     // Bounded component ownership (`LLP 1191` S4b, `LLP 1217.000` D3/D4):
     // non-device `resource`, `mutation`, `task`, and `persist` are admitted at
     // bounded sites (`each_depth == 0`) and refused inside `for` loops.
+    let is_route_comp = ctx.file.routes.as_ref().is_some_and(|r| {
+        r.rows
+            .iter()
+            .any(|row| row.component.as_deref() == Some(name))
+    });
+    let bound_route_match = ctx.route_entry.clone().and_then(|(route_name, entry_var)| {
+        let routes_decl = ctx.file.routes.as_ref()?;
+        let row = routes_decl.rows.iter().find(|r| r.name == route_name)?;
+        Some((routes_decl, row, route_name, entry_var))
+    });
+    let is_bound_route = bound_route_match.is_some();
     let child_data_resources: Vec<&ResourceDecl> = c
         .resources
         .iter()
@@ -281,14 +330,19 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         .collect();
     let has_effects =
         !child_data_resources.is_empty() || !c.mutations.is_empty() || !c.tasks.is_empty();
-    if ctx.each_depth > 0 && has_effects {
+    let non_route_effects = (!is_bound_route && !child_data_resources.is_empty())
+        || !c.mutations.is_empty()
+        || !c.tasks.is_empty();
+    if ctx.each_depth > 0 && non_route_effects {
         let root_name = &ctx.file.components[0].name;
-        let err_span = child_data_resources
-            .first()
-            .map(|r| r.span)
-            .or(c.mutations.first().map(|m| m.span))
-            .or(c.tasks.first().map(|t| t.span))
-            .unwrap_or(*span);
+        let err_span = if !is_bound_route {
+            child_data_resources.first().map(|r| r.span)
+        } else {
+            None
+        }
+        .or(c.mutations.first().map(|m| m.span))
+        .or(c.tasks.first().map(|t| t.span))
+        .unwrap_or(*span);
         ctx.refuse(
             "type-child-resource",
             format!(
@@ -445,8 +499,151 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         ctx.errors.push(e);
         c.derives.iter().map(|d| (d, absent(d.span))).collect()
     });
+    // Visit-owned resources declared on a declarative route component: lift
+    // each non-device resource into a root `each` resource keyed by `@rv.id`
+    // over the route's active visits, so concurrent visits own independent
+    // request lifecycles and cross-entity `replace`/Back retire them cleanly.
+    let mut lifted_resources: BTreeMap<String, String> = BTreeMap::new();
+    let mut action_resource_lookups: Vec<(String, Expr)> = Vec::new();
+    let data_resources: Vec<&ResourceDecl> = c
+        .resources
+        .iter()
+        .filter(|r| !super::reads_device(r))
+        .collect();
+    if !data_resources.is_empty() && (is_bound_route || is_route_comp) {
+        if let Some((routes_decl, row, route_name, entry_var)) = bound_route_match {
+            let visits_expr = super::routes::route_visits_expr(routes_decl, &route_name, *span);
+            let mut visit_subst: BTreeMap<String, Expr> = BTreeMap::new();
+            for attr in super::routes::route_component_args_for_var(ctx.file, row, &c.name, "@rv") {
+                visit_subst.insert(attr.name, attr.value);
+            }
+            for p in &c.injects {
+                if !p.ty.as_ref().is_some_and(is_action) {
+                    if let Some(expr) = child_subst.get(&p.name) {
+                        visit_subst.insert(p.name.clone(), expr.clone());
+                    }
+                }
+            }
+            for r in c.resources.iter().filter(|r| super::reads_device(r)) {
+                visit_subst.insert(
+                    r.name.clone(),
+                    Expr::Ident(super::hoisted(&c.name, &r.name), *span),
+                );
+            }
+            let own_blocked: BTreeSet<&str> = c
+                .states
+                .iter()
+                .map(|s| s.name.as_str())
+                .chain(data_resources.iter().map(|r| r.name.as_str()))
+                .collect();
+            for (d, dexpr) in &derives {
+                if !expr_mentions_any(dexpr, &own_blocked) {
+                    let mut vs = Subst::new(&visit_subst, records).with_value_only(&value_names);
+                    let resolved_d = subst_expr(dexpr, &mut vs);
+                    visit_subst.insert(d.name.clone(), resolved_d);
+                }
+            }
+            let visit_capture = format!("@capture:{n}:visit");
+            captures.push((
+                Param {
+                    name: visit_capture.clone(),
+                    ty: Some(TypeExpr::Named("number".into(), *span)),
+                    default: None,
+                    span: *span,
+                },
+                Expr::Member(
+                    Box::new(Expr::Ident(entry_var.clone(), *span)),
+                    "id".into(),
+                    *span,
+                ),
+                String::new(),
+            ));
+            for action in &c.actions {
+                child_subst.insert(
+                    action.name.clone(),
+                    Expr::Call(
+                        names[&action.name].clone(),
+                        captures.iter().map(|(_, value, _)| value.clone()).collect(),
+                        *span,
+                    ),
+                );
+            }
+            for r in &data_resources {
+                let lifted_name = lifted(&r.name, n);
+                let mut vs = Subst::new(&visit_subst, records).with_value_only(&value_names);
+                let r_args = r.args.iter().map(|a| subst_expr(a, &mut vs)).collect();
+                let r_gate = r.gate.as_ref().map(|g| subst_expr(g, &mut vs));
+                ctx.extra_resources.push(ResourceDecl {
+                    name: lifted_name.clone(),
+                    source: r.source.clone(),
+                    args: r_args,
+                    identity: r.identity,
+                    each: Some(crate::ast::ResourceEach {
+                        item: "@rv".into(),
+                        list: visits_expr.clone(),
+                        key: Some(Expr::Member(
+                            Box::new(Expr::Ident("@rv".into(), r.span)),
+                            "id".into(),
+                            r.span,
+                        )),
+                        span: r.span,
+                    }),
+                    gate: r_gate,
+                    shape: r.shape.clone(),
+                    placeholder: None,
+                    transient: r.transient,
+                    keep: false,
+                    span: r.span,
+                });
+                let fallback = super::routes::zero_expr_for_type(
+                    &r.shape,
+                    r.placeholder.as_ref(),
+                    ctx.file,
+                    r.span,
+                );
+                let view_lookup = super::routes::route_resource_lookup_expr(
+                    &visits_expr,
+                    &lifted_name,
+                    Expr::Member(
+                        Box::new(Expr::Ident(entry_var.clone(), r.span)),
+                        "id".into(),
+                        r.span,
+                    ),
+                    fallback.clone(),
+                    r.span,
+                );
+                let action_lookup = super::routes::route_resource_lookup_expr(
+                    &visits_expr,
+                    &lifted_name,
+                    Expr::Ident(visit_capture.clone(), r.span),
+                    fallback,
+                    r.span,
+                );
+                ctx.thunks.push(Thunk {
+                    name: format!("@route_res:{}#{n}", r.name),
+                    expr: view_lookup.clone(),
+                    owner,
+                    instance,
+                    span: r.span,
+                });
+                lifted_resources.insert(r.name.clone(), lifted_name);
+                child_subst.insert(r.name.clone(), view_lookup);
+                action_resource_lookups.push((r.name.clone(), action_lookup));
+            }
+        } else {
+            ctx.refuse(
+                "syntax-route-resource-place",
+                format!(
+                    "`{name}` declares a route resource, so it may only be rendered by `routes` `outlet`"
+                ),
+                *span,
+            );
+        }
+    }
     let resolved: Vec<Expr> = {
-        let mut base = Subst::new(&child_subst, records).with_value_only(&value_names);
+        let mut base = Subst::new(&child_subst, records)
+            .with_value_only(&value_names)
+            .with_resources(&lifted_resources);
         derives
             .iter()
             .map(|(_, expr)| subst_expr(expr, &mut base))
@@ -462,7 +659,9 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         });
         child_subst.insert(derive.name.clone(), expr);
     }
-    let mut child = Subst::new(&child_subst, records).with_value_only(&value_names);
+    let mut child = Subst::new(&child_subst, records)
+        .with_value_only(&value_names)
+        .with_resources(&lifted_resources);
     for st in &c.states {
         let is_persisted = ctx.each_depth == 0 && c.persists(&st.name);
         let st_owner = if is_persisted {
@@ -513,15 +712,23 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             );
         }
         if ctx.each_depth == 0 {
-            for r in &child_data_resources {
-                action_subst.insert(r.name.clone(), Expr::Ident(names[&r.name].clone(), r.span));
+            if !is_bound_route {
+                for r in &child_data_resources {
+                    action_subst
+                        .insert(r.name.clone(), Expr::Ident(names[&r.name].clone(), r.span));
+                }
             }
             for m in &c.mutations {
                 action_subst.insert(m.name.clone(), Expr::Ident(names[&m.name].clone(), m.span));
             }
         }
+        for (rname, lookup) in &action_resource_lookups {
+            action_subst.insert(rname.clone(), lookup.clone());
+        }
         let resolved: Vec<Expr> = {
-            let mut base = Subst::new(&action_subst, records).with_value_only(&value_names);
+            let mut base = Subst::new(&action_subst, records)
+                .with_value_only(&value_names)
+                .with_resources(&lifted_resources);
             derives
                 .iter()
                 .map(|(_, expr)| subst_expr(expr, &mut base))
@@ -542,6 +749,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             &a.body,
             &mut Subst::new(&action_subst, records)
                 .with_value_only(&value_names)
+                .with_resources(&lifted_resources)
                 .into_calls(&component_names),
             &names,
         );
@@ -564,9 +772,14 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             instance,
         ));
     }
-    if ctx.each_depth == 0 && has_effects {
+    if ctx.each_depth == 0 && non_route_effects {
+        let bounded_resources: &[&ResourceDecl] = if is_bound_route {
+            &[]
+        } else {
+            &child_data_resources
+        };
         lift_bounded_effects(
-            &child_data_resources,
+            bounded_resources,
             c,
             n,
             instance,
@@ -608,11 +821,21 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     Some(Prepared {
         view: renamed,
         subst: child_subst,
+        resources: lifted_resources,
         value_only: value_names,
         fill,
         instance,
         provides,
     })
+}
+
+fn expr_mentions_any(expr: &Expr, names: &BTreeSet<&str>) -> bool {
+    match expr {
+        Expr::Ident(n, _) => names.contains(n.as_str()),
+        _ => expr.scoped_operands().any(|(child, binds)| {
+            !binds.iter().any(|b| names.contains(b)) && expr_mentions_any(child, names)
+        }),
+    }
 }
 
 /// Share the instance's repeated computed prop and inject reads in its

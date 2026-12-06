@@ -109,7 +109,7 @@ const CASES: [Case; 5] = [
         "manifest",
         &[],
         &[("app.json", r#"{"app": {"id": "dev.exact.notes"}}"#)],
-        "app-manifest",
+        "manifest-required",
     ),
     (
         "orientation-lock",
@@ -149,8 +149,13 @@ fn refusals(tag: &str, collection: Collection) -> Vec<Refusal> {
             let source = replaced(NOTES, edits);
             let notes = App::new(&format!("{tag}-{name}-notes"), &source, files);
             let ordinary = App::new(&format!("{tag}-{name}-plain"), &plain(&source), files);
-            let refused = contract::compile_path_mapped(&ordinary.path()).map(drop);
-            (name, refused.map_err(|e| e.id), collection(&notes.path()))
+            let refused =
+                contract::compile_path_mapped_with_omissions(&ordinary.path(), true).map(drop);
+            (
+                name,
+                refused.map_err(|errors| errors.into_iter().next().unwrap().id),
+                collection(&notes.path()),
+            )
         })
         .collect()
 }

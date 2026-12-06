@@ -263,6 +263,37 @@ pub fn outcome(product: &Product) -> Result<Outcome> {
     Ok(outcome)
 }
 
+pub(super) fn record_product(
+    out: &Path,
+    bundle: PathBuf,
+    executable: PathBuf,
+    identifier: String,
+) -> Result<Product> {
+    let executable_bytes = fs::metadata(&executable).map_err(|e| e.to_string())?.len();
+    let ledger = ledger::of_bundle(&out.join("link.map"), &bundle, &executable)?;
+    let bundle_bytes = directory_bytes(&bundle)?;
+    if ledger.values().sum::<u64>() != bundle_bytes {
+        return Err(Failure::Internal(format!(
+            "the ledger attributes {} of the bundle's {bundle_bytes} bytes",
+            ledger.values().sum::<u64>()
+        )));
+    }
+    let product = Product {
+        bundle_bytes,
+        bundle,
+        executable,
+        identifier,
+        executable_bytes,
+        ledger,
+    };
+    fs::write(
+        out.join("product.json"),
+        serde_json::to_vec_pretty(&product).unwrap(),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(product)
+}
+
 pub(super) fn directory_bytes(path: &Path) -> Result<u64> {
     let mut bytes = 0;
     for entry in fs::read_dir(path).map_err(|e| e.to_string())? {

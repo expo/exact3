@@ -435,3 +435,34 @@ fn the_bake_refuses_a_tag_declared_twice_or_by_no_one() {
     assert_eq!(id, "bake-unknown-module");
     assert!(message.contains("did you mean `swatch-box`"), "{message}");
 }
+
+#[test]
+fn a_placed_map_requires_its_package_even_without_an_import() {
+    let app = App::new(
+        "map-roster",
+        "component App\n  view\n    exact-map latitude=0 longitude=0\n",
+        &[(
+            "@exact/maps",
+            include_str!("../../../tests/reference/packages/maps/exact.json"),
+        )],
+    );
+    let mut manifest = json!({"app": {"id": "test.maps", "name": "Maps"},
+        "packages": {"@exact/maps": {"web": {"tiles": "/tiles/{z}/{x}/{y}"}}}});
+    let write = |v: &Json| std::fs::write(app.0.join("app.json"), v.to_string()).unwrap();
+    write(&manifest);
+    let path = app.0.join("app.contract");
+    assert!(contract::preflight(&app.0, Some("web")).is_ok());
+    let (plan, _) = contract::compile_path_mapped_with_omissions(&path, false).unwrap();
+    assert!(plan.modules.is_empty());
+    assert_eq!(plan.package_extensions().get("maps"), Some(&"@exact/maps"));
+    manifest.as_object_mut().unwrap().remove("packages");
+    write(&manifest);
+    let errors = contract::preflight(&app.0, Some("web")).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.code == "manifest-package-unlisted"
+                && e.name.as_deref() == Some("@exact/maps")),
+        "{errors:?}"
+    );
+}

@@ -76,17 +76,12 @@ fn workspace_dependency_entry_selects_its_users_and_their_closure() {
 
 #[test]
 fn profile_and_global_setting_changes_refuse_every_old_receipt() {
-    for (path, text) in [
-        ("Cargo.toml", "[workspace]\nmembers = ['leaf', 'app', 'spare']\nresolver = '2'\n[profile.test]\nopt-level = 1\n".to_string()),
-        (crate::units::EXCEPTION, LOOP_EXCEPTION.to_string()),
-    ] {
-        let repo = fixture();
-        repo.write(path, &text);
-        let result = repo.gate();
-        assert!(result.passed, "{result:?}");
-        assert_eq!(result.cost.units_reused, 0, "{result:?}");
-        assert_eq!(result.passed_units.len(), 4, "{result:?}");
-    }
+    let repo = fixture();
+    repo.write("Cargo.toml", "[workspace]\nmembers = ['leaf', 'app', 'spare']\nresolver = '2'\n[profile.test]\nopt-level = 1\n");
+    let result = repo.gate();
+    assert!(result.passed, "{result:?}");
+    assert_eq!(result.cost.units_reused, 0, "{result:?}");
+    assert_eq!(result.passed_units.len(), 4, "{result:?}");
 }
 
 #[test]
@@ -130,59 +125,21 @@ fn copied_rows_and_explicit_control_readers_keep_unrelated_receipts() {
         .any(|p| p.key.command == crate::receipt::component("true # copy") && p.reused));
 }
 
-/// The loop exception as the table states it; the fixture's two loop rows measure 31000 ms.
-const LOOP_EXCEPTION: &str = "name = 'loop-fixture'\nmeasured_ms = 31000\nheadroom_percent = 15\nreason = 'Required correctness partitions exceed the ordinary bound.'\n";
-const LOOP_ROWS: &str = "---\ncheck = 'true # first'\ngate = true\nbudget_ms = 32000\nmeasured_ms = 16000\npaths = ['loop']\n---\ncheck = 'true # second'\ngate = true\nbudget_ms = 30000\nmeasured_ms = 15000\npaths = ['loop']\n";
-
 #[test]
-fn a_loop_exception_is_named_on_reuse_and_never_bounds_another_path() {
+fn an_obsolete_loop_exception_cannot_change_pricing_or_the_deadline() {
     let repo = Repo::new();
-    repo.write(crate::units::EXCEPTION, LOOP_EXCEPTION);
-    repo.write_units(LOOP_ROWS);
+    repo.write_units("---\ncheck = 'true # first'\ngate = true\nbudget_ms = 32000\nmeasured_ms = 16000\npaths = ['loop']\n---\ncheck = 'true # second'\ngate = true\nbudget_ms = 30000\nmeasured_ms = 15000\npaths = ['loop']\n");
     let mut options = repo.options();
     options.budget = Duration::from_secs(30);
-    for _ in 0..2 {
-        let result = gate(&options);
-        assert!(result.passed, "{result:?}");
-        assert_eq!(result.exceptions, ["loop-fixture"]);
-        assert_eq!(result.budget_ms, 131300);
-    }
-    repo.write("data/value", "input");
-    repo.write_units(&LOOP_ROWS.replace("['loop']", "['data']"));
-    let errors = repo.units().budget_report().1;
-    assert!(errors
-        .iter()
-        .any(|e| e.starts_with("data: blocking measurements sum to 31000 ms; ceiling 30000 ms")));
-    for frozen in ["headroom_percent = 0", "headroom_percent = 26"] {
-        repo.write(
-            crate::units::EXCEPTION,
-            &LOOP_EXCEPTION.replace("headroom_percent = 15", frozen),
-        );
-        assert!(Units::load(repo.directory.path(), None).is_err(), "{frozen}");
-    }
-}
-
-#[test]
-fn a_measurement_rising_within_the_loop_bound_lands() {
-    let repo = Repo::new();
-    let remeasured = |ms: u64| {
-        LOOP_ROWS.replace(
-            "30000\nmeasured_ms = 15000",
-            &format!("{}\nmeasured_ms = {ms}", (ms * 2).div_ceil(100) * 100),
-        )
-    };
-    repo.write(crate::units::EXCEPTION, LOOP_EXCEPTION);
-    repo.write_units(&remeasured(15500));
-    assert_eq!(
-        repo.units().budget_report().1,
-        Vec::<String>::new(),
-        "a true reading within the bound"
-    );
-    repo.write_units(&remeasured(25000));
-    assert!(
-        repo.units().budget_report().1.iter().any(|e| e.starts_with("loop: ")),
-        "a rise past the bound"
-    );
+    let price = || repo.units().budget_report().1;
+    let ordinary = price();
+    assert!(ordinary.iter().any(|e| e.starts_with("loop: blocking measurements sum to 31000 ms")));
+    repo.write("loop/tables/loop-exception.toml", "name = 'fixture'\nmeasured_ms = 31000\nheadroom_percent = 15\nreason = 'Fixture would lift the bound.'\n");
+    assert_eq!(price(), ordinary);
+    let result =
+        gate_with(&options, |_, _, _| Ok(process::Output { success: true, ..Default::default() }));
+    assert_eq!(result.budget_ms, 30000, "{result:?}");
+    assert!(!result.passed, "{result:?}");
 }
 
 #[test]
@@ -311,4 +268,42 @@ fn an_explicit_unit_file_input_selects_its_reader_and_invalidates_its_receipt() 
 
     repo.write(target, &format!("{inspected}reason = 'The inspected input changed.'\n"));
     check(&repo, &[command, "true # tables"], &[command]);
+}
+
+#[test]
+fn schema_one_verdicts_keep_the_exceptions_list_readers_require() {
+    #[derive(serde::Deserialize)]
+    struct Reader {
+        schema: u32,
+        exceptions: Vec<String>,
+    }
+    let repo = fixture();
+    let text = serde_json::to_string(&repo.gate()).unwrap();
+    let verdict: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(verdict["exceptions"], serde_json::json!([]), "{text}");
+    let read: Reader = serde_json::from_str(&text).unwrap();
+    assert_eq!((read.schema, read.exceptions.len()), (1, 0));
+}
+
+#[test]
+fn measuring_an_hourly_row_reads_a_shared_blocking_command_under_blocking_rules() {
+    let repo = Repo::new();
+    // The output names Bun's command but carries no Bun summary: hourly rules pass it, and
+    // blocking completion rules refuse it.
+    let check = "echo bun test ./leaf/fixture.test.mjs";
+    let table = |gate: bool| {
+        format!("---\ncheck = '{check}'\ngate = false\npackage = 'leaf'\n---\ncheck = '{check}'\ngate = {gate}\npackage = 'app'\nmeasured_ms = 1\nbudget_ms = 100\n")
+    };
+    repo.write_units(&table(true));
+    let root = repo.directory.path();
+    let before = repo.units_text();
+    let report = crate::measure::measure(root, &["row-000".into()], false).unwrap();
+    assert_eq!(report["passed"], false, "{report}");
+    let failure = report["failures"][0].as_str().unwrap();
+    assert!(failure.contains("test-filter-empty"), "{report}");
+    assert_eq!(repo.units_text(), before, "an unqualified reading reached the blocking row");
+    repo.write_units(&table(false));
+    let report = crate::measure::measure(root, &["row-000".into()], true).unwrap();
+    assert_eq!(report["passed"], true, "hourly rules refused the control: {report}");
+    assert_eq!(report["measurements"].as_array().unwrap().len(), 2, "{report}");
 }

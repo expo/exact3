@@ -19,7 +19,7 @@ readings_ms = [219, 216, 230, 215, 216]
 
 builds = "Preparation builds the column package's dispatch, hostile and intrinsic integration tests in the root workspace's development profile and records their executables in target/layout-columns-tests.jsonl; the check runs the three executables and compiles nothing."
 exclusive = ["build-directory"]
-gate = true
+gate = false
 package = "exact-layout-columns"
 
 reason = "The suite covers column dispatch, record refusals and drops, a 1,000-deep chain on a small stack, 100 mount and remove rounds, and balancing 16 and 128 columns. Preparation builds all three test executables before measurement."

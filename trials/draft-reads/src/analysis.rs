@@ -376,7 +376,9 @@ impl<'p> Walk<'p> {
                     }
                 }
             }
-            Expr::List(items, _) | Expr::Call(_, items, _) => {
+            Expr::List(items, _)
+            | Expr::Call(_, items, _)
+            | Expr::EnumVariant { args: items, .. } => {
                 for x in items {
                     go(self, x, cond, callback);
                 }
@@ -384,6 +386,7 @@ impl<'p> Walk<'p> {
             Expr::Some(x, _)
             | Expr::NamedArg(_, x, _)
             | Expr::Unary(_, x, _)
+            | Expr::ParseId { expr: x, .. }
             | Expr::Typed(x, _, _) => go(self, x, cond, callback),
             Expr::Binary(_, a, b, _) => {
                 go(self, a, cond, callback);
@@ -406,6 +409,15 @@ impl<'p> Walk<'p> {
                 go(self, some, cond, callback);
                 self.bound.pop();
                 go(self, none, cond, callback);
+            }
+            Expr::EnumMatch { subject, arms, .. } => {
+                go(self, subject, true, callback);
+                for arm in arms {
+                    let n = self.bound.len();
+                    self.bound.extend(arm.bindings.iter().cloned());
+                    go(self, &arm.body, cond, callback);
+                    self.bound.truncate(n);
+                }
             }
             Expr::Arrow { params, body, .. } => {
                 let n = self.bound.len();
@@ -636,11 +648,14 @@ pub fn visit(e: &Expr, f: &mut dyn FnMut(&Expr)) {
                 }
             }
         }
-        Expr::List(xs, _) | Expr::Call(_, xs, _) => xs.iter().for_each(|x| visit(x, f)),
+        Expr::List(xs, _) | Expr::Call(_, xs, _) | Expr::EnumVariant { args: xs, .. } => {
+            xs.iter().for_each(|x| visit(x, f));
+        }
         Expr::Some(x, _)
         | Expr::Member(x, _, _)
         | Expr::NamedArg(_, x, _)
         | Expr::Unary(_, x, _)
+        | Expr::ParseId { expr: x, .. }
         | Expr::Typed(x, _, _)
         | Expr::Arrow { body: x, .. } => visit(x, f),
         Expr::Binary(_, a, b, _) => {
@@ -654,6 +669,10 @@ pub fn visit(e: &Expr, f: &mut dyn FnMut(&Expr)) {
             none,
             ..
         } => [subject, some, none].iter().for_each(|x| visit(x, f)),
+        Expr::EnumMatch { subject, arms, .. } => {
+            visit(subject, f);
+            arms.iter().for_each(|arm| visit(&arm.body, f));
+        }
         Expr::Let { value, body, .. } => {
             visit(value, f);
             visit(body, f);
@@ -704,6 +723,45 @@ pub fn shape(e: &Expr) -> String {
                 shape(some),
                 shape(none)
             )
+        }
+        Expr::ParseId {
+            entity,
+            carrier,
+            expr,
+            ..
+        } => {
+            format!("parseId<{entity}, {carrier}>({})", shape(expr))
+        }
+        Expr::EnumVariant {
+            enum_name,
+            variant,
+            args,
+            ..
+        } => {
+            format!(
+                "{enum_name}.{variant}({})",
+                args.iter().map(shape).collect::<Vec<_>>().join(", ")
+            )
+        }
+        Expr::EnumMatch { subject, arms, .. } => {
+            let arms = arms
+                .iter()
+                .map(|arm| {
+                    let qualifier = arm
+                        .qualifier
+                        .as_ref()
+                        .map(|name| format!("{name}."))
+                        .unwrap_or_default();
+                    format!(
+                        "{qualifier}{}({}) => {}",
+                        arm.variant,
+                        arm.bindings.join(", "),
+                        shape(&arm.body)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("match({}, {arms})", shape(subject))
         }
         Expr::Arrow { params, body, .. } => format!("({}) => {}", params.join(", "), shape(body)),
         Expr::Let {

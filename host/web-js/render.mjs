@@ -9,6 +9,7 @@
 //   bun host/web-js/render.mjs <dist> --build                      pages for render=build routes, robots.txt, sitemap.xml
 //   bun host/web-js/render.mjs <dist> <location>…                  print pages
 //   bun host/web-js/render.mjs <dist> --serve [--port 8830]        the site, as `serve` serves it (host/web/serve.mjs)
+import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
@@ -156,6 +157,7 @@ export const deferredPath = path => /^\/\.exact\/checkpoint\/([0-9a-f]{32})\.jso
  * the generation each composed head names in its base (generations.mjs `withGenerationBase`). */
 export function renderer(dist, { closed = false, read = path => readFileSync(resolve(dist, path)), generation = null } = {}) {
   const script = new vm.Script(read('.gen/server.js').toString('utf8'), { filename: 'server.js' });
+  const entryUrl = pathToFileURL(resolve(dist, 'app.js')).href;
   let shell;
   try { shell = read('shell.html').toString('utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; shell = read('index.html').toString('utf8'); }
   const capture = readFileSync(new URL('./capture.js', import.meta.url), 'utf8').trim();
@@ -287,6 +289,7 @@ export function renderer(dist, { closed = false, read = path => readFileSync(res
       } }), getRandomValues: view => { const filled = crypto.getRandomValues(view); if (filled.byteLength > 0) read.random = true; return filled; },
       randomUUID: drew(() => crypto.randomUUID()) },
       WebAssembly, atob, btoa, Event: class {}, CustomEvent: class {}, __exactRender: true, __files: files,
+      __exactEntryUrl: entryUrl,
       // A draw a Rust module reports (rust-data.js)
       __exactDrew: () => { read.random = true; },
       ...(closed ? { __exactMarkdown: new Map() } : {}),

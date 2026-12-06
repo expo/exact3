@@ -2,7 +2,7 @@ check = "cargo test -p exact-sync-door"
 measured_ms = 5482
 budget_ms = 11000
 readings_ms = [5325, 5080, 5482, 5064, 5396]
-gate = true
+gate = false
 # No package: the door's tests build the native file store, SQLite and the device-only
 # partition's writer, and those paths' blocking selections have no room for this unit.
 # The hourly row names the package.

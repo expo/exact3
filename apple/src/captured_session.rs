@@ -242,6 +242,22 @@ macro_rules! core_entries {
             (*raw.cast::<$crate::captured_session::Session<$engine>>()).post(Event::Back)
         }
         /// # Safety
+        /// Session is live and exclusive. Called after UIKit dismisses a modal controller stack.
+        #[export_name = concat!($prefix, "dismiss_modal")]
+        pub unsafe extern "C" fn exact_session_dismiss_modal(
+            raw: *mut c_void,
+            _modal_root_visit: u64,
+            count: u32,
+        ) -> bool {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            for _ in 0..count.max(1) {
+                if !s.post(Event::Back) {
+                    return false;
+                }
+            }
+            true
+        }
+        /// # Safety
         /// Session is live and exclusive. The posted turn is separate from the control's action.
         #[export_name = concat!($prefix, "run")]
         pub unsafe extern "C" fn exact_session_run(raw: *mut c_void) -> bool {

@@ -260,17 +260,13 @@ impl Units {
         let count = paths.names.len();
         let mut cases = Vec::new();
         let mut path_errors = Vec::new();
-        let mut loop_cases = Vec::new();
-        let mut record = |path: &str,
-                          sum: u64,
-                          own_ms: u64,
-                          units: &mut dyn Iterator<Item = usize>| {
+        let mut record = |path: &str, sum: u64, units: &mut dyn Iterator<Item = usize>| {
             if sum > self.selection_margin_ms {
                 let checks: Vec<_> = units.map(|i| &self.units[i].check).collect();
                 count_selection!(self.work.steps(checks.len() as u64));
                 path_errors.push((path.to_string(), format!("{path}: blocking measurements sum to {sum} ms; ceiling 30000 ms; margin {} ms; units: {checks:?}; move dependent checks hourly or split the blocking subset", self.selection_margin_ms)));
             }
-            cases.push((path.to_string(), sum + own_ms));
+            cases.push((path.to_string(), sum));
         };
         let mut active = Active::new(self);
         for (position, events) in paths.events.into_iter().enumerate() {
@@ -283,34 +279,15 @@ impl Units {
                 count_selection!(self.work.steps(active.rows.len() as u64));
                 rows.push((path.into(), active.sum, active.rows.keys().copied().collect()));
             }
-            if self.exception.is_some() && (path == "loop" || crate::hourly::timings::is_data(path))
-            {
-                count_selection!(self.work.steps(active.rows.len() as u64));
-                loop_cases.push((path, active.rows.keys().copied().collect::<Vec<_>>()));
-            } else {
-                record(path, active.sum, 0, &mut active.rows.keys().copied());
-            }
+            record(path, active.sum, &mut active.rows.keys().copied());
         }
         let everywhere = |i: usize| count != 0 && active.coverage[i] == count;
-        let mut loop_errors = Vec::new();
-        for (path, selected) in loop_cases {
-            count_selection!(self.work.steps(selected.len() as u64));
-            let (every, own): (Vec<_>, Vec<_>) = selected.into_iter().partition(|&i| everywhere(i));
-            let own_ms = self.budget_sum(&own);
-            let e = self.exception.as_ref().unwrap();
-            if own_ms > e.bound_ms() {
-                loop_errors.push((path.to_string(), e.exceeded(path, own_ms)));
-            }
-            let sum = self.budget_sum(&every);
-            record(path, sum, own_ms, &mut every.into_iter());
-        }
         for (i, u) in self.units.iter().enumerate() {
             count_selection!(self.work.steps(1));
             if let Some(ms) = u.measured_ms.filter(|&ms| everywhere(i) && ms > EVERY_PATH_MS) {
                 errors.push(format!("{} {:?}: every path selects it and it measures {ms} ms, over {EVERY_PATH_MS} ms; declare it gate = false and its blocking subset as its own row", u.id, u.check));
             }
         }
-        path_errors.splice(0..0, loop_errors);
         path_errors.sort_by(|a, b| a.0.cmp(&b.0));
         errors.extend(path_errors.into_iter().map(|(_, error)| error));
         self.copy_costs(|name, sum| {

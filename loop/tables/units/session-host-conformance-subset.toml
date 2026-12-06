@@ -2,7 +2,7 @@ check = "cargo test -p exact-session-host-conformance -- --skip hourly_ --test-t
 measured_ms = 2755
 budget_ms = 5600
 
-gate = true
+gate = false
 
 package = "exact-session-host-conformance"
 

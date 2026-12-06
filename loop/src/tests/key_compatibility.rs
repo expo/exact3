@@ -1,6 +1,6 @@
 use super::*;
 use crate::tests::receipts::fixture;
-use crate::tests::Repo;
+use crate::tests::{gate, Repo};
 
 #[test]
 fn optimized_keys_equal_existing_receipts_for_every_fixture_unit() {
@@ -181,7 +181,7 @@ paths = ["loop"]
                 .collect::<Vec<_>>();
             assert_eq!(invalidated, expected, "{path}");
 
-            let verdict = crate::gate(&repo.options());
+            let verdict = gate(&repo.options());
             assert!(verdict.passed, "{path}: {:?}", verdict.failures);
             assert_eq!(verdict.changed, [path]);
             assert_eq!(verdict.cost.units_run, expected.len(), "{path}");
@@ -211,14 +211,14 @@ paths = ["loop"]
         // The schedule still has every required identity after this rewrite.
         // Only the retained-line check can refuse the changed history.
         repo.write(record, &original.replacen("\"seconds\":0.001", "\"seconds\":0.002", 1));
-        let verdict = crate::gate(&repo.options());
+        let verdict = gate(&repo.options());
         assert_eq!(verdict.failures.len(), 1, "{:?}", verdict.failures);
         assert_eq!(verdict.failures[0].unit, "revision:hourly-timing");
         assert!(verdict.failures[0].reason.contains("restore base timing line 1"));
         repo.write(record, &original);
 
         repo.write(bounds, "[seconds]\nceiling = 100\n");
-        let verdict = crate::gate(&repo.options());
+        let verdict = gate(&repo.options());
         assert_eq!(verdict.cost.units_run, 0);
         assert_eq!(verdict.failures.len(), 1, "{:?}", verdict.failures);
         assert_eq!(verdict.failures[0].unit, "revision:hourly-timing");
@@ -231,6 +231,9 @@ const GATE: &str = include_str!("../gate.rs");
 const UNITS: &str = include_str!("../units.rs");
 const MEASURE: &str = include_str!("../measure.rs");
 const LOCK: &str = include_str!("../lock.rs");
+const EVIDENCE: &str = include_str!("../hourly/artifacts/evidence.rs");
+const WORKSPACES: &str = include_str!("../hourly/artifacts/workspaces.rs");
+const PROCESS: &str = include_str!("../process.rs");
 
 fn item<'a>(source: &'a str, marker: &str) -> &'a str {
     let hits: Vec<_> = source.match_indices(marker).collect();
@@ -252,7 +255,21 @@ fn item<'a>(source: &'a str, marker: &str) -> &'a str {
     &source[start..start + body.len() + end.len() - 1]
 }
 
-fn compatibility_digest(receipts: &str, gate: &str, units: &str) -> String {
+/// The sources whose items decide what a passing receipt means.
+#[derive(Clone, Copy)]
+struct Sources<'a> {
+    receipts: &'a str,
+    gate: &'a str,
+    units: &'a str,
+    evidence: &'a str,
+    process: &'a str,
+}
+
+const SOURCES: Sources<'static> =
+    Sources { receipts: RECEIPTS, gate: GATE, units: UNITS, evidence: EVIDENCE, process: PROCESS };
+
+fn compatibility_digest(sources: Sources<'_>) -> String {
+    let Sources { receipts, gate, units, evidence, process } = sources;
     digest(
         [
             (receipts, "\nfn key_hash("),
@@ -282,18 +299,43 @@ fn compatibility_digest(receipts: &str, gate: &str, units: &str) -> String {
             (units, "\n    pub(crate) fn hard_over("),
             (MEASURE, "\npub(crate) fn reading("),
             (MEASURE, "\npub(crate) fn format_drift("),
+            (evidence, "\nfn assignment("),
+            (evidence, "\npub(crate) fn steps("),
+            (evidence, "\n    pub(crate) fn new<'a>("),
+            (evidence, "\n    pub(crate) fn add<'a>("),
+            (evidence, "\n    fn selected("),
+            (WORKSPACES, "\npub(crate) fn relative_manifest("),
+            (evidence, "\nfn header("),
+            (evidence, "\nfn words<'a>("),
+            (evidence, "\n    fn read(&mut self"),
+            (evidence, "\n    fn matches("),
+            (evidence, "\n    fn satisfied<'a>("),
+            (evidence, "\nfn bun_summary("),
+            (evidence, "\nfn bun_passes("),
+            (evidence, "\npub(crate) fn chained_bun_steps("),
+            (evidence, "\n    pub(super) fn required("),
+            (evidence, "\n    pub(super) fn satisfied("),
+            (evidence, "\npub(crate) fn needs_test_evidence("),
+            (evidence, "\nfn libtest_count_line("),
+            (evidence, "\npub(crate) fn refuse_empty_tests("),
+            (process, "\n    fn apply("),
+            (process, "\npub(crate) fn scrubbed("),
+            (process, "\npub(crate) fn cargo_configuration("),
+            (process, "\npub(crate) fn configuration_digest("),
+            (process, "\nfn configuration_file("),
         ]
         .map(|(source, marker)| item(source, marker).as_bytes()),
     )
 }
 
-fn check_compatibility(receipts: &str, gate: &str, units: &str) -> Result<(), String> {
-    let after = receipts
+fn check_compatibility(sources: Sources<'_>) -> Result<(), String> {
+    let after = sources
+        .receipts
         .split_once("\n// Receipt compatibility ")
         .ok_or("missing receipt compatibility record beside GATE_VERSION")?
         .1;
     let (version, expected) = after.lines().next().unwrap().split_once(' ').unwrap();
-    let actual = compatibility_digest(receipts, gate, units);
+    let actual = compatibility_digest(sources);
     if version == GATE_VERSION && expected == actual {
         Ok(())
     } else {
@@ -303,37 +345,80 @@ fn check_compatibility(receipts: &str, gate: &str, units: &str) -> Result<(), St
 
 #[test]
 fn receipt_compatibility_is_guarded() {
-    check_compatibility(RECEIPTS, GATE, UNITS).unwrap();
-    for (receipts, gate, units) in [
+    check_compatibility(SOURCES).unwrap();
+    let receipts = |from: &str, to: &str| RECEIPTS.replace(from, to);
+    let gate = |from: &str, to: &str| GATE.replace(from, to);
+    let changed = [
+        (receipts("[GATE_VERSION, command", "[command, GATE_VERSION"), "receipts"),
         (
-            RECEIPTS.replace("[GATE_VERSION, command", "[command, GATE_VERSION"),
-            GATE.into(),
-            UNITS.into(),
-        ),
-        (
-            RECEIPTS.replace(
+            receipts(
                 "if values.iter().any(Option::is_some)",
                 "if values.iter().all(Option::is_some)",
             ),
-            GATE.into(),
-            UNITS.into(),
+            "receipts",
+        ),
+        (gate("if failure.is_none()", "if failure.is_some()"), "gate"),
+        (UNITS.replace("saturating_mul(10)", "saturating_mul(11)"), "units"),
+        (
+            EVIDENCE.replace("\"ok\" => self.passed.push(name),", "_ => self.passed.push(name),"),
+            "evidence",
+        ),
+        (EVIDENCE.replace("bun.len() >= self.bun", "bun.len() + 1 >= self.bun"), "evidence"),
+        (
+            EVIDENCE.replace("            name == filter\n", "            name.contains(filter)\n"),
+            "evidence",
+        ),
+        (EVIDENCE.replace("run.harness.is_none() && run.summary", "run.summary"), "evidence"),
+        (
+            EVIDENCE.replace("self.0.get(path).or_else", "self.0.get(\"Cargo.toml\").or_else"),
+            "evidence",
         ),
         (
-            RECEIPTS.into(),
-            GATE.replace("if failure.is_none()", "if failure.is_some()"),
-            UNITS.into(),
+            EVIDENCE.replace(
+                "[shell, flag, script] if shell == \"sh\"",
+                "[shell, flag, script] if shell == \"bash\"",
+            ),
+            "evidence",
         ),
-        (RECEIPTS.into(), GATE.into(), UNITS.replace("saturating_mul(10)", "saturating_mul(11)")),
-    ] {
-        let err = check_compatibility(&receipts, &gate, &units).unwrap_err();
+        (PROCESS.replace("            | \"RUST_TEST_NOCAPTURE\"\n", ""), "process"),
+        (
+            PROCESS.replace(
+                "if scrubbed(&name.to_string_lossy())",
+                "if !scrubbed(&name.to_string_lossy())",
+            ),
+            "process",
+        ),
+        (PROCESS.replace("[\"config\", \"config.toml\"]", "[\"config.toml\"]"), "process"),
+        (PROCESS.replace("    for include in includes {", "    for include in [] {"), "process"),
+    ];
+    for (source, kind) in &changed {
+        let original = match *kind {
+            "receipts" => RECEIPTS,
+            "gate" => GATE,
+            "units" => UNITS,
+            "evidence" => EVIDENCE,
+            _ => PROCESS,
+        };
+        assert_ne!(source, original, "a {kind} seed's anchor matched nothing");
+    }
+    for (source, kind) in &changed {
+        let mut sources = SOURCES;
+        match *kind {
+            "receipts" => sources.receipts = source,
+            "gate" => sources.gate = source,
+            "units" => sources.units = source,
+            "evidence" => sources.evidence = source,
+            _ => sources.process = source,
+        }
+        let err = check_compatibility(sources).unwrap_err();
         assert!(err.contains("bump the version or, if behaviour is unchanged, restate the digest"));
     }
     let admission =
         "changed = !unchanged(&snapshot, &root, &before, &unit.check, verdict, allowance)?;";
     assert_eq!(GATE.matches(admission).count(), 1);
     let bypass = GATE.replace(admission, "changed = false;");
-    assert!(check_compatibility(RECEIPTS, &bypass, UNITS).is_err());
+    assert!(check_compatibility(Sources { gate: &bypass, ..SOURCES }).is_err());
     let reporting = GATE.replace("qualification-history-unavailable:", "history-unavailable:");
     assert_ne!(GATE, reporting);
-    check_compatibility(RECEIPTS, &reporting, UNITS).unwrap();
+    check_compatibility(Sources { gate: &reporting, ..SOURCES }).unwrap();
 }

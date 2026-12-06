@@ -11,38 +11,184 @@ final class EditInput: XCTestCase {
 
   func testAddFromNativeField() {
     continueAfterFailure = false
-    let app = application(releaseBundle)
-    app.launchArguments = ["--tree", "origin-edit.json", "--origin-edit"]
-    app.launch()
+    let seeded = PresentedRows(
+      identifiers: (0..<37).reversed().map { String(format: "row-r%08d", $0) },
+      titles: (0..<37).reversed().map { "note \($0)" })
+    let app = launch(releaseBundle, record: "origin-edit.json")
     defer { app.terminate() }
+    XCTAssertTrue(row(app, "note 36").waitForExistence(timeout: 8))
+    let initial = presentedRows(app)
+    XCTAssertGreaterThanOrEqual(
+      initial.identifiers.count, 8,
+      "the populated viewport must mount at least eight seeded rows")
+    // The release run starts on exactly the 37 seeded notes: every presented row is one.
+    checkEditedRows(initial, with: seeded, expectedCount: initial.identifiers.count)
+    add(app, text: "existing")
+    settle(app, "adding", failure: "add-failed")
+    XCTAssertTrue(row(app, "existing").waitForExistence(timeout: 4))
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(row(app, "existing").waitForExistence(timeout: 8))
+    let before = presentedRows(app)
+    let viewportCount = initial.identifiers.count
+    XCTAssertGreaterThanOrEqual(before.identifiers.count, viewportCount)
+    XCTAssertEqual(before.titles.first, "existing")
+    // The first edit leads, and the seeded notes follow it in their order.
+    checkEditedRows(
+      PresentedRows(
+        identifiers: Array(before.identifiers.dropFirst()),
+        titles: Array(before.titles.dropFirst())),
+      with: seeded, expectedCount: viewportCount - 1)
+    add(app, text: "a")
+    let saved = checkNewestFirst(
+      app, before: before, expectedCount: viewportCount, reuse: false)
+    XCTAssertGreaterThanOrEqual(saved.identifiers.count, viewportCount)
+    let keys = Array(saved.identifiers.prefix(3)) + [before.identifiers[0]]
+    print("Release saved row IDs: \(keys.joined(separator: " "))")
+    var swapped = saved.identifiers
+    swapped.swapAt(3, 4)
+    // Each seed below must be refused; a seed that passes fails the test.
+    continueAfterFailure = true
+    XCTExpectFailure("The mounted row check refuses an identifier swap below the third row") {
+      checkEditedRows(
+        PresentedRows(identifiers: swapped, titles: saved.titles),
+        with: saved, expectedCount: viewportCount)
+    }
+    let mounted = mountedRows(app)
+    XCTAssertEqual(presented(mounted), saved, "the mounted rows changed after the save")
+    let other = "another title"
+    expectRefusal(Self.unread, of: mounted) {
+      $0.painted = other
+      $0.button = "open-\(other)"
+    } check: {
+      _ = self.presented($0)
+    }
+    expectRefusal(Self.misnamed, of: mounted) {
+      $0.button = "open-\(other)"
+    } check: {
+      _ = self.presented($0)
+    }
+    expectRefusal(Self.unwritten, of: mounted) {
+      $0 = MountedRow(
+        row: $0.row, button: "open-\(other)", label: other, readback: [other], painted: other)
+    } check: {
+      self.checkEditedRows(self.presented($0), with: saved, expectedCount: viewportCount)
+    }
+    // A row the window shows only by its top edge, with its label clipped below the window,
+    // must not count as painted.
+    app.terminate()
+    app.launchArguments += ["--origin-label-clipped"]
+    app.launch()
+    XCTAssertTrue(row(app, "cold edit").waitForExistence(timeout: 8))
+    let clipped = mountedRows(app)
+    let options = XCTExpectedFailure.Options()
+    options.issueMatcher = { issue in
+      [Self.unread, Self.misnamed].contains { issue.compactDescription.contains($0) }
+    }
+    XCTExpectFailure(
+      "The painted-title witness refuses a row whose label the window clips", options: options
+    ) {
+      _ = presented(clipped)
+    }
+  }
 
+  private static let unread = "differed from what automation read back"
+  private static let misnamed = "is named for another title"
+  private static let unwritten = "differ from the titles the fixture wrote"
+
+  /// Run `check` on `mounted` with its first row changed by `seed`, and expect it to fail with
+  /// `refusal` and nothing else.
+  private func expectRefusal(
+    _ refusal: String, of mounted: [MountedRow], seed: (inout MountedRow) -> Void,
+    check: ([MountedRow]) -> Void
+  ) {
+    guard !mounted.isEmpty else { return XCTFail("no mounted row to seed") }
+    var seeded = mounted
+    seed(&seeded[0])
+    let options = XCTExpectedFailure.Options()
+    options.issueMatcher = { $0.compactDescription.contains(refusal) }
+    XCTExpectFailure("The mounted row check refuses a row that \(refusal)", options: options) {
+      check(seeded)
+    }
+  }
+
+  func testNewestFirstReusesNativeRows() {
+    continueAfterFailure = false
+    let app = addOne(
+      countedBundle, record: "origin-edit-order.json",
+      arguments: ["--origin-order-reuse"], text: "a")
+    defer { app.terminate() }
+    _ = checkNewestFirst(
+      app, before: PresentedRows(identifiers: [], titles: []), expectedCount: 3, reuse: true)
+  }
+
+  private func checkNewestFirst(
+    _ app: XCUIApplication, before: PresentedRows, expectedCount: Int, reuse: Bool
+  ) -> PresentedRows {
     let draft = app.textFields["draft"]
-    XCTAssertTrue(draft.waitForExistence(timeout: 10), "the new note field did not mount")
-    // https://developer.apple.com/documentation/xctest/xcuielement/typetext(_:)
-    draft.tap()
-    draft.typeText("x")
-    app.buttons["add"].tap()
-    let row = app.descendants(matching: .any)["open-x"].firstMatch
-    XCTAssertTrue(row.waitForExistence(timeout: 4), "the typed note did not appear after Add note")
-    XCTAssertFalse(app.staticTexts["add-failed"].exists, "the author showed an add refusal")
-
-    row.tap()
-    let title = app.textFields["title"]
-    XCTAssertTrue(title.waitForExistence(timeout: 4), "the row did not open its editor")
-    XCTAssertEqual(title.value as? String, "x")
-    title.tap()
-    title.typeText(XCUIKeyboardKey.delete.rawValue + "saved")
-    app.buttons["save"].tap()
-    let saved = app.descendants(matching: .any)["open-saved"].firstMatch
-    XCTAssertTrue(saved.waitForExistence(timeout: 4), "the list did not show the saved title")
+    settle(app, "adding", failure: "add-failed")
+    XCTAssertTrue(row(app, "a").waitForExistence(timeout: 4))
+    var expected = presentedRows(app)
+    checkInsertion(expected, title: "a", before: before)
+    for (suffix, title) in [("b", "ab"), ("c", "abc")] {
+      draft.tap()
+      draft.typeText(suffix)
+      app.buttons["add"].tap()
+      settle(app, "adding", failure: "add-failed")
+      XCTAssertTrue(row(app, title).waitForExistence(timeout: 4))
+      let displayed = presentedRows(app)
+      checkInsertion(displayed, title: title, before: expected)
+      expected = displayed
+    }
+    save(app, from: "a", to: "edited", countingRows: reuse)
     settle(app, "saving", failure: "save-failed")
+    XCTAssertTrue(row(app, "edited").waitForExistence(timeout: 4))
+    let reordered = PresentedRows(
+      identifiers: [expected.identifiers[2]] + expected.identifiers.prefix(2) + before.identifiers,
+      titles: ["edited", "abc", "ab"] + before.titles)
+    checkEditedRows(presentedRows(app), with: reordered, expectedCount: expectedCount)
+    if reuse {
+      waitForValue(app.buttons["save"], "3 reused, 0 rebuilt; button replacement detected")
+      print("Edit check kept 3 native buttons and labels, and detected the seeded replacement")
+    }
     app.buttons["done"].tap()
     XCTAssertTrue(draft.waitForExistence(timeout: 4), "Done did not return to the list")
     app.terminate()
-    app.launchArguments = ["--tree", "origin-edit-relaunch.json", "--origin-edit"]
     app.launch()
-    XCTAssertTrue(saved.waitForExistence(timeout: 8), "the saved title did not survive relaunch")
-    XCTAssertFalse(row.exists, "the saved row still shows the old title")
+    XCTAssertTrue(row(app, "edited").waitForExistence(timeout: 8))
+    checkEditedRows(presentedRows(app), with: reordered, expectedCount: expectedCount)
+    // The cold launch has to stamp its next edit after the previous process's last save.
+    save(app, from: "ab", to: "cold edit")
+    settle(app, "saving", failure: "save-failed")
+    XCTAssertTrue(row(app, "cold edit").waitForExistence(timeout: 4))
+    let cold = PresentedRows(
+      identifiers: [reordered.identifiers[2]] + reordered.identifiers.prefix(2)
+        + before.identifiers,
+      titles: ["cold edit", "edited", "abc"] + before.titles)
+    let observed = presentedRows(app)
+    checkEditedRows(observed, with: cold, expectedCount: expectedCount)
+    return observed
+  }
+
+  private func checkInsertion(_ shown: PresentedRows, title: String, before: PresentedRows) {
+    XCTAssertGreaterThanOrEqual(shown.identifiers.count, max(1, before.identifiers.count))
+    XCTAssertEqual(shown.titles, Array(([title] + before.titles).prefix(shown.identifiers.count)))
+    XCTAssertEqual(
+      Array(shown.identifiers.dropFirst()),
+      Array(before.identifiers.prefix(shown.identifiers.count - 1)))
+    XCTAssertEqual(Set(shown.identifiers).count, shown.titles.count)
+  }
+
+  private func checkEditedRows(
+    _ shown: PresentedRows, with expected: PresentedRows, expectedCount: Int
+  ) {
+    XCTAssertGreaterThanOrEqual(shown.identifiers.count, expectedCount)
+    XCTAssertLessThanOrEqual(shown.identifiers.count, expected.identifiers.count)
+    XCTAssertEqual(shown.identifiers.count, shown.titles.count)
+    XCTAssertEqual(shown.identifiers, Array(expected.identifiers.prefix(shown.identifiers.count)))
+    XCTAssertEqual(
+      shown.titles, Array(expected.titles.prefix(shown.titles.count)),
+      "the presented titles \(Self.unwritten)")
   }
 
   func testWaitedAdds() {
@@ -221,13 +367,17 @@ final class EditInput: XCTestCase {
       "Home did not background the app")
   }
 
-  private func save(_ app: XCUIApplication, from previous: String, to replacement: String) {
+  private func save(
+    _ app: XCUIApplication, from previous: String, to replacement: String,
+    countingRows: Bool = false
+  ) {
     let opened = row(app, previous)
     XCTAssertTrue(opened.waitForExistence(timeout: 4))
     opened.tap()
     let title = app.textFields["title"]
     XCTAssertTrue(title.waitForExistence(timeout: 4))
     XCTAssertEqual(title.value as? String, previous)
+    if countingRows { waitForValue(app.buttons["save"], "counting 3 rows") }
     title.tap()
     title.typeText(
       String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count) + replacement)
@@ -237,15 +387,27 @@ final class EditInput: XCTestCase {
   private func addOne(
     _ bundle: String, record: String, arguments: [String] = [], text: String = "x"
   ) -> XCUIApplication {
+    let app = launch(bundle, record: record, arguments: arguments)
+    add(app, text: text)
+    return app
+  }
+
+  private func launch(
+    _ bundle: String, record: String, arguments: [String] = []
+  ) -> XCUIApplication {
     let app = application(bundle)
     app.launchArguments = ["--tree", record, "--origin-edit"] + arguments
     app.launch()
     let draft = app.textFields["draft"]
     XCTAssertTrue(draft.waitForExistence(timeout: 10), "the new note field did not mount")
+    return app
+  }
+
+  private func add(_ app: XCUIApplication, text: String) {
+    let draft = app.textFields["draft"]
     draft.tap()
     draft.typeText(text)
     app.buttons["add"].tap()
-    return app
   }
 
   private func application(_ bundle: String) -> XCUIApplication {
@@ -258,16 +420,64 @@ final class EditInput: XCTestCase {
     app.descendants(matching: .any)["open-\(title)"].firstMatch
   }
 
+  /// One mounted row as automation reads it: its identifier, its open button's identifier and
+  /// accessibility label, the labels automation reads inside the button, and the title the
+  /// witness read from the UILabel painted inside the row (the button's value).
+  private struct MountedRow {
+    var row: String
+    var button: String
+    var label: String
+    var readback: [String]
+    var painted: String?
+  }
+
   private func presentedRows(_ app: XCUIApplication) -> PresentedRows {
-    func elements(_ prefix: String) -> [XCUIElement] {
+    presented(mountedRows(app))
+  }
+
+  private func mountedRows(_ app: XCUIApplication) -> [MountedRow] {
+    func elements(_ prefix: String) -> [(CGRect, XCUIElement)] {
       app.descendants(matching: .any).matching(
         NSPredicate(format: "identifier BEGINSWITH %@", prefix)
       ).allElementsBoundByIndex
+        .map { ($0.frame, $0) }
+        .sorted { $0.0.minY < $1.0.minY }
     }
-    // These fixture rows all start with the same title. The row and its button can be siblings.
-    return PresentedRows(
-      identifiers: elements("row-").map(\.identifier).sorted(),
-      titles: elements("open-").map(\.label).sorted())
+    let rows = elements("row-")
+    let buttons = elements("open-")
+    XCTAssertEqual(rows.count, buttons.count, "every mounted row needs an open button")
+    var mounted: [MountedRow] = []
+    for (rowFrame, row) in rows {
+      let matching = buttons.filter { rowFrame.contains(CGPoint(x: $0.0.midX, y: $0.0.midY)) }
+      XCTAssertEqual(matching.count, 1, "expected one button inside \(row.identifier)")
+      guard let (_, button) = matching.first else { continue }
+      mounted.append(
+        MountedRow(
+          row: row.identifier, button: button.identifier, label: button.label,
+          readback: button.staticTexts.allElementsBoundByIndex.map(\.label),
+          painted: button.value as? String))
+    }
+    return mounted
+  }
+
+  /// The rows' identifiers and painted titles, once each painted title is the one label
+  /// automation reads back, the button's label, and the title its open button is named for.
+  private func presented(_ mounted: [MountedRow]) -> PresentedRows {
+    for row in mounted {
+      XCTAssertEqual(
+        row.readback.count, 1, "expected one mounted UILabel inside \(row.row)")
+      let readback = row.readback.first ?? ""
+      XCTAssertEqual(
+        row.label, readback,
+        "button accessibility label differed from mounted UILabel in \(row.row)")
+      XCTAssertEqual(
+        row.painted, readback,
+        "the UILabel painted inside \(row.row) \(Self.unread)")
+      XCTAssertEqual(
+        row.button, "open-\(row.painted ?? "")",
+        "the open button inside \(row.row) \(Self.misnamed)")
+    }
+    return PresentedRows(identifiers: mounted.map(\.row), titles: mounted.map { $0.painted ?? "" })
   }
 
   private func waitForValue(_ element: XCUIElement, _ value: String, startsWith: Bool = false) {

@@ -8,7 +8,7 @@ builds = "The test drives the built CLI through standalone static bakes and read
 
 exclusive = ["build-directory"]
 
-gate = true
+gate = false
 
 paths = ["session/tests/build_why_standalone.rs", "session/host/src/build.rs", "cli/build.rs", "cli/src/build_why.rs", "cli/src/static_web.rs", "cli/tables/operations.toml", "web/src/build_record.rs", "web/src/lib.rs", "web/src/output.rs"]
 
