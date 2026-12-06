@@ -272,10 +272,14 @@ fn seeded_native_library_extraction_is_refused() {
 #[test]
 fn seeded_ledger_ceiling_off_its_step_is_refused() {
     let ledger = include_str!("../../ledger.toml");
-    crate::ledger::Ledger::read(ledger).unwrap();
-    let wrong_step = ledger.replacen("dex = 4096", "dex = 4097", 1);
+    let parsed = crate::ledger::Ledger::read(ledger).unwrap();
+    let dex = parsed.ceiling(Product::Hello).dex;
+    let wrong_step = ledger.replacen(&format!("dex = {dex}"), &format!("dex = {}", dex + 1), 1);
     let error = crate::ledger::Ledger::read(&wrong_step).err().unwrap();
-    assert!(error.contains("hello.dex ceiling 4097 B"), "{error}");
+    assert!(
+        error.contains(&format!("hello.dex ceiling {} B", dex + 1)),
+        "{error}"
+    );
     println!("seed refused: {error}");
 }
 

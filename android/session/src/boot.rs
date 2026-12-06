@@ -6,7 +6,7 @@ use exact_scene::text::{AxisOffer, Measurement, StyledPlatform};
 use exact_text::{bidi, linebreak};
 
 pub(crate) const ANDROID_BODY_FONT: f32 = 16.0;
-type AndroidEngine = CoreEngine<true, true, true, { u16::MAX }>;
+type AndroidEngine = CoreEngine<false, true, true, { u16::MAX }>;
 
 /// Build-selected `engine/core` links for an Android product.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +62,7 @@ impl Boot {
                 platform: Box::new(AndroidStyledPlatform(measure)),
                 column: StyleColumn::Material,
             };
-            let mut engine = AndroidEngine::selected(app.plan(), id, host, links.core_links())?;
+            let mut engine = AndroidEngine::product(app.plan(), id, host, links.core_links())?;
             engine.open("/").map_err(|why| why.to_string())?;
             Ok(engine)
         };

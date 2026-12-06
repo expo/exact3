@@ -1,25 +1,25 @@
 # Release APK bytes on arm64. Entry sizes are their stored ZIP payloads.
 # Signature is the APK signing block. ZIP overhead includes alignment and directory records.
 # Each ceiling rounds the measured part independently to a multiple of 4096 bytes.
-# Hello exceeds the 4613734 byte target in the native library.
+# Hello meets the 4613734 byte target in the native library.
 
 [hello.measured]
-apk = 6857050
-library = 6832280
-dex = 892
+apk = 2928986
+library = 2873920
+dex = 43988
 resources = 1231
 plan = 442
 signature = 4096
-zip_overhead = 18109
+zip_overhead = 5309
 
 [hello.ceiling]
-apk = 6860800
-library = 6836224
-dex = 4096
+apk = 2932736
+library = 2875392
+dex = 45056
 resources = 4096
 plan = 4096
 signature = 4096
-zip_overhead = 20480
+zip_overhead = 8192
 
 [reference.measured]
 apk = 8396

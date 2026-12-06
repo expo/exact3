@@ -116,10 +116,18 @@ public final class MainActivity extends android.app.Activity {{
     )
 }
 
-pub(crate) fn compile_activity(sdk: &Sdk, stage: &Path, product: Product) -> Result<()> {
+pub(crate) fn compile_activity(
+    workspace: &Path,
+    sdk: &Sdk,
+    stage: &Path,
+    product: Product,
+) -> Result<()> {
     let package = product.package();
     let (label, body) = match product {
-        Product::Hello => ("Hello", r#"System.loadLibrary("hello_android");"#),
+        Product::Hello => (
+            "Hello",
+            r#"dev.exact.core.ExactApplier.attach(this, "hello_android", "hello.plan");"#,
+        ),
         Product::Reference => (
             "Reference",
             r#"android.widget.TextView text = new android.widget.TextView(this);
@@ -175,21 +183,49 @@ pub(crate) fn compile_activity(sdk: &Sdk, stage: &Path, product: Product) -> Res
             ]),
         "link Android resources and manifest",
     )?;
-    run(
-        sdk.command(&sdk.javac)
-            .current_dir(stage)
-            .args(["--release", "8", "-classpath"])
-            .arg(&sdk.jar)
-            .arg("MainActivity.java"),
-        "compile the Java Activity",
+    let classes = stage.join("classes");
+    io(
+        fs::create_dir_all(&classes),
+        "create Java classes directory",
     )?;
-    run(
-        sdk.command(&sdk.d8)
-            .current_dir(stage)
-            .args(["--release", "--min-api", &MIN_SDK.to_string(), "--lib"])
-            .arg(&sdk.jar)
-            .args(["--output", ".", "MainActivity.class"]),
-        "compile classes.dex",
-    )?;
+    let mut javac = sdk.command(&sdk.javac);
+    javac
+        .current_dir(stage)
+        .args(["--release", "8", "-classpath"])
+        .arg(&sdk.jar)
+        .arg("-d")
+        .arg(&classes)
+        .arg("MainActivity.java");
+    if matches!(product, Product::Hello) {
+        let java_dir = workspace.join("android/session/java/dev/exact/core");
+        for file in ["ExactJni.java", "ExactControls.java", "ExactApplier.java"] {
+            javac.arg(java_dir.join(file));
+        }
+    }
+    run(&mut javac, "compile the Java Activity")?;
+    let mut class_files = Vec::new();
+    collect_classes(&classes, &mut class_files)?;
+    class_files.sort();
+    let mut d8 = sdk.command(&sdk.d8);
+    d8.current_dir(stage)
+        .args(["--release", "--min-api", &MIN_SDK.to_string(), "--lib"])
+        .arg(&sdk.jar)
+        .args(["--output", "."]);
+    for class_file in &class_files {
+        d8.arg(class_file);
+    }
+    run(&mut d8, "compile classes.dex")?;
+    Ok(())
+}
+
+fn collect_classes(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> Result<()> {
+    for entry in io(fs::read_dir(dir), "read compiled Java classes")? {
+        let path = io(entry, "read Java class directory entry")?.path();
+        if path.is_dir() {
+            collect_classes(&path, out)?;
+        } else if path.extension().and_then(|e| e.to_str()) == Some("class") {
+            out.push(path);
+        }
+    }
     Ok(())
 }

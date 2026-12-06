@@ -662,7 +662,11 @@ public final class ExactControls {
         } else {
             info.setParent(hostContainer);
         }
-        info.setBoundsInScreen(node.screenBounds);
+        int[] hostLoc = new int[2];
+        hostContainer.getLocationOnScreen(hostLoc);
+        Rect screenBounds = new Rect(node.screenBounds);
+        screenBounds.offset(hostLoc[0], hostLoc[1]);
+        info.setBoundsInScreen(screenBounds);
 
         String className = talkBackClassName(node.role);
         if (!className.isEmpty()) {

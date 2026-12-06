@@ -1,7 +1,10 @@
 package dev.exact.core;
 
+import android.app.Activity;
+import android.app.Application;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -9,12 +12,18 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.RenderNode;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.DisplayMetrics;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.EdgeEffect;
 import android.widget.FrameLayout;
 import android.widget.OverScroller;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -91,7 +100,7 @@ public final class ExactApplier {
     public static final int AUTHORED_BYTES = 16;
     public static final int FONT_BYTES = 8;
     public static final int ENTRY_BYTES = 40;
-    public static final int PAINT_BYTES = 88;
+    public static final int PAINT_BYTES = 92;
     public static final int PAINT_ORDER_BYTES = 24;
     public static final int TEXT_COLOUR_BYTES = 12;
     public static final int CLIP_RECT_BYTES = 20;
@@ -155,8 +164,8 @@ public final class ExactApplier {
         public int borderTopLight;
         public int borderTopDark;
         public float radiusTopLeft;
-        public int textColorLight = Color.BLACK;
-        public int textColorDark = Color.WHITE;
+        public int textColorLight;
+        public int textColorDark;
         public boolean hasClip;
         public float clipX;
         public float clipY;
@@ -270,12 +279,14 @@ public final class ExactApplier {
     private long engineWakeCount;
     private int pooledRecycles;
     private boolean darkMode;
+    private final int defaultTextColor;
 
     public ExactApplier(Context context, long sessionHandle, float density) {
         this.context = context;
         this.sessionHandle = sessionHandle;
         this.density = density > 0.0f ? density : 1.0f;
         this.darkMode = isNightMode(context);
+        this.defaultTextColor = resolveDefaultTextColor(context, this.darkMode);
         this.hostView = new ExactHostView(context, this);
         this.controls = new ExactControls(context, hostView);
         this.strokePaint.setStyle(Paint.Style.STROKE);
@@ -292,6 +303,107 @@ public final class ExactApplier {
                                 return false;
                             }
                         }));
+    }
+
+    /**
+     * Load the product's native library, boot a session from its bundled plan asset, attach the
+     * HWUI {@link ExactHostView} to {@code activity}, and tear down native handles on destroy.
+     */
+    public static ExactApplier attach(
+            final Activity activity, String libraryName, String planAsset) {
+        System.loadLibrary(libraryName);
+        byte[] planBytes = readAsset(activity, planAsset);
+        final long appHandle =
+                ExactJni.appCreate(
+                        planBytes,
+                        activity.getFilesDir().getAbsolutePath(),
+                        activity.getCacheDir().getAbsolutePath());
+        DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
+        float density = metrics.density > 0.0f ? metrics.density : 1.0f;
+        float widthPx = metrics.widthPixels > 0 ? (float) metrics.widthPixels : 390.0f * density;
+        float heightPx = metrics.heightPixels > 0 ? (float) metrics.heightPixels : 844.0f * density;
+        float fontScale = activity.getResources().getConfiguration().fontScale;
+        if (!(fontScale > 0.0f) || Float.isNaN(fontScale) || Float.isInfinite(fontScale)) {
+            fontScale = 1.0f;
+        }
+        int[] palette = resolveDynamicPalette(activity);
+        final Handler mainHandler = new Handler(Looper.getMainLooper());
+        final ExactApplier[] holder = new ExactApplier[1];
+        final boolean[] closed = new boolean[1];
+        Runnable wake =
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        mainHandler.post(
+                                new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (!closed[0] && holder[0] != null) {
+                                            holder[0].drainAndApply();
+                                        }
+                                    }
+                                });
+                    }
+                };
+        final long sessionHandle =
+                ExactJni.sessionCreate(
+                        appHandle, 1L, widthPx, heightPx, density, fontScale, palette, wake);
+        final ExactApplier applier = new ExactApplier(activity, sessionHandle, density);
+        holder[0] = applier;
+        activity.setContentView(applier.getHostView());
+        activity.registerActivityLifecycleCallbacks(
+                new Application.ActivityLifecycleCallbacks() {
+                    @Override
+                    public void onActivityCreated(Activity a, Bundle savedInstanceState) {}
+
+                    @Override
+                    public void onActivityStarted(Activity a) {}
+
+                    @Override
+                    public void onActivityResumed(Activity a) {}
+
+                    @Override
+                    public void onActivityPaused(Activity a) {}
+
+                    @Override
+                    public void onActivityStopped(Activity a) {}
+
+                    @Override
+                    public void onActivitySaveInstanceState(Activity a, Bundle outState) {}
+
+                    @Override
+                    public void onActivityDestroyed(Activity a) {
+                        if (a != activity || closed[0]) {
+                            return;
+                        }
+                        closed[0] = true;
+                        activity.unregisterActivityLifecycleCallbacks(this);
+                        applier.destroy();
+                        ExactJni.sessionDestroy(sessionHandle);
+                        ExactJni.appDestroy(appHandle);
+                    }
+                });
+        applier.drainAndApply();
+        return applier;
+    }
+
+    private static byte[] readAsset(Context context, String assetName) {
+        try {
+            InputStream input = context.getAssets().open(assetName);
+            try {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] chunk = new byte[4096];
+                int read;
+                while ((read = input.read(chunk)) != -1) {
+                    out.write(chunk, 0, read);
+                }
+                return out.toByteArray();
+            } finally {
+                input.close();
+            }
+        } catch (IOException ex) {
+            throw new IllegalStateException("read bundled plan asset " + assetName, ex);
+        }
     }
 
     public View getHostView() {
@@ -382,6 +494,16 @@ public final class ExactApplier {
     private static boolean isNightMode(Context context) {
         Configuration cfg = context.getResources().getConfiguration();
         return (cfg.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private static int resolveDefaultTextColor(Context context, boolean darkMode) {
+        int fallback = darkMode ? Color.WHITE : Color.BLACK;
+        TypedArray attrs = context.obtainStyledAttributes(new int[] {android.R.attr.textColorPrimary});
+        try {
+            return attrs.getColor(0, fallback);
+        } finally {
+            attrs.recycle();
+        }
     }
 
     /**
@@ -665,7 +787,7 @@ public final class ExactApplier {
                 node.borderTop = buf.getFloat(base + 12);
                 node.borderTopLight = buf.getInt(base + 16);
                 node.borderTopDark = buf.getInt(base + 20);
-                node.radiusTopLeft = buf.getFloat(base + 56);
+                node.radiusTopLeft = buf.getFloat(base + 60);
             }
         }
     }
@@ -867,9 +989,9 @@ public final class ExactApplier {
         // 3. Text run drawing.
         if (!node.text.isEmpty() && node.kind != KIND_FIELD) {
             int tc = darkMode ? node.textColorDark : node.textColorLight;
-            textPaint.setColor(tc == 0 ? (darkMode ? Color.WHITE : Color.BLACK) : tc);
+            textPaint.setColor(tc == 0 ? defaultTextColor : tc);
             textPaint.setTextSize(node.fontSize * density);
-            canvas.drawText(node.text, 0.0f, node.fontSize * density * 0.8f, textPaint);
+            canvas.drawText(node.text, 0.0f, -textPaint.ascent(), textPaint);
         }
     }
 
