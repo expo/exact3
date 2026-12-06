@@ -1,5 +1,4 @@
-// A gate the compiler writes as an equality between a number and a string: an id of numbers
-// returned as an id of strings. The machine traps on it, so every `Open` is refused.
+// Returning the number ID as a string ID converts its carrier before comparison.
 shape Note
   id: string
 

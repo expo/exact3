@@ -1055,6 +1055,7 @@ mod tests {
             kind: ModuleKind::Send,
             options: vec![Field {
                 name: "items".into(),
+                default: None,
                 ty: TypeExpr::List(Box::new(TypeExpr::Named("Item".into(), span)), span),
                 span,
             }],

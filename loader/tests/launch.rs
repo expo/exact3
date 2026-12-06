@@ -518,7 +518,7 @@ fn launch_rows_equal_what_open_asks_on_the_fixtures() {
         seed_a_templated_header_row_is_refused,
         seed_a_state_gated_row_is_refused,
         refusals_are_named_and_the_admitted_row_is_asked,
-        an_equality_of_two_kinds_derives_no_row,
+        converted_ids_derive_no_row,
         a_parameter_equal_to_the_route_name_is_skipped,
         seed_a_duplicated_row_is_refused,
         seed_a_row_with_another_source_is_refused,
@@ -795,23 +795,19 @@ fn refusals_are_named_and_the_admitted_row_is_asked(walk: &Walk) {
     assert_eq!(table.lines.iter().filter(|l| item(&l.1)).count(), 8);
 }
 
-/// The compiler writes `seven() != parseId("7")` as a number against a string, which the
-/// machine traps on, refusing `Open`; the reader derives no row for it.
-fn an_equality_of_two_kinds_derives_no_row(walk: &Walk) {
+/// The function result converts the number ID to its declared string carrier.
+/// Open compares equal IDs and issues no request. The static reader leaves the
+/// conversion to the runner.
+fn converted_ids_derive_no_row(walk: &Walk) {
     let kinds = walk.app("kinds");
     let set = LaunchSet::<String>::derive(&kinds.plan);
-    let refused = [(
-        "kinds".to_string(),
-        "compares values of different kinds",
-        None,
-    )];
-    assert_eq!((set.rows, set.refused), (vec![], refused.to_vec()));
-    let at = kinds.at.iter().find(|(u, _)| u == "/").unwrap();
-    let why = at.1.as_ref().unwrap_err();
-    assert!(
-        why.contains("TypeMismatch") && why.contains("\"kinds\" gate"),
-        "{why}"
-    );
+    assert!(set.rows.is_empty());
+    assert_eq!(set.refused, [("kinds".to_string(), "computed", None)]);
+    let (_, opened) = kinds.at.iter().find(|(u, _)| u == "/").unwrap();
+    assert!(opened
+        .as_ref()
+        .expect("the ID comparison is valid")
+        .is_empty());
 }
 
 /// A plan whose one root `GET` is gated on `a op b`; `"param"` reads the top entry's path

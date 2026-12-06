@@ -424,7 +424,7 @@ def exec (size : Nat) (env : Env) (i : Instr) (m : Machine) : Out :=
   | .dropLocal =>
     match m.cbs with
     | c :: _ =>
-      if m.locals.length ≤ c.base + 2 then .error .malformed
+      if m.locals.length ≤ c.base + (if c.fold then 3 else 2) then .error .malformed
       else .ok (.run { m with pc := m.pc + 1, locals := m.locals.dropLast })
     | [] =>
       if m.locals.isEmpty then .error .stackUnderflow
@@ -464,7 +464,7 @@ def exec (size : Nat) (env : Env) (i : Instr) (m : Machine) : Out :=
                  start := m.pc + 1, stop, cur := x, idx := 0, rest, out := [],
                  base := m.locals.length, caller := s } :: m.cbs })
     | _ => .error (.typeMismatch "Fold")
-  | .parseJson _ =>
+  | .parseJson _ => do
     let (v, _) ← pop1 m.stack
     match v with
     | .str _ => .error (.unsupported "ParseJson")
@@ -491,19 +491,19 @@ def bodyEnd (c : Callback) (cbs : List Callback) (m : Machine) : Out :=
                            cbs := { c with cur := x, idx := c.idx + 1, rest, acc := Option.some v } :: cbs })
       | [] => .ok (.run { m with pc := c.stop, stack := v :: c.caller, locals, cbs })
     else
-    let kept ← if c.filter then
-        match v with
-        | .bool true => pure [c.cur]
-        | .bool false => pure []
-        | _ => .error (.typeMismatch "Filter")
-      else pure [v]
-    let out := c.out ++ kept
-    match c.rest with
-    | x :: rest =>
-      .ok (.run { m with pc := c.start, stack := [],
-                         locals := locals ++ [x, .num (F64.ofNat (c.idx + 1))],
-                         cbs := { c with cur := x, idx := c.idx + 1, rest, out } :: cbs })
-    | [] => .ok (.run { m with pc := c.stop, stack := .list out :: c.caller, locals, cbs })
+      let kept ← if c.filter then
+          match v with
+          | .bool true => pure [c.cur]
+          | .bool false => pure []
+          | _ => .error (.typeMismatch "Filter")
+        else pure [v]
+      let out := c.out ++ kept
+      match c.rest with
+      | x :: rest =>
+        .ok (.run { m with pc := c.start, stack := [],
+                           locals := locals ++ [x, .num (F64.ofNat (c.idx + 1))],
+                           cbs := { c with cur := x, idx := c.idx + 1, rest, out } :: cbs })
+      | [] => .ok (.run { m with pc := c.stop, stack := .list out :: c.caller, locals, cbs })
   | _ => .error .malformed
 
 /-- One iteration of the runner's loop. -/
