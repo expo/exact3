@@ -170,6 +170,7 @@ grow = [
   [41, "Unify Apple origin Product and Registry::Origin across selected write-stamp/clock entries and account-scoped envelopes after merging main."],
   [9, "Add test-only Product::as_flat helper in apple/origin for feature-independent flat startup tests."],
   [104, "Build image-capable core Apple products without companion archives, expose core snapshot image lookups, and wire core viewport/native/back-guard entries."],
+  [1, "Emit exact_session_dismiss_modal link alias in captured_inputs.rs."],
 ]
 
 [[piece]]
@@ -261,6 +262,7 @@ grow = [
   [26, "Preserve selected write-stamp capture entry across generic OriginSource and Collecting after merging main."],
   [4, "Keep notebook_write_stamps check behind Projected links so flat origin startup does not link projected_order."],
   [295, "Admit light-dark literals, intrinsic virtualized list rows, and image nodes in core plans, add incremental stacking retention and scroll quiet-interval queries, and add the exact-core-link CLI."],
+  [34, "Account for engine/core-link CLI binary source lines in engine piece ceiling."],
 ]
 
 [[piece]]

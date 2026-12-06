@@ -425,6 +425,68 @@ class ExactActivity : Activity() {
         }
     }
 
+    private fun isOccludedByLaterSibling(
+        chain: IntArray,
+        depth: Int,
+        l: Float,
+        t: Float,
+        r: Float,
+        b: Float,
+    ): Boolean {
+        var ox = 0f
+        var oy = 0f
+        for (i in depth - 1 downTo 0) {
+            val childId = chain[i]
+            val siblings = if (i == depth - 1) scene.roots else (scene.nodes[chain[i + 1]]?.children ?: continue)
+            var seen = false
+            for (sib in siblings) {
+                if (sib == childId) {
+                    seen = true
+                    continue
+                }
+                if (seen && subtreeCovers(sib, ox, oy, l, t, r, b, 0)) return true
+            }
+            val cur = scene.nodes[childId] ?: return false
+            ox += cur.x
+            oy += cur.y - if (cur.isScrollable) cur.scrollY else 0f
+        }
+        return false
+    }
+
+    private fun subtreeCovers(
+        id: Int,
+        ox: Float,
+        oy: Float,
+        l: Float,
+        t: Float,
+        r: Float,
+        b: Float,
+        depth: Int,
+    ): Boolean {
+        val n = scene.nodes[id] ?: return false
+        if (n.inert || n.opacity <= 0f || n.width <= 0f || n.height <= 0f) return false
+        val nl = ox + n.x
+        val nt = oy + n.y
+        val nr = nl + n.width
+        val nb = nt + n.height
+        if (nr <= l || nb <= t || nl >= r || nt >= b) return false
+        if (((n.bgColor ushr 24) and 0xFF) >= 0xF0 &&
+            n.opacity >= 0.99f &&
+            nl <= l + 1f &&
+            nt <= t + 1f &&
+            nr >= r - 1f &&
+            nb >= b - 1f
+        ) {
+            return true
+        }
+        if (depth >= 4) return false
+        val cy = nt - if (n.isScrollable) n.scrollY else 0f
+        for (c in n.children) {
+            if (subtreeCovers(c, nl, cy, l, t, r, b, depth + 1)) return true
+        }
+        return false
+    }
+
     /**
      * Synchronize only live editable nodes (`O(#editable * depth)`) and skip View layout/drawable
      * mutations when geometry and visual properties are unchanged.
@@ -441,9 +503,11 @@ class ExactActivity : Activity() {
             var absX = node.x
             var absY = node.y
             var hidden = false
+            val chain = IntArray(64)
+            var depth = 0
+            chain[depth++] = id
             var pid = node.parentId
-            var steps = 0
-            while (pid != 0 && steps < 64) {
+            while (pid != 0 && depth < 64) {
                 val p = scene.nodes[pid]
                 if (p == null || p.inert || p.opacity <= 0f) {
                     hidden = true
@@ -451,8 +515,11 @@ class ExactActivity : Activity() {
                 }
                 absX += p.x
                 absY += p.y - if (p.isScrollable) p.scrollY else 0f
+                chain[depth++] = pid
                 pid = p.parentId
-                steps++
+            }
+            if (!hidden && isOccludedByLaterSibling(chain, depth, absX, absY, absX + node.width, absY + node.height)) {
+                hidden = true
             }
             if (hidden) continue
 

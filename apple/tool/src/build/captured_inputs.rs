@@ -109,6 +109,7 @@ impl CapturedInputs {
         emit(true, "open", "bool", "void *, const uint8_t *, size_t");
         emit(true, "resize", "bool", "void *, float, float, float");
         emit(true, "back", "bool", "void *");
+        emit(true, "dismiss_modal", "bool", "void *, uint64_t, uint32_t");
         emit(true, "run", "bool", "void *");
         emit(true, "take", "void *", "void *");
         emit(true, "free", "void", "void *");
