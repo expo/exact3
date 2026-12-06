@@ -1051,7 +1051,7 @@ fn review_native_opacity_keeps_both_signed_zero_alternatives() {
 
 #[cfg(exact_native)]
 #[test]
-fn review_close_refuses_an_id_that_resolves_to_an_ordinary_view() {
+fn review_close_resolves_an_id_to_the_first_matching_view() {
     let ordinary = "      view id=\"notice\" testId=\"ordinary\"\n";
     let alert = r#"      view id="notice" role="alertdialog" testId="alert"
         button command="close" commandfor="notice" testId="close"
@@ -1073,20 +1073,15 @@ fn review_close_refuses_an_id_that_resolves_to_an_ordinary_view() {
         .unwrap();
         check(&mut reference_host(&plan).unwrap(), expected);
         let missing = exact_core_link::admit(&plan).unwrap().missing;
-        if expected == "ordinary" {
-            assert_eq!(missing.get("prop.commandfor"), Some(&1), "{missing:?}");
-            assert!(CoreEngine::new(&plan, 7, measured()).is_err());
-        } else {
-            assert!(missing.is_empty(), "{missing:?}");
-            let (mut core, _) = hosts(&plan, false).unwrap();
-            check(&mut core, expected);
-        }
+        assert!(missing.is_empty(), "{missing:?}");
+        let (mut core, _) = hosts(&plan, false).unwrap();
+        check(&mut core, expected);
     }
 }
 
 #[cfg(exact_native)]
 #[test]
-fn review_close_refuses_an_alert_repeated_by_a_keyed_loop() {
+fn review_close_resolves_an_alert_repeated_by_a_keyed_loop() {
     let source = r#"component App
   state rows = ["a", "b"]
   view
@@ -1099,22 +1094,25 @@ fn review_close_refuses_an_alert_repeated_by_a_keyed_loop() {
     let marker = "      for row in rows key=row\n";
     assert_eq!(source.matches(marker).count(), 1);
     let plan = contract::compile(source).unwrap();
-    // The reference host resolves every instance's close to the first mounted alert.
-    let mut reference = reference_host(&plan).unwrap();
-    reference.engine.open("/").unwrap();
-    assert_eq!(reference.receive().unwrap(), Some(Verdict::Accepted));
-    let first = generated::find(&mut reference, "alert").unwrap();
-    let tables = reference.scene.tables();
-    let targets: Vec<_> = tables
-        .sides
-        .invocations
-        .values()
-        .map(|p| p.0.target)
-        .collect();
-    assert_eq!(targets, [first, first]);
+    fn check_repeated(host: &mut Host<impl Engine + Deadlines>) {
+        host.engine.open("/").unwrap();
+        assert_eq!(host.receive().unwrap(), Some(Verdict::Accepted));
+        let first = generated::find(host, "alert").unwrap();
+        let tables = host.scene.tables();
+        let targets: Vec<_> = tables
+            .sides
+            .invocations
+            .values()
+            .map(|p| p.0.target)
+            .collect();
+        assert_eq!(targets, [first, first]);
+    }
+    // Both hosts resolve every instance's close to the first mounted alert.
+    check_repeated(&mut reference_host(&plan).unwrap());
     let missing = exact_core_link::admit(&plan).unwrap().missing;
-    assert_eq!(missing.get("prop.commandfor"), Some(&1), "{missing:?}");
-    assert!(CoreEngine::new(&plan, 7, measured()).is_err());
+    assert!(missing.is_empty(), "{missing:?}");
+    let (mut core, _) = hosts(&plan, false).unwrap();
+    check_repeated(&mut core);
     // A conditional arm holds one live instance, so the same alert is admitted there.
     let single = contract::compile(&source.replace(marker, "      if true\n")).unwrap();
     let missing = exact_core_link::admit(&single).unwrap().missing;

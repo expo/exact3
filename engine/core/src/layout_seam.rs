@@ -384,10 +384,12 @@ pub enum LayoutKind {
     Link,
     /// A replaced image box whose natural size and ratio enter layout when known.
     Image,
+    /// A native modal dialog laid out out-of-flow in its own viewport containing block.
+    Dialog,
 }
 impl LayoutKind {
     /// Every kind a plan or a wire can mount, in wire order.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Container,
         Self::Text,
         Self::Field,
@@ -401,6 +403,7 @@ impl LayoutKind {
         Self::Metadata,
         Self::Link,
         Self::Image,
+        Self::Dialog,
     ];
     pub fn is_text(self) -> bool {
         matches!(
@@ -1021,7 +1024,19 @@ impl LayoutSeam {
             }
         }
         if let Some(d) = driver.as_mut() {
-            d.place_before(id, parent, before)?;
+            let mut next = before;
+            while let Some(b) = next {
+                if self
+                    .rows
+                    .get(b)
+                    .is_some_and(|r| r.kind == LayoutKind::Dialog)
+                {
+                    next = self.rows.get(b).and_then(|r| r.next);
+                } else {
+                    break;
+                }
+            }
+            d.place_before(id, parent, next)?;
         }
         self.needs_flush = true;
         Ok(())

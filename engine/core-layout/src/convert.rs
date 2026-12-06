@@ -211,6 +211,9 @@ impl CoreLayoutDriver {
                 out.min_size[0] = LengthValue::Px(0.);
             }
         }
+        if kind == LayoutKind::Dialog {
+            self.apply_dialog_style(&mut out);
+        }
         Ok(out)
     }
 }

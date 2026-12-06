@@ -154,6 +154,8 @@ pub struct CoreEngine<
     /// flight, for the development counters.
     #[cfg(exact_native)]
     held: (u64, u64),
+    #[cfg(exact_native)]
+    native_decision: exact_scene::NativeDecision,
     #[cfg(test)]
     seed: Seed,
     /// Where set, each revision built from a delta's rows is compared with the revision the
@@ -223,154 +225,6 @@ pub struct HostInputs {
     pub viewport: Viewport,
     pub platform: Box<dyn exact_scene::text::StyledPlatform>,
     pub column: exact_core_plan::StyleColumn,
-}
-
-/// The run style of a measured text before its own rows: the kernel's initial run style,
-/// written out because building it from the style rows links the whole row table.
-#[cfg(not(exact_core_no_std))]
-fn measure_style() -> exact_kernel::TextStyle {
-    exact_kernel::TextStyle {
-        font_size: 16.,
-        font_weight: 400,
-        font_style: Default::default(),
-        font_stretch: 100.,
-        font_variations: Default::default(),
-        font_optical_sizing: Default::default(),
-        font_family: 0,
-        line_height: None,
-        letter_spacing: 0.,
-        font_variant_numeric: 0,
-        font_variant_ligatures: 0,
-        font_features: Default::default(),
-        bold_text: false,
-    }
-}
-
-/// The paragraph of a measured text before its own rows: the kernel's initial paragraph,
-/// with `strut` as its strut.
-#[cfg(not(exact_core_no_std))]
-fn measure_paragraph(strut: exact_kernel::TextStyle) -> exact_kernel::text::Paragraph {
-    exact_kernel::text::Paragraph {
-        markup: Default::default(),
-        strut,
-        direction: Default::default(),
-        text_align: exact_kernel::TextAlign::Left,
-        line_clamp: 0,
-        text_overflow: Default::default(),
-        overflow_wrap: Default::default(),
-        white_space: Default::default(),
-        text_wrap_style: Default::default(),
-        text_indent: 0.,
-        hyphens: Default::default(),
-        text_box_trim: Default::default(),
-        text_box_edge: Default::default(),
-    }
-}
-
-#[cfg(not(exact_core_no_std))]
-fn field_white_space(field: bool, authored: exact_kernel::WhiteSpace) -> exact_kernel::WhiteSpace {
-    if field && !authored.model().preserves() {
-        exact_kernel::WhiteSpace::PreWrap
-    } else {
-        authored
-    }
-}
-
-/// The kernel's request for one run of resolved text: the size, effective weight and line
-/// height the core resolved, on the default style.
-#[cfg(not(exact_core_no_std))]
-fn measure_points(
-    platform: Box<dyn exact_scene::text::StyledPlatform>,
-) -> exact_core::layout_seam::MeasurePoints {
-    use exact_kernel::{text::Paragraph, AxisOffer, TextMeasureRequest, TextRun, TextStyle};
-    let base = measure_style();
-    let plain = measure_paragraph(base);
-    alloc::rc::Rc::new(move |r: &exact_core::layout_seam::TextRequest<'_>| {
-        let style = TextStyle {
-            font_size: r.size,
-            font_weight: r.weight,
-            font_style: exact_kernel::FontStyle::from_wire(r.face.slant).unwrap_or_default(),
-            font_family: r.face.family,
-            font_variant_numeric: r.face.numeric,
-            line_height: r.leading,
-            letter_spacing: f32::from_bits(r.typography.spacing),
-            ..base
-        };
-        let direction = match r.direction {
-            exact_core_plan::Direction::Ltr => exact_kernel::Direction::Ltr,
-            exact_core_plan::Direction::Rtl => exact_kernel::Direction::Rtl,
-        };
-        let alignment = r
-            .alignment
-            .checked_sub(1)
-            .and_then(exact_kernel::TextAlign::from_wire)
-            .unwrap_or(exact_kernel::TextAlign::Start);
-        let runs = [TextRun::new(r.text, style)];
-        let m = platform.measure(&TextMeasureRequest {
-            runs: &runs,
-            paragraph: Paragraph {
-                strut: style,
-                direction,
-                text_align: alignment.physical(direction),
-                line_clamp: r.typography.clamp,
-                text_overflow: if r.typography.overflow != 0 {
-                    exact_kernel::TextOverflow::from_wire(r.typography.overflow).unwrap_or_default()
-                } else if r.text_overflow == 1 {
-                    exact_kernel::TextOverflow::Ellipsis
-                } else {
-                    plain.text_overflow
-                },
-                white_space: field_white_space(
-                    r.field,
-                    if r.typography.whitespace != 0 {
-                        exact_kernel::WhiteSpace::from_wire(r.typography.whitespace)
-                            .unwrap_or_default()
-                    } else {
-                        match r.white_space {
-                            1 => exact_kernel::WhiteSpace::Nowrap,
-                            2 => exact_kernel::WhiteSpace::Pre,
-                            3 => exact_kernel::WhiteSpace::PreWrap,
-                            4 => exact_kernel::WhiteSpace::PreLine,
-                            _ => plain.white_space,
-                        }
-                    },
-                ),
-                ..plain
-            },
-            width: if r.min_content {
-                AxisOffer::MinContent
-            } else if r.width.is_finite() {
-                AxisOffer::Definite(r.width)
-            } else {
-                AxisOffer::MaxContent
-            },
-            height: AxisOffer::MaxContent,
-            exclusions: &[],
-            atoms: Default::default(),
-        });
-        [m.width, m.height, m.baseline]
-    })
-}
-
-#[cfg(exact_core_no_std)]
-fn measure_points(
-    platform: Box<dyn exact_scene::text::StyledPlatform>,
-) -> exact_core::layout_seam::MeasurePoints {
-    use exact_scene::text::{AxisOffer, Measurement, ResolvedStyle, TextRun};
-    alloc::rc::Rc::new(move |r: &exact_core::layout_seam::TextRequest<'_>| {
-        let runs = [TextRun::new(r.text, ResolvedStyle { font_size: r.size })];
-        let m = platform.measure(&Measurement {
-            runs: &runs,
-            width: if r.min_content {
-                AxisOffer::MinContent
-            } else if r.width.is_finite() {
-                AxisOffer::Definite(r.width)
-            } else {
-                AxisOffer::MaxContent
-            },
-        });
-        [m.width, m.height, m.baseline]
-    })
 }
 
 /// The room a turn list keeps after a host forgets turns: what it holds, and at least as
@@ -506,7 +360,7 @@ where
             insets: [0; 4],
             body: sample.1,
             links,
-            measure: measure_points(host.platform),
+            measure: viewport::measure_points(host.platform),
             column,
             session: None,
             closed: None,
@@ -528,6 +382,8 @@ where
             publication: Default::default(),
             #[cfg(exact_native)]
             held: (0, 0),
+            #[cfg(exact_native)]
+            native_decision: exact_scene::NativeDecision::default(),
             #[cfg(test)]
             seed: Seed::None,
             #[cfg(test)]
@@ -1417,10 +1273,10 @@ mod initial_tests {
     /// What a product writes out instead of linking is what the kernel answers.
     #[test]
     fn the_written_initial_values_are_the_kernels() {
-        let base = super::measure_style();
+        let base = super::viewport::measure_style();
         assert_eq!(base, TextStyle::from_style(&Default::default()));
         assert_eq!(
-            super::measure_paragraph(base),
+            super::viewport::measure_paragraph(base),
             Paragraph::from_style(&Default::default())
         );
         assert_eq!(
@@ -1433,10 +1289,10 @@ mod initial_tests {
     #[test]
     fn a_changed_initial_value_is_refused() {
         let kernel = TextStyle::from_style(&Default::default());
-        let mut base = super::measure_style();
+        let mut base = super::viewport::measure_style();
         base.font_stretch += 1.;
         assert_ne!(base, kernel);
-        let mut plain = super::measure_paragraph(kernel);
+        let mut plain = super::viewport::measure_paragraph(kernel);
         plain.line_clamp += 1;
         assert_ne!(plain, Paragraph::from_style(&Default::default()));
     }

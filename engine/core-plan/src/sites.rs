@@ -95,6 +95,15 @@ pub(super) fn literal_prop(p: &Plan, node: &exact_plan::NodesRow, prop: PropId) 
 pub fn button_box(p: &Plan, n: &exact_plan::NodesRow) -> bool {
     n.node_type == NodeType::Pressable as u8 && literal_prop(p, n, PropId::Href).is_none()
 }
+#[cfg(exact_native)]
+pub(super) fn dialog_block(p: &Plan, n: &exact_plan::NodesRow) -> bool {
+    n.node_type == NodeType::View as u8
+        && literal_prop(p, n, PropId::SemanticTag).is_some_and(|id| p.str(id) == "dialog")
+}
+#[cfg(not(exact_native))]
+pub(super) fn dialog_block(_p: &Plan, _n: &exact_plan::NodesRow) -> bool {
+    false
+}
 pub(super) fn button(p: &Plan, n: &exact_plan::NodesRow) -> bool {
     n.node_type == NodeType::Control as u8
         && literal_prop(p, n, PropId::Type).is_some_and(|id| p.str(id) == "button")
@@ -243,6 +252,9 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
     }
     if crate::sites::button_box(p, n) {
         return Some(LayoutKind::ButtonBox);
+    }
+    if crate::sites::dialog_block(p, n) {
+        return Some(LayoutKind::Dialog);
     }
     let key = super::ordinal("node", catalog::NODES, n.node_type.into());
     let rule = crate::support::lookup(&key)

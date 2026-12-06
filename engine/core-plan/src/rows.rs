@@ -19,8 +19,6 @@ pub(crate) struct Rows<'a, L> {
     pub(crate) viewport: bool,
     /// The terminal surface resource and completion have rows.
     pub(crate) terminal_surface: bool,
-    /// Terminal style column is selected (LLP 1211).
-    pub(crate) terminal: bool,
 }
 
 impl<L: Fn(&str) -> Option<Lower>> Rows<'_, L> {
@@ -29,7 +27,6 @@ impl<L: Fn(&str) -> Option<Lower>> Rows<'_, L> {
     #[inline(never)]
     pub(crate) fn count(&mut self, key: String, n: usize) {
         let supported = match key.strip_prefix("opcode.") {
-            Some("Command") => self.terminal && (self.opcodes)("Command"),
             Some(name) => (self.opcodes)(name),
             None => {
                 (self.lookup)(&key).is_some()

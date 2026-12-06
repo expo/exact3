@@ -228,6 +228,7 @@ where
             Event::Native {
                 target,
                 kind: exact_scene::NativeEvent::Navigate,
+                request,
                 value,
                 ..
             } => {
@@ -237,12 +238,33 @@ where
                 let session = self.session.as_ref().expect("displayed document");
                 let reader = session.reader();
                 let kind = exact_plan::EventKind::Navigate;
-                if let Some(id) = reader.ancestor(id, |i| session.handler(i, kind).is_some()) {
-                    let payload = Some(Value::str(value));
-                    return self.deliver_action(id, kind, payload, writes);
+                let verdict =
+                    if let Some(id) = reader.ancestor(id, |i| session.handler(i, kind).is_some()) {
+                        let payload = Some(Value::str(value));
+                        self.deliver_action(id, kind, payload, writes)
+                    } else {
+                        self.go(value, writes)
+                    };
+                if verdict == Verdict::Accepted {
+                    self.native_decision = exact_scene::NativeDecision::new(
+                        *request,
+                        target.node,
+                        target.generation,
+                        0,
+                    );
                 }
-                self.go(value, writes)
+                verdict
             }
+            #[cfg(exact_native)]
+            Event::Native {
+                target,
+                kind:
+                    kind @ (exact_scene::NativeEvent::Activate
+                    | exact_scene::NativeEvent::Close
+                    | exact_scene::NativeEvent::RequestClose),
+                request,
+                ..
+            } => self.dispatch_native_dialog(*target, *kind, *request, writes),
             #[cfg(all(exact_native, exact_canvas_field_events))]
             Event::Native {
                 target,
@@ -277,6 +299,91 @@ where
             #[cfg(exact_native)]
             Event::Submit { .. } => Verdict::AppRefused,
         }
+    }
+
+    #[cfg(exact_native)]
+    fn dispatch_native_dialog(
+        &mut self,
+        target: Target,
+        kind: exact_scene::NativeEvent,
+        request: u64,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let id = if kind == exact_scene::NativeEvent::Activate {
+            self.displayed(target, |scene, t| {
+                t.revision != 0 && scene.accepts_target(t)
+            })
+        } else {
+            self.navigable(target)
+        };
+        let Some(id) = id else {
+            return Verdict::Dropped;
+        };
+        let (verdict, allowed) = match kind {
+            exact_scene::NativeEvent::Activate => {
+                let event = exact_plan::EventKind::Press;
+                let has = self
+                    .session
+                    .as_ref()
+                    .expect("displayed document")
+                    .handler(id, event)
+                    .is_some();
+                let verdict = if has {
+                    self.deliver_action(id, event, None, writes)
+                } else {
+                    Verdict::Accepted
+                };
+                (verdict, false)
+            }
+            exact_scene::NativeEvent::Close => {
+                let event = exact_plan::EventKind::Close;
+                let has = self
+                    .session
+                    .as_ref()
+                    .expect("displayed document")
+                    .handler(id, event)
+                    .is_some();
+                let verdict = if has {
+                    self.deliver_action(id, event, None, writes)
+                } else {
+                    Verdict::Accepted
+                };
+                (verdict, false)
+            }
+            exact_scene::NativeEvent::RequestClose => {
+                let session = self.session.as_mut().expect("displayed document");
+                if !session.drain_commands().is_empty() {
+                    self.refused.push((
+                        self.recorded(),
+                        refusal::Reason::Named("native.unhandled-commands"),
+                    ));
+                    return Verdict::CommitRefused;
+                }
+                let event = exact_plan::EventKind::Cancel;
+                let has = session.handler(id, event).is_some();
+                let verdict = if has {
+                    self.deliver_action(id, event, None, writes)
+                } else {
+                    Verdict::Accepted
+                };
+                let commands = self
+                    .session
+                    .as_mut()
+                    .expect("displayed document")
+                    .drain_commands();
+                (verdict, commands.is_empty())
+            }
+            _ => return Verdict::Dropped,
+        };
+        if verdict == Verdict::Accepted {
+            self.native_decision = exact_scene::NativeDecision::new(
+                request,
+                target.node,
+                target.generation,
+                u32::from(allowed),
+            );
+        }
+        verdict
     }
 
     pub(super) fn deliver_action(
@@ -368,7 +475,7 @@ where
 
     #[cfg(exact_native)]
     pub fn native_decision(&self) -> exact_scene::NativeDecision {
-        exact_scene::NativeDecision::default()
+        self.native_decision
     }
 
     #[cfg(exact_native)]

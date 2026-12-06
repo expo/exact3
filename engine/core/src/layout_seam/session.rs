@@ -209,6 +209,10 @@ impl Turn<'_> {
     pub(crate) fn pressable_link(&mut self, id: SlotId, linked: bool) -> Result<(), CoreFault> {
         self.change_kind(id, LayoutKind::ButtonBox, LayoutKind::Link, linked)
     }
+    /// Switch a container between ordinary flow and an out-of-flow modal dialog block.
+    pub fn dialog_block(&mut self, id: SlotId, modal: bool) -> Result<(), CoreFault> {
+        self.change_kind(id, LayoutKind::Container, LayoutKind::Dialog, modal)
+    }
     pub fn set_intrinsic_size(
         &mut self,
         id: SlotId,

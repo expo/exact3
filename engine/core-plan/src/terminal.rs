@@ -24,13 +24,9 @@ pub(crate) fn style(key: &str) -> Option<Lower> {
 pub(crate) fn lookup(key: &str) -> Option<Lower> {
     style(key).or_else(|| match key {
         "handlers.event.key"
-        | "handlers.event.cancel"
-        | "command.showModal"
-        | "command.close"
         | "command.openURL"
         | "command.scrollIntoView"
         | "command.scrollBy"
-        | "command.focus"
         | "layout.image-paint-order"
         | "layout.positioned-paint-order"
         | "value.prop.href" => Some(Lower::Metadata),

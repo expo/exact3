@@ -1018,7 +1018,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                         decoration: extended.map_or(0, |row| row.decoration.into()),
                         slant: text.face.slant.into(),
                         numeric: text.face.numeric.into(),
-                        whitespace: field_white_space(
+                        whitespace: crate::viewport::field_white_space(
                             site.node_type == NodeType::TextInput as u8,
                             whitespace,
                         ) as u32,

@@ -155,6 +155,10 @@ impl CommandTargets {
     pub fn resolve(&self, id: &str) -> Option<u32> {
         self.0.get(id).copied()
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 #[cfg(exact_native)]
@@ -166,7 +170,6 @@ mod rows {
     pub(super) fn check<const MASK: u8>(plan: &super::Plan, admission: &mut crate::Admission) {
         let mut targets = None;
         for node in plan.nodes.iter() {
-            let mut close_button = None;
             for binding in node
                 .bindings
                 .iter()
@@ -174,12 +177,31 @@ mod rows {
                 .filter(|b| b.kind == super::BindingKind::Prop)
             {
                 let validate: fn(&str) -> bool = match PropId::from_wire(binding.id) {
-                    Some(PropId::Command | PropId::Commandfor)
-                        if MASK & super::DIALOG_PART != 0 =>
-                    {
-                        if !*close_button
-                            .get_or_insert_with(|| closes_inline_alert(plan, &node, &mut targets))
-                        {
+                    Some(PropId::Command) if MASK & super::DIALOG_PART != 0 => {
+                        let ok = crate::code::word_domain::<true>(plan, &binding, |s| {
+                            !s.to_ascii_lowercase().ends_with("-popover")
+                                && exact_scene::native_command(s).is_ok()
+                        });
+                        if !ok {
+                            *admission
+                                .missing
+                                .entry(crate::binding_name(&binding))
+                                .or_default() += 1;
+                        }
+                        continue;
+                    }
+                    Some(PropId::Commandfor) if MASK & super::DIALOG_PART != 0 => {
+                        let resolved = targets.get_or_insert_with(|| DeclaredTargets::new(plan));
+                        let mut valid = true;
+                        let closed = crate::code::closed_words(plan, &binding, |target| {
+                            valid &= !target.is_empty() && resolved.has_target(plan, target);
+                        });
+                        let ok = if closed {
+                            valid
+                        } else {
+                            !resolved.dynamic.is_empty() || !resolved.literal.is_empty()
+                        };
+                        if !ok {
                             *admission
                                 .missing
                                 .entry(crate::binding_name(&binding))
@@ -236,23 +258,12 @@ mod rows {
     #[derive(Default)]
     struct DeclaredTargets {
         literal: super::CommandTargets,
-        mount_rank: Option<Vec<u32>>,
-        uncertain: Vec<(u32, exact_plan::BindingsRow)>,
+        dynamic: Vec<exact_plan::BindingsRow>,
     }
 
     impl DeclaredTargets {
         fn new(plan: &super::Plan) -> Self {
-            let mount_rank = (plan.regions.is_empty() && plan.router.is_none()).then(|| {
-                let mut rank = vec![0; plan.nodes.len()];
-                for (number, id) in crate::mount_order(plan, None).into_iter().enumerate() {
-                    rank[id.0 as usize] = number as u32;
-                }
-                rank
-            });
-            let mut targets = Self {
-                mount_rank,
-                ..Self::default()
-            };
+            let mut targets = Self::default();
             for (index, node) in plan.nodes.iter().enumerate() {
                 let binding = node
                     .bindings
@@ -261,111 +272,27 @@ mod rows {
                     .filter(|b| b.kind == super::BindingKind::Prop && b.id == PropId::Id as u16)
                     .last();
                 let Some(binding) = binding else { continue };
-                let index = targets.rank(index as u32);
                 if let Some(id) = crate::direct(plan.code(binding.expr), exact_plan::Opcode::Str) {
                     targets
                         .literal
-                        .record(plan.str(exact_plan::StrId(id)).to_owned(), index);
-                    if targets.mount_rank.is_some() {
-                        continue;
-                    }
+                        .record(plan.str(exact_plan::StrId(id)).to_owned(), index as u32);
+                } else {
+                    targets.dynamic.push(binding);
                 }
-                targets.uncertain.push((index, binding));
             }
             targets
         }
 
-        fn rank(&self, node: u32) -> u32 {
-            self.mount_rank
-                .as_ref()
-                .map_or(node, |rank| rank[node as usize])
-        }
-
-        fn resolves_to(&self, plan: &super::Plan, target: &str, owner: u32) -> bool {
-            let owner = self.rank(owner);
-            self.literal.resolve(target) == Some(owner)
-                && self.uncertain.iter().all(|(node, binding)| {
-                    if *node == owner {
-                        return true;
-                    }
-                    if self.mount_rank.is_some() && *node > owner {
-                        return true;
-                    }
-                    // A dynamic ID must prove that it cannot shadow this fixed target.
-                    crate::code::word_domain::<true>(plan, binding, |id| id != target)
-                })
-        }
-    }
-
-    fn closes_inline_alert(
-        plan: &super::Plan,
-        node: &exact_plan::NodesRow,
-        targets: &mut Option<DeclaredTargets>,
-    ) -> bool {
-        let word = |node: &exact_plan::NodesRow, prop| {
-            crate::sites::literal_prop(plan, node, prop).map(|id| plan.str(id))
-        };
-        if !crate::sites::button(plan, node) || word(node, PropId::Command) != Some("close") {
-            return false;
-        }
-        let Some(target) = word(node, PropId::Commandfor).filter(|target| !target.is_empty())
-        else {
-            return false;
-        };
-        let mut parent = exact_core_regions::template::layout_parent(plan, node);
-        for _ in 0..=exact_core::layout_seam::MAX_LAYOUT_DEPTH {
-            let Some(id) = parent else { break };
-            let node = plan.node(id);
-            if word(&node, PropId::SemanticTag) == Some("dialog") {
-                return false;
-            }
-            if word(&node, PropId::AccessibilityRole) == Some("alertdialog")
-                && word(&node, PropId::Id) == Some(target)
-                && single_instance(plan, id)
-                && targets
-                    .get_or_insert_with(|| DeclaredTargets::new(plan))
-                    .resolves_to(plan, target, id.0)
-            {
+        fn has_target(&self, plan: &super::Plan, target: &str) -> bool {
+            if self.literal.resolve(target).is_some() {
                 return true;
             }
-            parent = exact_core_regions::template::layout_parent(plan, &node);
+            self.dynamic.iter().any(|binding| {
+                let mut found = false;
+                let closed = crate::code::closed_words(plan, binding, |w| found |= w == target);
+                found || !closed
+            })
         }
-        false
-    }
-
-    /// Whether the plan mounts at most one live instance of `node`: no `for` region encloses
-    /// it, and each component body that does is used once. A close command resolves its
-    /// target to the first mounted view with that ID, so a repeated alert would let one
-    /// instance's button close a sibling.
-    fn single_instance(plan: &super::Plan, node: exact_plan::NodesId) -> bool {
-        let (mut parent, mut arm) = (Some(node), None);
-        for _ in 0..2 * (exact_plan::MAX_SITE_DEPTH + 1) {
-            if let Some(id) = parent {
-                let node = plan.node(id);
-                (parent, arm) = (node.parent, node.arm);
-            } else if let Some(id) = arm {
-                let region = plan.arm(id).region;
-                let row = plan.region(region);
-                if row.kind == exact_plan::RegionKind::Each {
-                    return false;
-                }
-                if plan.is_component_region(region) {
-                    let mut uses = plan
-                        .component_uses
-                        .iter()
-                        .filter(|u| plan.arm(plan.component_def(u.def).arm).region == region);
-                    let (Some(only), None) = (uses.next(), uses.next()) else {
-                        return false;
-                    };
-                    (parent, arm) = (only.parent, only.arm);
-                } else {
-                    (parent, arm) = (row.parent, row.arm);
-                }
-            } else {
-                return true;
-            }
-        }
-        false
     }
 
     pub type Reader = fn(&Properties, u32, &mut Sides) -> Result<(), String>;

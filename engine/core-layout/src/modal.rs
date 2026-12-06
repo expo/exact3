@@ -1,0 +1,187 @@
+//! Out-of-flow native modal dialog containing blocks (`HostBlock { width: Is(W), height: Fit(H) }`).
+use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+
+/// The box a root is laid out in: its viewport, positioned so that it is the containing
+/// block of a box with no positioned box above it.
+pub(crate) fn viewport_style(space: Constraints) -> BoxStyle {
+    let px = |units: i32| LengthValue::Px(units as f32 / 64.);
+    BoxStyle {
+        display: Display::Block,
+        position: Position::Relative,
+        size: [px(space.width), px(space.height)],
+        ..Default::default()
+    }
+}
+
+impl CoreLayoutDriver {
+    /// Apply native modal-dialog `HostBlock { width: Is(W), height: Fit(H) }` rules to `out`.
+    pub(crate) fn apply_dialog_style(&self, out: &mut BoxStyle) {
+        if out.position == Position::Static {
+            out.position = Position::Relative;
+        }
+        out.inset[0] = LengthValue::Auto;
+        out.inset[2] = LengthValue::Auto;
+        if matches!(out.margin[0], LengthValue::Auto) {
+            out.margin[0] = LengthValue::Px(0.);
+        }
+        if matches!(out.margin[2], LengthValue::Auto) {
+            out.margin[2] = LengthValue::Px(0.);
+        }
+        if matches!(out.size[1], LengthValue::Auto) {
+            let h = self.viewport_space.height as f32 / 64.;
+            let edges_v = if out.box_sizing == BoxSizing::ContentBox {
+                let w = self.viewport_space.width as f32 / 64.;
+                let resolve = |l: LengthValue| match l {
+                    LengthValue::Px(n) => n,
+                    LengthValue::AuthoredPercent(p) => p.fraction() as f32 * w,
+                    _ => 0.,
+                };
+                resolve(out.padding[0])
+                    + resolve(out.padding[2])
+                    + out.border.top.to_f64() as f32
+                    + out.border.bottom.to_f64() as f32
+            } else {
+                0.
+            };
+            let limit = (h - edges_v).max(0.);
+            out.max_size[1] = match out.max_size[1] {
+                LengthValue::Px(own) => LengthValue::Px(own.min(limit)),
+                LengthValue::AuthoredPercent(p) => {
+                    LengthValue::Px(((p.fraction() as f32) * h).min(limit))
+                }
+                _ => LengthValue::Px(limit),
+            };
+        }
+    }
+
+    pub(crate) fn set_viewport_space(&mut self, space: Constraints) {
+        if self.viewport_space != space {
+            if self.txn_active && self.viewport_space_before.is_none() {
+                self.viewport_space_before = Some(self.viewport_space);
+            }
+            self.viewport_space = space;
+        }
+    }
+
+    /// Update every out-of-flow modal dialog viewport when the document viewport resizes.
+    pub(crate) fn resize_modal_blocks(&mut self, space: Constraints) -> Result<(), CoreFault> {
+        self.set_viewport_space(space);
+        let modals: Vec<SlotId> = self
+            .roots
+            .iter()
+            .copied()
+            .filter(|&slot| {
+                self.nodes
+                    .find(&slot_key(slot))
+                    .is_some_and(|m| m.kind == LayoutKind::Dialog && m.parent.is_some())
+            })
+            .collect();
+        for slot in modals {
+            let Some(meta) = self.nodes.find(&slot_key(slot)) else {
+                continue;
+            };
+            let (key, viewport, style) = (meta.key, meta.viewport(), meta.style.clone());
+            self.save_meta(slot);
+            self.nodes
+                .find_mut(&slot_key(slot))
+                .unwrap()
+                .root_mut()
+                .space = Some(space);
+            if let Some(viewport) = viewport {
+                self.job.txn_set_style(viewport, viewport_style(space));
+            }
+            if let Some(key) = key {
+                let (_, box_style) = self.styled(LayoutKind::Dialog, &style)?;
+                self.job.txn_set_shared_style(key, box_style);
+            }
+        }
+        Ok(())
+    }
+
+    /// Reparent a mounted non-root box when its kind enters or leaves `LayoutKind::Dialog`.
+    pub(crate) fn reparent_modal(
+        &mut self,
+        id: SlotId,
+        key: NodeKey,
+        old_kind: LayoutKind,
+        new_kind: LayoutKind,
+    ) -> Result<(), CoreFault> {
+        let Some(meta) = self.nodes.find(&slot_key(id)) else {
+            return Ok(());
+        };
+        let Some(parent) = meta.parent else {
+            return Ok(());
+        };
+        if old_kind != LayoutKind::Dialog && new_kind == LayoutKind::Dialog {
+            let space = self.viewport_space;
+            let viewport = self.job.txn_insert(None, viewport_style(space));
+            self.job.txn_reparent(key, viewport, 0);
+            let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
+            meta.root = NodeMeta::root(Some(space), Some(viewport));
+            if !self.roots.contains(&id) {
+                self.roots.push(id);
+                if self.txn_active {
+                    self.undo.push(DriverUndo::RootAdded(id));
+                }
+            }
+        } else if old_kind == LayoutKind::Dialog && new_kind != LayoutKind::Dialog {
+            let old_vp = meta.viewport();
+            let parent_key = self.key_of(parent).ok_or(CoreFault::StaleSlot)?;
+            let at = self.job.tree().children(parent_key).len();
+            self.job.txn_reparent(key, parent_key, at);
+            if let Some(vp) = old_vp {
+                self.job.txn_remove_begin(vp);
+                let removed = self.job.txn_remove_step();
+                debug_assert!(removed, "a modal viewport holds one box");
+            }
+            self.nodes.find_mut(&slot_key(id)).unwrap().root = None;
+            self.roots.retain(|&r| r != id);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn dom_offset(&self, slot: SlotId) -> LayoutPoint {
+        let Some(meta) = self.nodes.find(&slot_key(slot)) else {
+            return LayoutPoint::default();
+        };
+        let Some(parent) = meta.parent else {
+            return meta.placed_offset;
+        };
+        if meta.viewport().is_some() {
+            return meta.placed_offset;
+        }
+        let dom_parent_key = self.key_of(parent);
+        if meta.placed_parent == dom_parent_key {
+            return meta.placed_offset;
+        }
+        let mut sum_x: i64 = 0;
+        let mut sum_y: i64 = 0;
+        let mut cur = meta.parent;
+        while let Some(p_slot) = cur {
+            let Some(p_meta) = self.nodes.find(&slot_key(p_slot)) else {
+                break;
+            };
+            if p_meta.key == meta.placed_parent {
+                break;
+            }
+            let at = if p_meta.parent.is_none() || p_meta.viewport().is_some() {
+                self.dom_offset(p_slot)
+            } else {
+                p_meta.placed_offset
+            };
+            sum_x += i64::from(at.x.raw());
+            sum_y += i64::from(at.y.raw());
+            if p_meta.placed_parent == meta.placed_parent {
+                break;
+            }
+            cur = p_meta.parent;
+        }
+        LayoutPoint {
+            x: LayoutUnit::from_raw((i64::from(meta.placed_offset.x.raw()) - sum_x) as i32),
+            y: LayoutUnit::from_raw((i64::from(meta.placed_offset.y.raw()) - sum_y) as i32),
+        }
+    }
+}

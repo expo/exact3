@@ -285,6 +285,9 @@ pub(super) fn needs_dialogs(plan: &exact_plan::Plan) -> bool {
         .iter()
         .filter(|b| b.kind == exact_plan::BindingKind::Prop)
         .any(|b| {
+            if b.id == PropId::Commandfor as u16 {
+                return true;
+            }
             let word = if b.id == PropId::AccessibilityRole as u16 {
                 "alertdialog"
             } else if b.id == PropId::SemanticTag as u16 {
@@ -420,7 +423,7 @@ impl Dialogs {
         }
     }
 
-    /// The dialog, part and close-command rows, replacing those the tables held.
+    /// The dialog, part and command invocation rows, replacing those the tables held.
     pub fn publish(
         &self,
         tables: &mut exact_scene::Tables,
@@ -430,28 +433,35 @@ impl Dialogs {
         tables.sides.dialogs.clear();
         tables.sides.dialogparts.clear();
         tables.sides.invocations.clear();
-        if self.roots.is_empty() {
-            return Ok(());
-        }
-        let items: BTreeMap<_, _> = tables.items.iter().map(|i| (i.node.node, i)).collect();
-        let command = exact_scene::native_command("close")?;
         for (&node, (props, _)) in &self.parts {
-            if items[&node].node.kind != Kind::Button as u32 {
-                continue;
-            }
-            if let Some(id) = close_id(props) {
+            if let Some((cmd, id)) = command_of(props) {
+                let command = match cmd {
+                    Some(text) => text.with_str(|s| {
+                        if s.to_ascii_lowercase().ends_with("-popover") {
+                            Err("popover commands are not presented by UIKit; use a dialog with show-modal or close".into())
+                        } else {
+                            exact_scene::native_command(s)
+                        }
+                    })?,
+                    None => exact_scene::native_command("")?,
+                };
                 let target = id.with_str(|id| {
                     self.targets
                         .get(id)
                         .and_then(|nodes| nodes.first().copied())
-                        .filter(|node| self.roots.get(node).is_some_and(|root| !root.commanded))
                         .ok_or_else(|| {
-                            format!("commandfor `{id}` must resolve to its enclosing alert; give the alert a distinct id")
+                            format!(
+                                "commandfor `{id}` has no target; give the dialog or popover that id"
+                            )
                         })
                 })?;
                 side(&mut tables.sides, Invocation::new(node, target, command));
             }
         }
+        if self.roots.is_empty() {
+            return Ok(());
+        }
+        let items: BTreeMap<_, _> = tables.items.iter().map(|i| (i.node.node, i)).collect();
         for (&node, root) in &self.roots {
             let mut lines = Vec::new();
             let mut stack: Vec<_> = items[&node].children.iter().copied().rev().collect();
@@ -506,6 +516,18 @@ impl Dialogs {
         }
         Ok(())
     }
+}
+
+fn command_of(props: &Properties) -> Option<(Option<Text>, Text)> {
+    let columns = props.carried()?;
+    let Value::Str(id) = columns.get(PropId::Commandfor as u16)? else {
+        return None;
+    };
+    let cmd = match columns.get(PropId::Command as u16) {
+        Some(Value::Str(command)) => Some(command.clone()),
+        _ => None,
+    };
+    Some((cmd, id.clone()))
 }
 
 fn close_id(props: &Properties) -> Option<Text> {

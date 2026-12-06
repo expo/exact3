@@ -59,11 +59,20 @@ pub(super) fn publish<const SELECT: u32>(
         Some(v) => Some(Operand::Text(v.as_str().ok_or(CoreFault::TypeMismatch)?)),
         None => None,
     };
-    if SELECT & crate::STYLED != 0 {
+    let result = if SELECT & crate::STYLED != 0 {
         field.publish(turn, names, id, value, ROLES)
     } else {
         field.publish_selected::<false>(turn, names, id, value, ROLES)
+    };
+    result?;
+    #[cfg(exact_native)]
+    if matches!(
+        field,
+        Field::String(exact_core::scene_delta::StringProperty::SemanticTag)
+    ) {
+        turn.dialog_block(id, matches!(value, Some(Operand::Text("dialog"))))?;
     }
+    Ok(())
 }
 
 /// Whether a value is an integer by the current engine's rule for an integer property:

@@ -226,10 +226,17 @@ where
             }
             #[cfg(exact_native)]
             Event::Native { target, kind, .. } if captured => {
+                let allowed = matches!(
+                    kind,
+                    exact_scene::NativeEvent::Navigate
+                        | exact_scene::NativeEvent::Activate
+                        | exact_scene::NativeEvent::Close
+                        | exact_scene::NativeEvent::RequestClose
+                ) || field_event(kind);
                 if revision != target.revision
                     || generation != target.generation
                     || self.navigable(target).is_none()
-                    || !(kind == exact_scene::NativeEvent::Navigate || field_event(kind))
+                    || !allowed
                 {
                     return Err(Verdict::Dropped);
                 }

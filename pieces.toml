@@ -270,6 +270,7 @@ grow = [
   [123, "Implement transactional Core interval timers (after/every, gated, keyed) and clock scheduling across engine/core-plan and engine/core-engine."],
   [207, "Reconcile engine piece ceiling after Core interval timer and scroll-snap merges onto main."],
   [259, "Implement Core late slots, replaced image intrinsic sizing (LayoutKind::Image), and auto-repeat/rem grid column templates with Core-vs-Interim comparison tests."],
+  [262, "Implement Core commands, native modal dialog containing blocks (LayoutKind::Dialog), general commandfor/command invocations, and native dialog events with Core-vs-Interim tests."],
 ]
 
 [[piece]]

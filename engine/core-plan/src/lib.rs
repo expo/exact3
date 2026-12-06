@@ -668,7 +668,6 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         work: DATA,
         viewport: DATA && viewport.is_some(),
         terminal_surface: DATA && terminal_surface.is_some(),
-        terminal: links.style_column == Some(StyleColumn::Terminal),
     };
     let mut mapped = |key: String, n| rows.count(key, n);
     if (!DATA || links.data.is_none()) && needs_data(p) {

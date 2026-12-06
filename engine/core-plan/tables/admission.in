@@ -233,6 +233,18 @@ admission! {
         ("routes.navigation-effect", Metadata),
         ("handlers.event.input", Metadata),
         ("handlers.event.change", Metadata),
+        ("handlers.event.close", Metadata),
+        ("handlers.event.cancel", Metadata),
+        ("command.showModal", Metadata),
+        ("command.close", Metadata),
+        ("command.focus", Metadata),
+        ("command.blur", Metadata),
+        ("command.preventDefault", Metadata),
+        ("command.haptic", Metadata),
+        ("command.reload", Metadata),
+        ("command.setScheme", Metadata),
+        ("command.deliveryActivate", Metadata),
+        ("command.postMessage", Metadata),
     }
     // A style row with no unit: what a web page alone honours. No other host reads either,
     // and an engine that mounts the node neither reads the value nor publishes it. A

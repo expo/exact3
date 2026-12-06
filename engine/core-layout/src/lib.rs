@@ -40,6 +40,7 @@ use no_std_prelude::*;
 
 mod convert;
 mod leaf;
+mod modal;
 mod state;
 pub mod templates;
 mod text_edit;
@@ -48,6 +49,7 @@ mod unmount;
 pub use leaf::with_typography;
 #[cfg(test)]
 use leaf::CoreLeaf;
+use modal::viewport_style;
 pub use terminal::driver_terminal;
 use text_edit::{DriverText, TextEdit};
 use undo::UndoLog;
@@ -326,6 +328,9 @@ pub struct CoreLayoutDriver {
     intrinsic: BTreeMap<SlotId, (f32, f32)>,
     /// Those natural sizes as the turn found them, once it first changed them.
     intrinsic_before: Option<BTreeMap<SlotId, (f32, f32)>>,
+    /// The document root viewport, mirrored into out-of-flow modal dialog blocks.
+    viewport_space: Constraints,
+    viewport_space_before: Option<Constraints>,
     /// An unmount some of whose box's children are still to be made roots.
     unmounting: Option<Box<unmount::Unmounting>>,
     columns: Option<templates::Columns>,
@@ -398,6 +403,7 @@ impl CoreLayoutDriver {
         self.styled_before = None;
         self.captions_before = None;
         self.intrinsic_before = None;
+        self.viewport_space_before = None;
         self.meta_saved.reclaim(self.job.arena());
         self.undo.settle();
         self.poll_releases();
@@ -431,6 +437,9 @@ impl CoreLayoutDriver {
         }
         if let Some(intrinsic) = self.intrinsic_before.take() {
             self.intrinsic = intrinsic;
+        }
+        if let Some(space) = self.viewport_space_before.take() {
+            self.viewport_space = space;
         }
         self.undo.settle();
         self.poll_releases();
@@ -541,6 +550,8 @@ impl CoreLayoutDriver {
             captions_before: None,
             intrinsic: BTreeMap::new(),
             intrinsic_before: None,
+            viewport_space: Constraints::default(),
+            viewport_space_before: None,
             unmounting: None,
             columns: None,
             typography: None,
@@ -576,13 +587,13 @@ impl CoreLayoutDriver {
         parent: Option<NodeKey>,
         space: Constraints,
     ) -> Result<NewBox, CoreFault> {
+        let modal = kind == LayoutKind::Dialog && parent.is_some();
+        let block_space = if modal { self.viewport_space } else { space };
         let (shared, box_style) = self.styled(kind, style)?;
-        let viewport = parent
-            .is_none()
-            .then(|| self.job.txn_insert(None, viewport_style(space)));
-        let key = self
-            .job
-            .txn_insert_shared(parent.or(viewport), box_style.clone());
+        let viewport = (parent.is_none() || modal)
+            .then(|| self.job.txn_insert(None, viewport_style(block_space)));
+        let host = if modal { viewport } else { parent.or(viewport) };
+        let key = self.job.txn_insert_shared(host, box_style.clone());
         let mut first_line = None;
         if Self::is_measured_leaf(kind) {
             let natural = self.intrinsic.get(&id).copied();
@@ -700,6 +711,11 @@ impl CoreLayoutDriver {
         kind: LayoutKind,
         style: &ComputedStyle,
     ) -> Result<(Rc<ComputedStyle>, Rc<BoxStyle>), CoreFault> {
+        if kind == LayoutKind::Dialog {
+            let mut solved = self.box_style(kind, style)?;
+            solved.overflow = Overflow::computed_pair(solved.overflow);
+            return Ok((Rc::new(style.clone()), Rc::new(solved)));
+        }
         const KEPT: usize = 8;
         let same = |(k, computed, _): &(LayoutKind, Rc<ComputedStyle>, _)| {
             *k == kind && **computed == *style
@@ -743,48 +759,6 @@ impl CoreLayoutDriver {
             self.set_button_entry(key, None);
         }
     }
-
-    fn dom_offset(&self, slot: SlotId) -> LayoutPoint {
-        let Some(meta) = self.nodes.find(&slot_key(slot)) else {
-            return LayoutPoint::default();
-        };
-        let Some(parent) = meta.parent else {
-            // A root is placed by the solvers in its viewport box.
-            return meta.placed_offset;
-        };
-        let dom_parent_key = self.key_of(parent);
-        if meta.placed_parent == dom_parent_key {
-            return meta.placed_offset;
-        }
-        // Out-of-flow box placed in a higher containing block `cb`:
-        // convert from containing-block-relative offset to DOM-parent-relative offset.
-        let mut sum_x: i64 = 0;
-        let mut sum_y: i64 = 0;
-        let mut cur = meta.parent;
-        while let Some(p_slot) = cur {
-            let Some(p_meta) = self.nodes.find(&slot_key(p_slot)) else {
-                break;
-            };
-            if p_meta.key == meta.placed_parent {
-                break;
-            }
-            let at = if p_meta.parent.is_none() {
-                self.dom_offset(p_slot)
-            } else {
-                p_meta.placed_offset
-            };
-            sum_x += i64::from(at.x.raw());
-            sum_y += i64::from(at.y.raw());
-            if p_meta.placed_parent == meta.placed_parent {
-                break;
-            }
-            cur = p_meta.parent;
-        }
-        LayoutPoint {
-            x: LayoutUnit::from_raw((i64::from(meta.placed_offset.x.raw()) - sum_x) as i32),
-            y: LayoutUnit::from_raw((i64::from(meta.placed_offset.y.raw()) - sum_y) as i32),
-        }
-    }
 }
 
 fn scroll_bounds(scroll: Option<ScrollGeometry>) -> Option<ScrollBounds> {
@@ -795,20 +769,6 @@ fn scroll_bounds(scroll: Option<ScrollGeometry>) -> Option<ScrollBounds> {
         height: s.port.height.raw(),
         overflow_bottom: s.overflow.y.raw().saturating_add(s.overflow.height.raw()),
     })
-}
-
-/// The box a root is laid out in: its viewport, positioned so that it is the containing
-/// block of a box with no positioned box above it. The solvers place the root in it by
-/// the root's margins and insets; the viewport is left-to-right whatever the root
-/// declares, a box's own direction ordering its content and not placing it.
-fn viewport_style(space: Constraints) -> BoxStyle {
-    let px = |units: i32| LengthValue::Px(units as f32 / 64.);
-    BoxStyle {
-        display: Display::Block,
-        position: Position::Relative,
-        size: [px(space.width), px(space.height)],
-        ..Default::default()
-    }
 }
 
 /// A solver's refusal under the name the author reads.
@@ -947,9 +907,18 @@ impl LayoutDriver for CoreLayoutDriver {
             .map(|p| self.key_of(p).ok_or(CoreFault::StaleSlot))
             .transpose()?;
         let space = root_space.unwrap_or_default();
+        if parent.is_none() {
+            self.set_viewport_space(space);
+        }
+        let modal = kind == LayoutKind::Dialog && parent.is_some();
+        let meta_space = if modal {
+            Some(self.viewport_space)
+        } else {
+            root_space
+        };
         let (key, viewport, shared, first_line) =
             self.new_box(id, kind, style, &text, parent_key, space)?;
-        let was_root = parent.is_none();
+        let was_root = viewport.is_some();
         if was_root {
             self.roots.push(id);
         }
@@ -962,7 +931,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 kind,
                 style: shared,
                 text,
-                root: NodeMeta::root(root_space, viewport),
+                root: NodeMeta::root(meta_space, viewport),
                 is_caption: false,
                 placed_parent: None,
                 placed_offset: LayoutPoint::default(),
@@ -1010,6 +979,13 @@ impl LayoutDriver for CoreLayoutDriver {
             }
             return Ok(());
         };
+        if self
+            .nodes
+            .find(&slot_key(id))
+            .is_some_and(|m| m.viewport().is_some())
+        {
+            return Ok(());
+        }
         let Some(parent_key) = self.key_of(parent) else {
             return Err(CoreFault::StaleSlot);
         };
@@ -1144,10 +1120,14 @@ impl LayoutDriver for CoreLayoutDriver {
             return Ok(());
         }
         let key = meta.key.ok_or(CoreFault::StaleSlot)?;
+        let old_kind = meta.kind;
         let style = meta.style.clone();
         let text = meta.text.clone();
         self.save_meta(id);
         self.nodes.find_mut(&slot_key(id)).unwrap().kind = kind;
+        if old_kind == LayoutKind::Dialog || kind == LayoutKind::Dialog {
+            self.reparent_modal(id, key, old_kind, kind)?;
+        }
         let (_, box_style) = self.styled(kind, &style)?;
         self.update_button_registration(key, kind, &box_style);
         self.job.txn_set_shared_style(key, box_style);
@@ -1183,10 +1163,14 @@ impl LayoutDriver for CoreLayoutDriver {
             return Ok(());
         }
         let viewport = meta.viewport();
+        let is_doc_root = meta.parent.is_none();
         self.save_meta(id);
         self.nodes.find_mut(&slot_key(id)).unwrap().root_mut().space = Some(space);
         if let Some(viewport) = viewport {
             self.job.txn_set_style(viewport, viewport_style(space));
+        }
+        if is_doc_root {
+            self.resize_modal_blocks(space)?;
         }
         Ok(())
     }
