@@ -15,6 +15,10 @@ pub(super) struct Stacking;
 pub(super) struct Inputs;
 
 impl Inputs {
+    pub fn has_effect(self) -> bool {
+        false
+    }
+
     pub fn read(_: &Reader<'_>, _: &TextNode, _: Site, _: bool) -> Self {
         Self
     }
@@ -37,6 +41,8 @@ impl Retained {
     }
 
     pub fn insert(&mut self, _: exact_core::SlotId, _: Inputs) {}
+
+    pub fn remove(&mut self, _: &exact_core::SlotId) {}
 
     pub fn get(&self, _: &exact_core::SlotId) -> Option<&Inputs> {
         None

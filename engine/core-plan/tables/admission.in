@@ -240,7 +240,9 @@ admission! {
     guards {
         (Display, Top),
         (TextColor, First),
+        (TextColor, Includes),
         (BackgroundColor, First),
+        (BackgroundColor, Includes),
         (FontWeight, First),
         (BorderWidthTop, First),
         (BorderWidthRight, First),

@@ -38,6 +38,7 @@ exact-engine-interim = { path = "../engine/interim" }
 # A product on the incremental core (LLP 1190 C8) links the core in place of the current
 # engine. The tool states the choice for that one product's archive with this cfg.
 [target.'cfg(exact_core_product)'.dependencies]
+exact-core = { path = "../engine/core" }
 exact-core-engine = { path = "../engine/core-engine" }
 exact-core-plan = { path = "../engine/core-plan" }
 exact-core-layout = { path = "../engine/core-layout" }

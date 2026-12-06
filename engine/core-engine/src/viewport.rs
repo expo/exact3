@@ -97,6 +97,34 @@ where
             Verdict::Idle
         }
     }
+
+    /// Whether the plan declares `viewport-fit="cover"`.
+    #[cfg(exact_native)]
+    pub fn viewport_cover(&self) -> bool {
+        if self.scene.snapshot().header.revision > 0 {
+            let snapshot = self.scene.snapshot();
+            for node in snapshot.all_reading_order() {
+                if let Some((row, _)) = snapshot.row::<exact_scene::ViewportFit>(node) {
+                    return row.cover != 0;
+                }
+            }
+            return false;
+        }
+        self.plan.bindings.iter().any(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_core_plan::vocab::PropId::ViewportFit as u16
+                && exact_core_plan::literal_value(&self.plan, &b)
+                    .and_then(|v| v.as_str().map(|s| s == "cover"))
+                    .unwrap_or(false)
+        })
+    }
+
+    /// Monotonic layout pass stamp for host diagnostics.
+    pub fn viewport_layout_pass(&self) -> u64 {
+        self.session
+            .as_ref()
+            .map_or(0, |session| session.reader().epoch())
+    }
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> InsetViewport

@@ -1323,12 +1323,10 @@ fn an_extent_beyond_the_layout_range_keeps_the_previous_window() {
 }
 
 #[test]
-fn an_intrinsic_text_row_cannot_move_a_window_by_a_rounded_line() {
-    let source = "component App\n  view\n    list listStyle=\"none\" virtualized=true height=96 width=160\n      for i in range(40) key=i\n        view\n          text \"row\" testId=`item-${i}`\n";
+fn an_intrinsic_text_row_measures_and_scrolls_in_a_virtualized_window() {
+    let source = "component App\n  view\n    list listStyle=\"none\" virtualized=true height=96 width=160 testId=\"list\"\n      for i in range(40) key=i\n        view\n          text \"row\" testId=`item-${i}`\n";
     compare(
-        &source
-            .replace("text \"row\"", "text \"row\" height=24")
-            .replace("width=160", "width=160 testId=\"list\""),
+        &source.replace("text \"row\"", "text \"row\" height=24"),
         &[
             Input::Scroll(ScrollMotion::End),
             Input::Scroll(ScrollMotion::Start),
@@ -1336,19 +1334,30 @@ fn an_intrinsic_text_row_cannot_move_a_window_by_a_rounded_line() {
     )
     .unwrap();
     let p = contract::compile(source).unwrap();
-    let mut reference = reference_host(&p).unwrap();
-    reference.engine.open("/").unwrap();
-    reference.receive().unwrap();
-    let first = generated::find(&mut reference, "item-0").unwrap();
-    let height = reference.scene.item(first).unwrap().node.height;
-    assert_ne!((height * 64.).fract(), 0., "{height}");
-    let reason = CoreEngine::new(&p, 7, measured())
-        .err()
-        .expect("off-grid text determines the extent");
-    assert!(
-        reason.contains("list.intrinsic-row-height") && reason.contains("row height"),
-        "{reason}"
+    let mut core = Host::new(CoreEngine::new(&p, 7, measured()).unwrap(), &p);
+    core.engine.open("/").unwrap();
+    core.receive().unwrap();
+    assert!(generated::find(&mut core, "item-0").is_some());
+    assert_eq!(
+        step(&mut core, Input::Scroll(ScrollMotion::End)),
+        Verdict::Accepted
     );
+    assert!(generated::find(&mut core, "item-39").is_some());
+    assert_eq!(
+        step(&mut core, Input::Scroll(ScrollMotion::Start)),
+        Verdict::Accepted
+    );
+    assert!(generated::find(&mut core, "item-0").is_some());
+    // A virtualized list with `flex=1` (`flex-basis: 0%`) lays out identically in both engines.
+    let flex_list = "component App\n  view\n    column width=160 height=120\n      list listStyle=\"none\" virtualized=true flex=1 min-height=0 width=\"100%\" testId=\"list\"\n        for i in range(40) key=i\n          view height=24 testId=`item-${i}`\n";
+    compare(
+        flex_list,
+        &[
+            Input::Scroll(ScrollMotion::End),
+            Input::Scroll(ScrollMotion::Start),
+        ],
+    )
+    .unwrap();
 }
 
 #[test]

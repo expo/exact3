@@ -387,6 +387,7 @@ fn build_at(
     let mut hrefs = resident.is_some();
     let mut viewport = resident.is_some();
     let mut gestures = false;
+    let mut companion = false;
     let navigation_acceptance = simulator
         && (matches!(app, "apple-navigation" | "navigation-inset-work")
             || app.starts_with("navigation-late-scroll-"));
@@ -488,7 +489,7 @@ fn build_at(
             sources.push(root().join("apple/tool/tests/navigation/Checks.swift"));
             sources.push(root().join("apple/tool/tests/navigation/LateScroll.swift"));
         }
-        let companion = !canvas && (images || vectors);
+        companion = !canvas && !(own.is_core() && !vectors) && (images || vectors);
         let dialogs =
             captured_inputs::DialogEntries::for_plan(&plan, canvas, resident.is_some(), companion);
         (dialog_commands, back_guards) =
@@ -550,7 +551,8 @@ fn build_at(
         if (development || simulator) && app == "apple-alerts" {
             sources.push(root().join("apple/tool/tests/alerts/Checks.swift"));
         }
-        typography |= crate::selection::typography(&plan) || native_hints;
+        typography |=
+            crate::selection::typography(&plan) || native_hints || (own.is_core() && images);
         let every_row = resident.is_some() || (canvas && alerts && authored_inert);
         let ((mut header, mut registry), router) = if let Some(origin) = &origin {
             crate::selection::swift_origin_registry(&origin.envelope)?
@@ -558,7 +560,13 @@ fn build_at(
             let lists = resident.is_some() || crate::selection::reports(&plan);
             prebuilt::registry(every_row, lists, &bytes)?
         };
-        own.register(&plan, router, &mut header, &mut registry)?;
+        own.register(
+            &plan,
+            router,
+            images && !vectors,
+            &mut header,
+            &mut registry,
+        )?;
         navigation = router;
         appearance = canvas || colour_scopes || hover || crate::selection::appearance(&plan);
         let plan_paints = crate::selection::emits_paint(&plan);
@@ -1225,7 +1233,7 @@ fn build_at(
         "image_reports"
     } else if vectors && clock {
         "vectors"
-    } else if images || vectors {
+    } else if companion {
         if clock {
             "images"
         } else {
@@ -1234,7 +1242,7 @@ fn build_at(
     } else if input_catalogue {
         if !clock {
             "shown"
-        } else if typography && !native_hints {
+        } else if typography && !native_hints && !own.is_core() {
             "images"
         } else {
             "inputs"

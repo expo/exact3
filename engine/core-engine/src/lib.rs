@@ -1112,11 +1112,27 @@ where
             && change.as_ref().is_some_and(|c| {
                 !(c.created.is_empty() && c.removed.is_empty() && c.parents.is_empty())
                     || self.publication.routed()
-                    || self.sites.back_guards
+                    || (self.sites.back_guards
+                        && !self.entries.rows.is_empty()
+                        && c.updated.iter().any(|r| {
+                            r.properties
+                                .string(exact_core::scene_delta::StringProperty::Id)
+                                .is_some()
+                                || r.properties
+                                    .string(exact_core::scene_delta::StringProperty::NavigationBack)
+                                    .is_some()
+                        }))
                     || c.updated.iter().any(keyed)
             });
-        let projection = match (change, &self.last) {
-            (Some(change), Some(last)) if structural && !self.sites.stacking => {
+        let stacking = match (&change, &self.last) {
+            (Some(c), Some(last)) if structural => {
+                self.sites.structure_keeps_stacking(core, last, c, &numbers)
+            }
+            _ => None,
+        };
+        let projection = match (change, &self.last, stacking) {
+            (Some(change), Some(last), Some(fresh_stacking)) if structural => {
+                let removed_slots = change.removed.clone();
                 match self
                     .sites
                     .structure(core, &numbers, last, change, &self.entries.rows)?
@@ -1126,6 +1142,11 @@ where
                         core.table_work()
                             .count(|c| c.bytes_copied += publication::extent(&last.tables).1);
                         built.install(core, &mut numbers, &mut next, &self.entries.pushed)?;
+                        self.sites.update_stacking_inputs(
+                            &mut next,
+                            &removed_slots,
+                            fresh_stacking,
+                        );
                         next
                     }
                     None => self
@@ -1133,7 +1154,7 @@ where
                         .project::<EDITS>(core, &self.entries, &mut numbers)?,
                 }
             }
-            (Some(change), Some(last))
+            (Some(change), Some(last), _)
                 if !structural && self.sites.keeps_stacking(core, last, &change.updated) =>
             {
                 let frame = |row: &_| core.host_frame(row);
@@ -1214,18 +1235,38 @@ where
             && change.as_ref().is_some_and(|c| {
                 !(c.created.is_empty() && c.removed.is_empty() && c.parents.is_empty())
                     || self.publication.routed()
-                    || self.sites.back_guards
+                    || (self.sites.back_guards
+                        && !self.entries.rows.is_empty()
+                        && c.updated.iter().any(|r| {
+                            r.properties
+                                .string(exact_core::scene_delta::StringProperty::Id)
+                                .is_some()
+                                || r.properties
+                                    .string(exact_core::scene_delta::StringProperty::NavigationBack)
+                                    .is_some()
+                        }))
                     || c.updated.iter().any(keyed)
             });
-        let (change, last) = match (change, &self.last) {
-            (Some(change), Some(last)) if structural && !self.sites.stacking => {
+        let stacking = match (&change, &self.last) {
+            (Some(c), Some(last)) if structural => {
+                self.sites
+                    .structure_keeps_stacking(core, last, c, &self.numbers)
+            }
+            _ => None,
+        };
+        let (change, last) = match (change, &self.last, stacking) {
+            (Some(change), Some(last), Some(fresh_stacking)) if structural => {
+                let removed_slots = change.removed.clone();
                 let rows = &self.entries.rows;
                 let built = (self.sites).structure(core, &self.numbers, last, change, rows)?;
-                (None, built.map(|b| (b, last)))
+                (
+                    None,
+                    built.map(|b| (b, last, removed_slots, fresh_stacking)),
+                )
             }
-            (change, _) => (change, None),
+            (change, _, _) => (change, None),
         };
-        if let Some((mut built, last)) = last {
+        if let Some((mut built, last, removed_slots, fresh_stacking)) = last {
             {
                 #[allow(unused_mut)]
                 let mut change = built.change();
@@ -1239,6 +1280,8 @@ where
                     (self.check.is_some()).then(|| (last.tables.clone(), self.numbers.clone()));
                 let last = self.last.as_mut().expect("the last projection");
                 built.install(core, &mut self.numbers, last)?;
+                self.sites
+                    .update_stacking_inputs(last, &removed_slots, fresh_stacking);
                 #[cfg(test)]
                 if let Some((held, before)) = held {
                     let updated = self.last.as_ref().unwrap().tables.clone();

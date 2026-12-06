@@ -51,7 +51,12 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::GUARD_CALLS
         | exact_core_plan::NATIVE_BAR
         | exact_core_plan::TABS
-        | exact_core_plan::PAINT_ORDER,
+        | exact_core_plan::PAINT_ORDER
+        | if exact_core_plan::IMAGE_NODES {
+            exact_core_plan::IMAGES
+        } else {
+            0
+        },
     style_column: None,
     layout: Some(exact_core_layout::driver_all_without_inline),
     body: exact_core_eval::lower,
@@ -274,7 +279,14 @@ fn driver(p: &Plan, flex: bool, grid: bool, buttons: bool) -> &'static str {
 /// A Rust expression for the plan's runtime links. Matching the complete
 /// wire body prevents a different plan's operand from selecting stale code.
 pub fn emit(p: &Plan) -> Result<String, String> {
-    emit_for(p, false).map(|(src, _)| src)
+    emit_for(p, false, exact_core_plan::IMAGE_NODES).map(|(src, _)| src)
+}
+
+/// Emit product-scoped runtime links for a host whose scene catalogue carries
+/// image nodes and sources (`exact_canvas_images`), even when the build tool
+/// itself is compiled without that cfg.
+pub fn emit_images(p: &Plan) -> Result<String, String> {
+    emit_for(p, false, true).map(|(src, _)| src)
 }
 
 /// Emit product-scoped terminal [`Links`] for `p` (LLP 1211): selects
@@ -282,13 +294,13 @@ pub fn emit(p: &Plan) -> Result<String, String> {
 /// evaluators, styles, regions, clips, and sources `p` actually uses so shipped TUI
 /// binaries omit `exact-core-link` and the runtime style parser (P9).
 pub fn emit_terminal(p: &Plan) -> Result<String, String> {
-    emit_for(p, true).map(|(src, _)| src)
+    emit_for(p, true, false).map(|(src, _)| src)
 }
 
 /// Emit a self-contained Rust module defining `LINKS`, `DATA`, `EDITS`, `ROUTES`,
 /// `SELECT`, `TerminalHost`, and `boot` for a product-linked terminal binary.
 pub fn emit_terminal_module(p: &Plan) -> Result<String, String> {
-    let (links, uses_data) = emit_for(p, true)?;
+    let (links, uses_data) = emit_for(p, true, false)?;
     let mut out = String::new();
     writeln!(
         out,
@@ -321,15 +333,32 @@ pub fn emit_terminal_module(p: &Plan) -> Result<String, String> {
     Ok(out)
 }
 
-fn emit_for(p: &Plan, terminal_surface: bool) -> Result<(String, bool), String> {
+fn emit_for(p: &Plan, terminal_surface: bool, with_images: bool) -> Result<(String, bool), String> {
     // Admitted as a product carries it: a literal a column decides by its answer for each
     // column, and no other value a column decides. The column is the building process's
     // (or `StyleColumn::Terminal` for terminal products).
-    let base_links = if terminal_surface {
+    let mut base_links = if terminal_surface {
         terminal()
     } else {
         DYNAMIC.in_column(exact_kernel::style::metrics::column())
     };
+    if with_images {
+        base_links.property_mask |= exact_core_plan::IMAGES;
+        base_links.regions = Some(exact_core_plan::delivering(
+            exact_core_plan::tab_regions_with::<
+                {
+                    exact_core_plan::UNREAD_ROWS
+                        | exact_core_plan::GUARD_CALLS
+                        | exact_core_plan::IMAGES
+                },
+            >(),
+            |program, p, region, scope, kept| {
+                exact_core_plan::delivered_tabs(program, p, region, scope, kept, |p, region| {
+                    Some(delivered(p).find(|fed| fed.0 == region)?.1)
+                })
+            },
+        ));
+    }
     let admission = base_links.admit(p)?;
     admission.require_supported()?;
     let session = exact_core_plan::needs_session(p, &admission.used, base_links.opcodes);
@@ -384,7 +413,14 @@ fn emit_for(p: &Plan, terminal_surface: bool) -> Result<(String, bool), String> 
     // selects those, in its table and in each link that walks a node's style bindings.
     let unread = exact_core_plan::unread_rows(p);
     // The table's `guards` block, where a guard of the plan makes a call it names.
-    let rows = unread | exact_core_plan::guard_calls(p);
+    let uses_images = with_images && admission.used.contains_key("node.Image");
+    let rows = unread
+        | exact_core_plan::guard_calls(p)
+        | if uses_images {
+            exact_core_plan::IMAGES
+        } else {
+            0
+        };
     // The keyed regions that match at the places of a fetched list, and the resources they
     // read, are named here, in the decoder and the occurrences: a plan that has none selects
     // neither, and no product decides which it has.
@@ -516,6 +552,9 @@ fn emit_for(p: &Plan, terminal_surface: bool) -> Result<(String, bool), String> 
     }
     if windows {
         property_mask |= exact_core_plan::WINDOWS;
+    }
+    if uses_images {
+        property_mask |= exact_core_plan::IMAGES;
     }
     if delivers {
         property_mask |= exact_core_plan::DELIVERED;

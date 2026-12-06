@@ -235,7 +235,7 @@ pub(super) fn clip_axes(p: &Plan, n: &exact_plan::NodesRow) -> [bool; 2] {
 
 /// The kind a node mounts as, before a text binding is read: a native button, a
 /// button box, or the kind its node type lowers to.
-pub(super) fn selected_layout_kind<const LISTS: bool>(
+pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
     p: &Plan,
     n: &exact_plan::NodesRow,
 ) -> Option<LayoutKind> {
@@ -251,7 +251,9 @@ pub(super) fn selected_layout_kind<const LISTS: bool>(
     let key = super::ordinal("node", catalog::NODES, n.node_type.into());
     let rule = crate::support::lookup(&key)
         .or_else(|| {
-            if p.surface == "terminal" && key == "node.Image" {
+            if (p.surface == "terminal" || crate::IMAGE_NODES || ROWS & crate::IMAGES != 0)
+                && key == "node.Image"
+            {
                 Some(crate::support::Lower::Node(LayoutKind::Container))
             } else {
                 None

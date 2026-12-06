@@ -152,6 +152,16 @@ mod domain {
         if depth == 32 {
             return None;
         }
+        // Inlined pure helper calls bind parameters before branching and drop
+        // those locals at the join point without changing the returned value.
+        let (mut steps, mut join) = (steps, join);
+        while steps.len() > 1 {
+            let Some(&(pc, Opcode::DropLocal, _)) = steps.last() else {
+                break;
+            };
+            steps = &steps[..steps.len() - 1];
+            join = pc;
+        }
         let value = match steps {
             [(_, op, arg)] => Some(literal(p, *op, *arg)?),
             // An authored negative number in a branch lowers to a negated literal; the
@@ -234,6 +244,7 @@ mod domain {
                         | Opcode::DropLocal
                         | Opcode::Unwrap
                         | Opcode::Pop
+                        | Opcode::Concat
                         | Opcode::List
                         | Opcode::Record
                 ) || (matches!(op, Opcode::Jump | Opcode::JumpIfNone | Opcode::Filter)

@@ -789,12 +789,19 @@ name = "exact-android"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core",
+ "exact-core-engine",
+ "exact-core-eval",
+ "exact-core-fetch",
+ "exact-core-layout",
+ "exact-core-plan",
  "exact-engine-api",
  "exact-engine-images",
  "exact-engine-interim",
  "exact-kernel",
  "exact-loader",
  "exact-plan",
+ "exact-scene",
  "exact-scene-images",
 ]
 
@@ -958,6 +965,7 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-canvas",
+ "exact-core",
  "exact-core-engine",
  "exact-core-eval",
  "exact-core-fetch",

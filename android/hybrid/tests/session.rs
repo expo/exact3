@@ -1,6 +1,8 @@
 use exact_android::{launch_urls, FixedMeasure, Session};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 use exact_scene::flag;
+#[cfg(not(exact_core_product))]
+use exact_scene_images as exact_scene;
 
 const LIST_APP: &str = r##"
 shape Row

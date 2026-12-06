@@ -153,6 +153,7 @@ pub(super) fn paint_order_key<const SELECT: u32>(links: crate::Links) -> &'stati
 pub fn needs_paint_order(counts: &crate::Counts) -> bool {
     [
         "layout.positioned-paint-order",
+        "layout.image-paint-order",
         "style.z_index",
         "style.opacity",
     ]

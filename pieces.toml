@@ -152,6 +152,7 @@ grow = [
   [14, "Merge with main: the native-position revision check and main's Apple growth both used the base's 146 unused lines; this lane's part is 14."],
   [30, "Clip image views to painted corner geometry and match partial-shape children during virtualized row reuse."],
   [254, "Add launch-set HTTP preloading in apple/transport, cross-revision view/layer pooling, and per-container stacking prefix/suffix ordering."],
+  [104, "Build image-capable core Apple products without companion archives, expose core snapshot image lookups, and wire core viewport/native/back-guard entries."],
 ]
 
 [[piece]]
@@ -236,6 +237,7 @@ grow = [
   [79, "Read mounted Contract revisions and retain lexical dependencies and plain mount traversal."],
   [238, "Merge with main: the development lookup growth and main's Core growth both used the base's 252 unused lines; this lane's part is 238."],
   [2, "Initialize contract_revision and instance in core-engine DevelopmentSites::node_site."],
+  [295, "Admit light-dark literals, intrinsic virtualized list rows, and image nodes in core plans, add incremental stacking retention and scroll quiet-interval queries, and add the exact-core-link CLI."],
 ]
 
 [[piece]]
@@ -919,6 +921,7 @@ ceiling = 1400
 grow = [
   [130, "Support live dark-mode palette switching, single-line text drawing, nested RenderNode caching, and edge-to-edge system bars."],
   [158, "Add bitmask delta wire encoding, pooled SceneNode/UTF-8 decoding, tactile press ripple overlay, and build-std/version-script release stripping."],
+  [219, "Add opt-in exact_core_product session backend on CoreEngine with direct scene table encoding and zero interim/kernel dependencies."],
 ]
 
 [[piece]]

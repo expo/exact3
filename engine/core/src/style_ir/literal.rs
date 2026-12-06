@@ -18,6 +18,19 @@ fn fixed(n: f64, scale: f64) -> Option<i32> {
     (v == f64::from(v as i32) && v >= 0. && v <= i32::MAX as f64).then_some(v as i32)
 }
 
+fn hex_colour(s: &str) -> Option<u32> {
+    let hex = s.strip_prefix('#')?;
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u32::from_str_radix(hex, 16).ok()?;
+    match hex.len() {
+        6 => Some(n << 8 | 255),
+        8 => Some(n),
+        _ => None,
+    }
+}
+
 pub fn basis_points(s: &str) -> Option<i32> {
     let negative = s.starts_with('-');
     let s = s.strip_prefix(['+', '-']).unwrap_or(s);
@@ -208,16 +221,17 @@ pub fn value_in(
             Literal::Str(s),
         ) => fixed(s.strip_suffix("px")?.parse().ok()?, 64.).map(V::Length),
         (P::COLOR, Literal::Str(s)) => {
-            let hex = s.strip_prefix('#')?;
-            if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return None;
+            if let Some(c) = hex_colour(s) {
+                return Some(V::Color(c));
             }
-            let n = u32::from_str_radix(hex, 16).ok()?;
-            match hex.len() {
-                6 => Some(V::Color(n << 8 | 255)),
-                8 => Some(V::Color(n)),
-                _ => None,
-            }
+            let (light, dark) = s
+                .strip_prefix("light-dark(")?
+                .strip_suffix(')')?
+                .split_once(',')?;
+            Some(V::ColorPair([
+                hex_colour(light.trim())?,
+                hex_colour(dark.trim())?,
+            ]))
         }
         (P::DISPLAY, Literal::Str(s)) => Some(V::Display(match s {
             "block" => Display::Block,

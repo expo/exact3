@@ -397,6 +397,84 @@ impl<const SELECT: u32> Sites<SELECT> {
             })
     }
 
+    /// Whether a structural delta changes no node's paint-order contribution: none of the
+    /// removed nodes carried an effective stacking input or paint-order row, every updated
+    /// node keeps its stacking inputs, and every created node has neutral stacking inputs.
+    /// Returns any created dynamic stacking-capable sites to record in `stacking_inputs`.
+    pub(super) fn structure_keeps_stacking(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        last: &Projection,
+        change: &exact_core::scene_delta::PendingChange,
+        numbers: &NodeNumbers,
+    ) -> Option<Vec<(SlotId, crate::stacking::Inputs)>> {
+        if !(const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking) {
+            return Some(Vec::new());
+        }
+        if !self.keeps_stacking(core, last, &change.updated) {
+            return None;
+        }
+        for &id in &change.removed {
+            if last
+                .stacking_inputs
+                .as_ref()
+                .and_then(|inputs| inputs.get(&id))
+                .is_some_and(|inputs| inputs.has_effect())
+            {
+                return None;
+            }
+            if numbers
+                .held(id)
+                .is_some_and(|n| last.tables.sides.stacking.contains_key(&u64::from(n)))
+            {
+                return None;
+            }
+        }
+        let reader = core.reader();
+        let mut fresh = Vec::new();
+        for &id in &change.created {
+            let row = reader.get(id)?;
+            let (kind, site) = self.site(core, id)?;
+            let inputs = Self::stacking_inputs(core, &row, kind, site);
+            if inputs.has_effect() {
+                return None;
+            }
+            if crate::stacking::can_change(&self.plan, site) {
+                fresh.push((id, inputs));
+            }
+        }
+        Some(fresh)
+    }
+
+    pub(super) fn update_stacking_inputs(
+        &self,
+        projection: &mut Projection,
+        removed: &[SlotId],
+        created: Vec<(SlotId, crate::stacking::Inputs)>,
+    ) {
+        if removed.is_empty() && created.is_empty() {
+            return;
+        }
+        if let Some(rc) = &mut projection.stacking_inputs {
+            let map = alloc::rc::Rc::make_mut(rc);
+            for id in removed {
+                map.remove(id);
+            }
+            for (id, inputs) in created {
+                map.insert(id, inputs);
+            }
+            if map.is_empty() {
+                projection.stacking_inputs = None;
+            }
+        } else if !created.is_empty() {
+            let mut map = crate::stacking::Retained::new(&self.stacking_written);
+            for (id, inputs) in created {
+                map.insert(id, inputs);
+            }
+            projection.stacking_inputs = Some(alloc::rc::Rc::new(map));
+        }
+    }
+
     fn stacking_inputs(
         core: &exact_core_plan::paint::Reader<'_>,
         row: &TextNode,
