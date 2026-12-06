@@ -9,7 +9,7 @@
 //! said: a name two files declare (which one is meant), a generated name
 //! (`Card__ui` is `Card`, named), a file no specifier reaches.
 
-use super::{compiler_call, digest, name_error, unknown, ByLocal, Import, Loader, Origin, Sources};
+use super::{compiler_call, digest, name_error, ByLocal, Import, Loader, Origin, Sources};
 use crate::CompileError;
 use crate::RelatedLocation;
 use contract_syntax::scope::{Elsewhere, Kind, Missing, Scope};
@@ -986,4 +986,45 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+fn unknown(
+    u: &contract_syntax::UseDecl,
+    n: &contract_syntax::UseName,
+    from: &Scope,
+) -> CompileError {
+    let mut choices = Vec::new();
+    for (kind, label) in [
+        (Kind::Component, "components"),
+        (Kind::Call, "shapes and functions"),
+        (Kind::Style, "styles"),
+        (Kind::Decoration, "decorations"),
+        (Kind::Atom, "atoms"),
+        (Kind::Keyframes, "keyframes"),
+        (Kind::Timeline, "timelines"),
+    ] {
+        let mut names: Vec<_> = from
+            .names
+            .keys()
+            .filter(|(k, _)| *k == kind)
+            .map(|(_, name)| format!("`{name}`"))
+            .collect();
+        names.sort();
+        if !names.is_empty() {
+            choices.push(format!("{label}: {}", names.join(", ")));
+        }
+    }
+    let available = if choices.is_empty() {
+        "this file declares nothing that can be used".to_owned()
+    } else {
+        format!("available {}", choices.join("; "))
+    };
+    name_error(
+        "contract-use-unknown",
+        format!(
+            "`{}` declares no component, shape, style, function, keyframes, or timeline `{}`; {available}",
+            u.path, n.name
+        ),
+        n.span,
+    )
 }

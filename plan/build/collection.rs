@@ -26,7 +26,7 @@ struct Envelope {
     served_paged_kinds: BTreeMap<String, u8>,
     served_paged_part: Vec<Field>,
     #[serde(flatten)]
-    account: crate::AccountOrigin,
+    account: AccountOrigin,
 }
 
 pub(super) fn generate(schema: &Schema) {
@@ -122,7 +122,7 @@ pub(super) fn generate(schema: &Schema) {
     write_body_layout(&mut out, schema);
     let dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo output directory"));
     fs::write(dir.join("collection.rs"), out).expect("write the selected collection format");
-    crate::generate_account_origin(&dir, table.account, account_digest);
+    generate_account_origin(&dir, table.account, account_digest);
     let mut paging = format!("/// The digest of a served envelope with paging.\npub const SERVED_PAGED_DIGEST: u64 = {served_paged_digest:#018x};\n");
     let [digest, blocks @ ..] = table.served_paged_frame.each_ref().map(String::as_str);
     assert_eq!(digest, "digest:u64");
@@ -348,4 +348,41 @@ fn write_body_layout(out: &mut String, schema: &Schema) {
         let prop = u16::try_from(prop["id"].as_u64().unwrap()).expect("kernel property ordinal");
         writeln!(out, "const {constant}: u16 = {prop};").unwrap();
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccountOrigin {
+    account_origin_frame: [String; 3],
+    account_origin_policies: BTreeMap<String, u8>,
+    account_origin_part: Vec<crate::Field>,
+}
+
+fn generate_account_origin(dir: &std::path::Path, table: AccountOrigin, digest: u64) {
+    let [header, blocks @ ..] = table.account_origin_frame.each_ref().map(String::as_str);
+    assert_eq!(header, "digest:u64");
+    let order = blocks.map(|block| match block {
+        "settings:bytes32" => 0,
+        "origin_envelope:bytes32" => 1,
+        _ => panic!("unknown account origin frame block {block}"),
+    });
+    assert_ne!(order[0], order[1]);
+    let policies = table.account_origin_policies;
+    assert_eq!(policies.len(), 1);
+    let mut out = format!(
+        "/// The digest of an account origin envelope.\n\
+         pub const ACCOUNT_ORIGIN_DIGEST: u64 = {digest:#018x};\n\
+         /// Seal an account's sole-copy rows at sign-out.\n\
+         pub const ACCOUNT_POLICY_KEEP_SEALED: u8 = {};\n\
+         const ACCOUNT_BLOCK_ORDER: [usize; 2] = {order:?};\n",
+        policies["keep_sealed"]
+    );
+    write_codec(
+        &mut out,
+        "AccountPartition",
+        &table.account_origin_part,
+        &[],
+    );
+    std::fs::write(dir.join("account_collection.rs"), out)
+        .expect("write the account origin format");
 }

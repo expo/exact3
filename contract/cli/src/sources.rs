@@ -18,7 +18,7 @@ pub(crate) use refused::Refused;
 use crate::resolve::{resolve_reading, Origin, Unreadable};
 use crate::CompileError;
 use contract_syntax::scope::{rescope, Elsewhere, Kind, Scope};
-use contract_syntax::{File, NameSpans, Span, UseDecl, UseName};
+use contract_syntax::{File, NameSpans, Span, UseDecl};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -1433,43 +1433,6 @@ fn described(u: &UseDecl) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!("`use {names} from \"{}\"`", u.path)
-}
-
-fn unknown(u: &UseDecl, n: &UseName, from: &Scope) -> CompileError {
-    let mut choices = Vec::new();
-    for (kind, label) in [
-        (Kind::Component, "components"),
-        (Kind::Call, "shapes and functions"),
-        (Kind::Style, "styles"),
-        (Kind::Decoration, "decorations"),
-        (Kind::Atom, "atoms"),
-        (Kind::Keyframes, "keyframes"),
-        (Kind::Timeline, "timelines"),
-    ] {
-        let mut names: Vec<_> = from
-            .names
-            .keys()
-            .filter(|(k, _)| *k == kind)
-            .map(|(_, name)| format!("`{name}`"))
-            .collect();
-        names.sort();
-        if !names.is_empty() {
-            choices.push(format!("{label}: {}", names.join(", ")));
-        }
-    }
-    let available = if choices.is_empty() {
-        "this file declares nothing that can be used".to_owned()
-    } else {
-        format!("available {}", choices.join("; "))
-    };
-    name_error(
-        "contract-use-unknown",
-        format!(
-            "`{}` declares no component, shape, style, function, keyframes, or timeline `{}`; {available}",
-            u.path, n.name
-        ),
-        n.span,
-    )
 }
 
 /// A `use` refused because the source it names is unreadable: that source's public name,

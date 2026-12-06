@@ -4043,7 +4043,7 @@ Parses and lowers a Contract source file (default `app.contract`) and reports
 save-time JSON diagnostics (LLP 1209.009 D3). Pass `--grammar-textmate` or
 `--grammar-treesitter` to emit compiler-table editor syntax grammars (P11/P15),
 or pass `--same-plan`, `--against`, or `--hot-classify` to verify plan identity,
-OTA compatibility, or minimal hot-edit restart class (LLP 1216.000 D6).
+OTA compatibility, or minimal hot-edit restart class (LLP 1217.000 D6).
 
 Hosts: none; it takes no host.
 Target: <path>, optional. Contract file to check (default app.contract).
@@ -4102,7 +4102,7 @@ exact edit: Inspect or apply lossless CST edits by stable node address.
 Usage: exact edit [path] [--addr <string>] [--replace <string>] [--list-addrs] [--dry-run] [--delete]
 
 Parses a Contract source file (default `app.contract`) into its lossless CST
-(LLP 1216.000 D6). Pass `--list-addrs` to list stable node addresses, or pass
+(LLP 1217.000 D6). Pass `--list-addrs` to list stable node addresses, or pass
 `--addr` with `--replace` or `--delete` (and optional `--dry-run`) to apply a
 syntax-verified structural edit preserving all comments and trivia.
 
