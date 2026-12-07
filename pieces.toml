@@ -713,6 +713,7 @@ grow = [
     [20, "Grey Box's three examples have a main on Android that says it is unsupported there and fails, with their native items gated off Android (LLP 1183.014 N15)"],
     [6, "The mount names its earliest unsettled picture, so a host reports the first picture only once every picture before it has settled (LLP 1183.014 N6)"],
     [50, "Export exact_game_plant_life::apple_world and reconcile game ceiling after merging mount presentation work."],
+    [50, "Add ModelLook::cast_shadows(bool) per-instance sun shadow opt-out across static, stand-in, and animated models (LLP 1183.007 L3)."],
 ]
 
 [[piece]]

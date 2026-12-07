@@ -37,7 +37,7 @@ const POOLS: [&str; 6] = [
 /// Compact inline GPU effect parameters for [`ModelLook`] (24 bytes total).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ModelFx {
-    /// Bitmask: 1=grow, 2=sway, 4=fx, 8=opacity, 16=clearcoat, 32=rim, 64=distance, 128=all_materials.
+    /// Bitmask: 1=grow, 2=sway, 4=fx, 8=opacity, 16=clearcoat, 32=rim, 64=distance, 128=all_materials, 256=no_cast_shadows.
     flags: u16,
     /// `SurfaceEffect` discriminant (`0..=3`).
     fx_mode: u8,
@@ -158,6 +158,19 @@ impl ModelLook {
         self.fx.flags |= 128;
         self
     }
+    /// Sets whether this model (and any unready stand-in) casts directional sun
+    /// shadows (default `true`, LLP 1183.007 L3).
+    pub fn cast_shadows(mut self, cast: bool) -> Self {
+        if cast {
+            self.fx.flags &= !256;
+        } else {
+            self.fx.flags |= 256;
+        }
+        self
+    }
+    pub(crate) fn casts_shadows(&self) -> bool {
+        self.fx.flags & 256 == 0
+    }
 
     pub(crate) fn grow_end(&self) -> Option<exact_game_core::Tick> {
         (self.fx.flags & 1 != 0).then(|| {
@@ -237,9 +250,9 @@ struct HeldModel {
     kinds: Vec<usize>,
     nodes: Vec<Node>,
     ready: bool,
-    /// The owners drawing its parts, plain and [`STOOD`], unmirrored and
-    /// mirrored: a class and winding no owner has is not drawn.
-    drawn: [[u32; 2]; 2],
+    /// The owners drawing its parts, across `[plain, stood, no_cast, stood|no_cast]`
+    /// and `[unmirrored, mirrored]`: a class and winding no owner has is not drawn.
+    drawn: [[u32; 2]; 4],
     /// Its owners' stand-ins by class and shape, ordered: what is drawn of them.
     stands: Vec<((u64, usize), u32)>,
 }
@@ -393,7 +406,7 @@ impl ModelAssets {
                 kinds: vec![0; parts as usize],
                 nodes: Vec::new(),
                 ready: false,
-                drawn: [[0; 2]; 2],
+                drawn: [[0; 2]; 4],
                 stands: Vec::new(),
             });
             first += parts;
@@ -635,9 +648,16 @@ const TURNED: u32 = 1 << 30;
 /// The class bit of a model's parts whose owner's stand-in was written: not
 /// drawn until the model has arrived, when the placeholder is not.
 const STOOD: u64 = 8;
+/// The class bit of a model instance that casts no directional sun shadow.
+const MODEL_NO_CAST: u64 = 16;
 /// The class bit of a stand-in: a solid's class and shape, then its model's
 /// index above the shape's eight bits.
 const STAND: u64 = 128;
+
+/// Index into [`HeldModel::drawn`] for a model sort class (`sort >> 56`).
+fn drawn_slot(class: u64) -> usize {
+    usize::from(class & STOOD != 0) | (usize::from(class & MODEL_NO_CAST != 0) << 1)
+}
 
 /// The winding a first part's record is counted in: 0 unmirrored, 1 mirrored.
 fn winding(words: [u32; 2]) -> usize {
@@ -761,7 +781,7 @@ fn sync_parts<const CULL: bool>(
         let had = out.record(owner, 1);
         if let Some(h) = had {
             let m = &mut s.models[(h.words[1] & SHAPE) as usize];
-            let drawn = &mut m.drawn[usize::from(h.sort >> 56 & STOOD != 0)][winding(h.words)];
+            let drawn = &mut m.drawn[drawn_slot(h.sort >> 56)][winding(h.words)];
             *drawn = drawn.saturating_sub(1);
         }
         let own = had
@@ -813,10 +833,11 @@ fn sync_parts<const CULL: bool>(
                 "M-stand: a stand-in names shape {:?} of model {i}: give one of the first 256 shapes, under 65,536 models",
                 stands.as_ref().map(|solid| solid.shape.0)
             );
+            let no_cast = look.is_some_and(|l| !l.casts_shadows());
             stand.push((
                 owner.clone(),
                 stands.clone(),
-                STAND << 56 | (i as u64) << 40,
+                (STAND | (NO_CAST * u64::from(no_cast))) << 56 | (i as u64) << 40,
             ));
         }
         let Some((look, i)) = look.zip(next) else {
@@ -826,7 +847,9 @@ fn sync_parts<const CULL: bool>(
             continue;
         };
         let unready = a.seeded(SolidsFault::StoodWithoutStandIn) && !s.models[i].ready;
-        let class = CLASS | (STOOD * u64::from(stands.is_some() || unready));
+        let class = CLASS
+            | (STOOD * u64::from(stands.is_some() || unready))
+            | (MODEL_NO_CAST * u64::from(!look.casts_shadows()));
         let overrides = look.base.is_some()
             || look.emissive.is_some()
             || look.metallic.is_some()
@@ -852,7 +875,7 @@ fn sync_parts<const CULL: bool>(
         };
         let pose = changes.pose(owner);
         let turned = rule(CLASS << 56, &pose) >> 56 & MIRRORED != 0;
-        m.drawn[usize::from(class != CLASS)][usize::from(turned)] += 1;
+        m.drawn[drawn_slot(class)][usize::from(turned)] += 1;
         for (part, &shared) in m.payloads.iter().enumerate() {
             let sort = rule(
                 class << 56 | u64::from(m.first + part as u32) << 32 | u64::from(tie),
@@ -893,7 +916,7 @@ fn sync_parts<const CULL: bool>(
         visits += 1;
         let Some(h) = out
             .record(owner, 1)
-            .filter(|h| h.sort >> 56 & !(MIRRORED | STOOD) == CLASS)
+            .filter(|h| h.sort >> 56 & !(MIRRORED | STOOD | MODEL_NO_CAST) == CLASS)
         else {
             continue;
         };
@@ -902,8 +925,7 @@ fn sync_parts<const CULL: bool>(
         if usize::from(turned) == was {
             continue;
         }
-        let stood = usize::from(h.sort >> 56 & STOOD != 0);
-        let drawn = &mut s.models[(h.words[1] & SHAPE) as usize].drawn[stood];
+        let drawn = &mut s.models[(h.words[1] & SHAPE) as usize].drawn[drawn_slot(h.sort >> 56)];
         drawn[was] = drawn[was].saturating_sub(1);
         drawn[usize::from(turned)] += 1;
         let sort = rule(h.sort, pose);
@@ -954,7 +976,7 @@ mod animated_state {
             let had = out.record(owner, 1);
             if let Some(h) = had {
                 let m = &mut s.models[(h.words[1] & SHAPE) as usize];
-                let drawn = &mut m.drawn[usize::from(h.sort >> 56 & STOOD != 0)][winding(h.words)];
+                let drawn = &mut m.drawn[drawn_slot(h.sort >> 56)][winding(h.words)];
                 *drawn = drawn.saturating_sub(1);
             }
             let own = had
@@ -1007,14 +1029,15 @@ mod animated_state {
             if stands.is_some() || out.record(owner, stand_part).is_some() {
                 let i = next.unwrap_or(0);
                 assert!(
-                i < 1 << 16 && stands.as_ref().is_none_or(|solid| solid.shape.0 < 256),
-                "M-stand: a stand-in names shape {:?} of model {i}: give one of the first 256 shapes, under 65,536 models",
-                stands.as_ref().map(|solid| solid.shape.0)
-            );
+                    i < 1 << 16 && stands.as_ref().is_none_or(|solid| solid.shape.0 < 256),
+                    "M-stand: a stand-in names shape {:?} of model {i}: give one of the first 256 shapes, under 65,536 models",
+                    stands.as_ref().map(|solid| solid.shape.0)
+                );
+                let no_cast = look.is_some_and(|l| !l.casts_shadows());
                 stand.push((
                     owner.clone(),
                     stands.clone(),
-                    STAND << 56 | (i as u64) << 40,
+                    (STAND | (NO_CAST * u64::from(no_cast))) << 56 | (i as u64) << 40,
                 ));
             }
             let Some((look, i)) = look.zip(next) else {
@@ -1024,7 +1047,9 @@ mod animated_state {
                 continue;
             };
             let unready = a.seeded(SolidsFault::StoodWithoutStandIn) && !s.models[i].ready;
-            let class = CLASS | (STOOD * u64::from(stands.is_some() || unready));
+            let class = CLASS
+                | (STOOD * u64::from(stands.is_some() || unready))
+                | (MODEL_NO_CAST * u64::from(!look.casts_shadows()));
             let overrides = look.base.is_some()
                 || look.emissive.is_some()
                 || look.metallic.is_some()
@@ -1048,7 +1073,7 @@ mod animated_state {
             };
             let pose = changes.pose(owner);
             let turned = rule(CLASS << 56, &pose) >> 56 & MIRRORED != 0;
-            m.drawn[usize::from(class != CLASS)][usize::from(turned)] += 1;
+            m.drawn[drawn_slot(class)][usize::from(turned)] += 1;
             for (part, &shared) in m.payloads.iter().enumerate() {
                 let sort = rule(
                     class << 56 | u64::from(m.first + part as u32) << 32 | u64::from(tie),
@@ -1084,7 +1109,7 @@ mod animated_state {
             visits += 1;
             let Some(h) = out
                 .record(owner, 1)
-                .filter(|h| h.sort >> 56 & !(MIRRORED | STOOD) == CLASS)
+                .filter(|h| h.sort >> 56 & !(MIRRORED | STOOD | MODEL_NO_CAST) == CLASS)
             else {
                 continue;
             };
@@ -1093,8 +1118,8 @@ mod animated_state {
             if usize::from(turned) == was {
                 continue;
             }
-            let stood = usize::from(h.sort >> 56 & STOOD != 0);
-            let drawn = &mut s.models[(h.words[1] & SHAPE) as usize].drawn[stood];
+            let drawn =
+                &mut s.models[(h.words[1] & SHAPE) as usize].drawn[drawn_slot(h.sort >> 56)];
             drawn[was] = drawn[was].saturating_sub(1);
             drawn[usize::from(turned)] += 1;
             let sort = rule(h.sort, pose);
