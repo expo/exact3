@@ -538,18 +538,6 @@ pub struct LayoutJob<T: LayoutTree = SimpleTree> {
     pub(crate) state: JobState,
 }
 
-/// A single-use ticket already delivered by the host. Only a fully checked run
-/// can enter the metric cache or reach its frame.
-#[derive(Debug)]
-pub(crate) struct CheckingShape {
-    ticket: ShapeTicket,
-    index: usize,
-    input: ShapeInput,
-    run: ShapedRun,
-    checked: usize,
-}
-const GLYPHS_PER_CHECK: usize = 1024;
-
 #[derive(Default)]
 pub(crate) struct JobState {
     pub(crate) session: u64,
@@ -575,6 +563,7 @@ pub(crate) struct JobState {
     pub(crate) last_layout_used_cold: bool,
     pub(crate) cancellations: u32,
     pub(crate) shaping: Option<Box<dyn ShapeStore>>,
+    pub(crate) shaper: Option<Box<dyn Shaper>>,
     pub(crate) inline_cache: InlineCacheSlot,
 }
 

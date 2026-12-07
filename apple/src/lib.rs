@@ -150,6 +150,12 @@ impl<E: Engine> SessionState<E> {
         }
     }
 
+    /// Borrow the loaded engine without mutating it.
+    #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
+    pub(crate) fn engine_ref(&self) -> Option<&SessionLoader<E>> {
+        self.engine.as_ref()
+    }
+
     /// A platform adapter lends its reply bytes until the next session output.
     pub fn output(&mut self, value: String) -> &[u8] {
         self.output = value;
@@ -768,6 +774,8 @@ pub mod captured_session;
 pub mod gestures;
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
+#[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
+pub mod tier2_text;
 
 #[cfg(not(exact_core_no_std))]
 impl SessionState<CoreEngine> {

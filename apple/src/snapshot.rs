@@ -357,7 +357,7 @@ pub unsafe extern "C" fn exact_snapshot_row(
 
 /// # Safety
 /// Consumer and count are live. The string is borrowed until the next apply.
-#[cfg(any(exact_native, exact_canvas_images))]
+#[cfg(any(exact_native, exact_canvas_images, exact_tier2_text))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_side_text(
     raw: *const c_void,
@@ -401,6 +401,11 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
             .scene
             .row::<exact_scene::ImageSource>(node as u32)
             .map(|(_, source)| source.as_str()),
+        #[cfg(exact_tier2_text)]
+        Some(exact_scene::Table::GlyphLines) => (*raw.cast::<Held>())
+            .scene
+            .row::<exact_scene::GlyphLines>(node as u32)
+            .map(|(_, wire)| wire.as_str()),
         _ => None,
     }
     .unwrap_or("");

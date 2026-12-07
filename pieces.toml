@@ -149,6 +149,7 @@ grow = [
   [267, "Add Table::Reorder side table, strict RFC 8259 reorder-drop payload parser, and native reorder projection (LLP 1215.004)."],
   [2, "Fail closed on unreachable exact_canvas_images without exact_typography in scene/src/lib.rs (LLP 1224.000 D1)."],
   [10, "Feature-gate exact-kernel out of exact-scene behind optional kernel feature (P9)."],
+  [38, "Add opt-in GlyphLines side table and TIER2_HEADERS gated by exact_tier2_text (P9, P15, LLP 1186.003 D4)."],
 ]
 
 [[piece]]
@@ -244,6 +245,7 @@ grow = [
   [499, "LLP 1227 D2: Apple ref-counted exact_world_audio_* C ABI, WorldAudio.swift AVAudioEngine/AVAudioSession bridge, WorldView wiring, and AVFoundation conditional linking"],
   [241, "Cut apple/tool, apple/ledger.toml, and apple/tool/tests off engine/interim and engine/images with plan-bytecode RequiredLinks, list-seek registry checks, and CoreImageScene LifecyclePublisher (Wave 5E-3c, LLP 1190 C10)."],
   [116, "Present an Apple route modal only from a ready presenter, record a modal group only once UIKit takes it, reorder a presented chain from its first group out of order, and retry a waiting group when its presenter's transition ends or its view enters a window (ModalPresent.swift ModalChain)."],
+  [582, "Add opt-in Apple Tier-2 CoreText shaper FFI, CTFontDrawGlyphs GlyphTextView, Links.swift hooks, and exact-apple-tool tier2 build target (P9, P12, LLP 1186.003 D4)."],
 ]
 
 [[piece]]
@@ -385,6 +387,7 @@ grow = [
   [41, "Inline style-binding parser in engine/core-link to decouple core-engine, Apple, Android, and terminal hosts from legacy exact-runner (P9)."],
   [16, "Add LayoutDriver::flush_sync, guarded ButtonFrame registry dispatch, custom measurer flag, and inline CoreLayoutDriver box_length and styled lookup."],
   [400, "Extend Tier-1 CoreLeaf, TextRequest, and LayoutDriver::set_text_runs to multi-run styled paragraphs with transactional rollback and StyledPlatform forwarding (LLP 1186.005 S1)."],
+  [498, "Add opt-in Tier-2 inline CoreLayoutDriver, EXGL glyph-line encoding, and exact_tier2_text CoreEngine driver/publication seam (P9, LLP 1186.003 D4)."],
 ]
 
 [[piece]]
@@ -940,6 +943,7 @@ grow = [
   [2678, "Add transaction observation-aware cold-inline dispatch, wrapped and column flex incremental patching, block relative inset and bookmark support, flat float exclusion bands with small-vec fast path, and parity tests."],
   [3040, "Add CSS Grid Level 3 Grid Lanes solver with persistent chunked O(1) tail-append and checkpointed smooth resize, self-only style edits, relative inset support in inline flex and grid, column-flex height and margin patching, and parity tests."],
   [310, "Add P9 InlineCacheSlot on JobState and bounded 8 MiB plain single-style Rc<PreparedCore> LRU cache in layout/block with default-deny eligibility and rollback tests (LLP 1186.004 S3)."],
+  [56, "Wire synchronous FrameStep::Shape resolution, LayoutJob::set_shaper, txn_set_text_style, and arena with_lines accessor for Tier-2 inline layout (LLP 1186.003 D4)."],
 ]
 
 [[piece]]

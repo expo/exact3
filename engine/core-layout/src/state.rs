@@ -59,6 +59,7 @@ impl CoreLayoutDriver {
             text_edit: _,
             text_runs,
             text_runs_before,
+            inline: _,
         } = self;
         let mut out = String::new();
         let slot = |bits: u128| exact_core::SlotId {

@@ -285,6 +285,7 @@ final class SessionView: UIView {
           }
         #endif
         (session, committed) = (raw, true)
+        runTier2BenchIfNeeded(raw)
         #if !VIEWPORT
           if openAtCreation { take() }
         #endif

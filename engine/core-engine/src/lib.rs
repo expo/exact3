@@ -207,6 +207,11 @@ pub struct CoreEngine<
     /// The plan as construction admitted it under `links`, which open boots.
     admitted: Admitted<DATA, SELECT>,
     measure: exact_core::layout_seam::MeasurePoints,
+    #[cfg(exact_tier2_text)]
+    layout_driver_override:
+        Option<Box<dyn FnMut() -> Box<dyn exact_core::layout_seam::LayoutDriver>>>,
+    #[cfg(exact_tier2_text)]
+    tier2_host_handle: Option<Box<dyn core::any::Any>>,
     /// The kernel text-style table column the host selected.
     column: usize,
     session: Option<Session<DATA, SELECT>>,
@@ -419,6 +424,10 @@ where
             body: sample.1,
             links,
             measure: viewport::measure_points(host.platform),
+            #[cfg(exact_tier2_text)]
+            layout_driver_override: None,
+            #[cfg(exact_tier2_text)]
+            tier2_host_handle: None,
             column,
             session: None,
             closed: None,
@@ -474,6 +483,24 @@ where
             #[cfg(test)]
             coverage: Default::default(),
         })
+    }
+
+    /// Install a per-session Tier-2 layout driver factory and opaque host handle
+    /// (for example the session's font catalogue) used when opening this engine.
+    #[cfg(exact_tier2_text)]
+    pub fn set_tier2_layout_factory(
+        &mut self,
+        factory: Box<dyn FnMut() -> Box<dyn exact_core::layout_seam::LayoutDriver>>,
+        host_handle: Box<dyn core::any::Any>,
+    ) {
+        self.layout_driver_override = Some(factory);
+        self.tier2_host_handle = Some(host_handle);
+    }
+
+    /// Borrow the session-local Tier-2 host handle installed by the platform adapter.
+    #[cfg(exact_tier2_text)]
+    pub fn tier2_host_handle(&self) -> Option<&dyn core::any::Any> {
+        self.tier2_host_handle.as_deref()
     }
 
     /// Boot under `styles`, admitted with them as a product built with them is.
@@ -990,6 +1017,10 @@ where
         inputs.body = self.body;
         inputs.viewport_points = self.viewport_points;
         inputs.insets = self.insets;
+        #[cfg(exact_tier2_text)]
+        if let Some(make) = self.layout_driver_override.as_mut() {
+            inputs.driver_instance = Some(make());
+        }
         let launch_rooted = (ROUTES && self.rooted).then_some(exact_core_plan::LAUNCH_ROOTED);
         let split_geom = routing::viewport_geometry(self.viewport, self.dual_screen, self.hinge);
         let opened = self.admitted.boot_with_options(

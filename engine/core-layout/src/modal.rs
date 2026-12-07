@@ -361,9 +361,47 @@ impl CoreLayoutDriver {
             meta.scroll = scroll_bounds(geometry.scroll.as_deref().copied()).map(Box::new);
             meta.first_baseline = meta.first_line.as_ref().map_or(0, |c| c.get());
         }
+        if let Some(geometry) = geometry {
+            self.record_inline_lines(slot, geometry.lines);
+        }
         if let Some((parent, offset)) = placement {
             self.place(slot, parent.map(|(k, _)| k), offset);
         }
         (Some(slot), placement.is_some())
     }
+}
+
+pub(crate) fn scroll_bounds(scroll: Option<ScrollGeometry>) -> Option<ScrollBounds> {
+    scroll.map(|s| ScrollBounds {
+        left: s.port.x.raw(),
+        top: s.port.y.raw(),
+        width: s.port.width.raw(),
+        height: s.port.height.raw(),
+        overflow_bottom: s.overflow.y.raw().saturating_add(s.overflow.height.raw()),
+    })
+}
+
+/// A solver's refusal under the name the author reads.
+pub(crate) fn refused(refusal: LayoutRefusal) -> CoreFault {
+    use LayoutRefusalKey as Key;
+    CoreFault::LayoutRefused(match refusal {
+        LayoutRefusal::GridTrackLimit { .. } => Key::GridTrackLimit,
+        LayoutRefusal::UnsupportedWritingMode => Key::WritingMode,
+        // The core hands a block one alignment only: a positioned box's own.
+        LayoutRefusal::UnlinkedSolver("block alignment" | "positioned block alignment") => {
+            Key::PositionedBlockAlignment
+        }
+        LayoutRefusal::UnlinkedSolver("flex") => Key::UnlinkedFlex,
+        LayoutRefusal::UnlinkedSolver("grid") => Key::UnlinkedGrid,
+        LayoutRefusal::UnlinkedSolver("inline" | "shaping") => Key::UnlinkedInline,
+        LayoutRefusal::UnlinkedSolver("columns") => Key::UnlinkedColumns,
+        LayoutRefusal::UnlinkedSolver(_) => Key::UnlinkedSolver,
+        LayoutRefusal::UnsupportedSpace | LayoutRefusal::Busy => Key::Space,
+        LayoutRefusal::UnsupportedFragmentation(_) => Key::Fragmentation,
+        // A sizing keyword only a flex container reads, on a box none reads it for, is a
+        // size the box cannot take. The core's styles carry no such keyword.
+        LayoutRefusal::InvalidLength(_) | LayoutRefusal::MisplacedFlexItemKeywords => Key::Length,
+        LayoutRefusal::Leaf(_) => Key::Leaf,
+        LayoutRefusal::UnknownNode => Key::Node,
+    })
 }

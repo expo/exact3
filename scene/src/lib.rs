@@ -136,6 +136,14 @@ scene_headers!(NATIVE_IMAGES_C_HEADER, NATIVE_IMAGES_SWIFT, "-images-native");
 pub const ADMISSION_HEADERS: [(&str, &str); 2] =
     [scene_header_pair!("-admission"), scene_header_pair!("-images-admission")];
 
+#[cfg(feature = "native_headers")]
+pub const TIER2_HEADERS: [(&str, &str); 4] = [
+    scene_header_pair!("-tier2"),
+    scene_header_pair!("-typography-tier2"),
+    scene_header_pair!("-native-tier2"),
+    scene_header_pair!("-admission-tier2"),
+];
+
 #[cfg(exact_native)]
 mod presented_stack;
 #[cfg(exact_native)]

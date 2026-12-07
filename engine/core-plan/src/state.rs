@@ -1345,7 +1345,10 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
     ) -> Result<Session<DATA, SELECT>, String> {
         let (p, links, used) = (&*self.plan, self.links, &self.used);
         launchable(now_ms, links)?;
-        let inputs = id.into();
+        #[allow(unused_mut)]
+        let mut inputs = id.into();
+        #[cfg(exact_tier2_text)]
+        let override_driver = inputs.driver_instance.take();
         let points = inputs
             .viewport_points
             .unwrap_or([space.width as f32 / 64., space.height as f32 / 64.]);
@@ -1370,6 +1373,27 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         if let Some(enable) = links.styles.and_then(|unit| unit.insets) {
             enable(core, insets);
         }
+        #[cfg(exact_tier2_text)]
+        let driver = if let Some(driver) = override_driver {
+            Some(driver)
+        } else if let Some(factory) = links.layout {
+            let driver = match links.styles.and_then(|unit| unit.grid) {
+                Some(grid) => (grid.configure)(p, factory)?,
+                None => factory(),
+            };
+            let typography = links.styles.and_then(|unit| unit.typography);
+            Some(
+                match typography
+                    .filter(|_| links.product.is_some() || crate::measures_typography(p))
+                {
+                    Some(attach) => attach(driver)?,
+                    None => driver,
+                },
+            )
+        } else {
+            None
+        };
+        #[cfg(not(exact_tier2_text))]
         let driver = if let Some(factory) = links.layout {
             let driver = match links.styles.and_then(|unit| unit.grid) {
                 Some(grid) => (grid.configure)(p, factory)?,

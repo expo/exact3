@@ -1065,6 +1065,12 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(text) = fields.text {
             insert(sides, Text::new(node), text);
         }
+        #[cfg(exact_tier2_text)]
+        if kind == Kind::Text {
+            if let Some(wire) = core.glyph_lines(row.id) {
+                insert(sides, exact_scene::GlyphLines::new(node, 0), wire);
+            }
+        }
         if let Some(text) = fields.typography {
             if let Some(font) = text.font {
                 side(sides, Font::new(node, font));

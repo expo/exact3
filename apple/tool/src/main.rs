@@ -9,7 +9,7 @@ use exact_op::Outcome;
 use std::time::Instant;
 
 const USAGE: &str =
-    "exact-apple-tool <prebuild|build> <simulator|device> [development] [reference] [core|core-seed], prebuild host, test host, test simulator, stage device core <directory>, or launch device core <core-identifier> <core-seed-identifier>";
+    "exact-apple-tool <prebuild|build> <simulator|device> [development] [reference] [core|core-seed|tier2], prebuild host, test host, test simulator, stage device core <directory>, or launch device core <core-identifier> <core-seed-identifier>";
 
 fn operation(args: &[String]) -> Result<Outcome> {
     if let Some(command) = Command::of(args) {
@@ -57,12 +57,12 @@ fn operation(args: &[String]) -> Result<Outcome> {
     if let Some(option) = args
         .iter()
         .skip(2)
-        .find(|s| !["development", "reference", "core", "core-seed"].contains(&s.as_str()))
+        .find(|s| !["development", "reference", "core", "core-seed", "tier2"].contains(&s.as_str()))
     {
         return Err(Failure::usage(
             ids::CLI_UNKNOWN_FLAG,
             format!(
-                "unknown Apple build option {option}; use development, reference, core or core-seed"
+                "unknown Apple build option {option}; use development, reference, core, core-seed or tier2"
             ),
         ));
     }
@@ -84,16 +84,17 @@ fn operation(args: &[String]) -> Result<Outcome> {
             // `core-seed` is that build with the current engine in the core's place.
             // Each refuses `reference`, which builds an app with no engine.
             let named = |name: &str| args.iter().any(|a| a == name);
-            build::outcome(&match (named("core"), named("core-seed")) {
-                (true, true) => {
+            build::outcome(&match (named("core"), named("core-seed"), named("tier2")) {
+                (true, true, _) | (true, _, true) | (_, true, true) => {
                     return Err(Failure::usage(
                         ids::CLI_UNEXPECTED_ARGUMENT,
-                        "core and core-seed are two builds; name one",
+                        "core, core-seed and tier2 are distinct builds; name one",
                     ))
                 }
-                (true, false) => build::build_core(options)?,
-                (false, true) => build::build_core_seed(options)?,
-                (false, false) => build::build(options)?,
+                (true, false, false) => build::build_core(options)?,
+                (false, true, false) => build::build_core_seed(options)?,
+                (false, false, true) => build::build_tier2(options)?,
+                (false, false, false) => build::build(options)?,
             })
         }
         Some("test") if simulator && args.len() == 2 => exact_apple_tool::qualify(),

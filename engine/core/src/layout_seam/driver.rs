@@ -228,6 +228,12 @@ pub trait LayoutDriver: core::any::Any {
             }
         }
     }
+
+    /// Encoded Tier-2 glyph lines (UTF-8 wire payload) for a text box laid out by
+    /// the inline engine, or `None` for Tier-1 measured leaves and non-text boxes.
+    fn glyph_lines(&self, _id: SlotId) -> Option<alloc::string::String> {
+        None
+    }
 }
 
 /// Link-selectable constructor for a session's layout driver.

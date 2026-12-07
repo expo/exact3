@@ -80,6 +80,8 @@ pub struct SessionInputs {
     pub column: named::FontColumn,
     pub body: BodyFont,
     pub driver: Option<LayoutDriverFactory>,
+    #[cfg(exact_tier2_text)]
+    pub driver_instance: Option<Box<dyn LayoutDriver>>,
 }
 impl From<u64> for SessionInputs {
     fn from(id: u64) -> Self {
@@ -91,6 +93,8 @@ impl From<u64> for SessionInputs {
             column: Default::default(),
             body: Default::default(),
             driver: None,
+            #[cfg(exact_tier2_text)]
+            driver_instance: None,
         }
     }
 }
@@ -104,6 +108,8 @@ impl SessionInputs {
             column: named::FontColumn::from_index(index)?,
             body: Default::default(),
             driver: None,
+            #[cfg(exact_tier2_text)]
+            driver_instance: None,
         })
     }
     /// A session with every link: the border reader and the named styles' reader.
@@ -200,6 +206,10 @@ impl CoreSession {
     }
     pub fn computed_style(&self, id: SlotId) -> Option<core::cell::Ref<'_, ComputedStyle>> {
         self.layout.style(id)
+    }
+    /// Encoded Tier-2 glyph lines from the installed layout driver, when present.
+    pub fn glyph_lines(&self, id: SlotId) -> Option<alloc::string::String> {
+        self.layout_links.driver.as_deref()?.glyph_lines(id)
     }
     pub(crate) fn flush_layout(&mut self) -> Result<(), CoreFault> {
         self.layout

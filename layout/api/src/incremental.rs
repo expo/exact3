@@ -708,6 +708,28 @@ impl LayoutJob {
         }
     }
 
+    /// Update a node's inline `TextStyle` inside a turn, recording undo state.
+    pub fn txn_set_text_style(&mut self, key: NodeKey, mut style: TextStyle) {
+        style.font.font = style.font.font.at_size(style.font.size);
+        if *self.tree.text_style(key) == style {
+            return;
+        }
+        in_turn!(self, "txn_set_text_style");
+        self.state.bookmarks.remove(&self.state.arena, &key);
+        self.state.leaf_memos.remove(&key);
+        self.ensure_txn_turn();
+        if self.state.txn.active {
+            let snapshot = Box::new(self.tree.snapshot_fields(key));
+            self.state.txn.undo.push(TxnUndo::Fields {
+                key,
+                snapshot,
+                parent_epoch: None,
+            });
+        }
+        self.tree.set_text_style(key, style);
+        self.state.txn.mark_dirty(key);
+    }
+
     /// Public for tests.
     pub fn txn_set_text(&mut self, key: NodeKey, text: String) {
         if self.tree.text(key) == text {
@@ -1018,10 +1040,14 @@ impl LayoutJob {
                     self.state.retire(w);
                     return Err(error);
                 }
-                FrameStep::Shape(_) => {
-                    let w = self.state.current.take().unwrap();
-                    self.state.retire(w);
-                    return Err(LayoutRefusal::UnlinkedSolver("shaping"));
+                FrameStep::Shape(inputs) => {
+                    let mut w = self.state.current.take().unwrap();
+                    if self.shape_sync(&mut w, inputs) {
+                        self.state.current = Some(w);
+                    } else {
+                        self.state.retire(w);
+                        return Err(LayoutRefusal::UnlinkedSolver("shaping"));
+                    }
                 }
                 FrameStep::Finish(mut answer) => {
                     let mut w = self.state.current.take().unwrap();
