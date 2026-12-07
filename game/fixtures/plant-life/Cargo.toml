@@ -25,6 +25,7 @@ exact-game-web-store = { path = "../../web/store" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 exact-apple-world = { path = "../../../apple/world" }
+exact-game-hosted = { workspace = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
 exact-game-native = { workspace = true }

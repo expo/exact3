@@ -219,6 +219,7 @@ grow = [
   [1031, "Add the opt-in Apple sign-in link unit (apple/auth): the Keychain credential store with its per-namespace locked lease directory, inter-step write fencing, sibling named flights, and session-aware pre-first-unlock classification, the sheet's redirect check and C entries, AuthHost.swift, its Links.swift hooks and the session view's close fallback, with its store, sheet, Swift harness, a Simulator run of the door's C entry and P9 live-symbol link checks and seeds (LLP 1172.009 E5, E11; LLP 1172.026.006 §8)."],
   [563, "Wire ExactApp and window ABI through captured Core sessions, fix multi-scene session IDs, window=reuse scene activation, split viewport/z-order, and href Control linking (LLP 1212.003)."],
   [438, "Add frame-thread panic containment, optional per-session fault sink, game/Cargo.toml world-table resolution, and Darwin ld -r symbol isolation with linked overflow falsification test (LLP 1221.000 D2.2, D3.3)."],
+  [196, "Wire real Metal rendering in apple/world via exact-game-hosted RenderedWorld, Capabilities::BASE_INSTANCE, and baked Metal pixel-readback/seeded tests (LLP 1221.000 D4.2)."],
 ]
 
 [[piece]]

@@ -572,11 +572,12 @@ impl<S: WorldSurface> HostedWorld<S> {
             self.needs_texture = false;
         }
         let (tex, view) = self.tex?;
-        let phase = (self.sim.tick().0 % 240) as f32 / 240.0;
+        // Non-rendering fixture worlds have no shader producers; real games mount via
+        // `RenderedWorld` over `exact-game-hosted` + `exact-game-render-core` (LLP 1221.000 D4.2).
         let clear = [
-            Scalar::new(0.08 + 0.06 * phase),
-            Scalar::new(0.14 + 0.08 * (1.0 - phase)),
-            Scalar::new(0.11 + 0.05 * phase),
+            Scalar::new(0.0_f32),
+            Scalar::new(0.0_f32),
+            Scalar::new(0.0_f32),
             Scalar::new(1.0_f32),
         ];
         out.commands.push(Command::BeginRenderPass(PassDesc {

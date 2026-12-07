@@ -18,8 +18,10 @@ fixture = []
 exact-game-core = { path = "../../game/core" }
 exact-game-data = { path = "../../game/data" }
 exact-game-host = { path = "../../game/host" }
+exact-game-hosted = { path = "../../game/hosted" }
 exact-game-input = { path = "../../game/input" }
 exact-game-mount = { path = "../../game/mount" }
+exact-game-session = { path = "../../game/session" }
 exact-gpu-device = { path = "../../gpu/device" }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
@@ -30,3 +32,10 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["
 
 [dev-dependencies]
 exact-apple-world = { path = ".", features = ["fixture"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+exact-game-drift = { path = "../../game/fixtures/drift" }
+exact-game-greybox = { path = "../../game/fixtures/greybox" }
+exact-game-render-core = { path = "../../game/render-core" }
+exact-gpu-bake = { path = "../../gpu/bake" }
+exact-gpu-manifest = { path = "../../gpu/manifest" }

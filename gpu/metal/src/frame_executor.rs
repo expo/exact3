@@ -137,6 +137,13 @@ impl MetalFrameExecutor {
         self
     }
 
+    /// Configures the capabilities requested if `recover(None, generation)` must open a
+    /// replacement device without a host layer (LLP 1221.000 D4.2).
+    pub fn with_capabilities(mut self, capabilities: Capabilities) -> Self {
+        self.requested_capabilities = capabilities;
+        self
+    }
+
     pub fn surface(&self) -> SurfaceId {
         self.surface
     }

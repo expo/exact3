@@ -697,7 +697,189 @@ impl exact_apple_world::WorldSurface for ApplePlantLifeSurface {
     }
 }
 
-/// Entry point exported for `exact-apple-world`'s generated world table.
+#[cfg(not(target_arch = "wasm32"))]
+fn plant_life_post(_origin: Origin, body: &str) -> Result<Inbound, exact_game_host::Refusal> {
+    Ok(Inbound {
+        topic: SAY.into(),
+        payload: data::encode(&body.to_string()),
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn plant_life_absence(away_ns: u64) -> Inbound {
+    Inbound {
+        topic: crate::AWAY.into(),
+        payload: data::encode(&(away_ns / 1_000_000)),
+    }
+}
+
+/// Construct a real GPU-rendered Plant Life [`exact_game_hosted::HostedWorld`]
+/// with optional baked shader bundle (LLP 1221.000 D4.2).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn contract_producers(renderer: &mut exact_game_render_core::Renderer) {
+    crate::host::producers(renderer);
+    let mut solids = crate::look::solids();
+    solids.cull();
+    solids.lamps();
+    solids.effects();
+    solids.shadows(
+        exact_game_3d::Shadows::new()
+            .cascades(2)
+            .size(2048)
+            .distance(40.0),
+    );
+    renderer.add(solids);
+    renderer.add(exact_game_3d::Particles3D::new());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn default_look_rows() -> LookRows {
+    use crate::tuning::{Daylight, Framing, Night, Tone};
+    let base = Daylight {
+        sun_strength: 3.4,
+        sun_noon: [1.0, 1.0, 1.0],
+        sun_horizon: [1.0, 0.85, 0.7],
+        sun_shadows: true,
+        fill_night: 0.25,
+        fill_day: 0.7,
+        fill_colour: [0.75, 0.85, 1.0],
+        fill_direction: [0.5, -0.6, -0.6],
+        sky_zenith: [0.22, 0.38, 0.75],
+        sky_horizon: [0.7, 0.76, 0.84],
+        sky_ground: [0.3, 0.27, 0.2],
+        sky_grey: [0.45, 0.6, 0.25],
+        cloud_cover: 0.0,
+        sun_disc: 0.03,
+        ambient: 1.0,
+        fog_density: 0.004,
+        fog_falloff: 0.05,
+        fog_base: 0.0,
+    };
+    let mut rows = LookRows::default();
+    rows.set("clear", base);
+    rows.set(
+        "rain",
+        Daylight {
+            sun_strength: 1.36,
+            fill_day: 0.43,
+            cloud_cover: 0.6,
+            fog_density: 0.01,
+            ..base
+        },
+    );
+    rows.set(
+        "snow",
+        Daylight {
+            sun_strength: 1.36,
+            fill_day: 0.43,
+            cloud_cover: 0.6,
+            fog_density: 0.01,
+            ..base
+        },
+    );
+    rows.set(
+        "storm",
+        Daylight {
+            sun_strength: 0.85,
+            fill_day: 0.3625,
+            cloud_cover: 0.75,
+            fog_density: 0.0115,
+            ..base
+        },
+    );
+    rows.set(
+        "night",
+        Night {
+            lantern_colour: [1.0, 0.625, 0.25],
+            lantern_strength: 3.2,
+            moon_strength: 0.25,
+            moon_colour: [0.6, 0.7, 1.0],
+            begins_below_horizon: -0.05,
+        },
+    );
+    rows.set(
+        "garden",
+        Framing {
+            eye_height: 6.0,
+            eye_distance: 7.5,
+            look_height: 0.8,
+            lens_angle: 0.9,
+            near_plane: 0.1,
+        },
+    );
+    rows.set(
+        "overview",
+        Framing {
+            eye_height: 0.95,
+            eye_distance: 0.75,
+            look_height: 0.0,
+            lens_angle: 0.9,
+            near_plane: 0.1,
+        },
+    );
+    rows.set(
+        "default",
+        Tone {
+            bloom: exact_game_post::Bloom {
+                threshold: 0.9,
+                intensity: 0.22,
+                radius: 1.8,
+            },
+            curve: exact_game_post::ToneCurve::Filmic,
+            exposure: 0.0,
+            contrast: 1.0,
+            saturation: 1.0,
+            lift: 0.0,
+            gain: 1.0,
+        },
+    );
+    rows
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn hosted_with_bundle(
+    args: Args,
+    bundle: Option<&[u8]>,
+) -> Result<exact_game_hosted::HostedWorld, exact_game_host::Refusal> {
+    let mut session = exact_game_session::Session::new(0, 0);
+    if bundle.is_some() {
+        session
+            .record_shader_selections()
+            .map_err(exact_game_host::Refusal)?;
+    }
+    session
+        .make_with(
+            || {
+                Ok(exact_game_session::Origin::of::<ContractWindowed>(
+                    crate::IDENTITY,
+                    data::encode(&args),
+                    crate::SEED,
+                    contract_producers,
+                ))
+            },
+            |generation, lifetime| {
+                exact_game_session::Renderer::for_post(Default::default(), generation, lifetime)
+            },
+        )
+        .map_err(|why| exact_game_host::Refusal(why.to_string()))?;
+    if matches!(ContractWindowed::look_bake(), Ok(None)) {
+        session
+            .install_look_rows(default_look_rows())
+            .map_err(|why| exact_game_host::Refusal(why.to_string()))?;
+    }
+    session
+        .devices(crate::drawn::bindings())
+        .map_err(|why| exact_game_host::Refusal(why.to_string()))?;
+    Ok(
+        exact_game_hosted::HostedWorld::new(session, bundle.map(<[u8]>::to_vec))?
+            .with_posts(plant_life_post)
+            .with_absence(plant_life_absence),
+    )
+}
+
+/// Entry point exported for `exact-apple-world`'s generated world table: mounts
+/// Plant Life's real 3D `exact-game-hosted` session (`ContractWindowed` +
+/// `exact-game-render-core` + `ApplePlantLifeSurface`, LLP 1221.000 D4.2).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn apple_world(
     _args: &str,
@@ -705,10 +887,9 @@ pub fn apple_world(
     at: exact_game_host::WallTime,
     sides: exact_apple_world::Sides,
 ) -> Result<exact_game_host::Made<exact_apple_world::AppleDeviceEvent>, exact_game_host::Refusal> {
-    exact_apple_world::HostedWorld::make::<ContractWindowed>(
-        Args::default(),
-        crate::SEED,
-        crate::IDENTITY,
+    let hosted = hosted_with_bundle(Args::default(), None)?;
+    exact_apple_world::RenderedWorld::from_hosted_with_surface(
+        hosted,
         ApplePlantLifeSurface::default(),
         sides,
         kept,

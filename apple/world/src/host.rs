@@ -14,6 +14,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 pub const SURFACE: SurfaceId = SurfaceId(1);
 
+/// Capabilities requested of `MetalDevice` and `MetalFrameExecutor`:
+/// `exact-game-render-core` draws instanced runs from a nonzero first instance
+/// (LLP 1221.000 D4.2).
+pub const CAPABILITIES: exact_gpu_device::Capabilities =
+    exact_gpu_device::Capabilities::BASE_INSTANCE;
+
 /// Window token handed from the host thread to `exact-game-mount` on the frame thread.
 pub enum AppleWindow {
     #[cfg(target_vendor = "apple")]
@@ -147,9 +153,10 @@ impl AppleMetalHost {
         wake: Arc<dyn Fn() + Send + Sync>,
         store: Option<SaveStore>,
     ) -> Self {
-        let mut executor = exact_gpu_metal::MetalFrameExecutor::new(SURFACE);
+        let mut executor =
+            exact_gpu_metal::MetalFrameExecutor::new(SURFACE).with_capabilities(CAPABILITIES);
         if let Some(host_layer) = host {
-            executor = executor.with_host(host_layer, exact_gpu_device::Capabilities::default());
+            executor = executor.with_host(host_layer, CAPABILITIES);
         }
         Self {
             executor,

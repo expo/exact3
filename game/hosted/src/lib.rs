@@ -159,23 +159,37 @@ impl HostedWorld {
 
     /// Return a fresh world and its refused envelope's diagnosis when it cannot load.
     pub fn into_made(
-        mut self,
+        self,
         kept: Option<&[u8]>,
         now: WallTime,
     ) -> Result<Made<DeviceEvent>, Refusal> {
+        self.into_made_with(kept, now, |world| world)
+    }
+
+    /// Return a fresh world wrapped by `wrap` and its refused envelope's
+    /// diagnosis when it cannot load (LLP 1221.000 D4.2).
+    pub fn into_made_with<E, W>(
+        mut self,
+        kept: Option<&[u8]>,
+        now: WallTime,
+        wrap: impl FnOnce(Self) -> W,
+    ) -> Result<Made<E>, Refusal>
+    where
+        W: World<E> + 'static,
+    {
         if let Some(bytes) = kept {
             if let Err(why) = self.load(bytes, now) {
                 self.session.healthy().map_err(session_refusal)?;
                 return Ok(Made::SetAside {
                     occupancy: self.queue.occupancy(),
-                    fresh: Box::new(self),
+                    fresh: Box::new(wrap(self)),
                     why,
                 });
             }
         }
         Ok(Made::Ready {
             occupancy: self.queue.occupancy(),
-            world: Box::new(self),
+            world: Box::new(wrap(self)),
         })
     }
 

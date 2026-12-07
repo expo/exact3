@@ -10,6 +10,7 @@ pub mod clocks;
 pub mod ffi;
 pub mod host;
 pub mod hosted;
+pub mod rendered;
 pub mod store;
 
 pub use clocks::AppleClocks;
@@ -19,6 +20,7 @@ pub use host::AppleWindow;
 #[cfg(any(feature = "fixture", not(target_vendor = "apple")))]
 pub use host::{HeadlessHost, NullDevice};
 pub use hosted::{AppleDeviceEvent, HostedWorld};
+pub use rendered::RenderedWorld;
 pub use store::SaveStore;
 
 use exact_game_core::{Game, Identity, PointerPhase, Sim};
@@ -382,6 +384,31 @@ impl WorldSession {
         Self::start_row_with(row, window, facts, Sides::new(wake), store)
     }
 
+    /// Mounts a GPU-rendered world produced by a caller-supplied constructor
+    /// closure (for example carrying a baked Metal shader bundle, LLP 1221.000 D4.2).
+    pub fn start_rendered<M>(
+        surface_name: impl Into<String>,
+        window: AppleWindow,
+        facts: ViewFacts,
+        sides: Sides,
+        kept: Option<Vec<u8>>,
+        make: M,
+    ) -> Result<Self, String>
+    where
+        M: FnOnce(&str, Option<&[u8]>, WallTime) -> Result<Made<AppleDeviceEvent>, Refusal>
+            + Send
+            + 'static,
+    {
+        Self::open(
+            surface_name.into(),
+            window,
+            facts,
+            sides,
+            Kept::Given(kept),
+            make,
+        )
+    }
+
     pub fn start_row_with(
         row: &WorldRow,
         window: AppleWindow,
@@ -471,7 +498,7 @@ impl WorldSession {
             window => {
                 let (shared, wake) = (shared.clone(), wake.clone());
                 Box::new(move || {
-                    let caps = exact_gpu_device::Capabilities::default();
+                    let caps = host::CAPABILITIES;
                     let (device, host_layer) = match &window {
                         AppleWindow::Host(layer) => (
                             exact_gpu_metal::MetalDevice::for_host(layer, caps),
@@ -518,6 +545,11 @@ impl WorldSession {
                     .downcast_ref::<&str>()
                     .map(|s| (*s).to_string())
                     .or_else(|| payload.downcast_ref::<String>().cloned())
+                    .or_else(|| {
+                        payload
+                            .downcast_ref::<exact_game_core::data::refusal::Fragment>()
+                            .map(|f| format!("{f:?}"))
+                    })
                     .unwrap_or_else(|| "non-string panic".into());
                 ending.0.refuse(Refusal(format!(
                     "world frame thread panicked: {why}; fix: reopen or reset the world"
