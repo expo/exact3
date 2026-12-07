@@ -164,6 +164,13 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     }
 }
 
+/// Outbound `postMessage(text, target)` command emitted by a committed action (`LLP 1221.000` D4.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SurfaceMessage {
+    pub target: String,
+    pub text: String,
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
@@ -876,6 +883,20 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Verdict::Accepted
             }
             Err(_) => Verdict::CommitRefused,
+        }
+    }
+
+    /// Drains queued `postMessage(text, target)` commands in FIFO order (`LLP 1221.000` D4.3).
+    pub fn take_surface_messages(&mut self) -> Vec<crate::SurfaceMessage> {
+        core::mem::take(&mut self.surface_messages)
+    }
+
+    /// Pops the oldest queued `postMessage(text, target)` command in FIFO order.
+    pub fn pop_surface_message(&mut self) -> Option<crate::SurfaceMessage> {
+        if self.surface_messages.is_empty() {
+            None
+        } else {
+            Some(self.surface_messages.remove(0))
         }
     }
 

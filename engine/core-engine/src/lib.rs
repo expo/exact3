@@ -144,6 +144,7 @@ pub struct CoreEngine<
     rooted: bool,
     webpage_origin: Option<String>,
     window_intents: Vec<WindowIntent>,
+    surface_messages: Vec<SurfaceMessage>,
     #[cfg(not(exact_core_no_std))]
     app: Option<alloc::sync::Arc<app::ExactApp>>,
     #[cfg(not(exact_core_no_std))]
@@ -259,6 +260,8 @@ pub(crate) enum Seed {
     /// Back answers Accepted and leaves the router as it was.
     InertBack,
 }
+
+pub use data::SurfaceMessage;
 
 /// What a host supplies at construction: its viewport, the styled text measurement the
 /// platform engine also receives, and the kernel text-style column its platform shows.
@@ -403,6 +406,7 @@ where
             rooted: false,
             webpage_origin: None,
             window_intents: Vec::new(),
+            surface_messages: Vec::new(),
             #[cfg(not(exact_core_no_std))]
             app: None,
             #[cfg(not(exact_core_no_std))]

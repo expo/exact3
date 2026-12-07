@@ -425,8 +425,10 @@ where
         }
         let (did_reset, opened_windows) =
             Self::collect_window_commit(session, self.webpage_origin.as_deref());
+        let surface_messages = Self::collect_surface_messages(session);
         self.publication.changed(false);
         self.apply_window_commit(did_route_change, did_reset, opened_windows);
+        self.surface_messages.extend(surface_messages);
         Verdict::Accepted
     }
 
@@ -562,8 +564,10 @@ where
         }
         let (did_reset, opened_windows) =
             Self::collect_window_commit(session, self.webpage_origin.as_deref());
+        let surface_messages = Self::collect_surface_messages(session);
         self.publication.changed(false);
         self.apply_window_commit(did_route_change, did_reset, opened_windows);
+        self.surface_messages.extend(surface_messages);
         Verdict::Accepted
     }
 
@@ -637,6 +641,24 @@ where
             }
         }
         (did_reset, opened_windows)
+    }
+
+    pub(super) fn collect_surface_messages(
+        session: &mut exact_core_plan::Session<DATA, SELECT>,
+    ) -> Vec<crate::SurfaceMessage> {
+        let mut out = Vec::new();
+        for args in session.drain_named_commands("postMessage") {
+            if let (Some(text), Some(target)) = (
+                args.first().and_then(Value::as_str),
+                args.get(1).and_then(Value::as_str),
+            ) {
+                out.push(crate::SurfaceMessage {
+                    target: target.to_owned(),
+                    text: text.to_owned(),
+                });
+            }
+        }
+        out
     }
 
     pub(super) fn apply_window_commit(

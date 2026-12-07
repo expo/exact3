@@ -345,6 +345,7 @@ grow = [
   [296, "Answer an account app's app.ts sources on ibex3 beside its partition: one successful bytecode build, one runtime per door and login scope, retired without waiting with its undelivered answers dropped when the door, the link's generation or the login moves, and every owed call failed when its thread ends (LLP 1172.009 E5, E15; LLP 1172.026.006 §8)."],
   [747, "Add synchronous polled live module substitutes, change timers, exactPage host facts, live-clock ordering, and journal clock-step/delivery replay in CoreEngine so explore-engine cuts off interim (Wave 5D-3)."],
   [704, "Add generic marked-action evaluation in core-eval, ActionHook and account mode (exactAccount caching + sealed header handles) in core-data/core-fetch/core-plan, and CoreEngine origin/host hooks (Wave 5E-1a)."],
+  [39, "Collect and drain FIFO postMessage(text, target) SurfaceMessage commands in CoreEngine for embedded world HUDs (LLP 1221.000 D4.3)."],
 ]
 
 [[piece]]

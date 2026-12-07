@@ -1006,7 +1006,7 @@ extension ExactSceneNode {
     w!(
         rust,
         r#"
-#[cfg(any(exact_apple_canvas, test))]
+#[cfg(any(exact_apple_canvas, exact_apple_world, test))]
 impl Revision {{
     /// Check a revision for a UIKit catalogue whose plan's canvases all have 2D drawers.
     pub fn presentable_with_canvas(&self, host: Host) -> Refusal {{
