@@ -398,6 +398,20 @@ impl $($generic)* Solids<$mode> {
             .enable_translucency();
     }
 
+    /// Controls whether [`Self::effects`] emits per-fragment Bayer dither `discard`
+    /// inside opaque lit fragment shaders (default `true`).
+    ///
+    /// Disabling dither discard (`false`) omits `discard` from `lit_shade`, allowing
+    /// tile-based GPUs (such as Apple Silicon TBDR) to retain hardware Hidden Surface
+    /// Removal (HSR) and early-Z rejection on opaque pipelines while keeping wind sway,
+    /// surface FX, clearcoat, rim lighting, translucency, and linear fog.
+    pub fn dither_discard(&mut self, enabled: bool) {
+        self.unregistered("dither_discard", 0);
+        self.effects
+            .get_or_insert_with(crate::effects::Effects::default)
+            .set_dither_discard(enabled);
+    }
+
     /// Enables image-based lighting from an HDRI [`crate::EnvironmentMap`].
     /// Panics if already registered or `map` is invalid.
     pub fn ibl(&mut self, map: crate::EnvironmentMap) {
