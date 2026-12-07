@@ -2,7 +2,7 @@
   {"id": "agent-mcp", "check": "cargo test -p exact-agent-mcp", "package": "exact-agent-mcp"},
   {"id": "android-hybrid", "check": "cargo test -p exact-android", "package": "exact-android"},
   {"id": "android-session", "check": "cargo test -p exact-android-session", "package": "exact-android-session"},
-  {"id": "android-shell", "check": "cargo test -p exact-android-shell -- --skip jni --skip jvm::", "package": "exact-android-shell"},
+  {"id": "android-shell", "check": "cargo test --manifest-path game/Cargo.toml -p exact-android-shell -- --skip jni --skip jvm::"},
   {"id": "android-tool", "check": "cargo test -p exact-android-tool --lib", "package": "exact-android-tool"},
   {"id": "apple-image-reports", "check": "cargo test -p exact-apple-image-reports", "package": "exact-apple-image-reports"},
   {"id": "apple-inputs-lib", "check": "cargo test -p exact-apple-inputs --lib", "package": "exact-apple-inputs"},

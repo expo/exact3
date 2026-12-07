@@ -1,8 +1,6 @@
-check = "cargo test -p exact-android-shell -- jni jvm::"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-android-shell -- jni jvm::"
 
 gate = false
-
-package = "exact-android-shell"
 
 paths = ["android/shell"]
 

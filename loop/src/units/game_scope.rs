@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub(super) fn game_path(path: &str) -> bool {
-    ["game", "gpu"].iter().any(|root| crate::under(path, root))
+    ["game", "gpu", "apple/world", "android/shell"].iter().any(|root| crate::under(path, root))
         && !path.split('/').any(|part| part == "..")
 }
 

@@ -1,11 +1,9 @@
-check = "cargo test -p exact-android-shell -- --skip jni --skip jvm::"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-android-shell -- --skip jni --skip jvm::"
 measured_ms = 820
 budget_ms = 1700
 readings_ms = [820, 806, 793, 794, 798]
 
 gate = true
-
-package = "exact-android-shell"
 
 paths = ["android/shell"]
 

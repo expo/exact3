@@ -81,7 +81,7 @@ export const notGames = ['fixtures/arena-shooter example:arena_pins', 'fixtures/
   'trials/cells example:cells_digest_wasm', 'trials/cells example:measure',
   'trials/compare/browser example:arguments'];
 // Engine and tool packages: their examples and binaries are pages of their own checks.
-export const engine = ['fixtures/chronobounce', '2d', '3d', 'android', 'android/surface', 'asset', 'asset-bake', 'audio', 'audio/web', 'bench', 'camera',
+export const engine = ['../android/shell', '../apple/world', 'fixtures/chronobounce', '2d', '3d', 'android', 'android/surface', 'asset', 'asset-bake', 'audio', 'audio/web', 'bench', 'camera',
   'clips', 'clips/indexed', 'clusters', 'collide', 'collide/rigid', 'core', 'data', 'derive', 'durable', 'foresight', 'fx', 'host', 'hosted', 'id-pass', 'input', 'kinematic', 'math',
   'mesh', 'mount', 'music', 'native/pictures', 'nav', 'net', 'physics/2d', 'physics/3d', 'physics/core', 'physics/heightfields', 'physics/hulls', 'physics/sources', 'player', 'playtest', 'post', 'render-core', 'replay',
   'replay/page', 'save-check', 'scenario', 'scene', 'scene-text', 'session', 'sound', 'spatial',

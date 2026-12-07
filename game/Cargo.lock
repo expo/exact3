@@ -500,6 +500,7 @@ name = "exact-apple-world"
 version = "0.1.0"
 dependencies = [
  "dispatch2",
+ "exact-apple-world",
  "exact-game-core",
  "exact-game-data",
  "exact-game-host",
