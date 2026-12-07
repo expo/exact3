@@ -262,6 +262,8 @@ pub(super) struct State {
     catalogue: Vec<u8>,
     models: Vec<HeldModel>,
     layers: [u32; 6],
+    /// Pixel/block encoding for each of the 6 texture pools, inferred from the catalogue.
+    encodings: [exact_game_asset::model_picture::Encoding; 6],
     /// Empty pools whose white texels still need the first group upload.
     unwritten_placeholders: u8,
     /// Each pool's layers a completed write holds, a bit a layer.
@@ -330,9 +332,51 @@ fn pool(e: &Entry) -> usize {
 }
 
 /// The allocated side, layer count and bytes per mip chain of a model pool.
-fn pool_shape(i: usize, count: u32) -> (u32, u32, u32) {
-    let side = if count == 0 { 1 } else { 256u32 << (i % 3) };
-    (side, count.max(1), (side * side * 4 - 1) / 3 * 4)
+fn pool_shape(
+    i: usize,
+    count: u32,
+    encoding: exact_game_asset::model_picture::Encoding,
+) -> (u32, u32, u32) {
+    if count == 0 {
+        let side = encoding.block_size();
+        (side, 1, encoding.bytes_per_block())
+    } else {
+        let side = 256u32 << (i % 3);
+        (side, count, encoding.chain_bytes(side) as u32)
+    }
+}
+
+/// GPU texture format for a model pool's encoding and colour space.
+fn pool_format(encoding: exact_game_asset::model_picture::Encoding, colour: bool) -> Format {
+    use exact_game_asset::model_picture::Encoding;
+    match (encoding, colour) {
+        (Encoding::Rgba8, true) => Format::Rgba8UnormSrgb,
+        (Encoding::Rgba8, false) => Format::Rgba8Unorm,
+        (Encoding::Astc4x4, true) => Format::Astc4x4UnormSrgb,
+        (Encoding::Astc4x4, false) => Format::Astc4x4Unorm,
+        (Encoding::Astc8x8, true) => Format::Astc8x8UnormSrgb,
+        (Encoding::Astc8x8, false) => Format::Astc8x8Unorm,
+        (Encoding::Bc7, true) => Format::Bc7RgbaUnormSrgb,
+        (Encoding::Bc7, false) => Format::Bc7RgbaUnorm,
+    }
+}
+
+/// Opaque white single-block placeholder bytes for an unused pool.
+fn white_block(encoding: exact_game_asset::model_picture::Encoding) -> &'static [u8] {
+    use exact_game_asset::model_picture::Encoding;
+    match encoding {
+        Encoding::Rgba8 => &[255, 255, 255, 255],
+        // ASTC 2D LDR void-extent block decoding to solid (1.0, 1.0, 1.0, 1.0).
+        Encoding::Astc4x4 | Encoding::Astc8x8 => &[
+            0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0xFF,
+        ],
+        // BC7 mode 6 solid opaque white (ep0 = ep1 = 255 RGBA, P0 = P1 = 1, zero indices).
+        Encoding::Bc7 => &[
+            0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00,
+        ],
+    }
 }
 
 impl ModelAssets {
@@ -342,6 +386,7 @@ impl ModelAssets {
     pub fn new(shelf: Shelf, catalogue: &[u8]) -> Result<Self, Refused> {
         let c = Catalogue::read(catalogue)?;
         let mut layers = [0; 6];
+        let mut encodings: [Option<exact_game_asset::model_picture::Encoding>; 6] = [None; 6];
         let mut on = vec![None; 6 * 256];
         let mut first = 0;
         let mut geometry_bytes = 0u64;
@@ -367,6 +412,15 @@ impl ModelAssets {
                     return Err(Refused::Bound);
                 }
                 layers[pool(&e)] = layers[pool(&e)].max(count);
+                let enc = exact_game_asset::model_picture::Encoding::from_byte(e.keepers as u8)
+                    .ok_or(Refused::Field)?;
+                if let Some(prev) = encodings[pool(&e)] {
+                    if prev != enc {
+                        return Err(Refused::Field);
+                    }
+                } else {
+                    encodings[pool(&e)] = Some(enc);
+                }
                 let (digest, handle) =
                     *on[pool(&e) * 256 + e.layer as usize].get_or_insert((e.digest, e.handle));
                 let (other, layer, pool) = (e.handle, e.layer, POOLS[pool(&e)]);
@@ -376,11 +430,12 @@ impl ModelAssets {
                 );
             }
         }
+        let encodings = encodings.map(Option::unwrap_or_default);
         let pool_bytes: u64 = layers
             .iter()
             .enumerate()
             .map(|(i, &n)| {
-                let (_, layers, length) = pool_shape(i, n);
+                let (_, layers, length) = pool_shape(i, n, encodings[i]);
                 u64::from(layers) * u64::from(length)
             })
             .sum();
@@ -418,6 +473,7 @@ impl ModelAssets {
                 catalogue: catalogue.to_vec(),
                 models,
                 layers,
+                encodings,
                 unwritten_placeholders: layers
                     .iter()
                     .enumerate()
@@ -675,6 +731,7 @@ impl ModelAssets {
                 catalogue: s.catalogue.clone(),
                 models: s.models.clone(),
                 layers: s.layers,
+                encodings: s.encodings,
                 unwritten_placeholders: s.unwritten_placeholders,
                 resident: s.resident,
                 work: Default::default(),

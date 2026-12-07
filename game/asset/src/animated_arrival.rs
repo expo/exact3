@@ -59,7 +59,7 @@ impl Arrival {
             }
             crate::Kind::ModelPicture => {
                 let p = crate::model_picture::Mips::read(&bytes).map_err(refused)?;
-                if first.border != u32::from(p.srgb) {
+                if first.border != u32::from(p.srgb) || first.keepers != p.encoding as u32 {
                     return Err(refused(Refused::Unlike));
                 }
                 ([p.size; 2], crate::Cells::Grid([p.levels(), 1]), 0)
@@ -70,6 +70,7 @@ impl Arrival {
             let e = self.wanted[i].entry;
             if e.kind != first.kind
                 || e.border != first.border
+                || e.keepers != first.keepers
                 || e.size != size
                 || e.cells != cells
                 || e.bytes as usize != bytes.len()

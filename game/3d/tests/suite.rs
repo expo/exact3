@@ -60,6 +60,8 @@ mod cluster_slack;
 mod cluster_slices;
 #[path = "clusters.rs"]
 mod clusters;
+#[path = "compressed_models.rs"]
+mod compressed_models;
 #[path = "cover.rs"]
 mod cover;
 #[path = "culling.rs"]

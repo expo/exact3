@@ -334,16 +334,18 @@ impl Recorder<'_> {
         data: &[u8],
         source_pitch: usize,
     ) -> Result<(), Failed> {
-        let width = (region.width * texture.desc.format.bytes_per_pixel()) as usize;
+        let (bw, bh) = texture.desc.format.block_size();
+        let width = texture.desc.format.row_bytes(region.width) as usize;
         let pitch = (width as u32).next_multiple_of(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
         let align = u64::from(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+        let total_rows = texture.desc.format.block_rows(region.height);
         let mut row = 0;
-        while row < region.height {
+        while row < total_rows {
             let fits = match self.room(align) / u64::from(pitch) {
                 0 => RUN / u64::from(pitch),
                 fits => fits,
             };
-            let rows = (fits as u32).min(region.height - row);
+            let rows = (fits as u32).max(1).min(total_rows - row);
             let (chunk, at) = self.reserve(u64::from(pitch) * u64::from(rows), align)?;
             for r in 0..rows as usize {
                 let from = (row as usize + r) * source_pitch;
@@ -354,14 +356,15 @@ impl Recorder<'_> {
             }
             let (mut footprint, _) = self.device.cx().footprint(&texture.native, subresource);
             footprint.Offset = at;
-            footprint.Footprint.Width = region.width;
-            footprint.Footprint.Height = rows;
+            footprint.Footprint.Width = region.width.next_multiple_of(bw);
+            footprint.Footprint.Height =
+                (rows * bh).min(region.height.next_multiple_of(bh) - row * bh);
             footprint.Footprint.Depth = 1;
             footprint.Footprint.RowPitch = pitch;
             self.enc.copy_texture(
                 Place::Subresource(&texture.resource.raw, subresource),
                 region.x,
-                region.y + row,
+                region.y + row * bh,
                 Place::Footprint(&chunk.raw, footprint),
                 None,
             );

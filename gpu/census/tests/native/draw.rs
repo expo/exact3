@@ -514,6 +514,14 @@ pub fn changed(bytes: &[u8], f: Format) -> Result<bool, String> {
         Format::Depth32Float | Format::R32Float | Format::R32Uint => &[0; 4],
         Format::Rg16Float => &[0; 4],
         Format::R8Unorm => &[255],
+        Format::Astc4x4Unorm
+        | Format::Astc4x4UnormSrgb
+        | Format::Astc8x8Unorm
+        | Format::Astc8x8UnormSrgb
+        | Format::Bc7RgbaUnorm
+        | Format::Bc7RgbaUnormSrgb => {
+            return Err("compressed texture readback is unsupported".into());
+        }
     };
     if bytes.len() != 16 * clear.len() {
         return Err(format!("a readback of {} bytes", bytes.len()));

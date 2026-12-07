@@ -106,12 +106,16 @@ fn make_arrays<const MIPS: bool>(
 /// After a rebuilt device: every layer of every producer, written again from what
 /// the producer kept, in rectangles as wide as the bound lets a row be.
 fn rewrite_layers<const MIPS: bool>(gpu: &mut Gpu, slots: &[Slot]) {
-    let widest = match gpu.fault(RenderFault::RebuildWholeRows) {
-        true => u32::MAX,
-        false => gpu.bound / 4,
-    };
+    let whole = gpu.fault(RenderFault::RebuildWholeRows);
     for (slot, s) in slots.iter().enumerate() {
         for (array, a) in s.registered.arrays.iter().enumerate() {
+            let (bw, _) = a.format.block_size();
+            let bpb = a.format.bytes_per_block();
+            let widest = if whole {
+                u32::MAX
+            } else {
+                (gpu.bound / bpb).max(1).saturating_mul(bw)
+            };
             for mip in 0..if MIPS { a.levels } else { 1 } {
                 let [width, height] = if MIPS { a.mip(mip).0 } else { a.size };
                 for layer in 0..a.layers {
@@ -145,7 +149,11 @@ fn write_layers<const MIPS: bool>(renderer: &mut Renderer, w: &mut Writer) {
         let slot = &mut slots[write.slot as usize];
         let array = &slot.registered.arrays[write.array as usize];
         let [x, y, width, height] = write.rect;
-        let (pitch, left) = (width * 4, height - write.row);
+        let (bw, bh) = array.format.block_size();
+        let bpb = array.format.bytes_per_block() as usize;
+        let pitch = array.format.row_bytes(width) as u32;
+        let total_blk_rows = array.format.block_rows(height);
+        let left = total_blk_rows - write.row;
         let mut rows = left.min(room / pitch);
         if whole {
             rows = left;
@@ -161,19 +169,22 @@ fn write_layers<const MIPS: bool>(renderer: &mut Renderer, w: &mut Writer) {
         } else {
             (array.size, 0)
         };
-        let stride = size[0] as usize;
+        let stride_bytes = array.format.row_bytes(size[0]) as usize;
+        let x_bytes = (x / bw) as usize * bpb;
+        let y_blk = y / bh;
         let pixels = slot.producer.layer(array.binding, write.layer);
         let offset = u32::try_from(w.bytes.len()).expect("a frame's bytes fit 4 GiB");
         for row in write.row..write.row + rows {
-            let from = if first { y } else { y + row };
-            let at = mip_offset + (from as usize * stride + x as usize) * 4;
+            let from = if first { y_blk } else { y_blk + row };
+            let at = mip_offset + from as usize * stride_bytes + x_bytes;
             w.bytes.extend_from_slice(&pixels[at..at + pitch as usize]);
         }
+        let y_px = write.row * bh;
         let region = Rect {
             x,
-            y: y + write.row,
+            y: y + y_px,
             width,
-            height: rows,
+            height: (height - y_px).min(rows * bh),
         };
         let length = rows * pitch;
         let bytes = ByteRange { offset, length };
@@ -189,7 +200,7 @@ fn write_layers<const MIPS: bool>(renderer: &mut Renderer, w: &mut Writer) {
             gpu.layer_bytes += length as u64;
         }
         gpu.writes[done].row += rows;
-        done += usize::from(write.row + rows == height);
+        done += usize::from(write.row + rows == total_blk_rows);
         wrote = !gpu.fault(RenderFault::LayerEpochStill);
     }
     gpu.writes.drain(..done);
@@ -208,15 +219,27 @@ impl Renderer {
     /// When the bound is under four bytes, or under a row of a write still waiting;
     /// the bound is then unchanged.
     pub fn layer_bound(&mut self, bytes: u32) {
-        let waiting = self.gpu.writes.iter().find(|w| w.rect[2] * 4 > bytes);
+        let waiting = self.gpu.writes.iter().find(|w| {
+            let a = &self.slots[w.slot as usize].registered.arrays[w.array as usize];
+            a.format.row_bytes(w.rect[2]) > u64::from(bytes)
+        });
         if let Some(w) = waiting {
             let [x, y, width, height] = w.rect;
-            let name = self.slots[w.slot as usize].registered.arrays[w.array as usize].name;
-            let length = (width * height * 4) as usize;
+            let a = &self.slots[w.slot as usize].registered.arrays[w.array as usize];
+            let name = a.name;
+            let length = a.format.row_bytes(width) as usize * a.format.block_rows(height) as usize;
             crate::refusal::layer_write(name, w.layer, x, y, width, height, length);
         }
-        if bytes < 4 {
-            crate::refusal::layer_write("", 0, 0, 0, 1, 1, 4);
+        let min_bound = self
+            .slots
+            .iter()
+            .flat_map(|s| &s.registered.arrays)
+            .map(|a| a.format.bytes_per_block())
+            .max()
+            .unwrap_or(4)
+            .max(4);
+        if bytes < min_bound {
+            crate::refusal::layer_write("", 0, 0, 0, 1, 1, min_bound as usize);
         }
         self.gpu.bound = bytes;
     }
@@ -285,22 +308,34 @@ impl Renderer {
         let inside = |at: u32, len: u32, side: u32| {
             len > 0 && at.checked_add(len).is_some_and(|end| end <= side)
         };
-        let pitch = width as usize * 4;
+        let (bw, bh) = a.format.block_size();
+        let bpb = a.format.bytes_per_block() as usize;
+        let pitch = a.format.row_bytes(width) as usize;
+        let block_rows = a.format.block_rows(height) as usize;
+        let aligned = bw == 1
+            || (x.is_multiple_of(bw)
+                && y.is_multiple_of(bh)
+                && (width.is_multiple_of(bw) || x.checked_add(width) == Some(size[0]))
+                && (height.is_multiple_of(bh) || y.checked_add(height) == Some(size[1])));
         if !(layer < a.layers
             && inside(x, width, size[0])
             && inside(y, height, size[1])
-            && rgba.len() == pitch * height as usize
+            && aligned
+            && rgba.len() == pitch * block_rows
             && pitch <= self.gpu.bound as usize)
         {
             refuse();
         }
         let binding = a.binding;
+        let mip_stride = a.format.row_bytes(size[0]) as usize;
+        let x_bytes = (x / bw) as usize * bpb;
+        let y_blk = (y / bh) as usize;
         let pixels = s.producer.layer(binding, layer);
         if pixels.len() != (a.length)(a) {
             crate::refusal::layer_array(name, a.layers, size[0], size[1]);
         }
         for (row, from) in rgba.chunks_exact(pitch).enumerate() {
-            let at = mip_offset + ((y as usize + row) * size[0] as usize + x as usize) * 4;
+            let at = mip_offset + (y_blk + row) * mip_stride + x_bytes;
             pixels[at..at + pitch].copy_from_slice(from);
         }
         let (slot, array) = (slot as u32, array as u32);

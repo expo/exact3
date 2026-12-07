@@ -603,6 +603,22 @@ impl<'a> Validator<'a> {
                 crate::validate_compute::validate_storage_texture_desc(d)?;
                 #[cfg(not(target_arch = "wasm32"))]
                 self.samples::<V>(d.samples)?;
+                if let Some(cap) = d.format.required_capability() {
+                    let (bw, bh) = d.format.block_size();
+                    require(
+                        self.table.capabilities.has(cap),
+                        "ungranted compressed texture capability; fix: request the texture compression capability",
+                    )?;
+                    require(
+                        d.samples == SampleCount::One
+                            && !d.usage.contains(TextureUsage::RENDER_ATTACHMENT)
+                            && !d.usage.contains(TextureUsage::STORAGE_BINDING)
+                            && !d.usage.contains(TextureUsage::TRANSIENT)
+                            && d.size.width.is_multiple_of(bw)
+                            && d.size.height.is_multiple_of(bh),
+                        "compressed texture descriptor; fix: use block-aligned single-sample sampled dimensions",
+                    )?;
+                }
                 if d.layers > 0 {
                     require(
                         d.samples == SampleCount::One
@@ -764,9 +780,11 @@ impl<'a> Validator<'a> {
                     "strip index on list topology; fix: omit strip_index or use a strip topology",
                 )?;
                 require(
-                    d.targets
-                        .iter()
-                        .all(|t| t.format != Format::Depth32Float && t.write_mask & !15 == 0),
+                    d.targets.iter().all(|t| {
+                        t.format != Format::Depth32Float
+                            && !t.format.is_compressed()
+                            && t.write_mask & !15 == 0
+                    }),
                     "invalid color format or mask; fix: use a listed color format",
                 )?;
                 if let Some(depth) = &d.depth {
@@ -827,23 +845,37 @@ impl<'a> Validator<'a> {
                         && d.format != Format::Depth32Float,
                     "texture write usage; fix: use a single sample color COPY_DST texture",
                 )?;
+                let mip_w = (d.size.width >> mip).max(1);
+                let mip_h = (d.size.height >> mip).max(1);
                 require(
                     region.width > 0
                         && region.height > 0
                         && region
                             .x
                             .checked_add(region.width)
-                            .is_some_and(|e| e <= (d.size.width >> mip).max(1))
+                            .is_some_and(|e| e <= mip_w)
                         && region
                             .y
                             .checked_add(region.height)
-                            .is_some_and(|e| e <= (d.size.height >> mip).max(1)),
+                            .is_some_and(|e| e <= mip_h),
                     "texture write bounds; fix: keep region inside texture",
                 )?;
-                let row = region.width as u64 * d.format.bytes_per_pixel() as u64;
+                let (bw, bh) = d.format.block_size();
+                if bw > 1 {
+                    require(
+                        region.x.is_multiple_of(bw)
+                            && region.y.is_multiple_of(bh)
+                            && (region.width.is_multiple_of(bw)
+                                || region.x + region.width == mip_w)
+                            && (region.height.is_multiple_of(bh)
+                                || region.y + region.height == mip_h),
+                        "compressed texture write alignment; fix: align region origin and interior extent to block size",
+                    )?;
+                }
+                let row = d.format.row_bytes(region.width);
+                let rows = u64::from(d.format.block_rows(region.height));
                 require(
-                    *pitch as u64 >= row
-                        && data.len() as u64 >= (*pitch as u64) * (region.height as u64 - 1) + row,
+                    *pitch as u64 >= row && data.len() as u64 >= (*pitch as u64) * (rows - 1) + row,
                     "texture byte layout; fix: supply complete rows",
                 )?;
             }
@@ -1084,6 +1116,18 @@ impl<'a> Validator<'a> {
                         || (whole(r.x, r.y, &s.size) && whole(*x, *y, &t.size)),
                     "depth copy region; fix: copy the whole of a depth texture",
                 )?;
+                let (bw, bh) = s.format.block_size();
+                if bw > 1 {
+                    require(
+                        r.x.is_multiple_of(bw)
+                            && r.y.is_multiple_of(bh)
+                            && x.is_multiple_of(bw)
+                            && y.is_multiple_of(bh)
+                            && r.width.is_multiple_of(bw)
+                            && r.height.is_multiple_of(bh),
+                        "compressed copy alignment; fix: align copy origins and extent to block size",
+                    )?;
+                }
             }
             ReadTexture {
                 texture: h,
@@ -1093,7 +1137,8 @@ impl<'a> Validator<'a> {
                 require(
                     d.usage.contains(TextureUsage::COPY_SRC)
                         && d.samples == SampleCount::One
-                        && d.layers == 0,
+                        && d.layers == 0
+                        && !d.format.is_compressed(),
                     "readback usage; fix: use a single sample COPY_SRC texture that is no array",
                 )?;
             }
@@ -1112,9 +1157,10 @@ impl<'a> Validator<'a> {
                             | Format::R32Uint
                             | Format::R32Float
                             | Format::Rg16Float
-                    ) && d.samples == SampleCount::One
+                    ) && !d.format.is_compressed()
+                        && d.samples == SampleCount::One
                         && d.layers == 0,
-                    "present format; fix: present a single sample color texture that is no array",
+                    "present format; fix: present a single sample uncompressed color texture that is no array",
                 )?;
                 match target {
                     PresentTarget::Surface { surface, .. } => {

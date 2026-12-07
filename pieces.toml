@@ -677,6 +677,7 @@ grow = [
     [242, "Implement surface-scoped rate and generation-end FrameExecutor hooks on MetalFrameExecutor and reconcile gpu ceiling after merging Vulkan pacing work."],
     [190, "Batch consecutive render and compute passes onto one command encoder and compile native render pipeline batches in parallel in exact-gpu-wgpu"],
     [4, "Materialize lazy pipelines in gpu/census fixture capture so all registered shader pipeline variants stay covered."],
+    [147, "Add capability-gated ASTC 4x4, ASTC 8x8, and BC7 block-compressed texture formats across gpu/device, gpu/ring, gpu/web, and native backends."],
 ]
 
 [[piece]]
@@ -720,6 +721,7 @@ grow = [
     [50, "Add ModelLook::cast_shadows(bool) per-instance sun shadow opt-out across static, stand-in, and animated models (LLP 1183.007 L3)."],
     [22, "Add Renderer::materialize_pipelines and register non-representative Solids 3D pipelines lazily on first draw (LLP 1183.007)."],
     [44, "Add Renderer::frame_lit_scheduled, Renderer::view_matrix, and Renderer::pass_target_view for scheduled lit-depth frames."],
+    [182, "Support block-compressed (ASTC 4x4, ASTC 8x8, BC7) mip arrays and model picture pools across render-core, game/asset, and game/3d."],
 ]
 
 [[piece]]

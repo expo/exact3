@@ -11,8 +11,8 @@ const fetcher = text => async path => ({
 
 test('the browser loads the complete generated reply corpus', async () => {
   const bytes = await loadReplyCorpus(fetcher(source));
-  expect(bytes.length).toBe(2364);
-  expect(decodeReplies(bytes).length).toBe(76);
+  expect(bytes.length).toBe(2628);
+  expect(decodeReplies(bytes).length).toBe(82);
 });
 
 test('seed: a reply corpus missing its final byte is refused', async () => {

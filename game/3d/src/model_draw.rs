@@ -47,7 +47,7 @@ pub(super) fn register(
             .flat_map(|t| [t[0], t[2], t[1]]),
     );
     a.placeholder = Some(r.geometry(&LAYOUT, vertices, Some(indices)));
-    register_pools(&s.layers, &mut a.pixels, r);
+    register_pools(&s.layers, &s.encodings, &mut a.pixels, r);
     let model = |mut p: Pipeline| {
         p.vertex = "model_vertex".into();
         p.layout = LAYOUT.to_vec();
@@ -200,24 +200,28 @@ pub(super) fn draw(
     }
 }
 
-fn register_pools(layers: &[u32; 6], pixels: &mut [Vec<Vec<u8>>; 6], r: &mut Registrar<'_>) {
+fn register_pools(
+    layers: &[u32; 6],
+    encodings: &[exact_game_asset::model_picture::Encoding; 6],
+    pixels: &mut [Vec<Vec<u8>>; 6],
+    r: &mut Registrar<'_>,
+) {
     for (i, &count) in layers.iter().enumerate() {
-        let (side, layers, length) = pool_shape(i, count);
-        let fill = if count == 0 { 255 } else { 0 };
-        pixels[i] = (0..layers).map(|_| vec![fill; length as usize]).collect();
-        let format = if i < 3 {
-            Format::Rgba8UnormSrgb
+        let enc = encodings[i];
+        let (side, layers, length) = pool_shape(i, count, enc);
+        if count == 0 {
+            let block = white_block(enc);
+            pixels[i] = vec![block.to_vec()];
         } else {
-            Format::Rgba8Unorm
+            pixels[i] = (0..layers).map(|_| vec![0; length as usize]).collect();
+        }
+        let format = pool_format(enc, i < 3);
+        let levels = if count == 0 {
+            1
+        } else {
+            side.trailing_zeros() + 1
         };
-        r.mip_array(
-            i as u32 + 2,
-            POOLS[i],
-            [side; 2],
-            layers,
-            format,
-            side.trailing_zeros() + 1,
-        );
+        r.mip_array(i as u32 + 2, POOLS[i], [side; 2], layers, format, levels);
     }
     r.sampler_address(8, Filter::Linear, AddressMode::Repeat, Filter::Linear);
     r.sampler_address(9, Filter::Linear, AddressMode::ClampToEdge, Filter::Linear);
@@ -359,7 +363,7 @@ pub(super) mod animated {
                 .flat_map(|t| [t[0], t[2], t[1]]),
         );
         a.placeholder = Some(r.geometry(&LAYOUT, vertices, Some(indices)));
-        register_pools(&s.layers, &mut a.pixels, r);
+        register_pools(&s.layers, &s.encodings, &mut a.pixels, r);
         let model = |mut p: Pipeline| {
             p.vertex = "model_vertex".into();
             p.layout = LAYOUT.to_vec();
