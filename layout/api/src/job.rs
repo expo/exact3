@@ -960,7 +960,10 @@ impl<T: LayoutTree> LayoutJob<T> {
         if self.registry.is_default() {
             if let Some(budget) = budget.filter(|b| {
                 b.remaining > 0
-                    && (!work.record_observations || self.state.bookmarks.get(&q.node).is_none())
+                    && (!work.record_observations
+                        || self.state.bookmarks.get(&q.node).is_none()
+                        || (q.solver == Solver::Grid
+                            && self.tree.style(q.node).display.is_grid_lanes()))
             }) {
                 match self.try_ask_inline(work, &q, input, budget) {
                     Ok(InlineOutcome::Answered(Ok(answer))) => {

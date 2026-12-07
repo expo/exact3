@@ -120,12 +120,17 @@ impl ObservedNode {
 
 /// Every fragment field a parent solver can observe from a child's layout or measure answer.
 pub(crate) fn parent_summary_eq(style: &BoxStyle, a: &Fragment, b: &Fragment) -> bool {
+    let edges_observable = style.leaf_sizing == LeafSizing::Button
+        || (style.display == Display::Block
+            && style.overflow[0] == Overflow::Visible
+            && style.overflow[1] == Overflow::Visible)
+        || a.break_token.is_some()
+        || b.break_token.is_some();
     a.index == b.index
         && a.size == b.size
         && a.overflow_for_parent(style) == b.overflow_for_parent(style)
         && a.baselines == b.baselines
-        && a.padding == b.padding
-        && a.border == b.border
+        && (!edges_observable || (a.padding == b.padding && a.border == b.border))
         && a.bfc_block_offset == b.bfc_block_offset
         && a.self_collapsing == b.self_collapsing
         && a.end_margin_strut == b.end_margin_strut

@@ -15,7 +15,7 @@ mod state;
 mod tree;
 mod undo;
 pub use resolve::*;
-pub(crate) use undo::{AncestorUndo, NodeFieldsSnapshot, RemovedNode};
+pub(crate) use undo::{AncestorUndo, NodeFieldsSnapshot, RemovedNode, StyleChangeKind};
 
 macro_rules! keywords {
     ($($name:ident { $first:ident $(, $rest:ident)* });+ $(;)?) => {
@@ -30,7 +30,7 @@ macro_rules! keywords {
     };
 }
 keywords! {
-    Display { Inline, None, Block, InlineBlock, Flex, InlineFlex, Grid, InlineGrid, Table, TableRow, TableCell, Contents };
+    Display { Inline, None, Block, InlineBlock, Flex, InlineFlex, Grid, InlineGrid, GridLanes, InlineGridLanes, Table, TableRow, TableCell, Contents };
     BoxSizing { ContentBox, BorderBox };
     Position { Static, Relative, Absolute, Fixed, Sticky };
     FlexDirection { Row, RowReverse, Column, ColumnReverse };
@@ -49,6 +49,21 @@ keywords! {
     TextWrap { Wrap, Nowrap, Balance };
     TextAlign { Start, End, Left, Right, Center, Justify };
     UnicodeBidi { Normal, Embed, Isolate, BidiOverride, IsolateOverride, Plaintext }
+}
+impl Display {
+    /// True for CSS Grid Level 3 Grid Lanes (`display: grid-lanes` / `inline-grid-lanes`).
+    #[inline]
+    pub fn is_grid_lanes(self) -> bool {
+        matches!(self, Self::GridLanes | Self::InlineGridLanes)
+    }
+    /// True for CSS Grid and Grid Lanes displays routed to `Solver::Grid`.
+    #[inline]
+    pub fn is_grid_like(self) -> bool {
+        matches!(
+            self,
+            Self::Grid | Self::InlineGrid | Self::GridLanes | Self::InlineGridLanes
+        )
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CalcId(pub u32);
@@ -247,6 +262,18 @@ impl Default for GridAlignment {
         Self::Standard(AlignSelf::Auto)
     }
 }
+/// CSS Grid Level 3 `flow-tolerance` / `item-tolerance` tie threshold for Grid Lanes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum GridFlowTolerance {
+    /// `normal`: resolves to `1em` per CSS Grid Level 3.
+    #[default]
+    Normal,
+    /// Explicit `<length-percentage>` tie threshold (`Px(0.)` = strict shortest lane).
+    Length(LengthValue),
+    /// `infinite`: all candidate tracks tie, preserving strict flow order.
+    Infinite,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GridContainerStyle {
     pub auto_flow: GridAutoFlow,
@@ -255,6 +282,7 @@ pub struct GridContainerStyle {
     pub auto_repeat: [Option<GridAutoRepeat>; 2],
     pub justify_items: GridAlignment,
     pub align_items: GridAlignment,
+    pub flow_tolerance: GridFlowTolerance,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct GridAutoRepeat {
@@ -523,6 +551,12 @@ impl BoxStyle {
                     _ => {}
                 }
             }
+        }
+        if let GridFlowTolerance::Length(l) = self.grid_container.flow_tolerance {
+            let row_lanes = self.grid.columns.is_empty()
+                && self.grid_container.auto_repeat[0].is_none()
+                && (!self.grid.rows.is_empty() || self.grid_container.auto_repeat[1].is_some());
+            read(usize::from(!row_lanes), l);
         }
         deps.available_block += u64::from(deps.percentage[1] + deps.calc[1] > 0);
         deps.clearance += u64::from(self.clear != ClearSide::None);
@@ -1132,10 +1166,13 @@ impl SimpleTree {
                     && old_s.leaf_sizing != crate::LeafSizing::Button
                     && matches!(
                         old_s.display,
-                        Display::Block | Display::Flex | Display::Grid
+                        Display::Block | Display::Flex | Display::Grid | Display::GridLanes
                     )
                     && old_s.position == style.position
-                    && matches!(ps.display, Display::Block | Display::Flex | Display::Grid)
+                    && matches!(
+                        ps.display,
+                        Display::Block | Display::Flex | Display::Grid | Display::GridLanes
+                    )
                     && match old_s.position {
                         Position::Relative => true,
                         Position::Absolute => {
@@ -1305,6 +1342,14 @@ fn check_lengths(deps: &SubtreeDeps) -> Result<(), LayoutRefusal> {
         return Err(LayoutRefusal::InvalidLength(UnitDiagnostic::NanInput));
     }
     Ok(())
+}
+
+impl BoxStyle {
+    #[inline]
+    pub(crate) fn same_flex_factors(&self, other: &Self) -> bool {
+        self.flex_grow.to_bits() == other.flex_grow.to_bits()
+            && self.flex_shrink.to_bits() == other.flex_shrink.to_bits()
+    }
 }
 
 #[cfg(test)]

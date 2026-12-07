@@ -214,7 +214,9 @@ impl BoxGeometry {
             if let Some(height) = geometry.basis[1] {
                 geometry.set_ratio_size(style, 0, height);
             }
-            if geometry.basis[0].is_none() && style.display == Display::Grid {
+            if geometry.basis[0].is_none()
+                && matches!(style.display, Display::Grid | Display::GridLanes)
+            {
                 if let Available::Definite(width) = space.available[0] {
                     let mut width = (width - edges[0]).max(LayoutUnit::ZERO);
                     if let Some(min) = geometry.transfer(0, limits[1][0]) {
@@ -295,7 +297,7 @@ pub(crate) fn item_alignment(
 
 pub(crate) struct ItemGeometry {
     pub align: [AlignSelf; 2],
-    safe: [bool; 2],
+    pub safe: [bool; 2],
     pub margin: [[Option<LayoutUnit>; 2]; 2],
     pub space: ConstraintSpace,
     pub origin: [i64; 2],

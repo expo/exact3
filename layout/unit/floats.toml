@@ -99,6 +99,7 @@ reason = "Computed style holds authored pixels, binary fractions, flex factors, 
 "is_zero_px" = "local 1, call 1"
 "reads_basis" = "comparison 1, constant 1, field 1"
 "resolve" = "local 2, call 4, field 2"
+"same_flex_factors" = "call 4, field 4"
 "set_text_style" = "call 1, field 1"
 
 ["layout/api/src/style/resolve.rs"]
@@ -351,6 +352,7 @@ reason = "Computed tab multipliers and unitless line heights retain their number
 "default" = "call 1, constant 2"
 "eq" = "local 4, call 3, field 2"
 "fmt" = "local 2, field 1"
+"font_size_unit" = "named 1, call 3, constant 1, field 1"
 "refusal" = "local 2, comparison 2, call 3, constant 2, field 1"
 "set_line_height" = "named 1, local 2, comparison 1, call 4, constant 1, field 2"
 "used_line_height" = "named 2, local 1, arithmetic 1, call 4, field 2"

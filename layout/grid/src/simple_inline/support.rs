@@ -76,6 +76,28 @@ impl Drop for PrebuiltGuard<'_> {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct ChildFragments {
+    pub(crate) arena: Option<FragmentArena>,
+    pub(crate) retained: Vec<FragmentId>,
+    pub(crate) root: Option<FragmentId>,
+}
+
+impl Drop for ChildFragments {
+    fn drop(&mut self) {
+        if let Some(arena) = &self.arena {
+            // A frame that ends before its release phase: the arena takes its
+            // references, one a step.
+            let held = arena.clone();
+            let retained = core::mem::take(&mut self.retained).into_iter();
+            arena.retire_values(retained.map(move |id| held.release(id)));
+            if let Some(id) = self.root.take() {
+                arena.release(id);
+            }
+        }
+    }
+}
+
 pub(crate) fn prepare_grid_frame_for_pool(f: &mut GridFrame) -> bool {
     if !f.refs.retained.is_empty()
         || f.refs.root.is_some()
@@ -87,6 +109,7 @@ pub(crate) fn prepare_grid_frame_for_pool(f: &mut GridFrame) -> bool {
     f.pending = None;
     f.geometry = None;
     f.placement = None;
+    f.lanes = None;
     f.axes = [None, None];
     f.refs.arena = None;
     f.children = ChildList::default();
@@ -133,6 +156,7 @@ pub(crate) fn recycle_grid_frame(f: &mut GridFrame, kind: &QuestionKind) -> bool
     f.overflow = LayoutRect::default();
     f.scroll_content = None;
     f.measured_block = true;
+    f.lanes = None;
     true
 }
 
@@ -494,7 +518,7 @@ pub(super) fn item_min_inline_upper(
 }
 
 #[inline]
-pub(super) fn solve_empty_grid_item(
+pub(crate) fn solve_empty_grid_item(
     cs: &BoxStyle,
     space: &ConstraintSpace,
     calc: &CalcTable,
@@ -587,7 +611,7 @@ pub(super) fn solve_empty_grid_item(
 
 #[inline]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn solve_leaf_grid_item(
+pub(crate) fn solve_leaf_grid_item(
     tree: &dyn LayoutTree,
     ch: NodeKey,
     cs: &BoxStyle,

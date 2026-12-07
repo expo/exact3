@@ -5,6 +5,129 @@ use super::*;
 use crate::no_std_prelude::*;
 use admission::BitmapEdit;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StyleChangeKind {
+    PlacementOnly,
+    SelfOnly,
+    AffectsParent,
+}
+
+/// True when `new_s` differs from `old_s` solely in interior container properties that
+/// cannot alter the `ConstraintSpace` or placement inputs `parent` constructs for `k`.
+fn self_only_style_change(
+    old_s: &BoxStyle,
+    new_s: &BoxStyle,
+    parent_s: &BoxStyle,
+    prev_size: Option<LayoutSize>,
+    calc: &CalcTable,
+) -> bool {
+    if old_s.leaf_sizing == crate::LeafSizing::Button
+        || old_s.aspect_ratio.is_some()
+        || !matches!(
+            old_s.display,
+            Display::Block
+                | Display::Flex
+                | Display::InlineFlex
+                | Display::Grid
+                | Display::InlineGrid
+                | Display::GridLanes
+                | Display::InlineGridLanes
+        )
+        || old_s.display != new_s.display
+        || old_s.writing != new_s.writing
+        || old_s.box_sizing != new_s.box_sizing
+        || old_s.leaf_sizing != new_s.leaf_sizing
+        || old_s.position != new_s.position
+        || old_s.hypothetical_inline != new_s.hypothetical_inline
+        || old_s.size != new_s.size
+        || old_s.min_size != new_s.min_size
+        || old_s.max_size != new_s.max_size
+        || old_s.margin != new_s.margin
+        || old_s.inset != new_s.inset
+        || old_s.float != new_s.float
+        || old_s.clear != new_s.clear
+        || old_s.overflow != new_s.overflow
+        || old_s.scrollbar_gutter != new_s.scrollbar_gutter
+        || !old_s.same_flex_factors(new_s)
+        || old_s.flex_basis != new_s.flex_basis
+        || old_s.flex_item_keywords != new_s.flex_item_keywords
+        || old_s.align_self != new_s.align_self
+        || old_s.order != new_s.order
+        || old_s.aspect_ratio != new_s.aspect_ratio
+        || old_s.aspect_ratio_content_box != new_s.aspect_ratio_content_box
+        || old_s.grid_item != new_s.grid_item
+        || old_s.columns != new_s.columns
+        || old_s.resolved_deps != new_s.resolved_deps
+    {
+        return false;
+    }
+    if old_s.padding == new_s.padding && old_s.border == new_s.border {
+        return true;
+    }
+    // Padding or border changed: only self-contained if `border-box`, non-collapsing
+    // with parent, basis-independent px padding, and edges are strictly inside the
+    // previous border box so `parent` could not have clamped `k`'s size to its edges.
+    if old_s.box_sizing != BoxSizing::BorderBox {
+        return false;
+    }
+    let non_collapsing = old_s.display != Display::Block
+        || matches!(
+            parent_s.display,
+            Display::Flex
+                | Display::InlineFlex
+                | Display::Grid
+                | Display::InlineGrid
+                | Display::GridLanes
+                | Display::InlineGridLanes
+        )
+        || old_s.overflow[0] != Overflow::Visible
+        || old_s.overflow[1] != Overflow::Visible
+        || old_s.position != Position::Static
+        || old_s.float != FloatSide::None;
+    if !non_collapsing {
+        return false;
+    }
+    if !old_s.padding.iter().all(|l| l.is_nonneg_finite_px())
+        || !new_s.padding.iter().all(|l| l.is_nonneg_finite_px())
+    {
+        return false;
+    }
+    let Some(sz) = prev_size else {
+        return false;
+    };
+    let Ok(old_p) = resolve_nonneg_edges(&old_s.padding, None, calc) else {
+        return false;
+    };
+    let Ok(new_p) = resolve_nonneg_edges(&new_s.padding, None, calc) else {
+        return false;
+    };
+    let old_e = [
+        old_p[3] + old_p[1] + old_s.border.left + old_s.border.right,
+        old_p[0] + old_p[2] + old_s.border.top + old_s.border.bottom,
+    ];
+    let new_e = [
+        new_p[3] + new_p[1] + new_s.border.left + new_s.border.right,
+        new_p[0] + new_p[2] + new_s.border.top + new_s.border.bottom,
+    ];
+    let dims = [sz.width, sz.height];
+    for a in 0..2 {
+        if new_e[a] > dims[a] || old_e[a] >= dims[a] {
+            return false;
+        }
+        if let Ok(Some(spec)) = resolve_length(old_s.size[a], None, calc) {
+            if old_e[a] > spec || new_e[a] > spec {
+                return false;
+            }
+        }
+        if let Ok(Some(mn)) = resolve_length(old_s.min_size[a], None, calc) {
+            if old_e[a] > mn || new_e[a] > mn {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 #[derive(Default)]
 pub(crate) struct AncestorUndo {
     pub(super) bitmap: Option<(NodeKey, BitmapEdit)>,
@@ -193,19 +316,19 @@ impl SimpleTree {
     /// Update `k`'s `BoxStyle` without walking ancestor epochs; touches `k` and its
     /// direct parent (if any) because a parent reads its child's `BoxStyle` directly.
     pub fn set_style_local(&mut self, k: NodeKey, style: BoxStyle, crossed: &mut Vec<NodeKey>) {
-        self.set_shared_style(k, alloc::rc::Rc::new(style), crossed);
+        self.set_shared_style(k, alloc::rc::Rc::new(style), None, crossed);
     }
     /// As [`Self::set_style_local`], the node sharing a style other nodes may hold.
-    /// Returns `true` when the edit changed only parent-consumed placement (`inset` on a
-    /// `position: relative` box or a fixed-pixel-sized `position: absolute` box whose
-    /// direct parent is its containing block), keeping `k`'s own epoch unchanged so its
-    /// cached fragment is reused directly.
+    /// Classifies whether the edit affects only parent-consumed placement (`PlacementOnly`),
+    /// only `k`'s own interior layout (`SelfOnly`, so `parent` is not touched until `k`'s
+    /// outer answer actually changes), or both `k` and its parent (`AffectsParent`).
     pub(crate) fn set_shared_style(
         &mut self,
         k: NodeKey,
         style: alloc::rc::Rc<BoxStyle>,
+        prev_frag_size: Option<LayoutSize>,
         crossed: &mut Vec<NodeKey>,
-    ) -> bool {
+    ) -> StyleChangeKind {
         let style = computed(style);
         let old = self.style(k).dependencies(&self.calc);
         let new = style.dependencies(&self.calc);
@@ -217,10 +340,13 @@ impl SimpleTree {
                     && old_s.leaf_sizing != crate::LeafSizing::Button
                     && matches!(
                         old_s.display,
-                        Display::Block | Display::Flex | Display::Grid
+                        Display::Block | Display::Flex | Display::Grid | Display::GridLanes
                     )
                     && old_s.position == style.position
-                    && matches!(ps.display, Display::Block | Display::Flex | Display::Grid)
+                    && matches!(
+                        ps.display,
+                        Display::Block | Display::Flex | Display::Grid | Display::GridLanes
+                    )
                     && match old_s.position {
                         Position::Relative => true,
                         Position::Absolute => {
@@ -240,12 +366,24 @@ impl SimpleTree {
                     self.node_mut(k).style = style;
                     self.touch_local(p);
                     self.bump_natural_gen();
-                    return true;
+                    return StyleChangeKind::PlacementOnly;
                 }
             }
         }
         let old_h = Self::style_hints(self.style(k), &self.calc, &old);
         let new_h = Self::style_hints(&style, &self.calc, &new);
+        let self_only = old == new
+            && old_h.counts_equal(new_h)
+            && !self.has_measured_leaf(k)
+            && self.parent(k).is_some_and(|p| {
+                self_only_style_change(
+                    self.style(k),
+                    &style,
+                    self.style(p),
+                    prev_frag_size,
+                    &self.calc,
+                )
+            });
         let visible = self.unsupported_boxes(k);
         let keywords = self.node(k).keyword_uses();
         let node = self.node_mut(k);
@@ -255,7 +393,8 @@ impl SimpleTree {
         node.anonymous = core::cell::OnceCell::new();
         node.style = style;
         let new_visible = self.unsupported_boxes(k);
-        self.adjust_keywords(self.parent(k), keywords, self.node(k).keyword_uses());
+        let new_keywords = self.node(k).keyword_uses();
+        self.adjust_keywords(self.parent(k), keywords, new_keywords);
         if visible != new_visible {
             self.adjust_child_refusal(k, visible, new_visible);
             let mut a = self.parent(k);
@@ -267,11 +406,18 @@ impl SimpleTree {
         self.adjust_crossed(Some(k), old, new, old_h, new_h, crossed);
         self.refresh_node_flags(k);
         self.touch_local(k);
-        if let Some(p) = self.parent(k) {
-            self.touch_local(p);
+        let stay_local = self_only && visible == new_visible && keywords == new_keywords;
+        if !stay_local {
+            if let Some(p) = self.parent(k) {
+                self.touch_local(p);
+            }
         }
         self.bump_natural_gen();
-        false
+        if stay_local {
+            StyleChangeKind::SelfOnly
+        } else {
+            StyleChangeKind::AffectsParent
+        }
     }
     /// Update `k`'s text without walking ancestor epochs.
     pub fn set_text_local(&mut self, k: NodeKey, text: String, crossed: &mut Vec<NodeKey>) {

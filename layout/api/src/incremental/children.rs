@@ -142,6 +142,11 @@ impl Bookmark {
         self.first = self.first.min(first);
         self.end = self.end.max(end);
     }
+    /// Raw `(first, end)` dirty child range recorded on this bookmark (excluding overlays).
+    #[inline]
+    pub fn dirty_range(&self) -> (usize, usize) {
+        (self.first, self.end)
+    }
 }
 
 pub struct ChildResume<'a> {

@@ -634,7 +634,12 @@ impl LayoutJob {
         }
         in_turn!(self, "txn_set_style");
         self.state.bookmarks.remove(&self.state.arena, &key);
-        self.child_changed(key);
+        let prev_size = self
+            .state
+            .caches
+            .observation(&key)
+            .and_then(|o| o.accepted)
+            .map(|fid| self.state.arena.with(fid, |f| f.size));
         self.ensure_txn_turn();
         if self.state.txn.active {
             let snapshot = Box::new(self.tree.snapshot_fields(key));
@@ -646,12 +651,19 @@ impl LayoutJob {
             });
         }
         let mut crossed = Vec::new();
-        let placement_only = self.tree.set_shared_style(key, style, &mut crossed);
-        if !placement_only {
+        let change = self
+            .tree
+            .set_shared_style(key, style, prev_size, &mut crossed);
+        if change != crate::style::StyleChangeKind::SelfOnly {
+            self.child_changed(key);
+        }
+        if change != crate::style::StyleChangeKind::PlacementOnly {
             self.state.txn.mark_dirty(key);
         }
-        if let Some(p) = self.tree.parent(key) {
-            self.state.txn.mark_dirty(p);
+        if change != crate::style::StyleChangeKind::SelfOnly {
+            if let Some(p) = self.tree.parent(key) {
+                self.state.txn.mark_dirty(p);
+            }
         }
         for anc in crossed {
             self.state.txn.mark_dirty(anc);
@@ -893,7 +905,9 @@ impl LayoutJob {
         work.preserve_layout_root = true;
         work.record_observations = true;
         let root_q = Question { solver, node, kind };
-        if self.state.bookmarks.get(&node).is_some() {
+        if self.state.bookmarks.get(&node).is_some()
+            && !self.tree.style(node).display.is_grid_lanes()
+        {
             self.ask(&mut work, root_q, None)?;
         } else {
             work.pending_ask = Some(root_q);

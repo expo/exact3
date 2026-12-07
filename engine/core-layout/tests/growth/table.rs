@@ -153,16 +153,16 @@ intern_calc | calc | layout/api/src/incremental.rs:342
 write | queued | layout/api/src/job.rs:1047
 write | column-c | layout/api/src/fragment.rs:986
 start | column-c | layout/api/src/fragment.rs:986
-write | depth refusal:u | layout/api/src/style.rs:997
+write | depth refusal:u | layout/api/src/style.rs:1031
 start | refusal | layout/api/src/style/admission.rs:182
 LayoutCheckpoints::poll | refusal | layout/api/src/style/admission.rs:182
-txn_remove_begin | depth refusal:u | layout/api/src/style/undo.rs:108
+txn_remove_begin | depth refusal:u | layout/api/src/style/undo.rs:231
 txn_remove_step | depth refusal:u | layout/api/src/incremental.rs:849
-txn_reparent | depth refusal:u | layout/api/src/style.rs:1254
+txn_reparent | depth refusal:u | layout/api/src/style.rs:1291
 txn_remove_begin | * | layout/api/src/style/order.rs:90
 txn_reparent | * | layout/api/src/style/order.rs:90
 rollback_txn | grid-t | layout/api/src/style.rs:502
-rollback_txn | depth refusal:u | layout/api/src/style.rs:1027
+rollback_txn | depth refusal:u | layout/api/src/style.rs:1061
 rollback_txn | * | layout/api/src/style/order.rs:90
 commit_txn | grid-t | layout/api/src/incremental.rs:59
 txn_set_style | grid-t | layout/api/src/style.rs:502
@@ -173,11 +173,11 @@ txn_set_style | held sparse | layout/api/src/pages.rs:304
 txn_set_shared_style | held sparse | layout/api/src/pages.rs:304
 txn_set_leaf | held sparse | layout/api/src/pages.rs:304
 mark_dirty | held sparse | layout/api/src/pages.rs:304
-txn_set_style | * | layout/api/src/style/undo.rs:408
-txn_set_shared_style | * | layout/api/src/style/undo.rs:408
-txn_set_leaf | * | layout/api/src/style/undo.rs:408
-txn_insert | inserted | layout/api/src/style.rs:1094
-txn_insert_shared | inserted | layout/api/src/style.rs:1094
+txn_set_style | * | layout/api/src/style/undo.rs:554
+txn_set_shared_style | * | layout/api/src/style/undo.rs:554
+txn_set_leaf | * | layout/api/src/style/undo.rs:554
+txn_insert | inserted | layout/api/src/style.rs:1128
+txn_insert_shared | inserted | layout/api/src/style.rs:1128
 drop of a revalidation | held | layout/api/src/incremental/revalidate.rs:39
 LayoutCheckpoints::poll | roots | layout/api/src/incremental/revalidate.rs:111
 LayoutCheckpoints::poll | sparse | layout/api/src/pages.rs:304
@@ -190,8 +190,8 @@ step | column-c | layout/api/src/fragment.rs:926
 LayoutReleases::step | column | layout/api/src/retirement.rs:88
 step | chars:collapsed | text/engine/src/whitespace.rs:147
 LayoutCheckpoints::poll | chars:collapsed | text/engine/src/whitespace.rs:147
-step | chars:only | layout/api/src/style.rs:766
-LayoutCheckpoints::poll | chars:only | layout/api/src/style.rs:766
+step | chars:only | layout/api/src/style.rs:800
+LayoutCheckpoints::poll | chars:only | layout/api/src/style.rs:800
 step after a failed reply | * | layout/block/src/shaper.rs:304
 drain_releases | chars shaping fonts | layout/api/src/job.rs:481
 step | chars:long chars:closing shaping | layout/api/src/job.rs:481
@@ -594,7 +594,7 @@ fn every_site_names_a_call() {
     );
     assert_eq!(
         site(Call::Reparent, "depth"),
-        "layout/api/src/style.rs:1254"
+        "layout/api/src/style.rs:1291"
     );
     assert_eq!(
         site(Call::Reparent, "children:first"),
@@ -603,7 +603,7 @@ fn every_site_names_a_call() {
     assert_eq!(site(Call::Cancel, "depth"), "-");
     // A world is named by its whole prefix: the paragraph of one script is not the one
     // of only white space.
-    let blank = "layout/api/src/style.rs:766";
+    let blank = "layout/api/src/style.rs:800";
     assert_eq!(site(Call::Step, "chars:only-whitespace"), blank);
     assert_eq!(site(Call::RevalidatePoll, "chars:only-whitespace"), blank);
     // A paragraph of one script holds no bracket, and no cell of it is the itemizer's

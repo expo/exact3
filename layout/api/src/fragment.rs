@@ -263,6 +263,8 @@ pub(crate) struct Storage {
     /// Behind a trait object made only where a record is set, so an arena
     /// that never holds one links none of the table's code.
     columns: Option<Box<dyn ColumnTable>>,
+    /// Saved incremental records for Grid Lanes containers; none unless used.
+    pub(crate) lanes: Option<Box<dyn crate::lanes::LanesTable>>,
     /// Cached subtree natural-size predicates, keyed by tree `natural_gen`.
     natural_flags: crate::pages::Pages<(u64, u8)>,
 }
@@ -942,12 +944,15 @@ impl FragmentArena {
     /// whether there was one.
     pub(crate) fn retire_column_record(&self) -> bool {
         let mut store = self.store.borrow_mut();
-        let columns = store.columns.as_mut();
-        let Some(steps) = columns.and_then(|table| table.retire(&self.store)) else {
-            return false;
-        };
-        store.pending.push_back(Release::Items(steps));
-        true
+        if let Some(steps) = store
+            .columns
+            .as_mut()
+            .and_then(|table| table.retire(&self.store))
+        {
+            store.pending.push_back(Release::Items(steps));
+            return true;
+        }
+        store.lanes.as_mut().is_some_and(|table| table.pop_one())
     }
     /// Reads a cached natural-size predicate bit for `node` at tree generation `gen`.
     #[inline]
@@ -984,6 +989,7 @@ impl FragmentArena {
     /// Removes the records of every container `keep` refuses; nothing to
     /// visit in an arena that never held a record.
     pub(crate) fn evict_column_records(&self, keep: impl Fn(NodeKey) -> bool) {
+        self.evict_lanes_records(&keep);
         let gone: Vec<NodeKey> = match &self.store.borrow().columns {
             Some(table) => table
                 .containers()

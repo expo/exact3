@@ -645,10 +645,9 @@ pub(super) fn child_is_simple_inner(
     recurse_flex: bool,
 ) -> SubtreeCheck {
     let cs = cinfo.style;
-    let simple_pos = cs.position == Position::Static
-        || (cs.position == Position::Relative && cs.inset == [LengthValue::Auto; 4]);
+    let simple_pos = cs.position == Position::Static || cs.position == Position::Relative;
     let has_kids = !cinfo.children.is_empty();
-    let is_grid = cs.display == Display::Grid;
+    let is_grid = matches!(cs.display, Display::Grid | Display::GridLanes);
     let blockified_inline = cs.display == Display::Inline && !has_kids;
     if (!matches!(cs.display, Display::Block | Display::Flex)
         && !blockified_inline
@@ -695,7 +694,7 @@ pub(super) fn child_is_simple_inner(
                     }
                 }
             }
-            Display::Block | Display::Grid => {
+            Display::Block | Display::Grid | Display::GridLanes => {
                 let solver_ok = if cs.display == Display::Block {
                     (allowed & ALLOW_BLOCK) != 0
                 } else {
@@ -1105,8 +1104,10 @@ pub(super) fn reads_incoming_percent(
         if own.percentage[axis] != 0 || own.calc[axis] != 0 {
             return true;
         }
-        if matches!(cs.display, Display::Block | Display::Flex | Display::Grid)
-            && cs.writing.mode == WritingMode::HorizontalTb
+        if matches!(
+            cs.display,
+            Display::Block | Display::Flex | Display::Grid | Display::GridLanes
+        ) && cs.writing.mode == WritingMode::HorizontalTb
             && cs.aspect_ratio.is_none()
             && cs.size[axis].is_nonneg_finite_px()
             && !matches!(cs.min_size[axis], LengthValue::Keyword(_))

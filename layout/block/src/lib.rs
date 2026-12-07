@@ -26,9 +26,12 @@ pub use button_scope::check_button_contents;
 // baseline to the surrounding flow when one is available.
 fn alignment_baseline(display: Display, baselines: Baselines) -> Option<LayoutUnit> {
     match display {
-        Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid => {
-            baselines.first.or(baselines.last)
-        }
+        Display::Flex
+        | Display::InlineFlex
+        | Display::Grid
+        | Display::InlineGrid
+        | Display::GridLanes
+        | Display::InlineGridLanes => baselines.first.or(baselines.last),
         _ => baselines.last,
     }
 }

@@ -1334,10 +1334,9 @@ impl LayoutSeam {
         driver: &mut Option<Box<dyn LayoutDriver>>,
     ) -> Result<(), CoreFault> {
         self.clear_mount_memo();
-        let mut todo = Vec::new();
-        todo.try_reserve(1)?;
-        todo.push(id);
-        while let Some(id) = todo.pop() {
+        let mut next = Some(id);
+        let mut todo: Vec<SlotId> = Vec::new();
+        while let Some(id) = next.take().or_else(|| todo.pop()) {
             #[cfg(debug_assertions)]
             {
                 self.counters.restyle_visits += 1;
@@ -1365,7 +1364,9 @@ impl LayoutSeam {
                     relayout,
                 )
             };
-            self.enqueue_readers(&row.subscribers, changes, &mut todo)?;
+            if changes != 0 {
+                self.enqueue_readers(&row.subscribers, changes, &mut todo)?;
+            }
             if let Some(insets) = &mut self.insets {
                 let old = self.rows.get(id).ok_or(CoreFault::StaleSlot)?.style.get();
                 insets.mark(id, Some(&old), Some(&new), j)?;

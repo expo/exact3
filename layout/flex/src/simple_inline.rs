@@ -73,7 +73,7 @@ pub(self) fn solve_child_container(
     } else {
         let solver = match display {
             Display::Block => Solver::Block,
-            Display::Grid => Solver::Grid,
+            Display::Grid | Display::GridLanes => Solver::Grid,
             _ => return None,
         };
         let child_ctx = StepContext {
@@ -1209,9 +1209,27 @@ fn solve_simple_flex_items(
             } else {
                 [cross_pos, main_pos]
             };
-            let offset = LayoutPoint {
+            let flow_offset = LayoutPoint {
                 x: origin[0] + unit(px),
                 y: origin[1] + unit(py),
+            };
+            let cs_rel = tree.style(it.node);
+            let offset = if cs_rel.position == Position::Relative
+                && cs_rel.inset != [LengthValue::Auto; 4]
+            {
+                let shift = relative_offset(
+                    cs_rel.inset,
+                    [Some(inner[0]), c_definite[1].then_some(inner[1])],
+                    Writing::default(),
+                    calc,
+                )
+                .ok()?;
+                LayoutPoint {
+                    x: flow_offset.x + shift.x,
+                    y: flow_offset.y + shift.y,
+                }
+            } else {
+                flow_offset
             };
 
             let (child_id, child_overflow, child_bl, child_proof) = if it.is_container() {
@@ -1367,11 +1385,11 @@ fn solve_simple_flex_items(
             }
             let aligned = it.align == AlignItems::Baseline && !auto_cb && !auto_ca;
             if li == 0 && (baselines.first.is_none() || (!first_aligned && aligned)) {
-                baselines.first = Some(offset.y + child_bl.first.unwrap_or(h));
+                baselines.first = Some(flow_offset.y + child_bl.first.unwrap_or(h));
                 first_aligned = aligned;
             }
             if li == num_lines - 1 && (!last_aligned || aligned) {
-                baselines.last = Some(offset.y + child_bl.last.unwrap_or(h));
+                baselines.last = Some(flow_offset.y + child_bl.last.unwrap_or(h));
                 last_aligned = aligned;
             }
         }

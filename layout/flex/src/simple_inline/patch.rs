@@ -13,7 +13,9 @@ use exact_layout::*;
 pub(super) fn solver_for_display(d: Display) -> Solver {
     match d {
         Display::Flex | Display::InlineFlex => Solver::Flex,
-        Display::Grid | Display::InlineGrid => Solver::Grid,
+        Display::Grid | Display::InlineGrid | Display::GridLanes | Display::InlineGridLanes => {
+            Solver::Grid
+        }
         _ => Solver::Block,
     }
 }
@@ -174,9 +176,8 @@ pub(super) fn record_flex_child_obs(
         || (!it.obs_content_main()
             && !it.has_ratio()
             && (!it.needs_auto_min()
-                || (a == 0
-                    && it.size[0].is_some()
-                    && (it.target + it.edges[0]) >= it.size[0].unwrap_or(ZERO))));
+                || (it.size[a].is_some()
+                    && (it.target + it.edges[a]) >= it.size[a].unwrap_or(ZERO))));
     let mut measure_unconstrained_block = false;
     let mut intrinsic_sizes = None;
     if a == 1
@@ -597,7 +598,7 @@ fn try_patch_prev_flex_inner(
 #[allow(clippy::too_many_arguments)]
 fn patch_column_flex(
     node: NodeKey,
-    _s: &BoxStyle,
+    s: &BoxStyle,
     space: &ConstraintSpace,
     key: Option<(SpaceId, Epoch)>,
     info: &NodeInfo<'_>,
@@ -617,6 +618,10 @@ fn patch_column_flex(
 ) -> Option<FragmentId> {
     let tree = ctx.tree;
     let calc = tree.calc_table();
+    let row_gap = resolve_length(s.gap[1], None, calc)
+        .ok()?
+        .unwrap_or(ZERO)
+        .max(ZERO);
     let first = dirty[0];
     let last = dirty[dirty.len() - 1];
     let mut cum_dy = ZERO;
@@ -652,7 +657,6 @@ fn patch_column_flex(
             || cs.writing != Writing::default()
             || cs.columns.is_some()
             || cs.aspect_ratio.is_some()
-            || cs.size[1] != LengthValue::Auto
             || cs.flex_basis != LengthValue::Auto
             || !(cs.min_size[1] == LengthValue::Auto || cs.min_size[1].is_zero_px())
             || cs.max_size[1] != LengthValue::Auto
@@ -664,6 +668,10 @@ fn patch_column_flex(
         {
             return None;
         }
+        let cm = resolve_lengths(cs.margin, [m.item_basis[0]; 4], calc).ok()?;
+        let cm_top = cm[0].unwrap_or(ZERO);
+        let cm_bot = cm[2].unwrap_or(ZERO);
+        let ms0 = i64::from(cm[3].unwrap_or(ZERO).raw()) + i64::from(cm[1].unwrap_or(ZERO).raw());
         let (old_space_id, old_sz) = ctx.arena.with(old.fragment, |f| (f.key.0, f.size));
         let old_sp = ctx.arena.space(old_space_id);
         let mut child_space = ConstraintSpace {
@@ -674,15 +682,43 @@ fn patch_column_flex(
             ..Default::default()
         };
         if let Some(fx0) = old_sp.fixed[0] {
+            // Confirm horizontal width/margin didn't change if stretched from container.
+            if cs.size[0] == LengthValue::Auto {
+                let expect_w = unit(i64::from(m.c_inner[0]?.raw()) - ms0);
+                let expect_x = m.c_pad[3] + m.c_border.left + cm[3].unwrap_or(ZERO);
+                if fx0.0 != expect_w || old.offset.x != expect_x {
+                    return None;
+                }
+            } else {
+                let cpad = if all_zero_edges(&cs.padding) {
+                    [ZERO; 4]
+                } else {
+                    resolve_nonneg_edges(&cs.padding, m.item_basis[0], calc).ok()?
+                };
+                let edge0 = cpad[3] + cpad[1] + cs.border.left + cs.border.right;
+                let spec_w =
+                    resolve_border_axis(cs.size[0], m.item_basis[0], cs.box_sizing, edge0, calc)??;
+                if spec_w != fx0.0 {
+                    return None;
+                }
+            }
             child_space.fixed[0] = Some(fx0);
             child_space.available[0] = Available::Definite(fx0.0);
         } else {
-            let cm = resolve_lengths(cs.margin, [m.item_basis[0]; 4], calc).ok()?;
-            let ms0 =
-                i64::from(cm[3].unwrap_or(ZERO).raw()) + i64::from(cm[1].unwrap_or(ZERO).raw());
             child_space.ignore_own_size[0] = true;
             child_space.available[0] =
                 Available::Definite(unit(i64::from(m.c_inner[0]?.raw()) - ms0));
+        }
+        if cs.size[1] != LengthValue::Auto {
+            let cpad = if all_zero_edges(&cs.padding) {
+                [ZERO; 4]
+            } else {
+                resolve_nonneg_edges(&cs.padding, m.item_basis[0], calc).ok()?
+            };
+            let edge1 = cpad[0] + cpad[2] + cs.border.top + cs.border.bottom;
+            let fixed_h = resolve_border_axis(cs.size[1], None, cs.box_sizing, edge1, calc)??;
+            child_space.fixed[1] = Some((fixed_h, Definite(true)));
+            child_space.available[1] = Available::Definite(fixed_h);
         }
         let csolver = solver_for_display(cs.display);
         let (new_id, child_run) = if let Some(cid) = cold.lookup_cached(
@@ -719,19 +755,63 @@ fn patch_column_flex(
             ctx.arena.release(new_id);
             return None;
         }
+        let prev_end_y = if i == 0 {
+            m.c_pad[0] + m.c_border.top
+        } else {
+            let prev_p = *list.get(i - 1)?;
+            let prev_s = tree.style(kids[i - 1]);
+            if prev_s.position != Position::Static {
+                ctx.arena.release(new_id);
+                return None;
+            }
+            let Ok(pm_bot) = resolve_length(prev_s.margin[2], m.item_basis[0], calc) else {
+                ctx.arena.release(new_id);
+                return None;
+            };
+            let prev_h = ctx.arena.with(prev_p.fragment, |f| f.size.height);
+            prev_p.offset.y + prev_h + pm_bot.unwrap_or(ZERO) + row_gap
+        };
+        let new_y = prev_end_y + cm_top;
+        let old_end_y = if i + 1 < kids.len() {
+            if dirty.contains(&(i + 1)) {
+                // Multi-dirty adjacent items: fall back only if vertical margin shifted.
+                if new_y != old.offset.y + cum_dy {
+                    ctx.arena.release(new_id);
+                    return None;
+                }
+                old.offset.y + old_sz.height + cm_bot
+            } else {
+                let old_next = *list.get(i + 1)?;
+                let next_s = tree.style(kids[i + 1]);
+                if next_s.position != Position::Static {
+                    ctx.arena.release(new_id);
+                    return None;
+                }
+                let Ok(nm_top) = resolve_length(next_s.margin[0], m.item_basis[0], calc) else {
+                    ctx.arena.release(new_id);
+                    return None;
+                };
+                old_next.offset.y - row_gap - nm_top.unwrap_or(ZERO)
+            }
+        } else {
+            old_h - (m.c_pad[2] + m.c_border.bottom)
+        };
+        let next_cum_dy = (new_y + nsz[1] + cm_bot) - old_end_y;
         let new_off = LayoutPoint {
             x: old.offset.x,
-            y: old.offset.y + cum_dy,
+            y: new_y,
         };
-        let new_h_total = old_h + cum_dy + (nsz[1] - old_sz.height);
-        if !rect_fits_in_box(
-            nov,
-            new_off,
-            LayoutSize {
-                width: target_w,
-                height: new_h_total,
-            },
-        ) {
+        let new_h_total = old_h + next_cum_dy;
+        if new_h_total < m.c_edges[1]
+            || !rect_fits_in_box(
+                nov,
+                new_off,
+                LayoutSize {
+                    width: target_w,
+                    height: new_h_total,
+                },
+            )
+        {
             ctx.arena.release(new_id);
             return None;
         }
@@ -766,7 +846,7 @@ fn patch_column_flex(
         if i + 1 == kids.len() {
             new_last_bl = Some(new_off.y + nbl.last.unwrap_or(nsz[1]));
         }
-        cum_dy = cum_dy + (nsz[1] - old_sz.height);
+        cum_dy = next_cum_dy;
         touched += 1;
     }
 

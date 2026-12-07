@@ -58,6 +58,9 @@ fn try_answer_cold_grid_inner(
     let node = ctx.node;
     let info = tree.node_info(node);
     let s = info.style;
+    if s.display.is_grid_lanes() {
+        return crate::lanes::incremental::try_answer_cold_grid_lanes(kind, ctx, cold, budget);
+    }
     if s.display != Display::Grid
         || s.writing != Writing::default()
         || s.aspect_ratio.is_some()
@@ -146,8 +149,7 @@ fn try_answer_cold_grid_inner(
         if cs.display == Display::None {
             continue;
         }
-        let simple_pos = cs.position == Position::Static
-            || (cs.position == Position::Relative && cs.inset == [LengthValue::Auto; 4]);
+        let simple_pos = cs.position == Position::Static || cs.position == Position::Relative;
         let has_kids = !cinfo.children.is_empty();
         let is_leaf = !has_kids && cinfo.has_leaf;
         if !simple_pos
@@ -157,7 +159,10 @@ fn try_answer_cold_grid_inner(
             || cinfo.has_text
             || cinfo.deps.nan_lengths != 0
             || row_dependent_ratio(cs)
-            || !matches!(cs.display, Display::Block | Display::Flex | Display::Grid)
+            || !matches!(
+                cs.display,
+                Display::Block | Display::Flex | Display::Grid | Display::GridLanes
+            )
         {
             return None;
         }
@@ -430,7 +435,7 @@ fn try_answer_cold_grid_inner(
             if needs_row_height {
                 let solver = match it.display {
                     Display::Flex => Solver::Flex,
-                    Display::Grid => Solver::Grid,
+                    Display::Grid | Display::GridLanes => Solver::Grid,
                     _ => Solver::Block,
                 };
                 let reused_prev = if cold.has_patched(it.node) {
@@ -663,7 +668,7 @@ fn try_answer_cold_grid_inner(
             } else {
                 let solver = match it.display {
                     Display::Flex => Solver::Flex,
-                    Display::Grid => Solver::Grid,
+                    Display::Grid | Display::GridLanes => Solver::Grid,
                     _ => Solver::Block,
                 };
                 let reused_prev = if cold.has_patched(it.node) {
@@ -911,6 +916,21 @@ fn try_answer_cold_grid_inner(
         }
         proved &= f_proof != HeightProof::Unproved;
 
+        let offset = if cs.position == Position::Relative && cs.inset != [LengthValue::Auto; 4] {
+            let Ok(delta) =
+                relative_offset(cs.inset, fgeo.size.map(Some), Writing::default(), calc)
+            else {
+                ctx.arena.release(cid);
+                return None;
+            };
+            LayoutPoint {
+                x: offset.x + delta.x,
+                y: offset.y + delta.y,
+            }
+        } else {
+            offset
+        };
+
         if let Some(scroll) = &mut scroll_content {
             let margin = LayoutSides {
                 top: fgeo.margin[1][0].unwrap_or_default(),
@@ -933,7 +953,7 @@ fn try_answer_cold_grid_inner(
                 || (row_auto && final_sp.fixed[1].is_some());
             let csolver = match it.display {
                 Display::Flex => Solver::Flex,
-                Display::Grid => Solver::Grid,
+                Display::Grid | Display::GridLanes => Solver::Grid,
                 _ => Solver::Block,
             };
             cold.record_obs(ColdObs {

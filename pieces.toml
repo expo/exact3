@@ -937,6 +937,7 @@ grow = [
   [4, "Expose LayoutJob::intern_calc_value for host-resolved CSS math calculations."],
   [1881, "Add SubtreeHints O(1) natural-height and resize-firewall normalization, per-run cold_declined marks, normalized multi-slot IntrinsicCache, flex/grid intrinsic skips and flat grid track sizing, block bookmark resume and chunk-shared patch with 4-condition margin-strut early stop, placement-only style diffing, O(1) float clearance and zero-relayout BFC expansion, single-pass inline intrinsics, and distilled multi-browser and Wave 8 regression suites (LLP 1186.000, LLP 1186.001)."],
   [2678, "Add transaction observation-aware cold-inline dispatch, wrapped and column flex incremental patching, block relative inset and bookmark support, flat float exclusion bands with small-vec fast path, and parity tests."],
+  [3040, "Add CSS Grid Level 3 Grid Lanes solver with persistent chunked O(1) tail-append and checkpointed smooth resize, self-only style edits, relative inset support in inline flex and grid, column-flex height and margin patching, and parity tests."],
 ]
 
 [[piece]]

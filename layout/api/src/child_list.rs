@@ -757,6 +757,10 @@ impl ChildList {
             }
         }
     }
+    /// Clone the first `len` children for appending, sharing all full prefix chunks in O(1).
+    pub fn clone_prefix(&self, arena: &FragmentArena, len: usize) -> Self {
+        self.prefix(arena, len)
+    }
     /// Its first `len` children: inline for <= 4, otherwise whole shared chunks plus tail.
     pub(crate) fn prefix(&self, arena: &FragmentArena, len: usize) -> Self {
         if len == 0 {

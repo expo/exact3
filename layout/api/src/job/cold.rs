@@ -118,6 +118,7 @@ pub struct ColdContext<'a> {
     caches: Option<&'a Pages<NodeCache>>,
     patched_live: Option<&'a Pages<(FragmentId, Vec<NodeKey>)>>,
     any_patched: bool,
+    bookmarks: Option<&'a crate::incremental::Bookmarks>,
     obs: Option<&'a mut ColdObsSink>,
 }
 
@@ -134,6 +135,7 @@ impl<'a> ColdContext<'a> {
         caches: Option<&'a Pages<NodeCache>>,
         patched_live: Option<&'a Pages<(FragmentId, Vec<NodeKey>)>>,
         any_patched: bool,
+        bookmarks: Option<&'a crate::incremental::Bookmarks>,
         obs: Option<&'a mut ColdObsSink>,
     ) -> Self {
         Self {
@@ -147,8 +149,37 @@ impl<'a> ColdContext<'a> {
             caches,
             patched_live,
             any_patched,
+            bookmarks,
             obs,
         }
+    }
+
+    /// Exact `(first, end)` dirty child index range recorded by `TX` bookmarks for
+    /// `node` against `prev`, or `None` when no matching bookmark exists.
+    #[inline]
+    pub fn bookmark_dirty(&self, node: NodeKey, prev: FragmentId) -> Option<(usize, usize)> {
+        let mark = self.bookmarks?.get(&node)?;
+        (mark.fragment == prev).then(|| mark.dirty_range())
+    }
+
+    /// Child indices in `node` whose fragments were patched in place (short-circuited
+    /// with unchanged outer geometry) since `prev` was accepted.
+    #[inline]
+    pub fn bookmark_overlays(
+        &self,
+        node: NodeKey,
+        prev: FragmentId,
+    ) -> Option<&alloc::collections::BTreeSet<usize>> {
+        let mark = self.bookmarks?.get(&node)?;
+        (mark.fragment == prev).then_some(&mark.overlays)
+    }
+
+    /// Latest accepted/patched fragment for an overlay child `node` (not retained).
+    #[inline]
+    pub fn patched_fragment(&self, node: NodeKey) -> Option<FragmentId> {
+        self.patched_live
+            .and_then(|p| p.get(&node).map(|v| v.0))
+            .or_else(|| self.caches?.observation(&node).and_then(|o| o.accepted))
     }
 
     /// True iff `node` is a held patched boundary or has a held patched descendant whose
@@ -432,6 +463,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             None,
             false,
             None,
+            None,
         );
         cold.has_builtin(solver)
     }
@@ -568,7 +600,8 @@ impl<T: LayoutTree> LayoutJob<T> {
         let record_tx_cold = work.record_observations
             && matches!(input, CacheInput::Box(CacheKind::Layout, ..))
             && budget.remaining > 1
-            && !bookmark_matches
+            && (!bookmark_matches
+                || (q.solver == Solver::Grid && self.tree.style(q.node).display.is_grid_lanes()))
             && !self.state.patched_live.contains_key(&q.node);
         let prev_for_node = if record_tx_cold {
             self.state
@@ -614,6 +647,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                 (!self.state.caches.is_empty()).then_some(&self.state.caches),
                 Some(&self.state.patched_live),
                 any_patched,
+                (!self.state.bookmarks.is_empty()).then_some(&self.state.bookmarks),
                 (record_tx_cold && allow_cold).then_some(&mut work.cold_obs),
             );
             let mut used_cold = false;
@@ -659,6 +693,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             (!self.state.caches.is_empty()).then_some(&self.state.caches),
             Some(&self.state.patched_live),
             any_patched,
+            (!self.state.bookmarks.is_empty()).then_some(&self.state.bookmarks),
             (record_tx_cold && allow_cold).then_some(&mut work.cold_obs),
         );
         let mut used_cold = false;
@@ -738,7 +773,10 @@ impl<T: LayoutTree> LayoutJob<T> {
                 }
                 let solver = match cs.display {
                     Display::Flex | Display::InlineFlex => Solver::Flex,
-                    Display::Grid | Display::InlineGrid => Solver::Grid,
+                    Display::Grid
+                    | Display::InlineGrid
+                    | Display::GridLanes
+                    | Display::InlineGridLanes => Solver::Grid,
                     Display::Block => Solver::Block,
                     _ => continue,
                 };
@@ -800,6 +838,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             (!self.state.caches.is_empty()).then_some(&self.state.caches),
             None,
             false,
+            None,
             None,
         );
         let res = top

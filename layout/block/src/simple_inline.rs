@@ -29,7 +29,9 @@ fn simple_pos(s: &BoxStyle) -> bool {
 fn child_solver_for(cs: &BoxStyle) -> Solver {
     match cs.display {
         Display::Flex | Display::InlineFlex => Solver::Flex,
-        Display::Grid | Display::InlineGrid => Solver::Grid,
+        Display::Grid | Display::InlineGrid | Display::GridLanes | Display::InlineGridLanes => {
+            Solver::Grid
+        }
         _ => Solver::Block,
     }
 }
@@ -45,7 +47,10 @@ fn reusable_child_style_ok(cs: &BoxStyle, info: &NodeInfo<'_>) -> bool {
         && !info.has_text
         && cs.margin.iter().all(|m| *m != LengthValue::Auto)
         && info.deps.nan_lengths == 0
-        && matches!(cs.display, Display::Block | Display::Flex | Display::Grid)
+        && matches!(
+            cs.display,
+            Display::Block | Display::Flex | Display::Grid | Display::GridLanes
+        )
 }
 
 #[inline]
@@ -125,7 +130,7 @@ fn simple_child_ok(
                 && !cs.is_scroll_container()
                 && cs.aspect_ratio.is_none()
         }
-        Display::Grid => {
+        Display::Grid | Display::GridLanes => {
             allow_grid
                 && depth < MAX_BLOCK_INLINE_DEPTH
                 && !info.has_leaf
@@ -165,6 +170,10 @@ fn try_answer_cold_block_inner(
     budget: &mut Budget,
     depth: u8,
 ) -> Option<FragmentId> {
+    if cold.prev.is_none() && budget.remaining < (u32::from(depth) + 1) * 7 {
+        cold.mark_transient_decline();
+        return None;
+    }
     if sp.fragmentainer.is_some()
         || sp.incoming_break.is_some()
         || sp.exclusions.is_some()
@@ -190,6 +199,13 @@ fn try_answer_cold_block_inner(
         || info.has_text
         || info.has_leaf
         || tree.text_style(node).properties.is_some()
+    {
+        return None;
+    }
+    if s.position == Position::Static
+        && sp.fixed[0].is_none()
+        && !matches!(sp.available[0], Available::Definite(_))
+        && s.size[0] == LengthValue::Auto
     {
         return None;
     }
@@ -697,7 +713,11 @@ fn solve_abs_only_block(
             || cinfo.deps.nan_lengths != 0
             || !matches!(
                 cs.display,
-                Display::Block | Display::Flex | Display::Grid | Display::Inline
+                Display::Block
+                    | Display::Flex
+                    | Display::Grid
+                    | Display::GridLanes
+                    | Display::Inline
             )
             || !matches!(
                 cs.overflow[0],
@@ -995,7 +1015,7 @@ fn solve_simple_child(
                 }
                 res?
             }
-            Display::Flex | Display::Grid => {
+            Display::Flex | Display::Grid | Display::GridLanes => {
                 let solver = if cs.display == Display::Flex {
                     Solver::Flex
                 } else {
