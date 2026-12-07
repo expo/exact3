@@ -123,13 +123,19 @@ struct ToneMapParams {
     display_size: vec2<u32>,
     exposure_scale: f32,
     _pad: f32,
+    vibrance: f32,
+    vibrance_boost: f32,
+    split_low: f32,
+    split_high: f32,
+    shadow_tint: vec4<f32>,
+    highlight_tint: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> params: ToneMapParams;
 @group(0) @binding(1) var hdr_tex: texture_2d<f32>;
 @group(0) @binding(2) var ldr_out: texture_storage_2d<rgba8unorm, write>;
 
-// Filmic curve with selective vibrance and smooth shadow-to-highlight separation.
+// Filmic curve with optional linear grading uniforms.
 fn filmic(x: vec3<f32>) -> vec3<f32> {
     let a = 2.51;
     let b = 0.03;
@@ -144,12 +150,11 @@ fn grade_linear(exposed: vec3<f32>) -> vec3<f32> {
     let mx = max(exposed.r, max(exposed.g, exposed.b));
     let mn = min(exposed.r, min(exposed.g, exposed.b));
     let sat = (mx - mn) / max(mx, 1e-4);
-    // Selective vibrance: boosts muted midtones while protecting already-saturated hues
-    let vib = 1.24 + 0.18 * (1.0 - clamp(sat, 0.0, 1.0));
-    let vivid = max(mix(vec3<f32>(lum), exposed, vib), vec3<f32>(0.0));
-    // Gentle cool-shadow / warm-highlight split preserving shadow detail
-    let hi_w = smoothstep(0.18, 1.20, lum);
-    let split = mix(vec3<f32>(0.96, 1.00, 1.05), vec3<f32>(1.03, 1.01, 0.97), hi_w);
+    let vib = clamp(params.vibrance + params.vibrance_boost * (1.0 - clamp(sat, 0.0, 1.0)), 0.0, 32.0);
+    let vivid = max(exposed + (exposed - vec3<f32>(lum)) * (vib - 1.0), vec3<f32>(0.0));
+    let hi_edge = max(params.split_high, params.split_low + 1e-5);
+    let hi_w = smoothstep(params.split_low, hi_edge, lum);
+    let split = mix(params.shadow_tint.xyz, params.highlight_tint.xyz, hi_w);
     return vivid * split;
 }
 
@@ -197,6 +202,12 @@ struct EdrToneMapParams {
     display_size: vec2<u32>,
     exposure_scale: f32,
     headroom: f32,
+    vibrance: f32,
+    vibrance_boost: f32,
+    split_low: f32,
+    split_high: f32,
+    shadow_tint: vec4<f32>,
+    highlight_tint: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> params: EdrToneMapParams;
@@ -208,10 +219,11 @@ fn grade_linear(exposed: vec3<f32>) -> vec3<f32> {
     let mx = max(exposed.r, max(exposed.g, exposed.b));
     let mn = min(exposed.r, min(exposed.g, exposed.b));
     let sat = (mx - mn) / max(mx, 1e-4);
-    let vib = 1.24 + 0.18 * (1.0 - clamp(sat, 0.0, 1.0));
-    let vivid = max(mix(vec3<f32>(lum), exposed, vib), vec3<f32>(0.0));
-    let hi_w = smoothstep(0.18, 1.20, lum);
-    let split = mix(vec3<f32>(0.96, 1.00, 1.05), vec3<f32>(1.03, 1.01, 0.97), hi_w);
+    let vib = clamp(params.vibrance + params.vibrance_boost * (1.0 - clamp(sat, 0.0, 1.0)), 0.0, 32.0);
+    let vivid = max(exposed + (exposed - vec3<f32>(lum)) * (vib - 1.0), vec3<f32>(0.0));
+    let hi_edge = max(params.split_high, params.split_low + 1e-5);
+    let hi_w = smoothstep(params.split_low, hi_edge, lum);
+    let split = mix(params.shadow_tint.xyz, params.highlight_tint.xyz, hi_w);
     return vivid * split;
 }
 
@@ -527,6 +539,122 @@ impl BilinearPass {
     }
 }
 
+/// Optional linear-space color grading applied before the Filmic or EDR tone curve.
+///
+/// [`Default::default()`] is a neutral identity (`vibrance = 1.0`, `vibrance_boost = 0.0`,
+/// `shadow_tint = [1.0; 3]`, `highlight_tint = [1.0; 3]`) so games receive an uncolored tone
+/// curve unless they opt into a preset such as [`ToneMapGrading::painterly()`] or custom values.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToneMapGrading {
+    /// Base saturation multiplier around Rec.709 luminance (`1.0` = neutral).
+    pub vibrance: f32,
+    /// Extra saturation boost applied to desaturated midtones (`0.0` = disabled).
+    pub vibrance_boost: f32,
+    /// Lower luminance bound of the shadow-to-highlight tint transition.
+    pub split_low: f32,
+    /// Upper luminance bound of the shadow-to-highlight tint transition (`> split_low`).
+    pub split_high: f32,
+    /// Linear RGB tint multiplier in shadows (`[1.0; 3]` = neutral).
+    pub shadow_tint: [f32; 3],
+    /// Linear RGB tint multiplier in highlights (`[1.0; 3]` = neutral).
+    pub highlight_tint: [f32; 3],
+}
+
+impl ToneMapGrading {
+    /// Neutral identity grading (`grade_linear(x) == x` for non-negative linear HDR).
+    pub const NEUTRAL: Self = Self {
+        vibrance: 1.0,
+        vibrance_boost: 0.0,
+        split_low: 0.18,
+        split_high: 1.20,
+        shadow_tint: [1.0; 3],
+        highlight_tint: [1.0; 3],
+    };
+
+    /// Painterly stylized preset with selective vibrance and cool-shadow / warm-highlight split.
+    pub const fn painterly() -> Self {
+        Self {
+            vibrance: 1.24,
+            vibrance_boost: 0.18,
+            split_low: 0.18,
+            split_high: 1.20,
+            shadow_tint: [0.96, 1.00, 1.05],
+            highlight_tint: [1.03, 1.01, 0.97],
+        }
+    }
+
+    /// Validates all grading fields are finite, within safe bounds (`0.0..=16.0` for
+    /// vibrance and tints; `0.0 <= split_low`, `split_high <= 60_000.0`,
+    /// `split_high - split_low >= 1e-5`).
+    pub fn validate(&self) -> Result<(), UpscaleError> {
+        const MAX_SCALE: f32 = 16.0;
+        const MAX_SPLIT: f32 = 60_000.0;
+        const MIN_SPLIT_SPAN: f32 = 1e-5;
+        let all = [
+            self.vibrance,
+            self.vibrance_boost,
+            self.split_low,
+            self.split_high,
+            self.shadow_tint[0],
+            self.shadow_tint[1],
+            self.shadow_tint[2],
+            self.highlight_tint[0],
+            self.highlight_tint[1],
+            self.highlight_tint[2],
+        ];
+        if all.iter().any(|v| !v.is_finite()) {
+            return Err(UpscaleError::NonFiniteInput);
+        }
+        if !(0.0..=MAX_SCALE).contains(&self.vibrance)
+            || !(0.0..=MAX_SCALE).contains(&self.vibrance_boost)
+            || self.split_low < 0.0
+            || self.split_high > MAX_SPLIT
+            || (self.split_high - self.split_low) < MIN_SPLIT_SPAN
+            || self
+                .shadow_tint
+                .iter()
+                .any(|v| !(0.0..=MAX_SCALE).contains(v))
+            || self
+                .highlight_tint
+                .iter()
+                .any(|v| !(0.0..=MAX_SCALE).contains(v))
+        {
+            return Err(UpscaleError::InvalidGrading);
+        }
+        Ok(())
+    }
+
+    fn encode_params(
+        &self,
+        display_size: [u32; 2],
+        exposure_scale: f32,
+        headroom: f32,
+    ) -> [u8; 64] {
+        let mut p = [0u8; 64];
+        p[0..4].copy_from_slice(&display_size[0].to_le_bytes());
+        p[4..8].copy_from_slice(&display_size[1].to_le_bytes());
+        p[8..12].copy_from_slice(&exposure_scale.to_le_bytes());
+        p[12..16].copy_from_slice(&headroom.to_le_bytes());
+        p[16..20].copy_from_slice(&self.vibrance.to_le_bytes());
+        p[20..24].copy_from_slice(&self.vibrance_boost.to_le_bytes());
+        p[24..28].copy_from_slice(&self.split_low.to_le_bytes());
+        p[28..32].copy_from_slice(&self.split_high.to_le_bytes());
+        for (i, c) in self.shadow_tint.iter().enumerate() {
+            p[32 + i * 4..36 + i * 4].copy_from_slice(&c.to_le_bytes());
+        }
+        for (i, c) in self.highlight_tint.iter().enumerate() {
+            p[48 + i * 4..52 + i * 4].copy_from_slice(&c.to_le_bytes());
+        }
+        p
+    }
+}
+
+impl Default for ToneMapGrading {
+    fn default() -> Self {
+        Self::NEUTRAL
+    }
+}
+
 /// Display-resolution Filmic tone mapping + sRGB encode (`Rgba16Float` -> `Rgba8Unorm`).
 #[derive(Clone, Copy, Debug)]
 pub struct FilmicToneMapPass {
@@ -534,7 +662,7 @@ pub struct FilmicToneMapPass {
 }
 
 impl FilmicToneMapPass {
-    pub const PARAMS_BYTES: u64 = 16;
+    pub const PARAMS_BYTES: u64 = 64;
 
     pub const fn new(handles: ComputePassHandles) -> Self {
         Self { handles }
@@ -590,6 +718,7 @@ impl FilmicToneMapPass {
         ));
     }
 
+    /// Dispatches Filmic SDR tone mapping with default neutral [`ToneMapGrading::NEUTRAL`].
     #[allow(clippy::too_many_arguments)]
     pub fn emit_dispatch(
         &self,
@@ -602,18 +731,43 @@ impl FilmicToneMapPass {
         commands: &mut Vec<Command>,
         bytes: &mut Vec<u8>,
     ) -> Result<(), UpscaleError> {
+        self.emit_dispatch_graded(
+            display_size,
+            exposure_stops,
+            &ToneMapGrading::NEUTRAL,
+            bind_group,
+            hdr_in,
+            ldr_out,
+            pass_id,
+            commands,
+            bytes,
+        )
+    }
+
+    /// Dispatches Filmic SDR tone mapping with explicit [`ToneMapGrading`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn emit_dispatch_graded(
+        &self,
+        display_size: [u32; 2],
+        exposure_stops: f32,
+        grading: &ToneMapGrading,
+        bind_group: Handle<BindGroup>,
+        hdr_in: Handle<TextureView>,
+        ldr_out: Handle<TextureView>,
+        pass_id: u32,
+        commands: &mut Vec<Command>,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), UpscaleError> {
         validate_dim(display_size)?;
         if !exposure_stops.is_finite() {
             return Err(UpscaleError::NonFiniteInput);
         }
+        grading.validate()?;
         let scale = exact_game_core::math::powf(2.0, exposure_stops);
         if !scale.is_finite() || scale <= 0.0 {
             return Err(UpscaleError::InvalidPreExposure(scale));
         }
-        let mut payload = [0u8; 16];
-        payload[0..4].copy_from_slice(&display_size[0].to_le_bytes());
-        payload[4..8].copy_from_slice(&display_size[1].to_le_bytes());
-        payload[8..12].copy_from_slice(&scale.to_le_bytes());
+        let payload = grading.encode_params(display_size, scale, 0.0);
         let range = push_bytes(bytes, &payload);
         commands.push(Command::WriteBuffer {
             buffer: self.handles.params_buffer,
@@ -670,7 +824,7 @@ pub struct EdrToneMapPass {
 }
 
 impl EdrToneMapPass {
-    pub const PARAMS_BYTES: u64 = 16;
+    pub const PARAMS_BYTES: u64 = 64;
 
     pub const fn new(handles: ComputePassHandles) -> Self {
         Self { handles }
@@ -726,12 +880,42 @@ impl EdrToneMapPass {
         ));
     }
 
+    /// Dispatches EDR linear tone mapping with default neutral [`ToneMapGrading::NEUTRAL`].
     #[allow(clippy::too_many_arguments)]
     pub fn emit_dispatch(
         &self,
         display_size: [u32; 2],
         exposure_stops: f32,
         headroom: f32,
+        bind_group: Handle<BindGroup>,
+        hdr_in: Handle<TextureView>,
+        edr_out: Handle<TextureView>,
+        pass_id: u32,
+        commands: &mut Vec<Command>,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), UpscaleError> {
+        self.emit_dispatch_graded(
+            display_size,
+            exposure_stops,
+            headroom,
+            &ToneMapGrading::NEUTRAL,
+            bind_group,
+            hdr_in,
+            edr_out,
+            pass_id,
+            commands,
+            bytes,
+        )
+    }
+
+    /// Dispatches EDR linear tone mapping with explicit [`ToneMapGrading`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn emit_dispatch_graded(
+        &self,
+        display_size: [u32; 2],
+        exposure_stops: f32,
+        headroom: f32,
+        grading: &ToneMapGrading,
         bind_group: Handle<BindGroup>,
         hdr_in: Handle<TextureView>,
         edr_out: Handle<TextureView>,
@@ -746,15 +930,12 @@ impl EdrToneMapPass {
         {
             return Err(UpscaleError::NonFiniteInput);
         }
+        grading.validate()?;
         let scale = exact_game_core::math::powf(2.0, exposure_stops);
         if !scale.is_finite() || scale <= 0.0 {
             return Err(UpscaleError::InvalidPreExposure(scale));
         }
-        let mut payload = [0u8; 16];
-        payload[0..4].copy_from_slice(&display_size[0].to_le_bytes());
-        payload[4..8].copy_from_slice(&display_size[1].to_le_bytes());
-        payload[8..12].copy_from_slice(&scale.to_le_bytes());
-        payload[12..16].copy_from_slice(&headroom.to_le_bytes());
+        let payload = grading.encode_params(display_size, scale, headroom);
         let range = push_bytes(bytes, &payload);
         commands.push(Command::WriteBuffer {
             buffer: self.handles.params_buffer,

@@ -18,6 +18,7 @@ pub enum UpscaleError {
     InvalidPreExposure(f32),
     InvalidHistoryAlpha { min: f32, max: f32 },
     InvalidGamma(f32),
+    InvalidGrading,
     NonFiniteInput,
 }
 
@@ -46,6 +47,12 @@ impl fmt::Display for UpscaleError {
             }
             Self::InvalidGamma(g) => {
                 write!(f, "variance gamma must be positive and finite (got {g})")
+            }
+            Self::InvalidGrading => {
+                write!(
+                    f,
+                    "tone-map grading requires vibrance/tints in 0..=16 and 0 <= split_low, split_high <= 60000 with split_high - split_low >= 1e-5"
+                )
             }
             Self::NonFiniteInput => {
                 write!(f, "non-finite floating-point value in upscale dispatch")

@@ -338,13 +338,30 @@ pub struct UpscaleDispatch {
     pub pass_id: u32,
 }
 
-/// Uniform seam implemented by the built-in portable WGSL TAAU backend and by
+/// Uniform seam implemented by the built-in portable WGSL TAAU/FSR3 backends and by
 /// optional native adapters (MetalFX Temporal, FSR 2/3, DLSS).
 pub trait UpscalerBackend {
     fn kind(&self) -> MotionBackend;
+
+    /// Encodes compute/native upscale commands assuming any uniform buffer parameters
+    /// have already been uploaded for this frame.
     fn encode(
         &mut self,
         dispatch: &UpscaleDispatch,
         commands: &mut Vec<Command>,
     ) -> Result<(), UpscaleError>;
+
+    /// Unified single-call frame dispatch: uploads any per-frame uniform parameters into
+    /// `bytes` and encodes the backend's commands into `commands`.
+    ///
+    /// Native adapters that do not use a WGSL uniform arena inherit the default
+    /// implementation delegating to [`Self::encode`].
+    fn encode_frame(
+        &mut self,
+        dispatch: &UpscaleDispatch,
+        commands: &mut Vec<Command>,
+        _bytes: &mut Vec<u8>,
+    ) -> Result<(), UpscaleError> {
+        self.encode(dispatch, commands)
+    }
 }

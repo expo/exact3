@@ -386,6 +386,31 @@ impl TaauPass {
         self
     }
 
+    /// Updates the fresh per-frame `BindGroup` handle before calling [`UpscalerBackend::encode`]
+    /// or [`UpscalerBackend::encode_frame`]. Each dispatch destroys its transient bind group,
+    /// so callers must supply an unused handle on subsequent frames.
+    pub fn set_frame_bind_group(&mut self, bind_group: Handle<BindGroup>) {
+        self.bind_group = bind_group;
+    }
+
+    /// Validates and uploads uniform parameters to `params_buffer`.
+    /// Call before [`UpscalerBackend::encode`] when not using [`UpscalerBackend::encode_frame`].
+    pub fn write_params(
+        &self,
+        params: &TaauParams,
+        commands: &mut Vec<Command>,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), UpscaleError> {
+        params.validate()?;
+        let param_range = push_bytes(bytes, &params.to_bytes());
+        commands.push(Command::WriteBuffer {
+            buffer: self.handles.params_buffer,
+            offset: 0,
+            bytes: param_range,
+        });
+        Ok(())
+    }
+
     /// Emits shader, bind-group layout, pipeline layout, compute pipeline, and uniform buffer commands.
     pub fn emit_setup(
         handles: TaauPipelineHandles,
@@ -470,15 +495,33 @@ impl TaauPass {
         commands: &mut Vec<Command>,
         bytes: &mut Vec<u8>,
     ) -> Result<(), UpscaleError> {
-        params.validate()?;
-        let param_range = push_bytes(bytes, &params.to_bytes());
-        commands.push(Command::WriteBuffer {
-            buffer: self.handles.params_buffer,
-            offset: 0,
-            bytes: param_range,
-        });
+        self.write_params(params, commands, bytes)?;
         self.emit_compute_pass(params.display_size, bindings, pass_id, commands);
         Ok(())
+    }
+
+    fn dispatch_parts(&self, dispatch: &UpscaleDispatch) -> (TaauParams, TaauFrameBindings) {
+        (
+            TaauParams {
+                render_size: dispatch.render_size,
+                display_size: dispatch.display_size,
+                jitter_px: dispatch.jitter_px,
+                pre_exposure: dispatch.pre_exposure,
+                alpha_min: self.alpha_min,
+                alpha_max: self.alpha_max,
+                gamma: self.gamma,
+                reset: dispatch.reset,
+            },
+            TaauFrameBindings {
+                bind_group: self.bind_group,
+                color: dispatch.color,
+                depth: dispatch.depth,
+                motion: dispatch.motion,
+                reactive: dispatch.reactive,
+                history_in: dispatch.history_in,
+                history_out: dispatch.output,
+            },
+        )
     }
 
     fn emit_compute_pass(
@@ -560,28 +603,20 @@ impl UpscalerBackend for TaauPass {
         dispatch: &UpscaleDispatch,
         commands: &mut Vec<Command>,
     ) -> Result<(), UpscaleError> {
-        let params = TaauParams {
-            render_size: dispatch.render_size,
-            display_size: dispatch.display_size,
-            jitter_px: dispatch.jitter_px,
-            pre_exposure: dispatch.pre_exposure,
-            alpha_min: self.alpha_min,
-            alpha_max: self.alpha_max,
-            gamma: self.gamma,
-            reset: dispatch.reset,
-        };
+        let (params, bindings) = self.dispatch_parts(dispatch);
         params.validate()?;
-        let bindings = TaauFrameBindings {
-            bind_group: self.bind_group,
-            color: dispatch.color,
-            depth: dispatch.depth,
-            motion: dispatch.motion,
-            reactive: dispatch.reactive,
-            history_in: dispatch.history_in,
-            history_out: dispatch.output,
-        };
         self.emit_compute_pass(params.display_size, &bindings, dispatch.pass_id, commands);
         Ok(())
+    }
+
+    fn encode_frame(
+        &mut self,
+        dispatch: &UpscaleDispatch,
+        commands: &mut Vec<Command>,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), UpscaleError> {
+        let (params, bindings) = self.dispatch_parts(dispatch);
+        self.emit_dispatch(&params, &bindings, dispatch.pass_id, commands, bytes)
     }
 }
 

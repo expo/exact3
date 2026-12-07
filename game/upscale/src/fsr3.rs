@@ -656,7 +656,7 @@ impl Fsr3Pass {
     }
 
     /// Updates internal ping-pong views (`prev_depth`, `dilated_depth`, `history_accum`)
-    /// before calling [`UpscalerBackend::encode`].
+    /// before calling [`UpscalerBackend::encode`] or [`UpscalerBackend::encode_frame`].
     pub fn set_internal_views(
         &mut self,
         prev_depth: Handle<TextureView>,
@@ -668,9 +668,9 @@ impl Fsr3Pass {
         self.history_accum = history_accum;
     }
 
-    /// Updates fresh per-frame `BindGroup` handles before calling [`UpscalerBackend::encode`].
-    /// Each `encode` call destroys its transient bind groups after dispatch, so callers must
-    /// supply unused handles on subsequent frames.
+    /// Updates fresh per-frame `BindGroup` handles before calling [`UpscalerBackend::encode`]
+    /// or [`UpscalerBackend::encode_frame`]. Each dispatch destroys its transient bind groups,
+    /// so callers must supply unused handles on subsequent frames.
     pub fn set_frame_bind_groups(
         &mut self,
         prepare_bg: Handle<BindGroup>,
@@ -683,7 +683,7 @@ impl Fsr3Pass {
     }
 
     /// Validates and uploads uniform parameters to `params_buffer`.
-    /// Call before [`UpscalerBackend::encode`] so the trait dispatch uses current frame params.
+    /// Call before [`UpscalerBackend::encode`] when not using [`UpscalerBackend::encode_frame`].
     pub fn write_params(
         &self,
         params: &Fsr3Params,
@@ -874,13 +874,7 @@ impl Fsr3Pass {
         commands: &mut Vec<Command>,
         bytes: &mut Vec<u8>,
     ) -> Result<(), UpscaleError> {
-        params.validate()?;
-        let param_range = push_bytes(bytes, &params.to_bytes());
-        commands.push(Command::WriteBuffer {
-            buffer: self.handles.params_buffer,
-            offset: 0,
-            bytes: param_range,
-        });
+        self.write_params(params, commands, bytes)?;
         self.emit_passes(
             params.render_size,
             params.display_size,
@@ -889,6 +883,34 @@ impl Fsr3Pass {
             commands,
         );
         Ok(())
+    }
+
+    fn dispatch_parts(&self, dispatch: &UpscaleDispatch) -> (Fsr3Params, Fsr3FrameBindings) {
+        (
+            Fsr3Params::new(
+                dispatch.render_size,
+                dispatch.display_size,
+                dispatch.jitter_px,
+                dispatch.pre_exposure,
+                self.sharpness,
+                dispatch.reset,
+            ),
+            Fsr3FrameBindings {
+                prepare_bg: self.prepare_bg,
+                accumulate_bg: self.accumulate_bg,
+                rcas_bg: self.rcas_bg,
+                color: dispatch.color,
+                depth: dispatch.depth,
+                motion: dispatch.motion,
+                reactive: dispatch.reactive,
+                prev_depth: self.prev_depth,
+                dilated_mv: self.dilated_mv,
+                dilated_depth: self.dilated_depth,
+                history_in: dispatch.history_in,
+                history_out: self.history_accum,
+                sharpened_out: dispatch.output,
+            },
+        )
     }
 
     fn emit_passes(
@@ -1065,30 +1087,8 @@ impl UpscalerBackend for Fsr3Pass {
         dispatch: &UpscaleDispatch,
         commands: &mut Vec<Command>,
     ) -> Result<(), UpscaleError> {
-        let params = Fsr3Params::new(
-            dispatch.render_size,
-            dispatch.display_size,
-            dispatch.jitter_px,
-            dispatch.pre_exposure,
-            self.sharpness,
-            dispatch.reset,
-        );
+        let (params, bindings) = self.dispatch_parts(dispatch);
         params.validate()?;
-        let bindings = Fsr3FrameBindings {
-            prepare_bg: self.prepare_bg,
-            accumulate_bg: self.accumulate_bg,
-            rcas_bg: self.rcas_bg,
-            color: dispatch.color,
-            depth: dispatch.depth,
-            motion: dispatch.motion,
-            reactive: dispatch.reactive,
-            prev_depth: self.prev_depth,
-            dilated_mv: self.dilated_mv,
-            dilated_depth: self.dilated_depth,
-            history_in: dispatch.history_in,
-            history_out: self.history_accum,
-            sharpened_out: dispatch.output,
-        };
         self.emit_passes(
             params.render_size,
             params.display_size,
@@ -1097,6 +1097,16 @@ impl UpscalerBackend for Fsr3Pass {
             commands,
         );
         Ok(())
+    }
+
+    fn encode_frame(
+        &mut self,
+        dispatch: &UpscaleDispatch,
+        commands: &mut Vec<Command>,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), UpscaleError> {
+        let (params, bindings) = self.dispatch_parts(dispatch);
+        self.emit_dispatch(&params, &bindings, dispatch.pass_id, commands, bytes)
     }
 }
 
