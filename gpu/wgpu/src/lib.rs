@@ -19,7 +19,7 @@ use std::{
 };
 use upload::UploadBelt;
 #[cfg(not(target_arch = "wasm32"))]
-pub use window::{Presented, WindowSurface, Windows, find_adapter};
+pub use window::{Presented, WindowColor, WindowSurface, Windows, find_adapter};
 
 type ErrorFuture = Pin<Box<dyn Future<Output = Option<wgpu::Error>>>>;
 #[derive(Default)]
@@ -91,6 +91,8 @@ pub struct WgpuDevice {
     presented: Option<Handle<Texture>>,
     #[cfg(not(target_arch = "wasm32"))]
     windows: BTreeMap<SurfaceId, window::Window>,
+    #[cfg(not(target_arch = "wasm32"))]
+    window_colors: BTreeMap<SurfaceId, window::WindowColor>,
     #[cfg(all(test, not(target_arch = "wasm32")))]
     test_windows: std::collections::BTreeSet<SurfaceId>,
     #[cfg(debug_assertions)]
@@ -199,6 +201,8 @@ impl WgpuDevice {
             presented: None,
             #[cfg(not(target_arch = "wasm32"))]
             windows: BTreeMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            window_colors: BTreeMap::new(),
             #[cfg(all(test, not(target_arch = "wasm32")))]
             test_windows: std::collections::BTreeSet::new(),
             #[cfg(debug_assertions)]

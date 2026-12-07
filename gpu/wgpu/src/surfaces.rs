@@ -33,7 +33,10 @@ impl WgpuDevice {
     pub fn detach(&mut self, surface: SurfaceId) -> Result<(), String> {
         self.surface_edit(surface, true)?;
         #[cfg(not(target_arch = "wasm32"))]
-        self.windows.remove(&surface);
+        {
+            self.windows.remove(&surface);
+            self.window_colors.remove(&surface);
+        }
         self.surfaces.remove(&surface);
         self.table.detach(surface);
         Ok(())
