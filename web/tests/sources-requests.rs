@@ -1,8 +1,8 @@
 const _: &str = include_str!("../ratchets/requests_branches.toml");
 const _: &str = include_str!("../ratchets/requests_index.toml");
 const _: &str = include_str!("../ratchets/requests_resource.toml");
+use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::*;
-use exact_engine_interim::{Interim, Links};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -18,30 +18,34 @@ fn root() -> PathBuf {
 }
 const SOURCE: &str = include_str!("../../apps/web-fixture/requests/app.contract");
 struct Mono;
-impl Platform for Mono {
-    fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
+impl StyledPlatform for Mono {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
+        let size = r.runs[0].style.font_size;
         Metrics {
-            width: text.len() as f32 * size / 2.,
+            width: len as f32 * size / 2.,
             height: size,
             baseline: size * 0.8,
         }
     }
 }
-fn boot(source: &str) -> Interim {
-    Interim::from_plan(
-        &contract::compile(source).unwrap().encode(),
+fn boot(source: &str) -> CoreEngine {
+    CoreEngine::new(
+        contract::compile(source).unwrap(),
         1,
-        Box::new(Mono),
-        Viewport {
-            width: 390.,
-            height: 844.,
-            font: 17.,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Mono),
+            column: exact_kernel::style::metrics::column(),
         },
-        Links::ALL,
     )
     .unwrap()
 }
-fn texts(e: &mut Interim) -> BTreeMap<String, String> {
+fn texts(e: &mut CoreEngine) -> BTreeMap<String, String> {
     [
         "draft", "answer", "reading", "busy", "broken", "failure", "saved",
     ]

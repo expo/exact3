@@ -812,7 +812,8 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
                 .rows
                 .push(resources.len());
         }
-        if (!sampled && signature.ty != ty) || signature.params.len != row.args.len {
+        if (!sampled && !same_type(plan, signature.ty, ty)) || signature.params.len != row.args.len
+        {
             return Err(format!("declare {name} with its source's signature"));
         }
         if !stand_in_fits(plan, ty) {
@@ -962,6 +963,25 @@ pub fn stand_in_fits(plan: &Plan, ty: TypesId) -> bool {
     measured
         .get(&ty.0)
         .is_some_and(|&(depth, size)| depth <= TYPE_DEPTH && size <= STAND_IN_VALUES)
+}
+
+pub fn same_type(plan: &Plan, a: TypesId, b: TypesId) -> bool {
+    if a == b {
+        return true;
+    }
+    let (ta, tb) = (plan.type_(a), plan.type_(b));
+    ta.kind == tb.kind
+        && ta.name == tb.name
+        && ta.fields.len == tb.fields.len
+        && match (ta.elem, tb.elem) {
+            (Some(ea), Some(eb)) => same_type(plan, ea, eb),
+            (None, None) => true,
+            _ => false,
+        }
+        && ta.fields.iter().zip(tb.fields.iter()).all(|(fa, fb)| {
+            let (fa, fb) = (plan.field(fa), plan.field(fb));
+            fa.name == fb.name && same_type(plan, fa.ty, fb.ty)
+        })
 }
 
 fn zero(plan: &Plan, ty: TypesId) -> Option<Value> {

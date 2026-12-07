@@ -148,9 +148,11 @@ fn boot(
     url: &str,
     carried: Option<&exact_runner::Carried>,
 ) -> Runner<()> {
+    #[path = "support/core_engine.rs"]
+    mod core_engine;
     Runner::boot_with_delivery_linked(
         RunnerLinks {
-            router: Some(exact_engine_interim::checked_router),
+            router: Some(core_engine::checked_router),
             ..RunnerLinks::ALL
         },
         plan.clone(),
@@ -230,7 +232,9 @@ fn replay(
     reply: &[u8],
 ) -> Vec<Value> {
     let mut runner = boot(plan, viewport, &journey.entry, None);
-    let route = exact_engine_interim::checked_router(plan).unwrap().unwrap();
+    #[path = "support/core_engine.rs"]
+    mod core_engine;
+    let route = core_engine::checked_router(plan).unwrap().unwrap();
     let mut requests = Vec::new();
     let mut asked = 0;
     let mut committed = 0;

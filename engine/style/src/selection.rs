@@ -11,7 +11,7 @@ fn code(v: &Json) -> Result<Code, String> {
         len: pair[1],
     })
 }
-pub(super) fn resolve<S: Answering>(
+pub(super) fn resolve<S: exact_runner::DataSource>(
     runner: &Runner<S>,
     node: Node,
     key: u64,

@@ -101,7 +101,7 @@ fn style_range(table: &SelectionTable, kind: u8, id: u64) -> Option<StyleRange> 
         end_col,
     })
 }
-fn read_trace<S: Answering>(
+pub fn read_trace<S: exact_runner::DataSource>(
     runner: &Runner<S>,
     plan: &Plan,
     node: Node,

@@ -65,11 +65,13 @@ path = "tests/support/wprops-test.rs"
 [dev-dependencies]
 exact-scene = { path = "../scene" }
 exact-core-engine = { path = "../engine/core-engine" }
+exact-core-link = { path = "../engine/core-link" }
 exact-core-plan = { path = "../engine/core-plan" }
 brotli = "8"
 exact-engine-api = { path = "../engine/api" }
-exact-engine-interim = { path = "../engine/interim" }
+exact-engine-host = { path = "../engine/host" }
 exact-engine-slice = { path = "../engine/slice" }
+exact-style-api = { path = "../engine/style/api" }
 ring = "0.17"
 toml = "1"
 wat = "1"

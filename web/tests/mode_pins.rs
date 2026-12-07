@@ -1,7 +1,9 @@
 use exact_engine_api::{Answered, Engine, Question};
-use exact_engine_interim::Interim;
+#[path = "support/style_session.rs"]
+mod style_session;
 use exact_style::StyleRead;
 use std::path::Path;
+use style_session::StyleSession as Interim;
 
 const SOURCE: &str = r#"component App
   view

@@ -336,6 +336,7 @@ grow = [
   [958, "Add native ReorderDrop intake, validation, single-list and cross-list dispatch, Table::Reorder Core publication, and end-to-end tests in engine/interim and engine/core (LLP 1215.004)."],
   [51, "Add CoreEngine::pop_window_intent FIFO helper and save/restore authored inline styles across adaptive split layout transitions (LLP 1212.003 D1)."],
   [931, "Add CoreEngine armed-deadline clock arm, Lifecycle wrapper, non-native composition observations, standard exactViewport defaults, and ordinary submit admission (Wave 5B)."],
+  [20, "Add structural same_type check for inline enum resource signatures in core-data and core-plan, and generalize exact-style read_trace over DataSource (Wave 5C)."],
 ]
 
 [[piece]]

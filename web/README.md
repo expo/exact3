@@ -267,7 +267,7 @@ is held at 286 raw and 118 Brotli bytes, and two static copies at 466 raw and
 `ratchets/two_copies.toml`). Brotli uses quality 11, window 22.
 
 The same `counter/slice.toml` runs through `exact_engine_slice` over
-`exact_engine_interim` and through Chrome. A variant changes the initial count
+`exact_core_engine` and through Chrome. A variant changes the initial count
 to four and the increment to three, with an unreachable action, and runs both
 ways too. Browser checks retain the existing nodes, exercise pointer input,
 count two mounts independently, and read the initial HTML with JavaScript
