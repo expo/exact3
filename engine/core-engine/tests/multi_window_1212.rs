@@ -914,3 +914,180 @@ fn per_column_layout_foldable_hinge_native_placeholder_and_rooted_launch_1212_00
         "RAII wake guard must drop exactly once after in-flight broadcast completes"
     );
 }
+
+#[test]
+fn split_column_layout_preserves_authored_styles_and_pops_window_intents_fifo() {
+    let app_src = r##"
+routes nav
+  inbox "/" split Inbox width=320 minWidth=600 empty=NoMessage
+    thread "/inbox/:id: uint" Thread
+  viewer "/viewer/:id: uint" Viewer window=reuse
+    when signedIn else redirect signedOut
+  scratch "/scratch" Scratch window=new
+  signedOut "/signed-out" SignedOut
+  notfound NotFound
+
+component App
+  state signedIn = true
+  action openBoth
+    openWindow("/viewer/1")
+    openWindow("/scratch")
+  action signOut
+    signedIn = false
+    nav = reset(nav, "/signed-out")
+  provide
+    openBoth = openBoth
+    signOut = signOut
+  view
+    main width="100%" height="100%" background-color="#ffffff"
+      outlet
+
+component Inbox
+  inject
+    openBoth: action
+    signOut: action
+  action open1
+    nav = push(nav, "/inbox/1")
+  view
+    column position="absolute" inset=0 padding=20 background-color="#f1f5f9"
+      text "Inbox"
+      button press=open1 testId="open-1"
+        text "Message 1"
+      button press=openBoth testId="open-both"
+        text "Open Two Windows"
+      button press=signOut testId="sign-out"
+        text "Sign Out"
+
+component NoMessage
+  view
+    column position="absolute" inset=0 padding=40 background-color="#ffffff"
+      text "Select a Message"
+
+component Thread
+  props
+    id: number
+  view
+    column position="absolute" inset=0 padding=32 background-color="#eff6ff"
+      text `Thread ${id}`
+      link href=path("viewer", id) target="_blank" testId="blank-link"
+        text "Open in Window"
+
+component Viewer
+  props
+    id: number
+  view
+    column position="absolute" inset=0 padding=32 background-color="#fef3c7"
+      text `Viewer ${id}`
+
+component Scratch
+  view
+    column position="absolute" inset=0 padding=32 background-color="#dcfce7"
+      text "Scratch"
+
+component SignedOut
+  view
+    column position="absolute" inset=0 padding=40 background-color="#fee2e2"
+      text "Signed Out"
+
+component NotFound
+  props
+    url: string
+  view
+    column position="absolute" inset=0 padding=32
+      text url
+"##;
+    let plan = contract::compile(app_src).expect("compiles");
+    // Static Core linking accepts `<link href=path("viewer", id)>` without `style-binding.computed`.
+    let decoded = Plan::decode(&plan.encode()).expect("decodes");
+    let app = ExactApp::new(decoded);
+    let mut eng = CoreEngine::new(app.plan(), 1, host(1032.0)).expect("engine");
+    eng.attach_app(app.clone(), true, || {});
+    eng.open("/").expect("open");
+    let rev = take_and_ack(&mut eng);
+    let mut nodes = std::collections::BTreeMap::new();
+    for n in &rev.nodes {
+        nodes.insert(n.node, (n.x, n.y, n.width, n.height));
+    }
+    let sidebar = rev
+        .entries
+        .iter()
+        .find(|e| e.column == 0)
+        .expect("sidebar entry");
+    let placeholder = rev
+        .entries
+        .iter()
+        .find(|e| e.visit & exact_route::PLACEHOLDER_VISIT_BIT != 0)
+        .expect("placeholder entry");
+    assert_eq!(nodes[&sidebar.node], (0.0, 0.0, 320.0, 800.0));
+    assert_eq!(nodes[&placeholder.node], (0.0, 0.0, 712.0, 800.0));
+
+    // Push Thread #1 into column 1: exact 712pt width at (0, 0), no vertical stacking.
+    let open1 = find_node(&mut eng, "open-1");
+    assert_eq!(eng.post(Event::Press { node: open1 }), Verdict::Queued);
+    assert_eq!(eng.run(), Verdict::Accepted);
+    let rev_thread = take_and_ack(&mut eng);
+    for n in &rev_thread.nodes {
+        nodes.insert(n.node, (n.x, n.y, n.width, n.height));
+    }
+    let detail = rev_thread
+        .entries
+        .iter()
+        .find(|e| e.column == 1 && e.visit & exact_route::PLACEHOLDER_VISIT_BIT == 0)
+        .expect("thread entry");
+    assert_eq!(nodes[&detail.node], (0.0, 0.0, 712.0, 800.0));
+
+    // Pop two queued window intents in FIFO order.
+    let open_both = find_node(&mut eng, "open-both");
+    assert_eq!(eng.post(Event::Press { node: open_both }), Verdict::Queued);
+    assert_eq!(eng.run(), Verdict::Accepted);
+    let first = eng.pop_window_intent().expect("first window intent");
+    let second = eng.pop_window_intent().expect("second window intent");
+    assert!(eng.pop_window_intent().is_none());
+    match first {
+        exact_engine_api::WindowIntent::Open { url, reuse, .. } => {
+            assert_eq!(url, "/viewer/1");
+            assert!(reuse);
+        }
+        other => panic!("expected reuse Open first, got {other:?}"),
+    }
+    match second {
+        exact_engine_api::WindowIntent::Open { url, reuse, .. } => {
+            assert_eq!(url, "/scratch");
+            assert!(!reuse);
+        }
+        other => panic!("expected new Open second, got {other:?}"),
+    }
+
+    // Reset to non-split SignedOut: authored `position="absolute" inset=0` stays intact on
+    // SignedOut AND is restored on Inbox (full 1032x800 at y=0, never vertically stacked).
+    let sign_out = find_node(&mut eng, "sign-out");
+    assert_eq!(eng.post(Event::Press { node: sign_out }), Verdict::Queued);
+    assert_eq!(eng.run(), Verdict::Accepted);
+    let rev_out = take_and_ack(&mut eng);
+    for n in &rev_out.nodes {
+        nodes.insert(n.node, (n.x, n.y, n.width, n.height));
+    }
+    let signed_out_entry = rev_out.entries.iter().last().expect("signed out entry");
+    assert_eq!(nodes[&signed_out_entry.node], (0.0, 0.0, 1032.0, 800.0));
+
+    // Rooted secondary window (Viewer #1) never loses its authored `position="absolute" inset=0`.
+    let mut win2 = CoreEngine::new(app.plan(), 2, host(1032.0)).expect("win2");
+    win2.attach_app(app.clone(), false, || {});
+    win2.open_rooted("/viewer/1").expect("open_rooted");
+    let rev_v = take_and_ack(&mut win2);
+    let viewer_entry = rev_v.entries.first().expect("viewer entry");
+    let viewer_node = rev_v
+        .nodes
+        .iter()
+        .find(|n| n.node == viewer_entry.node)
+        .expect("viewer node");
+    assert_eq!(
+        (
+            viewer_node.x,
+            viewer_node.y,
+            viewer_node.width,
+            viewer_node.height
+        ),
+        (0.0, 0.0, 1032.0, 800.0)
+    );
+}

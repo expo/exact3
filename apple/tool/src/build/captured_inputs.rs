@@ -13,6 +13,9 @@ pub(super) struct LinkSelection {
     pub inspect: bool,
     pub companion: bool,
     pub accessible: bool,
+    pub navigation: bool,
+    pub core_in_app: bool,
+    pub styled: bool,
 }
 
 impl CapturedInputs {
@@ -77,6 +80,9 @@ impl CapturedInputs {
             inspect,
             companion,
             accessible,
+            navigation,
+            core_in_app,
+            styled,
         }: LinkSelection,
     ) {
         let mut emit = |selected, name: &str, result: &str, args: &str| {
@@ -119,6 +125,56 @@ impl CapturedInputs {
         emit(true, "resize", "bool", "void *, float, float, float");
         emit(true, "back", "bool", "void *");
         emit(true, "dismiss_modal", "bool", "void *, uint64_t, uint32_t");
+        emit(
+            navigation,
+            "set_webpage_origin",
+            "void",
+            "void *, const uint8_t *, size_t",
+        );
+        emit(navigation, "set_dual_screen", "void", "void *, bool");
+        emit(
+            navigation,
+            "set_fold_geometry",
+            "void",
+            "void *, bool, uint32_t, uint32_t",
+        );
+        emit(
+            navigation,
+            "target_id",
+            "const uint8_t *",
+            "void *, size_t *",
+        );
+        emit(navigation, "sync_auth_fence", "bool", "void *");
+        emit(
+            navigation,
+            "take_window_intent",
+            "uint32_t",
+            "void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *",
+        );
+        emit(
+            navigation,
+            "export_nav",
+            "const uint8_t *",
+            "void *, size_t *",
+        );
+        emit(
+            navigation,
+            "restore_nav",
+            "bool",
+            "void *, const uint8_t *, size_t",
+        );
+        emit(
+            core_in_app && !styled,
+            "create_in_app",
+            "void *",
+            "void *, uint64_t, bool, bool, float, float, float, ExactMeasure, void *, const uint8_t *, size_t, void *, void (*)(void *), void (*)(void *)",
+        );
+        emit(
+            core_in_app && styled,
+            "create_styled_in_app",
+            "void *",
+            "void *, uint64_t, bool, bool, float, float, float, ExactStyledMeasure, void *, const uint8_t *, size_t, void *, void (*)(void *), void (*)(void *)",
+        );
         emit(true, "run", "bool", "void *");
         emit(true, "take", "void *", "void *");
         emit(true, "free", "void", "void *");
@@ -318,6 +374,9 @@ fn image_take_selects_paired_only_when_reports_selected() {
                 inspect: false,
                 companion: true,
                 accessible,
+                navigation: false,
+                core_in_app: false,
+                styled: false,
             },
         );
         assert!(
@@ -914,6 +973,9 @@ mod field_observation_selection {
                             inspect: false,
                             companion,
                             accessible: false,
+                            navigation: false,
+                            core_in_app: false,
+                            styled: false,
                         },
                     );
                     if companion {
@@ -991,6 +1053,9 @@ mod turn_record_selection {
                 inspect,
                 companion,
                 accessible: companion,
+                navigation: false,
+                core_in_app: false,
+                styled: false,
             },
         );
         (header, swift)
@@ -1061,5 +1126,79 @@ mod turn_record_selection {
             assert_eq!(swift.contains("let exact_session_deadline = "), clock);
             assert_eq!(drive_links(&(header, swift)), (false, false));
         }
+    }
+
+    #[test]
+    fn captured_navigation_products_link_window_and_in_app_abi_only_when_selected() {
+        let inputs = CapturedInputs {
+            clock: true,
+            shown: true,
+        };
+        let (mut plain_h, mut plain_s) = (String::new(), String::new());
+        inputs.emit(
+            &mut plain_h,
+            &mut plain_s,
+            LinkSelection {
+                native: true,
+                reports: false,
+                development: false,
+                inspect: false,
+                companion: false,
+                accessible: false,
+                navigation: false,
+                core_in_app: false,
+                styled: false,
+            },
+        );
+        assert!(!plain_h.contains("take_window_intent"));
+        assert!(!plain_s.contains("exact_session_create_in_app"));
+
+        let (mut nav_h, mut nav_s) = (String::new(), String::new());
+        inputs.emit(
+            &mut nav_h,
+            &mut nav_s,
+            LinkSelection {
+                native: true,
+                reports: false,
+                development: false,
+                inspect: false,
+                companion: false,
+                accessible: false,
+                navigation: true,
+                core_in_app: true,
+                styled: false,
+            },
+        );
+        for sym in [
+            "exact_session_target_id",
+            "exact_session_take_window_intent",
+            "exact_session_sync_auth_fence",
+            "exact_session_export_nav",
+            "exact_session_restore_nav",
+            "exact_session_create_in_app",
+        ] {
+            assert!(nav_s.contains(sym), "missing Swift alias {sym}");
+        }
+        assert!(nav_h.contains("exact_clock_shown_create_in_app("));
+        assert!(nav_h.contains("exact_clock_shown_take_window_intent("));
+
+        let (mut styled_h, mut styled_s) = (String::new(), String::new());
+        inputs.emit(
+            &mut styled_h,
+            &mut styled_s,
+            LinkSelection {
+                native: true,
+                reports: false,
+                development: false,
+                inspect: false,
+                companion: false,
+                accessible: false,
+                navigation: true,
+                core_in_app: true,
+                styled: true,
+            },
+        );
+        assert!(styled_s.contains("exact_session_create_styled_in_app"));
+        assert!(styled_h.contains("exact_clock_shown_create_styled_in_app("));
     }
 }

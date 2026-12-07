@@ -94,8 +94,10 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
     #if NAV_CHROME
       return chromeRect(entry)
     #else
-      return navigation[entry.outlet]?.topViewController?.view.safeAreaLayoutGuide.layoutFrame
-        ?? bounds
+      let nav =
+        entry.column > 0 ? splitColumnNav(entry.outlet, entry.column) : navigation[entry.outlet]
+      return (controllers[entry.visit] ?? nav?.topViewController)?.view.safeAreaLayoutGuide
+        .layoutFrame ?? bounds
     #endif
   }
   func presentEntries() throws {
@@ -277,7 +279,7 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       presenter = next
     }
     for item in desired {
-      let stack = item.entries.map(modalEntryController)
+      let stack = item.entries.map { modalEntryController($0) }
       let nav = modalNavigation[item.group] ?? makeNavigationController(outlet: item.outlet)
       nav.delegate = self
       if nav.viewControllers != stack {
@@ -672,9 +674,6 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
           if navigation[id]?.view.superview != nil { worked("ordered", id) }
           if views[id]?.superview != nil { worked("ordered", id) }
         #endif
-        if splitColumnCount(id) <= 1, let view = navigation[id]?.view {
-          view.superview?.bringSubviewToFront(view)
-        }
         if let view = views[id] {
           view.superview?.bringSubviewToFront(view)
           #if APPEARANCE
@@ -682,6 +681,16 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
               view.layer.superlayer?.insertSublayer(layer, below: view.layer)
             }
           #endif
+        }
+        if splitColumnCount(id) > 1 {
+          if let primary = navigation[id]?.view {
+            primary.superview?.bringSubviewToFront(primary)
+          }
+          for sec in splitColumnNavs() where splitColumnOwner(sec)?.outlet == id {
+            sec.view.superview?.bringSubviewToFront(sec.view)
+          }
+        } else if let view = navigation[id]?.view {
+          view.superview?.bringSubviewToFront(view)
         }
       }
     }

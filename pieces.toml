@@ -216,6 +216,7 @@ grow = [
   [58, "Add in-place VectorView.update(record:) sublayer reuse and opt-in ExactSduiTreeView.swift attachment in apple/tool (LLP 1219.002)."],
   [906, "Add opt-in Apple native drag-to-reorder FFI, ExactReorderRecognizer, elevated overlay, VoiceOver actions, Links.swift hooks, and live XCUITest coverage (LLP 1215.004)."],
   [1031, "Add the opt-in Apple sign-in link unit (apple/auth): the Keychain credential store with its per-namespace locked lease directory, inter-step write fencing, sibling named flights, and session-aware pre-first-unlock classification, the sheet's redirect check and C entries, AuthHost.swift, its Links.swift hooks and the session view's close fallback, with its store, sheet, Swift harness, a Simulator run of the door's C entry and P9 live-symbol link checks and seeds (LLP 1172.009 E5, E11; LLP 1172.026.006 §8)."],
+  [563, "Wire ExactApp and window ABI through captured Core sessions, fix multi-scene session IDs, window=reuse scene activation, split viewport/z-order, and href Control linking (LLP 1212.003)."],
 ]
 
 [[piece]]
@@ -332,6 +333,7 @@ grow = [
   [539, "Add pre-flush per-column split layout styles, native empty= placeholder admission and projection, foldable hinge geometry, and Router::launch_rooted secondary window boot (LLP 1212.003 D1)."],
   [26, "Admit Svg region containers, select IMAGES region templates on boot, accept XST component-use/contract-revision records, and enforce declared tabs in CoreEngine routing (Wave 5A)."],
   [958, "Add native ReorderDrop intake, validation, single-list and cross-list dispatch, Table::Reorder Core publication, and end-to-end tests in engine/interim and engine/core (LLP 1215.004)."],
+  [51, "Add CoreEngine::pop_window_intent FIFO helper and save/restore authored inline styles across adaptive split layout transitions (LLP 1212.003 D1)."],
   [931, "Add CoreEngine armed-deadline clock arm, Lifecycle wrapper, non-native composition observations, standard exactViewport defaults, and ordinary submit admission (Wave 5B)."],
 ]
 

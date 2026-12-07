@@ -648,7 +648,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
             (columns.store.lines)(turn, &mut journal);
         }
         if !p.route_splits.is_empty() {
-            splits::apply_column_styles(p, &state, router.as_ref(), turn, split_geom)?;
+            splits::apply_column_styles(p, &mut state, router.as_ref(), turn, split_geom)?;
         }
         let live_times = if let Some(lt) = state.live_times.as_deref() {
             let (next, _) = lt.stage(turn, &mut mounted.names, state.now_ms, &lt.context)?;

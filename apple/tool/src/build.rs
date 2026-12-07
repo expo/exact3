@@ -639,6 +639,9 @@ fn build_at(
                     inspect: simulator,
                     companion,
                     accessible: accessibility,
+                    navigation,
+                    core_in_app: navigation && own.is_core(),
+                    styled: text_styles,
                 },
             );
         }
@@ -735,7 +738,7 @@ fn build_at(
         if clock {
             sources.push(root().join("apple/swift/Wake.swift"));
         }
-        if button || field || colour_scopes {
+        if button || field || colour_scopes || hrefs {
             sources.push(root().join("apple/swift/Control.swift"));
         }
         if button {
@@ -905,7 +908,10 @@ fn build_at(
         hooks.configure_window_hosts(
             &plan,
             navigation,
-            navigation && selected_inputs.is_none() && canvas_product.is_none() && origin.is_none(),
+            navigation
+                && canvas_product.is_none()
+                && origin.is_none()
+                && (selected_inputs.is_none() || own.is_core()),
             text_styles,
             development,
         );

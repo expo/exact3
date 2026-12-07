@@ -567,6 +567,12 @@ impl InlineStyle {
     pub(crate) fn try_copy(&self) -> Result<Self, CoreFault> {
         Ok(Self(copy_slice(&self.0)?))
     }
+    pub(crate) fn get(&self, p: StylePropId) -> Option<StyleOperand> {
+        self.0
+            .binary_search_by_key(&p.0, |pair| pair.0)
+            .ok()
+            .map(|i| self.0[i].1)
+    }
     pub(crate) fn set(
         &mut self,
         p: StylePropId,

@@ -422,6 +422,7 @@ extension SessionView {
       #else
         self.take()
       #endif
+      self.drainWindowIntents()
       #if FIELD
         self.postedRuns -= 1
         #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS

@@ -99,6 +99,7 @@ struct State {
     last_turn_reset: bool,
     timers: Vec<timers::TimerSlot>,
     split_geometry: Option<exact_core_eval::routes::ViewportGeometry>,
+    split_saved_styles: BTreeMap<SlotId, [Option<exact_core::style_ir::StyleOperand>; 6]>,
     live_times: Option<Box<crate::live_time::LiveTimes>>,
 }
 impl State {

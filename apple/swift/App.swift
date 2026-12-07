@@ -26,8 +26,13 @@ func afterFrameCommit(_ action: @escaping () -> Void) -> CFRunLoopObserver? {
 @main
 final class AppDelegate: LaunchAppDelegate, UIApplicationDelegate {
   private var exactApp: UnsafeMutableRawPointer?
+  private var nextSessionId: UInt64 = 0
   func sharedExactApp() -> UnsafeMutableRawPointer? {
     ensureSharedExactApp(self, &exactApp)
+  }
+  func allocateSessionId() -> UInt64 {
+    nextSessionId &+= 1
+    return nextSessionId
   }
   deinit { destroySharedExactApp(self, &exactApp) }
   func application(
@@ -88,7 +93,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
     guard let controller = window?.rootViewController as? ScreenController else { return }
     controller.sessions.forEach { $0.syncWindowAuthFence() }
-    if let target = activityLocation(userActivity) { controller.open(target) }
+    if let target = activityLocation(userActivity) {
+      let reusedSameURL =
+        (userActivity.userInfo?["reuse"] as? Bool) == true
+        && controller.sessions.contains { $0.isWindowAtURL(target) }
+      if !reusedSameURL { controller.open(target) }
+    }
   }
   func sceneWillEnterForeground(_ scene: UIScene) {
     (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.syncWindowAuthFence() }
@@ -187,14 +197,16 @@ final class ScreenController: LaunchScreen {
         return
       #else
         return resized(
-          sessions.map { $0.resize(slot(Int($0.identity) - 1, of: area)) }.contains(true))
+          sessions.enumerated().map { idx, s in s.resize(slot(idx, of: area)) }.contains(true))
       #endif
     }
     count = CommandLine.arguments.contains("--two") ? 2 : 1
-    let sharedApp = (UIApplication.shared.delegate as? AppDelegate)?.sharedExactApp()
+    let appDelegate = UIApplication.shared.delegate as? AppDelegate
+    let sharedApp = appDelegate?.sharedExactApp()
     for i in 0..<count {
+      let sessionId = appDelegate?.allocateSessionId() ?? UInt64(i + 1)
       let session = SessionView(
-        frame: slot(i, of: area), identity: UInt64(i + 1), openAtCreation: false,
+        frame: slot(i, of: area), identity: sessionId, openAtCreation: false,
         exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch)
       sessions.append(session)
       #if ACCEPTANCE
@@ -244,7 +256,8 @@ final class ScreenController: LaunchScreen {
     func fitViewport(_ session: SessionView, cover: Bool) {
       let raw = cover ? view.bounds : view.safeAreaLayoutGuide.layoutFrame
       let area = cover ? raw : keyboardAdjustedArea(raw)
-      _ = session.resize(slot(Int(session.identity) - 1, of: area))
+      let idx = sessions.firstIndex(where: { $0 === session }) ?? 0
+      _ = session.resize(slot(idx, of: area))
     }
   #endif
   private func slot(_ index: Int, of area: CGRect) -> CGRect {

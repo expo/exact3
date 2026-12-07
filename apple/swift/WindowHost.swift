@@ -34,8 +34,8 @@ final class WindowHost {
         exact_session_set_webpage_origin(session, $0.baseAddress, $0.count)
       }
     }
-    let canonical = view.stringBytes { exact_session_url(session, $0) }
-    let targetId = view.stringBytes { exact_session_target_id(session, $0) }
+    let canonical = stringBytes { exact_session_url(session, $0) }
+    let targetId = stringBytes { exact_session_target_id(session, $0) }
     let target = targetId.isEmpty ? nil : targetId
     let scene = view.window?.windowScene
     let sceneId = scene.map(ObjectIdentifier.init)
@@ -86,13 +86,22 @@ final class WindowHost {
           activity.userInfo = info
           activity.requiredUserInfoKeys = Set(info.keys.compactMap { $0 as? String })
           activity.webpageURL = webURL
+          var existingSession: UISceneSession?
           if flag, let target = decodeUTF8(tPtr, tLen) {
             activity.targetContentIdentifier = target
+            existingSession =
+              UIApplication.shared.connectedScenes
+              .compactMap { $0 as? UIWindowScene }
+              .first { scene in
+                (scene.windows.first?.rootViewController as? ScreenController)?.sessions.contains {
+                  ($0.windowHost as? WindowHost)?.committedTargetId == target
+                } == true
+              }?.session
           } else if !flag {
             activity.targetContentIdentifier = "\(Self.newTargetPrefix)\(UUID().uuidString)"
           }
           UIApplication.shared.requestSceneSessionActivation(
-            nil, userActivity: activity, options: nil, errorHandler: nil)
+            existingSession, userActivity: activity, options: nil, errorHandler: nil)
         } else {
           DispatchQueue.main.async { [weak view] in
             guard let view, let live = view.session else { return }

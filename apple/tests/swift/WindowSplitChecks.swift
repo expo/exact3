@@ -20,7 +20,7 @@ final class WindowSplitChecks {
     let poppable = view.entriesForPop(outlet).allSatisfy { $0.visit < (1 << 63) }
     let restoration = view.exportWindowRestorationActivity() != nil
     let scenePredicate =
-      view.window?.windowScene?.activationConditions.canActivateForTargetContentIdentifierPredicate?
+      view.window?.windowScene?.activationConditions.canActivateForTargetContentIdentifierPredicate
       .predicateFormat ?? ""
     return [
       "ok": poppable && (colCount <= 1 || col0Width < view.bounds.width),

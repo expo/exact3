@@ -49,12 +49,93 @@ impl Drop for WakeBox {
 
 #[derive(Default)]
 #[cfg_attr(not(exact_core_product), allow(dead_code))]
-pub(crate) struct WindowIo {
-    pub(crate) intent_url: String,
-    pub(crate) intent_target: String,
-    pub(crate) nav_bytes: Vec<u8>,
+pub struct WindowIo {
+    pub intent_url: String,
+    pub intent_target: String,
+    pub nav_bytes: Vec<u8>,
     #[cfg(not(exact_core_product))]
     pub(crate) wake_guard: Option<WakeBox>,
+}
+
+/// Shared CoreEngine-in-ExactApp builder used by both `apple::Session` and
+/// `captured_session::Session<CoreEngine>` (`LLP 1212.003` D1/D2).
+#[cfg(exact_core_product)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn build_core_in_app(
+    app_raw: *mut c_void,
+    id: u64,
+    primary: bool,
+    rooted: bool,
+    viewport: Viewport,
+    measure: Option<Measure>,
+    initial_url: *const u8,
+    initial_url_len: usize,
+    wake_ctx: *mut c_void,
+    wake_fn: Option<unsafe extern "C" fn(*mut c_void)>,
+    wake_drop: Option<unsafe extern "C" fn(*mut c_void)>,
+) -> Result<(crate::CoreEngine, Option<String>), String> {
+    let wake_box = WakeBox::new(wake_ctx, wake_fn, wake_drop);
+    let initial = if initial_url.is_null() || initial_url_len == 0 {
+        None
+    } else {
+        Some(read(initial_url, initial_url_len)?.to_owned())
+    };
+    if app_raw.is_null() {
+        return Err("missing ExactApp handle".into());
+    }
+    let Some(m) = measure else {
+        return Err("missing text measurer; supply the platform callback".into());
+    };
+    let handle = &*app_raw.cast::<AppHandle>();
+    let mut engine = crate::exact_engine_selected::engine_in_app(
+        handle.app.clone(),
+        id,
+        Box::new(PlatformMeasure(m)),
+        viewport,
+        crate::exact_engine_selected::COLUMN,
+    )?;
+    engine.set_rooted(rooted);
+    engine.attach_app(handle.app.clone(), primary, move || wake_box.call());
+    Ok((engine, initial))
+}
+
+/// Shared styled CoreEngine-in-ExactApp builder used by both `apple::Session` and
+/// `captured_session::Session<CoreEngine>` (`LLP 1212.003` D1/D2).
+#[cfg(exact_core_product)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn build_core_styled_in_app(
+    app_raw: *mut c_void,
+    id: u64,
+    primary: bool,
+    rooted: bool,
+    viewport: Viewport,
+    measure: StyledMeasure,
+    initial_url: *const u8,
+    initial_url_len: usize,
+    wake_ctx: *mut c_void,
+    wake_fn: Option<unsafe extern "C" fn(*mut c_void)>,
+    wake_drop: Option<unsafe extern "C" fn(*mut c_void)>,
+) -> Result<(crate::CoreEngine, Option<String>), String> {
+    let wake_box = WakeBox::new(wake_ctx, wake_fn, wake_drop);
+    let initial = if initial_url.is_null() || initial_url_len == 0 {
+        None
+    } else {
+        Some(read(initial_url, initial_url_len)?.to_owned())
+    };
+    if app_raw.is_null() {
+        return Err("missing ExactApp handle".into());
+    }
+    let handle = &*app_raw.cast::<AppHandle>();
+    let mut engine = crate::exact_engine_selected::engine_styled_in_app(
+        handle.app.clone(),
+        id,
+        Box::new(crate::PlatformStyledMeasure(measure)),
+        viewport,
+        crate::exact_engine_selected::COLUMN,
+    )?;
+    engine.set_rooted(rooted);
+    engine.attach_app(handle.app.clone(), primary, move || wake_box.call());
+    Ok((engine, initial))
 }
 
 /// # Safety
@@ -300,7 +381,7 @@ struct AppHandle {
 
 /// # Safety
 /// `bytes` is readable for `len`. Release with `exact_app_destroy`.
-#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn exact_app_create(bytes: *const u8, len: usize) -> *mut c_void {
     if bytes.is_null() || len == 0 {
         return ptr::null_mut();
@@ -325,7 +406,7 @@ pub unsafe extern "C" fn exact_app_create(bytes: *const u8, len: usize) -> *mut 
 
 /// # Safety
 /// `raw` was returned by `exact_app_create` and is destroyed at most once.
-#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn exact_app_destroy(raw: *mut c_void) {
     if !raw.is_null() {
         drop(Box::from_raw(raw.cast::<AppHandle>()));
@@ -335,7 +416,7 @@ pub unsafe extern "C" fn exact_app_destroy(raw: *mut c_void) {
 /// # Safety
 /// `raw` was returned by `exact_app_create`; `target_ptr` is readable for `target_len`.
 /// Returns the matching live session ID, or `0` when no live window matches `target`.
-#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn exact_app_find_window_by_target(
     raw: *mut c_void,
     target_ptr: *const u8,
@@ -361,7 +442,7 @@ pub unsafe extern "C" fn exact_app_find_window_by_target(
 
 /// # Safety
 /// `raw` was returned by `exact_app_create`. Returns the monotonic auth-fence epoch, or `0` if null.
-#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn exact_app_auth_epoch(raw: *mut c_void) -> u64 {
     if raw.is_null() {
         return 0;

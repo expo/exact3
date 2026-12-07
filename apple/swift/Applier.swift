@@ -347,7 +347,12 @@ final class SessionView: UIView {
     #endif
     #if NAVIGATION
       if let c = viewportOutlet.flatMap({ navigation[$0] })?.topViewController {
-        return c.view.convert(c.view.safeAreaLayoutGuide.layoutFrame, to: self)
+        let content = c.view.safeAreaLayoutGuide.layoutFrame
+        let whole = c.view.bounds
+        return bounds.inset(
+          by: UIEdgeInsets(
+            top: content.minY - whole.minY, left: content.minX - whole.minX,
+            bottom: whole.maxY - content.maxY, right: whole.maxX - content.maxX))
       }
     #endif
     return bounds
