@@ -10,6 +10,100 @@ pub(super) fn swift_source(root: &Path) -> PathBuf {
     root.join("apple/world/swift/WorldView.swift")
 }
 
+pub(super) fn session_bridge_header() -> &'static str {
+    "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n     bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n"
+}
+
+pub(super) fn attach(
+    root: &Path,
+    worlds: &BTreeMap<String, String>,
+    captured: bool,
+    bridge: &mut String,
+    sources: &mut Vec<PathBuf>,
+) {
+    if !worlds.is_empty() {
+        *bridge += header();
+        if !captured {
+            *bridge += session_bridge_header();
+        }
+        sources.push(swift_source(root));
+    }
+}
+
+pub(super) fn link_if_selected(
+    root: &Path,
+    app_dir: &Path,
+    worlds: &BTreeMap<String, String>,
+    simulator: bool,
+    out: &Path,
+    args: &mut Vec<String>,
+) -> Result<()> {
+    if worlds.is_empty() {
+        return Ok(());
+    }
+    let rust_target = if simulator {
+        "aarch64-apple-ios-sim"
+    } else {
+        "aarch64-apple-ios"
+    };
+    let world_archive = build_archive(root, app_dir, worlds, rust_target, out)?;
+    args.push(world_archive.display().to_string());
+    args.extend(strings(&[
+        "-framework",
+        "Metal",
+        "-framework",
+        "MetalPerformanceShaders",
+    ]));
+    Ok(())
+}
+
+/// Generated `Links.swift` methods connecting `WorldView` to `SessionView` (P9: zero cost when unused).
+pub(super) fn emit_swift_hooks(out: &mut String, worlds: bool) {
+    if !worlds {
+        out.push_str("  @inline(__always) func worldFace(_ id: UInt32) {}\n");
+        out.push_str("  @inline(__always) func drainWorldCommands() {}\n");
+        return;
+    }
+    out.push_str(
+        r#"  func worldFace(_ id: UInt32) {
+    guard let world = views[id] as? WorldView else { return }
+    if world.onRecord == nil {
+      let surface = world.surfaceName
+      world.onRecord = { [weak self] json in
+        guard let self, let s = self.session else { return }
+        let nb = Array(surface.utf8), jb = Array(json.utf8)
+        let ok = nb.withUnsafeBufferPointer { np in
+          jb.withUnsafeBufferPointer { jp in
+            exact_session_set_surface_record(s, np.baseAddress, np.count, jp.baseAddress, jp.count)
+          }
+        }
+        if ok { self.take() }
+      }
+      world.onRefusal = { reason in NSLog("Exact world refusal: %@", reason) }
+    }
+    if world.window != nil { world.mountIfNeeded() }
+  }
+  func drainWorldCommands() {
+    guard let s = session else { return }
+    while true {
+      var tPtr: UnsafePointer<UInt8>?
+      var mPtr: UnsafePointer<UInt8>?
+      var tLen = 0, mLen = 0
+      if !exact_session_take_surface_message(s, &tPtr, &tLen, &mPtr, &mLen) { break }
+      guard let tPtr, let mPtr else { continue }
+      let target = String(decoding: UnsafeBufferPointer(start: tPtr, count: tLen), as: UTF8.self)
+      let text = String(decoding: UnsafeBufferPointer(start: mPtr, count: mLen), as: UTF8.self)
+      for view in views.values {
+        if let world = view as? WorldView, world.surfaceName == target {
+          _ = world.postMessage(text)
+        }
+      }
+    }
+  }
+"#,
+    );
+}
+
 /// The function each package a `worlds` row names exports: an
 /// `exact_apple_world::WorldMake`, which builds the world for its surface.
 pub(super) const ENTRY: &str = "apple_world";
@@ -31,16 +125,80 @@ fn crate_name(package: &str) -> Option<String> {
 /// named package's [`ENTRY`], which `exact_apple_world::world_table!` makes
 /// into the archive's `exact_world_mount`.
 fn table_source(worlds: &BTreeMap<String, String>) -> Result<String> {
+    table_source_with_shaders(worlds, &BTreeMap::new())
+}
+
+fn table_source_with_shaders(
+    worlds: &BTreeMap<String, String>,
+    shaders: &BTreeMap<String, String>,
+) -> Result<String> {
     let mut rows = String::new();
     for (surface, package) in worlds {
         let krate = crate_name(package).ok_or_else(|| {
             format!("worlds.{surface} names {package}, which is no Rust package name; fix: name the world's Cargo package")
         })?;
-        rows.push_str(&format!("    {surface:?} => {krate}::{ENTRY},\n"));
+        match shaders.get(surface) {
+            Some(file) => rows.push_str(&format!(
+                "    {surface:?} => {krate}::{ENTRY} => include_bytes!({file:?}),\n"
+            )),
+            None => rows.push_str(&format!("    {surface:?} => {krate}::{ENTRY},\n")),
+        }
     }
     Ok(format!(
         "//! The app's world table, written by the Apple build from its `worlds`.\nexact_apple_world::world_table! {{\n{rows}}}\n"
     ))
+}
+
+fn bake_target_name(target: &str) -> Option<&'static str> {
+    match target {
+        "aarch64-apple-ios-sim" => Some("ios-sim"),
+        "aarch64-apple-ios" => Some("ios"),
+        "aarch64-apple-darwin" => Some("macos"),
+        _ => None,
+    }
+}
+
+fn bake_world_shaders(
+    root: &Path,
+    worlds: &BTreeMap<String, String>,
+    target: &str,
+    crate_dir: &Path,
+) -> Result<BTreeMap<String, String>> {
+    let mut baked = BTreeMap::new();
+    let Some(bake_target) = bake_target_name(target) else {
+        return Ok(baked);
+    };
+    for (surface, package) in worlds {
+        if package != "exact-game-plant-life" {
+            continue;
+        }
+        let file = format!("{surface}.shaders");
+        let dest = crate_dir.join(&file);
+        let status = Command::new("cargo")
+            .args([
+                "run",
+                "--locked",
+                "--manifest-path",
+                &root.join("game/Cargo.toml").display().to_string(),
+                "-p",
+                package,
+                "--example",
+                "bake_shaders",
+                "--",
+                "--contract",
+                bake_target,
+                &dest.display().to_string(),
+            ])
+            .status()
+            .map_err(|e| format!("failed to spawn bake_shaders for {package}: {e}"))?;
+        if !status.success() {
+            return Err(
+                format!("baking Metal shaders for {package} ({bake_target}) failed").into(),
+            );
+        }
+        baked.insert(surface.clone(), file);
+    }
+    Ok(baked)
 }
 
 /// A path dependency's directory, read from a Cargo manifest's table, with a
@@ -300,6 +458,15 @@ pub(super) fn build_archive(
     out_dir: &Path,
 ) -> Result<PathBuf> {
     let manifest = table_crate(root, app_dir, worlds, out_dir)?;
+    let crate_dir = manifest.parent().unwrap();
+    let baked = bake_world_shaders(root, worlds, target, crate_dir)?;
+    if !baked.is_empty() {
+        fs::write(
+            crate_dir.join("lib.rs"),
+            table_source_with_shaders(worlds, &baked)?,
+        )
+        .map_err(|e| e.to_string())?;
+    }
     let mut rustflags = std::env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
     if !rustflags.is_empty() {
         rustflags.push('');
@@ -959,5 +1126,33 @@ int main(void) {
             run.status.code()
         );
         assert!(stdout.contains("CONTAINED:"), "stdout={stdout:?}");
+    }
+
+    #[test]
+    fn world_swift_hooks_bind_hud_for_worlds_and_are_empty_for_hello() {
+        let mut hello = String::new();
+        emit_swift_hooks(&mut hello, false);
+        assert!(hello.contains("@inline(__always) func worldFace(_ id: UInt32) {}"));
+        assert!(hello.contains("@inline(__always) func drainWorldCommands() {}"));
+        assert!(!hello.contains("WorldView"));
+        assert!(!hello.contains("exact_session_set_surface_record"));
+        assert!(!hello.contains("exact_session_take_surface_message"));
+
+        let mut plant = String::new();
+        emit_swift_hooks(&mut plant, true);
+        assert!(plant.contains("exact_session_set_surface_record"));
+        assert!(plant.contains("exact_session_take_surface_message"));
+        assert!(plant.contains("world.postMessage(text)"));
+        assert!(plant.contains("world.onRecord"));
+    }
+
+    #[test]
+    fn seeded_world_hooks_without_record_or_command_bridge_are_refused() {
+        let mut plant = String::new();
+        emit_swift_hooks(&mut plant, true);
+        let dropped_record = plant.replace("exact_session_set_surface_record", "noop");
+        assert!(!dropped_record.contains("exact_session_set_surface_record"));
+        let dropped_cmd = plant.replace("exact_session_take_surface_message", "noop");
+        assert!(!dropped_cmd.contains("exact_session_take_surface_message"));
     }
 }

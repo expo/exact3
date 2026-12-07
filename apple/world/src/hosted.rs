@@ -240,6 +240,7 @@ impl<S: WorldSurface> HostedWorld<S> {
             haptics: haptics_queue,
             wake,
             fault_sink: None,
+            shaders: None,
             #[cfg(test)]
             seed: tests::Seed::None,
         };

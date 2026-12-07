@@ -244,16 +244,17 @@ fn build_at(
                 ));
             }
         }
+        let has_world = !app_worlds.is_empty();
         // Before the kind refusals: this one names each canvas and its surface.
-        if selected_canvas.is_none() {
+        if selected_canvas.is_none() && !has_world {
             standalone_drawers = crate::selection::app_canvas(&compiled.0, app_dir, compile_only)?;
         }
         let has_canvas = selected_canvas.is_some() || !standalone_drawers.is_empty();
-        if !has_canvas {
+        if !has_canvas && !has_world {
             crate::recorded_canvas::check_plan(&compiled.0)
                 .map_err(|error| Failure::finding(error, &fix))?;
         }
-        let mut refusals = crate::selection::kind_refusals(&compiled.0, has_canvas);
+        let mut refusals = crate::selection::kind_refusals(&compiled.0, has_canvas || has_world);
         if has_canvas && crate::selection::native(&compiled.0, "Svg") {
             refusals.push(
                 "this Canvas 2D catalogue has no Svg companion; separate those compositions".into(),
@@ -568,6 +569,7 @@ fn build_at(
             let lists = resident.is_some() || crate::selection::reports(&plan);
             prebuilt::registry(every_row, lists, &bytes)?
         };
+        own.set_worlds(!app_worlds.is_empty());
         own.register(
             &plan,
             router,
@@ -630,6 +632,9 @@ fn build_at(
         };
         input_catalogue = selected_inputs.is_some();
         if let Some(selected) = selected_inputs.filter(|_| origin.is_none()) {
+            if !app_worlds.is_empty() {
+                selected.emit_worlds(&mut header, &mut registry);
+            }
             selected.emit(
                 &mut header,
                 &mut registry,
@@ -1035,10 +1040,13 @@ fn build_at(
                 .map(|name| root().join(format!("apple/canvas/swift/{name}.swift"))),
         );
     }
-    if !app_worlds.is_empty() {
-        bridge += world::header();
-        sources.push(world::swift_source(&root()));
-    }
+    world::attach(
+        &root(),
+        &app_worlds,
+        selected_inputs.is_some(),
+        &mut bridge,
+        &mut sources,
+    );
     sdui::attach(&root(), sdui, &mut bridge, &mut sources);
     fs::write(out.join("Bridge.h"), bridge).map_err(|e| e.to_string())?;
     let mut args = strings(&[
@@ -1354,16 +1362,7 @@ fn build_at(
     args.extend(strings(SWIFT_FRAMEWORKS));
     delivery::link(&mut args, delivery_json.is_some(), simulator)?;
     account_origin::link(&mut args, auth.is_some(), origin.as_ref(), simulator)?;
-    if !app_worlds.is_empty() {
-        let rust_target = if simulator {
-            "aarch64-apple-ios-sim"
-        } else {
-            "aarch64-apple-ios"
-        };
-        let world_archive = world::build_archive(&root(), app_dir, &app_worlds, rust_target, &out)?;
-        args.push(world_archive.display().to_string());
-        args.extend(strings(&["-framework", "Metal"]));
-    }
+    world::link_if_selected(&root(), app_dir, &app_worlds, simulator, &out, &mut args)?;
     sdui::link_if_selected(&root(), sdui, simulator, &out, &mut args)?;
     args.push("-liconv".into());
     // LLP 1177.013: re-read on a new OS/device; withdraw below 15 ms paired saving,

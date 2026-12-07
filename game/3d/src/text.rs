@@ -51,6 +51,7 @@ pub(crate) const fn kept<const N: usize>(text: &str) -> [u8; N] {
 }
 
 /// A shader source file of this directory as kept, as a constant `&str`.
+#[cfg(not(exact_baked_shaders))]
 macro_rules! shader {
     ($path:literal) => {{
         const SOURCE: &str = include_str!($path);
@@ -60,6 +61,12 @@ macro_rules! shader {
             Err(_) => panic!("a shader's text is UTF-8"),
         }
     }};
+}
+#[cfg(exact_baked_shaders)]
+macro_rules! shader {
+    ($path:literal) => {
+        ""
+    };
 }
 pub(crate) use shader;
 

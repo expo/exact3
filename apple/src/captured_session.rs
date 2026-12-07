@@ -471,6 +471,98 @@ macro_rules! window_entries {
             false
         }
 
+        #[cfg(exact_apple_world)]
+        #[export_name = concat!($prefix, "set_surface_record")]
+        pub unsafe extern "C" fn exact_session_set_surface_record(
+            raw: *mut c_void,
+            name: *const u8,
+            name_len: usize,
+            json: *const u8,
+            json_len: usize,
+        ) -> bool {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            if name.is_null() && name_len > 0 {
+                return false;
+            }
+            let Ok(name) = core::str::from_utf8(if name_len == 0 {
+                &[]
+            } else {
+                slice::from_raw_parts(name, name_len)
+            }) else {
+                return false;
+            };
+            let json = if json.is_null() {
+                None
+            } else {
+                let Ok(text) = core::str::from_utf8(if json_len == 0 {
+                    &[]
+                } else {
+                    slice::from_raw_parts(json, json_len)
+                }) else {
+                    return false;
+                };
+                Some(text)
+            };
+            #[cfg(exact_core_product)]
+            if let Ok(loaded) = s.engine() {
+                return loaded.engine.set_surface_record(name, json)
+                    == exact_engine_api::Verdict::Accepted;
+            }
+            #[cfg(not(exact_core_product))]
+            let _ = (s, name, json);
+            false
+        }
+
+        #[cfg(exact_apple_world)]
+        #[export_name = concat!($prefix, "take_surface_message")]
+        pub unsafe extern "C" fn exact_session_take_surface_message(
+            raw: *mut c_void,
+            target_out: *mut *const u8,
+            target_len_out: *mut usize,
+            text_out: *mut *const u8,
+            text_len_out: *mut usize,
+        ) -> bool {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            if !target_out.is_null() {
+                *target_out = ptr::null();
+            }
+            if !target_len_out.is_null() {
+                *target_len_out = 0;
+            }
+            if !text_out.is_null() {
+                *text_out = ptr::null();
+            }
+            if !text_len_out.is_null() {
+                *text_len_out = 0;
+            }
+            #[cfg(exact_core_product)]
+            if let Some(msg) = s
+                .engine()
+                .ok()
+                .and_then(|loaded| loaded.engine.pop_surface_message())
+            {
+                let io = s.window_io();
+                io.intent_target = msg.target;
+                io.intent_url = msg.text;
+                if !target_out.is_null() {
+                    *target_out = io.intent_target.as_ptr();
+                }
+                if !target_len_out.is_null() {
+                    *target_len_out = io.intent_target.len();
+                }
+                if !text_out.is_null() {
+                    *text_out = io.intent_url.as_ptr();
+                }
+                if !text_len_out.is_null() {
+                    *text_len_out = io.intent_url.len();
+                }
+                return true;
+            }
+            #[cfg(not(exact_core_product))]
+            let _ = s;
+            false
+        }
+
         #[export_name = concat!($prefix, "take_window_intent")]
         pub unsafe extern "C" fn exact_session_take_window_intent(
             raw: *mut c_void,

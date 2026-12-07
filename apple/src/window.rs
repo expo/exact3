@@ -637,3 +637,80 @@ pub unsafe extern "C" fn exact_session_create_styled_in_app(
     })();
     Box::into_raw(Box::new(result.unwrap_or_else(Session::failed))).cast()
 }
+
+#[cfg(exact_apple_world)]
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+pub unsafe extern "C" fn exact_session_set_surface_record(
+    raw: *mut c_void,
+    name: *const u8,
+    name_len: usize,
+    json: *const u8,
+    json_len: usize,
+) -> bool {
+    let s = &mut *raw.cast::<Session>();
+    let Ok(name) = read(name, name_len) else {
+        return false;
+    };
+    let json = if json.is_null() {
+        None
+    } else {
+        let Ok(text) = read(json, json_len) else {
+            return false;
+        };
+        Some(text)
+    };
+    #[cfg(exact_core_product)]
+    if let Some(loaded) = s.engine.as_mut() {
+        return loaded.engine.set_surface_record(name, json) == exact_engine_api::Verdict::Accepted;
+    }
+    #[cfg(not(exact_core_product))]
+    let _ = (s, name, json);
+    false
+}
+
+#[cfg(exact_apple_world)]
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+pub unsafe extern "C" fn exact_session_take_surface_message(
+    raw: *mut c_void,
+    target_out: *mut *const u8,
+    target_len_out: *mut usize,
+    text_out: *mut *const u8,
+    text_len_out: *mut usize,
+) -> bool {
+    let s = &mut *raw.cast::<Session>();
+    if !target_out.is_null() {
+        *target_out = ptr::null();
+    }
+    if !target_len_out.is_null() {
+        *target_len_out = 0;
+    }
+    if !text_out.is_null() {
+        *text_out = ptr::null();
+    }
+    if !text_len_out.is_null() {
+        *text_len_out = 0;
+    }
+    #[cfg(exact_core_product)]
+    if let Some(loaded) = s.engine.as_mut() {
+        if let Some(msg) = loaded.engine.pop_surface_message() {
+            s.window_io.intent_target = msg.target;
+            s.window_io.intent_url = msg.text;
+            if !target_out.is_null() {
+                *target_out = s.window_io.intent_target.as_ptr();
+            }
+            if !target_len_out.is_null() {
+                *target_len_out = s.window_io.intent_target.len();
+            }
+            if !text_out.is_null() {
+                *text_out = s.window_io.intent_url.as_ptr();
+            }
+            if !text_len_out.is_null() {
+                *text_len_out = s.window_io.intent_url.len();
+            }
+            return true;
+        }
+    }
+    #[cfg(not(exact_core_product))]
+    let _ = s;
+    false
+}

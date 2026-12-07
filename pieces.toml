@@ -223,6 +223,7 @@ grow = [
   [196, "Wire real Metal rendering in apple/world via exact-game-hosted RenderedWorld, Capabilities::BASE_INSTANCE, and baked Metal pixel-readback/seeded tests (LLP 1221.000 D4.2)."],
   [3, "Gate Capabilities::BASE_INSTANCE off iOS Simulator Apple1/Apple2 GPU and add D3.3 unwind tick/M3-M4 lifecycle checks (LLP 1221.000 D3.3, D4.2)."],
   [2611, "Add the Apple account origin unit (apple/account-origin): the account door over the Keychain store with per-account partitions and a lease the pumping thread only tries, an origin-owned start thread that makes the door's first read of the store, its lease included, for the door's open alone, the store read again off the pumping thread after an unlock, kept when heard while the door opens, the off-main token carrier with its exchange cancellation gate that numbers every request, token requests included, refuses redirects, caps bodies, stops a retired exchange before carrier registration or cancels it once registered, cancels retired requests and refuses a send after it closes, prewarm and first-unlock startup, mount-scoped session view entries, its Swift host and scene controller wired through Links.swift with the delivery host kept across remounts, build selection that refuses an account partition without a sign-in or using what the account archive lacks, and their lifecycle, Swift harness and P9 selection checks and seeds (LLP 1172.009 E4, E5, E11, E15; LLP 1172.026.006 §8)."],
+  [432, "Wire iOS embedded Contract HUD WorldView bridge, baked Metal shader bundling, and plant-life P9 check (LLP 1221.000 D4.3)."],
 ]
 
 [[piece]]
@@ -346,6 +347,7 @@ grow = [
   [747, "Add synchronous polled live module substitutes, change timers, exactPage host facts, live-clock ordering, and journal clock-step/delivery replay in CoreEngine so explore-engine cuts off interim (Wave 5D-3)."],
   [704, "Add generic marked-action evaluation in core-eval, ActionHook and account mode (exactAccount caching + sealed header handles) in core-data/core-fetch/core-plan, and CoreEngine origin/host hooks (Wave 5E-1a)."],
   [39, "Collect and drain FIFO postMessage(text, target) SurfaceMessage commands in CoreEngine for embedded world HUDs (LLP 1221.000 D4.3)."],
+  [33, "Fix exact_core_no_std rounding/BTreeMap/live_now, exact_native reproject hinge args, and iOS Tint::Current (LLP 1221.000 D4.3)."],
 ]
 
 [[piece]]

@@ -19,6 +19,27 @@ const ROW_PX: f32 = 16.0;
 const COL_RAW: i32 = 8 * 64;
 const ROW_RAW: i32 = 16 * 64;
 
+fn round_half_away(x: f64) -> f64 {
+    if !x.is_finite() {
+        return x;
+    }
+    let mag = x.abs();
+    if mag >= 4_503_599_627_370_496.0 {
+        return x;
+    }
+    let trunc = (mag as u64) as f64;
+    let rounded = if mag - trunc >= 0.5 {
+        trunc + 1.0
+    } else {
+        trunc
+    };
+    if x.is_sign_negative() {
+        -rounded
+    } else {
+        rounded
+    }
+}
+
 /// Round a point-valued `StyleValue` to whole cells (`COL_RAW` or `ROW_RAW`).
 /// Percentages, `auto`, and calculations pass through unchanged.
 fn snap_cell(value: StyleValue, cell_px: f32, cell_raw: i32) -> StyleValue {
@@ -27,7 +48,7 @@ fn snap_cell(value: StyleValue, cell_px: f32, cell_raw: i32) -> StyleValue {
             if raw == 0 {
                 StyleValue::Length(0)
             } else {
-                let cells = (f64::from(raw) / f64::from(cell_raw)).round();
+                let cells = round_half_away(f64::from(raw) / f64::from(cell_raw));
                 let snapped = (cells as i64).saturating_mul(i64::from(cell_raw));
                 let clamped = snapped.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
                 StyleValue::Length(clamped)
@@ -38,7 +59,8 @@ fn snap_cell(value: StyleValue, cell_px: f32, cell_raw: i32) -> StyleValue {
             if px == 0.0 || !px.is_finite() {
                 value
             } else {
-                let snapped = (px / cell_px).round() * cell_px;
+                let snapped =
+                    (round_half_away(f64::from(px) / f64::from(cell_px)) as f32) * cell_px;
                 StyleValue::Points(snapped.to_bits())
             }
         }

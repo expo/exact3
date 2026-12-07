@@ -115,6 +115,8 @@ pub struct Sides {
     pub wake: Arc<dyn Fn() + Send + Sync>,
     /// Optional per-session non-fatal fault sink (LLP 1209.004 D1, LLP 1221.000 D3.3).
     pub fault_sink: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    /// Optional baked shader bundle attached by the generated world table (LLP 1221.000 D4.3).
+    pub shaders: Option<&'static [u8]>,
     /// A behaviour broken on purpose in the world these sides are handed to.
     #[cfg(test)]
     pub(crate) seed: hosted::Seed,
@@ -127,6 +129,7 @@ impl Sides {
             haptics: Arc::default(),
             wake,
             fault_sink: None,
+            shaders: None,
             #[cfg(test)]
             seed: hosted::Seed::None,
         }
@@ -157,9 +160,29 @@ pub struct WorldRow {
 /// archive holds, in a crate of its own that links only the worlds its
 /// manifest names (A8); this crate defines no `exact_world_mount` itself, so an
 /// app with no world links none of this.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __world_row {
+    ($surface:literal => $make:path) => {
+        $crate::WorldRow {
+            surface: $surface,
+            make: $make,
+        }
+    };
+    ($surface:literal => $make:path => $shaders:expr) => {
+        $crate::WorldRow {
+            surface: $surface,
+            make: |args, kept, at, mut sides| {
+                sides.shaders = ::core::option::Option::Some($shaders);
+                $make(args, kept, at, sides)
+            },
+        }
+    };
+}
+
 #[macro_export]
 macro_rules! world_table {
-    ($($surface:literal => $make:path),* $(,)?) => {
+    ($($surface:literal => $make:path $(=> $shaders:expr)?),* $(,)?) => {
         /// Mounts the world a surface of the app's world table names; see
         /// `exact_world.h`.
         ///
@@ -181,7 +204,7 @@ macro_rules! world_table {
             wake_release: ::std::option::Option<extern "C" fn(usize)>,
         ) -> *mut $crate::ffi::ExactWorldHandle {
             const SURFACES: &[$crate::WorldRow] = &[
-                $($crate::WorldRow { surface: $surface, make: $make }),*
+                $($crate::__world_row!($surface => $make $(=> $shaders)?)),*
             ];
             // SAFETY: The caller's guarantees are passed on unchanged.
             unsafe {

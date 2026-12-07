@@ -887,7 +887,7 @@ pub fn apple_world(
     at: exact_game_host::WallTime,
     sides: exact_apple_world::Sides,
 ) -> Result<exact_game_host::Made<exact_apple_world::AppleDeviceEvent>, exact_game_host::Refusal> {
-    let hosted = hosted_with_bundle(Args::default(), None)?;
+    let hosted = hosted_with_bundle(Args::default(), sides.shaders)?;
     exact_apple_world::RenderedWorld::from_hosted_with_surface(
         hosted,
         ApplePlantLifeSurface::default(),

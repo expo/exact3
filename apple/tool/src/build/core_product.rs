@@ -41,6 +41,7 @@ pub(super) struct Selected {
     own: Option<Own>,
     observed: bool,
     images: bool,
+    worlds: bool,
     links: Option<String>,
 }
 
@@ -132,6 +133,7 @@ impl Selected {
             own,
             observed,
             images: false,
+            worlds: false,
             links: None,
         }
     }
@@ -139,6 +141,14 @@ impl Selected {
     /// Whether the product builds on the incremental core.
     pub(super) fn is_core(&self) -> bool {
         self.own == Some(Own::Core)
+    }
+
+    /// Selects `exact_apple_world` on a core product when the app declares `worlds`.
+    pub(super) fn set_worlds(&mut self, worlds: bool) {
+        self.worlds = worlds;
+        if worlds && self.own.is_none() {
+            self.own = Some(Own::Core);
+        }
     }
 
     /// Whether the product is the pair's second link, which a device build observes.
@@ -228,7 +238,14 @@ impl Selected {
         (catalogue, target, piece): (&str, &str, &str),
     ) -> Result<PathBuf> {
         match self.own {
-            Some(_) => archive(out, options, (catalogue, piece), self.images, &self.links),
+            Some(_) => archive(
+                out,
+                options,
+                (catalogue, piece),
+                self.images,
+                self.worlds,
+                &self.links,
+            ),
             None => Ok(prebuilt.join(format!(
                 "{catalogue}/{target}/release/libexact_apple_{piece}.a"
             ))),
@@ -296,6 +313,7 @@ const NO_STD: &str = "exact_core_no_std";
 /// piece, into `directory`; with the generated `links`, the core selected for them.
 /// Minimal release `hello` (`!development && !images && catalogue == "rust" && piece == "session"`)
 /// compiles with `exact_core_no_std` to keep zero std/symbolizer/parser bytes.
+#[cfg(test)]
 fn recipe(
     directory: &str,
     target: &str,
@@ -303,6 +321,28 @@ fn recipe(
     catalogue: &str,
     piece: &str,
     images: bool,
+    links: Option<&str>,
+) -> Vec<String> {
+    recipe_with_worlds(
+        directory,
+        target,
+        development,
+        catalogue,
+        piece,
+        images,
+        false,
+        links,
+    )
+}
+
+fn recipe_with_worlds(
+    directory: &str,
+    target: &str,
+    development: bool,
+    catalogue: &str,
+    piece: &str,
+    images: bool,
+    worlds: bool,
     links: Option<&str>,
 ) -> Vec<String> {
     let (package, _) = package_for(piece).expect("admitted core product piece");
@@ -348,9 +388,12 @@ fn recipe(
     if images {
         flags.extend(["--cfg", "exact_canvas_images"]);
     }
+    if worlds {
+        flags.extend(["--cfg", "exact_apple_world"]);
+    }
     if let Some(links) = links {
         flags.extend(["--cfg", SELECTS]);
-        if !development && !images && catalogue == "rust" && piece == "session" {
+        if !development && !images && !worlds && catalogue == "rust" && piece == "session" {
             flags.extend(["--cfg", NO_STD]);
         }
         args.push("--config".into());
@@ -378,10 +421,11 @@ fn archive(
     options: Options,
     selected: (&str, &str),
     images: bool,
+    worlds: bool,
     links: &Option<String>,
 ) -> Result<PathBuf> {
     let (_, library) = admit(options.development, selected.0, selected.1)?;
-    let (cargo, args) = command_with_images(out, options, selected, images, links)?;
+    let (cargo, args) = command_with_images(out, options, selected, images, worlds, links)?;
     let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
     artifact_archive(&messages, library)
         .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
@@ -394,7 +438,7 @@ pub(super) fn command(
     selected: (&str, &str),
     links: &Option<String>,
 ) -> Result<(std::process::Command, Vec<String>)> {
-    command_with_images(out, options, selected, false, links)
+    command_with_images(out, options, selected, false, false, links)
 }
 
 fn command_with_images(
@@ -402,6 +446,7 @@ fn command_with_images(
     options: Options,
     (catalogue, piece): (&str, &str),
     images: bool,
+    worlds: bool,
     links: &Option<String>,
 ) -> Result<(std::process::Command, Vec<String>)> {
     admit(options.development, catalogue, piece)?;
@@ -419,13 +464,14 @@ fn command_with_images(
         None => None,
     };
     let directory = out.join(DIRECTORY);
-    let mut args = recipe(
+    let mut args = recipe_with_worlds(
         &text(directory.clone())?,
         catalogue::target(options.simulator),
         options.development,
         catalogue,
         piece,
         images,
+        worlds,
         generated.as_deref(),
     );
     Ok((
@@ -572,6 +618,7 @@ mod tests {
                 own,
                 observed: false,
                 images: false,
+                worlds: false,
                 links: None,
             };
             selected

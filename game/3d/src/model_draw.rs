@@ -240,6 +240,10 @@ fn register_pools(
     );
 }
 
+#[cfg(exact_baked_shaders)]
+pub(super) fn text(_: &Attached<()>, _text: &mut String) {}
+
+#[cfg(not(exact_baked_shaders))]
 pub(super) fn text(_: &Attached<()>, text: &mut String) {
     material_text(text);
 }
@@ -617,6 +621,10 @@ pub(super) mod animated {
         }
     }
 
+    #[cfg(exact_baked_shaders)]
+    pub(in crate::producer::models) fn text<M: Moving>(_a: &Attached<M>, _text: &mut String) {}
+
+    #[cfg(not(exact_baked_shaders))]
     pub(in crate::producer::models) fn text<M: Moving>(a: &Attached<M>, text: &mut String) {
         material_text(text);
         if let Some(motion) = a.motion.motion() {

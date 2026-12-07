@@ -6,6 +6,8 @@
 pub(crate) mod buffers;
 mod msaa;
 mod named;
+#[path = "zero_base.rs"]
+mod zero_base;
 
 pub(crate) use msaa::Msaa;
 
@@ -179,6 +181,7 @@ pub(crate) struct Gpu {
     pub(crate) transient: bool,
     pub(crate) has_lit_post: bool,
     msaa: Option<Box<Msaa>>,
+    pub(crate) zero_base: zero_base::ZeroBase,
     #[cfg(debug_assertions)]
     named_made: u64,
     #[cfg(debug_assertions)]
@@ -206,6 +209,7 @@ impl Gpu {
         let mut gpu = Gpu::new(generation, transient, self.target_format);
         gpu.newest = self.newest.max(generation);
         gpu.eager_pipelines = self.eager_pipelines;
+        gpu.zero_base.enabled = self.zero_base.enabled;
         gpu
     }
 
@@ -241,6 +245,7 @@ impl Gpu {
             transient,
             has_lit_post: false,
             msaa: None,
+            zero_base: zero_base::ZeroBase::new(cfg!(target_abi = "sim")),
             #[cfg(debug_assertions)]
             named_made: 0,
             #[cfg(debug_assertions)]
@@ -1166,11 +1171,14 @@ impl Gpu {
             w,
             made,
             pipelines,
+            producer: i,
+            zero_base: &self.zero_base,
             view,
             now,
             #[cfg(debug_assertions)]
             sampling_bind_comparisons: &self.sampling_bind_comparisons,
             bound: (false, None, None),
+            bound_zero: false,
         }
     }
 }
@@ -1195,6 +1203,8 @@ pub(crate) fn pipeline_sizes() -> (usize, usize) {
 pub(crate) struct Emit<'a> {
     w: &'a mut Writer,
     made: &'a Made,
+    producer: usize,
+    zero_base: &'a zero_base::ZeroBase,
     now: usize,
     view: u32,
     pipelines: &'a [MadePipeline],
@@ -1202,6 +1212,7 @@ pub(crate) struct Emit<'a> {
     sampling_bind_comparisons: &'a Cell<u64>,
     /// Whether the groups are set, and the pipeline and the geometry that are.
     bound: (bool, Option<u32>, Option<u32>),
+    bound_zero: bool,
 }
 
 impl Emit<'_> {
@@ -1261,8 +1272,31 @@ impl Emit<'_> {
                 Some(geometry)
             },
         );
-        for &(start, end) in spans {
-            let instances = Span { start, end };
+        for &(span_start, span_end) in spans {
+            let instances = if span_start > 0 {
+                if let Some(group) = self.zero_base.find(self.producer, span_start, span_end) {
+                    self.w.push(Command::SetBindGroup(0, group));
+                    self.bound_zero = true;
+                    Span {
+                        start: 0,
+                        end: span_end - span_start,
+                    }
+                } else {
+                    Span {
+                        start: span_start,
+                        end: span_end,
+                    }
+                }
+            } else {
+                if self.bound_zero {
+                    self.w.push(Command::SetBindGroup(0, core[self.now]));
+                    self.bound_zero = false;
+                }
+                Span {
+                    start: span_start,
+                    end: span_end,
+                }
+            };
             let (start, end) = (first, first + count);
             self.w.commands.push(match indexed {
                 true => Command::DrawIndexed(Span { start, end }, base, instances),

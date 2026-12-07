@@ -9,7 +9,185 @@ fn main() {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+fn bake_contract(target_name: &str, out: &std::path::Path) {
+    use exact_game_host::{Frame, FrameClock, HostTime, Made, ViewFacts, WallTime};
+    use exact_game_plant_life::contract_hud::{contract_producers, hosted_with_bundle};
+    use exact_game_plant_life::Args;
+    use exact_game_render_core::Renderer;
+    use exact_gpu_bake::{bake_game, shader_key, GameShaderLedger, GameTarget, ShaderRequest};
+    use exact_gpu_device::{Capabilities, Command as GpuCmd, VertexLayout};
+    use exact_gpu_manifest::sha256;
+    #[cfg(target_os = "macos")]
+    use exact_gpu_manifest::{MetalMathMode, MetalTarget};
+    use std::collections::BTreeMap;
+
+    #[cfg(target_os = "macos")]
+    let (caps, format, bake_target) = match target_name {
+        "ios-sim" => (
+            Capabilities(0),
+            exact_gpu_metal::WINDOW_FORMAT,
+            GameTarget::Metal(MetalTarget::IosSimulator, MetalMathMode::DefaultFast),
+        ),
+        "ios" => (
+            Capabilities::BASE_INSTANCE,
+            exact_gpu_metal::WINDOW_FORMAT,
+            GameTarget::Metal(MetalTarget::Ios, MetalMathMode::DefaultFast),
+        ),
+        "macos" => (
+            Capabilities::BASE_INSTANCE,
+            exact_gpu_metal::WINDOW_FORMAT,
+            GameTarget::Metal(MetalTarget::MacOs, MetalMathMode::DefaultFast),
+        ),
+        other => panic!("unsupported macOS contract bake target: {other}"),
+    };
+    #[cfg(target_os = "linux")]
+    let (caps, format, bake_target) = match target_name {
+        "vulkan" => (
+            Capabilities::BASE_INSTANCE,
+            exact_gpu_device::Format::Rgba8Srgb,
+            GameTarget::Vulkan(
+                exact_gpu_bake::SpirvValidator::open(
+                    std::env::var_os("EXACT_SPIRV_VAL").unwrap_or_else(|| "spirv-val".into()),
+                )
+                .expect("spirv-val"),
+            ),
+        ),
+        other => panic!("unsupported Linux contract bake target: {other}"),
+    };
+
+    let mut renderer = Renderer::for_post(caps, 1, 0);
+    renderer
+        .record_selections()
+        .expect("shader selection recording");
+    contract_producers(&mut renderer);
+    let table = renderer
+        .shader_table(|text| shader_key(text).expect("shader key"))
+        .expect("shader table");
+
+    let made = hosted_with_bundle(Args::default(), None)
+        .expect("hosted plant-life")
+        .into_made(None, WallTime(0))
+        .expect("into_made");
+    let Made::Ready { mut world, .. } = made else {
+        panic!("fresh world unexpectedly set save aside");
+    };
+    world
+        .shaders(format, 1, &mut |_| Ok(()))
+        .expect("bind format");
+    world
+        .view(ViewFacts {
+            points: [390.0, 844.0],
+            scale: 2.0,
+            safe: [0.0; 4],
+        })
+        .expect("attach view");
+
+    let mut modules: Vec<(String, Vec<Vec<VertexLayout>>)> = Vec::new();
+    let mut handles: BTreeMap<u32, usize> = BTreeMap::new();
+    for index in 0..8u64 {
+        let mut frame = Frame {
+            commands: Vec::new(),
+            bytes: Vec::new(),
+        };
+        let clock = FrameClock {
+            began: HostTime(index * 16_666_667),
+            target: HostTime((index + 1) * 16_666_667),
+            period: 16_666_667,
+        };
+        if index == 1 {
+            let _ = world.admit(exact_game_host::Input::Post {
+                at: clock.began,
+                text: "act",
+            });
+        } else if index == 2 {
+            let _ = world.admit(exact_game_host::Input::Post {
+                at: clock.began,
+                text: "water",
+            });
+        } else if index == 3 {
+            let _ = world.admit(exact_game_host::Input::Post {
+                at: clock.began,
+                text: "away 3600",
+            });
+        } else if index == 4 {
+            let _ = world.admit(exact_game_host::Input::Post {
+                at: clock.began,
+                text: "look 1",
+            });
+        } else if index == 5 {
+            let _ = world.admit(exact_game_host::Input::Post {
+                at: clock.began,
+                text: "look 2",
+            });
+        } else if index == 6 {
+            let _ = world.admit(exact_game_host::Input::Post {
+                at: clock.began,
+                text: "look 3",
+            });
+        }
+        let _ = world.frame(clock, &mut frame).expect("frame");
+        for cmd in &frame.commands {
+            match cmd {
+                GpuCmd::CreateShaderModule(handle, code, _) => {
+                    let bytes = &frame.bytes[code.offset as usize..][..code.length as usize];
+                    let text = String::from_utf8(bytes.to_vec()).expect("utf8 wgsl");
+                    handles.insert(handle.index, modules.len());
+                    modules.push((text, Vec::new()));
+                }
+                GpuCmd::CreateRenderPipeline(_, desc) => {
+                    if let Some(&idx) = handles.get(&desc.shader.index) {
+                        let layouts = &mut modules[idx].1;
+                        if !layouts.contains(&desc.vertices) {
+                            layouts.push(desc.vertices.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let mut ledger = Vec::new();
+    for (text, layouts) in &modules {
+        for vertices in layouts {
+            ledger.push(ShaderRequest {
+                source_sha256: sha256(text.as_bytes()),
+                wgsl: text,
+                vertices,
+            });
+        }
+    }
+    let game_ledger: GameShaderLedger<'_> = [("plant-life", ledger)].into();
+    let manifest = bake_game(&game_ledger, "plant-life", &bake_target).expect("bake_game");
+    let mut bundle = table.encode();
+    bundle.extend_from_slice(&manifest);
+    if let Some(parent) = out.parent() {
+        std::fs::create_dir_all(parent).expect("create shader output dir");
+    }
+    std::fs::write(out, &bundle).expect("write contract shader bundle");
+    eprintln!(
+        "baked contract plant-life ({target_name}): {} modules ({} layouts) -> {} ({} bytes)",
+        modules.len(),
+        modules.iter().map(|(_, l)| l.len()).sum::<usize>(),
+        out.display(),
+        bundle.len()
+    );
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--contract") {
+        let target_name = args
+            .get(2)
+            .expect("usage: bake_shaders --contract <target> <out>");
+        let out = std::path::PathBuf::from(
+            args.get(3)
+                .expect("usage: bake_shaders --contract <target> <out>"),
+        );
+        bake_contract(target_name, &out);
+        return;
+    }
     use exact_game_core::{
         data, Inbound, InputEvent, InputKind, Player, Settings, Sim, Size, View, ViewId,
     };

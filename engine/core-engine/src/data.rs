@@ -563,6 +563,8 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             None
         };
+        #[cfg(exact_core_no_std)]
+        let live_now = None;
         #[cfg(not(exact_core_no_std))]
         let arrival = live_now.and_then(|t| Arrival::try_from(t).ok());
         #[cfg(not(exact_core_no_std))]
