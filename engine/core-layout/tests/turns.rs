@@ -569,13 +569,69 @@ fn a_long_ascii_run_keeps_one_grapheme_table() {
                 .sum::<usize>(),
             scalars
         );
-        // Graphemes, shaping clusters, line-break projection, and both trim arrays.
-        // On 64-bit hosts the advance prefix has the same allocation size.
-        let expected = 5 + usize::from(std::mem::size_of::<usize>() == std::mem::size_of::<f64>());
+        // Graphemes and line-break projection (`trim_start`/`trim_end` are `u32`
+        // and 1-to-1 LTR runs omit their cluster map). On 64-bit hosts the
+        // advance prefix has the same allocation size.
+        let expected = 2 + usize::from(std::mem::size_of::<usize>() == std::mem::size_of::<f64>());
         assert_eq!(tables, expected, "{bytes}-byte allocations");
         println!(
             "{scalars} scalars, {tables} allocations of {bytes} bytes, {} ns",
             start.elapsed().as_nanos()
         );
     }
+}
+
+#[test]
+fn set_text_runs_rolls_back_and_commits_whole() {
+    use exact_core::{
+        layout_seam::{LayoutDriver, LayoutKind, OwnedTextRun},
+        style_ir::TextFace,
+        CoreFault, SlotId,
+    };
+    let mut driver = Stage::new().driver;
+    let slot = SlotId::initial(99);
+    let style = exact_core::style_ir::ComputedStyle::default();
+    driver.begin();
+    while !driver
+        .mount(slot, None, LayoutKind::Text, &style, "hello", None)
+        .unwrap()
+    {}
+    while !driver.commit_step(&mut Budget::new(1)) {}
+    let before = driver.state_text();
+
+    let runs = vec![OwnedTextRun {
+        text: "hello".into(),
+        size: 20.,
+        weight: 700,
+        face: TextFace::default(),
+        leading: None,
+        letter_spacing: 0.,
+    }]
+    .into_boxed_slice();
+    driver.begin();
+    driver.set_text_runs(slot, Some(runs.clone())).unwrap();
+    assert_eq!(
+        driver.set_text_runs(
+            slot,
+            Some(
+                vec![OwnedTextRun {
+                    text: "bad".into(),
+                    size: 0.,
+                    weight: 400,
+                    face: TextFace::default(),
+                    leading: None,
+                    letter_spacing: 0.,
+                }]
+                .into_boxed_slice()
+            )
+        ),
+        Err(CoreFault::MalformedStyle)
+    );
+    while driver.rollback_step(&mut Budget::new(1)).is_none() {}
+    assert_eq!(driver.state_text(), before);
+
+    driver.begin();
+    driver.set_text_runs(slot, Some(runs)).unwrap();
+    while !driver.commit_step(&mut Budget::new(1)) {}
+    assert_ne!(driver.state_text(), before);
 }

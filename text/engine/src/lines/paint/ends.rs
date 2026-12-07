@@ -25,7 +25,7 @@ impl PaintJob {
     /// (CSS Text 3 §4.1.3). The place stays on the line only where that
     /// space fits, so the measure counts the space and the painted line
     /// does not. A paragraph without empty or positioned inlines needs no backward walk.
-    pub(super) fn find_ends(&mut self, p: &Prepared) -> bool {
+    pub(super) fn find_ends(&mut self, p: PreparedRef<'_>) -> bool {
         let cells = &p.flow.cells;
         let placed = p.flow.has_place;
         loop {
@@ -39,7 +39,7 @@ impl PaintJob {
                 // white space and places, however they alternate.
                 Some(Ends::Content { stepped }) => {
                     let read = placed && self.fit_end > self.first;
-                    let place = read && cells[self.fit_end - 1].kind.place();
+                    let place = read && cells[self.fit_end - 1].is_place();
                     #[cfg(test)]
                     {
                         self.end_reads[0] += usize::from(read);
@@ -49,7 +49,7 @@ impl PaintJob {
                         self.ends = Some(Ends::Content { stepped: true });
                     } else if stepped {
                         // Past a place, white space before it trails too.
-                        let trimmed = p.trim_end[self.fit_end].max(self.first);
+                        let trimmed = p.trim_end_at(self.fit_end).max(self.first);
                         self.space |= trimmed < self.fit_end;
                         self.fit_end = trimmed;
                         self.ends = Some(Ends::Content { stepped: false });
@@ -67,8 +67,8 @@ impl PaintJob {
                 Some(Ends::Places) => {
                     let read = placed && self.places > self.first;
                     let trails = read && {
-                        let c = &cells[self.places - 1];
-                        c.kind.place() || matches!(c.ch, ' ' | '\t')
+                        let c = cells[self.places - 1];
+                        c.is_place() || matches!(c.ch(), ' ' | '\t')
                     };
                     #[cfg(test)]
                     {
@@ -86,7 +86,7 @@ impl PaintJob {
                 // A soft hyphen taken at the line's end shows its hyphen
                 // past trailing paint positions, which have no text.
                 Some(Ends::Hyphen { last }) => {
-                    let ends_paragraph = self.b.byte >= p.flow.text.len();
+                    let ends_paragraph = self.b.byte() >= p.flow.text.len();
                     let read = !ends_paragraph
                         && p.flow.has_paint_positions
                         && p.settings.applies(PlaceRule::SoftHyphen)
@@ -95,10 +95,11 @@ impl PaintJob {
                     {
                         self.end_reads[2] += usize::from(read);
                     }
-                    if read && cells[last - 1].kind.outside_line_breaking() {
+                    if read && cells[last - 1].is_outside_line_breaking() {
                         self.ends = Some(Ends::Hyphen { last: last - 1 });
                     } else {
-                        if !ends_paragraph && last > self.start && cells[last - 1].ch == '\u{ad}' {
+                        if !ends_paragraph && last > self.start && cells[last - 1].ch() == '\u{ad}'
+                        {
                             self.hyphen_end = Some(p.flow.byte(last));
                         }
                         self.found_ends(p);
@@ -115,16 +116,16 @@ impl PaintJob {
     /// positions in its content where no white space stands before them
     /// and no hyphen is drawn there, so an inline box around one has a
     /// piece there.
-    fn found_ends(&mut self, p: &Prepared) {
+    fn found_ends(&mut self, p: PreparedRef<'_>) {
         self.ends = None;
         if !self.space && self.hyphen_end.is_none() {
-            self.fit_end = p.trim_end[self.end].max(self.first);
+            self.fit_end = p.trim_end_at(self.end).max(self.first);
         }
         let leading_and_trailing = p.styles[0].white_space == WhiteSpace::BreakSpaces
             && self.fit_end > self.first
-            && p.flow.cells[self.first].ch == ' '
-            && p.flow.cells[self.fit_end - 1].ch == ' ';
-        self.skipped_space = if p.bases[self.start] == 1 && !leading_and_trailing {
+            && p.flow.cells[self.first].ch() == ' '
+            && p.flow.cells[self.fit_end - 1].ch() == ' ';
+        self.skipped_space = if p.base_at(self.start) == 1 && !leading_and_trailing {
             self.first
         } else {
             self.fit_end.saturating_sub(1)
@@ -173,9 +174,15 @@ mod tests {
             let cells = 1 + 2 * groups;
             assert_eq!(p.flow.cells.len(), cells);
             let paint = || {
-                let mut job =
-                    PaintJob::new(&p, 0, *p.breaks.last().unwrap(), LayoutUnit::ZERO, 0., 1e6);
-                while job.find_ends(&p) {}
+                let mut job = PaintJob::new(
+                    p.as_ref(),
+                    0,
+                    *p.breaks.last().unwrap(),
+                    LayoutUnit::ZERO,
+                    0.,
+                    1e6,
+                );
+                while job.find_ends(p.as_ref()) {}
                 job
             };
             let job = paint();
@@ -253,20 +260,22 @@ mod tests {
             let b = *p
                 .breaks
                 .iter()
-                .find(|b| p.flow.index(b.byte) == end)
+                .find(|b| p.flow.index(b.byte()) == end)
                 .expect("a break after the places");
             (p, b)
         };
         // The cells each walk read, the most any call read, and the steps.
-        let run = |p: &Prepared, b: CssBreak, whole: Option<usize>| {
-            let mut job = PaintJob::new(p, 0, b, LayoutUnit::ZERO, 0., 1e6);
+        let run = |p: &Prepared, b: BreakPoint, whole: Option<usize>| {
+            let mut job = PaintJob::new(p.as_ref(), 0, b, LayoutUnit::ZERO, 0., 1e6);
             assert_eq!(job.end_reads, [0; 3], "a cell read before the first charge");
             job.whole_walk = whole;
             let mut shaper = DeterministicShaper { em: 1. };
             let mut widest = 0;
             loop {
                 let (reads, steps) = (job.end_reads.iter().sum::<usize>(), job.steps);
-                let done = job.poll(p, &mut shaper, &mut Budget::new(1)).is_ready();
+                let done = job
+                    .poll(p.as_ref(), &mut shaper, &mut Budget::new(1))
+                    .is_ready();
                 widest = widest.max(job.end_reads.iter().sum::<usize>() - reads);
                 assert!(job.steps - steps <= STEPS_PER_CHARGE);
                 if done {
@@ -277,7 +286,7 @@ mod tests {
         for n in [512usize, 4096] {
             for walk in 0..3 {
                 let (mut p, b) = worst(walk, n, true, false);
-                let cells = p.flow.index(b.byte);
+                let cells = p.flow.index(b.byte());
                 let (reads, widest, steps) = run(&p, b, None);
                 assert!(
                     reads[walk] >= n,
@@ -297,8 +306,9 @@ mod tests {
                 assert!(whole > STEPS_PER_CHARGE, "walk {walk}: {whole} unrefused");
                 // Every cell read is a step: the same line read by no walk
                 // takes that many fewer.
-                p.flow.has_place = false;
-                p.flow.has_paint_positions = false;
+                let core = alloc::rc::Rc::make_mut(&mut p.core);
+                core.flow.has_place = false;
+                core.flow.has_paint_positions = false;
                 let (none, _, unwalked) = run(&p, b, None);
                 assert_eq!(none, [0; 3]);
                 if walk == 0 {
@@ -311,8 +321,9 @@ mod tests {
                 let (mut p, b) = worst(walk, n, false, false);
                 assert_eq!(run(&p, b, None).0, [0; 3]);
                 // Seed: a paragraph with no place walked as one that has one.
-                p.flow.has_place = true;
-                p.flow.has_paint_positions = true;
+                let core = alloc::rc::Rc::make_mut(&mut p.core);
+                core.flow.has_place = true;
+                core.flow.has_paint_positions = true;
                 assert!(run(&p, b, None).0.iter().sum::<usize>() > 0);
             }
             let (p, b) = worst(2, n, false, true);

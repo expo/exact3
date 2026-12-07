@@ -1,7 +1,7 @@
 //! A session's font catalogue over Core Text: a `FontId` is a face's index
 //! and a CSS pixel size, and a face Core Text substitutes joins the catalogue
 //! by its PostScript name.
-use crate::ffi::*;
+use crate::{certify::FaceCert, ffi::*};
 use exact_layout::{FontId, FontMetrics, Lang};
 use std::collections::HashMap;
 
@@ -9,11 +9,15 @@ struct Face {
     name: String,
     /// Any size of the face; other sizes are copies of it.
     font: CtFont,
+    /// Cached OpenType table certification & glyph overhang flags for this face.
+    cert: Option<FaceCert>,
 }
 
 pub struct Fonts {
     faces: Vec<Face>,
     sized: HashMap<FontId, CtFont>,
+    /// Cached metrics per sized `FontId`.
+    metrics_cache: HashMap<FontId, FontMetrics>,
     /// The fonts Core Text has reported for runs, by address.
     met: HashMap<usize, (CtFont, FontId)>,
     langs: Vec<(String, CfString)>,
@@ -31,8 +35,13 @@ impl Fonts {
         let font = CtFont::system(16.);
         let name = font.postscript_name();
         Self {
-            faces: vec![Face { name, font }],
+            faces: vec![Face {
+                name,
+                font,
+                cert: None,
+            }],
             sized: HashMap::new(),
+            metrics_cache: HashMap::new(),
             met: HashMap::new(),
             langs: vec![],
         }
@@ -100,12 +109,27 @@ impl Fonts {
         id
     }
     fn push(&mut self, name: String, font: CtFont) -> FontId {
-        self.faces.push(Face { name, font });
+        self.faces.push(Face {
+            name,
+            font,
+            cert: None,
+        });
         FontId(self.faces.len() as u32 - 1)
     }
+    /// Returns the face's cached certification state alongside a `CtFont` handle
+    /// for lazy glyph overhang queries.
+    pub(crate) fn face_cert(&mut self, id: FontId) -> (&mut FaceCert, &CtFont) {
+        let face = &mut self.faces[id.0 as usize];
+        let font = &face.font;
+        let cert = face.cert.get_or_insert_with(|| FaceCert::analyze(font));
+        (cert, font)
+    }
     pub fn metrics(&mut self, id: FontId) -> FontMetrics {
+        if let Some(&cached) = self.metrics_cache.get(&id) {
+            return cached;
+        }
         let [ascent, descent, leading, x_height] = self.font(id).metrics();
-        FontMetrics {
+        let metrics = FontMetrics {
             ascent: ascent as f32,
             descent: descent as f32,
             line_gap: leading as f32,
@@ -113,6 +137,8 @@ impl Fonts {
             alphabetic_baseline: 0.,
             ideographic_baseline: -descent as f32,
             hanging_baseline: ascent as f32,
-        }
+        };
+        self.metrics_cache.insert(id, metrics);
+        metrics
     }
 }

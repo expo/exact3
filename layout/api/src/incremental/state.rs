@@ -49,6 +49,7 @@ impl LayoutJob {
             last_layout_used_cold: _, // Non-owning hint for lazy cache seeding from accepted.
             cancellations: _,
             shaping,
+            inline_cache: _, // Non-owning epoch/version-keyed plain-text PreparedCore LRU cache.
             any_patched_descendant: _, // Conservative hint: false implies no observed node has has_patched_descendant.
         } = state;
         let mut out = format!("session {session} generation {generation}\n");

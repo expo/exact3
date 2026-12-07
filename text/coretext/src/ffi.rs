@@ -52,7 +52,7 @@
 pub mod sys;
 use std::{ffi::c_void, marker::PhantomData, mem::ManuallyDrop, ops::Deref, ptr::NonNull};
 use sys::*;
-pub use sys::{CFIndex, CFRange, CFTypeRef, CGGlyph, CGPoint, CGSize};
+pub use sys::{CFIndex, CFRange, CFTypeRef, CGGlyph, CGPoint, CGRect, CGSize};
 
 /// A live object of any type, borrowed from its owner for `'a`.
 #[derive(Clone, Copy)]
@@ -139,6 +139,10 @@ handle!(
 handle!(
     /// A `CFArray`.
     CfArray
+);
+handle!(
+    /// A `CFData`.
+    CfData
 );
 handle!(
     /// A `CFDictionary` whose keys and values it retains.
@@ -244,6 +248,22 @@ impl CfArray {
             ))
         }
         .expect("an array")
+    }
+}
+
+impl CfData {
+    /// The bytes held by the `CFData`, alive for the handle's lifetime.
+    pub fn bytes(&self) -> &[u8] {
+        // SAFETY: the handle is a live `CFData`; `CFDataGetBytePtr` returns a valid pointer
+        // to `CFDataGetLength` bytes while the handle lives (or null when length is zero).
+        unsafe {
+            let len = CFDataGetLength(self.0.as_ptr()).max(0) as usize;
+            if len == 0 {
+                &[]
+            } else {
+                std::slice::from_raw_parts(CFDataGetBytePtr(self.0.as_ptr()), len)
+            }
+        }
     }
 }
 
@@ -470,6 +490,60 @@ impl CtFont {
     /// The object's address, which is its own while a handle holds it.
     pub fn address(&self) -> usize {
         self.0.as_ptr() as usize
+    }
+    /// Whether the face contains an OpenType/AAT font table with `tag`.
+    pub fn has_table(&self, tag: [u8; 4]) -> bool {
+        // SAFETY: the handle is a live font.
+        unsafe { CTFontHasTable(self.0.as_ptr(), u32::from_be_bytes(tag)) }
+    }
+    /// Copies the raw font table bytes for `tag`, if present on the face.
+    pub fn table(&self, tag: [u8; 4]) -> Option<CfData> {
+        // SAFETY: the handle is a live font; the returned `CFData` is owned or null.
+        unsafe {
+            CfData::own(CTFontCopyTable(
+                self.0.as_ptr(),
+                u32::from_be_bytes(tag),
+                kCTFontTableOptionNoOptions,
+            ))
+        }
+    }
+    /// Returns every 4-byte font table tag exposed by Core Text for this face.
+    pub fn table_tags(&self) -> Vec<[u8; 4]> {
+        // SAFETY: the handle is a live font; `CTFontCopyAvailableTables` returns an owned
+        // `CFArray` of unboxed `CTFontTableTag` values cast to pointers, or null.
+        unsafe {
+            let Some(array) = CfArray::own(CTFontCopyAvailableTables(
+                self.0.as_ptr(),
+                kCTFontTableOptionNoOptions,
+            )) else {
+                return vec![];
+            };
+            let count = CFArrayGetCount(array.0.as_ptr()).max(0);
+            let mut tags = Vec::with_capacity(count as usize);
+            for i in 0..count {
+                let raw = CFArrayGetValueAtIndex(array.0.as_ptr(), i) as usize as u32;
+                tags.push(raw.to_be_bytes());
+            }
+            tags
+        }
+    }
+    /// Computes the horizontal glyph bounding rectangles for `glyphs`.
+    pub fn bounding_rects(&self, glyphs: &[CGGlyph]) -> Vec<CGRect> {
+        if glyphs.is_empty() {
+            return vec![];
+        }
+        let mut rects = vec![CGRect::default(); glyphs.len()];
+        // SAFETY: the handle is a live font, `glyphs` and `rects` have equal length `glyphs.len()`.
+        unsafe {
+            CTFontGetBoundingRectsForGlyphs(
+                self.0.as_ptr(),
+                kCTFontOrientationDefault,
+                glyphs.as_ptr(),
+                rects.as_mut_ptr(),
+                glyphs.len() as CFIndex,
+            );
+        }
+        rects
     }
 }
 impl Clone for CtFont {

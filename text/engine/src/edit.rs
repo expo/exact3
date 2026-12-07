@@ -66,7 +66,7 @@ fn restart(p: &Prepared, byte: usize) -> Option<Restart> {
         return None;
     }
     let i = p.flow.index(byte);
-    let next = p.flow.cells[i].ch;
+    let next = p.flow.cells[i].ch();
     if !matches!(
         bidi_class(next),
         BidiClass::R | BidiClass::L | BidiClass::AL
@@ -74,7 +74,8 @@ fn restart(p: &Prepared, byte: usize) -> Option<Restart> {
     {
         return None;
     }
-    let cps = &p.bidi.checkpoints;
+    let edit = p.edit.as_ref()?;
+    let cps = &edit.checkpoints;
     let cp = cps.get(cps.partition_point(|c| c.byte <= byte).checked_sub(1)?)?;
     if !p.flow.text[cp.byte..byte].chars().all(|c| c == ' ') {
         return None;
@@ -83,7 +84,7 @@ fn restart(p: &Prepared, byte: usize) -> Option<Restart> {
     if !p.runs[j].safe_at(byte) || byte > p.itemization.committed_through {
         return None;
     }
-    let b = p.breaks.binary_search_by_key(&byte, |b| b.byte).ok()?;
+    let b = p.breaks.binary_search_by_key(&byte, |b| b.byte()).ok()?;
     let stack = |mut current: Option<usize>| {
         let mut stack = vec![];
         while let Some(j) = current {
@@ -93,23 +94,24 @@ fn restart(p: &Prepared, byte: usize) -> Option<Restart> {
         stack.reverse();
         stack
     };
-    let boxes = stack(p.itemization.contexts[i - 1])
+    let boxes = stack(p.itemization.context(i - 1))
         .into_iter()
-        .zip(stack(p.itemization.contexts[i]))
+        .zip(stack(p.itemization.context(i)))
         .take_while(|(a, b)| a == b)
         .map(|(j, _)| {
             let b = &p.itemization.boxes[j];
             (b.node, b.direction, b.align, b.style, b.culled)
         })
         .collect();
+    let (breaker, after_lookahead) = edit.break_states[b];
     Some(Restart {
         boxes,
         bidi: cp.clone(),
-        after_lookahead: p.breaks[b].after_lookahead,
-        breaker: p.breaks[b].state,
+        after_lookahead,
+        breaker,
         next_script: script(next),
-        previous_level: p.bidi.levels[i - 1],
-        next_level: p.bidi.levels[i],
+        previous_level: p.bidi.level(i - 1),
+        next_level: p.bidi.level(i),
     })
 }
 #[derive(Clone)]
@@ -201,7 +203,7 @@ impl ParagraphState {
         shaper: &mut dyn Shaper,
         exclusions: Option<&Exclusions<'_>>,
     ) -> Result<Self, LayoutRefusal> {
-        let p = Rc::new(Prepared::new(items, &styles, settings, shaper)?);
+        let p = Rc::new(Prepared::new_editable(items, &styles, settings, shaper)?);
         let lines = p.layout(shaper, exclusions);
         let cache = lines
             .iter()
@@ -237,7 +239,7 @@ impl ParagraphState {
             } else {
                 items.push_text(&self.text, 0, 0)
             }
-            let p = Rc::new(Prepared::prepare(
+            let p = Rc::new(Prepared::prepare_editable(
                 &items,
                 &self.styles,
                 self.settings.clone(),
@@ -277,17 +279,21 @@ impl ParagraphState {
         };
         let l = &self.lines[line];
         let p = &c.artifacts;
-        let base = p.flow.cells[p.flow.index(c.local.start)].source.start;
+        let base = p.flow.source_start(p.flow.index(c.local.start));
         let local = byte.saturating_sub(l.source.start) + base;
-        let after = p
-            .flow
-            .cells
-            .partition_point(|cell| cell.source.end <= local);
+        let mut lo = 0usize;
+        let mut hi = p.flow.cells.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if p.flow.source_end(mid) <= local {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        let after = lo;
         let mut i = after.min(p.flow.cells.len() - 1);
-        if left
-            && after > 0
-            && (after == p.flow.cells.len() || p.flow.cells[i].source.start == local)
-        {
+        if left && after > 0 && (after == p.flow.cells.len() || p.flow.source_start(i) == local) {
             i = after - 1;
         }
         let j = p
@@ -295,9 +301,9 @@ impl ParagraphState {
             .partition_point(|r| r.run.bytes.end <= p.flow.byte(i));
         let letter = |i: usize| {
             matches!(
-                bidi_class(p.flow.cells[i].ch),
+                bidi_class(p.flow.cells[i].ch()),
                 BidiClass::AL | BidiClass::R | BidiClass::NSM
-            ) || p.flow.cells[i].ch == '\u{200d}'
+            ) || p.flow.cells[i].ch() == '\u{200d}'
         };
         if let Some(r) = p
             .runs
@@ -314,15 +320,15 @@ impl ParagraphState {
                 }
             }
         }
-        let k = p.cluster_starts.partition_point(|&n| n <= p.flow.byte(i));
+        let cluster_starts = &p.edit.as_ref().expect("editable paragraph").cluster_starts;
+        let cell_byte = p.flow.byte(i) as u32;
+        let k = cluster_starts.partition_point(|&n| n <= cell_byte);
         let edge = if left {
-            p.flow.cells[p.flow.index(p.cluster_starts[k - 1])]
-                .source
-                .start
+            p.flow
+                .source_start(p.flow.index(cluster_starts[k - 1] as usize))
         } else {
-            p.flow.cells[p.flow.index(p.cluster_starts[k]) - 1]
-                .source
-                .end
+            p.flow
+                .source_end(p.flow.index(cluster_starts[k] as usize) - 1)
         };
         shifted(l.source.start, edge as isize - base as isize)
     }
@@ -453,7 +459,7 @@ impl ParagraphState {
                 Items::plain(slice)
             };
             let p = Rc::new(
-                Prepared::prepare(
+                Prepared::prepare_editable(
                     &items,
                     &self.styles,
                     self.settings.clone(),

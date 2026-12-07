@@ -2,10 +2,34 @@
 use super::*;
 use alloc::rc::Rc;
 
+/// One styled run inside a multi-run Tier-1 `TextRequest` (LLP 1186.005 D1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextRunSpan<'a> {
+    pub text: &'a str,
+    pub size: f32,
+    pub weight: u16,
+    pub face: crate::style_ir::TextFace,
+    pub leading: Option<f32>,
+    pub letter_spacing: f32,
+}
+
+/// Owned styled run stored on a multi-run Tier-1 measured leaf (LLP 1186.005 D1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnedTextRun {
+    pub text: alloc::string::String,
+    pub size: f32,
+    pub weight: u16,
+    pub face: crate::style_ir::TextFace,
+    pub leading: Option<f32>,
+    pub letter_spacing: f32,
+}
+
 /// What a point-space host measures: the text, its resolved style and the offered width,
-/// infinite for an unwrapped measurement.
+/// infinite for an unwrapped measurement. When `runs` is non-empty, each entry carries an
+/// inline run's text and style override over the paragraph defaults.
 pub struct TextRequest<'a> {
     pub text: &'a str,
+    pub runs: &'a [TextRunSpan<'a>],
     pub size: f32,
     pub weight: u16,
     pub direction: Direction,
@@ -64,8 +88,23 @@ impl PlatformText {
         min_content: bool,
     ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault> {
         let size = font.size;
+        let run_spans: alloc::vec::Vec<TextRunSpan<'_>> = match font.runs {
+            Some(runs) if !runs.is_empty() => runs
+                .iter()
+                .map(|r| TextRunSpan {
+                    text: r.text.as_str(),
+                    size: r.size,
+                    weight: r.weight,
+                    face: r.face,
+                    leading: r.leading,
+                    letter_spacing: r.letter_spacing,
+                })
+                .collect(),
+            _ => alloc::vec::Vec::new(),
+        };
         let p = (self.0)(&TextRequest {
             text,
+            runs: &run_spans,
             size: size.points(),
             weight: size.weight,
             direction: size.direction,

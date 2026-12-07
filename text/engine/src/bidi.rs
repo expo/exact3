@@ -67,6 +67,31 @@ pub struct VisualLine {
     pub order: Vec<usize>,
 }
 impl Paragraph {
+    /// Returns the resolved embedding level for cell `i`, supporting compacted
+    /// uniform-LTR paragraphs where `levels` is omitted.
+    #[inline]
+    pub fn level(&self, i: usize) -> Option<u8> {
+        if self.levels.is_empty() {
+            Some(self.base)
+        } else {
+            self.levels.get(i).copied().flatten()
+        }
+    }
+
+    /// Compacts retained bidi arrays after itemization: drops `classes` (unused
+    /// after resolution) and `checkpoints` (unless editable), and omits `levels`
+    /// and `original` when every cell has uniform LTR level 0 with no mixed base.
+    pub(crate) fn compact(&mut self, keep_checkpoints: bool, uniform_ltr_base: bool) {
+        self.classes = Vec::new();
+        if !keep_checkpoints {
+            self.checkpoints = Vec::new();
+        }
+        if uniform_ltr_base && self.base == 0 && self.levels.iter().all(|&l| l == Some(0)) {
+            self.levels = Vec::new();
+            self.original = Vec::new();
+        }
+    }
+
     pub fn line(&self, range: Range<usize>) -> VisualLine {
         self.line_with_base(range, self.base)
     }
@@ -175,6 +200,19 @@ impl VisualOrder {
         let levels = &mut self.result.levels;
         let order = &mut self.result.order;
         match self.phase {
+            Reset if paragraph.levels.is_empty() && self.base == 0 => {
+                // Compacted uniform-LTR paragraph: every cell has level 0.
+                while self.cursor > 0 {
+                    let i = self.range.start + self.cursor - 1;
+                    let mut level = Some(0);
+                    if let Some((_, resolved)) = self.hyphen.filter(|&(cell, _)| cell == i) {
+                        level = Some(resolved);
+                    }
+                    self.cursor -= 1;
+                    levels.push(level);
+                }
+                self.phase = Gather;
+            }
             Reset if self.cursor > 0 => {
                 let i = self.range.start + self.cursor - 1;
                 let mut level = paragraph.levels[i];

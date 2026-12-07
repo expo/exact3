@@ -161,8 +161,8 @@ impl Mutants {
             let mut mutant = lines.to_vec();
             let next = flow.index(to);
             (mutant[at].bytes.end, mutant[at + 1].bytes.start) = (to, to);
-            mutant[at].source.end = flow.cells[next - 1].source.end;
-            mutant[at + 1].source.start = flow.cells[next].source.start;
+            mutant[at].source.end = flow.source(next - 1).end;
+            mutant[at + 1].source.start = flow.source(next).start;
             // The cells the boundary crossed, and whether any has a glyph.
             let crossed = to.min(end)..to.max(end);
             let drawn = lines[at..at + 2].iter().flat_map(|line| &line.glyphs);

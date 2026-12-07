@@ -127,6 +127,7 @@ impl CoreLayoutDriver {
         }
         self.clear_intrinsic(id);
         self.clear_reservation(id);
+        self.clear_text_runs(id);
         let captions = self.take_captions(id);
         if self.txn_active {
             self.undo.push(DriverUndo::Remove {

@@ -41,6 +41,7 @@ mod content_alignment;
 mod flow;
 mod geometry;
 mod inline;
+mod inline_cache;
 mod line_output;
 mod lookahead;
 #[cfg(all(test, debug_assertions))]
@@ -284,6 +285,7 @@ pub(crate) struct MeasuredBlockFrame {
     metrics: Metrics,
     phase: Phase,
     index: usize,
+    inline_run_index: u32,
     /// A block-level box in flow stands before the walk's position.
     after_block: bool,
     child: Option<Box<Child>>,
@@ -440,6 +442,7 @@ impl MeasuredBlockFrame {
             metrics: Metrics::default(),
             phase: Phase::Init,
             index: 0,
+            inline_run_index: 0,
             after_block: false,
             child: None,
             paragraph: None,

@@ -4,7 +4,7 @@ use super::*;
 use crate::no_std_prelude::*;
 use crate::{
     grapheme,
-    items::{Flow, ItemKind},
+    items::Flow,
     whitespace::{self, wraps},
 };
 use exact_layout::{
@@ -152,9 +152,9 @@ async fn restore_breaks(
             .zip(&original[visited..at])
         {
             charge!(work);
-            if cell.kind == ItemKind::ForcedBreak {
+            if cell.is_forced_break() {
                 follows_text = false;
-            } else if cell.ch != ' '
+            } else if cell.ch() != ' '
                 || break_spaces
                     && !follows_text
                     && flow.opening_decorations_at(byte).any(|decorated| decorated)
@@ -166,7 +166,7 @@ async fn restore_breaks(
         // Where the cells left out before this break begin: the end of the
         // visible cell before it.
         let before = match at.checked_sub(1) {
-            Some(previous) => original[previous] + visible.cells[previous].ch.len_utf8(),
+            Some(previous) => original[previous] + visible.cells[previous].ch().len_utf8(),
             None => 0,
         };
         let mut both_sides = None;
@@ -187,7 +187,7 @@ async fn restore_breaks(
             }
             let wraps = |previous: usize| {
                 b.kind != BreakKind::End
-                    || whitespace::wraps(styles[visible.cells[previous].style].white_space)
+                    || whitespace::wraps(styles[visible.style(previous)].white_space)
             };
             // An empty inline box before a place holds the opportunity
             // after itself: the place after it starts the next line.
@@ -195,16 +195,16 @@ async fn restore_breaks(
             let mut split_group = false;
             for c in places.unwrap_or_default() {
                 charge!(work);
-                if !c.kind.place() {
+                if !c.is_place() {
                     empty = true;
                 } else if empty
                     && after_empty.is_none()
                     && (!place || separated && b.kind == BreakKind::Soft)
                 {
-                    after_empty = Some(c.byte);
+                    after_empty = Some(c.byte());
                     split_group = place;
                 }
-                place |= c.kind.place();
+                place |= c.is_place();
             }
             if both && at.checked_sub(1).is_some_and(wraps) && place {
                 let kind = match b.kind {
@@ -220,9 +220,9 @@ async fn restore_breaks(
                     && after_empty.is_none_or(|byte| {
                         !flow.opens_inline_at(byte) || flow.resumes_outer_text_at(b.byte)
                     })
-                    && visible.cells.get(at).is_some_and(|cell| cell.ch == ' ')
-                    && visible.cells[at - 1].ch == ' '
-                    && styles[visible.cells[at - 1].style].white_space == WhiteSpace::BreakSpaces;
+                    && visible.cells.get(at).is_some_and(|cell| cell.ch() == ' ')
+                    && visible.cells[at - 1].ch() == ' '
+                    && styles[visible.style(at - 1)].white_space == WhiteSpace::BreakSpaces;
                 match after_empty {
                     Some(byte) if (b.kind == BreakKind::Soft || !end_stays) && !between_spaces => {
                         if split_group {
@@ -287,35 +287,37 @@ async fn project_break_input(
         #[cfg(test)]
         cells_visited: 0,
     };
-    let space = |cell: &crate::items::Cell| matches!(cell.ch, ' ' | '\t');
+    let space = |cell: &crate::items::Cell| matches!(cell.ch(), ' ' | '\t');
     // The first place since the last retained cell.
     let mut place = None;
-    for cell in &flow.cells {
+    for (ci, cell) in flow.cells.iter().enumerate() {
         charge!(work);
         #[cfg(test)]
         {
             input.cells_visited += 1;
         }
-        if !cell.kind.outside_line_breaking() {
+        if !cell.is_outside_line_breaking() {
             if let (Some(byte), Some(previous)) = (place.take(), input.visible.cells.last()) {
+                let prev_style = input.visible.style(input.visible.cells.len() - 1);
                 if space(previous)
-                    && (space(cell) && styles[previous.style].white_space == WhiteSpace::PreWrap
+                    && (space(cell) && styles[prev_style].white_space == WhiteSpace::PreWrap
                         || newline
-                            && cell.kind == ItemKind::ForcedBreak
+                            && cell.is_forced_break()
                             && matches!(
-                                styles[previous.style].white_space,
+                                styles[prev_style].white_space,
                                 WhiteSpace::PreWrap | WhiteSpace::BreakSpaces
                             ))
                 {
                     input.hanging.push(byte);
                 }
             }
-            input.visible.push_cell(cell.clone());
-            input.original.push(cell.byte);
-        } else if cell.kind.place() && place.is_none() {
-            place = Some(cell.byte);
+            input.visible.push_copied_cell(flow, ci);
+            input.original.push(cell.byte());
+        } else if cell.is_place() && place.is_none() {
+            place = Some(cell.byte());
         }
     }
+    input.visible.finish_indices();
     input.original.push(flow.text.len());
     input
 }
@@ -323,25 +325,25 @@ async fn project_break_input(
 #[cfg(test)]
 #[test]
 fn projecting_break_input_visits_each_cell_once() {
-    use crate::items::Cell;
+    use crate::items::ItemKind;
     use std::time::Instant;
 
     for cells in [64, 512] {
         let mut flow = Flow::default();
         for index in 0..cells {
             let empty = index % 2 == 1;
-            flow.push_cell(Cell {
-                byte: 0,
-                source: index..index + 1,
-                ch: if empty { '\u{2060}' } else { 'a' },
-                style: 0,
-                kind: if empty {
+            flow.push_raw(
+                if empty { '\u{2060}' } else { 'a' },
+                index..index + 1,
+                0,
+                if empty {
                     ItemKind::EmptyInline { decorated: false }
                 } else {
                     ItemKind::Text
                 },
-            });
+            );
         }
+        flow.finish_indices();
         for seed in [false, true] {
             let start = Instant::now();
             let input = crate::work::finish(project_break_input(
@@ -379,7 +381,7 @@ fn projecting_break_input_visits_each_cell_once() {
 #[cfg(test)]
 #[test]
 fn restoring_breaks_reads_each_left_out_cell_once() {
-    use crate::items::Cell;
+    use crate::items::ItemKind;
     use exact_layout::{LayoutUnit, NodeKey, VerticalAlign};
 
     for cells in [64, 512] {
@@ -400,14 +402,9 @@ fn restoring_breaks_reads_each_left_out_cell_once() {
                     },
                 ),
             };
-            flow.push_cell(Cell {
-                byte: 0,
-                source: index..index + 1,
-                ch,
-                style: 0,
-                kind,
-            });
+            flow.push_raw(ch, index..index + 1, 0, kind);
         }
+        flow.finish_indices();
         let BreakInput {
             visible, original, ..
         } = crate::work::finish(project_break_input(
@@ -479,12 +476,12 @@ async fn breaks_in_flow(
     let mut start = 0;
     while start < flow.cells.len() {
         charge!(work);
-        let lang = styles[flow.cells[start].style].lang;
+        let lang = styles[flow.style(start)].lang;
         let mut end = start;
         let mut sa = false;
-        while end < flow.cells.len() && styles[flow.cells[end].style].lang == lang {
+        while end < flow.cells.len() && styles[flow.style(end)].lang == lang {
             charge!(work);
-            sa |= line_break_class(flow.cells[end].ch) == SA;
+            sa |= line_break_class(flow.cells[end].ch()) == SA;
             end += 1;
         }
         let byte = flow.byte(start);
@@ -501,7 +498,7 @@ async fn breaks_in_flow(
         }
         start = end;
     }
-    let config = |byte| CssLineBreakConfig::from(&styles[flow.cells[flow.index(byte)].style]);
+    let config = |byte| CssLineBreakConfig::from(&styles[flow.style(flow.index(byte))]);
     (
         tailored_from(&flow.text, config, clusters, &words, state, work).await,
         recorded,

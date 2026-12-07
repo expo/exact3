@@ -118,12 +118,6 @@ impl ItemKind {
             }
         )
     }
-    /// An empty inline box and an out-of-flow box's place occupy no
-    /// character in line breaking: neither introduces a soft wrap
-    /// opportunity (CSS Text 3 §5.1).
-    pub(crate) fn outside_line_breaking(&self) -> bool {
-        matches!(self, ItemKind::EmptyInline { .. }) || self.place()
-    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -310,21 +304,162 @@ impl Drop for Items {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq)]
-pub struct Cell {
-    pub byte: usize,
-    pub source: Range<usize>,
-    pub ch: char,
-    pub style: usize,
-    pub kind: ItemKind,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum CellTag {
+    Text = 0,
+    ForcedBreak = 1,
+    Tab = 2,
+    SoftHyphen = 3,
+    EmptyInlinePlain = 4,
+    EmptyInlineDecorated = 5,
+    BidiControl = 6,
+    AtomicInline = 7,
+    AtomicPlace = 8,
 }
+
+impl CellTag {
+    #[inline(always)]
+    fn from_bits(bits: u32) -> Self {
+        match bits {
+            0 => Self::Text,
+            1 => Self::ForcedBreak,
+            2 => Self::Tab,
+            3 => Self::SoftHyphen,
+            4 => Self::EmptyInlinePlain,
+            5 => Self::EmptyInlineDecorated,
+            6 => Self::BidiControl,
+            7 => Self::AtomicInline,
+            _ => Self::AtomicPlace,
+        }
+    }
+}
+
+/// Rare out-of-band payload for an `ItemKind::AtomicInline` cell, stored in
+/// `Flow::atomics` so plain text cells stay 20 bytes (LLP 1186.004 S1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AtomicCell {
+    pub node: NodeKey,
+    pub width: LayoutUnit,
+    pub height: LayoutUnit,
+    pub baseline: LayoutUnit,
+    pub vertical_align: VerticalAlign,
+    pub out_of_flow: bool,
+}
+
+/// Compact 8-byte cell in a collapsed paragraph flow (LLP 1186.004 S1).
+/// Source ranges and style indices live in optional side tables on `Flow`
+/// (`sources`, `cell_styles`), costing zero bytes on plain single-style text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cell {
+    byte: u32,
+    /// Low 21 bits hold `ch as u32`; bits 24..28 hold `CellTag`.
+    ch_and_tag: u32,
+}
+
+const TAG_SHIFT: u32 = 24;
+const CHAR_MASK: u32 = 0x001F_FFFF;
+
+impl Cell {
+    #[inline(always)]
+    fn new(byte: usize, ch: char, tag: CellTag) -> Self {
+        Self {
+            byte: u32::try_from(byte).expect("paragraph exceeds u32 byte range"),
+            ch_and_tag: (ch as u32) | ((tag as u32) << TAG_SHIFT),
+        }
+    }
+
+    #[inline(always)]
+    fn tag(self) -> CellTag {
+        CellTag::from_bits(self.ch_and_tag >> TAG_SHIFT)
+    }
+
+    #[inline(always)]
+    pub fn byte(self) -> usize {
+        self.byte as usize
+    }
+
+    #[inline(always)]
+    pub fn ch(self) -> char {
+        char::from_u32(self.ch_and_tag & CHAR_MASK).expect("valid cell scalar")
+    }
+
+    #[inline(always)]
+    pub fn is_text(self) -> bool {
+        self.tag() == CellTag::Text
+    }
+
+    #[inline(always)]
+    pub fn is_forced_break(self) -> bool {
+        self.tag() == CellTag::ForcedBreak
+    }
+
+    #[inline(always)]
+    pub fn is_tab(self) -> bool {
+        self.tag() == CellTag::Tab
+    }
+
+    #[inline(always)]
+    pub fn is_soft_hyphen(self) -> bool {
+        self.tag() == CellTag::SoftHyphen
+    }
+
+    #[inline(always)]
+    pub fn is_empty_inline(self) -> bool {
+        matches!(
+            self.tag(),
+            CellTag::EmptyInlinePlain | CellTag::EmptyInlineDecorated
+        )
+    }
+
+    #[inline(always)]
+    pub fn is_undecorated_empty(self) -> bool {
+        self.tag() == CellTag::EmptyInlinePlain
+    }
+
+    #[inline(always)]
+    pub fn is_bidi_control(self) -> bool {
+        self.tag() == CellTag::BidiControl
+    }
+
+    #[inline(always)]
+    pub fn is_atomic(self) -> bool {
+        matches!(self.tag(), CellTag::AtomicInline | CellTag::AtomicPlace)
+    }
+
+    #[inline(always)]
+    pub fn is_place(self) -> bool {
+        self.tag() == CellTag::AtomicPlace
+    }
+
+    #[inline(always)]
+    pub fn is_outside_line_breaking(self) -> bool {
+        self.is_empty_inline() || self.is_place()
+    }
+
+    #[inline(always)]
+    pub fn is_glyphless_interval(self) -> bool {
+        match self.tag() {
+            CellTag::Tab | CellTag::ForcedBreak => true,
+            CellTag::BidiControl => matches!(self.ch(), '\u{200e}' | '\u{200f}' | '\u{61c}'),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Flow {
     pub text: exact_layout::ShapeParagraph,
     pub cells: Vec<Cell>,
     pub edges: Vec<Item>,
+    /// Optional per-cell `(source_start, source_end)` pairs; empty when every
+    /// cell maps 1-to-1 to `cell.byte()..cell.byte() + cell.ch().len_utf8()`.
+    sources: Vec<(u32, u32)>,
+    /// Optional per-cell style indices; empty when every cell uses style `0`.
+    cell_styles: Vec<u32>,
+    atomics: Vec<(u32, AtomicCell)>,
     pub(crate) has_paint_positions: bool,
-    pub(crate) space_or_hyphen_shapes: Vec<usize>,
+    pub(crate) space_or_hyphen_shapes: Vec<u32>,
     /// An out-of-flow box has its place in the paragraph.
     pub(crate) has_place: bool,
     indices: Vec<u32>,
@@ -333,26 +468,201 @@ impl Flow {
     pub(crate) fn with_capacity(bytes: usize, cells: usize) -> Self {
         Self {
             text: exact_layout::ShapeParagraph::with_capacity(bytes),
-            indices: Vec::with_capacity(bytes),
             cells: Vec::with_capacity(cells),
             ..Self::default()
         }
     }
 
-    pub(crate) fn push_cell(&mut self, mut c: Cell) {
-        self.has_paint_positions |= c.kind.outside_line_breaking();
-        self.has_place |= c.kind.place();
-        c.byte = self.text.len();
-        let i = u32::try_from(self.cells.len()).expect("paragraph exceeds cluster index range");
-        self.indices.push(i);
-        self.indices
-            .extend(core::iter::repeat_n(i + 1, c.ch.len_utf8() - 1));
-        self.text.push(c.ch);
-        if matches!(c.kind, ItemKind::Tab | ItemKind::SoftHyphen) {
-            self.space_or_hyphen_shapes.push(self.cells.len());
+    pub(crate) fn push_raw(
+        &mut self,
+        ch: char,
+        source: Range<usize>,
+        style: usize,
+        kind: ItemKind,
+    ) {
+        let byte = self.text.len();
+        let ch_len = ch.len_utf8();
+        let tag = match kind {
+            ItemKind::Text => CellTag::Text,
+            ItemKind::ForcedBreak => CellTag::ForcedBreak,
+            ItemKind::Tab => CellTag::Tab,
+            ItemKind::SoftHyphen => CellTag::SoftHyphen,
+            ItemKind::EmptyInline { decorated: false } => CellTag::EmptyInlinePlain,
+            ItemKind::EmptyInline { decorated: true } => CellTag::EmptyInlineDecorated,
+            ItemKind::BidiControl(_) => CellTag::BidiControl,
+            ItemKind::AtomicInline {
+                node,
+                width,
+                height,
+                baseline,
+                vertical_align,
+                out_of_flow,
+            } => {
+                let cell_idx =
+                    u32::try_from(self.cells.len()).expect("paragraph exceeds cluster index range");
+                self.atomics.push((
+                    cell_idx,
+                    AtomicCell {
+                        node,
+                        width,
+                        height,
+                        baseline,
+                        vertical_align,
+                        out_of_flow,
+                    },
+                ));
+                if out_of_flow {
+                    CellTag::AtomicPlace
+                } else {
+                    CellTag::AtomicInline
+                }
+            }
+            ItemKind::InlineBoxStart { .. } | ItemKind::InlineBoxEnd { .. } => {
+                unreachable!("inline box edges live in Flow::edges")
+            }
+        };
+        let cell = Cell::new(byte, ch, tag);
+        let identity_source = source.start == byte && source.end == byte + ch_len;
+        if !self.sources.is_empty() || !identity_source {
+            if self.sources.is_empty() {
+                self.sources
+                    .reserve(self.cells.capacity().max(self.cells.len() + 1));
+                for &prev in &self.cells {
+                    let b = prev.byte;
+                    self.sources.push((b, b + prev.ch().len_utf8() as u32));
+                }
+            }
+            self.sources.push((
+                u32::try_from(source.start).expect("source exceeds u32 byte range"),
+                u32::try_from(source.end).expect("source exceeds u32 byte range"),
+            ));
         }
-        self.cells.push(c);
+        if !self.cell_styles.is_empty() || style != 0 {
+            if self.cell_styles.is_empty() {
+                self.cell_styles.resize(self.cells.len(), 0);
+            }
+            self.cell_styles
+                .push(u32::try_from(style).expect("style index exceeds u32 range"));
+        }
+        self.has_paint_positions |= cell.is_outside_line_breaking();
+        self.has_place |= cell.is_place();
+        self.text.push(ch);
+        if matches!(tag, CellTag::Tab | CellTag::SoftHyphen) {
+            self.space_or_hyphen_shapes.push(
+                u32::try_from(self.cells.len()).expect("paragraph exceeds cluster index range"),
+            );
+        }
+        self.cells.push(cell);
     }
+
+    pub(crate) fn push_copied_cell(&mut self, source: &Flow, i: usize) {
+        let cell = source.cells[i];
+        self.push_raw(
+            cell.ch(),
+            source.source(i),
+            source.style(i),
+            source.cell_kind(i),
+        );
+    }
+
+    /// Builds the O(1) byte-to-cell lookup table only when the flow is both
+    /// multi-byte UTF-8 and larger than 1024 cells; ASCII and typical flows
+    /// resolve directly without retaining `indices`.
+    pub(crate) fn finish_indices(&mut self) {
+        self.cells.shrink_to_fit();
+        if !self.sources.is_empty() {
+            self.sources.shrink_to_fit();
+        }
+        if !self.cell_styles.is_empty() {
+            self.cell_styles.shrink_to_fit();
+        }
+        if self.text.len() != self.cells.len() && self.cells.len() > 1024 {
+            let mut indices = Vec::with_capacity(self.text.len());
+            for (i, c) in self.cells.iter().enumerate() {
+                let idx = i as u32;
+                indices.push(idx);
+                indices.extend(core::iter::repeat_n(idx + 1, c.ch().len_utf8() - 1));
+            }
+            self.indices = indices;
+        }
+    }
+
+    #[inline(always)]
+    pub fn source_start(&self, i: usize) -> usize {
+        if self.sources.is_empty() {
+            self.cells[i].byte()
+        } else {
+            self.sources[i].0 as usize
+        }
+    }
+
+    #[inline(always)]
+    pub fn source_end(&self, i: usize) -> usize {
+        if self.sources.is_empty() {
+            let c = self.cells[i];
+            c.byte() + c.ch().len_utf8()
+        } else {
+            self.sources[i].1 as usize
+        }
+    }
+
+    #[inline(always)]
+    pub fn source(&self, i: usize) -> Range<usize> {
+        if self.sources.is_empty() {
+            let c = self.cells[i];
+            let b = c.byte();
+            b..b + c.ch().len_utf8()
+        } else {
+            let (s, e) = self.sources[i];
+            s as usize..e as usize
+        }
+    }
+
+    #[inline(always)]
+    pub fn style(&self, i: usize) -> usize {
+        if self.cell_styles.is_empty() {
+            0
+        } else {
+            self.cell_styles[i] as usize
+        }
+    }
+
+    /// Looks up the rare `AtomicCell` payload for cell index `i`.
+    #[inline]
+    pub fn atomic(&self, i: usize) -> Option<&AtomicCell> {
+        let key = i as u32;
+        self.atomics
+            .binary_search_by_key(&key, |&(idx, _)| idx)
+            .ok()
+            .map(|pos| &self.atomics[pos].1)
+    }
+
+    /// Reconstructs the full `ItemKind` for cell index `i`.
+    #[inline]
+    pub fn cell_kind(&self, i: usize) -> ItemKind {
+        let cell = self.cells[i];
+        match cell.tag() {
+            CellTag::Text => ItemKind::Text,
+            CellTag::ForcedBreak => ItemKind::ForcedBreak,
+            CellTag::Tab => ItemKind::Tab,
+            CellTag::SoftHyphen => ItemKind::SoftHyphen,
+            CellTag::EmptyInlinePlain => ItemKind::EmptyInline { decorated: false },
+            CellTag::EmptyInlineDecorated => ItemKind::EmptyInline { decorated: true },
+            CellTag::BidiControl => ItemKind::BidiControl(cell.ch()),
+            CellTag::AtomicInline | CellTag::AtomicPlace => {
+                let a = self.atomic(i).expect("atomic cell payload");
+                ItemKind::AtomicInline {
+                    node: a.node,
+                    width: a.width,
+                    height: a.height,
+                    baseline: a.baseline,
+                    vertical_align: a.vertical_align,
+                    out_of_flow: a.out_of_flow,
+                }
+            }
+        }
+    }
+
     pub(crate) fn edges_at(&self, byte: usize) -> impl Iterator<Item = &Item> {
         let start = self.edges.partition_point(|edge| edge.bytes.start < byte);
         self.edges[start..]
@@ -375,7 +685,7 @@ impl Flow {
     /// Whether a source text item continues between these two characters.
     /// Even equal computed styles can belong to distinct text fragments.
     pub(crate) fn same_text_item(&self, left: usize, right: usize) -> bool {
-        if self.cells[left].style != self.cells[right].style {
+        if self.style(left) != self.style(right) {
             return false;
         }
         let edge = self
@@ -387,15 +697,29 @@ impl Flow {
     }
 
     pub fn styles_valid(&self, styles: &[TextStyle]) -> bool {
-        self.cells.iter().all(|c| c.style < styles.len())
+        if self.cell_styles.is_empty() {
+            !styles.is_empty() || self.cells.is_empty()
+        } else {
+            self.cell_styles
+                .iter()
+                .all(|&s| (s as usize) < styles.len())
+        }
     }
+    #[inline]
     pub fn index(&self, byte: usize) -> usize {
-        self.indices
-            .get(byte)
-            .map_or(self.cells.len(), |&i| i as usize)
+        if self.text.len() == self.cells.len() {
+            byte.min(self.cells.len())
+        } else if !self.indices.is_empty() {
+            self.indices
+                .get(byte)
+                .map_or(self.cells.len(), |&i| i as usize)
+        } else {
+            self.cells.partition_point(|c| c.byte() < byte)
+        }
     }
+    #[inline]
     pub fn byte(&self, i: usize) -> usize {
-        self.cells.get(i).map_or(self.text.len(), |c| c.byte)
+        self.cells.get(i).map_or(self.text.len(), |c| c.byte())
     }
 }
 

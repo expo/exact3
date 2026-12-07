@@ -202,6 +202,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "place_before",
             "set_style",
             "set_text",
+            "set_text_runs",
             "set_kind",
             "set_intrinsic_size",
             "set_table_span",

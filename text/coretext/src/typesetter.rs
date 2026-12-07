@@ -11,7 +11,7 @@ use exact_layout::{
     TextAlign, TextStyle, TextWrap, UnicodeBidi, WhiteSpace, WordBreak, Writing,
 };
 use exact_text::{
-    items::{Cell, Flow, ItemKind, Items},
+    items::{Flow, Items},
     lines::{following, Exclusions, Line, PlacedGlyph, PlacedTextRange, Settings},
     shaping::hidden,
     whitespace::{self, Trailing},
@@ -167,16 +167,13 @@ impl CoreTextTypesetter {
         }
         let mut utf16 = Utf16::new(&flow.text);
         for cell in &flow.cells {
-            match cell.kind {
-                ItemKind::AtomicInline { .. } | ItemKind::EmptyInline { .. } => {
-                    return Err(Refusal("inline box"))
-                }
-                // Core Text ends a line and a bidi paragraph at a line feed.
-                ItemKind::ForcedBreak => {
-                    let unit = utf16.unit(cell.byte) as usize;
-                    utf16.units[unit] = 0x0a
-                }
-                _ => (),
+            if cell.is_atomic() || cell.is_empty_inline() {
+                return Err(Refusal("inline box"));
+            }
+            // Core Text ends a line and a bidi paragraph at a line feed.
+            if cell.is_forced_break() {
+                let unit = utf16.unit(cell.byte()) as usize;
+                utf16.units[unit] = 0x0a;
             }
         }
         let face = |style: &TextStyle| style.font.font.at_size(style.font.size);
@@ -190,8 +187,8 @@ impl CoreTextTypesetter {
         };
         let mut start = 0;
         while start < flow.cells.len() {
-            let style = flow.cells[start].style;
-            let same = flow.cells[start..].iter().take_while(|c| c.style == style);
+            let style = flow.style(start);
+            let same = (start..flow.cells.len()).take_while(|&i| flow.style(i) == style);
             let end = start + same.count();
             let range = units(flow.byte(start)..flow.byte(end));
             let mut fonts = self.fonts();
@@ -282,18 +279,18 @@ impl Paragraph {
             styles,
             ..
         } = &self.text;
-        let soft = |cell: usize| flow.cells[cell].kind == ItemKind::SoftHyphen;
+        let soft = |cell: usize| flow.cells[cell].is_soft_hyphen();
         if cells.end > cells.start && soft(cells.end - 1) {
             return Some(cells.end - 1);
         }
         let spaces = flow.cells[cells.clone()].iter().rev();
-        let last = cells.end - spaces.take_while(|c| c.ch == ' ').count();
+        let last = cells.end - spaces.take_while(|c| c.ch() == ' ').count();
         let cell = last
             .checked_sub(1)
             .filter(|c| *c >= cells.start && soft(*c))?;
         // The direction Core Text resolves for the spaces and the word after
         // them, which the rule reads as their levels.
-        let more = flow.cells[cells.end..].iter().take_while(|c| c.ch == ' ');
+        let more = flow.cells[cells.end..].iter().take_while(|c| c.ch() == ' ');
         let after = (cells.end + more.count() + 1).min(flow.cells.len());
         let mut levels = vec![None; flow.cells.len()];
         let start = utf16.unit(flow.byte(cell));
@@ -405,9 +402,7 @@ impl Paragraph {
         // A break the typesetter makes inside a word leaves the spaces after
         // it to start the next line. They end this one, as after any word.
         // The spaces after a forced break are the next line's own.
-        let hard = |end: CFIndex| {
-            flow.cells[flow.index(utf16.byte(end - 1))].kind == ItemKind::ForcedBreak
-        };
+        let hard = |end: CFIndex| flow.cells[flow.index(utf16.byte(end - 1))].is_forced_break();
         while *wrap != Wrap::Never
             && self.trailing != Trailing::Keep
             && utf16.units.get(end as usize) == Some(&0x20)
@@ -425,18 +420,18 @@ impl Paragraph {
         let runs = line.runs();
         let bytes = utf16.byte(from)..utf16.byte(end);
         let cells = flow.index(bytes.start)..flow.index(bytes.end);
-        let forced = flow.cells[cells.end - 1].kind == ItemKind::ForcedBreak;
+        let forced = flow.cells[cells.end - 1].is_forced_break();
         // A tab that ends a line and whose stop lies past the offer begins
         // the next line, as the platform's text stack lays it; the
         // typesetter would let it hang.
         let blank = flow.cells[cells.clone()]
             .iter()
             .rev()
-            .take_while(|c| c.ch == ' ' || c.kind == ItemKind::Tab)
+            .take_while(|c| c.ch() == ' ' || c.is_tab())
             .count();
         let tabbed = flow.cells[cells.end - blank..cells.end]
             .iter()
-            .any(|c| c.kind == ItemKind::Tab);
+            .any(|c| c.is_tab());
         if limit.is_none() && *wrap != Wrap::Never && tabbed {
             let first = utf16.unit(flow.byte(cells.end - blank));
             let past = runs
@@ -474,7 +469,7 @@ impl Paragraph {
         let spaces = flow.cells[cells.clone()]
             .iter()
             .rev()
-            .take_while(|c| c.ch == ' ' || c.kind == ItemKind::ForcedBreak)
+            .take_while(|c| c.ch() == ' ' || c.is_forced_break())
             .count();
         let visible = if self.trailing == Trailing::Remove {
             flow.byte(cells.end - spaces)
@@ -498,9 +493,9 @@ impl Paragraph {
                 self.discretionary(cells.clone(), through, width)
             })
             .flatten();
-        let before = soft.map(|cell| flow.cells[cell.max(cells.start + 1) - 1].ch);
+        let before = soft.map(|cell| flow.cells[cell.max(cells.start + 1) - 1].ch());
         let authored = soft.map(|cell| {
-            let style = &self.text.styles[flow.cells[cell].style];
+            let style = &self.text.styles[flow.style(cell)];
             style.font.font.at_size(style.font.size)
         });
         let hyphen = before
@@ -549,8 +544,8 @@ impl Paragraph {
         // does not grow it.
         let mut face = metrics[0];
         if metrics.len() > 1 {
-            for cell in &flow.cells[cells.clone()] {
-                for (line, style) in face.iter_mut().zip(metrics[cell.style]) {
+            for idx in cells.clone() {
+                for (line, style) in face.iter_mut().zip(metrics[flow.style(idx)]) {
                     *line = line.max(style);
                 }
             }
@@ -599,9 +594,9 @@ impl Paragraph {
             monotone(&mut clusters, run.rtl, |cluster| cluster);
             for (i, &(pen, advance)) in pens.iter().enumerate() {
                 let own = utf16.byte(run.indices[i]);
-                let cell = &flow.cells[flow.index(own)];
-                let drawn = matches!(cell.kind, ItemKind::Text) && !hidden(cell.ch);
-                if cell.kind.glyphless_interval() {
+                let cell = flow.cells[flow.index(own)];
+                let drawn = cell.is_text() && !hidden(cell.ch());
+                if cell.is_glyphless_interval() {
                     glyphless.push((own, shift + pen, advance));
                 }
                 if own < visible && drawn {
@@ -631,8 +626,10 @@ impl Paragraph {
         // own, and the soft hyphen this line shows is its hyphen's: each
         // ends the cluster before it. So does the white space the line
         // removes, which is no glyph's, whatever follows it.
-        let own = |cell: &&Cell| cell.kind.glyphless_interval();
-        let bounds = flow.cells[cells.clone()].iter().filter(own).map(|c| c.byte);
+        let bounds = flow.cells[cells.clone()]
+            .iter()
+            .filter(|cell| cell.is_glyphless_interval())
+            .map(|c| c.byte());
         let bounds = bounds.chain(shown);
         let starts = glyphs
             .iter()
@@ -649,7 +646,7 @@ impl Paragraph {
                 .map_or(visible, |start| visible.min(*start));
             let first = flow.index(cluster);
             let last = flow.index(end).max(first + 1) - 1;
-            glyph.source = flow.cells[first].source.start..flow.cells[last].source.end;
+            glyph.source = flow.source(first).start..flow.source(last).end;
         }
         // Core Text does not set the hyphen. It stands at the end of the
         // letter it follows, in that letter's run: after it left to right,
@@ -686,17 +683,17 @@ impl Paragraph {
         for glyphless in &mut glyphless {
             glyphless.1 = past(glyphless.1, false);
         }
-        if let Some(((id, font, advance), cell)) = hyphen.zip(soft) {
-            let cell = &flow.cells[cell];
+        if let Some(((id, font, advance), idx)) = hyphen.zip(soft) {
+            let cell = flow.cells[idx];
             let hyphen = PlacedGlyph {
                 glyph: Glyph {
                     id,
                     advance: advance as f32,
                     x_offset: 0.,
                     y_offset: 0.,
-                    cluster: cell.byte as u32,
+                    cluster: cell.byte() as u32,
                 },
-                source: cell.source.clone(),
+                source: flow.source(idx),
                 font,
                 inline: unit(at, Rounding::Trunc),
                 baseline,
@@ -713,14 +710,17 @@ impl Paragraph {
         // Text sets no glyph for stands where the glyph before it ends.
         let mut text_ranges: Vec<(usize, LineTextRange)> = vec![];
         let mut end = if rtl { origin + used } else { origin };
-        for cell in &flow.cells[cells.clone()] {
-            if let Some(&(_, pen, advance)) = glyphless.iter().find(|g| g.0 == cell.byte) {
+        for idx in cells.clone() {
+            let cell = flow.cells[idx];
+            let cell_byte = cell.byte();
+            let cell_source = flow.source(idx);
+            if let Some(&(_, pen, advance)) = glyphless.iter().find(|g| g.0 == cell_byte) {
                 end = pen + advance;
-                if cell.source.is_empty() {
+                if cell_source.is_empty() {
                     continue;
                 }
                 let left = unit(pen, Rounding::Trunc);
-                let width = if cell.kind == ItemKind::Tab {
+                let width = if cell.is_tab() {
                     unit(pen + advance, Rounding::Trunc) - left
                 } else {
                     LayoutUnit::ZERO
@@ -729,16 +729,19 @@ impl Paragraph {
                     x: left,
                     y: baseline,
                 };
-                text_ranges.push((cell.byte, interval(cell, position, width)));
-            } else if cell.kind.glyphless_interval() && !cell.source.is_empty() {
+                text_ranges.push((cell_byte, interval(cell.ch(), cell_source, position, width)));
+            } else if cell.is_glyphless_interval() && !cell_source.is_empty() {
                 let position = LayoutPoint {
                     x: unit(end, Rounding::Trunc),
                     y: baseline,
                 };
-                text_ranges.push((cell.byte, interval(cell, position, LayoutUnit::ZERO)));
+                text_ranges.push((
+                    cell_byte,
+                    interval(cell.ch(), cell_source, position, LayoutUnit::ZERO),
+                ));
             } else if let Some(g) = glyphs
                 .iter()
-                .find(|g| g.glyph.cluster as usize == cell.byte)
+                .find(|g| g.glyph.cluster as usize == cell_byte)
             {
                 end = g.inline.to_f64() + f64::from(g.glyph.advance);
             }
@@ -771,7 +774,7 @@ impl Paragraph {
             pen = range.position.x + range.width;
         }
         let record = Line {
-            source: flow.cells[cells.start].source.start..flow.cells[cells.end - 1].source.end,
+            source: flow.source(cells.start).start..flow.source(cells.end - 1).end,
             bytes,
             block: self.block,
             origin: unit(origin, Rounding::Trunc),
@@ -801,10 +804,15 @@ impl Paragraph {
     }
 }
 
-fn interval(cell: &Cell, position: LayoutPoint, width: LayoutUnit) -> LineTextRange {
+fn interval(
+    character: char,
+    source: std::ops::Range<usize>,
+    position: LayoutPoint,
+    width: LayoutUnit,
+) -> LineTextRange {
     LineTextRange {
-        character: cell.ch,
-        source: cell.source.clone(),
+        character,
+        source,
         position,
         width,
     }

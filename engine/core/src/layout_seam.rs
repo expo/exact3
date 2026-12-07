@@ -6,7 +6,7 @@ pub use insets::enable as enable_insets;
 pub mod eligibility;
 mod points;
 use points::{points, GridLines};
-pub use points::{Collapsed, MeasurePoints, PointFrame, TextRequest};
+pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest, TextRunSpan};
 mod session;
 pub use driver::{
     DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutRefusalKey,
@@ -121,6 +121,7 @@ const _: () = assert!(core::mem::size_of::<FontSize>() <= 24);
 pub struct MeasureFont<'a> {
     pub size: FontSize,
     pub typography: Option<&'a TypographyRows>,
+    pub runs: Option<&'a [OwnedTextRun]>,
 }
 /// Resolve a node's host text measurement inputs from its kind and computed style.
 pub fn font_size(kind: LayoutKind, style: &ComputedStyle) -> FontSize {

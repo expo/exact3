@@ -86,6 +86,7 @@ pub(self) fn solve_child_container(
             child_proof: None,
             provisional,
             shaping: &[],
+            inline_cache: None,
         };
         let qk = QuestionKind::Layout(*child_space);
         match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget)? {

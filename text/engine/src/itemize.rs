@@ -3,7 +3,7 @@
 use crate::no_std_prelude::*;
 use crate::{
     bidi::Paragraph,
-    items::{Flow, ItemKind},
+    items::{Cell, Flow, ItemKind},
 };
 use core::ops::Range;
 use exact_layout::{
@@ -25,8 +25,16 @@ pub struct Itemization {
     pub committed_through: usize,
     pub edges: Vec<Edge>,
     pub boxes: Vec<InlineBox>,
-    /// Innermost box containing each scalar. Parent links share nested stacks.
+    /// Innermost box containing each scalar. Empty when `boxes` is empty.
     pub contexts: Vec<Option<usize>>,
+}
+impl Itemization {
+    /// Returns the innermost inline box containing `cell`, or `None` when the
+    /// paragraph has no inline boxes (`contexts` omitted).
+    #[inline]
+    pub fn context(&self, cell: usize) -> Option<usize> {
+        self.contexts.get(cell).copied().flatten()
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct InlineBox {
@@ -155,7 +163,7 @@ async fn scripts(flow: &Flow, work: &mut crate::work::Work) -> (Vec<Script>, usi
     let mut committed = 0;
     for (i, c) in flow.cells.iter().enumerate() {
         charge!(work);
-        let ch = c.ch;
+        let ch = c.ch();
         if ch.is_ascii() {
             if ch.is_ascii_alphabetic() {
                 choices.apply_one(Script::Latin, &mut out, &mut start, i);
@@ -273,14 +281,11 @@ fn same_metrics(a: &TextStyle, b: &TextStyle) -> bool {
 /// A cell that is a run of its own. An undecorated empty inline box is not:
 /// its paint position is invisible to shaping, so a run (and a ligature)
 /// continues across it.
-fn special(kind: &ItemKind) -> bool {
-    matches!(
-        kind,
-        ItemKind::AtomicInline { .. }
-            | ItemKind::EmptyInline { decorated: true }
-            | ItemKind::Tab
-            | ItemKind::ForcedBreak
-    )
+fn special(c: &Cell) -> bool {
+    c.is_atomic()
+        || (c.is_empty_inline() && !c.is_undecorated_empty())
+        || c.is_tab()
+        || c.is_forced_break()
 }
 async fn edges(flow: &Flow, work: &mut crate::work::Work) -> Vec<Edge> {
     let mut stack = vec![];
@@ -354,8 +359,11 @@ pub(crate) async fn itemize_steps(
         }
     }
     let mut boxes = crate::work::Parts::<InlineBox>::default();
-    // The table has a place for each cell from the start, so a box's cells move none.
-    let mut contexts = Vec::with_capacity(flow.cells.len());
+    let mut contexts = if flow.edges.is_empty() {
+        Vec::new()
+    } else {
+        Vec::with_capacity(flow.cells.len())
+    };
     let mut active = None;
     for edge in &flow.edges {
         charge!(work);
@@ -413,8 +421,13 @@ pub(crate) async fn itemize_steps(
             _ => (),
         }
     }
-    crate::work::grow(work, &mut contexts, active, flow.cells.len()).await;
+    if !flow.edges.is_empty() {
+        crate::work::grow(work, &mut contexts, active, flow.cells.len()).await;
+    }
     let boxes = boxes.gather(work).await;
+    if boxes.is_empty() {
+        contexts = Vec::new();
+    }
     let mut runs = crate::work::Parts::default();
     // Removed format characters belong to the surrounding shaping run. In
     // particular, a discretionary hyphen inside a joining word stays invisible.
@@ -432,24 +445,25 @@ pub(crate) async fn itemize_steps(
         charge!(work);
         let start = i;
         let c = &flow.cells[i];
-        let style = &styles[c.style];
+        let c_style = flow.style(i);
+        let style = &styles[c_style];
         let level = BidiLevel(levels[i]);
         i += 1;
         while i < flow.cells.len() {
             charge!(work);
             let next = &flow.cells[i];
-            if special(&c.kind)
-                || special(&next.kind)
+            if special(c)
+                || special(next)
                 || scripts[start] != scripts[i]
                 || levels[i] != level.0
-                || !same_metrics(style, &styles[next.style])
-                || splits.binary_search(&next.byte).is_ok()
+                || !same_metrics(style, &styles[flow.style(i)])
+                || splits.binary_search(&next.byte()).is_ok()
             {
                 break;
             }
             i += 1;
         }
-        let bytes = c.byte..flow.byte(i);
+        let bytes = c.byte()..flow.byte(i);
         fallback_runs(
             &flow.text,
             bounds,
@@ -459,7 +473,7 @@ pub(crate) async fn itemize_steps(
                 level,
                 font: style.font.font,
                 script: scripts[start],
-                style: c.style,
+                style: c_style,
             },
             style,
             shaper,
@@ -604,12 +618,12 @@ mod tests {
         let mut choices: Vec<Script> = vec![];
         let (mut start, mut committed) = (0, 0);
         for (i, c) in flow.cells.iter().enumerate() {
-            let mut allowed = script_extensions(c.ch).to_vec();
+            let mut allowed = script_extensions(c.ch()).to_vec();
             allowed.retain(|s| specific(*s));
-            match bidi_bracket(c.ch) {
+            match bidi_bracket(c.ch()) {
                 Some((partner, BidiBracketType::Open)) => open.push((partner, i)),
                 Some((_, BidiBracketType::Close)) => {
-                    if let Some(j) = open.iter().rposition(|&(p, _)| p == c.ch) {
+                    if let Some(j) = open.iter().rposition(|&(p, _)| p == c.ch()) {
                         let k = open[j].1;
                         match forgetful {
                             true => drop(open.remove(j)),
@@ -639,7 +653,7 @@ mod tests {
             } else {
                 choices = joint
             }
-            if specific(script(c.ch)) {
+            if specific(script(c.ch())) {
                 committed = flow.byte(i + 1)
             }
         }

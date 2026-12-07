@@ -183,6 +183,7 @@ fn solve_lanes_child(
                 child_proof: None,
                 provisional: ctx.provisional,
                 shaping: &[],
+                inline_cache: None,
             };
             let id = match cold.try_answer(csolver, &child_kind, &child_ctx, child_prev, budget) {
                 Some(Ok(FrameAnswer::Layout(id))) => id,

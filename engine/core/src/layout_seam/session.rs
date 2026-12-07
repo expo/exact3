@@ -260,6 +260,26 @@ impl Turn<'_> {
             Ok(())
         })
     }
+    /// Attach or clear multi-run styled spans on a Tier-1 text leaf (LLP 1186.005 D1).
+    pub fn set_text_runs(
+        &mut self,
+        id: SlotId,
+        runs: Option<alloc::boxed::Box<[OwnedTextRun]>>,
+    ) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let Some(row) = s.layout.rows.get(id) else {
+                return Ok(());
+            };
+            if !matches!(row.kind, LayoutKind::Text | LayoutKind::AbsentText) {
+                return Err(CoreFault::TypeMismatch);
+            }
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_text_runs(id, runs)?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
     /// Set an SVG node's viewBox natural ratio when `id` is an `Svg` box; no-op on other kinds.
     pub fn set_svg_view_box(
         &mut self,

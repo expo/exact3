@@ -5,7 +5,7 @@ use crate::no_std_prelude::*;
 use exact_layout::no_std_collections::HashMap;
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct Extent {
+pub(in crate::lines) struct Extent {
     pub above: f64,
     pub below: f64,
 }
@@ -142,7 +142,7 @@ mod tests {
             let limit = cells + 7 * boxes as usize + 2;
             let run = |repeat_resolution| {
                 let start = std::time::Instant::now();
-                let mut a = Alignment::new(&p, 0..cells);
+                let mut a = Alignment::new(p.as_ref(), 0..cells);
                 let mut slots = vec![
                     Slot {
                         measured: true,
@@ -155,14 +155,14 @@ mod tests {
                     if repeat_resolution {
                         if let Phase::Resolve(i) = a.phase {
                             if i <= boxes as usize {
-                                assert!(!a.step(&p, 0, &mut slots));
+                                assert!(!a.step(p.as_ref(), 0, &mut slots));
                                 steps += 1;
                                 a.phase = Phase::Resolve(i);
                             }
                         }
                     }
                     steps += 1;
-                    if a.step(&p, 0, &mut slots) {
+                    if a.step(p.as_ref(), 0, &mut slots) {
                         println!(
                             "{cells} cells and {boxes} boxes: {steps} alignment steps, {:?}",
                             start.elapsed()
@@ -189,7 +189,7 @@ pub(super) struct Alignment {
 }
 
 impl Alignment {
-    pub fn new(p: &Prepared, cells: Range<usize>) -> Self {
+    pub fn new(p: PreparedRef<'_>, cells: Range<usize>) -> Self {
         Self {
             groups: vec![Group {
                 inline: None,
@@ -214,7 +214,7 @@ impl Alignment {
 
     /// The cell order gives a stack walk over the clipped inline tree.
     /// Each step visits one cell or one box.
-    pub fn step(&mut self, p: &Prepared, start: usize, slots: &mut [Slot]) -> bool {
+    pub fn step(&mut self, p: PreparedRef<'_>, start: usize, slots: &mut [Slot]) -> bool {
         let group = *self.active.last().unwrap_or(&0);
         let current = self.groups[group].inline;
         match self.phase {
@@ -231,7 +231,7 @@ impl Alignment {
                 self.phase = Phase::Resolve(1);
             }
             Phase::Cells => {
-                let target = p.itemization.contexts[self.cell];
+                let target = p.itemization.context(self.cell);
                 if target == current {
                     let slot = &mut slots[self.cell - start];
                     if slot.measured {
@@ -251,7 +251,7 @@ impl Alignment {
             Phase::Open => {
                 if let Some(i) = self.opening.pop() {
                     let bx = &p.itemization.boxes[i];
-                    let font = p.box_fonts[i];
+                    let font = p.box_fonts()[i];
                     let next = self.groups.len();
                     self.by_inline.insert(i, next);
                     self.groups.push(Group {
@@ -285,7 +285,7 @@ impl Alignment {
         false
     }
 
-    fn close(&mut self, p: &Prepared, i: usize) {
+    fn close(&mut self, p: PreparedRef<'_>, i: usize) {
         let group = &mut self.groups[i];
         group.finish();
         let align = p.itemization.boxes[group.inline.unwrap()].align;
@@ -299,7 +299,7 @@ impl Alignment {
 
     fn attach(
         &mut self,
-        p: &Prepared,
+        p: PreparedRef<'_>,
         parent: usize,
         extent: Extent,
         align: VerticalAlign,

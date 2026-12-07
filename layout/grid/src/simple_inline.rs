@@ -484,6 +484,7 @@ fn try_answer_cold_grid_inner(
                         child_proof: None,
                         provisional: ctx.provisional,
                         shaping: &[],
+                        inline_cache: None,
                     };
                     let qk = QuestionKind::Layout(mgeo.space);
                     let id = match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget)? {
@@ -717,6 +718,7 @@ fn try_answer_cold_grid_inner(
                         child_proof: None,
                         provisional: ctx.provisional,
                         shaping: &[],
+                        inline_cache: None,
                     };
                     let qk = QuestionKind::Layout(fgeo.space);
                     let id = match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget)? {

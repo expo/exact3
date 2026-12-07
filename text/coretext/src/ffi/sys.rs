@@ -28,6 +28,15 @@ pub struct CGSize {
     pub height: CGFloat,
 }
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CGRect {
+    pub origin: CGPoint,
+    pub size: CGSize,
+}
+pub type CTFontTableTag = u32;
+pub type CTFontTableOptions = u32;
+pub type CTFontOrientation = u32;
+#[repr(C)]
 pub struct CTParagraphStyleSetting {
     pub spec: u32,
     pub value_size: usize,
@@ -44,6 +53,8 @@ pub const kCTParagraphStyleSpecifierBaseWritingDirection: u32 = 13;
 pub const kCTWritingDirectionLeftToRight: i8 = 0;
 pub const kCTWritingDirectionRightToLeft: i8 = 1;
 pub const kCTRunStatusRightToLeft: u32 = 1;
+pub const kCTFontOrientationDefault: CTFontOrientation = 0;
+pub const kCTFontTableOptionNoOptions: CTFontTableOptions = 0;
 
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
@@ -70,6 +81,8 @@ extern "C" {
     ) -> CFTypeRef;
     pub fn CFArrayGetCount(array: CFTypeRef) -> CFIndex;
     pub fn CFArrayGetValueAtIndex(array: CFTypeRef, index: CFIndex) -> CFTypeRef;
+    pub fn CFDataGetLength(theData: CFTypeRef) -> CFIndex;
+    pub fn CFDataGetBytePtr(theData: CFTypeRef) -> *const u8;
     pub fn CFDictionaryCreate(
         alloc: CFTypeRef,
         keys: *const CFTypeRef,
@@ -127,6 +140,20 @@ extern "C" {
     pub fn CTFontGetDescent(font: CFTypeRef) -> CGFloat;
     pub fn CTFontGetLeading(font: CFTypeRef) -> CGFloat;
     pub fn CTFontGetXHeight(font: CFTypeRef) -> CGFloat;
+    pub fn CTFontHasTable(font: CFTypeRef, tag: CTFontTableTag) -> bool;
+    pub fn CTFontCopyAvailableTables(font: CFTypeRef, options: CTFontTableOptions) -> CFTypeRef;
+    pub fn CTFontCopyTable(
+        font: CFTypeRef,
+        table: CTFontTableTag,
+        options: CTFontTableOptions,
+    ) -> CFTypeRef;
+    pub fn CTFontGetBoundingRectsForGlyphs(
+        font: CFTypeRef,
+        orientation: CTFontOrientation,
+        glyphs: *const CGGlyph,
+        boundingRects: *mut CGRect,
+        count: CFIndex,
+    ) -> CGRect;
     pub fn CTParagraphStyleCreate(settings: *const CTParagraphStyleSetting, n: usize) -> CFTypeRef;
     pub fn CTTypesetterCreateWithAttributedStringAndOptions(
         string: CFTypeRef,

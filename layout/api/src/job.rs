@@ -344,6 +344,7 @@ pub struct StepContext<'a> {
     pub provisional: Option<EstimateRevision>,
     /// Batch order, including any previously cached runs.
     pub shaping: &'a [ShapeResult],
+    pub inline_cache: Option<&'a InlineCacheSlot>,
 }
 pub enum FrameStep {
     Continue,
@@ -574,6 +575,7 @@ pub(crate) struct JobState {
     pub(crate) last_layout_used_cold: bool,
     pub(crate) cancellations: u32,
     pub(crate) shaping: Option<Box<dyn ShapeStore>>,
+    pub(crate) inline_cache: InlineCacheSlot,
 }
 
 impl<T: LayoutTree> LayoutJob<T> {
@@ -915,6 +917,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                     child_proof: None,
                     provisional: None,
                     shaping: &[],
+                    inline_cache: None,
                 };
                 let res = (leaf.answer)(
                     &q.kind,
@@ -1438,6 +1441,7 @@ impl JobState {
             child_proof: proof,
             provisional: frame.provisional,
             shaping: &frame.shaping,
+            inline_cache: Some(&self.inline_cache),
         };
         let remaining = budget.remaining;
         let next = frame.solver.step(&mut ctx, budget);

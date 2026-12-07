@@ -27,7 +27,7 @@ use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
         font_size, Constraints, DriverStats, LayoutDelta, LayoutDriver, LayoutFlush, LayoutKind,
-        LayoutRefusalKey, Rect, ScrollBounds, TextSource,
+        LayoutRefusalKey, OwnedTextRun, Rect, ScrollBounds, TextSource,
     },
     style_ir::ComputedStyle,
     CoreFault, SlotId,
@@ -338,6 +338,9 @@ pub struct CoreLayoutDriver {
     /// Measurement reservation strings for live `<time>` text leaves.
     reservations: BTreeMap<SlotId, Rc<str>>,
     reservations_before: Option<BTreeMap<SlotId, Rc<str>>>,
+    /// Optional multi-run styled spans attached to Tier-1 text leaves (LLP 1186.005 D1).
+    text_runs: BTreeMap<SlotId, Rc<[OwnedTextRun]>>,
+    text_runs_before: Option<BTreeMap<SlotId, Rc<[OwnedTextRun]>>>,
     /// The document root viewport, mirrored into out-of-flow modal dialog blocks.
     viewport_space: Constraints,
     viewport_space_before: Option<Constraints>,
@@ -423,6 +426,7 @@ impl CoreLayoutDriver {
         self.captions_before = None;
         self.intrinsic_before = None;
         self.reservations_before = None;
+        self.text_runs_before = None;
         self.viewport_space_before = None;
         self.safe_area_before = None;
         self.covered_before = None;
@@ -463,6 +467,9 @@ impl CoreLayoutDriver {
         }
         if let Some(reservations) = self.reservations_before.take() {
             self.reservations = reservations;
+        }
+        if let Some(runs) = self.text_runs_before.take() {
+            self.text_runs = runs;
         }
         if let Some(space) = self.viewport_space_before.take() {
             self.viewport_space = space;
@@ -587,6 +594,8 @@ impl CoreLayoutDriver {
             intrinsic_before: None,
             reservations: BTreeMap::new(),
             reservations_before: None,
+            text_runs: BTreeMap::new(),
+            text_runs_before: None,
             viewport_space: Constraints::default(),
             viewport_space_before: None,
             safe_area: [0; 4],
@@ -1144,6 +1153,8 @@ impl LayoutDriver for CoreLayoutDriver {
             core::task::Poll::Ready(None) => return Ok(true),
             core::task::Poll::Ready(Some(text)) => text,
         };
+        self.clear_text_runs(id);
+        let meta = self.nodes.find(&slot_key(id)).unwrap();
         let leaf = if !meta.is_caption && Self::is_measured_leaf(meta.kind) {
             let key = meta.key.ok_or(CoreFault::StaleSlot)?;
             Some((key, self.make_leaf(id, meta.kind, &meta.style, &changed)))
@@ -1198,6 +1209,15 @@ impl LayoutDriver for CoreLayoutDriver {
         self.releafed.push(id);
         self.table_on_kind(id, old_kind, kind);
         Ok(())
+    }
+
+    fn set_text_runs(
+        &mut self,
+        id: SlotId,
+        runs: Option<alloc::boxed::Box<[OwnedTextRun]>>,
+    ) -> Result<(), CoreFault> {
+        unmounted!(self, "set_text_runs");
+        self.set_slot_text_runs(id, runs)
     }
 
     fn set_intrinsic_size(

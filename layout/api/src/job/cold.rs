@@ -628,6 +628,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             child_proof: None,
             provisional: None,
             shaping: &[],
+            inline_cache: None,
         };
         let any_patched = self.state.any_patched_descendant || !self.state.patched_live.is_empty();
         if let Some(frame) = work.frame_pool[slot].pop() {
@@ -827,6 +828,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             child_proof: None,
             provisional: top.provisional,
             shaping: &[],
+            inline_cache: None,
         };
         let mut cold = ColdContext::new(
             &mut self.state.leaf_memos,

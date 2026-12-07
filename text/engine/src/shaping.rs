@@ -370,64 +370,178 @@ pub(crate) fn empty_run(font: FontId) -> ShapedRun {
         unsafe_to_concat: None,
     }
 }
+/// Compact bit-packed break+concat safety flags for a `CachedRun`.
+/// Bit `i` is `1` iff BOTH `unsafe_to_break[i] == false` AND
+/// `unsafe_to_concat[i] == false`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SafeBits {
+    AllUnsafe,
+    AllSafe,
+    Inline(u64),
+    Heap(Box<[u64]>),
+}
+
+impl SafeBits {
+    fn from_run(utb: Option<&[bool]>, utc: Option<&[bool]>, cluster_count: usize) -> Self {
+        let (Some(b), Some(c)) = (utb, utc) else {
+            return Self::AllUnsafe;
+        };
+        let n = cluster_count.min(b.len()).min(c.len());
+        if n == 0 {
+            return Self::AllUnsafe;
+        }
+        let mut all_safe = n == cluster_count;
+        let mut any_safe = false;
+        for i in 0..n {
+            let safe = !b[i] && !c[i];
+            all_safe &= safe;
+            any_safe |= safe;
+        }
+        if !any_safe {
+            return Self::AllUnsafe;
+        }
+        if all_safe {
+            return Self::AllSafe;
+        }
+        if n <= 64 {
+            let mut word = 0u64;
+            for i in 0..n {
+                if !b[i] && !c[i] {
+                    word |= 1u64 << i;
+                }
+            }
+            Self::Inline(word)
+        } else {
+            let mut words = vec![0u64; n.div_ceil(64)];
+            for i in 0..n {
+                if !b[i] && !c[i] {
+                    words[i >> 6] |= 1u64 << (i & 63);
+                }
+            }
+            Self::Heap(words.into_boxed_slice())
+        }
+    }
+
+    #[inline]
+    pub fn is_safe(&self, idx: usize) -> bool {
+        match self {
+            Self::AllUnsafe => false,
+            Self::AllSafe => true,
+            Self::Inline(w) => idx < 64 && ((*w & (1u64 << idx)) != 0),
+            Self::Heap(words) => words
+                .get(idx >> 6)
+                .is_some_and(|w| (*w & (1u64 << (idx & 63))) != 0),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CachedRun {
     pub run: Run,
-    pub shaped: ShapedRun,
-    pub clusters: Vec<usize>,
+    pub glyphs: Box<[Glyph]>,
+    pub font: FontId,
+    pub safe: SafeBits,
+    /// Distinct logical cluster byte offsets plus `run.bytes.end`.
+    /// `None` when `!rtl` and `glyphs` already has strictly ascending 1-to-1
+    /// cluster offsets (zero extra heap bytes for plain LTR runs).
+    pub clusters: Option<Box<[u32]>>,
 }
 impl CachedRun {
     pub fn new(run: Run, shaped: ShapedRun) -> Self {
         let mut cached = crate::work::finish(Self::build(run, shaped, &mut Default::default()));
-        let clusters = &mut cached.clusters;
-        clusters.pop();
-        if !clusters.is_sorted() {
-            clusters.sort_unstable();
-            clusters.dedup();
+        if let Some(boxed) = cached.clusters.take() {
+            let mut clusters = boxed.into_vec();
+            clusters.pop();
+            if !clusters.is_sorted() {
+                clusters.sort_unstable();
+                clusters.dedup();
+            }
+            clusters.push(cached.run.bytes.end as u32);
+            cached.clusters = Some(clusters.into_boxed_slice());
         }
-        clusters.push(cached.run.bytes.end);
         cached
     }
     pub(crate) async fn build(run: Run, shaped: ShapedRun, work: &mut crate::work::Work) -> Self {
-        // Shaping replies are monotone in run direction. Read in logical order
-        // so each distinct cluster is appended once.
+        // Shaping replies are monotone in run direction. For LTR runs whose
+        // glyphs have strictly ascending cluster offsets, omit the duplicate
+        // cluster table completely and binary-search `glyphs` directly.
         let n = shaped.glyphs.len();
         let rtl = run.level.0 & 1 != 0;
-        let mut clusters = Vec::with_capacity(n + 1);
-        for i in 0..n {
-            charge!(work);
-            let at = if rtl { n - 1 - i } else { i };
-            let byte = shaped.glyphs[at].cluster as usize;
-            if clusters.last() != Some(&byte) {
-                clusters.push(byte);
+        let clusters = if !rtl && {
+            let mut strictly_ascending = true;
+            for i in 1..n {
+                charge!(work);
+                if shaped.glyphs[i].cluster <= shaped.glyphs[i - 1].cluster {
+                    strictly_ascending = false;
+                    break;
+                }
             }
-        }
-        clusters.push(run.bytes.end);
+            strictly_ascending
+        } {
+            None
+        } else {
+            let mut v = Vec::with_capacity(n + 1);
+            for i in 0..n {
+                charge!(work);
+                let at = if rtl { n - 1 - i } else { i };
+                let byte = shaped.glyphs[at].cluster;
+                if v.last() != Some(&byte) {
+                    v.push(byte);
+                }
+            }
+            v.push(run.bytes.end as u32);
+            Some(v.into_boxed_slice())
+        };
+        let cluster_count = match &clusters {
+            None => n,
+            Some(c) => c.len().saturating_sub(1),
+        };
+        let safe = SafeBits::from_run(
+            shaped.unsafe_to_break.as_deref(),
+            shaped.unsafe_to_concat.as_deref(),
+            cluster_count,
+        );
         Self {
             run,
-            shaped,
+            glyphs: shaped.glyphs,
+            font: shaped.font,
+            safe,
             clusters,
         }
     }
+    pub fn clear_safety(&mut self) {
+        self.safe = SafeBits::AllUnsafe;
+    }
     pub fn cluster_start(&self, byte: usize) -> usize {
-        self.clusters
-            .partition_point(|&c| c <= byte)
-            .checked_sub(1)
-            .map_or(self.run.bytes.start, |i| self.clusters[i])
+        let key = byte as u32;
+        match &self.clusters {
+            None => {
+                if byte >= self.run.bytes.end {
+                    return self.run.bytes.end;
+                }
+                let pos = self.glyphs.partition_point(|g| g.cluster <= key);
+                pos.checked_sub(1)
+                    .map_or(self.run.bytes.start, |i| self.glyphs[i].cluster as usize)
+            }
+            Some(clusters) => clusters
+                .partition_point(|&c| c <= key)
+                .checked_sub(1)
+                .map_or(self.run.bytes.start, |i| clusters[i] as usize),
+        }
     }
     pub fn safe_at(&self, byte: usize) -> bool {
         if byte == self.run.bytes.start || byte == self.run.bytes.end {
             return true;
         }
-        let Ok(i) = self.clusters.binary_search(&byte) else {
-            return false;
+        let key = byte as u32;
+        let idx = match &self.clusters {
+            None => self.glyphs.binary_search_by_key(&key, |g| g.cluster).ok(),
+            Some(clusters) => clusters.binary_search(&key).ok(),
         };
-        [&self.shaped.unsafe_to_break, &self.shaped.unsafe_to_concat]
-            .into_iter()
-            .all(|bits| bits.as_ref().is_some_and(|v| v.get(i) == Some(&false)))
+        idx.is_some_and(|i| self.safe.is_safe(i))
     }
     fn glyph_range(&self, range: Range<usize>) -> Range<usize> {
-        let gs = &self.shaped.glyphs;
+        let gs = &self.glyphs;
         if self.run.level.0 & 1 == 0 {
             gs.partition_point(|g| (g.cluster as usize) < range.start)
                 ..gs.partition_point(|g| (g.cluster as usize) < range.end)
@@ -447,8 +561,8 @@ impl CachedRun {
     ) -> Result<ShapedRun, ShapeFailure> {
         match self.line_source(style, range, joining, edges, shaper.capabilities()) {
             LineSource::Cached(indices) => Ok(ShapedRun {
-                font: self.shaped.font,
-                glyphs: self.shaped.glyphs[indices].into(),
+                font: self.font,
+                glyphs: self.glyphs[indices].into(),
                 unsafe_to_break: None,
                 unsafe_to_concat: None,
             }),

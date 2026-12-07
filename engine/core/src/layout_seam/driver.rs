@@ -1,7 +1,7 @@
 //! The minimal delegated layout seam between `exact-core` and LLP 1186 solvers.
 //! `exact-core` owns no layout solver; a session delegates tree layout, subtree
 //! relayout boundaries and transactional rollback to a per-session `LayoutDriver`.
-use super::{Constraints, LayoutKind, Rect, TextSource};
+use super::{Constraints, LayoutKind, OwnedTextRun, Rect, TextSource};
 use crate::{style_ir::ComputedStyle, CoreFault, SlotId};
 use alloc::boxed::Box;
 
@@ -159,6 +159,14 @@ pub trait LayoutDriver: core::any::Any {
     fn set_style(&mut self, id: SlotId, style: &ComputedStyle) -> Result<(), CoreFault>;
     /// One part of the text edit. While it answers `false`, repeat with the same arguments.
     fn set_text(&mut self, id: SlotId, text: &str) -> Result<bool, CoreFault>;
+    /// Attach or clear multi-run styled spans on a Tier-1 text leaf (LLP 1186.005 D1).
+    fn set_text_runs(
+        &mut self,
+        _id: SlotId,
+        _runs: Option<alloc::boxed::Box<[OwnedTextRun]>>,
+    ) -> Result<(), CoreFault> {
+        Ok(())
+    }
     fn set_kind(&mut self, id: SlotId, kind: LayoutKind) -> Result<(), CoreFault>;
     /// Update or clear a replaced box's host-reported natural size in points.
     fn set_intrinsic_size(

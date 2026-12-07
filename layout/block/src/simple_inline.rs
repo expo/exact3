@@ -850,6 +850,7 @@ fn solve_abs_only_block(
                 child_proof: None,
                 provisional: ctx.provisional,
                 shaping: &[],
+                inline_cache: None,
             };
             let qk = QuestionKind::Layout(child_space);
             match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget) {
@@ -1031,6 +1032,7 @@ fn solve_simple_child(
                     child_proof: None,
                     provisional: ctx.provisional,
                     shaping: &[],
+                    inline_cache: None,
                 };
                 let qk = QuestionKind::Layout(child_space.clone());
                 match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget)? {
