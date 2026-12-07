@@ -1041,6 +1041,133 @@ impl OriginState {
         }
     }
 
+    /// Byte offsets (ascending) of marked write sites in `action`, if any.
+    #[inline]
+    pub fn markers(&self, action: ActionsId) -> Option<&[u32]> {
+        self.markers
+            .get(&action.0)
+            .map(|(offsets, _)| offsets.as_slice())
+    }
+
+    /// The synthetic root slot holding this collection's presented window.
+    #[inline]
+    pub fn window_slot(&self) -> SlotsId {
+        self.window
+    }
+
+    /// Whether any projection slot writes are currently owed.
+    #[inline]
+    pub fn has_owed(&self) -> bool {
+        !self.owed.is_empty()
+    }
+
+    /// Runner-independent public turn conclusion: admits kept points on acceptance or owes
+    /// restored statuses/window on refusal, appending any admission-refusal log lines to `logs`.
+    /// Returns `true` when an owed projection should be published.
+    #[inline]
+    pub fn turn_ended_pure(
+        &mut self,
+        plan: &Plan,
+        accepted: bool,
+        wrote: bool,
+        logs: &mut Vec<String>,
+    ) -> bool {
+        let capture = self.capture.get_mut();
+        capture.staged = Staged::default();
+        let kept = std::mem::take(&mut capture.kept);
+        if !accepted {
+            let mut newly = false;
+            for Named {
+                pending,
+                result,
+                before,
+            } in kept.named
+            {
+                for (slot, value) in [(pending, before.0), (result, before.1)] {
+                    if !self.owed.iter().any(|(owed, _)| *owed == slot) {
+                        self.owed.push((slot, value));
+                        newly = true;
+                    }
+                }
+            }
+            let window = self.window;
+            if kept.run.is_some() && !self.owed.iter().any(|(owed, _)| *owed == window) {
+                self.owed.push((window, self.presented_value()));
+                newly = true;
+            }
+            self.refused_publication &= !newly;
+            return newly;
+        }
+        self.refused_publication &= !wrote;
+        self.unshown_refusal = false;
+        let mut attempts = Vec::new();
+        for &Named {
+            pending, result, ..
+        } in &kept.named
+        {
+            let attempt = self.attempts.entry(result.0).or_default();
+            *attempt += 1;
+            attempts.push((pending, result, *attempt));
+            let admit = kept.admit;
+            self.owed
+                .retain(|(slot, _)| *slot != result && !(admit && *slot == pending));
+        }
+        let mut line = None;
+        let mut unnamed_refusal = None;
+        if kept.points.is_empty() {
+            // Nothing was reached.
+        } else if kept.admit {
+            self.counter += 1;
+            let op = Op {
+                epoch: self.epoch,
+                counter: self.counter,
+            };
+            self.presented = kept.run.expect("an admitting commit presents its run");
+            let window = self.window;
+            self.owed.retain(|(slot, _)| *slot != window);
+            self.admitted.push(Admitted {
+                op,
+                points: kept.points,
+                steps: kept.steps,
+                named: attempts,
+                posted: None,
+                committed: false,
+                covered: false,
+            });
+            self.post_next();
+            debug_assert!(self.fold_holds(), "an admission keeps fold(base, edits)");
+        } else {
+            match kept.journal {
+                AdmissionJournal::None => {}
+                AdmissionJournal::Line(text) => line = Some(text),
+                AdmissionJournal::Unnamed(unnamed) => {
+                    let Unnamed { sites, refusal } = *unnamed;
+                    let why = refusal.expect("a refused stamped turn records its refusal");
+                    unnamed_refusal = Some((self.declaration.name.clone(), why, sites));
+                }
+            }
+        }
+        if self.owed.is_empty() {
+            self.rollbacks_owed = 0;
+        }
+        let due = !self.owed.is_empty() && !self.refused_publication;
+        if self.owed.is_empty() {
+            self.reply_status = None;
+        }
+        if let Some(line) = line {
+            logs.push(line.into_string());
+        }
+        if let Some((name, (code, fix), sites)) = unnamed_refusal {
+            for (action, offset) in sites {
+                let action = plan.str(plan.action(action).name);
+                logs.push(format!(
+                    "write to {name} at {action} byte {offset} refused at admission ({code}): {fix}"
+                ));
+            }
+        }
+        due
+    }
+
     /// Owe `writes`, each replacing what is owed for its slot.
     #[inline]
     fn owe(&mut self, writes: Vec<(SlotsId, Value)>) {
@@ -1161,110 +1288,14 @@ impl<D: DataSource> Runner<D> {
     /// never admitted leave the screen at once.
     #[doc(hidden)]
     pub fn origin_turn_ended(&mut self, accepted: bool, wrote: bool) -> bool {
-        let Some(state) = self.origin_mut() else {
+        let Some(state) = D::origin_hooks().and_then(|hooks| (hooks.state_mut)(&mut self.data))
+        else {
             return false;
         };
-        let capture = state.capture.get_mut();
-        capture.staged = Staged::default();
-        let kept = std::mem::take(&mut capture.kept);
-        if !accepted {
-            let mut newly = false;
-            for Named {
-                pending,
-                result,
-                before,
-            } in kept.named
-            {
-                for (slot, value) in [(pending, before.0), (result, before.1)] {
-                    if !state.owed.iter().any(|(owed, _)| *owed == slot) {
-                        state.owed.push((slot, value));
-                        newly = true;
-                    }
-                }
-            }
-            // A commit that stood presented the discarded points: the run before them is owed.
-            let window = state.window;
-            if kept.run.is_some() && !state.owed.iter().any(|(owed, _)| *owed == window) {
-                state.owed.push((window, state.presented_value()));
-                newly = true;
-            }
-            state.refused_publication &= !newly;
-            return newly;
-        }
-        state.refused_publication &= !wrote;
-        // A turn that stood shows the failure slot, which holds a refused replace's failure
-        // from its own publication on, stood or refused.
-        state.unshown_refusal = false;
-        // This attempt is the newest of each named write, and its status replaces what an
-        // earlier answer still owes those slots.
-        let mut attempts = Vec::new();
-        for &Named {
-            pending, result, ..
-        } in &kept.named
-        {
-            let attempt = state.attempts.entry(result.0).or_default();
-            *attempt += 1;
-            attempts.push((pending, result, *attempt));
-            let admit = kept.admit;
-            state
-                .owed
-                .retain(|(slot, _)| *slot != result && !(admit && *slot == pending));
-        }
-        let mut line = None;
-        let mut unnamed_refusal = None;
-        if kept.points.is_empty() {
-            // Nothing was reached.
-        } else if kept.admit {
-            // The admitting commit presented the run; it replaces any window still owed.
-            state.counter += 1;
-            let op = Op {
-                epoch: state.epoch,
-                counter: state.counter,
-            };
-            state.presented = kept.run.expect("an admitting commit presents its run");
-            let window = state.window;
-            state.owed.retain(|(slot, _)| *slot != window);
-            state.admitted.push(Admitted {
-                op,
-                points: kept.points,
-                steps: kept.steps,
-                named: attempts,
-                posted: None,
-                committed: false,
-                covered: false,
-            });
-            state.post_next();
-            debug_assert!(state.fold_holds(), "an admission keeps fold(base, edits)");
-        } else {
-            match kept.journal {
-                AdmissionJournal::None => {}
-                AdmissionJournal::Line(text) => line = Some(text),
-                AdmissionJournal::Unnamed(unnamed) => {
-                    let Unnamed { sites, refusal } = *unnamed;
-                    let why = refusal.expect("a refused stamped turn records its refusal");
-                    unnamed_refusal = Some((state.declaration.name.clone(), why, sites));
-                }
-            }
-        }
-        if state.owed.is_empty() {
-            // Nothing is owed after a turn that stood: it published each refused edit's
-            // rollback, as a publication of what was owed, or wrote over it.
-            state.rollbacks_owed = 0;
-        }
-        let due = !state.owed.is_empty() && !state.refused_publication;
-        if state.owed.is_empty() {
-            state.reply_status = None;
-        }
-        if let Some(line) = line {
-            self.log(line.into_string());
-        }
-        if let Some((name, (code, fix), sites)) = unnamed_refusal {
-            for (action, offset) in sites {
-                let action = self.plan.str(self.plan.action(action).name);
-                self.log(format!(
-                    "write to {name} at {action} byte {offset} refused at admission ({code}): {fix}"
-                ));
-            }
+        let mut logs = Vec::new();
+        let due = state.turn_ended_pure(&self.plan, accepted, wrote, &mut logs);
+        for line in logs {
+            self.log(line);
         }
         due
     }

@@ -88,12 +88,58 @@ struct CachedEntry {
     module: CachedModule,
 }
 
-/// Validate `.ibc` header and bytecode format before instantiating a VM.
+/// Validate `.ibc` header and bytecode format before instantiating a VM: the header, its
+/// version and every section's bounds (`verify_module_header`), and that the artifact ends
+/// where its last section does, so bytes appended to a module are refused rather than ignored.
 pub fn verify_ibc_bytes(bytes: &[u8]) -> Result<(), RuntimeFault> {
-    verify_module_header(bytes).map_err(|e| RuntimeFault::InvalidBytecode {
-        detail: format!("invalid ibex3 bytecode: {e}"),
-    })?;
+    let invalid = |detail: String| RuntimeFault::InvalidBytecode {
+        detail: format!("invalid ibex3 bytecode: {detail}"),
+    };
+    let view = verify_module_header(bytes).map_err(|e| invalid(e.to_string()))?;
+    let end = ibc_end(&view).ok_or_else(|| invalid("unbounded last section".into()))?;
+    if end != bytes.len() {
+        return Err(invalid(format!(
+            "{} bytes after the last section, which ends at {end}",
+            bytes.len().saturating_sub(end)
+        )));
+    }
     Ok(())
+}
+
+/// Where a verified artifact's last section ends: the function table, then the debug section
+/// (`IBC_FLAG_HAS_DEBUG`) and the capability manifest (`IBC_FLAG_CAP_MANIFEST`), each present
+/// only when its flag is set, in the order `ModuleBuilder::finish` writes them.
+fn ibc_end(view: &ibex_bc::ModuleView<'_>) -> Option<usize> {
+    use ibex_bc::format::FUNC_META_SIZE;
+    let read = |at: usize| -> Option<usize> {
+        let word = view.bytes.get(at..at.checked_add(4)?)?;
+        Some(u32::from_le_bytes(word.try_into().ok()?) as usize)
+    };
+    let header = &view.header;
+    let functions = header.num_functions as usize;
+    let mut end =
+        (header.funcs_off as usize).checked_add(functions.checked_mul(FUNC_META_SIZE)?)?;
+    if header.flags & ibex_bc::IBC_FLAG_HAS_DEBUG != 0 {
+        let entries = read(end.checked_add(4)?)?;
+        let stride = if header.flags & ibex_bc::IBC_FLAG_DEBUG_FUNC_FILE != 0 {
+            ibex_bc::FUNC_DEBUG_ENTRY_SIZE
+        } else {
+            ibex_bc::LEGACY_FUNC_DEBUG_ENTRY_SIZE
+        };
+        end = end
+            .checked_add(8)?
+            .checked_add(functions.checked_mul(stride)?)?
+            .checked_add(entries.checked_mul(ibex_bc::LINE_ENTRY_SIZE)?)?;
+    }
+    if header.flags & ibex_bc::IBC_FLAG_CAP_MANIFEST != 0 {
+        let caps = read(end.checked_add(4)?)?;
+        end = end.checked_add(8)?;
+        // Each capability is a package id and a spec, each a `u32` length and its bytes.
+        for _ in 0..caps.checked_mul(2)? {
+            end = end.checked_add(4)?.checked_add(read(end)?)?;
+        }
+    }
+    Some(end)
 }
 
 fn reply_fault(detail: String) -> RuntimeFault {
@@ -124,6 +170,7 @@ pub struct IbexEngine {
     fixed_now_ms: Option<i64>,
     runtime_profile: RuntimeProfile,
     turn_host: Option<turn_host::HostBinding>,
+    web_events: bool,
     last_pumps: u64,
     #[cfg(feature = "intl")]
     intl_provider: Option<crate::intl::IntlProvider>,
@@ -152,6 +199,7 @@ impl IbexEngine {
             fixed_now_ms: None,
             runtime_profile: RuntimeProfile::CORE,
             turn_host: None,
+            web_events: true,
             last_pumps: 0,
             #[cfg(feature = "intl")]
             intl_provider: None,
@@ -182,6 +230,17 @@ impl IbexEngine {
     pub fn with_turn_host(mut self) -> Self {
         // A template kept before has no turn-host slot.
         self.turn_host = Some(turn_host::HostBinding::default());
+        self.cached = None;
+        self.pooled_vm = None;
+        self
+    }
+
+    /// Open every realm without `DOMException`, `Event`, `EventTarget`, `AbortSignal` and
+    /// `AbortController`, for a package whose platform units leave them out: in such a realm
+    /// `typeof AbortController` is `"undefined"`, as it is where the package was recorded.
+    pub fn without_web_events(mut self) -> Self {
+        // A template kept before holds the classes.
+        self.web_events = false;
         self.cached = None;
         self.pooled_vm = None;
         self
@@ -332,9 +391,18 @@ impl IbexEngine {
                 timeout_ms: self.config.runaway_timeout_ms,
             },
             VmError::Verify(detail) => RuntimeFault::InvalidBytecode { detail },
-            VmError::Thrown(detail) | VmError::Internal(detail) => {
+            // A value thrown out of module evaluation names its frames as a call's does.
+            VmError::Thrown(text) => {
+                let mut detail = one_line(&text);
+                if let Some(vm) = vm {
+                    push_frames(
+                        &mut detail,
+                        &throw_site_lines(vm, vm.roots.pending_exception),
+                    );
+                }
                 RuntimeFault::RuntimeError { detail }
             }
+            VmError::Internal(detail) => RuntimeFault::RuntimeError { detail },
         }
     }
 
@@ -385,6 +453,10 @@ impl IbexEngine {
         let mut prelude_slots =
             install_prelude_globals(&mut init_vm, PreludeMode::Probe(init_cap_calls.clone()))
                 .map_err(|e| self.map_vm_error(e, Some(&init_vm)))?;
+        if self.web_events {
+            crate::web_events::install_web_events(&mut init_vm)
+                .map_err(|e| self.map_vm_error(e, Some(&init_vm)))?;
+        }
         #[cfg(feature = "intl")]
         if self.intl_provider.is_some() {
             let intl_slots = crate::intl::install_intl_globals(
@@ -508,7 +580,9 @@ impl IbexEngine {
             if self.pooled_vm.is_none() {
                 let mut shell =
                     Vm::new(self.vm_config()).map_err(|e| self.map_vm_error(e, None))?;
-                crate::web_events::register_dispatcher(&mut shell);
+                if self.web_events {
+                    crate::web_events::register_dispatcher(&mut shell);
+                }
                 self.pooled_vm = Some(shell);
             }
             let deadline = self.deadline();
@@ -577,6 +651,10 @@ impl IbexEngine {
         self.apply_host_env(&mut vm, Some(turn_rng));
         let _slots = install_prelude_globals(&mut vm, PreludeMode::Live(host_state))
             .map_err(|e| self.map_vm_error(e, Some(&vm)))?;
+        if self.web_events {
+            crate::web_events::install_web_events(&mut vm)
+                .map_err(|e| self.map_vm_error(e, Some(&vm)))?;
+        }
         #[cfg(feature = "intl")]
         if let Some(ref provider) = self.intl_provider {
             crate::intl::install_intl_globals(&mut vm, crate::intl::IntlMode::Live(provider))
@@ -1087,14 +1165,88 @@ pub(crate) fn is_callable(vm: &Vm, val: JsValue) -> bool {
 /// guest code. Otherwise `format_thrown` runs a custom `toString` only while fuel remains, so a
 /// value thrown with the last fuel unit stays a guest error, and the facts are read again after
 /// it, so a `toString` that exhausts the budget ends the turn as a timeout.
+///
+/// A guest error's text is put on one line (`one_line`) and followed by its throw-site frames
+/// (`throw_site_lines`).
 fn exc_facts(vm: &mut Vm, exc: JsValue) -> (String, bool, bool) {
-    let msg = if vm.budget_exhausted() || vm.memory_exhausted() {
+    let contained = vm.budget_exhausted() || vm.memory_exhausted();
+    // Read before formatting: a guest `toString` that throws records frames of its own.
+    let frames = if contained {
+        Vec::new()
+    } else {
+        throw_site_lines(vm, exc)
+    };
+    let text = if contained {
         vm.format_value_inert(exc)
     } else {
         vm.format_thrown(exc)
     };
-    (msg, vm.budget_exhausted(), vm.memory_exhausted())
+    let (timed_out, oom) = (vm.budget_exhausted(), vm.memory_exhausted());
+    let mut msg = one_line(&text);
+    if !timed_out && !oom {
+        push_frames(&mut msg, &frames);
+    }
+    (msg, timed_out, oom)
 }
+
+/// The frames the VM recorded where `exc` was thrown, one `name (file:line:col)` line each,
+/// innermost first, at most `FAULT_FRAMES` of at most `FAULT_FRAME_CHARS` characters with
+/// control characters removed, at the authored locations the module's line table holds
+/// (mapped through its source map when it was compiled with one). A value thrown before a
+/// later throw has none.
+///
+/// `Vm::inspect_thrown` is the pinned VM's one public reader of these frames. It also reads
+/// the value's `stack` as an inert data property (no getter runs, no guest code runs) into
+/// `guest_stack`, which is dropped here: a fault carries only the VM's frames.
+fn throw_site_lines(vm: &Vm, exc: JsValue) -> Vec<String> {
+    vm.inspect_thrown(exc)
+        .vm_frames
+        .into_iter()
+        .rev()
+        .take(FAULT_FRAMES)
+        .map(|mut frame| {
+            // A frame names its module's entry file; the function's own file is the one it
+            // was authored in when the module was compiled from a graph.
+            let module = vm.modules.get(frame.mod_id as usize);
+            if let Some(file) = module.and_then(|m| m.view().debug_func_source_file(frame.fn_id)) {
+                frame.source_file = file;
+            }
+            ibex_vm::diagnostics::format_resolved_frame(&frame)
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(FAULT_FRAME_CHARS)
+                .collect()
+        })
+        .collect()
+}
+
+/// Appends one `\n    at <frame>` line per frame to a fault's one-line text.
+fn push_frames(msg: &mut String, frames: &[String]) {
+    for frame in frames {
+        msg.push_str("\n    at ");
+        msg.push_str(frame);
+    }
+}
+
+/// A thrown value's text on one line: each control character and line or paragraph separator
+/// is written as its escape (`\n`, `\u{2028}`), so text the guest chose can never begin a
+/// line of the fault and pass for a frame.
+fn one_line(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
+            out.extend(ch.escape_default());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// The most throw-site frames a guest error's fault names, innermost first.
+const FAULT_FRAMES: usize = 16;
+/// The longest frame line a fault carries, in characters.
+const FAULT_FRAME_CHARS: usize = 256;
 
 /// The fault a guest exception's facts (`exc_facts`) classify as: a timeout when the budget is
 /// exhausted, else a memory fault when the heap overflowed, else the guest's error.

@@ -29,6 +29,20 @@ mod clock_arm;
 mod covered;
 mod data;
 pub use data::{Capability, DataPath};
+#[cfg(all(
+    feature = "development",
+    not(exact_core_no_std),
+    not(exact_core_product)
+))]
+mod development;
+#[cfg(all(
+    feature = "development",
+    not(exact_core_no_std),
+    not(exact_core_product)
+))]
+pub use development::{
+    Compiled, Declaration, Detail, Exclusion, Place, SelectionMount, SnapshotSource,
+};
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{
     app_sources, back_guards_required, dialog_commands_required, has_app_sources, never_wakes,
@@ -57,6 +71,7 @@ mod reorder;
 mod stacking;
 mod viewport;
 pub use refusal::ActionRefusal;
+use viewport::{after, layout_refusal, release_room, sample};
 mod routing;
 pub use routing::checked as session_routes;
 #[cfg(not(exact_core_no_std))]
@@ -171,6 +186,12 @@ pub struct CoreEngine<
     receiver: submit::Receiver,
     #[cfg(not(exact_core_no_std))]
     development_sites: Option<sites::DevelopmentSites>,
+    #[cfg(all(
+        feature = "development",
+        not(exact_core_no_std),
+        not(exact_core_product)
+    ))]
+    dev: Option<Box<development::DevState>>,
     /// The turns kept, oldest first; `forgotten` turns before them are dropped.
     turns: Vec<Turn>,
     forgotten: u64,
@@ -215,52 +236,6 @@ pub struct CoreEngine<
     coverage: core::cell::RefCell<Option<(usize, Vec<String>)>>,
 }
 
-/// Excess work a work check must refuse, done inside the path it checks.
-#[cfg(test)]
-#[derive(Clone, Copy, Default, PartialEq)]
-pub(crate) enum Seed {
-    #[default]
-    None,
-    /// A blocked take walks the reader anyway.
-    BlockedWalk,
-    /// A property-only change is published by a full projection.
-    FullProjection,
-    /// Scroll resolution reads the target's subtree.
-    ChildWalk,
-    /// A scroll is judged by the presented scene while a change waits behind it.
-    PresentedScroll,
-    /// A scroll is judged by the visits of every tab in one order, and not by the selected
-    /// tab's stack.
-    FlatTabs,
-    /// A plan with no tab reads its route declarations to learn that it has none.
-    ScannedRoutes,
-    /// A scroll against a waiting change projects the live scene though one was kept.
-    RepeatedCoverage,
-    /// A scroll reads nothing of the rows a waiting change moves.
-    BlindCoverage,
-    #[cfg(all(exact_native, debug_assertions))]
-    RevisitComposition,
-    /// A revision built from a delta's rows carries its removals, and a structural one its
-    /// records, out of the comparison's order.
-    #[cfg(not(exact_native))]
-    Unordered,
-    /// A revision built from a delta's rows leaves out its last side row.
-    #[cfg(not(exact_native))]
-    DropRow,
-    /// A reply refused at commit drops the publisher's last projection.
-    RefusalDropsProjection,
-    /// A reply refused at commit forgets the root's place in the published-row index.
-    #[cfg(not(exact_native))]
-    RefusalForgetsRoot,
-    /// A reply to a spent capability drops the publisher's last projection.
-    #[cfg(not(exact_native))]
-    SpentDropsProjection,
-    /// A navigation keeps the URL and entries projected before it.
-    StaleRoute,
-    /// Back answers Accepted and leaves the router as it was.
-    InertBack,
-}
-
 pub use data::SurfaceMessage;
 
 /// What a host supplies at construction: its viewport, the styled text measurement the
@@ -269,26 +244,6 @@ pub struct HostInputs {
     pub viewport: Viewport,
     pub platform: Box<dyn exact_scene::text::StyledPlatform>,
     pub column: exact_core_plan::StyleColumn,
-}
-
-/// The room a turn list keeps after a host forgets turns: what it holds, and at least as
-/// many as a list that has held one turn has room for, so a list a backlog grew gives the
-/// backlog's room back and one a host empties turn by turn reallocates nothing.
-fn release_room<T>(list: &mut Vec<T>) {
-    const KEPT: usize = 4;
-    if list.capacity() > KEPT.max(list.len()) * 4 {
-        list.shrink_to(KEPT);
-    }
-}
-
-/// A layout refused by a solver, as a host reads it: the refusal's public name and what
-/// the author does about it.
-fn layout_refusal(key: LayoutRefusalKey) -> Refusal {
-    Refusal {
-        reason: Reason::Table,
-        detail: key.key().into(),
-        fix: key.fix(),
-    }
 }
 
 impl CoreEngine {
@@ -315,17 +270,6 @@ impl CoreEngine {
         links: Links,
     ) -> Result<Self, String> {
         Self::product(plan, id, host, links)
-    }
-}
-
-/// One release queue polled after another is empty.
-fn after(
-    first: Option<LayoutRetirement>,
-    then: Option<LayoutRetirement>,
-) -> Option<LayoutRetirement> {
-    match (first, then) {
-        (Some(mut first), Some(mut then)) => Some(Box::new(move || first() && then())),
-        (first, then) => first.or(then),
     }
 }
 
@@ -397,6 +341,12 @@ where
             receiver: submit::Receiver::new(epoch.clone()),
             #[cfg(not(exact_core_no_std))]
             development_sites: None,
+            #[cfg(all(
+                feature = "development",
+                not(exact_core_no_std),
+                not(exact_core_product)
+            ))]
+            dev: None,
             reply_epoch: (DATA && exact_core_plan::uses_data(plan, used)).then_some(epoch),
             viewport_points: (DATA && used.contains_key("resource.exactViewport"))
                 .then_some([host.viewport.width, host.viewport.height]),
@@ -565,8 +515,11 @@ where
     /// Install the delivered plan's development site table; release products omit this call.
     #[cfg(not(exact_core_no_std))]
     pub fn development_sites(&mut self, bytes: &[u8]) -> Result<(), String> {
-        let table = sites::DevelopmentSites::read(bytes, &self.plan.encode())?;
+        let encoded = self.plan.encode();
+        let table = sites::DevelopmentSites::read(bytes, &encoded)?;
         self.development_sites = Some(table);
+        #[cfg(all(feature = "development", not(exact_core_product)))]
+        self.install_dev_table(bytes, &encoded)?;
         Ok(())
     }
 
@@ -640,6 +593,12 @@ where
     ) {
         let effects = self.work_events();
         let index = self.recorded();
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        let write_count = writes.len();
         journal::record_with_arrival(
             &mut self.turns,
             index,
@@ -650,24 +609,16 @@ where
             effects,
             arrival,
         );
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        self.record_dev_detail(index, None, None, write_count);
         #[cfg(not(exact_core_no_std))]
         if matches!(verdict, Verdict::Accepted | Verdict::CommitRefused) {
             self.retire_clock_arm();
         }
-    }
-}
-
-/// A host's sample as the session takes it: its viewport and its body font. `None` is a
-/// viewport that is not representable or a body of zero; a body outside the range of
-/// a font size is the range's refusal.
-fn sample(v: Viewport) -> Result<Option<(Constraints, BodyFont)>, LayoutRefusalKey> {
-    let Some(space) = Constraints::from_points(v.width, v.height) else {
-        return Ok(None);
-    };
-    match BodyFont::at(v.font) {
-        Ok(body) => Ok(body.map(|body| (space, body))),
-        Err(CoreFault::LayoutRefused(key)) => Err(key),
-        Err(_) => Ok(None),
     }
 }
 
@@ -785,6 +736,12 @@ where
             &mut event
         };
         let secure = queued.secure || self.secure(input);
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        let dev_aimed = self.dev_aim_input(input);
         let mut writes = Vec::new();
         let verdict = self.dispatch(input, &mut writes);
         #[cfg(not(exact_core_no_std))]
@@ -796,7 +753,21 @@ where
         let arrival = queued.arrival;
         #[cfg(exact_core_no_std)]
         let arrival = None;
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        let turn_index = self.recorded();
         self.record_with_arrival(Cause::Event(event), verdict, writes, arrival);
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        if let Some((target, handler, old)) = dev_aimed {
+            self.patch_dev_detail(turn_index, target, handler, old, secure);
+        }
         if due_verdict != Verdict::Accepted {
             due_verdict
         } else {
@@ -815,15 +786,28 @@ where
                 .map(Answered::Node),
             Question::Text { node } => self.texts(node).map(Answered::Texts),
             #[cfg(not(exact_core_no_std))]
-            Question::Sources => Ok(Answered::Texts(
-                self.development_sites
-                    .as_ref()
-                    .map_or_else(Vec::new, sites::DevelopmentSites::sources),
-            )),
+            Question::Sources => {
+                #[cfg(all(feature = "development", not(exact_core_product)))]
+                if self.dev.is_some() {
+                    return Ok(Answered::Texts(self.dev_sources()));
+                }
+                Ok(Answered::Texts(
+                    self.development_sites
+                        .as_ref()
+                        .map_or_else(Vec::new, sites::DevelopmentSites::sources),
+                ))
+            }
             #[cfg(exact_core_no_std)]
             Question::Sources => Ok(Answered::Texts(Vec::new())),
             #[cfg(not(exact_core_no_std))]
             Question::Site { node } => {
+                #[cfg(all(feature = "development", not(exact_core_product)))]
+                if self.dev.is_some() {
+                    return self
+                        .dev_site(node)
+                        .map(Answered::Site)
+                        .ok_or(Verdict::AppRefused);
+                }
                 let id = self
                     .numbers
                     .resolve(&session.reader(), node)
@@ -1048,6 +1032,12 @@ where
         self.forgotten += drop;
         let forgotten = self.forgotten;
         self.refused.retain(|(at, _)| *at >= forgotten);
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        self.forget_dev_details(forgotten);
         release_room(&mut self.turns);
         release_room(&mut self.refused);
         if let Some(session) = &mut self.session {
@@ -1421,70 +1411,9 @@ where
 }
 
 #[cfg(test)]
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
-{
-    /// Compare a revision built from a delta's rows with the one the comparison of a whole
-    /// projection with the acknowledged tables builds for the same turn, byte for byte, the
-    /// tables updated in place with the projection, and the host numbers installed with the
-    /// ones the projection issues from `before`, the numbers held before the take.
-    #[cfg(not(exact_native))]
-    fn compare_publication(
-        &mut self,
-        held: &exact_scene::Tables,
-        before: exact_core::scene_names::NodeNumbers,
-        built: Option<&Revision>,
-        updated: &exact_scene::Tables,
-    ) {
-        let session = self.session.as_ref().expect("a booted session");
-        let mut numbers = before;
-        // The comparison's own projection is the check's work, not the engine's.
-        let counted = session.core().table_work().read();
-        let projection =
-            self.sites
-                .project::<EDITS>(&session.style_reader(), &self.entries, &mut numbers);
-        session.core().table_work().count(|c| *c = counted);
-        let projection = match projection {
-            Ok(p) => p,
-            Err(e) => {
-                return self
-                    .check
-                    .as_mut()
-                    .unwrap()
-                    .1
-                    .push(format!("projection: {e}"))
-            }
-        };
-        let header = built.map_or_else(Default::default, |r| r.header);
-        let compared = publisher::Publisher::compared(header, held, &projection.tables);
-        let bytes = |r: Option<&Revision>| r.map(|r| serde_json::to_vec(r).unwrap());
-        let (checked, found) = self.check.as_mut().unwrap();
-        *checked += 1;
-        match compared {
-            Err(e) => found.push(format!("comparison: {e}")),
-            Ok(compared) if bytes(compared.as_ref()) != bytes(built) => found.push(format!(
-                "revision {}: built from rows {built:?}, compared {compared:?}",
-                header.revision
-            )),
-            Ok(_) => {}
-        }
-        if *updated != projection.tables {
-            found.push(format!(
-                "revision {}: in place differs from rebuild",
-                header.revision
-            ));
-        }
-        if numbers != self.numbers {
-            found.push(format!(
-                "revision {}: host numbers built from rows {:?}, projected {numbers:?}",
-                header.revision, self.numbers
-            ));
-        }
-    }
-}
-
+mod seed_tests;
+#[cfg(test)]
+pub(crate) use seed_tests::Seed;
 #[cfg(test)]
 mod failure_tests;
 #[cfg(test)]

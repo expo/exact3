@@ -1331,3 +1331,4 @@
 {"command":"cargo test --manifest-path game/Cargo.toml -p exact-android-shell -- --skip jni --skip jvm::","seconds":0.82,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --manifest-path game/Cargo.toml -p exact-android-shell -- jni jvm::","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-svg-parse","seconds":0.16,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test --locked -p exact-js-ibex --test ibc_fuzz --test fault_locations","seconds":0.984,"build_seconds":0.0,"evidence":"measured"}

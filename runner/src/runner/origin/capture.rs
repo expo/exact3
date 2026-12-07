@@ -334,7 +334,14 @@ impl<D: DataSource> Runner<D> {
             busy = (capture.kept.journal.stamp_refusal())
                 .or(capture.staged.journal.stamp_refusal())
                 .or_else(|| {
-                    state.prepare_stamps(&mut points, latest, field, &capture, &named, &mut outcome)
+                    state.prepare_stamps(
+                        &mut points,
+                        latest,
+                        field,
+                        &capture,
+                        &named,
+                        &mut outcome.writes,
+                    )
                 });
         }
         for &Named {
@@ -411,6 +418,243 @@ impl<D: DataSource> Runner<D> {
 }
 
 impl OriginState {
+    /// Runner-independent marked action capture for `CoreEngine`'s `ActionHook`.
+    /// Evaluates the action body via `eval_body` and each write site's argument via `eval_arg`,
+    /// staging points and returning extra root-slot writes `(window, pending, result)`.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn capture_with<const STAMPED: bool, E>(
+        &self,
+        plan: &Plan,
+        action: ActionsId,
+        body_len: usize,
+        slots: &[Value],
+        eval_body: impl FnOnce(
+            &[u32],
+            &mut dyn FnMut(usize, &[Value], bool) -> Result<Option<Value>, E>,
+        ) -> Result<(), E>,
+        mut eval_arg: impl FnMut(exact_plan::Code, &[(SlotsId, Value)], &[Value]) -> Result<Value, E>,
+        on_refusal: impl Fn(usize, &'static str) -> E,
+    ) -> Result<Vec<(SlotsId, Value)>, E> {
+        let Some((offsets, sites)) = self.markers.get(&action.0) else {
+            return Ok(Vec::new());
+        };
+        let mut capture = self.capture.borrow_mut();
+        capture.evaluations += 1;
+        let before = capture.staged.points.len() + capture.kept.points.len();
+        let decl = &self.declaration;
+        let shape = plan.type_(decl.shape);
+        let kinds: Vec<TypeKind> = (shape.fields.iter())
+            .map(|id| plan.type_(plan.field(id).ty).kind)
+            .collect();
+        let mut points = Vec::new();
+        let mut named = Vec::new();
+        let mut unnamed: Option<Vec<(ActionsId, u32)>> = None;
+        let stamps = match STAMPED {
+            true => self.projected.map(|(order, _)| order.index),
+            false => None,
+        };
+        let mut overrides = Vec::new();
+        for n in &capture.kept.named {
+            overrides.push((n.pending, n.before.0.clone()));
+            overrides.push((n.result, n.before.1.clone()));
+        }
+        let mut at_write =
+            |at: usize, locals: &[Value], binds_id: bool| -> Result<Option<Value>, E> {
+                let index = sites[at];
+                let site = &decl.sites[index];
+                let pc = site.statement_offset as usize;
+                let made = match site.operation {
+                    Operation::Add => {
+                        let bytes =
+                            self.draw(&mut capture, index, pc)
+                                .map_err(|trap| match trap {
+                                    Trap::MissingCapability { pc, capability } => {
+                                        on_refusal(pc, capability)
+                                    }
+                                    _ => on_refusal(pc, "draw refusal"),
+                                })?;
+                        Some(hex(bytes))
+                    }
+                    Operation::Put | Operation::Set | Operation::Remove => None,
+                };
+                if before + points.len() == MAX_POINTS {
+                    let fix = "at most eight collection points in one turn: split the action";
+                    return Err(on_refusal(pc, fix));
+                }
+                let places = match site.operation {
+                    Operation::Set => match self.sets.get(&index) {
+                        Some(places) => places.as_slice(),
+                        None => {
+                            return Err(on_refusal(
+                                pc,
+                                "a set site whose field places were read at open",
+                            ));
+                        }
+                    },
+                    Operation::Add | Operation::Put | Operation::Remove => &[],
+                };
+                let value = eval_arg(site.argument, &overrides, locals)?;
+                let made_value = made.as_deref().filter(|_| binds_id).map(|key| {
+                    #[cfg(debug_assertions)]
+                    self.count(|c| c.add_result_values += 1);
+                    Value::str(key)
+                });
+                let point = match site.operation {
+                    Operation::Add => {
+                        let key = made.map(|k| (self.key_index, k));
+                        row(&kinds, &value, key).map(Point::Add)
+                    }
+                    Operation::Put => row(&kinds, &value, None).map(Point::Put),
+                    Operation::Set => set(&kinds, self.key_index, places, &value),
+                    Operation::Remove => (value.as_str())
+                        .map(|key| Point::Remove(key.into()))
+                        .ok_or("a remove argument that returns the key string"),
+                };
+                let point = point.map_err(|fix| on_refusal(pc, fix))?;
+                if let (Some(pending), Some(result)) = (site.pending, site.result) {
+                    if !named.iter().any(|n: &Named| n.result == result) {
+                        let slot = |s: SlotsId| slots[s.0 as usize].clone();
+                        named.push(Named {
+                            pending,
+                            result,
+                            before: (slot(pending), slot(result)),
+                        });
+                    }
+                } else if STAMPED && stamps.is_some() {
+                    unnamed
+                        .get_or_insert_with(Default::default)
+                        .push((action, site.statement_offset));
+                }
+                points.push(point);
+                Ok(made_value)
+            };
+        eval_body(offsets, &mut at_write)?;
+        if let Draws::Replay(left) = &capture.draws {
+            if let Some(next) = left.front().filter(|d| d.turn == capture.evaluations) {
+                let refusal = DrawRefusal::Extra {
+                    turn: next.turn,
+                    site: next.site,
+                };
+                capture.refusal = Some(refusal);
+                let Trap::MissingCapability { pc, capability } = refusal.trap(body_len) else {
+                    return Err(on_refusal(body_len, "extra replay draw"));
+                };
+                return Err(on_refusal(pc, capability));
+            }
+        }
+        self.count(|c| c.captures += points.len());
+        if points.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut busy = match self.phase {
+            Phase::Open if self.waiting() >= MAX_WAITING => Some((
+                "collection-busy",
+                "eight edits wait for their outcome: wait for one, then submit again",
+            )),
+            Phase::Open if self.committed_in_fold() >= MAX_COMMITTED => Some((
+                "collection-busy",
+                "64 committed edits wait for a window to hold them: wait for it, then submit again",
+            )),
+            Phase::Open if self.counter == u64::MAX => Some((
+                "collection-exhausted",
+                "reopen the collection under a new writer epoch",
+            )),
+            Phase::Open => None,
+            Phase::Opening | Phase::Reading => Some((
+                "collection-opening",
+                "wait for the collection to open, then submit again",
+            )),
+            Phase::Failed => Some((
+                "collection-unavailable",
+                "reopen the collection; its rows are kept",
+            )),
+            Phase::Reconciling => Some((
+                "collection-recovery",
+                "reopen and reconcile the pending operation",
+            )),
+        };
+        let latest = capture
+            .staged
+            .run
+            .as_ref()
+            .or(capture.kept.run.as_ref())
+            .unwrap_or(&self.presented);
+        let mut extra = Vec::new();
+        if let Some(field) = stamps.filter(|_| STAMPED && busy.is_none()) {
+            busy = (capture.kept.journal.stamp_refusal())
+                .or(capture.staged.journal.stamp_refusal())
+                .or_else(|| {
+                    self.prepare_stamps(&mut points, latest, field, &capture, &named, &mut extra)
+                });
+        }
+        for &Named {
+            pending, result, ..
+        } in &named
+        {
+            match busy {
+                None => {
+                    extra.push((pending.0, Value::Bool(true)));
+                    extra.push((result.0, Value::Option(None)));
+                }
+                Some((code, message)) => {
+                    let reason = "admission";
+                    extra.push((result.0, failure_value(code, message, reason)));
+                }
+            }
+        }
+        let journal = match (unnamed, busy) {
+            (Some(sites), refusal) => {
+                AdmissionJournal::Unnamed(Box::new(Unnamed { sites, refusal }))
+            }
+            (None, Some(refusal)) if STAMPED && stamps.is_some() => {
+                AdmissionJournal::Unnamed(Box::new(Unnamed {
+                    sites: Vec::new(),
+                    refusal: Some(refusal),
+                }))
+            }
+            (None, Some((code, message))) if named.is_empty() => AdmissionJournal::Line(
+                format!(
+                    "write to {} refused at admission ({code}): {message}",
+                    decl.name
+                )
+                .into_boxed_str(),
+            ),
+            (None, _) => AdmissionJournal::None,
+        };
+        let (mut steps, mut run) = (Vec::new(), None);
+        if busy.is_none() {
+            let mut latest = latest.clone();
+            steps = points.iter().map(step).collect();
+            let copied = latest.row_references();
+            let moved = self.shape().apply(&mut latest, &steps);
+            let shown = latest.shown(self.limit);
+            self.count(|c| {
+                c.updates += 1;
+                c.probes += moved.probes;
+                c.shifts += moved.shifts;
+                c.copied += copied + moved.copied + shown.len();
+                c.entering += moved.entering;
+                c.changed += moved.changed;
+                c.leaving += moved.leaving;
+            });
+            extra.push((self.window.0, Value::list(shown.to_vec())));
+            run = Some(latest);
+        }
+        capture.staged.join(Staged {
+            points,
+            named,
+            admit: busy.is_none(),
+            journal,
+            steps,
+            run,
+        });
+        Ok(extra
+            .into_iter()
+            .map(|(slot, value)| (SlotsId(slot), value))
+            .collect())
+    }
+
     /// Prepare above the window's leading row and the last point already prepared
     /// this turn. A colliding add may leave the leading row unchanged.
     #[inline(never)]
@@ -421,7 +665,7 @@ impl OriginState {
         field: usize,
         capture: &Capture,
         named: &[Named],
-        outcome: &mut Outcome,
+        writes: &mut Vec<(u32, Value)>,
     ) -> Option<(&'static str, &'static str)> {
         let prior = capture.staged.points.last().or(capture.kept.points.last());
         let (floor, leading) = match prior {
@@ -439,7 +683,7 @@ impl OriginState {
         let fix = self.stamp_rows(points, leading, field, floor).err()?;
         let code = "collection-exhausted";
         if prior.is_some() {
-            outcome.writes.push((self.window.0, self.presented_value()));
+            writes.push((self.window.0, self.presented_value()));
             // Kept names come first so a repeated site restores its oldest status.
             let mut restored = Vec::new();
             for name in capture.kept.named.iter().chain(&capture.staged.named) {
@@ -447,11 +691,9 @@ impl OriginState {
                     continue;
                 }
                 restored.push(name.result);
-                outcome.writes.push((name.pending.0, name.before.0.clone()));
+                writes.push((name.pending.0, name.before.0.clone()));
                 if !named.iter().any(|current| current.result == name.result) {
-                    outcome
-                        .writes
-                        .push((name.result.0, failure_value(code, fix, "admission")));
+                    writes.push((name.result.0, failure_value(code, fix, "admission")));
                 }
             }
         }

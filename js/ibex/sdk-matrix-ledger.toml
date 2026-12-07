@@ -10,11 +10,11 @@ fuel = 339
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 978.64
-cold_ms = 199.67
-burst_median_ms = 5.65
-burst_max_ms = 193.71
-fresh_median_ms = 275.15
+compile_ms = 466.33
+cold_ms = 30.25
+burst_median_ms = 1.04
+burst_max_ms = 26.76
+fresh_median_ms = 43.6
 
 [[fixture]]
 name = "zod3"
@@ -25,11 +25,11 @@ fuel = 47
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 101.05
-cold_ms = 27.08
-burst_median_ms = 0.3
-burst_max_ms = 48.34
-fresh_median_ms = 69.51
+compile_ms = 41.88
+cold_ms = 10.67
+burst_median_ms = 0.31
+burst_max_ms = 10.83
+fresh_median_ms = 15.87
 
 [[fixture]]
 name = "effect"
@@ -70,26 +70,26 @@ fuel = 1086
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 12.32
-cold_ms = 46.92
-burst_median_ms = 0.16
-burst_max_ms = 77.2
-fresh_median_ms = 103.99
+compile_ms = 9.98
+cold_ms = 4.46
+burst_median_ms = 0.15
+burst_max_ms = 4.49
+fresh_median_ms = 4.69
 
 [[fixture]]
 name = "realtime"
 status = "pass"
 stop = ""
 pumps = 2
-fuel = 2922
+fuel = 2948
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 509.88
-cold_ms = 103.12
-burst_median_ms = 1.52
-burst_max_ms = 150.64
-fresh_median_ms = 892.01
+compile_ms = 147.84
+cold_ms = 16.77
+burst_median_ms = 0.78
+burst_max_ms = 17.15
+fresh_median_ms = 32.34
 
 [[fixture]]
 name = "convex"
@@ -100,31 +100,31 @@ fuel = 2432
 entropy_draws = 32
 template_eligible = true
 burst_calls = 20
-compile_ms = 600.5
-cold_ms = 79.26
-burst_median_ms = 0.85
-burst_max_ms = 89.85
-fresh_median_ms = 171.03
+compile_ms = 35.17
+cold_ms = 7.73
+burst_median_ms = 0.44
+burst_max_ms = 7.71
+fresh_median_ms = 9.02
 
 [[fixture]]
 name = "graphql"
-status = "stop"
-stop = 'run: Error: [Network] trace line 1: field `signal`: node sent absent, this run sent "pending"; expected {"body":"{\"query\":\"{\\n  widget {\\n    id\\n  }\\n}\",\"variables\":{}}","headers":[["accept","application/graphql-response+json, application/graphql+json, application/json, text/event-stream, multipart/mixed"],["content-type","application/json"]],"method":"POST","op":"fetch","url":"https://fixture.invalid/graphql"}, sent {"body":"{\"query\":\"{\\n  widget {\\n    id\\n  }\\n}\",\"variables\":{}}","headers":[["accept","application/graphql-response+json, application/graphql+json, application/json, text/event-stream, multipart/mixed"],["content-type","application/json"]],"method":"POST","op":"fetch","signal":"pending","url":"https://fixture.invalid/graphql"}'
-pumps = 0
-fuel = 0
+status = "pass"
+stop = ""
+pumps = 1
+fuel = 1885
 entropy_draws = 0
-template_eligible = false
-burst_calls = 0
-compile_ms = 0.0
-cold_ms = 0.0
-burst_median_ms = 0.0
-burst_max_ms = 0.0
-fresh_median_ms = 0.0
+template_eligible = true
+burst_calls = 20
+compile_ms = 38.08
+cold_ms = 9.01
+burst_median_ms = 0.35
+burst_max_ms = 8.79
+fresh_median_ms = 10.23
 
 [[fixture]]
 name = "protobuf"
 status = "stop"
-stop = "run: TypeError: Function constructor is disabled in capability-safe mode"
+stop = "run: TypeError: Function constructor is disabled in capability-safe mode     at Codegen (./bundle.mjs:2211:12)     at get (./bundle.mjs:3883:39)     at resolve (./bundle.mjs:5173:36)     at setup (./bundle.mjs:4106:64)     at encode_setup (./bundle.mjs:4146:10)     at fixtureOperation (fixture.mjs:5:15)     at <async_step> (fixture.mjs)     at <async_executor> (fixture.mjs)     at <async_run> (fixture.mjs)     at fixtureOperation (fixture.mjs:4:1)     at runFixture (fixture.mjs:9:66)     at <async_step> (fixture.mjs)     at <async_executor> (fixture.mjs)     at <async_run> (fixture.mjs)     at runFixture (fixture.mjs:9:8)"
 pumps = 0
 fuel = 0
 entropy_draws = 0
@@ -145,11 +145,11 @@ fuel = 42
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 563.15
-cold_ms = 157.49
-burst_median_ms = 0.07
-burst_max_ms = 176.87
-fresh_median_ms = 90.02
+compile_ms = 47.17
+cold_ms = 9.3
+burst_median_ms = 0.05
+burst_max_ms = 8.96
+fresh_median_ms = 12.72
 
 [[fixture]]
 name = "markdown"
@@ -160,11 +160,11 @@ fuel = 259
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 398.24
-cold_ms = 75.13
-burst_median_ms = 0.1
-burst_max_ms = 111.16
-fresh_median_ms = 244.33
+compile_ms = 21.94
+cold_ms = 9.27
+burst_median_ms = 0.09
+burst_max_ms = 9.26
+fresh_median_ms = 13.89
 
 [[fixture]]
 name = "query"
@@ -175,11 +175,11 @@ fuel = 80
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 380.71
-cold_ms = 160.79
-burst_median_ms = 0.06
-burst_max_ms = 156.11
-fresh_median_ms = 168.83
+compile_ms = 23.93
+cold_ms = 7.34
+burst_median_ms = 0.05
+burst_max_ms = 6.91
+fresh_median_ms = 7.22
 
 [[fixture]]
 name = "count"
@@ -190,11 +190,11 @@ fuel = 21
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 25.6
-cold_ms = 59.94
+compile_ms = 2.9
+cold_ms = 2.83
 burst_median_ms = 0.01
-burst_max_ms = 30.91
-fresh_median_ms = 41.36
+burst_max_ms = 2.63
+fresh_median_ms = 1.98
 
 [[fixture]]
 name = "bell"
@@ -205,11 +205,11 @@ fuel = 1040
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 20.92
-cold_ms = 23.94
-burst_median_ms = 0.04
-burst_max_ms = 24.36
-fresh_median_ms = 49.57
+compile_ms = 2.23
+cold_ms = 2.76
+burst_median_ms = 0.02
+burst_max_ms = 2.19
+fresh_median_ms = 2.08
 
 [[fixture]]
 name = "tide"
@@ -220,8 +220,8 @@ fuel = 1047
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 86.02
-cold_ms = 76.37
-burst_median_ms = 0.06
-burst_max_ms = 81.39
-fresh_median_ms = 49.96
+compile_ms = 2.33
+cold_ms = 2.66
+burst_median_ms = 0.05
+burst_max_ms = 2.55
+fresh_median_ms = 2.37

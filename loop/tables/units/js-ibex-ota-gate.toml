@@ -1,0 +1,10 @@
+check = "cargo test --locked -p exact-js-ibex --test ibc_fuzz --test fault_locations"
+measured_ms = 984
+budget_ms = 2000
+readings_ms = [955, 979, 934, 983, 984]
+
+gate = true
+
+paths = ["js/ibex", "js/ibex-compile"]
+
+reason = "Holds the .ibc bytes the carrier loads and the locations its faults name: the malformed-artifact corpus, seeded random mutations, and each guest error's authored frames, with the loaders and modules each check refuses (LLP 1208 D5 Bar 6)."

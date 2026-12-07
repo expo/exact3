@@ -387,6 +387,296 @@ impl OriginState {
         // Only origin edits need a frontier for deciding where a point can be folded.
         Run::whole(rows)
     }
+
+    /// Runner-independent port answer transition: updates phase, head, base/fold, work, and
+    /// owed slot writes. Returns `(should_publish, journal_line, what)`.
+    #[inline]
+    pub fn apply_answer_pure(
+        &mut self,
+        answer: OriginAnswer,
+        shown_current: bool,
+    ) -> (bool, Option<String>, &'static str) {
+        let decl = &self.declaration;
+        let (pending, current, failure) = (decl.pending, decl.current, decl.failure);
+        let mut writes: Vec<(SlotsId, Value)> = Vec::new();
+        let mut read = false;
+        let mut journal = None;
+        let based = match &answer {
+            OriginAnswer::Window {
+                rows: Ok((head, rows)),
+                ..
+            } => Some(self.based(*head, rows)),
+            _ => None,
+        };
+        #[cfg(test)]
+        let kept = self.kept_current;
+        #[cfg(not(test))]
+        let kept = false;
+        let asked = !matches!(self.ask, Ask::None);
+        let served = self.declaration.authority == SERVED;
+        #[cfg(test)]
+        let retakes = served && !self.no_retake;
+        #[cfg(not(test))]
+        let retakes = served;
+        let paged = matches!(answer, OriginAnswer::Paged { .. })
+            || matches!(answer, OriginAnswer::Sourced) && self.page_links.is_some();
+        let succeeded = matches!(
+            answer,
+            OriginAnswer::Opened(Ok(_))
+                | OriginAnswer::Committed { .. }
+                | OriginAnswer::Served(Ok(_))
+                | OriginAnswer::Paged { .. }
+        );
+        let what = match answer {
+            OriginAnswer::Opened(Ok(head)) => {
+                self.head = Some(head);
+                self.phase = Phase::Reading;
+                read = true;
+                "collection opened"
+            }
+            OriginAnswer::Opened(Err(why)) => {
+                writes.push((pending, Value::Bool(false)));
+                writes.push((failure, refusal_value(&why)));
+                self.phase = Phase::Failed;
+                "collection open refused"
+            }
+            OriginAnswer::Committed { head, .. } => {
+                let at = self.posted_at().expect("fits");
+                let edit = &mut self.admitted[at];
+                edit.committed = true;
+                let named = edit.named.clone();
+                if edit.covered {
+                    self.admitted.remove(at);
+                } else {
+                    read = true;
+                }
+                for (pending, result, _) in named {
+                    if !self.names_waiting(result) {
+                        writes.push((pending, Value::Bool(false)));
+                    }
+                }
+                self.head = Some(head);
+                self.post_next();
+                "collection edit committed"
+            }
+            OriginAnswer::Refused { why, .. } => {
+                let at = self.posted_at().expect("fits");
+                let named = self.admitted.remove(at).named;
+                self.rollbacks_owed += 1;
+                writes.push(self.refold());
+                self.post_next();
+                if named.is_empty() {
+                    journal = Some(format!(
+                        "write to {} refused ({}): {}",
+                        self.declaration.name, why.reason, why.message
+                    ));
+                }
+                for (pending, result, attempt) in named {
+                    if !self.names_waiting(result) {
+                        writes.push((pending, Value::Bool(false)));
+                    }
+                    if self.attempts.get(&result.0) == Some(&attempt) {
+                        writes.push((result, refusal_value(&why)));
+                    }
+                }
+                "collection edit refused"
+            }
+            OriginAnswer::Reconcile { .. } => {
+                writes.push((
+                    failure,
+                    failure_value(
+                        RECOVERY,
+                        "reopen and reconcile the pending operation",
+                        "RecoveryRequired",
+                    ),
+                ));
+                self.phase = Phase::Reconciling;
+                "collection edit needs reconciliation"
+            }
+            OriginAnswer::Window { rows: Err(why), .. } => {
+                self.reading = None;
+                if !matches!(self.ask, Ask::Out | Ask::Replacing) {
+                    writes.push((pending, Value::Bool(false)));
+                    self.ask = Ask::None;
+                }
+                writes.push((current, Value::Bool(false)));
+                writes.push((failure, refusal_value(&why)));
+                self.read_failed = true;
+                self.phase = Phase::Failed;
+                if retakes {
+                    self.retake = Retake::Owed;
+                }
+                "collection window refused"
+            }
+            OriginAnswer::Sourced => {
+                self.ask = Ask::Replacing;
+                self.fence = self.reads;
+                let exact = self.page_links.is_some_and(|links| links.exact(self));
+                let kept = kept || exact;
+                if !kept {
+                    writes.push((current, Value::Bool(false)));
+                }
+                "collection source answered"
+            }
+            OriginAnswer::Served(Ok(head)) => {
+                #[cfg(test)]
+                let keeps = self.page_seed == super::PageSeed::KeepsCurrent;
+                #[cfg(not(test))]
+                let keeps = false;
+                if self.page_links.is_some() && !keeps {
+                    writes.push((current, Value::Bool(false)));
+                }
+                self.head = Some(head);
+                self.ask = Ask::Landed(head.seq);
+                self.fence = self.reads;
+                read = true;
+                "collection served"
+            }
+            OriginAnswer::Paged { head, more, rows } => {
+                let links = self.page_links.expect("fits");
+                let page = (head, more, &rows[..]);
+                let (owed, what) = links.answer(self, page, shown_current, &mut writes);
+                read = owed;
+                what
+            }
+            OriginAnswer::Served(Err(why)) => {
+                let released = self.ask == Ask::Replacing;
+                let unstored = released && why.code != RECOVERY;
+                read = unstored;
+                self.unshown_refusal = unstored;
+                if released && self.page_links.is_some() {
+                    writes.push((current, Value::Bool(false)));
+                }
+                self.ask = Ask::None;
+                if released {
+                    self.fence = self.reads;
+                }
+                writes.push((pending, Value::Bool(false)));
+                if why.code == RECOVERY && retakes {
+                    self.retake = Retake::Owed;
+                }
+                writes.push((failure, refusal_value(&why)));
+                self.read_failed = false;
+                "collection source refused"
+            }
+            OriginAnswer::Window {
+                rows: Ok((head, _)),
+                read,
+            } => {
+                let asked = self.reading.map_or(self.limit, |(_, asked)| asked);
+                self.reading = None;
+                if served && self.head.is_none_or(|h| head.seq > h.seq) {
+                    self.head = Some(head);
+                }
+                for edit in &mut self.admitted {
+                    edit.covered |= edit.posted.is_some_and(|stamped| head.seq > stamped.seq);
+                }
+                self.admitted
+                    .retain(|edit| !(edit.covered && edit.committed));
+                self.base = based.expect("a window");
+                if let Some(links) = self.page_links {
+                    links.index(self, head, asked);
+                }
+                writes.push(self.refold());
+                let (settles, shows) = match self.ask {
+                    Ask::None => (self.first_window, true),
+                    Ask::Out => (false, true),
+                    Ask::Replacing => (false, false),
+                    Ask::Landed(seq) => (head.seq >= seq, head.seq >= seq),
+                };
+                if settles {
+                    writes.push((pending, Value::Bool(false)));
+                    if matches!(self.ask, Ask::Landed(_)) {
+                        writes.push((failure, Value::Option(None)));
+                    }
+                    self.ask = Ask::None;
+                }
+                #[cfg(test)]
+                let fenced = read <= self.fence && !self.unfenced;
+                #[cfg(not(test))]
+                let fenced = read <= self.fence;
+                if shows && !fenced && !shown_current {
+                    writes.push((current, Value::Bool(true)));
+                }
+                if shows && !fenced && self.retake != Retake::None {
+                    if std::mem::take(&mut self.read_failed) {
+                        writes.push((failure, Value::Option(None)));
+                    }
+                    self.retake = Retake::None;
+                }
+                if self.first_window {
+                    self.owed_opens = true;
+                }
+                "collection window presented"
+            }
+        };
+        debug_assert!(self.fold_holds(), "an answer keeps fold(base, edits)");
+        let retaken = succeeded && self.retake == Retake::Owed;
+        #[cfg(test)]
+        let paged = paged && self.page_seed != super::PageSeed::Publishes;
+        if paged && writes.is_empty() && self.owed.is_empty() && !read && !retaken {
+            return (false, None, what);
+        }
+        self.settled |= asked && self.ask == Ask::None;
+        self.owe(writes);
+        if read || retaken {
+            self.demand_read();
+        }
+        if retaken {
+            self.retake = Retake::Taken(self.reads);
+        }
+        (true, journal, what)
+    }
+
+    /// Take owed slot writes for one publication attempt, incrementing the publication count.
+    #[inline]
+    pub fn begin_publish(&mut self) -> Vec<(SlotsId, Value)> {
+        self.count(|c| c.publications += 1);
+        std::mem::take(&mut self.owed)
+    }
+
+    /// Conclude a publication attempt. On refusal (`stood == false`), restores remaining owed
+    /// slots and returns any port-fact slot writes that must stand through rollback.
+    #[inline]
+    pub fn conclude_publish(
+        &mut self,
+        owed: Vec<(SlotsId, Value)>,
+        stood: bool,
+        mark_refused: bool,
+    ) -> Vec<(SlotsId, Value)> {
+        if mark_refused {
+            self.refused_publication = !stood;
+        }
+        if !stood {
+            let decl = &self.declaration;
+            #[cfg(test)]
+            let kept = self.kept_current;
+            #[cfg(not(test))]
+            let kept = false;
+            let settled = std::mem::take(&mut self.settled);
+            let fact = |(slot, value): &(SlotsId, Value)| {
+                let cleared =
+                    (*slot == decl.pending && settled) || (*slot == decl.current && !kept);
+                (cleared && matches!(value, Value::Bool(false)))
+                    || (*slot == decl.failure && settled)
+            };
+            let (facts, remaining): (Vec<_>, Vec<_>) = owed.into_iter().partition(fact);
+            let newer = std::mem::replace(&mut self.owed, remaining);
+            self.owe(newer);
+            facts
+        } else {
+            self.settled = false;
+            self.unshown_refusal = false;
+            if std::mem::take(&mut self.owed_opens) {
+                self.first_window = false;
+                self.phase = Phase::Open;
+            }
+            if self.owed.is_empty() {
+                self.rollbacks_owed = 0;
+            }
+            Vec::new()
+        }
+    }
 }
 
 impl<D: DataSource> Runner<D> {
@@ -403,281 +693,14 @@ impl<D: DataSource> Runner<D> {
         let Some(state) = self.origin() else {
             return Err(refuse("this runner has no collection"));
         };
-        let decl = &state.declaration;
-        let (pending, current, failure) = (decl.pending, decl.current, decl.failure);
-        let mut writes: Vec<(SlotsId, Value)> = Vec::new();
-        let mut read = false;
-        let mut journal = None;
-        let based = match &answer {
-            OriginAnswer::Window {
-                rows: Ok((head, rows)),
-                ..
-            } => Some(state.based(*head, rows)),
-            _ => None,
-        };
+        let current = state.declaration.current;
         let shown_current = matches!(self.slots[current.0 as usize], Value::Bool(true));
         let state = self.origin_mut().expect("present");
-        #[cfg(test)]
-        let kept = state.kept_current;
-        #[cfg(not(test))]
-        let kept = false;
-        // `current` holds only while the window shown was read at the head the store holds
-        // (LLP 1172.026.006, "a usable run for the current demand"): it is false from the
-        // turn that releases a reply's rows as a replace until a window at the head that
-        // replace produced is shown, or, after a refusal that left the store as it was, a
-        // window read after it; a refusal of code `RECOVERY` leaves the store's rows unknown
-        // and owes a read, and a failed window clears it until a window at the head is
-        // shown. No read demanded before the replace settled sets it. A publication refused
-        // keeps what stood, and what it cleared stands with it ([`Runner::publish_owed`]).
-        let asked = !matches!(state.ask, Ask::None);
-        let served = state.declaration.authority == SERVED;
-        #[cfg(test)]
-        let retakes = served && !state.no_retake;
-        #[cfg(not(test))]
-        let retakes = served;
-        let paged = matches!(answer, OriginAnswer::Paged { .. })
-            || matches!(answer, OriginAnswer::Sourced) && state.page_links.is_some();
-        let succeeded = matches!(
-            answer,
-            OriginAnswer::Opened(Ok(_))
-                | OriginAnswer::Committed { .. }
-                | OriginAnswer::Served(Ok(_))
-                | OriginAnswer::Paged { .. }
-        );
-        let what = match answer {
-            OriginAnswer::Opened(Ok(head)) => {
-                state.head = Some(head);
-                state.phase = Phase::Reading;
-                read = true;
-                "collection opened"
-            }
-            OriginAnswer::Opened(Err(why)) => {
-                writes.push((pending, Value::Bool(false)));
-                writes.push((failure, refusal_value(&why)));
-                state.phase = Phase::Failed;
-                "collection open refused"
-            }
-            OriginAnswer::Committed { head, .. } => {
-                // The edit has its outcome and frees its slot; it stays in the fold until a
-                // window holds it, so its rows never leave the list in between.
-                let at = state.posted_at().expect("fits");
-                let edit = &mut state.admitted[at];
-                edit.committed = true;
-                let named = edit.named.clone();
-                if edit.covered {
-                    state.admitted.remove(at);
-                } else {
-                    read = true;
-                }
-                for (pending, result, _) in named {
-                    if !state.names_waiting(result) {
-                        writes.push((pending, Value::Bool(false)));
-                    }
-                }
-                state.head = Some(head);
-                state.post_next();
-                "collection edit committed"
-            }
-            OriginAnswer::Refused { why, .. } => {
-                // The edit leaves the fold at once; the run is folded again from what
-                // survives, so an earlier queued value shows again.
-                let at = state.posted_at().expect("fits");
-                let named = state.admitted.remove(at).named;
-                state.rollbacks_owed += 1;
-                writes.push(state.refold());
-                state.post_next();
-                if named.is_empty() {
-                    journal = Some(format!(
-                        "write to {} refused ({}): {}",
-                        state.declaration.name, why.reason, why.message
-                    ));
-                }
-                // Only the latest attempt sets failure; a site stays pending while a newer
-                // admission naming it waits.
-                for (pending, result, attempt) in named {
-                    if !state.names_waiting(result) {
-                        writes.push((pending, Value::Bool(false)));
-                    }
-                    if state.attempts.get(&result.0) == Some(&attempt) {
-                        writes.push((result, refusal_value(&why)));
-                    }
-                }
-                "collection edit refused"
-            }
-            OriginAnswer::Reconcile { .. } => {
-                // Final in this slice: every later answer is refused (`Phase::Reconciling`).
-                writes.push((
-                    failure,
-                    failure_value(
-                        RECOVERY,
-                        "reopen and reconcile the pending operation",
-                        "RecoveryRequired",
-                    ),
-                ));
-                state.phase = Phase::Reconciling;
-                "collection edit needs reconciliation"
-            }
-            OriginAnswer::Window { rows: Err(why), .. } => {
-                state.reading = None;
-                // A served collection's request still out keeps it pending.
-                if !matches!(state.ask, Ask::Out | Ask::Replacing) {
-                    writes.push((pending, Value::Bool(false)));
-                    state.ask = Ask::None;
-                }
-                writes.push((current, Value::Bool(false)));
-                writes.push((failure, refusal_value(&why)));
-                state.read_failed = true;
-                state.phase = Phase::Failed;
-                if retakes {
-                    state.retake = Retake::Owed;
-                }
-                "collection window refused"
-            }
-            OriginAnswer::Sourced => {
-                // The rows are released as a replace: the store may hold them before any
-                // answer says so.
-                state.ask = Ask::Replacing;
-                state.fence = state.reads;
-                // A page released over the store's window keeps `current`: its answer
-                // applies the page to that window, or clears `current` until a read.
-                let exact = state.page_links.is_some_and(|links| links.exact(state));
-                let kept = kept || exact;
-                if !kept {
-                    writes.push((current, Value::Bool(false)));
-                }
-                "collection source answered"
-            }
-            OriginAnswer::Served(Ok(head)) => {
-                // The source's rows are committed: the window at that head shows them. A
-                // paged load's release kept `current` over the window shown, which this
-                // head is past: it is cleared until the read shows the store's window.
-                #[cfg(test)]
-                let keeps = state.page_seed == super::PageSeed::KeepsCurrent;
-                #[cfg(not(test))]
-                let keeps = false;
-                if state.page_links.is_some() && !keeps {
-                    writes.push((current, Value::Bool(false)));
-                }
-                state.head = Some(head);
-                state.ask = Ask::Landed(head.seq);
-                state.fence = state.reads;
-                read = true;
-                "collection served"
-            }
-            OriginAnswer::Paged { head, more, rows } => {
-                let links = state.page_links.expect("fits");
-                let page = (head, more, &rows[..]);
-                let (owed, what) = links.answer(state, page, shown_current, &mut writes);
-                read = owed;
-                what
-            }
-            OriginAnswer::Served(Err(why)) => {
-                // The rows stay as they are; the failure names why the reply was refused, and
-                // no read ends it. A replace refused before anything landed leaves the store
-                // at the head that stood: a window read now shows it, and sets `current`
-                // again; until a publication that stands shows the failure, the close counts
-                // the reply unstored. `current` is false from the release. A request refused
-                // before any release fences nothing: the reads out show the store's rows.
-                let released = state.ask == Ask::Replacing;
-                let unstored = released && why.code != RECOVERY;
-                read = unstored;
-                state.unshown_refusal = unstored;
-                // A page's release may have kept `current`: the store's rows are unknown
-                // until the read, or the retake, shows them.
-                if released && state.page_links.is_some() {
-                    writes.push((current, Value::Bool(false)));
-                }
-                state.ask = Ask::None;
-                if released {
-                    state.fence = state.reads;
-                }
-                writes.push((pending, Value::Bool(false)));
-                if why.code == RECOVERY && retakes {
-                    state.retake = Retake::Owed;
-                }
-                writes.push((failure, refusal_value(&why)));
-                state.read_failed = false;
-                "collection source refused"
-            }
-            OriginAnswer::Window {
-                rows: Ok((head, _)),
-                read,
-            } => {
-                // Every edit whose stamped head the window is past is in its base: it
-                // leaves the fold, and one that has its reply leaves the queue. A site
-                // stays pending until its own reply.
-                let asked = state.reading.map_or(state.limit, |(_, asked)| asked);
-                state.reading = None;
-                if served && state.head.is_none_or(|h| head.seq > h.seq) {
-                    state.head = Some(head);
-                }
-                for edit in &mut state.admitted {
-                    edit.covered |= edit.posted.is_some_and(|stamped| head.seq > stamped.seq);
-                }
-                state
-                    .admitted
-                    .retain(|edit| !(edit.covered && edit.committed));
-                state.base = based.expect("a window");
-                if let Some(links) = state.page_links {
-                    links.index(state, head, asked);
-                }
-                writes.push(state.refold());
-                // An origin is no longer pending at its first window; a served collection
-                // at the window that holds its source's rows.
-                let (settles, shows) = match state.ask {
-                    Ask::None => (state.first_window, true),
-                    Ask::Out => (false, true),
-                    Ask::Replacing => (false, false),
-                    Ask::Landed(seq) => (head.seq >= seq, head.seq >= seq),
-                };
-                if settles {
-                    writes.push((pending, Value::Bool(false)));
-                    // A served collection's rows shown: the success is the settled outcome.
-                    if matches!(state.ask, Ask::Landed(_)) {
-                        writes.push((failure, Value::Option(None)));
-                    }
-                    state.ask = Ask::None;
-                }
-                #[cfg(test)]
-                let fenced = read <= state.fence && !state.unfenced;
-                #[cfg(not(test))]
-                let fenced = read <= state.fence;
-                if shows && !fenced && !shown_current {
-                    writes.push((current, Value::Bool(true)));
-                }
-                // The read a give-up left owed shows what the store holds; a window's failure
-                // ends with it, a replace's stands.
-                if shows && !fenced && state.retake != Retake::None {
-                    if std::mem::take(&mut state.read_failed) {
-                        writes.push((failure, Value::Option(None)));
-                    }
-                    state.retake = Retake::None;
-                }
-                if state.first_window {
-                    state.owed_opens = true;
-                }
-                "collection window presented"
-            }
-        };
-        debug_assert!(state.fold_holds(), "an answer keeps fold(base, edits)");
-        let retaken = succeeded && state.retake == Retake::Owed;
-        #[cfg(test)]
-        let paged = paged && state.page_seed != super::PageSeed::Publishes;
-        // A page's answer that changes nothing shown, with nothing owed, publishes nothing
-        // (LLP 1172.026.005 §5: off-window arrivals make zero publication attempts).
-        if paged && writes.is_empty() && state.owed.is_empty() && !read && !retaken {
+        let (should_publish, journal, what) = state.apply_answer_pure(answer, shown_current);
+        if !should_publish {
             return Ok(CommitReceipt::default());
         }
-        state.settled |= asked && state.ask == Ask::None;
-        state.owe(writes);
-        if read || retaken {
-            state.demand_read();
-        }
-        if retaken {
-            state.retake = Retake::Taken(state.reads);
-        }
         let result = self.publish_owed(what, journal);
-        // A publication committed before a later step failed stands as an accepted one does.
         let stood = result
             .as_ref()
             .map_or_else(RunnerError::committed, |_| true);

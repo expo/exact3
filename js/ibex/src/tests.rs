@@ -464,7 +464,7 @@ fn seeded_a_thrown_value_is_formatted_only_where_it_is_reported() {
     assert_eq!(
         engine.call_stateless(&module, "uncaught", &[], None),
         Err(RuntimeFault::RuntimeError {
-            detail: "calls 1".into()
+            detail: "calls 1\n    at uncaught (formatted_once.js:9:13)".into()
         })
     );
 }
@@ -541,6 +541,19 @@ fn seeded_formatting_runs_no_guest_code_once_the_budget_is_exhausted() {
     assert!(!live.budget_exhausted());
 }
 
+/// A guest error's text without the one throw-site frame `export` adds after it.
+fn thrown_text(detail: String, export: &str) -> String {
+    let (text, frame) = detail
+        .split_once("\n    at ")
+        .unwrap_or_else(|| panic!("{export}: no throw-site frame"));
+    assert!(
+        frame.starts_with(&format!("{export} (")),
+        "{export}: {frame}"
+    );
+    assert!(!frame.contains('\n'), "{export}: {frame}");
+    text.to_string()
+}
+
 /// Formatting a self-referential or widely shared value is bounded: a cycle, a value that is
 /// its own `message`, a doubling chain of shared arrays and an array of one long string each
 /// report a guest error of bounded length instead of exhausting the host's stack, time or
@@ -563,7 +576,7 @@ fn seeded_formatting_bounds_cyclic_shared_and_wide_values() {
     .unwrap();
     let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
     let mut detail = |export: &str| match engine.call_stateless(&module, export, &[], None) {
-        Err(RuntimeFault::RuntimeError { detail }) => detail,
+        Err(RuntimeFault::RuntimeError { detail }) => thrown_text(detail, export),
         other => panic!("{export}: {other:?}"),
     };
     let cyclic = detail("cyclic");
@@ -734,7 +747,7 @@ fn seeded_formatting_charges_each_appended_byte_once() {
     })
     .unwrap();
     let mut detail = |export: &str| match engine.call_stateless(&module, export, &[], None) {
-        Err(RuntimeFault::RuntimeError { detail }) => detail,
+        Err(RuntimeFault::RuntimeError { detail }) => thrown_text(detail, export),
         other => panic!("{export}: {other:?}"),
     };
     let name = (1 << 20) + 2;
