@@ -1,7 +1,7 @@
-check = "cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-census --test census game_shader_metal -- --ignored --exact --nocapture"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test census game_shader_metal -- --ignored --exact --nocapture"
 gate = false
 platform = "macos"
 exclusive = ["build-directory"]
-paths = ["gpu/census", "gpu/bake", "gpu/manifest", "game"]
+paths = ["game/tools/gpu-census", "gpu/bake", "gpu/manifest", "game"]
 requires = ["bun --version", "xcrun -f metal", "xcrun -f metallib"]
 reason = "Compile every repository game's Metal libraries through bake_game, verify each against its target, decode each manifest, hold its entries to the game's module and vertex-layout pairs and its bytes to metal-bundles.tsv, and print each bake's time."

@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
-#[path = "../../../../gpu/census/fixtures/drift-vulkan.rs"]
+#[path = "../../../tools/gpu-census/fixtures/drift-vulkan.rs"]
 mod drift_vulkan;
 
 type Gpu = Result<(bool, String), String>;

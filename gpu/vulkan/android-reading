@@ -120,7 +120,7 @@ frames() {
 }
 # The model reading: what a game's model pipeline costs to create and to draw the first time,
 # beside an ordinary one, on this executor and on the reference. It reads the modules
-# gpu/census/reading.tsv records, one sitting's choice by two rules (README, `models`): the
+# game/tools/gpu-census/reading.tsv records, one sitting's choice by two rules (README, `models`): the
 # two the software driver takes longest to create of those whose fragment is the lit
 # model's, the two at the middle of the others, and every module the launch of a game the
 # record names creates. A process reads one module on one executor, with no saved pipeline
@@ -137,7 +137,7 @@ frames() {
 models() {
     local name order executor n=0 head
     head=$(git rev-parse --short=9 HEAD)$(git diff --quiet HEAD || echo +)
-    for name in $(cut -f1 gpu/census/reading.tsv); do
+    for name in $(cut -f1 game/tools/gpu-census/reading.tsv); do
         if (( n % 2 )); then order='the_reference this_executor'; else order='this_executor the_reference'; fi
         n=$((n + 1))
         for executor in $order; do
@@ -207,7 +207,7 @@ print(path)' "$out/artifacts.jsonl" "$1"
 }
 # Bakes the model reading's fixtures, one for each module of the recorded set. The census
 # captures the game workspace's fixtures, which build in that workspace's own tree.
-model_fixtures() { (unset CARGO_TARGET_DIR; EXACT_MODEL_READING="$1" build test -p exact-gpu-census --test census game_model_reading_fixtures -- --exact >&2); }
+model_fixtures() { (unset CARGO_TARGET_DIR; EXACT_MODEL_READING="$1" cargo test --manifest-path game/Cargo.toml --locked -p exact-gpu-census --test census game_model_reading_fixtures -- --exact >&2); }
 # `models host` takes the model reading on this host's own Vulkan driver, with no phone: the
 # same fixtures, the same test executable built for the host, the same rows on standard
 # output, each process unbounded, with Khronos validation required on the Vulkan executor.
@@ -229,12 +229,12 @@ if [[ "$mode" = models && "$only" = host ]]; then
     model_once() { sh -c "cd '$out' && $1" >> "$out/rows" 2>&1 || status=1; }
     EXACT_VULKAN_VALIDATION=1 models
     active=$(grep -c '^# model vulkan: validation active$' "$out/rows" || true)
-    if (( active != $(awk 'END { print NR }' gpu/census/reading.tsv) )); then
+    if (( active != $(awk 'END { print NR }' game/tools/gpu-census/reading.tsv) )); then
         echo "host model replay requires Khronos validation on every Vulkan fixture; fix: check the layer and loader in $out/rows" >&2
         status=1
     fi
     grep -E '^(# )?model' "$out/rows" || status=1
-    EXACT_MODEL_READING_ROWS="$out/rows" build test -p exact-gpu-census --test census a_model_reading_s_rows_are_held_to_the_census -- --exact --nocapture >&2 || status=1
+    EXACT_MODEL_READING_ROWS="$out/rows" cargo test --manifest-path game/Cargo.toml --locked -p exact-gpu-census --test census a_model_reading_s_rows_are_held_to_the_census -- --exact --nocapture >&2 || status=1
     exit "$status"
 fi
 [[ $(uname -s) = Darwin ]]

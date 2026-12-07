@@ -149,7 +149,7 @@ fail the row.
 From the repository root, with the pinned Bun first on the path and, on Linux, the ALSA
 development files:
 
-- `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-census --test census game_shader_ledger -- --ignored --exact`
+- `cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test census game_shader_ledger -- --ignored --exact`
 - `... game_shader_bakes ...`, with SPIRV-Tools 2025.1 as `spirv-val`
 - `... game_shader_bundles ...`
 - `... game_shader_parity ...`, on Linux with Vulkan and the Khronos validation layer. It
@@ -193,7 +193,7 @@ development files:
 - `game_shader_metal`, on a Mac with Xcode: compiles every repository game's Metal
   libraries through `bake_game`, decodes each manifest, holds its entries to the game's
   module and layout pairs, prints each bake's time and holds its bytes to `metal-bundles.tsv`:
-  `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-census --test census game_shader_metal -- --ignored --exact --nocapture`
+  `cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test census game_shader_metal -- --ignored --exact --nocapture`
 - `game_shader_metal_parity`, on a Mac with Xcode: bakes every pair, preflights every
   recorded pipeline on the Metal executor and draws each entry pair there and on the
   reference, as `game_shader_parity` does on Vulkan, into `metal-preflight.tsv` and
@@ -208,10 +208,10 @@ development files:
   game's case run with that game's own table installed, its first frame held to the
   pipelines its mount's sets hold for the game, and that frame's modules and pipelines
   created from the bundle on Metal
-- `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-census --test selections -- --include-ignored`:
+- `cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test selections -- --include-ignored`:
   every producer registered through a generated family of its options and development
   seeds, grouped by recorded selection; a group of two texts is refused
-- `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-census --test frames -- --ignored`,
+- `cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test frames -- --ignored`,
   on a Mac with Xcode and a Metal device: a planar scene (sprites, shapes, tiles, text)
   and a spatial one (solids, the sun's shadows, a vignette) stepped 30 ticks with no
   window and drawn at ticks 1, 15 and 30 on the reference from text and on the Metal
@@ -277,7 +277,7 @@ What the census refuses, every row at once, until it is classified:
 
 - a public method a renderer type gains or loses: `Sprites::glow is unclassified` or
   `Sprites::glow is no longer public; fix: sweep, probe or classify each in
-  gpu/census/tests/corpus/axes.rs`;
+  game/tools/gpu-census/tests/corpus/axes.rs`;
 - a package under `game/` that is neither a game nor an engine package: `classify
   game/<dir> in the shader census's places`;
 - a bin, example or cdylib target of a game package the table does not name, or a named one
@@ -290,7 +290,7 @@ What the census refuses, every row at once, until it is classified:
   on a Rgba8Unorm mount makes a pipeline for Bgra8Unorm`;
 - a colour target no mount states that is not the linear format: `<case>: a pipeline
   draws to R8Unorm, neither a mount's format nor the linear one; fix: say in
-  gpu/census/tests/corpus/mounts.rs whether a mount states it`.
+  game/tools/gpu-census/tests/corpus/mounts.rs whether a mount states it`.
 
 **A method.** Add `("name", "<class>")` under its type in `tests/corpus/axes.rs`, with the
 class the comment there defines. A method that selects text is `swept` (add its choices to
@@ -323,7 +323,7 @@ format, and `the_recorded_sets_are_one_mount_s_launches` names the formats.
 **Refreshing.** From the repository root, with the environment of the rows above, each
 command replaces its ledgers with what it observed; review the diff:
 
-| Ledger | Command (`EXACT_REFRESH_SHADER_CENSUS=1 cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-census --test census <row> -- --ignored --exact`) | Where |
+| Ledger | Command (`EXACT_REFRESH_SHADER_CENSUS=1 cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test census <row> -- --ignored --exact`) | Where |
 |---|---|---|
 | `shaders.tsv`, `pipelines.tsv`, `layouts.tsv`, `sets.tsv` | `game_shader_bakes` (`game_shader_ledger` leaves `shaders.tsv`'s two result columns as recorded) | Linux |
 | `bundles.tsv`, `vulkan-seals.txt`, `gpu/vulkan/baked-shaders.txt` | `game_shader_bundles` | Linux |

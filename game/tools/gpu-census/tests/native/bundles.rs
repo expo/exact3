@@ -94,7 +94,7 @@ pub fn check(c: &Census) {
     crate::checked_file("bundles.tsv", &table).unwrap();
     let seals = seals.into_iter().collect::<Vec<_>>().join("\n") + "\n";
     crate::checked_file("vulkan-seals.txt", &seals).unwrap();
-    crate::checked_file("../vulkan/baked-shaders.txt", &seals).unwrap();
+    crate::checked_file("../../../gpu/vulkan/baked-shaders.txt", &seals).unwrap();
 }
 
 /// Compiles and verifies every game's Metal libraries, which needs Xcode's compiler, and

@@ -207,7 +207,7 @@ pub fn read(dir: &str) -> Vec<String> {
         }
     }
     let mut files = Vec::new();
-    walk(&Path::new("../../game").join(dir).join("src"), &mut files);
+    walk(&Path::new("../..").join(dir).join("src"), &mut files);
     files.sort();
     files
         .iter()
@@ -240,7 +240,7 @@ pub fn check(read: impl Fn(&str) -> Vec<String>) -> Result<(), String> {
     match failures.is_empty() {
         true => Ok(()),
         false => Err(format!(
-            "{}; fix: sweep, probe or classify each in gpu/census/tests/corpus/axes.rs",
+            "{}; fix: sweep, probe or classify each in game/tools/gpu-census/tests/corpus/axes.rs",
             failures.join("; ")
         )),
     }

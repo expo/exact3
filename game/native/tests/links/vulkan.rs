@@ -2,7 +2,7 @@ use super::*;
 use exact_game_render_core::ShaderKeys;
 use exact_gpu_manifest::{decode_vulkan_manifest, encode_vulkan_manifest};
 
-#[path = "../../../../gpu/census/fixtures/drift-vulkan.rs"]
+#[path = "../../../tools/gpu-census/fixtures/drift-vulkan.rs"]
 mod drift_vulkan;
 
 /// LLD's ELF map lists only retained sections. Read the archive and member of
@@ -91,7 +91,7 @@ fn native_only_and_both_screen_products_link_their_executors() {
         products.insert(name, binary);
     }
     let wharf = std::fs::read(&products["wharf-vulkan"]).unwrap();
-    let seals = include_str!("../../../../gpu/census/vulkan-seals.txt");
+    let seals = include_str!("../../../tools/gpu-census/vulkan-seals.txt");
     let embedded = |seal: &str| {
         wharf
             .windows(seal.len())

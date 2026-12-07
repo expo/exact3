@@ -1,7 +1,7 @@
-check = "cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-census --test census game_shader_metal_parity -- --ignored --exact --nocapture"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test census game_shader_metal_parity -- --ignored --exact --nocapture"
 gate = false
 platform = "macos"
 exclusive = ["build-directory"]
-paths = ["gpu/census", "gpu/bake", "gpu/manifest", "gpu/metal", "gpu/wgpu", "game"]
+paths = ["game/tools/gpu-census", "gpu/bake", "gpu/manifest", "gpu/metal", "gpu/wgpu", "game"]
 requires = ["bun --version", "xcrun -f metal", "xcrun -f metallib"]
 reason = "Create every recorded game pipeline on the Metal executor from its pair's baked libraries without drawing, refusing a refused pipeline a repository game requests, and draw each distinct entry pair of each module there and on the reference on this Mac's GPU; compare preflight refusals and readback digests with their ledgers."

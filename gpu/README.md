@@ -1,11 +1,9 @@
 # GPU runtime
 
-This standalone workspace contains the session's GPU interface and its first
-executor. It has no dependency on the root workspace and knows nothing of games,
-with one exception: the test-only crate `census` (`census/README.md`), which no
-other crate depends on. It reads the game workspace's sources and builds and runs
-its fixtures under that workspace's own lock, into `game/target` and a temporary
-directory; it takes no game crate as a dependency and writes nothing else under `game/`.
+This pure leaf workspace contains the session's GPU interface, build-time shader
+baker, 2D GPU painter, and executors (LLP 1219.000 D1). It has zero dependencies
+on the root or `game/` workspaces (`root` reaches `gpu/` via `canvas-painter`,
+and `game/` depends on `gpu/`).
 The design is LLP 1183 D0 to D2 and D14. The lifecycle follows the slice contract;
 LLP 1172.018 has no public lifecycle definition in this checkout.
 

@@ -219,7 +219,7 @@
   {"id": "engine-game-web-tests", "check": "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-web -p exact-game-web-sound -p exact-game-web-sounding -p exact-game-audio-web"},
   {"id": "engine-game-wharf-tests", "check": "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-wharf"},
   {"id": "engine-gpu-ring-hostless", "check": "bun test gpu/ring/tests/blocks.test.mjs gpu/ring/tests/session.test.mjs gpu/ring/tests/bytes.test.mjs gpu/ring/tests/uploads.test.mjs gpu/ring/tests/upload-fixes.test.mjs gpu/ring/tests/upload-confirmation.test.mjs gpu/ring/tests/upload-allocations.test.mjs gpu/ring/tests/presentation.test.mjs gpu/ring/tests/replay.test.mjs gpu/ring/tests/version5.test.mjs gpu/ring/tests/refusals.test.mjs"},
-  {"id": "engine-gpu-tests", "check": "cargo test -j 4 --manifest-path gpu/Cargo.toml --workspace --exclude exact-gpu-bake --exclude exact-gpu-manifest --exclude exact-gpu-metal --exclude exact-gpu-painter --exclude exact-gpu-painter-web --exclude exact-gpu-census --exclude exact-gpu-wgpu"},
+  {"id": "engine-gpu-tests", "check": "cargo test -j 4 --manifest-path gpu/Cargo.toml --workspace --exclude exact-gpu-bake --exclude exact-gpu-manifest --exclude exact-gpu-metal --exclude exact-gpu-painter --exclude exact-gpu-painter-web --exclude exact-gpu-wgpu"},
   {"id": "engine-interim-host-regressions-measurement", "check": "cargo test -p exact-engine-interim --test host --test regressions --test measurement", "package": "exact-engine-interim"},
   {"id": "engine-interim-lib", "check": "cargo test -p exact-engine-interim --lib completion_capability"},
   {"id": "engine-interim-requirements-presenter", "check": "cargo test -p exact-engine-interim --test requirements --test presenter", "package": "exact-engine-interim"},

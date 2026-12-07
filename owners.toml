@@ -502,7 +502,7 @@ owner = "runner"
 prose = true
 
 [[owner]]
-path = "gpu/census"
+path = "game/tools/gpu-census"
 owner = "web"
 
 [[owner]]

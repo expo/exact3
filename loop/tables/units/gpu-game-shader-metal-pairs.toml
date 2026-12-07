@@ -1,7 +1,7 @@
-check = "cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-census --test census game_shader_metal_pairs -- --ignored --exact --nocapture"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test census game_shader_metal_pairs -- --ignored --exact --nocapture"
 gate = false
 platform = "macos"
 exclusive = ["build-directory"]
-paths = ["gpu/census", "gpu/bake", "gpu/manifest", "game"]
+paths = ["game/tools/gpu-census", "gpu/bake", "gpu/manifest", "game"]
 requires = ["bun --version", "xcrun -f metal", "xcrun -f metallib"]
 reason = "Bake every censused module and vertex-layout pair for Metal, not only the games' closures: translation, metal, metallib, verification of each library against its reflected interface and the manifest's encode and decode; print the failures grouped by the compiler's diagnostic."

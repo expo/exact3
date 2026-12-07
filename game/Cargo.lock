@@ -1560,6 +1560,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-gpu-census"
+version = "0.1.0"
+dependencies = [
+ "exact-game-2d",
+ "exact-game-3d",
+ "exact-game-asset",
+ "exact-game-core",
+ "exact-game-fx",
+ "exact-game-mesh",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-game-tiles",
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-gpu-metal",
+ "exact-gpu-vulkan",
+ "exact-gpu-wgpu",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
+ "pollster",
+]
+
+[[package]]
 name = "exact-gpu-device"
 version = "0.1.0"
 

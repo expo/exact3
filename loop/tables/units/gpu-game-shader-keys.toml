@@ -1,6 +1,6 @@
-check = "cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-census --test census game_shader_keys -- --ignored --exact --nocapture"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test census game_shader_keys -- --ignored --exact --nocapture"
 gate = false
 exclusive = ["build-directory"]
-paths = ["gpu/census", "game", "gpu/device", "gpu/bake"]
+paths = ["game/tools/gpu-census", "game", "gpu/device", "gpu/bake"]
 requires = ["bun --version", "test \"$(uname -s)\" != Linux || pkg-config --exists alsa"]
 reason = "Run every census guest from text and then with the table from selection to key installed: each selection names one text, and a keyed session creates each module by the key of the text an unkeyed one sends; a stale key for one selection is refused in every case that registers it."

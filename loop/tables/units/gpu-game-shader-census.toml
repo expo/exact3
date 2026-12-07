@@ -1,7 +1,7 @@
-check = "bun test gpu/census/fixtures && cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-census --test census -- --include-ignored --skip game_shader_bakes --skip game_shader_bundles --skip game_shader_parity --skip game_shader_metal --skip game_shader_keys --skip game_shader_keyed_bundles --skip game_text_in_products"
+check = "bun test game/tools/gpu-census/fixtures && cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test census -- --include-ignored --skip game_shader_bakes --skip game_shader_bundles --skip game_shader_parity --skip game_shader_metal --skip game_shader_keys --skip game_shader_keyed_bundles --skip game_text_in_products"
 builds = "Bun checks the place table and compiles nothing; Cargo builds the census integration test in the development profile of the standalone GPU workspace target, and its capture builds the fixture games' libraries, the asset bake, two description examples and the scene checker in the game workspace's development profile and compiles one guest per fixture into a temporary directory."
 gate = false
 exclusive = ["build-directory"]
-paths = ["gpu/census", "game", "gpu/device", "gpu/manifest"]
+paths = ["game/tools/gpu-census", "game", "gpu/device", "gpu/manifest"]
 requires = ["bun --version", "test \"$(uname -s)\" != Linux || pkg-config --exists alsa"]
 reason = "Capture every game shader registration and asset-selected pipeline without a device, hold each renderer's option space and public methods to the engine and every game target to the place table, compare the ledgers, and run the census's seeds."

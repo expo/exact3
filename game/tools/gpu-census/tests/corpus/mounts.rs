@@ -37,7 +37,7 @@ fn of_target(format: &str) -> Result<Option<&str>, String> {
     } else {
         Err(format!(
             "a pipeline draws to {format}, neither a mount's format nor the linear one; fix: \
-             say in gpu/census/tests/corpus/mounts.rs whether a mount states it"
+             say in game/tools/gpu-census/tests/corpus/mounts.rs whether a mount states it"
         ))
     }
 }

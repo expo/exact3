@@ -800,7 +800,7 @@ fn game_text_in_products() {
             "build",
             "--release",
             "--manifest-path",
-            "../../game/Cargo.toml",
+            "../../Cargo.toml",
         ])
         .args(["-p", "exact-game-native", "--example", "drift"])
         .args(["--message-format=json-render-diagnostics"])

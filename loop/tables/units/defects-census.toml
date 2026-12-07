@@ -161,7 +161,7 @@ paths = [
     "game/web/sounding/tests",
     "game/web/tests",
     "gpu/bake/tests",
-    "gpu/census/tests",
+    "game/tools/gpu-census/tests",
     "gpu/d3d12/src/lib.rs",
     "gpu/d3d12/tests",
     "gpu/device/tests",

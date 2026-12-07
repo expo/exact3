@@ -1,7 +1,7 @@
-check = "cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-census --test frames -- --ignored --nocapture"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test frames -- --ignored --nocapture"
 gate = false
 platform = "macos"
 exclusive = ["build-directory"]
-paths = ["gpu/census", "gpu/bake", "gpu/manifest", "gpu/metal", "gpu/wgpu", "gpu/device", "game/render-core", "game/2d", "game/3d", "game/post", "game/tiles", "game/core"]
+paths = ["game/tools/gpu-census", "gpu/bake", "gpu/manifest", "gpu/metal", "gpu/wgpu", "gpu/device", "game/render-core", "game/2d", "game/3d", "game/post", "game/tiles", "game/core"]
 requires = ["xcrun -f metal", "xcrun -f metallib", '''xcrun swift -module-cache-path gpu/target/metal-probe -e 'import Metal; import Darwin; guard #available(macOS 14.0, *), let d = MTLCreateSystemDefaultDevice(), d.makeCommandQueue() != nil else { fputs("Metal device unavailable\n", stderr); exit(1) }'''']
 reason = "Draw a planar and a spatial scene, stepped 30 ticks with no window, on the reference from the WGSL the engine assembles and on the Metal executor from the keys of the scene's own baked bundle, byte for byte; and refuse by name a sprite selection removed from the bundle."

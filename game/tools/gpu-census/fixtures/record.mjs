@@ -1,14 +1,14 @@
 // Each fixture links separately because page exports have the same names.
-import { assertBunVersion } from '../../../game/web/bun-pin.mjs';
+import { assertBunVersion } from '../../../web/bun-pin.mjs';
 import { dirname, join, resolve } from 'node:path';
 import { classify, heldToPin } from './places.mjs';
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { digest, PINNED } from '../../../game/fixtures/plant-life/art/pin.mjs';
+import { digest, PINNED } from '../../../fixtures/plant-life/art/pin.mjs';
 
 assertBunVersion();
 
-const root = resolve(import.meta.dir, '../../..');
+const root = resolve(import.meta.dir, '../../../..');
 const [out, profile, mode, tables] = process.argv.slice(2);
 // `keyed` runs each guest again with the table from selection to key the census wrote;
 // `games` runs each game's case once a game with the game's own table, `<tables>/<game>.table`.

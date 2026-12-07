@@ -150,7 +150,7 @@ fn every_lamp_seed(f: ClusterFault) {
 
 /// The arm model the engine's animation checks draw, as its catalogue row.
 fn arm() -> Entry {
-    let text = std::fs::read_to_string("../../game/3d/tests/arm.hex").unwrap();
+    let text = std::fs::read_to_string("../../3d/tests/arm.hex").unwrap();
     let bytes = text
         .split_whitespace()
         .flat_map(|l| (0..l.len()).step_by(2).map(move |i| &l[i..i + 2]))

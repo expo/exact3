@@ -1,4 +1,4 @@
-check = "cargo test -j 4 --manifest-path gpu/Cargo.toml --workspace --exclude exact-gpu-bake --exclude exact-gpu-manifest --exclude exact-gpu-metal --exclude exact-gpu-painter --exclude exact-gpu-painter-web --exclude exact-gpu-census --exclude exact-gpu-wgpu"
+check = "cargo test -j 4 --manifest-path gpu/Cargo.toml --workspace --exclude exact-gpu-bake --exclude exact-gpu-manifest --exclude exact-gpu-metal --exclude exact-gpu-painter --exclude exact-gpu-painter-web --exclude exact-gpu-wgpu"
 measured_ms = 656
 budget_ms = 1400
 readings_ms = [656, 593, 602, 584, 578]

@@ -1,6 +1,6 @@
-check = "cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-census --test census game_shader_bundles -- --ignored --exact"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test census game_shader_bundles -- --ignored --exact"
 gate = false
 exclusive = ["build-directory"]
-paths = ["gpu/census", "gpu/bake", "gpu/manifest", "gpu/vulkan/baked-shaders.txt", "game"]
+paths = ["game/tools/gpu-census", "gpu/bake", "gpu/manifest", "gpu/vulkan/baked-shaders.txt", "game"]
 requires = ["bun --version", "test \"$(uname -s)\" != Linux || pkg-config --exists alsa", '''"${EXACT_SPIRV_VAL:-spirv-val}" --version | grep -q '^SPIRV-Tools v2025[.]1 '''']
 reason = "Bake and decode each game’s manifest and check the exact set of registered modules and layouts."

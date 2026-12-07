@@ -1,0 +1,34 @@
+[package]
+name = "exact-gpu-census"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dev-dependencies]
+exact-gpu-device = { path = "../../../gpu/device" }
+exact-gpu-manifest = { path = "../../../gpu/manifest" }
+exact-gpu-bake = { path = "../../../gpu/bake", features = ["vulkan"] }
+# The engine the census reads selections and tables through, and the scenes the
+# frames check draws.
+exact-game-core = { path = "../../core" }
+exact-game-render-core = { path = "../../render-core" }
+exact-game-2d = { path = "../../2d" }
+exact-game-tiles = { path = "../../tiles" }
+exact-game-3d = { path = "../../3d" }
+exact-game-post = { path = "../../post" }
+exact-game-mesh = { path = "../../mesh" }
+exact-game-fx = { path = "../../fx" }
+exact-game-asset = { path = "../../asset" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+exact-gpu-vulkan = { path = "../../../gpu/vulkan" }
+exact-gpu-wgpu = { path = "../../../gpu/wgpu" }
+pollster = "0.4"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+exact-gpu-metal = { path = "../../../gpu/metal" }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSString", "std"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice"] }
+exact-gpu-wgpu = { path = "../../../gpu/wgpu" }
+pollster = "0.4"

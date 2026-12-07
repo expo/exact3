@@ -1,7 +1,7 @@
-check = "cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-census --test census game_shader_parity -- --ignored --exact --nocapture"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test census game_shader_parity -- --ignored --exact --nocapture"
 gate = false
 platform = "linux"
 exclusive = ["build-directory"]
-paths = ["gpu/census", "gpu/bake", "gpu/manifest", "game"]
+paths = ["game/tools/gpu-census", "gpu/bake", "gpu/manifest", "game"]
 requires = ["vulkaninfo --summary | grep -q VK_LAYER_KHRONOS_validation", "vulkaninfo --summary | grep -q PHYSICAL_DEVICE_TYPE_CPU", "bun --version", "test \"$(uname -s)\" != Linux || pkg-config --exists alsa", '''"${EXACT_SPIRV_VAL:-spirv-val}" --version | grep -q '^SPIRV-Tools v2025[.]1 '''']
 reason = "Create every recorded game pipeline on the Vulkan executor without drawing, refusing a refused pipeline a repository game requests, and draw each distinct entry pair of each module there and on the reference on the same software adapter with validation on; compare preflight refusals and readback digests with their ledgers."
