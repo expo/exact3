@@ -865,7 +865,126 @@ impl Fsr3Pass {
         ));
     }
 
-    /// Emits uniform upload and all three compute passes (`prepare -> accumulate -> rcas`).
+    /// Creates persistent bind groups (`prepare_bg`, `accumulate_bg`, `rcas_bg`)
+    /// for [`Self::emit_dispatch_bound`].
+    ///
+    /// Recreate (and destroy the old handles) only when texture views change
+    /// (e.g. on resize); for ping-pong history buffers, allocate two persistent
+    /// sets (even/odd parity) once per resize for zero per-frame handle churn.
+    pub fn emit_create_bind_groups(
+        &self,
+        bindings: &Fsr3FrameBindings,
+        commands: &mut Vec<Command>,
+    ) {
+        let ubuf = || BindingResource::Buffer(self.handles.params_buffer, 0, Fsr3Params::BYTE_SIZE);
+        commands.push(Command::CreateBindGroup(
+            bindings.prepare_bg,
+            self.handles.prepare_bgl,
+            vec![
+                Binding {
+                    binding: 0,
+                    resource: ubuf(),
+                },
+                Binding {
+                    binding: 1,
+                    resource: BindingResource::Texture(bindings.depth),
+                },
+                Binding {
+                    binding: 2,
+                    resource: BindingResource::Texture(bindings.motion),
+                },
+                Binding {
+                    binding: 3,
+                    resource: BindingResource::Texture(bindings.reactive),
+                },
+                Binding {
+                    binding: 4,
+                    resource: BindingResource::Texture(bindings.prev_depth),
+                },
+                Binding {
+                    binding: 5,
+                    resource: BindingResource::Texture(bindings.dilated_mv),
+                },
+                Binding {
+                    binding: 6,
+                    resource: BindingResource::Texture(bindings.dilated_depth),
+                },
+            ],
+        ));
+        commands.push(Command::CreateBindGroup(
+            bindings.accumulate_bg,
+            self.handles.accumulate_bgl,
+            vec![
+                Binding {
+                    binding: 0,
+                    resource: ubuf(),
+                },
+                Binding {
+                    binding: 1,
+                    resource: BindingResource::Texture(bindings.color),
+                },
+                Binding {
+                    binding: 2,
+                    resource: BindingResource::Texture(bindings.dilated_mv),
+                },
+                Binding {
+                    binding: 3,
+                    resource: BindingResource::Texture(bindings.history_in),
+                },
+                Binding {
+                    binding: 4,
+                    resource: BindingResource::Texture(bindings.history_out),
+                },
+            ],
+        ));
+        commands.push(Command::CreateBindGroup(
+            bindings.rcas_bg,
+            self.handles.rcas_bgl,
+            vec![
+                Binding {
+                    binding: 0,
+                    resource: ubuf(),
+                },
+                Binding {
+                    binding: 1,
+                    resource: BindingResource::Texture(bindings.history_out),
+                },
+                Binding {
+                    binding: 2,
+                    resource: BindingResource::Texture(bindings.sharpened_out),
+                },
+            ],
+        ));
+    }
+
+    /// Emits uniform upload and all three compute passes (`prepare -> accumulate -> rcas`)
+    /// using persistent bind groups previously created via [`Self::emit_create_bind_groups`].
+    pub fn emit_dispatch_bound(
+        &self,
+        params: &Fsr3Params,
+        bindings: &Fsr3FrameBindings,
+        base_pass_id: u32,
+        commands: &mut Vec<Command>,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), UpscaleError> {
+        self.write_params(params, commands, bytes)?;
+        self.emit_passes_bound(
+            params.render_size,
+            params.display_size,
+            bindings,
+            base_pass_id,
+            commands,
+        );
+        Ok(())
+    }
+
+    /// Emits uniform upload, transient bind group creation, all three compute
+    /// passes (`prepare -> accumulate -> rcas`), and bind group destruction.
+    ///
+    /// **Handle retirement**: `prepare_bg`, `accumulate_bg`, and `rcas_bg` are
+    /// destroyed and permanently retired after this call (never reuse or
+    /// modulo-wrap them). For steady-state rendering with zero per-frame handle
+    /// churn, prefer [`Self::emit_create_bind_groups`] + [`Self::emit_dispatch_bound`].
     pub fn emit_dispatch(
         &self,
         params: &Fsr3Params,
@@ -913,7 +1032,7 @@ impl Fsr3Pass {
         )
     }
 
-    fn emit_passes(
+    fn emit_passes_bound(
         &self,
         render_size: [u32; 2],
         display_size: [u32; 2],
@@ -921,43 +1040,7 @@ impl Fsr3Pass {
         base_pass_id: u32,
         commands: &mut Vec<Command>,
     ) {
-        let ubuf = || BindingResource::Buffer(self.handles.params_buffer, 0, Fsr3Params::BYTE_SIZE);
-
         // 1. Prepare inputs (render_size).
-        commands.push(Command::CreateBindGroup(
-            bindings.prepare_bg,
-            self.handles.prepare_bgl,
-            vec![
-                Binding {
-                    binding: 0,
-                    resource: ubuf(),
-                },
-                Binding {
-                    binding: 1,
-                    resource: BindingResource::Texture(bindings.depth),
-                },
-                Binding {
-                    binding: 2,
-                    resource: BindingResource::Texture(bindings.motion),
-                },
-                Binding {
-                    binding: 3,
-                    resource: BindingResource::Texture(bindings.reactive),
-                },
-                Binding {
-                    binding: 4,
-                    resource: BindingResource::Texture(bindings.prev_depth),
-                },
-                Binding {
-                    binding: 5,
-                    resource: BindingResource::Texture(bindings.dilated_mv),
-                },
-                Binding {
-                    binding: 6,
-                    resource: BindingResource::Texture(bindings.dilated_depth),
-                },
-            ],
-        ));
         commands.push(Command::BeginComputePass(ComputePassDesc {
             reads: vec![
                 bindings.depth,
@@ -976,38 +1059,8 @@ impl Fsr3Pass {
             1,
         ));
         commands.push(Command::EndComputePass);
-        commands.push(Command::Destroy(
-            Kind::BindGroup,
-            Handle::new(bindings.prepare_bg.index, bindings.prepare_bg.generation),
-        ));
 
         // 2. Accumulate (display_size).
-        commands.push(Command::CreateBindGroup(
-            bindings.accumulate_bg,
-            self.handles.accumulate_bgl,
-            vec![
-                Binding {
-                    binding: 0,
-                    resource: ubuf(),
-                },
-                Binding {
-                    binding: 1,
-                    resource: BindingResource::Texture(bindings.color),
-                },
-                Binding {
-                    binding: 2,
-                    resource: BindingResource::Texture(bindings.dilated_mv),
-                },
-                Binding {
-                    binding: 3,
-                    resource: BindingResource::Texture(bindings.history_in),
-                },
-                Binding {
-                    binding: 4,
-                    resource: BindingResource::Texture(bindings.history_out),
-                },
-            ],
-        ));
         commands.push(Command::BeginComputePass(ComputePassDesc {
             reads: vec![bindings.color, bindings.dilated_mv, bindings.history_in],
             writes: vec![bindings.history_out],
@@ -1023,33 +1076,8 @@ impl Fsr3Pass {
             1,
         ));
         commands.push(Command::EndComputePass);
-        commands.push(Command::Destroy(
-            Kind::BindGroup,
-            Handle::new(
-                bindings.accumulate_bg.index,
-                bindings.accumulate_bg.generation,
-            ),
-        ));
 
         // 3. RCAS sharpening (display_size).
-        commands.push(Command::CreateBindGroup(
-            bindings.rcas_bg,
-            self.handles.rcas_bgl,
-            vec![
-                Binding {
-                    binding: 0,
-                    resource: ubuf(),
-                },
-                Binding {
-                    binding: 1,
-                    resource: BindingResource::Texture(bindings.history_out),
-                },
-                Binding {
-                    binding: 2,
-                    resource: BindingResource::Texture(bindings.sharpened_out),
-                },
-            ],
-        ));
         commands.push(Command::BeginComputePass(ComputePassDesc {
             reads: vec![bindings.history_out],
             writes: vec![bindings.sharpened_out],
@@ -1063,10 +1091,24 @@ impl Fsr3Pass {
             1,
         ));
         commands.push(Command::EndComputePass);
-        commands.push(Command::Destroy(
-            Kind::BindGroup,
-            Handle::new(bindings.rcas_bg.index, bindings.rcas_bg.generation),
-        ));
+    }
+
+    fn emit_passes(
+        &self,
+        render_size: [u32; 2],
+        display_size: [u32; 2],
+        bindings: &Fsr3FrameBindings,
+        base_pass_id: u32,
+        commands: &mut Vec<Command>,
+    ) {
+        self.emit_create_bind_groups(bindings, commands);
+        self.emit_passes_bound(render_size, display_size, bindings, base_pass_id, commands);
+        for bg in [bindings.prepare_bg, bindings.accumulate_bg, bindings.rcas_bg] {
+            commands.push(Command::Destroy(
+                Kind::BindGroup,
+                Handle::new(bg.index, bg.generation),
+            ));
+        }
     }
 }
 

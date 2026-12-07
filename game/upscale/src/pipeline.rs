@@ -324,8 +324,45 @@ impl CameraMotionPass {
         ));
     }
 
+    /// Creates a persistent bind group for [`Self::emit_dispatch_bound`].
+    ///
+    /// Recreate (and destroy the old handle) only when `depth` or `motion_out`
+    /// views change (e.g. on resize) to avoid per-frame handle retirement.
+    pub fn emit_create_bind_group(
+        &self,
+        bind_group: Handle<BindGroup>,
+        depth: Handle<TextureView>,
+        motion_out: Handle<TextureView>,
+        commands: &mut Vec<Command>,
+    ) {
+        commands.push(Command::CreateBindGroup(
+            bind_group,
+            self.handles.bgl,
+            vec![
+                Binding {
+                    binding: 0,
+                    resource: BindingResource::Buffer(
+                        self.handles.params_buffer,
+                        0,
+                        Self::PARAMS_BYTES,
+                    ),
+                },
+                Binding {
+                    binding: 1,
+                    resource: BindingResource::Texture(depth),
+                },
+                Binding {
+                    binding: 2,
+                    resource: BindingResource::Texture(motion_out),
+                },
+            ],
+        ));
+    }
+
+    /// Uploads camera motion parameters and dispatches using a persistent
+    /// `bind_group` previously created via [`Self::emit_create_bind_group`].
     #[allow(clippy::too_many_arguments)]
-    pub fn emit_dispatch(
+    pub fn emit_dispatch_bound(
         &self,
         render_size: [u32; 2],
         jitter_ndc: [f32; 2],
@@ -365,28 +402,6 @@ impl CameraMotionPass {
             offset: 0,
             bytes: range,
         });
-        commands.push(Command::CreateBindGroup(
-            bind_group,
-            self.handles.bgl,
-            vec![
-                Binding {
-                    binding: 0,
-                    resource: BindingResource::Buffer(
-                        self.handles.params_buffer,
-                        0,
-                        Self::PARAMS_BYTES,
-                    ),
-                },
-                Binding {
-                    binding: 1,
-                    resource: BindingResource::Texture(depth),
-                },
-                Binding {
-                    binding: 2,
-                    resource: BindingResource::Texture(motion_out),
-                },
-            ],
-        ));
         commands.push(Command::BeginComputePass(ComputePassDesc {
             reads: vec![depth],
             writes: vec![motion_out],
@@ -400,6 +415,54 @@ impl CameraMotionPass {
             1,
         ));
         commands.push(Command::EndComputePass);
+        Ok(())
+    }
+
+    /// Creates a transient bind group, dispatches camera motion, and destroys
+    /// `bind_group` immediately afterward.
+    ///
+    /// **Handle retirement**: `exact-gpu-device` permanently retires destroyed
+    /// handle indices for the device generation, so `bind_group` must use a
+    /// strictly monotonic index on every call (never modulo-wrapped). For
+    /// steady-state rendering with zero per-frame handle churn, prefer
+    /// [`Self::emit_create_bind_group`] + [`Self::emit_dispatch_bound`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn emit_dispatch(
+        &self,
+        render_size: [u32; 2],
+        jitter_ndc: [f32; 2],
+        curr_inv_vp: &[f32; 16],
+        prev_vp: &[f32; 16],
+        reset: bool,
+        bind_group: Handle<BindGroup>,
+        depth: Handle<TextureView>,
+        motion_out: Handle<TextureView>,
+        pass_id: u32,
+        commands: &mut Vec<Command>,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), UpscaleError> {
+        validate_dim(render_size)?;
+        if !jitter_ndc[0].is_finite()
+            || !jitter_ndc[1].is_finite()
+            || curr_inv_vp.iter().any(|v| !v.is_finite())
+            || prev_vp.iter().any(|v| !v.is_finite())
+        {
+            return Err(UpscaleError::NonFiniteInput);
+        }
+        self.emit_create_bind_group(bind_group, depth, motion_out, commands);
+        self.emit_dispatch_bound(
+            render_size,
+            jitter_ndc,
+            curr_inv_vp,
+            prev_vp,
+            reset,
+            bind_group,
+            depth,
+            motion_out,
+            pass_id,
+            commands,
+            bytes,
+        )?;
         commands.push(Command::Destroy(
             Kind::BindGroup,
             Handle::new(bind_group.index, bind_group.generation),
@@ -471,8 +534,42 @@ impl BilinearPass {
         ));
     }
 
+    /// Creates a persistent bind group for [`Self::emit_dispatch_bound`].
+    pub fn emit_create_bind_group(
+        &self,
+        bind_group: Handle<BindGroup>,
+        color: Handle<TextureView>,
+        output: Handle<TextureView>,
+        commands: &mut Vec<Command>,
+    ) {
+        commands.push(Command::CreateBindGroup(
+            bind_group,
+            self.handles.bgl,
+            vec![
+                Binding {
+                    binding: 0,
+                    resource: BindingResource::Buffer(
+                        self.handles.params_buffer,
+                        0,
+                        Self::PARAMS_BYTES,
+                    ),
+                },
+                Binding {
+                    binding: 1,
+                    resource: BindingResource::Texture(color),
+                },
+                Binding {
+                    binding: 2,
+                    resource: BindingResource::Texture(output),
+                },
+            ],
+        ));
+    }
+
+    /// Uploads parameters and dispatches bilinear upscaling using a persistent
+    /// `bind_group` created via [`Self::emit_create_bind_group`].
     #[allow(clippy::too_many_arguments)]
-    pub fn emit_dispatch(
+    pub fn emit_dispatch_bound(
         &self,
         render_size: [u32; 2],
         display_size: [u32; 2],
@@ -496,28 +593,6 @@ impl BilinearPass {
             offset: 0,
             bytes: range,
         });
-        commands.push(Command::CreateBindGroup(
-            bind_group,
-            self.handles.bgl,
-            vec![
-                Binding {
-                    binding: 0,
-                    resource: BindingResource::Buffer(
-                        self.handles.params_buffer,
-                        0,
-                        Self::PARAMS_BYTES,
-                    ),
-                },
-                Binding {
-                    binding: 1,
-                    resource: BindingResource::Texture(color),
-                },
-                Binding {
-                    binding: 2,
-                    resource: BindingResource::Texture(output),
-                },
-            ],
-        ));
         commands.push(Command::BeginComputePass(ComputePassDesc {
             reads: vec![color],
             writes: vec![output],
@@ -531,6 +606,41 @@ impl BilinearPass {
             1,
         ));
         commands.push(Command::EndComputePass);
+        Ok(())
+    }
+
+    /// Creates a transient bind group, dispatches bilinear upscaling, and
+    /// destroys `bind_group`.
+    ///
+    /// **Handle retirement**: `bind_group` is permanently retired after this
+    /// call and must never be reused or modulo-wrapped. Prefer
+    /// [`Self::emit_create_bind_group`] + [`Self::emit_dispatch_bound`] for
+    /// steady-state frames.
+    #[allow(clippy::too_many_arguments)]
+    pub fn emit_dispatch(
+        &self,
+        render_size: [u32; 2],
+        display_size: [u32; 2],
+        bind_group: Handle<BindGroup>,
+        color: Handle<TextureView>,
+        output: Handle<TextureView>,
+        pass_id: u32,
+        commands: &mut Vec<Command>,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), UpscaleError> {
+        validate_dim(render_size)?;
+        validate_dim(display_size)?;
+        self.emit_create_bind_group(bind_group, color, output, commands);
+        self.emit_dispatch_bound(
+            render_size,
+            display_size,
+            bind_group,
+            color,
+            output,
+            pass_id,
+            commands,
+            bytes,
+        )?;
         commands.push(Command::Destroy(
             Kind::BindGroup,
             Handle::new(bind_group.index, bind_group.generation),
@@ -718,35 +828,42 @@ impl FilmicToneMapPass {
         ));
     }
 
-    /// Dispatches Filmic SDR tone mapping with default neutral [`ToneMapGrading::NEUTRAL`].
-    #[allow(clippy::too_many_arguments)]
-    pub fn emit_dispatch(
+    /// Creates a persistent bind group for [`Self::emit_dispatch_graded_bound`].
+    pub fn emit_create_bind_group(
         &self,
-        display_size: [u32; 2],
-        exposure_stops: f32,
         bind_group: Handle<BindGroup>,
         hdr_in: Handle<TextureView>,
         ldr_out: Handle<TextureView>,
-        pass_id: u32,
         commands: &mut Vec<Command>,
-        bytes: &mut Vec<u8>,
-    ) -> Result<(), UpscaleError> {
-        self.emit_dispatch_graded(
-            display_size,
-            exposure_stops,
-            &ToneMapGrading::NEUTRAL,
+    ) {
+        commands.push(Command::CreateBindGroup(
             bind_group,
-            hdr_in,
-            ldr_out,
-            pass_id,
-            commands,
-            bytes,
-        )
+            self.handles.bgl,
+            vec![
+                Binding {
+                    binding: 0,
+                    resource: BindingResource::Buffer(
+                        self.handles.params_buffer,
+                        0,
+                        Self::PARAMS_BYTES,
+                    ),
+                },
+                Binding {
+                    binding: 1,
+                    resource: BindingResource::Texture(hdr_in),
+                },
+                Binding {
+                    binding: 2,
+                    resource: BindingResource::Texture(ldr_out),
+                },
+            ],
+        ));
     }
 
-    /// Dispatches Filmic SDR tone mapping with explicit [`ToneMapGrading`].
+    /// Dispatches Filmic SDR tone mapping with explicit [`ToneMapGrading`]
+    /// using a persistent `bind_group` created via [`Self::emit_create_bind_group`].
     #[allow(clippy::too_many_arguments)]
-    pub fn emit_dispatch_graded(
+    pub fn emit_dispatch_graded_bound(
         &self,
         display_size: [u32; 2],
         exposure_stops: f32,
@@ -774,28 +891,6 @@ impl FilmicToneMapPass {
             offset: 0,
             bytes: range,
         });
-        commands.push(Command::CreateBindGroup(
-            bind_group,
-            self.handles.bgl,
-            vec![
-                Binding {
-                    binding: 0,
-                    resource: BindingResource::Buffer(
-                        self.handles.params_buffer,
-                        0,
-                        Self::PARAMS_BYTES,
-                    ),
-                },
-                Binding {
-                    binding: 1,
-                    resource: BindingResource::Texture(hdr_in),
-                },
-                Binding {
-                    binding: 2,
-                    resource: BindingResource::Texture(ldr_out),
-                },
-            ],
-        ));
         commands.push(Command::BeginComputePass(ComputePassDesc {
             reads: vec![hdr_in],
             writes: vec![ldr_out],
@@ -809,6 +904,80 @@ impl FilmicToneMapPass {
             1,
         ));
         commands.push(Command::EndComputePass);
+        Ok(())
+    }
+
+    /// Dispatches Filmic SDR tone mapping with default neutral [`ToneMapGrading::NEUTRAL`].
+    ///
+    /// **Handle retirement**: `bind_group` is destroyed and permanently retired
+    /// after this call (never reuse or modulo-wrap it). For zero per-frame
+    /// handle churn, prefer [`Self::emit_create_bind_group`] +
+    /// [`Self::emit_dispatch_graded_bound`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn emit_dispatch(
+        &self,
+        display_size: [u32; 2],
+        exposure_stops: f32,
+        bind_group: Handle<BindGroup>,
+        hdr_in: Handle<TextureView>,
+        ldr_out: Handle<TextureView>,
+        pass_id: u32,
+        commands: &mut Vec<Command>,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), UpscaleError> {
+        self.emit_dispatch_graded(
+            display_size,
+            exposure_stops,
+            &ToneMapGrading::NEUTRAL,
+            bind_group,
+            hdr_in,
+            ldr_out,
+            pass_id,
+            commands,
+            bytes,
+        )
+    }
+
+    /// Dispatches Filmic SDR tone mapping with explicit [`ToneMapGrading`].
+    ///
+    /// **Handle retirement**: `bind_group` is destroyed and permanently retired
+    /// after this call (never reuse or modulo-wrap it). For zero per-frame
+    /// handle churn, prefer [`Self::emit_create_bind_group`] +
+    /// [`Self::emit_dispatch_graded_bound`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn emit_dispatch_graded(
+        &self,
+        display_size: [u32; 2],
+        exposure_stops: f32,
+        grading: &ToneMapGrading,
+        bind_group: Handle<BindGroup>,
+        hdr_in: Handle<TextureView>,
+        ldr_out: Handle<TextureView>,
+        pass_id: u32,
+        commands: &mut Vec<Command>,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), UpscaleError> {
+        validate_dim(display_size)?;
+        if !exposure_stops.is_finite() {
+            return Err(UpscaleError::NonFiniteInput);
+        }
+        grading.validate()?;
+        let scale = exact_game_core::math::powf(2.0, exposure_stops);
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(UpscaleError::InvalidPreExposure(scale));
+        }
+        self.emit_create_bind_group(bind_group, hdr_in, ldr_out, commands);
+        self.emit_dispatch_graded_bound(
+            display_size,
+            exposure_stops,
+            grading,
+            bind_group,
+            hdr_in,
+            ldr_out,
+            pass_id,
+            commands,
+            bytes,
+        )?;
         commands.push(Command::Destroy(
             Kind::BindGroup,
             Handle::new(bind_group.index, bind_group.generation),
@@ -880,37 +1049,42 @@ impl EdrToneMapPass {
         ));
     }
 
-    /// Dispatches EDR linear tone mapping with default neutral [`ToneMapGrading::NEUTRAL`].
-    #[allow(clippy::too_many_arguments)]
-    pub fn emit_dispatch(
+    /// Creates a persistent bind group for [`Self::emit_dispatch_graded_bound`].
+    pub fn emit_create_bind_group(
         &self,
-        display_size: [u32; 2],
-        exposure_stops: f32,
-        headroom: f32,
         bind_group: Handle<BindGroup>,
         hdr_in: Handle<TextureView>,
         edr_out: Handle<TextureView>,
-        pass_id: u32,
         commands: &mut Vec<Command>,
-        bytes: &mut Vec<u8>,
-    ) -> Result<(), UpscaleError> {
-        self.emit_dispatch_graded(
-            display_size,
-            exposure_stops,
-            headroom,
-            &ToneMapGrading::NEUTRAL,
+    ) {
+        commands.push(Command::CreateBindGroup(
             bind_group,
-            hdr_in,
-            edr_out,
-            pass_id,
-            commands,
-            bytes,
-        )
+            self.handles.bgl,
+            vec![
+                Binding {
+                    binding: 0,
+                    resource: BindingResource::Buffer(
+                        self.handles.params_buffer,
+                        0,
+                        Self::PARAMS_BYTES,
+                    ),
+                },
+                Binding {
+                    binding: 1,
+                    resource: BindingResource::Texture(hdr_in),
+                },
+                Binding {
+                    binding: 2,
+                    resource: BindingResource::Texture(edr_out),
+                },
+            ],
+        ));
     }
 
-    /// Dispatches EDR linear tone mapping with explicit [`ToneMapGrading`].
+    /// Dispatches EDR linear tone mapping with explicit [`ToneMapGrading`]
+    /// using a persistent `bind_group` created via [`Self::emit_create_bind_group`].
     #[allow(clippy::too_many_arguments)]
-    pub fn emit_dispatch_graded(
+    pub fn emit_dispatch_graded_bound(
         &self,
         display_size: [u32; 2],
         exposure_stops: f32,
@@ -942,28 +1116,6 @@ impl EdrToneMapPass {
             offset: 0,
             bytes: range,
         });
-        commands.push(Command::CreateBindGroup(
-            bind_group,
-            self.handles.bgl,
-            vec![
-                Binding {
-                    binding: 0,
-                    resource: BindingResource::Buffer(
-                        self.handles.params_buffer,
-                        0,
-                        Self::PARAMS_BYTES,
-                    ),
-                },
-                Binding {
-                    binding: 1,
-                    resource: BindingResource::Texture(hdr_in),
-                },
-                Binding {
-                    binding: 2,
-                    resource: BindingResource::Texture(edr_out),
-                },
-            ],
-        ));
         commands.push(Command::BeginComputePass(ComputePassDesc {
             reads: vec![hdr_in],
             writes: vec![edr_out],
@@ -977,6 +1129,87 @@ impl EdrToneMapPass {
             1,
         ));
         commands.push(Command::EndComputePass);
+        Ok(())
+    }
+
+    /// Dispatches EDR linear tone mapping with default neutral [`ToneMapGrading::NEUTRAL`].
+    ///
+    /// **Handle retirement**: `bind_group` is destroyed and permanently retired
+    /// after this call (never reuse or modulo-wrap it). For zero per-frame
+    /// handle churn, prefer [`Self::emit_create_bind_group`] +
+    /// [`Self::emit_dispatch_graded_bound`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn emit_dispatch(
+        &self,
+        display_size: [u32; 2],
+        exposure_stops: f32,
+        headroom: f32,
+        bind_group: Handle<BindGroup>,
+        hdr_in: Handle<TextureView>,
+        edr_out: Handle<TextureView>,
+        pass_id: u32,
+        commands: &mut Vec<Command>,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), UpscaleError> {
+        self.emit_dispatch_graded(
+            display_size,
+            exposure_stops,
+            headroom,
+            &ToneMapGrading::NEUTRAL,
+            bind_group,
+            hdr_in,
+            edr_out,
+            pass_id,
+            commands,
+            bytes,
+        )
+    }
+
+    /// Dispatches EDR linear tone mapping with explicit [`ToneMapGrading`].
+    ///
+    /// **Handle retirement**: `bind_group` is destroyed and permanently retired
+    /// after this call (never reuse or modulo-wrap it). For zero per-frame
+    /// handle churn, prefer [`Self::emit_create_bind_group`] +
+    /// [`Self::emit_dispatch_graded_bound`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn emit_dispatch_graded(
+        &self,
+        display_size: [u32; 2],
+        exposure_stops: f32,
+        headroom: f32,
+        grading: &ToneMapGrading,
+        bind_group: Handle<BindGroup>,
+        hdr_in: Handle<TextureView>,
+        edr_out: Handle<TextureView>,
+        pass_id: u32,
+        commands: &mut Vec<Command>,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), UpscaleError> {
+        validate_dim(display_size)?;
+        if !exposure_stops.is_finite()
+            || !headroom.is_finite()
+            || !(1.0..=60_000.0).contains(&headroom)
+        {
+            return Err(UpscaleError::NonFiniteInput);
+        }
+        grading.validate()?;
+        let scale = exact_game_core::math::powf(2.0, exposure_stops);
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(UpscaleError::InvalidPreExposure(scale));
+        }
+        self.emit_create_bind_group(bind_group, hdr_in, edr_out, commands);
+        self.emit_dispatch_graded_bound(
+            display_size,
+            exposure_stops,
+            headroom,
+            grading,
+            bind_group,
+            hdr_in,
+            edr_out,
+            pass_id,
+            commands,
+            bytes,
+        )?;
         commands.push(Command::Destroy(
             Kind::BindGroup,
             Handle::new(bind_group.index, bind_group.generation),

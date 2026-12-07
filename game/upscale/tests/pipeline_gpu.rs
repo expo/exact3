@@ -6,11 +6,12 @@ use exact_game_core::math::{Pose, Vec3};
 use exact_game_upscale::{
     compute_motion_vector_uv, compute_sky_motion_vector_uv, invert_mat4, jitter_ndc, BilinearPass,
     CameraMotionPass, ComputePassHandles, EdrToneMapPass, FilmicToneMapPass, Fsr3FrameBindings,
-    Fsr3Params, Fsr3Pass, Fsr3PipelineHandles, MotionInput, UpscaleError, MAX_DIMENSION,
+    Fsr3Params, Fsr3Pass, Fsr3PipelineHandles, MotionInput, ToneMapGrading, UpscaleError,
+    MAX_DIMENSION,
 };
 use exact_gpu_device::{
     ByteRange, Capabilities, Command, DepthAttachment, DepthLoad, Device, Format, Frame, Handle,
-    PassDesc, Rect, ReplyBody, SampleCount, Scalar, Size, Store, SubmissionId, TextureDesc,
+    Kind, PassDesc, Rect, ReplyBody, SampleCount, Scalar, Size, Store, SubmissionId, TextureDesc,
     TextureUsage,
 };
 
@@ -1066,5 +1067,171 @@ fn seeded_fsr3_and_pipeline_invalid_inputs_are_refused() {
     assert!(
         cmds.is_empty(),
         "refused dispatches must emit zero commands"
+    );
+}
+
+#[test]
+fn persistent_bind_groups_reuse_across_frames_with_zero_handle_churn() {
+    let mut gpu = pollster::block_on(exact_gpu_wgpu::WgpuDevice::new(Capabilities::default()))
+        .expect("headless wgpu adapter");
+
+    let rsize = [4u32, 4u32];
+    let dsize = [8u32, 8u32];
+    let mut setup_cmds = Vec::new();
+    let mut setup_bytes = Vec::new();
+
+    let bil_h = ComputePassHandles {
+        shader: Handle::new(500, 1),
+        bgl: Handle::new(500, 1),
+        pl: Handle::new(500, 1),
+        pipeline: Handle::new(500, 1),
+        params_buffer: Handle::new(500, 1),
+    };
+    BilinearPass::emit_setup(bil_h, &mut setup_cmds, &mut setup_bytes);
+    let bil = BilinearPass::new(bil_h);
+
+    let tm_h = ComputePassHandles {
+        shader: Handle::new(501, 1),
+        bgl: Handle::new(501, 1),
+        pl: Handle::new(501, 1),
+        pipeline: Handle::new(501, 1),
+        params_buffer: Handle::new(501, 1),
+    };
+    FilmicToneMapPass::emit_setup(tm_h, &mut setup_cmds, &mut setup_bytes);
+    let tm = FilmicToneMapPass::new(tm_h);
+
+    let in_tex = Handle::new(510, 1);
+    let in_view = Handle::new(510, 1);
+    let hdr_tex = Handle::new(511, 1);
+    let hdr_view = Handle::new(511, 1);
+    let ldr_tex = Handle::new(512, 1);
+    let ldr_view = Handle::new(512, 1);
+
+    let rw = TextureUsage::TEXTURE_BINDING | TextureUsage::STORAGE_BINDING;
+    setup_cmds.push(Command::CreateTexture(
+        in_tex,
+        TextureDesc {
+            size: Size {
+                width: rsize[0],
+                height: rsize[1],
+            },
+            format: Format::Rgba16Float,
+            usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+            samples: SampleCount::One,
+            layers: 0,
+        },
+    ));
+    setup_cmds.push(Command::CreateTextureView(in_view, in_tex));
+    setup_cmds.push(Command::CreateTexture(
+        hdr_tex,
+        TextureDesc {
+            size: Size {
+                width: dsize[0],
+                height: dsize[1],
+            },
+            format: Format::Rgba16Float,
+            usage: rw,
+            samples: SampleCount::One,
+            layers: 0,
+        },
+    ));
+    setup_cmds.push(Command::CreateTextureView(hdr_view, hdr_tex));
+    setup_cmds.push(Command::CreateTexture(
+        ldr_tex,
+        TextureDesc {
+            size: Size {
+                width: dsize[0],
+                height: dsize[1],
+            },
+            format: Format::Rgba8Unorm,
+            usage: rw | TextureUsage::COPY_SRC,
+            samples: SampleCount::One,
+            layers: 0,
+        },
+    ));
+    setup_cmds.push(Command::CreateTextureView(ldr_view, ldr_tex));
+
+    let px_bytes = encode_rgba16f(&[[2.0, 1.5, 1.0, 1.0]; 16]);
+    let px_range = push_bytes(&mut setup_bytes, &px_bytes);
+    setup_cmds.push(Command::WriteTexture(
+        in_tex,
+        Rect {
+            x: 0,
+            y: 0,
+            width: rsize[0],
+            height: rsize[1],
+        },
+        px_range,
+        rsize[0] * 8,
+        0,
+    ));
+
+    let bil_bg = Handle::new(520, 1);
+    let tm_bg = Handle::new(521, 1);
+    bil.emit_create_bind_group(bil_bg, in_view, hdr_view, &mut setup_cmds);
+    tm.emit_create_bind_group(tm_bg, hdr_view, ldr_view, &mut setup_cmds);
+
+    let setup_frame = Frame {
+        commands: setup_cmds,
+        bytes: setup_bytes,
+    };
+    submit_and_read(&mut gpu, 1, &setup_frame, 0);
+
+    // Run 5 frames reusing the exact same persistent bind groups with zero CreateBindGroup/Destroy churn.
+    let mut last_readback = Vec::new();
+    for frame_i in 0..5u64 {
+        let mut cmds = Vec::new();
+        let mut bytes = Vec::new();
+        bil.emit_dispatch_bound(
+            rsize,
+            dsize,
+            bil_bg,
+            in_view,
+            hdr_view,
+            10,
+            &mut cmds,
+            &mut bytes,
+        )
+        .unwrap();
+        tm.emit_dispatch_graded_bound(
+            dsize,
+            0.0,
+            &ToneMapGrading::NEUTRAL,
+            tm_bg,
+            hdr_view,
+            ldr_view,
+            11,
+            &mut cmds,
+            &mut bytes,
+        )
+        .unwrap();
+        assert!(
+            !cmds.iter().any(|c| matches!(
+                c,
+                Command::CreateBindGroup(..) | Command::Destroy(Kind::BindGroup, _)
+            )),
+            "persistent bind group dispatch must emit zero CreateBindGroup/Destroy commands"
+        );
+        let readback = frame_i == 4;
+        if readback {
+            cmds.push(Command::ReadTexture {
+                texture: ldr_tex,
+                into: 1,
+            });
+        }
+        let frame = Frame {
+            commands: cmds,
+            bytes,
+        };
+        let got = submit_and_read(&mut gpu, frame_i + 2, &frame, usize::from(readback));
+        if let Some((_, rb)) = got.into_iter().next() {
+            last_readback = rb;
+        }
+    }
+    assert_eq!(last_readback.len(), (dsize[0] * dsize[1] * 4) as usize);
+    assert!(
+        last_readback[0] > 100 && last_readback[0] > last_readback[2],
+        "expected warm lit output from persistent bind group frames, got {:?}",
+        &last_readback[..4]
     );
 }

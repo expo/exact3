@@ -26,8 +26,16 @@ use std::any::Any;
 #[cfg(debug_assertions)]
 use std::cell::Cell;
 
-/// The renderer allocates every handle it makes from this index up, in each kind.
-/// A host keeps the handles it makes itself (its targets) below it.
+/// The renderer allocates every handle it makes from this index (`1 << 20`) up,
+/// in each kind.
+///
+/// Hosts should keep fixed/long-lived handles (such as render targets and
+/// static bind groups) below `HANDLE_BASE`, and if a host ever allocates
+/// monotonically growing per-frame handles (remembering that
+/// `exact_gpu_device::Command::Destroy` permanently retires indices and never
+/// allows modulo wraparound), allocate either from a disjoint high range
+/// (e.g. `0x4000_0000..`) or—better—keep persistent bind groups alive across
+/// frames and only recreate them on resize.
 pub const HANDLE_BASE: u32 = 1 << 20;
 
 /// The default format of a view's single-sample render target. A host can

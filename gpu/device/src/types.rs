@@ -6,7 +6,14 @@ use crate::{
 };
 use std::marker::PhantomData;
 
-/// A client allocated slot in one device generation; a retired slot is never reused.
+/// A client-allocated handle in one device generation.
+///
+/// Handle indices are **permanently retired** within a device generation once
+/// passed to [`Command::Destroy`]: reusing a destroyed `(kind, index)` pair is
+/// refused by validation (and every retirement is recorded in the validator's
+/// retired set until the generation resets). Allocate fresh indices
+/// monotonically rather than modulo-wrapping in a ring buffer, and prefer
+/// persistent [`BindGroup`] handles over per-frame create/destroy churn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Handle<K> {
     pub index: u32,
@@ -350,7 +357,15 @@ variants!(
 );
 variants!(PresentTarget { Surface {surface:SurfaceId, texture:Handle<Texture>}=0, SharedTexture(texture:Handle<Texture>)=1, CompletedImage(image:CompletedImage)=2 });
 pub type ReadbackId = u64;
-variants!(Command {
+variants!(
+    /// One GPU command encoded in a [`Frame`].
+    ///
+    /// **Handle retirement (`Destroy`)**: destroying a live resource permanently
+    /// retires its `(kind, index)` for the remainder of the current device
+    /// generation. Do not reuse or modulo-wrap destroyed handle indices; allocate
+    /// monotonically or keep persistent handles (such as bind groups) alive across
+    /// frames.
+    Command {
     CreateBuffer(handle:Handle<Buffer>, desc:BufferDesc)=0,
     CreateTexture(handle:Handle<Texture>, desc:TextureDesc)=1,
     CreateTextureView(handle:Handle<TextureView>, texture:Handle<Texture>)=2,
