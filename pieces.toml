@@ -332,7 +332,7 @@ grow = [
   [539, "Add pre-flush per-column split layout styles, native empty= placeholder admission and projection, foldable hinge geometry, and Router::launch_rooted secondary window boot (LLP 1212.003 D1)."],
   [26, "Admit Svg region containers, select IMAGES region templates on boot, accept XST component-use/contract-revision records, and enforce declared tabs in CoreEngine routing (Wave 5A)."],
   [958, "Add native ReorderDrop intake, validation, single-list and cross-list dispatch, Table::Reorder Core publication, and end-to-end tests in engine/interim and engine/core (LLP 1215.004)."],
-  [929, "Add CoreEngine armed-deadline clock arm, Lifecycle wrapper, non-native composition observations, standard exactViewport defaults, and ordinary submit admission (Wave 5B)."],
+  [931, "Add CoreEngine armed-deadline clock arm, Lifecycle wrapper, non-native composition observations, standard exactViewport defaults, and ordinary submit admission (Wave 5B)."],
 ]
 
 [[piece]]
