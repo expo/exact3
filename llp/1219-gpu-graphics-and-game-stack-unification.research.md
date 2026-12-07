@@ -1,0 +1,111 @@
+# LLP 1219: Exact 3's GPU, graphics, and game stack: tree-verified audit, real boundaries, and convergence options
+
+**Type:** Research
+**Status:** Recorded, 2026-12-06
+**Systems:** `gpu/`, `game/`, `canvas/`, `canvas-painter/`, `vector/`, `svg-filter/`, `painted/`, `apple/world/`, `apple/canvas/`, `apple/vectors/`, `apple/tool/`, `apple/swift/`, `android/shell/`, `android/hybrid/`, `android/tool/`, `modules/packages/shader/`, `web/`, `color/`, `motion/`, `Cargo.toml`, `loop/tables/units/`
+**Related:** LLP 0000, LLP 1009, LLP 1056, LLP 1115, LLP 1149, LLP 1172 (P1, P2, P3, P9, P11, P12, P14, P15, P18), LLP 1172.001, LLP 1172.006, LLP 1172.008, LLP 1172.008.000, LLP 1172.011, LLP 1172.018, LLP 1172.022, LLP 1172.023, LLP 1172.023.000, LLP 1172.023.006, LLP 1172.025, LLP 1172.026, LLP 1177, LLP 1177.002, LLP 1177.010, LLP 1177.019, LLP 1181, LLP 1182.000, LLP 1183, LLP 1183.000, LLP 1183.001, LLP 1183.004, LLP 1183.005, LLP 1183.011, LLP 1183.014, LLP 1183.021, LLP 1183.023, LLP 1183.026, LLP 1185, LLP 1185.000, LLP 1185.003, LLP 1185.004, LLP 1186, LLP 1187, LLP 1187.000, LLP 1187.001, LLP 1187.002, LLP 1188, LLP 1190, LLP 1193, LLP 1197, LLP 1206, LLP 1207, LLP 1209, LLP 1209.003, LLP 1209.004, LLP 1209.008, LLP 1210.000, LLP 1219.000
+
+## Summary
+
+Auditing Exact 3's live graphics, GPU, canvas, vector, painted, surface-host, and game crates directly against the repository (`2026-12-06`) separates **proven foundations that should stay intact** from **six concrete architectural and shipping-path defects**:
+
+- **What already holds and should be built around:**
+  - `gpu/device` (`#![forbid(unsafe_code)]`, zero runtime deps, O(changed) validation, `Lifecycle`, `FrameExecutor`, full typed capability flags including `SampleCount::Two`, `TextureArray`, BC/ASTC/ETC2, `TimestampQueries`, `TransientAttachments`, mip views, storage bindings, and compute passes), `gpu/bake`, direct executors (`gpu/metal`, `gpu/vulkan`, `gpu/d3d12`), the 33.8 KB gzip WebGPU command ring (`gpu/ring`), and `gpu/wgpu` as dev/test oracle (`LLP 1183`, `LLP 1187`).
+  - `game/mount` + `game/host` (`FrameHost` + `Mount<E, D, H>`) on both `apple/world` and `game/android`, `game/3d` (`Solids`) already running PBR 3D + 3 sun cascades + clustered lights + skinning inside bind groups 0–2 (`Group 3` unused), and `exact-vector` powering waived Beta runtime `VectorScene` across UIKit, Android HWUI, and Web (`LLP 1210.000` D6).
+  - `game/`'s per-crate invariants (`data`, `math`, `store`, `durable`, `scene-text`, `mesh`, `session`, `hosted`, `replay`, `id-pass`) and fine-grained path-selected CI units enforcing `#![forbid(unsafe_code)]`, Miri scope, `libm` confinement, `P9` zero-byte link units, `P18` build-tool exclusion, and `1177/gate-30s` receipt reuse.
+
+- **Six verified defects in the live tree:**
+  1. **`apple/world` does not yet render games and is not connected to `SessionView` or `engine/core`:** `apple/world/src/hosted.rs:536-594` only clears a texture to a pulsing green solid color with zero draw calls, `World::shaders` registers zero shaders, `MetalDevice` omits `Capabilities::BASE_INSTANCE`, `SessionView` never wires `WorldView` callbacks/commands, `apple/tool/src/build.rs` + `scene/tables/scene.json` + `engine/core-plan` reject world-only `<canvas>` + `exactSurface("world")` apps, and `apps/chronobounce/src/lib.rs` has simulation only (no renderer).
+  2. **Shipped iOS world archives drop `overflow-checks = true`, abort on panic, and share a flat Mach-O symbol namespace:** `apple/tool/src/build/world.rs:120-159` generates a standalone `[workspace]` with `[profile.release] panic = "abort"` and **no** `overflow-checks = true` (violating `LLP 1183.001` A2 and conflicting with `game/AGENTS.md`'s unwinding poison-and-checkpoint recovery), copies `apps/<app>/Cargo.lock` or `apple/world/Cargo.lock`, and links the `std` world `staticlib` into the same Mach-O executable as `#![no_std]` `engine/core` archives whose `apple/src/no_std_rt.rs:73-81` exports its own allocator, panic handler, and empty `rust_eh_personality` stub without symbol isolation.
+  3. **`naga` and WGSL source text leak into native release game builds (`P18`):** `game/render-core/Cargo.toml:32` depends on `naga` unconditionally, `game/render-core/src/snippet.rs:221-253` compiles `naga::front::wgsl::parse_str` into native release builds (`game/post` consumers trigger it even when LTO strips it from `drift`/`wharf`), and `ShaderSnippet` retains WGSL source as `&'static str` against `1187/no-translator-shipped`.
+  4. **`game/web` drops platform timestamps across both input paths and has an un-rebased cross-thread clock:** `game/web/host.mjs:77-100` omits `event.timeStamp` (which is relative to window `performance.timeOrigin`, skewed from worker `performance.timeOrigin`), `game/web/worker.mjs:274-276` stamps arrival with `wasm.next_tick(pointer)`, and `game/web/src/devices.rs` → `game/session/src/devices.rs:479` stamps `Tick(next)` in Rust on arrival.
+  5. **Workspace & lockfile leakage across accidental manifests and cross-workspace edges:** `gpu/census` dev-depends on 9 `game/*` crates; `android/shell` sits in root `Cargo.toml` with zero root UI consumers; `game/native-ui` (with `apps/plant-life` and `apps/chronobounce`'s macOS AppKit launchers) holds retiring `exact-kernel`/`exact-runner`/`vendor/taffy`/`js/ibex` deps; `vector/src/lower.rs` imports pure SVG/color parsers from `exact-kernel` (shipping to Android via `android/session`); and `vector/Cargo.toml` (dev-dep), `apple/vectors/Cargo.toml` (prod dep), and `painted/Cargo.toml` (dev-dep) retain explicit `engine/interim` paths.
+  6. **Unaddressed native-executor compute/hazard gap (`LLP 1187.002`) and asymmetric mobile hosting:** `gpu/metal`, `gpu/vulkan`, and `gpu/d3d12` preflight-refuse compute/storage/mip-view/readback commands; iOS game hosting is embedded-only (`apple/world`) while Android game hosting (`game/android`) is standalone-only with no embedded `SurfaceView` HUD contract in `android/hybrid`.
+
+Evaluating four architectural strategies against `LLP 1206`, `LLP 1207`, `rules/RULES.md`, and `rules/DEFERRED.md` favors **Surgical Integration-First Convergence across Compiled Artifact Boundaries**: keep `root`, leaf `gpu/`, and `game/` as isolated build workspaces (with `canvas-painter/checks` explicitly retained as a cross-workspace test harness outside root `Cargo.lock`), cross the `root` / `game/` boundary strictly via compiled C-ABI / JNI / Worker-ring artifacts built under `game/Cargo.toml` (`overflow-checks = true`), fix all live rendering/determinism/translator/timestamp/anchor defects, keep Beta game readings independent of UI cutover by naming concrete rendering games per platform, and gate post-beta unifications behind real consumers and hardware measurements. [LLP 1219.000](1219.000-unified-graphics-gpu-and-game-architecture.rfc.md) specifies the binding plan.
+
+---
+
+## 1. Empirical inventory of the live codebase (2026-12-06)
+
+Counting `.rs`, `.swift`, `.kt`, `.java`, `.js`, `.mjs`, `.wgsl`, `.metal`, `.c`, and `.h` source lines across all graphics, GPU, canvas, vector, painted, surface-host, and game directories (excluding `target/`, `node_modules/`, and `.git/`):
+
+| Area | Directories included | Crates | Files | Source LOC | Workspace / lockfile status |
+|---|---|---:|---:|---:|---|
+| **GPU layer** | `gpu/` (`device`, `manifest`, `bake`, `metal`, `vulkan`, `d3d12`, `wgpu`, `painter`, `web`, `ring`, `census`) | 14 | 408 | 118,425 | Own `gpu/Cargo.toml` + `gpu/Cargo.lock` (excluded from root) |
+| **Game engine & fixtures** | `game/` (82 workspace crates + `game/native-ui/` + subcrates) | 84 | 2,180 | 570,412 | Own `game/Cargo.toml` + standalone `game/native-ui/Cargo.toml` (excluded from root) |
+| **Canvas 2D** | `canvas/`, `canvas-painter/`, `apple/canvas/` | 4 | 63 | 21,990 | Root `Cargo.toml`; `canvas-painter/checks/` is a deliberate cross-workspace test harness |
+| **Vector / SVG** | `vector/`, `svg-filter/`, `apple/vectors/`, `host/svg-file/` | 4 | 19 | 7,000 | Root `Cargo.toml` (`apple/vectors` compiles `apple/images/src/lib.rs`) |
+| **Painted UI** | `painted/` (scene display-list & test pixel check) | 1 | 9 | 2,653 | Root `Cargo.toml` |
+| **Apple world host** | `apple/world/` | 1 | 10 | 5,434 | Standalone `[workspace]` + `apple/world/Cargo.lock` (currently pulsing-green clear stub) |
+| **Android game shell** | `android/shell/` | 1 | 56 | 15,007 | Root `Cargo.toml` (consumed only by `game/android` and `game/android/surface`) |
+| **Shader package** | `modules/packages/shader/` | 1 | 2 | 180 | Root `Cargo.toml` (outside Beta's locked 13 packages, `LLP 1209.003` D1) |
+| **Shared color & motion** | `color/`, `motion/` | 2 | 67 | 28,794 | Root `Cargo.toml` |
+| **Total** | | **112** | **2,814** | **769,895** | **8 `[workspace]` roots** (including `apps/plant-life`, `apps/chronobounce`) |
+
+---
+
+## 2. Tree-verified findings
+
+### 2.1 Cargo profiles and lockfiles are governed by the build entry, not crate ownership
+Cargo applies `[profile.*]` and resolves `Cargo.lock` from the **top-level workspace driving `cargo build`**, never from path-depended workspaces. Auditing every build boundary exposes three concrete consequences:
+
+1. **Why `game/` must stay separate from `root`:** `game/Cargo.toml:75-82` enforces `[profile.release] overflow-checks = true` (`LLP 1183.001` A2) and `[profile.dev] opt-level = 1`, and `loop/README.md` isolates `game/` + `gpu/` for their own gate (`LLP 1207` D9). Root `Cargo.toml` sets dev `opt-level = 0` and release `panic = "abort"` without global overflow checks. Adding Cargo path dependencies from `root` into `game/` (e.g., `android/hybrid` → `game/android`) silently compiles game code under root's profile (dropping overflow checks) and pulls `ash`/Vulkan/game dependencies into root `Cargo.lock`.
+2. **Shipped iOS world archives already fail `LLP 1183.001` A2 and lack Mach-O symbol isolation:** `apple/tool/src/build/world.rs:120-159` generates a throwaway `[workspace]` with only `[profile.release] panic = "abort"` (no `overflow-checks = true`), builds it with `--release`, copies `apps/<app>/Cargo.lock` or `apple/world/Cargo.lock`, and links that `std` `staticlib` directly beside `libexact_apple_*.a` (`apple/tool/src/build.rs:1338,1365`), where `#![no_std]` core archives emit their own allocator and empty `rust_eh_personality` stub (`apple/src/no_std_rt.rs:73-81`). Without symbol-isolated prelinking (`ld -r` exporting only `_exact_world_*`), two Rust `staticlib`s in one Mach-O risk colliding on panic-runtime and allocator symbols.
+3. **`canvas-painter/checks` is deliberate lockfile isolation, not an accident:** `canvas-painter/checks/Cargo.toml:12-29` dev-depends on `exact-gpu-wgpu`, `exact-gpu-bake`, and `exact-gpu-metal` (`wgpu 30`, `naga`, `ash`, `objc2-metal`). Folding it into a root `Cargo.toml` member pulls those dependencies straight into root `Cargo.lock`. Crossing between `root` and `game/` via **compiled C-ABI / JNI artifacts** (`staticlib` on Apple, `libexact_surface.so` via `android/tool/src/game.rs`, Web wasm)—built strictly under `game/Cargo.toml` + `game/Cargo.lock`—is the only mechanism that preserves both release overflow checks and root lockfile isolation.
+
+### 2.2 Real state of mobile and web game hosts
+- **Apple (`apple/world/` + `apple/tool/` + `apple/swift/`):**
+  - `apple/tool/src/build/swift_hooks.rs:235,428-438`, `apple/tool/src/build/world.rs`, and `apple/world/swift/WorldView.swift` already wire `WorldView` into generated `Links.swift` with 0 B cost on `hello`.
+  - **However, `apple/world` cannot yet render any real game:** `apple/world/Cargo.toml` has no dependency on `exact-game-render-core`, `exact-game-session`, or `exact-game-hosted`. `apple/world/src/hosted.rs:536-594` encodes only a pulsing green `ColorLoad::Clear` pass with zero draws; `World::shaders` (`:682-693`) registers zero baked shader bundles; and `apple/world/src/lib.rs:473-480` opens `MetalDevice` with `Capabilities::default()` (missing `Capabilities::BASE_INSTANCE` required by `game/render-core`).
+  - **And embedded Contract HUD wiring on iOS is incomplete:** `apple/swift/ApplierApply.swift:742-744` creates `WorldView`, but nothing in `apple/swift/` or `apple/include/Session.h` sets `surfaceName`, connects `onRecord`/`onAnchors`/`onRefusal`, or routes `postMessage` into `worldView.postMessage(...)`. Furthermore, `apple/tool/src/build.rs:244-271` sets `has_canvas` only from 2D drawers (causing world-only apps to hit `scene/tables/scene.json`'s `"presented": []` refusal), and `engine/core-plan/src/lib.rs:742-758` / `terminal.rs:38-55` admit `exactSurface` only for `StyleColumn::Terminal`.
+- **Android (`game/android/` + `android/shell/` + `android/tool/` vs. `android/hybrid/`):**
+  - Standalone Android (`game/android` + `android/shell` → `libexact_surface.so` via `android/tool/src/game.rs`) already uses `game/mount`, `game/host`, `game/hosted`, `game/session`, and `VulkanFrameExecutor`, with real rendering on games like `drift` and `greybox`. Physical Pixel 5 / Android 16 presentation (`LLP 1187.001` V1–V5) remains to be measured.
+  - `android/hybrid` (`libexact_android.so`) currently has no `<canvas>` / `exactSurface` / `SurfaceView` embedding path. Note the platform asymmetry: `apps/plant-life` requires its Contract HUD (`LLP 1183.011`), so standalone `game/android` cannot display Plant Life's interface, whereas standalone games (`drift`, `wharf`, `greybox`) run complete on `game/android` today.
+- **Web (`game/web/`):**
+  - `game/web/host.mjs:77-100` never reads `event.timeStamp` (which is relative to window `performance.timeOrigin`, offset from worker `performance.timeOrigin` by worker startup time).
+  - `game/web/worker.mjs:274-276` stamps inputs on arrival with `at: wasm.next_tick(pointer)`, and the whole-game devices path (`game/web/src/devices.rs` → `game/session/src/devices.rs:479`) stamps `Tick(next)` in Rust unconditionally.
+  - `gpu/web/` is only a small `wgpu` wasm test crate, not a second web host.
+- **Desktop (`game/native-ui/` and `game/native/`):**
+  - `game/native-ui/` is a macOS AppKit desktop development host (running `exact-runner`, `exact-kernel`, `vendor/taffy`, `js/ibex`, and `winit`) providing the only desktop Contract-HUD + live `.contract` hot-reload path (`LLP 1207` D9 originally retained it while swapping `js/ibex` for `ibex3`).
+  - Its internal modules have distinct dependency shapes: `audit.rs:9-11,513,562` directly imports `ContractSession`, `exact_plan`, `contract::compile`, and `exact_kernel::MonospaceMeasurer` (so it cannot move into `game/host` without creating a `game/ → root` cycle); `anchors.rs:11-21` defines `ProjectedAnchor { id: String, ... }`, incompatible with `apple/world::WorldAnchor { id: u32, ... }` (`#[repr(C)] Copy`); and `durable_bridge::ByteStoreAdapter` has zero shipping consumers outside `game/native-ui` tests.
+  - `apps/plant-life` already has a pure world crate (`game/fixtures/plant-life`) separate from `apps/plant-life/Cargo.toml`; by contrast, `apps/chronobounce/app.json` names `chronobounce` itself (`apps/chronobounce/Cargo.toml`, which depends on `game/native-ui` and `exact-kernel`), and `apps/chronobounce/src/lib.rs` implements `Game::tick` simulation only with no renderer.
+
+### 2.3 Retiring UI-engine anchors and `naga`/WGSL shipping defects
+- **Retiring UI crate edges (`LLP 1207` D2):** `contract/cli` and `web/` still depend on `exact-kernel` and `exact-runner` in production, so `LLP 1207` D2 retires `kernel/` only where unreferenced by compiler/web. On devices, however:
+  - `vector/src/lower.rs:9-11` imports pure SVG/color parsers and IDs from `exact-kernel`, and `android/session` links `exact-vector` for runtime `VectorScene` (`LLP 1210.000` D6)—making `vector/` → `exact-kernel` a real device byte anchor.
+  - `vector/Cargo.toml` (`[dev-dependencies]`), `apple/vectors/Cargo.toml` (production dep, compiling `apple/images/src/lib.rs`), and `painted/Cargo.toml` (`[dev-dependencies]`) hold explicit `engine/interim` paths that must be cleared before physical deletion of `engine/interim`.
+  - `game/native-ui` anchors `js/ibex` (`LLP 1207` D3), `exact-runner`, `exact-kernel`, and `vendor/taffy` in the two desktop demo launchers.
+- **Unconditional `naga` + WGSL source in native release `game/render-core` (`P18`):**
+  - `game/render-core/Cargo.toml:32` unconditionally depends on `naga.workspace = true`, and `game/render-core/src/snippet.rs:221-253` compiles `naga::front::wgsl::parse_str` under `#[cfg(any(debug_assertions, not(target_arch = "wasm32")))]` (including native release builds). Existing link checks on `wharf` and `drift` missed this only because neither links `game/post` (whose `ShaderSnippet::new` calls `validate`).
+  - Furthermore, `1187/no-translator-shipped` bans **shader source text** as well as the translator, while `ShaderSnippet` holds WGSL as `&'static str`.
+
+### 2.4 Guarded crate boundaries, fine-grained CI units, and deferred M3 Ink
+- **Why `game/`'s crate boundaries and CI granularity must be preserved:** Per `game/AGENTS.md`, `data` (0 deps), `math` (sole `libm` owner), `store` (sole `unsafe`/Miri target keeping `core` `#![forbid(unsafe_code)]`), `durable` (minimal save trait), `scene-text` (native build tool, `P18`), `mesh` (linked by 2D `drift` without `3d`), `session`/`hosted`/`replay` (shipping runtime crates), and opt-in `P9` crates (`id-pass`, `upscale`, `clusters`, `net`, `nav`) each guard a real safety, `P9`, or `P18` boundary. Similarly, 238 per-crate CI units in `loop/tables/units/` (e.g., ~7.85 s for `engine-game-2d-tests`) are what allow path-selected `1177/gate-30s` receipt reuse; coarsening them slows edits.
+- **UI 2D vs. GPU Canvas 2D vs. Desktop Ink:** `vector/` (`VectorScene`) and `painted/` lower UI `exact-plan`/`exact-scene` facts onto native layers (`CAShapeLayer`, HWUI, Web `<svg>` per `LLP 1115`); browser Canvas 2D draws natively via `<canvas>` without WebGPU (`LLP 1187` D5); and `LLP 1172.023.006`'s Windows Ink carries one stripped D3D11+DirectWrite layer (0.40 ms on the worst Radeon stream + 554 → 82.5 ms/s fling pacing + WARP + DirectComposition), which `LLP 1187` D5 explicitly keeps separate from `gpu/painter` pending M3 hardware comparison.
+
+---
+
+## 3. Architectural options evaluated
+
+| Option | Description | Assessment |
+|---|---|---|
+| **Option A — Do nothing** | Leave `apple/world`'s green stub, missing iOS `overflow-checks`, native release `naga`, `game/web` timestamp skew, `vector/` device `exact-kernel` edge, and `game/native-ui` untouched. | **Rejected:** leaves `LLP 1207` D9 iOS games non-rendering, fails `LLP 1183.001` A2 on iOS and `P18` on `game/post` builds, leaves Web timestamps broken, and keeps `js/ibex` and `engine/interim` anchored. |
+| **Option B — Total GPU-UI unification** | Move standard UI rendering off UIKit/HWUI/DOM onto `gpu/device` + `gpu/painter`. | **Rejected:** violates `LLP 1115` and `P9` (native controls, IME, outside-process accessibility, 773 KB iOS `hello`, 118 B web `hello`). |
+| **Option C — Broad 1-workspace + `gfx/` + 84→20 crate rewrite now** | Collapse all workspaces into root, invent a `gfx/` layer spanning UI and GPU, merge guarded `game/` crates and coarsen 238 CI units, build non-beta `ClientId`/`@exact/shader`/GPU Canvas 2D/`@exact/audio` in Beta, and override M3 Ink now. | **Rejected:** violates `rules/DEFERRED.md`, `RULES.md` §Scope, `P9`, `P18`, `#![forbid(unsafe_code)]`, and `LLP 1183.001` A2, breaks 30 s gate granularity, and adds WebGPU to browser Canvas 2D. |
+| **Option D — Surgical Convergence over Compiled Artifact Boundaries (Recommended)** | Keep `root`, leaf `gpu/`, and `game/` as isolated build workspaces (plus declared cross-workspace test harnesses like `canvas-painter/checks`), cross `root` / `game/` strictly via compiled C-ABI/JNI/Worker artifacts built under `game/Cargo.toml` (`overflow-checks = true`), fix all live rendering/determinism/`naga`/timestamp/anchor defects, decouple standalone physical-phone game readings (`drift` + `wharf`/`plant-life`) from `engine/core` HUD embedding, and gate all non-beta unifications behind real consumers and measurements. | **Recommended:** solves every tree-verified structural defect while honoring `rules/DEFERRED.md`, `P9`, `P18`, `LLP 1183.001` A2, and `LLP 1207` D9's independent app/game lanes. |
+
+---
+
+## 4. Summary boundary matrix
+
+| Boundary | Standing | Rationale |
+|---|---|---|
+| **GPU hardware & shader bake** (`gpu/device`, `gpu/manifest`, `gpu/bake`, `gpu/{metal,vulkan,d3d12,ring}`, `gpu/wgpu` oracle) | **Pure leaf workspace (`gpu/`)** | Moving `gpu/census` out to `game/` makes `gpu/` zero-dep on `root` and `game/`. |
+| **Root hosts ↔ Game binaries** (`apple/world`, `game/android` standalone + embedded `SurfaceView`, `game/web`) | **Compiled C-ABI / JNI + Kotlin Activity / Worker-ring artifacts built under `game/Cargo.toml`** | Enforces `game/Cargo.toml`'s release `overflow-checks = true` (`LLP 1183.001` A2) and session-contained panic handling, isolates iOS Mach-O symbols via `ld -r`, and keeps `wgpu`/`ash`/`naga`/`cpal` out of root `Cargo.lock`. |
+| **Native App UI (`scene/` → UIKit / HWUI / DOM) & `engine/core` vs. `gpu/` & `game/core`** | **Keep strictly separate (`P9`)** | UI-only apps (`hello`, `apps/shop`, `apps/notes`) link 0 B of `gpu/` or `game/`. |
+| **UI 2D (`vector/` + `VectorScene`, `painted/`) vs. GPU Canvas (`canvas-painter`, `gpu/painter`)** | **Keep on their respective sides** | UI 2D depends on `exact-plan`/`exact-scene` (`LLP 1115`); Web Canvas 2D stays native `<canvas>` (0 B WebGPU ring). |
+| **Game audio (`game/audio/*`) vs. `@exact/audio`** | **Keep separate for Beta (`LLP 1209.003`)** | Protects deterministic audio digests; `@exact/audio` is outside the locked 13 beta packages. |
+| **`store/game-bridge/`, multi-surface `gpu/device`, `@exact/shader`, iOS GPU Canvas 2D, native compute hazards (`LLP 1187.002`), desktop `game/native` + macOS HUD hot reload, M3 Ink vs. `gpu/d3d12`** | **Consumer-gated post-beta (`rules/DEFERRED.md`)** | Each unlocks only when a named shipping consumer and hardware measurement require it. |
+
+[LLP 1219.000](1219.000-unified-graphics-gpu-and-game-architecture.rfc.md) turns Option D into binding decisions, build-artifact guarantees, and a phased Beta plan.

@@ -90,7 +90,7 @@ Without one of the two, a reviewer refuses the change.
   waiver. A package directory that is a schema and a reducer double with no native code is not a
   package.
 
-## Recorded beta waivers (2026-12-04, amended 2026-12-06)
+## Recorded beta waivers (2026-12-04, amended 2026-12-07)
 
 - **Minimal release fault capture and offline sidecar symbolication**
   ([LLP 1209.004](../llp/1209.004-fault-capture-symbolication-and-telemetry.rfc.md) D1): one
@@ -108,6 +108,16 @@ Without one of the two, a reviewer refuses the change.
   `VectorScene`, heterogeneous chat-list virtualization, and hardened `@exact/webview` artifacts
   (0 B when unconfigured; each slice gated by W1/W2/W10 checks and hardware measurement in a
   shipping consumer before opening the next slice).
+- **Android Beta embedded `SurfaceView` Contract-HUD game hosting (`apps/plant-life`), traded
+  against retiring `game/native-ui`**
+  ([LLP 1219.000](../llp/1219.000-unified-graphics-gpu-and-game-architecture.rfc.md) D2.3, D4.3;
+  owner trade/waiver 2026-12-07, amending LLP 1207 D9): retires `game/native-ui` in Wave 0 (deferring
+  macOS desktop Contract-HUD live hot reload post-beta alongside the macOS host and unblocking
+  `js/ibex` deletion) and admits embedded `SurfaceView` Contract-HUD hosting on Android Beta strictly
+  across the compiled `.so` / Kotlin Activity boundary (`libexact_android.so` + `libexact_surface.so`,
+  0 B in UI-only apps, designed ahead of `scene/tables/scene.json` freeze with measured
+  `surfaceDestroyed` UI-thread teardown pause while keeping Wave 1 standalone Vulkan game readings
+  unblocked).
 
 ## Named debt carried past M2
 
