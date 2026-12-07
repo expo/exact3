@@ -14,7 +14,7 @@ pub(super) fn register(
     // A move can turn an owner's handedness, and with it the winding it is drawn in.
     r.poses();
     a.faults = solids.faults;
-    solids.light = Some(r.payload_record(&[0; PAYLOAD]));
+    solids.light = Some(r.payload_record(&solids.lights()));
     let mut s = a.assets.0.borrow_mut();
     assert!(
         !s.registered,
@@ -327,7 +327,7 @@ pub(super) mod animated {
         // A move can turn an owner's handedness, and with it the winding it is drawn in.
         r.poses();
         a.faults = solids.faults;
-        solids.light = Some(r.payload_record(&[0; PAYLOAD]));
+        solids.light = Some(r.payload_record(&solids.lights()));
         let mut s = a.assets.0.borrow_mut();
         assert!(
             !s.registered,

@@ -37,7 +37,7 @@ const POOLS: [&str; 6] = [
 /// Compact inline GPU effect parameters for [`ModelLook`] (24 bytes total).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ModelFx {
-    /// Bitmask: 1=grow, 2=sway, 4=fx, 8=opacity, 16=clearcoat, 32=rim, 64=distance, 128=all_materials, 256=no_cast_shadows.
+    /// Bitmask: 1=grow, 2=sway, 4=fx, 8=opacity, 16=clearcoat, 32=rim, 64=distance, 128=all_materials, 256=no_cast_shadows, 512=translucency.
     flags: u16,
     /// `SurfaceEffect` discriminant (`0..=3`).
     fx_mode: u8,
@@ -46,7 +46,8 @@ pub(crate) struct ModelFx {
     clearcoat_u8: u8,
     rim_u8: u8,
     fx_strength_u8: u8,
-    _pad: u8,
+    /// Fixed-point 0..=255 foliage translucency (255 = 1.0).
+    translucency_u8: u8,
     /// Wind sway amplitude in 1/1000ths.
     sway_u16: u16,
     /// Distance range in 0.1 m steps (`0` disables).
@@ -153,6 +154,17 @@ impl ModelLook {
         self.fx.dist_max_u16 = (max.clamp(0.0, 6553.0) * 10.0) as u16;
         self
     }
+    /// Foliage subsurface translucency in `0..=1` (requires [`Solids::translucency`]).
+    pub fn translucency(mut self, amount: f32) -> Self {
+        let amount = if amount.is_finite() {
+            amount.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.fx.flags |= 512;
+        self.fx.translucency_u8 = (amount * 255.0) as u8;
+        self
+    }
     /// Applies material overrides to every material of this model rather than one index.
     pub fn all_materials(mut self) -> Self {
         self.fx.flags |= 128;
@@ -183,7 +195,7 @@ impl ModelLook {
     }
 
     pub(crate) fn has_effects(&self) -> bool {
-        self.fx.flags & 127 != 0
+        self.fx.flags & (127 | 512) != 0
     }
 
     pub(crate) fn pack_override(&self, first_row: Option<u32>) -> [u8; 128] {
@@ -233,6 +245,10 @@ impl ModelLook {
         if self.fx.flags & 64 != 0 {
             slots[25] = f32::from(self.fx.dist_max_u16) * 0.1;
             slots[26] = f32::from(self.fx.dist_min_u16) * 0.1;
+        }
+        if self.fx.flags & 512 != 0 {
+            flags |= 1024;
+            slots[27] = f32::from(self.fx.translucency_u8) / 255.0;
         }
         slots[12] = flags as f32;
         slots[16] = first_row.unwrap_or(0) as f32;
@@ -749,6 +765,7 @@ impl Solids {
             lamps,
             glows,
             effects,
+            ibl,
             models,
             shapes,
             materials,
@@ -757,6 +774,7 @@ impl Solids {
             sun,
             fill,
             environment,
+            mip_grad_scale,
             shadows,
             panes,
             fits,
@@ -770,6 +788,7 @@ impl Solids {
             lamps,
             glows,
             effects,
+            ibl,
             models: None,
             shapes,
             materials,
@@ -778,6 +797,7 @@ impl Solids {
             sun,
             fill,
             environment,
+            mip_grad_scale,
             shadows: shadows.map(|(s, _)| (s, &Parts::<M>::VALUE)),
             panes: panes.map(|_| &Panes::<M>::VALUE),
             fits,
@@ -1273,4 +1293,16 @@ pub(super) fn register_bounds(state: &mut State, r: &mut Registrar<'_>) -> &'sta
         ..HOOKS
     };
     &SPATIAL
+}
+
+pub(super) fn patch_mip_bias(text: &mut String) {
+    *text = text
+        .replaced(
+            "let pool = word >> 12u;\n",
+            "let pool = word >> 12u;\nlet mip_s = lit_payloads[LIT_LIGHTS].v[7].y;\nlet mip = select(1.0, mip_s, mip_s > 0.0);\nlet sdx = dx * mip;\nlet sdy = dy * mip;\n",
+        )
+        .replaced(
+            ", i32((word >> 4u) & 255u), dx, dy);",
+            ", i32((word >> 4u) & 255u), sdx, sdy);",
+        );
 }

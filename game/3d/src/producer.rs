@@ -18,6 +18,7 @@ use crate::panes::Panes;
 use crate::shapes::{Shape, LAYOUT};
 use crate::{AlphaMode, Environment, Fill, Material, MaterialId, Override, Shadows, ShapeId};
 use crate::{Solid, Sun};
+use exact_game_core::data::Replaced;
 use exact_game_core::math::{Pose, Vec3};
 use exact_game_core::{Camera, Look, Owner, ViewId};
 use exact_game_render_core::{
@@ -262,6 +263,7 @@ pub struct Solids<M: models::Mode = ()> {
     /// The glows, once told it draws them.
     glows: Option<Box<dyn crate::glow::Glowing>>,
     effects: Option<crate::effects::Effects>,
+    ibl: Option<crate::ibl::Ibl>,
     models: Option<(models::Attached<M>, &'static models::Hooks<M>)>,
     shapes: Vec<(Shape, Held)>,
     materials: Vec<(Material, Option<PayloadId>)>,
@@ -271,6 +273,8 @@ pub struct Solids<M: models::Mode = ()> {
     sun: Option<(Owner, Sun)>,
     fill: Option<(Owner, Fill)>,
     environment: Option<(Owner, Environment)>,
+    /// Gradient scale (`2^mip_lod_bias`) applied to model texture sampling (`1.0` = no bias).
+    mip_grad_scale: f32,
     /// The cascades, and what draws them.
     shadows: Option<(Shadows, &'static Parts<M>)>,
     /// What draws panes, once told it draws them.
@@ -296,6 +300,7 @@ impl Solids {
             lamps: None,
             glows: None,
             effects: None,
+            ibl: None,
             models: None,
             shapes: Vec::new(),
             materials: Vec::new(),
@@ -304,6 +309,7 @@ impl Solids {
             sun: None,
             fill: None,
             environment: None,
+            mip_grad_scale: 1.0,
             shadows: None,
             panes: None,
             fits: Vec::new(),
@@ -367,7 +373,35 @@ impl $($generic)* Solids<$mode> {
     /// world-space grid, clearcoat, Fresnel rim, linear fog, and dusk horizon glow.
     pub fn effects(&mut self) {
         self.unregistered("effects", 0);
-        self.effects = Some(crate::effects::Effects::default());
+        self.effects
+            .get_or_insert_with(crate::effects::Effects::default);
+    }
+
+    /// Enables backlit foliage subsurface translucency ([`crate::ModelLook::translucency`]),
+    /// automatically enabling [`Self::effects`] if not already enabled.
+    pub fn translucency(&mut self) {
+        self.unregistered("translucency", 0);
+        self.effects
+            .get_or_insert_with(crate::effects::Effects::default)
+            .enable_translucency();
+    }
+
+    /// Enables image-based lighting from an HDRI [`crate::EnvironmentMap`].
+    /// Panics if already registered or `map` is invalid.
+    pub fn ibl(&mut self, map: crate::EnvironmentMap) {
+        self.unregistered("ibl", 0);
+        self.ibl = Some(crate::ibl::Ibl::new(map));
+    }
+
+    /// Applies a negative mip LOD bias (in `-4.0..=0.0`) to model texture sampling.
+    /// Panics if already registered or `bias` is outside `-4.0..=0.0`.
+    pub fn mip_lod_bias(&mut self, bias: f32) {
+        self.unregistered("mip_lod_bias", 0);
+        assert!(
+            bias.is_finite() && (-4.0..=0.0).contains(&bias),
+            "mip_lod_bias must be finite and in -4.0..=0.0"
+        );
+        self.mip_grad_scale = exact_game_core::math::powf(2.0, bias);
     }
 
     /// The cascades, and what draws them, when given.
@@ -585,6 +619,9 @@ impl $($generic)* Solids<$mode> {
         }
         if let Some((models, hooks)) = &self.models {
             (hooks.text)(models, &mut text);
+            if self.mip_grad_scale != 1.0 {
+                models::patch_mip_bias(&mut text);
+            }
         }
         if let Some((lamps, hooks)) = &self.lamps {
             (hooks.text)(lamps, &mut text);
@@ -594,6 +631,9 @@ impl $($generic)* Solids<$mode> {
         }
         if let Some(effects) = &self.effects {
             effects.text(self.models.is_some(), &mut text);
+        }
+        if let Some(ibl) = &self.ibl {
+            ibl.text(&mut text);
         }
         #[cfg(all(exact_3d_seed_host, target_arch = "wasm32"))]
         {
@@ -763,7 +803,7 @@ impl $($generic)* Solids<$mode> {
     }
 
     /// The bytes of the world's lights.
-    fn lights(&self) -> [u8; PAYLOAD] {
+    pub(crate) fn lights(&self) -> [u8; PAYLOAD] {
         let mut slots = [0.0f32; PAYLOAD / 4];
         let toward = |direction: Vec3| (-direction).normalize_or_zero();
         if let Some((_, sun)) = &self.sun {
@@ -788,6 +828,7 @@ impl $($generic)* Solids<$mode> {
             }
             slots[28] = env.fog.base;
         }
+        slots[29] = self.mip_grad_scale;
         bytes(&slots)
     }
 
@@ -1194,12 +1235,20 @@ impl $($generic)* Producer for Solids<$mode> {
         }
         if let Some((mut models, mut hooks)) = self.models.take() {
             r.shader_part(2, &[]);
+            if self.mip_grad_scale != 1.0 {
+                r.shader_part(14, &[1]);
+            }
             (hooks.register)(&mut models, self, r, &mut hooks);
             self.models = Some((models, hooks));
         }
+        let initial = self.lights();
         if let Some(mut effects) = self.effects.take() {
-            effects.register(r, &mut self.light);
+            effects.register(r, &mut self.light, &initial);
             self.effects = Some(effects);
+        }
+        if let Some(mut ibl) = self.ibl.take() {
+            ibl.register(r, &mut self.light, &initial);
+            self.ibl = Some(ibl);
         }
         r.shader(self.text());
         if self.fault(SolidsFault::RewriteEachSync) {
@@ -1329,7 +1378,8 @@ impl $($generic)* Producer for Solids<$mode> {
         if let Some(effects) = &mut self.effects {
             effects.sync(changes, out);
         }
-        let light = *self.light.get_or_insert_with(|| out.payload(&[0; PAYLOAD]));
+        let initial = self.lights();
+        let light = *self.light.get_or_insert_with(|| out.payload(&initial));
         assert_eq!(
             light.index(),
             0,

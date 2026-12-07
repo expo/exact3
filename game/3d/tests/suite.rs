@@ -76,6 +76,8 @@ mod flip;
 mod glossy;
 #[path = "glow.rs"]
 mod glow;
+#[path = "ibl_and_surface_fx.rs"]
+mod ibl_and_surface_fx;
 #[path = "light.rs"]
 mod light;
 #[path = "lobe.rs"]
