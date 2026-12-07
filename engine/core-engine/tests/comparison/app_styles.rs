@@ -231,7 +231,7 @@ fn every_app_style_field_has_a_count_of_whole_plans() {
         _ => panic!("missing app-style ledger for {suffix}"),
     };
     ledger::check_ledger(&table, recorded).unwrap();
-    assert_eq!(fields.len(), 93);
+    assert_eq!(fields.len(), 97);
     assert_eq!(totals.iter().sum::<usize>(), common.len());
 }
 

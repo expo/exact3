@@ -862,7 +862,7 @@ grow = [
   [1507, "Pack child lists, box scroll geometry, cache natural-size predicates, reuse work frame pools and inline single-charge asks, add cold inline block and absolute flex fast paths, and preserve grid scroll measurement and single-track clamping."],
   [-2650, "Dispatch children through their registered solvers and remove the duplicated cold block and flex implementations and their private shortcuts."],
   [6545, "Pack AuthoredPercentage and NodeCache, widen SpaceInterner recent cache, add solver-verified cross-solver synchronous cold inline dispatch with previous-fragment child reuse, add cold inline block, flex, and simple-grid fast paths with disjoint eligibility flags and custom/unlinked solver regression tests, and keep single-track flexible grid coalescing active alongside spanning flexible items."],
-  [2, "Expose LayoutJob::intern_calc_value for host-resolved CSS math calculations."],
+  [4, "Expose LayoutJob::intern_calc_value for host-resolved CSS math calculations."],
 ]
 
 [[piece]]
