@@ -220,24 +220,60 @@ fn address(mode: AddressMode) -> D3D12_TEXTURE_ADDRESS_MODE {
 
 /// `D3D12_ENCODE_BASIC_FILTER`: minification, magnification and mip filters, and comparison
 /// reduction.
-pub(crate) fn sampler(desc: &SamplerDesc) -> D3D12_SAMPLER_DESC {
+pub(crate) fn sampler(desc: &SamplerDesc, anisotropy: u8) -> D3D12_SAMPLER_DESC {
     let f = |filter: Filter| match filter {
         Filter::Nearest => 0,
         Filter::Linear => 1,
     };
     let reduction = i32::from(desc.compare.is_some());
+    let filter = if anisotropy > 1 {
+        0x55 | (reduction << 7)
+    } else {
+        (f(desc.min) << 4) | (f(desc.mag) << 2) | f(desc.mipmap) | (reduction << 7)
+    };
     D3D12_SAMPLER_DESC {
-        Filter: D3D12_FILTER(
-            (f(desc.min) << 4) | (f(desc.mag) << 2) | f(desc.mipmap) | (reduction << 7),
-        ),
+        Filter: D3D12_FILTER(filter),
         AddressU: address(desc.address),
         AddressV: address(desc.address),
         AddressW: address(desc.address),
         MipLODBias: 0.,
-        MaxAnisotropy: 1,
+        MaxAnisotropy: u32::from(anisotropy),
         ComparisonFunc: desc.compare.map_or(D3D12_COMPARISON_FUNC_NEVER, compare),
         BorderColor: [0.; 4],
         MinLOD: 0.,
         MaxLOD: 32.,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sampler_filter_encodes_isotropic_anisotropic_and_comparison_anisotropic() {
+        let linear = SamplerDesc {
+            address: AddressMode::Repeat,
+            mag: Filter::Linear,
+            min: Filter::Linear,
+            mipmap: Filter::Linear,
+            compare: None,
+        };
+        let iso = sampler(&linear, 1);
+        assert_eq!(iso.Filter.0, 0x15);
+        assert_eq!(iso.MaxAnisotropy, 1);
+
+        let aniso = sampler(&linear, 8);
+        assert_eq!(aniso.Filter.0, 0x55);
+        assert_eq!(aniso.MaxAnisotropy, 8);
+
+        let cmp_aniso = sampler(
+            &SamplerDesc {
+                compare: Some(Compare::GreaterEqual),
+                ..linear
+            },
+            16,
+        );
+        assert_eq!(cmp_aniso.Filter.0, 0xD5);
+        assert_eq!(cmp_aniso.MaxAnisotropy, 16);
     }
 }

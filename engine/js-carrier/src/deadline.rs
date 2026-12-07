@@ -19,6 +19,11 @@ impl Deadline {
         self.started.elapsed() >= self.limit
     }
 
+    #[cfg(test)]
+    pub(super) fn expire_now(&mut self) {
+        self.limit = Duration::ZERO;
+    }
+
     fn remaining(&self) -> io::Result<Duration> {
         self.limit
             .checked_sub(self.started.elapsed())

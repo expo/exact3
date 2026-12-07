@@ -1,8 +1,8 @@
 const _: &str = include_str!("../ratchets/src3_items.toml");
 const _: &str = include_str!("../ratchets/src3_members.toml");
 const _: &str = include_str!("../ratchets/src3_constructors.toml");
+use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::*;
-use exact_engine_interim::{Interim, Links};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::{collections::BTreeMap, io::Write};
@@ -45,32 +45,36 @@ fn publication_source(
 }
 
 struct Mono;
-impl Platform for Mono {
-    fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
+impl StyledPlatform for Mono {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
+        let size = r.runs[0].style.font_size;
         Metrics {
-            width: text.len() as f32 * size / 2.,
+            width: len as f32 * size / 2.,
             height: size,
             baseline: size * 0.8,
         }
     }
 }
-fn boot(source: &str) -> Interim {
-    let mut engine = Interim::from_plan(
-        &contract::compile(source).unwrap().encode(),
+fn boot(source: &str) -> CoreEngine {
+    let mut engine = CoreEngine::new(
+        contract::compile(source).unwrap(),
         1,
-        Box::new(Mono),
-        Viewport {
-            width: 390.,
-            height: 844.,
-            font: 17.,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Mono),
+            column: exact_kernel::style::metrics::column(),
         },
-        Links::ALL,
     )
     .unwrap();
     engine.open("/").unwrap();
     engine
 }
-fn texts(engine: &mut Interim, ids: &[&str]) -> Value {
+fn texts(engine: &mut CoreEngine, ids: &[&str]) -> Value {
     json!(ids
         .iter()
         .map(|id| {
@@ -90,7 +94,7 @@ fn texts(engine: &mut Interim, ids: &[&str]) -> Value {
         })
         .collect::<BTreeMap<_, _>>())
 }
-fn press(engine: &mut Interim, id: &str) {
+fn press(engine: &mut CoreEngine, id: &str) {
     let Answered::Node(Some(node)) = engine.sync(Question::Find { test_id: id.into() }).unwrap()
     else {
         panic!("button {id}")

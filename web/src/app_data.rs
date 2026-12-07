@@ -208,7 +208,7 @@ fn seed_literals(
 }
 
 fn app_source(plan: &exact_plan::Plan, name: &str) -> bool {
-    !exact_plan::runner_owned_source(name)
+    !exact_plan::host_owned_source(name)
         && plan.fetch_named(name).is_none()
         && plan.module_named(name).is_none()
 }

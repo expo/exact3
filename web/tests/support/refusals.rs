@@ -1,8 +1,8 @@
 // The refused-turn product: each shape the web emits today, a turn the engine
 // refuses, a second delivery of a refused completion, then one accepted press and
 // one accepted reply. The engine is the definition; pages are compared with it.
+use exact_core_engine::{Capability, CoreEngine, HostInputs};
 use exact_engine_api::*;
-use exact_engine_interim::{Capability, Interim, Links};
 use serde::Serialize;
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
@@ -542,22 +542,34 @@ component App
 }
 
 struct Mono;
-impl Platform for Mono {
-    fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
+impl StyledPlatform for Mono {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
+        let size = r.runs[0].style.font_size;
         Metrics {
-            width: text.len() as f32 * size / 2.,
+            width: len as f32 * size / 2.,
             height: size,
             baseline: size * 0.8,
         }
     }
 }
-fn engine(plan: &[u8]) -> Interim {
+fn engine(plan: &[u8]) -> CoreEngine {
+    let plan = exact_plan::Plan::decode(plan).unwrap();
     let viewport = Viewport {
         width: 390.,
         height: 844.,
         font: 17.,
     };
-    Interim::from_plan(plan, 1, Box::new(Mono), viewport, Links::ALL).unwrap()
+    CoreEngine::new(
+        plan,
+        1,
+        HostInputs {
+            viewport,
+            platform: Box::new(Mono),
+            column: exact_kernel::style::metrics::column(),
+        },
+    )
+    .unwrap()
 }
 /// The wire record both carriers deliver, as the engine's reply.
 pub fn wire(reply: &Json) -> Reply {
@@ -584,8 +596,10 @@ pub fn trace(plan: &[u8], case: &Case) -> Vec<Json> {
     engine.open("/").unwrap();
     let mut tickets: Vec<Capability> = vec![];
     let mut given: BTreeMap<usize, Json> = BTreeMap::new();
+    let mut shown = exact_scene::Snapshot::default();
     let mut frames = vec![frame(
         &mut engine,
+        &mut shown,
         &mut tickets,
         &case.ids,
         "Accepted",
@@ -618,15 +632,14 @@ pub fn trace(plan: &[u8], case: &Case) -> Vec<Json> {
                 let verdict = engine.deliver(&tickets[*ticket], wire(&reply));
                 (
                     verdict,
-                    Some(
-                        json!({"ticket":Interim::info(&tickets[*ticket]).ticket,"verdict":verdict}),
-                    ),
+                    Some(json!({"ticket":tickets[*ticket].info().ticket,"verdict":verdict})),
                 )
             }
             _ => panic!("{}: {step:?} before its request", case.name),
         };
         frames.push(frame(
             &mut engine,
+            &mut shown,
             &mut tickets,
             &case.ids,
             &format!("{verdict:?}"),
@@ -636,23 +649,21 @@ pub fn trace(plan: &[u8], case: &Case) -> Vec<Json> {
     frames
 }
 fn frame(
-    engine: &mut Interim,
+    engine: &mut CoreEngine,
+    shown: &mut exact_scene::Snapshot,
     tickets: &mut Vec<Capability>,
     ids: &[&str],
     verdict: &str,
     delivery: Option<Json>,
 ) -> Json {
     let work = engine.take_work();
-    let released: Vec<_> = work.iter().map(|w| json!({"ticket":Interim::info(&w.capability).ticket,"method":w.method,"url":w.url,"body":String::from_utf8(w.body.clone()).unwrap(),"forced":w.forced})).collect();
+    let released: Vec<_> = work.iter().map(|w| json!({"ticket":w.capability.info().ticket,"method":w.method,"url":w.url,"body":String::from_utf8(w.body.clone()).unwrap(),"forced":w.forced})).collect();
     tickets.extend(work.into_iter().map(|w| w.capability));
     let cancelled = engine.take_cancelled();
     let mut deliveries: Vec<_> = delivery.into_iter().collect();
     // A page's abort completes through its door; the engine is asked the same.
     for ticket in &cancelled {
-        let capability = tickets
-            .iter()
-            .find(|c| Interim::info(c).ticket == *ticket)
-            .unwrap();
+        let capability = tickets.iter().find(|c| c.info().ticket == *ticket).unwrap();
         let verdict = engine.deliver(
             capability,
             Reply::Failed {
@@ -662,14 +673,10 @@ fn frame(
         );
         deliveries.push(json!({"ticket":ticket,"verdict":verdict}));
     }
-    let mut shown = exact_scene::Snapshot::default();
-    if let Some(tables) = engine.walk().unwrap() {
-        let revision = exact_scene::Producer::new(1, 1)
-            .unwrap()
-            .walked(tables)
-            .unwrap()
-            .unwrap();
+    if let Some(revision) = engine.take_revision().unwrap() {
         shown.apply(&revision).unwrap();
+        let h = revision.header;
+        engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation));
     }
     let mut texts = BTreeMap::new();
     for id in ids {

@@ -5,6 +5,13 @@ use exact_scene::{flag, Text};
 use std::sync::mpsc::{self, channel, Receiver};
 use std::time::{Duration, Instant};
 
+const CORE_LINKS: Links = Links {
+    routes: None,
+    data: None,
+    fetches: None,
+    ..exact_core_link::DYNAMIC
+};
+
 const DEADLINE: Duration = Duration::from_secs(2);
 const VIEWPORT: Viewport = Viewport {
     width: 390.,
@@ -37,7 +44,7 @@ fn counter(rows: usize) -> (Session, Receiver<()>) {
     let (wake, wakes) = channel();
     let session = session_create(
         &app,
-        Links::CORE,
+        CORE_LINKS,
         17,
         390.,
         720.,
@@ -92,9 +99,7 @@ fn text(s: &Session, needle: &str) -> bool {
         .any(|row| state.snapshot.row::<Text>(row.node).unwrap().1 == needle)
 }
 
-fn wrong_base(
-    receive: impl FnOnce(&mut State, Published<exact_engine_interim::Capability>) -> Drain,
-) {
+fn wrong_base(receive: impl FnOnce(&mut State, Published<exact_core_engine::Capability>) -> Drain) {
     let (mut s, wakes) = counter(8);
     let first = present(&mut s);
     let node = node(&s);
@@ -254,7 +259,7 @@ fn a_full_input_window_still_admits_settlement() {
     let app = app(8);
     let mut s = session_create(
         &app,
-        Links::CORE,
+        CORE_LINKS,
         17,
         390.,
         720.,
@@ -300,7 +305,15 @@ fn boot_and_input_measure_on_the_engine_thread() {
     let (wake, wakes) = channel();
     let (measure, measures) = channel();
     let mut s = Session::start(
-        move || Boot::from_app(&app, Links::CORE, 17, VIEWPORT, Track(measure)),
+        move || {
+            Boot::from_product::<true, true, { u32::MAX }>(
+                &app,
+                CORE_LINKS,
+                17,
+                VIEWPORT,
+                Track(measure),
+            )
+        },
         move || {
             let _ = wake.send(thread::current().id());
         },
@@ -332,7 +345,7 @@ fn destroy_returns_while_boot_is_still_on_the_worker() {
             boot.send(()).unwrap();
             wait.recv_timeout(DEADLINE)
                 .expect("destroy waited for the engine");
-            Boot::from_app(&app, Links::CORE, 17, VIEWPORT, Measured)
+            Boot::from_product::<true, true, { u32::MAX }>(&app, CORE_LINKS, 17, VIEWPORT, Measured)
         },
         move || {
             let _ = wake.send(());
@@ -354,7 +367,7 @@ fn unsupported_boot_refuses_without_exposing_a_revision() {
     let (wake, wakes) = channel();
     let mut s = session_create(
         &app,
-        Links::CORE,
+        CORE_LINKS,
         0,
         390.,
         720.,
@@ -399,16 +412,17 @@ component App
     );
     let bytes = contract::compile(&source).unwrap().encode();
     let app = app_create(&bytes, "files".into(), "cache".into()).unwrap();
-    let mut core = Boot::from_app(&app, Links::CORE, 17, VIEWPORT, Measured);
+    let mut core =
+        Boot::from_product::<true, true, { u32::MAX }>(&app, CORE_LINKS, 17, VIEWPORT, Measured);
     let refusal = core
         .take_revision()
         .err()
         .expect("boot selected a router the product omitted");
-    assert!(refusal.contains("router"), "{refusal}");
+    assert!(refusal.contains("route"), "{refusal}");
 
     let links = Links {
-        router: Some(exact_engine_interim::checked_router),
-        ..Links::CORE
+        routes: Some(exact_core_plan::ROUTES),
+        ..CORE_LINKS
     };
     let (wake, wakes) = channel();
     let mut s = session_create(&app, links, 17, 390., 720., 1., 1., [0; 24], move || {
@@ -494,7 +508,7 @@ fn quiet_presses(app: &Arc<App>, retained: usize) {
     let (wake, wakes) = channel();
     let mut s = session_create(
         app,
-        Links::CORE,
+        CORE_LINKS,
         17,
         390.,
         720.,

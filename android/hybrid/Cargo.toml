@@ -9,6 +9,12 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+exact-core = { path = "../../engine/core" }
+exact-core-engine = { path = "../../engine/core-engine" }
+exact-core-eval = { path = "../../engine/core-eval" }
+exact-core-fetch = { path = "../../engine/core-fetch" }
+exact-core-layout = { path = "../../engine/core-layout" }
+exact-core-plan = { path = "../../engine/core-plan" }
 exact-engine-api = { path = "../../engine/api" }
 exact-loader = { path = "../../loader" }
 exact-motion = { path = "../../motion" }
@@ -16,24 +22,8 @@ exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }
 exact-scene = { path = "../../scene" }
 
-[target.'cfg(not(exact_core_product))'.dependencies]
-exact-engine-images = { path = "../../engine/images" }
-exact-engine-interim = { path = "../../engine/interim" }
-exact-kernel = { path = "../../kernel" }
-exact-scene-images = { path = "../../scene/images" }
-
-[target.'cfg(exact_core_product)'.dependencies]
-exact-core = { path = "../../engine/core" }
-exact-core-engine = { path = "../../engine/core-engine" }
-exact-core-plan = { path = "../../engine/core-plan" }
-exact-core-layout = { path = "../../engine/core-layout" }
-exact-core-eval = { path = "../../engine/core-eval" }
-exact-core-fetch = { path = "../../engine/core-fetch" }
-
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
-exact-core-engine = { path = "../../engine/core-engine" }
-exact-core-plan = { path = "../../engine/core-plan" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [

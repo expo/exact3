@@ -2,14 +2,21 @@ use super::*;
 #[cfg(feature = "delivery")]
 use crate::handles::SharedShell;
 use crate::{session_create, Loan};
-use exact_engine_interim::Links;
+use exact_core_plan::Links;
 use exact_engine_worker::Notification;
 use exact_scene::Header;
 use jni::{InitArgsBuilder, JavaVM};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-crate::android_jni!(Links::CORE);
+const CORE_LINKS: Links = Links {
+    routes: None,
+    data: None,
+    fetches: None,
+    ..exact_core_link::DYNAMIC
+};
+
+crate::android_jni!(CORE_LINKS);
 use exact_android_exports::*;
 
 fn static_text_plan() -> Vec<u8> {
@@ -115,7 +122,7 @@ fn jvm_reads_the_lent_header_and_rejects_late_or_wrong_handles() {
         let id = 0x0102_0304;
         let native_session = session_create(
             &application.app,
-            Links::CORE,
+            CORE_LINKS,
             id,
             390.,
             720.,

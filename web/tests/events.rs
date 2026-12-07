@@ -820,10 +820,11 @@ fn events_recorded_app_census() {
 
 #[test]
 fn events_public_scroll_input_retains_its_named_engine_dependency() {
+    #[path = "support/core_engine.rs"]
+    mod core_engine;
     use exact_engine_api::{Answered, Engine, Event, Question, ScrollMotion, Verdict};
     let mut engine =
-        exact_engine_interim::Interim::new(&root().join("apps/web-fixture/events/app.contract"), 1)
-            .unwrap();
+        core_engine::from_path(&root().join("apps/web-fixture/events/app.contract"), 1).unwrap();
     engine.open("/").unwrap();
     let Answered::Node(Some(scroll)) = engine
         .sync(Question::Find {

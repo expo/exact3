@@ -209,7 +209,7 @@ impl<'a> Preflight<'a> {
                 "Direct3D 12 buffer limit; fix: make buffers of at most 2 GiB",
             )?,
             CreateTexture(_, d) | CreateMipTexture(_, d, _) => self.texture(d)?,
-            CreateSampler(h, d) => {
+            CreateSampler(h, d) | CreateAnisotropicSampler(h, d, _) => {
                 self.samplers.insert(h.index, d.compare.is_some());
             }
             CreateBindGroup(_, layout, entries) => {

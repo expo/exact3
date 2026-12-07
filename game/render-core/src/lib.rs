@@ -76,6 +76,7 @@ mod post;
 mod producer;
 mod records;
 pub mod refusal;
+mod registrar_samplers;
 mod renderer;
 mod report;
 mod rows;

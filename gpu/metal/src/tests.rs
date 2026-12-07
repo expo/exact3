@@ -118,6 +118,41 @@ fn empty_frame_commits_nothing() {
     );
 }
 
+#[test]
+fn anisotropic_sampler_commits_and_refuses_seeded_invalid() {
+    let mut d = device();
+    let linear = SamplerDesc {
+        address: AddressMode::Repeat,
+        mag: Filter::Linear,
+        min: Filter::Linear,
+        mipmap: Filter::Linear,
+        compare: None,
+    };
+    commit(
+        &mut d,
+        1,
+        &frame(vec![
+            Command::CreateAnisotropicSampler(Handle::new(0, 1), linear.clone(), 8),
+            Command::Destroy(Kind::Sampler, Handle::new(0, 1)),
+        ]),
+    );
+    match submit(
+        &mut d,
+        2,
+        &frame(vec![Command::CreateAnisotropicSampler(
+            Handle::new(1, 1),
+            SamplerDesc {
+                mipmap: Filter::Nearest,
+                ..linear
+            },
+            8,
+        )]),
+    ) {
+        ReplyBody::Refused(r) => assert!(r.reason.contains("anisotropic filter"), "{r:?}"),
+        other => panic!("expected refusal, got {other:?}"),
+    }
+}
+
 fn check_command_buffers(seed: Seed, work: bool) -> Result<(), (u64, u64, u64)> {
     let mut d = device();
     commit(&mut d, 1, &frame(vec![create(0)]));

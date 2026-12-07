@@ -268,7 +268,7 @@ pub fn create_key(c: &Command) -> Option<(Kind, u32)> {
         CreateTextureView(h, _) | CreateTextureViewMip { handle: h, .. } => {
             (Kind::TextureView, h.index)
         }
-        CreateSampler(h, _) => (Kind::Sampler, h.index),
+        CreateSampler(h, _) | CreateAnisotropicSampler(h, _, _) => (Kind::Sampler, h.index),
         CreateShaderModule(h, _, _) => (Kind::ShaderModule, h.index),
         #[cfg(not(target_arch = "wasm32"))]
         CreateBakedShaderModule(h, _, _) => (Kind::ShaderModule, h.index),
@@ -279,6 +279,17 @@ pub fn create_key(c: &Command) -> Option<(Kind, u32)> {
         CreateComputePipeline(h, _) => (Kind::ComputePipeline, h.index),
         _ => return None,
     })
+}
+pub(crate) fn check_sampler(d: &SamplerDesc, anisotropy: u8) -> Result<(), String> {
+    require(
+        (1..=16).contains(&anisotropy),
+        "sampler anisotropy; fix: use 1..=16",
+    )?;
+    require(
+        anisotropy == 1
+            || (d.min == Filter::Linear && d.mag == Filter::Linear && d.mipmap == Filter::Linear),
+        "anisotropic filter; fix: use linear min, mag, and mipmap filters",
+    )
 }
 /// Pure and transactional: returns only this frame's changes, or its first indexed refusal.
 /// A rejected frame changes no resources. Pass reads include textures reached through bind groups.
@@ -650,7 +661,13 @@ impl<'a> Validator<'a> {
                 self.table
                     .add(Kind::TextureView, h, Live::View(*t, 0, levels))?;
             }
-            CreateSampler(h, _) => self.table.add(Kind::Sampler, h, Live::Sampler)?,
+            CreateSampler(h, _) => {
+                self.table.add(Kind::Sampler, h, Live::Sampler)?;
+            }
+            CreateAnisotropicSampler(h, d, anisotropy) => {
+                check_sampler(d, *anisotropy)?;
+                self.table.add(Kind::Sampler, h, Live::Sampler)?;
+            }
             CreateShaderModule(h, source, requires) => {
                 require(
                     self.table.capabilities.contains(*requires),

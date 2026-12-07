@@ -797,15 +797,11 @@ dependencies = [
  "exact-core-layout",
  "exact-core-plan",
  "exact-engine-api",
- "exact-engine-images",
- "exact-engine-interim",
- "exact-kernel",
  "exact-loader",
  "exact-motion",
  "exact-plan",
  "exact-route",
  "exact-scene",
- "exact-scene-images",
 ]
 
 [[package]]
@@ -813,9 +809,13 @@ name = "exact-android-hello"
 version = "0.1.0"
 dependencies = [
  "exact-android-session",
- "exact-engine-interim",
- "exact-kernel",
- "exact-motion",
+ "exact-core",
+ "exact-core-engine",
+ "exact-core-eval",
+ "exact-core-fetch",
+ "exact-core-layout",
+ "exact-core-link",
+ "exact-core-plan",
  "exact-plan",
  "sha2 0.10.9",
 ]
@@ -825,9 +825,11 @@ name = "exact-android-session"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-core-plan",
  "exact-delivery",
  "exact-engine-api",
- "exact-engine-interim",
  "exact-engine-worker",
  "exact-js-api",
  "exact-js-ibex",
@@ -1313,7 +1315,6 @@ dependencies = [
  "exact-core-plan",
  "exact-engine-api",
  "exact-engine-cost",
- "exact-engine-interim",
  "exact-kernel",
  "exact-plan",
  "exact-scene",
@@ -1631,8 +1632,9 @@ name = "exact-engine-cost"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
  "exact-engine-api",
- "exact-engine-interim",
+ "exact-kernel",
  "exact-plan",
  "exact-runner",
  "exact-scene",
@@ -1708,16 +1710,28 @@ name = "exact-engine-js-carrier"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-auth-door",
+ "exact-auth-oauth",
+ "exact-auth-test-idp",
  "exact-engine-api",
  "exact-engine-carrier",
+ "exact-engine-interim",
+ "exact-engine-origin",
  "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
  "exact-js-value",
+ "exact-origin-start",
+ "exact-partition-writer",
  "exact-plan",
+ "exact-secrets",
  "exact-session",
+ "exact-store-api",
+ "exact-store-file-host",
  "tempfile",
+ "ureq",
+ "url",
 ]
 
 [[package]]
@@ -3595,11 +3609,12 @@ dependencies = [
  "contract-types",
  "cssparser 0.37.0",
  "exact-core-engine",
+ "exact-core-link",
  "exact-core-plan",
  "exact-delivery",
  "exact-diag",
  "exact-engine-api",
- "exact-engine-interim",
+ "exact-engine-host",
  "exact-engine-slice",
  "exact-forma",
  "exact-kernel",
@@ -3613,6 +3628,7 @@ dependencies = [
  "exact-scene",
  "exact-session-host",
  "exact-style",
+ "exact-style-api",
  "icu_casemap",
  "icu_normalizer",
  "oxc_allocator 0.154.0",
@@ -4429,7 +4445,7 @@ dependencies = [
 [[package]]
 name = "ibex-bc"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=7939faad3fbe13a2be626a11c6d9d178b7dae0ff#7939faad3fbe13a2be626a11c6d9d178b7dae0ff"
+source = "git+https://github.com/expo/ibex3?rev=3916be4da2e60118f60c888f629d7153d5dea8c3#3916be4da2e60118f60c888f629d7153d5dea8c3"
 dependencies = [
  "ibex-value",
 ]
@@ -4437,7 +4453,7 @@ dependencies = [
 [[package]]
 name = "ibex-compile"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=7939faad3fbe13a2be626a11c6d9d178b7dae0ff#7939faad3fbe13a2be626a11c6d9d178b7dae0ff"
+source = "git+https://github.com/expo/ibex3?rev=3916be4da2e60118f60c888f629d7153d5dea8c3#3916be4da2e60118f60c888f629d7153d5dea8c3"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -4452,7 +4468,7 @@ dependencies = [
 [[package]]
 name = "ibex-heap"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=7939faad3fbe13a2be626a11c6d9d178b7dae0ff#7939faad3fbe13a2be626a11c6d9d178b7dae0ff"
+source = "git+https://github.com/expo/ibex3?rev=3916be4da2e60118f60c888f629d7153d5dea8c3#3916be4da2e60118f60c888f629d7153d5dea8c3"
 dependencies = [
  "ibex-value",
  "libc",
@@ -4461,7 +4477,7 @@ dependencies = [
 [[package]]
 name = "ibex-seam"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=7939faad3fbe13a2be626a11c6d9d178b7dae0ff#7939faad3fbe13a2be626a11c6d9d178b7dae0ff"
+source = "git+https://github.com/expo/ibex3?rev=3916be4da2e60118f60c888f629d7153d5dea8c3#3916be4da2e60118f60c888f629d7153d5dea8c3"
 dependencies = [
  "ibex-heap",
  "ibex-value",
@@ -4471,12 +4487,12 @@ dependencies = [
 [[package]]
 name = "ibex-value"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=7939faad3fbe13a2be626a11c6d9d178b7dae0ff#7939faad3fbe13a2be626a11c6d9d178b7dae0ff"
+source = "git+https://github.com/expo/ibex3?rev=3916be4da2e60118f60c888f629d7153d5dea8c3#3916be4da2e60118f60c888f629d7153d5dea8c3"
 
 [[package]]
 name = "ibex-vm"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=7939faad3fbe13a2be626a11c6d9d178b7dae0ff#7939faad3fbe13a2be626a11c6d9d178b7dae0ff"
+source = "git+https://github.com/expo/ibex3?rev=3916be4da2e60118f60c888f629d7153d5dea8c3#3916be4da2e60118f60c888f629d7153d5dea8c3"
 dependencies = [
  "cc",
  "ibex-bc",

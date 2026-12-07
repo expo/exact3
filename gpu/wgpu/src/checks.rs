@@ -265,6 +265,74 @@ fn seeded_creation_uses_readback_limit() {
     assert!(!device.check_limits(&frame, &limits).is_ok());
 }
 #[test]
+fn timestamp_conversion_handles_period_order_and_invalid_inputs() {
+    type Convert = fn(u64, u64, f32) -> Option<u64>;
+    let check = |f: Convert| -> Result<(), String> {
+        if f(100, 100, 1.0) != Some(0) {
+            return Err("equal ticks must yield 0 ns".into());
+        }
+        if f(0, u64::MAX, 1.0) != Some(u64::MAX) {
+            return Err(format!(
+                "unit period u64::MAX gave {:?}",
+                f(0, u64::MAX, 1.0)
+            ));
+        }
+        if f(100, 200, 41.666_668) != Some(4_167) {
+            return Err(format!("scaled ticks gave {:?}", f(100, 200, 41.666_668)));
+        }
+        if f(200, 100, 1.0).is_some() {
+            return Err("inverted ticks must yield None".into());
+        }
+        if f(0, 1 << 63, 2.0).is_some() || f(0, u64::MAX, 2.0).is_some() {
+            return Err("overflowing ticks must yield None".into());
+        }
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            if f(10, 20, bad).is_some() {
+                return Err(format!("invalid period {bad} must yield None"));
+            }
+        }
+        Ok(())
+    };
+    check(execute::ticks_to_nanos).unwrap();
+    let seeded_saturating: Convert = |start, end, period| {
+        if !period.is_finite() || period <= 0.0 {
+            return None;
+        }
+        if period == 1.0 {
+            return Some(end.saturating_sub(start));
+        }
+        let rounded = ((end.saturating_sub(start) as f64) * f64::from(period)).round();
+        (rounded.is_finite() && rounded < 18_446_744_073_709_551_616.0).then_some(rounded as u64)
+    };
+    assert!(
+        check(seeded_saturating)
+            .expect_err("inverted tick seed not refused")
+            .contains("inverted ticks")
+    );
+    let seeded_overflow_le: Convert = |start, end, period| {
+        if !period.is_finite() || period <= 0.0 {
+            return None;
+        }
+        let delta = end.checked_sub(start)?;
+        if period == 1.0 {
+            return Some(delta);
+        }
+        let nanos = (delta as f64) * f64::from(period);
+        (nanos.is_finite() && nanos <= u64::MAX as f64).then_some(nanos.round() as u64)
+    };
+    assert!(
+        check(seeded_overflow_le)
+            .expect_err("2^64 overflow seed not refused")
+            .contains("overflowing ticks")
+    );
+    let seeded_unscaled: Convert = |start, end, _| end.checked_sub(start);
+    assert!(
+        check(seeded_unscaled)
+            .expect_err("unscaled tick seed not refused")
+            .contains("scaled ticks")
+    );
+}
+#[test]
 fn seeded_capability_gate_grants_unsupported_work() {
     for cap in [
         Capability::MultiDrawIndirect,

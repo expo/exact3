@@ -73,9 +73,8 @@ fn the_core_meets_the_cost_laws() {
     let press = Op::Press(0);
     let control: Vec<f64> = (SIZES.iter())
         .map(|&n| {
-            let plan = product::rows::BYTES;
             let o = Options::default();
-            cheapest(|| rows_op_with(interim(plan), n, press, none, &o)).work
+            cheapest(|| rows_op_with(core(&rows).unwrap(), n, press, none, &o)).work
         })
         .collect();
     for (a, b, growth, bound) in growths(Law::Flat, &control) {

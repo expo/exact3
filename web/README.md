@@ -267,7 +267,7 @@ is held at 286 raw and 118 Brotli bytes, and two static copies at 466 raw and
 `ratchets/two_copies.toml`). Brotli uses quality 11, window 22.
 
 The same `counter/slice.toml` runs through `exact_engine_slice` over
-`exact_engine_interim` and through Chrome. A variant changes the initial count
+`exact_core_engine` and through Chrome. A variant changes the initial count
 to four and the increment to three, with an unreachable action, and runs both
 ways too. Browser checks retain the existing nodes, exercise pointer input,
 count two mounts independently, and read the initial HTML with JavaScript
@@ -653,6 +653,38 @@ bytes. The authored not-found document answers 404 (LLP 1172.011 E3) and opens t
 runner's state for its location, the not-found visit beneath the root.
 Hello, counter, products, draft, feed, saves and routes retain byte-identical
 production and development publications. This join adds no runtime module.
+
+## Account sign-in
+
+An app whose `app.json` gives `auth.web` (`kind: "cookie-session"` with
+same-origin `session`, `signIn` and `signOut` paths, beside a valid
+`auth.issuer`) publishes `exactAccount()`, `exactSignIn()` and `exactSignOut()`
+for a page without routes (LLP 1172.009 E5, E15). A backend on the page's origin
+holds the tokens and sets an `HttpOnly` session cookie; the page asks `session`
+for the public account record with `cache: 'no-store'`, posts to `signIn` and
+`signOut` with an `X-Exact-Account` header, and sends every request with
+`credentials: 'same-origin'`. A sign-in that answers `ok` may name a `location`
+the browser opens, only on the page's origin or the issuer's. Any page that
+declares web sign-in carries the account runtime, one that only reads the
+account or only signs out included. A change of login, in this tab or another,
+fences at once: readers show signed out, account-scoped answers and sends are
+put back, requests in flight are dropped and the partition closes; those
+sources are asked again only once the session confirms the login. Each
+signed-in account opens its own origin private file system directory,
+`account-` and a SHA-256 prefix of the app, the configured issuer and the
+subject, reached through the root's `exactAccount` handle (`partition`, `list`,
+`read`, `write`). A listing or read checks the login again after its I/O, a
+write is staged, moved into place only while the login holds and checked again
+once in place, and a directory that cannot open reports storage unavailable. A
+tab whose sign-out is in flight hears no other tab, asks no session and sends
+no account-scoped request until it settles. Tabs tell each other on a channel
+named for the app and the configured issuer. A sign-in continues only at an
+HTTPS or loopback HTTP URL on the page's or the issuer's origin. A snapshot
+publication of an account page is refused like a routed one. An endpoint off the
+page's origin, a `{secret:…}` header, routes, split regions and `keep` are
+refused at build. Every other page carries none of this runtime.
+`web/tests/auth-cookie-opfs.test.mjs` drives it in Chromium and Firefox with its
+seeds (hourly).
 
 ## Route histories
 

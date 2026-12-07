@@ -1,5 +1,5 @@
+use exact_core_engine::{Capability, CoreEngine, HostInputs};
 use exact_engine_api::*;
-use exact_engine_interim::{Capability, Interim, Links};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -120,26 +120,31 @@ pub fn reply_keys(ticket: usize, outcome: u8, keys: usize) -> Reply {
     }
 }
 struct Mono;
-impl Platform for Mono {
-    fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
+impl StyledPlatform for Mono {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
+        let size = r.runs[0].style.font_size;
         Metrics {
-            width: text.len() as f32 * size / 2.,
+            width: len as f32 * size / 2.,
             height: size,
             baseline: size * 0.8,
         }
     }
 }
-fn engine(plan: &[u8], session: u64) -> Interim {
-    Interim::from_plan(
+fn engine(plan: &[u8], session: u64) -> CoreEngine {
+    let plan = exact_plan::Plan::decode(plan).unwrap();
+    CoreEngine::new(
         plan,
         session,
-        Box::new(Mono),
-        Viewport {
-            width: 390.,
-            height: 844.,
-            font: 17.,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Mono),
+            column: exact_kernel::style::metrics::column(),
         },
-        Links::ALL,
     )
     .unwrap()
 }
@@ -198,19 +203,16 @@ pub fn trace_keys(plan: &[u8], steps: &[Step], keys: usize) -> Vec<Value> {
                 peer.open("/").unwrap();
                 let work = peer.take_work();
                 let capability = &work[0].capability;
-                assert_eq!(
-                    Interim::info(capability).ticket,
-                    Interim::info(&tickets[0]).ticket
-                );
+                assert_eq!(capability.info().ticket, tickets[0].info().ticket);
                 engine.deliver(capability, reply(0, 0))
             }
             Step::Drop { .. } => Verdict::Dropped,
             Step::Latest { .. } => unreachable!(),
         };
         let delivery = if let Step::Reply { ticket, .. } = step {
-            Some(json!({"ticket":Interim::info(&tickets[*ticket]).ticket,"verdict":verdict}))
+            Some(json!({"ticket":tickets[*ticket].info().ticket,"verdict":verdict}))
         } else if matches!(step, Step::Foreign | Step::OtherConstruction) {
-            Some(json!({"ticket":Interim::info(&tickets[0]).ticket,"verdict":verdict}))
+            Some(json!({"ticket":tickets[0].info().ticket,"verdict":verdict}))
         } else {
             None
         };
@@ -224,21 +226,18 @@ pub fn trace_keys(plan: &[u8], steps: &[Step], keys: usize) -> Vec<Value> {
     frames
 }
 fn frame(
-    engine: &mut Interim,
+    engine: &mut CoreEngine,
     tickets: &mut Vec<Capability>,
     verdict: &str,
     delivery: Option<Value>,
 ) -> Value {
     let work = engine.take_work();
-    let released: Vec<_> = work.iter().map(|w| json!({"ticket":Interim::info(&w.capability).ticket,"method":w.method,"url":w.url,"body":String::from_utf8(w.body.clone()).unwrap(),"forced":w.forced})).collect();
+    let released: Vec<_> = work.iter().map(|w| json!({"ticket":w.capability.info().ticket,"method":w.method,"url":w.url,"body":String::from_utf8(w.body.clone()).unwrap(),"forced":w.forced})).collect();
     tickets.extend(work.into_iter().map(|w| w.capability));
     let cancelled = engine.take_cancelled();
     let mut deliveries: Vec<_> = delivery.into_iter().collect();
     for ticket in &cancelled {
-        let capability = tickets
-            .iter()
-            .find(|c| Interim::info(c).ticket == *ticket)
-            .unwrap();
+        let capability = tickets.iter().find(|c| c.info().ticket == *ticket).unwrap();
         let verdict = engine.deliver(
             capability,
             Reply::Failed {

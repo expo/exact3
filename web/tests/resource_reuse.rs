@@ -3,6 +3,9 @@ use exact_runner::{ControlValue, Event, Outcome, Response, Runner, RunnerLinks, 
 use serde_json::json;
 
 #[allow(dead_code)]
+#[path = "support/core_engine.rs"]
+mod core_engine;
+#[allow(dead_code)]
 #[path = "support/differential.rs"]
 mod differential;
 
@@ -11,7 +14,7 @@ const SOURCE: &str = include_str!("../../apps/web-fixture/requests/reuse.contrac
 fn boot() -> Runner<()> {
     Runner::boot_with_delivery_linked(
         RunnerLinks {
-            router: Some(exact_engine_interim::checked_router),
+            router: Some(core_engine::checked_router),
             ..RunnerLinks::ALL
         },
         contract::compile(SOURCE).unwrap(),
@@ -94,9 +97,7 @@ fn settling_a_detail_then_going_back_reasks_on_return() {
     let first = ask(&mut runner, "https://reuse.example/read/one", true);
     answer(&mut runner, first);
 
-    let route = exact_engine_interim::checked_router(runner.plan())
-        .unwrap()
-        .unwrap();
+    let route = core_engine::checked_router(runner.plan()).unwrap().unwrap();
     let nav = route.read(runner.slot("nav").unwrap()).unwrap();
     let detail = exact_route::top(&nav).unwrap();
     assert_eq!(detail.location(), "/detail/one");

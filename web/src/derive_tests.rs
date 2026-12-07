@@ -42,9 +42,19 @@ fn derives_pull_once_and_equal_values_cut_off_their_readers() {
 fn conditional_dependencies_do_not_pull_an_unread_trap() {
     let source="component App\n  state show = false\n  state zero = 0\n  derive unused = zero\n  derive value = show ? 1 / zero : 1\n  view\n    text `${value}`\n";
     let compiled = contract::compile(source).unwrap();
+    struct Declared;
+    impl exact_runner::DataSource for Declared {
+        fn query(
+            &mut self,
+            name: &str,
+            _: &[exact_plan::Value],
+        ) -> Result<exact_plan::Value, exact_runner::DataError> {
+            Err(exact_runner::DataError::UnknownSource(name.into()))
+        }
+    }
     let runner = exact_runner::Runner::boot(
         compiled.clone(),
-        exact_engine_interim::Declared,
+        Declared,
         exact_kernel::Kernel::with_monospace(),
         Default::default(),
         "/",
@@ -76,9 +86,19 @@ fn conditional_dependencies_do_not_pull_an_unread_trap() {
 fn unread_root_refusals_keep_the_copied_runners_turn_boundary() {
     let source="component App\n  state zero = 1\n  derive bad = 1 / zero\n  action change\n    zero = 0\n  view\n    button press=change\n      text \"safe\"\n";
     let compiled = contract::compile(source).unwrap();
+    struct Declared;
+    impl exact_runner::DataSource for Declared {
+        fn query(
+            &mut self,
+            name: &str,
+            _: &[exact_plan::Value],
+        ) -> Result<exact_plan::Value, exact_runner::DataError> {
+            Err(exact_runner::DataError::UnknownSource(name.into()))
+        }
+    }
     let mut runner = exact_runner::Runner::boot(
         compiled.clone(),
-        exact_engine_interim::Declared,
+        Declared,
         exact_kernel::Kernel::with_monospace(),
         Default::default(),
         "/",

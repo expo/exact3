@@ -1,3 +1,5 @@
+#[path = "auth.rs"]
+pub(crate) mod auth;
 #[path = "clock.rs"]
 pub(crate) mod clock;
 
@@ -24,12 +26,12 @@ pub(crate) fn authored_account(manifest: &serde_json::Value) -> Result<(), Box<D
 
 pub(crate) fn compile_refusal(e: contract::CompileError, entry: &Path, app: &Path) -> Diagnostic {
     if e.id == "target-account-unsupported" {
-        const FIX: &str = "Remove the account declaration or build for a native host";
-        let message = e
-            .message
-            .strip_suffix(&format!(". {FIX}"))
-            .unwrap_or(&e.message);
-        return refusal(STATIC, message, FIX);
+        for fix in [contract::WEB_FIX, contract::WEB_PATHS] {
+            if let Some(message) = e.message.strip_suffix(&format!(". {fix}")) {
+                return refusal(STATIC, message, fix);
+            }
+        }
+        return refusal(STATIC, &e.message, contract::WEB_FIX);
     }
     if e.id != "app-auth-required" {
         return crate::diagnostic::compiler_refusal(e, entry, app);
@@ -285,7 +287,11 @@ pub(crate) fn account_sources(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
     app: &Path,
+    manifest: &serde_json::Value,
 ) -> Result<(), Box<Diagnostic>> {
+    if matches!(contract::web_auth(manifest), Ok(Some(_))) {
+        return Ok(());
+    }
     if let Some(name) = exact_runner::runner::account_source(plan) {
         let range = plan
             .resources
@@ -305,7 +311,7 @@ pub(crate) fn account_refusal(name: &str, range: Option<exact_diag::Range>) -> D
     let mut diagnostic = refusal(
         STATIC,
         format!("{name}: account sign-in is not yet supported on the web target"),
-        "Remove the account declaration or build for a native host",
+        contract::WEB_FIX,
     );
     diagnostic.range = range;
     diagnostic

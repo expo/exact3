@@ -132,6 +132,7 @@ fn encoded(s: &mut Session, frame: Frame) {
                 | CreateTexture(..)
                 | CreateTextureView { .. }
                 | CreateSampler(..)
+                | CreateAnisotropicSampler(..)
                 | CreateShaderModule(..)
                 | CreateBindGroupLayout(..)
                 | CreateBindGroup { .. }

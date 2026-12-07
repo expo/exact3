@@ -516,7 +516,7 @@ fn prepare_inner(
             json!({"bytes":manifest_bytes.len()}),
         );
     }
-    admission::account_sources(compiled, map, &app)?;
+    admission::account_sources(compiled, map, &app, manifest)?;
     let mut addresses = address_check::diagnostics(compiled, map, &app)
         .map_err(|why| refusal(INPUT, why, "Repair the plan expression or URL template"))?;
     if let Some(last) = addresses.pop() {
@@ -524,6 +524,7 @@ fn prepare_inner(
         return Err(last.into());
     }
     let mut compiled = compiled.clone();
+    admission::auth::lower(&mut compiled, manifest);
     admission::authored_data(manifest)?;
     admission::omit_native_hatch_props(&mut compiled);
     grouped::neutral(&mut compiled);
@@ -635,6 +636,7 @@ fn prepare_inner(
     plan.facts.development = options.development;
     census.app_id = manifest["app"]["id"].as_str().map(str::to_owned);
     plan.facts.app_id = census.app_id.clone();
+    census.web_auth = contract::web_auth(manifest).ok().flatten();
     census.webpage_origin = manifest["app"]["origin"]
         .as_str()
         .or_else(|| manifest["app"]["webpageOrigin"].as_str())

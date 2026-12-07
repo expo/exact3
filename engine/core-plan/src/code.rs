@@ -6,6 +6,7 @@ use exact_plan::{bytes::Reader, Opcode, Stdlib, StrId};
 pub(crate) struct Instruction {
     pub op: Opcode,
     pub operand: u64,
+    pub second: u64,
     pub third: u64,
     pub string: Option<StrId>,
     pub function: Option<Stdlib>,
@@ -38,6 +39,7 @@ impl Scan {
             let i = Instruction {
                 op,
                 operand: args[0],
+                second: args[1],
                 third: args[2],
                 string: op
                     .operands()

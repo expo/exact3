@@ -82,9 +82,10 @@ pub struct DoorConfig {
 }
 
 /// A capability the door handed out, under the door's generation and the committed login
-/// generation it was handed out under. Only the door makes one.
+/// generation it was handed out under. Only the door makes one, and only that door admits it.
 #[derive(Clone, Debug)]
 pub struct DoorCapability {
+    pub(crate) door: u128,
     pub(crate) generation: u64,
     pub(crate) login: u64,
     pub(crate) credentialed: bool,
@@ -95,6 +96,11 @@ pub struct DoorCapability {
 }
 
 impl DoorCapability {
+    /// The identity of the door that handed it out ([`AccountDoor::id`]).
+    pub fn door_id(&self) -> u128 {
+        self.door
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -280,6 +286,11 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
 
     pub fn snapshot(&self) -> &AccountSnapshot {
         self.controller.snapshot()
+    }
+
+    /// The door's own identity, drawn at random when it opened: no two doors share one.
+    pub fn id(&self) -> u128 {
+        self.id
     }
 
     /// The door's generation: every capability handed out before it last rose is refused.
@@ -498,10 +509,11 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
         }
     }
 
-    /// Whether `capability` was handed out under the door's generation and the login that
-    /// is committed now, and no session wrote the record since the shown engine opened.
+    /// Whether `capability` was handed out by this door under its generation and the login
+    /// that is committed now, and no session wrote the record since the shown engine opened.
     pub(crate) fn is_live(&self, capability: &DoorCapability) -> bool {
-        capability.generation == self.generation()
+        capability.door == self.id
+            && capability.generation == self.generation()
             && capability.login == self.controller.snapshot().generation
             && self.verified == self.opened
     }
@@ -514,6 +526,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
 
     pub(crate) fn capability(&self, inner: Capability, credentialed: bool) -> DoorCapability {
         DoorCapability {
+            door: self.id,
             generation: self.generation(),
             login: self.controller.snapshot().generation,
             credentialed,

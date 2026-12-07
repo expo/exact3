@@ -66,9 +66,8 @@ fn independent_live(plan: &Plan) -> bool {
         || crate::routes::enabled(plan)
         || crate::active::events::reach::enabled(plan)
 }
-/// Whether the page runs each action as a transactional turn (several writes, forced
-/// refreshes): mutations, deadlines, list edges and GraphQL reads, whose failures
-/// carry a message and a reason, select that turn.
+/// Whether the page runs each action as a transactional turn (several writes, forced refreshes,
+/// failures with a reason): mutations, deadlines, list edges, GraphQL reads and web sign-in.
 pub(crate) fn transactional(plan: &Plan) -> bool {
     *plan
         .facts
@@ -92,6 +91,7 @@ fn transactional_fact(plan: &Plan) -> bool {
         || turns(plan)
         || (crate::projection::nodes::controlled(plan) && !crate::control::admission::outside(plan))
         || sources::platforms(plan)
+        || crate::admission::auth::declared(plan)
         || sources::keyed(plan)
         || plan
             .resources

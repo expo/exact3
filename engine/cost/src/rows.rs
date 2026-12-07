@@ -67,8 +67,8 @@ pub fn rows_run<E: Engine>(mut e: E, n: usize, turn: usize) -> Sample {
 }
 
 #[test]
-#[ignore = "attributes interim row publication instructions on macOS"]
-fn interim_row_publication_phases() {
+#[ignore = "attributes core row publication instructions on macOS"]
+fn row_publication_phases() {
     let awaited: toml::Table = include_str!("../awaited.toml").parse().unwrap();
     for (key, ratio, bound) in positioned_press_laws() {
         law(
@@ -85,12 +85,9 @@ pub(super) fn positioned_press_laws() -> Vec<(String, f64, f64)> {
     let plan = rows_plan();
     let phases = [
         "raw press",
-        "layout",
-        "clean layout",
-        "receipt producer",
+        "take revision",
         "snapshot apply",
         "acknowledgement",
-        "full scene walk",
     ];
     let positions = ["first", "middle", "last"];
     let sizes = [10, 10_000];
@@ -103,74 +100,34 @@ pub(super) fn positioned_press_laws() -> Vec<(String, f64, f64)> {
                 "last" => n,
                 _ => unreachable!(),
             };
-            let mut minima: [Cost; 7] = std::array::from_fn(|_| Cost {
+            let mut minima: [Cost; 4] = std::array::from_fn(|_| Cost {
                 instructions: u64::MAX,
                 ns: 0,
             });
             for _ in 0..7 {
-                let mut e = interim(&plan);
+                let mut e = core_engine(&plan);
                 let mut snapshot = Snapshot::default();
                 e.open("/").unwrap();
                 let c = work(&mut e, "GET", "/notes");
                 accepted(e.deliver(&c, response(&bodies(n, false))));
                 settle(&mut e, &mut snapshot);
-                let mut producer = exact_scene::Producer::new(7, 1).unwrap();
-                let first = e
-                    .image_read(|kernel, _, _| producer.publish(kernel, &e.scene_facts()))
-                    .unwrap()
-                    .unwrap()
-                    .unwrap();
-                let ack = |r: &exact_scene::Revision| {
-                    let h = r.header;
-                    Acknowledgement::new(h.session, h.revision, h.generation)
-                };
-                producer.acknowledge(&ack(&first)).unwrap();
 
                 let node = find(&mut e, &format!("row-{row}"));
                 let (_, press) = measured(|| event(&mut e, Event::Press { node }));
-                let layout_stamp = e.image_read(|k, _, _| k.layout_stamp()).unwrap();
-                let (ready, layout) = measured(|| e.image_layout(|_, _, _| ()));
-                ready.unwrap();
-                assert_ne!(
-                    e.image_read(|k, _, _| k.layout_stamp()).unwrap(),
-                    layout_stamp
-                );
-                let (ready, clean_layout) = measured(|| e.image_layout(|_, _, _| ()));
-                ready.unwrap();
-
-                let (actual, producer_cost) = e
-                    .image_read(|kernel, _, _| {
-                        let facts = e.scene_facts();
-                        measured(|| producer.publish(kernel, &facts))
-                    })
-                    .unwrap();
-                let expected = e.take_revision().unwrap().unwrap();
-                let actual = actual.unwrap().unwrap();
-                assert_eq!(actual.size(), expected.size());
-                let mut control = snapshot.clone();
-                control.apply(&expected).unwrap();
-                let (applied, applier) = measured(|| snapshot.apply(&actual));
+                let (revision, take) = measured(|| e.take_revision().unwrap().unwrap());
+                let (applied, applier) = measured(|| snapshot.apply(&revision));
                 applied.unwrap();
-                assert_eq!(snapshot.tables(), control.tables());
                 assert!(snapshot
                     .tables()
                     .sides
                     .texts
                     .values()
                     .any(|(_, text)| text == &format!("Note {row} 1")));
-                let (_, acknowledge) = measured(|| accepted(e.acknowledge(ack(&expected))));
-                let (tables, full_walk) = measured(|| e.walk());
-                assert!(!tables.unwrap().unwrap().items.is_empty());
+                let h = revision.header;
+                let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+                let (_, acknowledge) = measured(|| accepted(e.acknowledge(ack)));
 
-                for (min, cost) in minima.iter_mut().zip([
-                    press,
-                    layout,
-                    clean_layout,
-                    producer_cost,
-                    applier,
-                    acknowledge,
-                    full_walk,
-                ]) {
+                for (min, cost) in minima.iter_mut().zip([press, take, applier, acknowledge]) {
                     if cost.instructions < min.instructions {
                         *min = cost;
                     }
@@ -188,14 +145,14 @@ pub(super) fn positioned_press_laws() -> Vec<(String, f64, f64)> {
     let mut facts = Vec::new();
     for (p, position) in positions.into_iter().enumerate() {
         facts.push((
-            format!("rows.interim.1.press-{position}.10-10000"),
+            format!("rows.core.1.press-{position}.10-10000"),
             presses[1][p] as f64 / presses[0][p] as f64,
             1.25,
         ));
     }
     for (n, counts) in sizes.into_iter().zip(presses) {
         facts.push((
-            format!("rows.interim.1.press-positions.{n}"),
+            format!("rows.core.1.press-positions.{n}"),
             counts.into_iter().max().unwrap() as f64 / counts.into_iter().min().unwrap() as f64,
             1.25,
         ));

@@ -1,0 +1,20 @@
+{
+  "name": "Notebook",
+  "app": { "id": "com.exact.notebook", "name": "Notebook" },
+  "auth": {
+    "kind": "oauth2-pkce",
+    "issuer": "http://127.0.0.1:8787",
+    "authorizationEndpoint": "http://127.0.0.1:8787/oauth/authorize",
+    "tokenEndpoint": "http://127.0.0.1:8787/oauth/token",
+    "clientId": "notebook-ios",
+    "scopes": ["openid", "profile"],
+    "callback": "com.exact.notebook:/oauth",
+    "secret": "auth.access_token",
+    "web": {
+      "kind": "cookie-session",
+      "session": "/auth/session",
+      "signIn": "/auth/sign-in",
+      "signOut": "/auth/sign-out"
+    }
+  }
+}

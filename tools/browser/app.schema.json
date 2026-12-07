@@ -1418,7 +1418,8 @@
               "items": { "type": "string", "pattern": "^[^\\s\\u0085]+(?![\\s\\S])" }
             },
             "callback": { "type": "string", "pattern": "^[A-Za-z](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+:/[^/#\\\\\\s\\x00-\\x1f\\x7f-\\x9f][^#\\\\\\s\\x00-\\x1f\\x7f-\\x9f]*(?![\\s\\S])", "x-hint": "use a private-use reverse-DNS scheme and a nonempty path, such as com.example.app:/oauth" },
-            "secret": { "type": "string", "pattern": "^(?!exact\\.presence\\.)(?!\\.+(?![\\s\\S]))[a-z0-9._-]{1,64}(?![\\s\\S])", "x-hint": "use a valid secret.keep name of 1–64 lowercase letters, digits, dots, underscores or hyphens" }
+            "secret": { "type": "string", "pattern": "^(?!exact\\.presence\\.)(?!\\.+(?![\\s\\S]))[a-z0-9._-]{1,64}(?![\\s\\S])", "x-hint": "use a valid secret.keep name of 1–64 lowercase letters, digits, dots, underscores or hyphens" },
+            "web": { "$ref": "#/$defs/webCookieSession" }
           },
           "additionalProperties": false
         }
@@ -1587,6 +1588,19 @@
       "additionalProperties": {"type": "string", "pattern": "\\S"}
     },
     "pkceEndpoint": { "type": "string", "pattern": "^(?:[Hh][Tt][Tt][Pp][Ss]://[^/?#@*\"\\x27\\\\\\s\\x00-\\x1f\\x7f-\\x9f]+|[Hh][Tt][Tt][Pp]://(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]*)?)(?:[/?][^#\\\\\\s\\x00-\\x1f\\x7f-\\x9f]*)?(?![\\s\\S])", "x-hint": "use an HTTPS URL without userinfo or a fragment, or use loopback HTTP for development" },
+    "webCookieSession": {
+      "description": "The web target's sign-in (LLP 1172.009 E5): a backend on the page's own origin keeps the tokens and sets an HttpOnly session cookie, so no script on the page reads one. `session` answers who is signed in, `signIn` starts a sign-in and `signOut` ends it.",
+      "type": "object",
+      "required": ["kind", "session", "signIn", "signOut"],
+      "properties": {
+        "kind": { "enum": ["cookie-session"] },
+        "session": { "$ref": "#/$defs/sameOriginPath" },
+        "signIn": { "$ref": "#/$defs/sameOriginPath" },
+        "signOut": { "$ref": "#/$defs/sameOriginPath" }
+      },
+      "additionalProperties": false
+    },
+    "sameOriginPath": { "type": "string", "pattern": "^(?!//)(?!(?:[^?]*/)?\\.{1,2}(?:[/?]|(?![\\s\\S])))/[^#%\\\\\\s\\x00-\\x1f\\x7f-\\x9f]*(?![\\s\\S])", "x-hint": "use a path on the page's own origin, such as /auth/session, without a scheme, host, percent escape, dot segment or fragment" },
     "webCsp": {
       "description": "Directives by name in lower case, each a list of sources to add to Exact's, or a string that replaces Exact's value (the word `exact` standing for Exact's sources).",
       "type": "object",

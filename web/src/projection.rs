@@ -434,6 +434,12 @@ pub(crate) fn project_plan<'p>(
         let facts = crate::control::Hooks::for_plan(plan, plan, false, fragment);
         page.cold.cut(plan, &facts);
     }
+    // A page with web sign-in is refused live or baked, so no page settled at build publishes
+    // an account value without the account runtime.
+    let auth = crate::admission::auth::refusal(plan, context.census, live);
+    if let Some(why) = auth {
+        context.census.refuse("plan:script", why);
+    }
     if live {
         let (ink, unreachable) = props::destructive::live(plan, runner);
         page.destructive_ink |= ink;
@@ -446,8 +452,10 @@ pub(crate) fn project_plan<'p>(
         }
         if !context.census.emitted_live || context.census.refusals.is_empty() {
             context.census.emitted_live = true;
-            let result = crate::resource::script(plan, &mut page, context.census);
-            context.census.take("plan:script", result, ());
+            if auth.is_none() {
+                let result = crate::resource::script(plan, &mut page, context.census);
+                context.census.take("plan:script", result, ());
+            }
         }
         page.root_height |= context.census.root_height;
         page.paired_paint |= context.census.paired_paint;

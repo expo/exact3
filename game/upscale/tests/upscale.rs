@@ -4,10 +4,11 @@ use exact_game_core::math::{Pose, Quat, Vec3};
 use exact_game_upscale::{
     apply_jitter, compute_motion_vector_for_backend, compute_motion_vector_uv,
     compute_sky_motion_vector_uv, halton, halton_jitter_px, invert_mat4, jitter_ndc, ndc_to_uv,
-    phase_count, project_clip, same_tick_frame_poses, HistoryDecision, HistoryTracker,
-    MotionBackend, MotionInput, QualityPreset, RenderGraphStage, TaauFrameBindings, TaauParams,
-    TaauPass, TaauPipelineHandles, UpscaleConfig, UpscaleError, BEHIND_CAMERA_MV_SENTINEL,
-    RENDER_GRAPH_ORDER, TAAU_SHADER,
+    phase_count, project_clip, same_tick_frame_poses, Fsr3FrameBindings, Fsr3Params, Fsr3Pass,
+    Fsr3PipelineHandles, HistoryDecision, HistoryTracker, MotionBackend, MotionInput,
+    QualityPreset, RenderGraphStage, TaauFrameBindings, TaauParams, TaauPass, TaauPipelineHandles,
+    UpscaleConfig, UpscaleError, UpscalerBackend, BEHIND_CAMERA_MV_SENTINEL, RENDER_GRAPH_ORDER,
+    TAAU_SHADER,
 };
 use exact_gpu_device::{
     ByteRange, Capabilities, Command, Compare, Cull, DepthAttachment, DepthLoad, DepthState,
@@ -1081,4 +1082,337 @@ fn seeded_min_depth_dilation_and_mix_nan_reset_fail_oracle() {
         "seeded NaN*0 + curr reset must corrupt output away from 0.5, got {}",
         out_bad_nan[0][0]
     );
+}
+
+#[test]
+fn fsr3_gpu_compute_prepare_accumulate_rcas_end_to_end() {
+    let mut gpu = pollster::block_on(exact_gpu_wgpu::WgpuDevice::new(Capabilities::default()))
+        .expect("GPU adapter required for FSR 3-style compute check");
+    let rsize = [8u32, 8u32];
+    let dsize = [16u32, 16u32];
+    let r_count = (rsize[0] * rsize[1]) as usize;
+    let d_count = (dsize[0] * dsize[1]) as usize;
+    let push_arena = |arena: &mut Vec<u8>, data: &[u8]| -> ByteRange {
+        let offset = arena.len() as u32;
+        arena.extend_from_slice(data);
+        ByteRange {
+            offset,
+            length: data.len() as u32,
+        }
+    };
+    let rect = |sz: [u32; 2]| Rect {
+        x: 0,
+        y: 0,
+        width: sz[0],
+        height: sz[1],
+    };
+
+    let mut commands = Vec::new();
+    let mut bytes = Vec::new();
+
+    let handles = Fsr3PipelineHandles {
+        prepare_shader: Handle::new(100, 1),
+        prepare_bgl: Handle::new(100, 1),
+        prepare_pl: Handle::new(100, 1),
+        prepare_pipeline: Handle::new(100, 1),
+        accumulate_shader: Handle::new(101, 1),
+        accumulate_bgl: Handle::new(101, 1),
+        accumulate_pl: Handle::new(101, 1),
+        accumulate_pipeline: Handle::new(101, 1),
+        rcas_shader: Handle::new(102, 1),
+        rcas_bgl: Handle::new(102, 1),
+        rcas_pl: Handle::new(102, 1),
+        rcas_pipeline: Handle::new(102, 1),
+        params_buffer: Handle::new(100, 1),
+    };
+    Fsr3Pass::emit_setup(handles, &mut commands, &mut bytes);
+
+    // Helper to create 2D texture + view.
+    let mut make_tex = |idx: u32, size: [u32; 2], format: Format, usage: TextureUsage| {
+        let tex = Handle::new(idx, 1);
+        let view = Handle::new(idx, 1);
+        commands.push(Command::CreateTexture(
+            tex,
+            TextureDesc {
+                size: Size {
+                    width: size[0],
+                    height: size[1],
+                },
+                format,
+                usage,
+                samples: SampleCount::One,
+                layers: 0,
+            },
+        ));
+        commands.push(Command::CreateTextureView(view, tex));
+        (tex, view)
+    };
+
+    let (color_tex, color_view) = make_tex(
+        200,
+        rsize,
+        Format::Rgba16Float,
+        TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+    );
+    let (depth_tex, depth_view) = make_tex(
+        201,
+        rsize,
+        Format::Depth32Float,
+        TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING,
+    );
+    let (mv_tex, mv_view) = make_tex(
+        202,
+        rsize,
+        Format::Rg16Float,
+        TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+    );
+    let (react_tex, react_view) = make_tex(
+        203,
+        rsize,
+        Format::R8Unorm,
+        TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+    );
+    let (prev_depth_tex, prev_depth_view) = make_tex(
+        204,
+        rsize,
+        Format::R32Float,
+        TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+    );
+    let (_dilated_mv_tex, dilated_mv_view) = make_tex(
+        205,
+        rsize,
+        Format::Rgba16Float,
+        TextureUsage::TEXTURE_BINDING | TextureUsage::STORAGE_BINDING,
+    );
+    let (_dilated_depth_tex, dilated_depth_view) = make_tex(
+        206,
+        rsize,
+        Format::R32Float,
+        TextureUsage::TEXTURE_BINDING | TextureUsage::STORAGE_BINDING,
+    );
+    let (hist_in_tex, hist_in_view) = make_tex(
+        207,
+        dsize,
+        Format::Rgba16Float,
+        TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+    );
+    let (_hist_out_tex, hist_out_view) = make_tex(
+        208,
+        dsize,
+        Format::Rgba16Float,
+        TextureUsage::TEXTURE_BINDING | TextureUsage::STORAGE_BINDING,
+    );
+    let (sharp_out_tex, sharp_out_view) = make_tex(
+        209,
+        dsize,
+        Format::Rgba16Float,
+        TextureUsage::STORAGE_BINDING | TextureUsage::COPY_SRC,
+    );
+    let (unsharp_out_tex, unsharp_out_view) = make_tex(
+        210,
+        dsize,
+        Format::Rgba16Float,
+        TextureUsage::STORAGE_BINDING | TextureUsage::COPY_SRC,
+    );
+    let _ = depth_tex;
+
+    // Clear depth to 0.5 via empty render pass.
+    commands.push(Command::BeginRenderPass(PassDesc {
+        colors: Vec::new(),
+        depth: Some(DepthAttachment {
+            view: depth_view,
+            load: DepthLoad::Clear(Scalar::new(0.5)),
+            store: Store::Store,
+        }),
+        reads: Vec::new(),
+        pass: 1,
+    }));
+    commands.push(Command::EndRenderPass);
+
+    // High-contrast vertical edge at x = 4 (left dark 0.15, right bright 0.85) to verify RCAS edge sharpening.
+    let mut color_raw = Vec::with_capacity(r_count * 8);
+    for _y in 0..rsize[1] {
+        for x in 0..rsize[0] {
+            let v = if x < 4 { 0.15 } else { 0.85 };
+            for c in [v, v, v, 1.0] {
+                color_raw.extend_from_slice(&f32_to_f16(c).to_le_bytes());
+            }
+        }
+    }
+    let color_range = push_arena(&mut bytes, &color_raw);
+    commands.push(Command::WriteTexture(
+        color_tex,
+        rect(rsize),
+        color_range,
+        rsize[0] * 8,
+        0,
+    ));
+
+    let mv_raw = vec![0u8; r_count * 4];
+    let mv_range = push_arena(&mut bytes, &mv_raw);
+    commands.push(Command::WriteTexture(
+        mv_tex,
+        rect(rsize),
+        mv_range,
+        rsize[0] * 4,
+        0,
+    ));
+
+    let react_raw = vec![0u8; r_count];
+    let react_range = push_arena(&mut bytes, &react_raw);
+    commands.push(Command::WriteTexture(
+        react_tex,
+        rect(rsize),
+        react_range,
+        rsize[0],
+        0,
+    ));
+
+    let prev_depth_raw: Vec<u8> = (0..r_count).flat_map(|_| 0.5f32.to_le_bytes()).collect();
+    let pd_range = push_arena(&mut bytes, &prev_depth_raw);
+    commands.push(Command::WriteTexture(
+        prev_depth_tex,
+        rect(rsize),
+        pd_range,
+        rsize[0] * 4,
+        0,
+    ));
+
+    // Poison history with NaN to verify NaN-safe reset branch in FSR 3-style accumulate.
+    let mut nan_hist = Vec::with_capacity(d_count * 8);
+    for _ in 0..d_count {
+        for bits in [0x7e00u16, 0x7c00, 0xfe00, 0x7e00] {
+            nan_hist.extend_from_slice(&bits.to_le_bytes());
+        }
+    }
+    let hist_range = push_arena(&mut bytes, &nan_hist);
+    commands.push(Command::WriteTexture(
+        hist_in_tex,
+        rect(dsize),
+        hist_range,
+        dsize[0] * 8,
+        0,
+    ));
+
+    let fsr3 = Fsr3Pass::new(
+        handles,
+        Handle::new(300, 1),
+        Handle::new(301, 1),
+        Handle::new(302, 1),
+        prev_depth_view,
+        dilated_mv_view,
+        dilated_depth_view,
+        hist_out_view,
+    );
+    assert_eq!(fsr3.kind(), MotionBackend::ExactPortable);
+
+    // Run once with sharpness = 0.0 (unsharpened) and once with sharpness = 0.85 (RCAS).
+    let params_unsharp = Fsr3Params::new(rsize, dsize, [0.0, 0.0], 1.0, 0.0, true);
+    fsr3.emit_dispatch(
+        &params_unsharp,
+        &Fsr3FrameBindings {
+            prepare_bg: Handle::new(300, 1),
+            accumulate_bg: Handle::new(301, 1),
+            rcas_bg: Handle::new(302, 1),
+            color: color_view,
+            depth: depth_view,
+            motion: mv_view,
+            reactive: react_view,
+            prev_depth: prev_depth_view,
+            dilated_mv: dilated_mv_view,
+            dilated_depth: dilated_depth_view,
+            history_in: hist_in_view,
+            history_out: hist_out_view,
+            sharpened_out: unsharp_out_view,
+        },
+        10,
+        &mut commands,
+        &mut bytes,
+    )
+    .unwrap();
+
+    let params_sharp = Fsr3Params::new(rsize, dsize, [0.0, 0.0], 1.0, 0.85, true);
+    fsr3.emit_dispatch(
+        &params_sharp,
+        &Fsr3FrameBindings {
+            prepare_bg: Handle::new(303, 1),
+            accumulate_bg: Handle::new(304, 1),
+            rcas_bg: Handle::new(305, 1),
+            color: color_view,
+            depth: depth_view,
+            motion: mv_view,
+            reactive: react_view,
+            prev_depth: prev_depth_view,
+            dilated_mv: dilated_mv_view,
+            dilated_depth: dilated_depth_view,
+            history_in: hist_in_view,
+            history_out: hist_out_view,
+            sharpened_out: sharp_out_view,
+        },
+        20,
+        &mut commands,
+        &mut bytes,
+    )
+    .unwrap();
+
+    commands.push(Command::ReadTexture {
+        texture: unsharp_out_tex,
+        into: 1,
+    });
+    commands.push(Command::ReadTexture {
+        texture: sharp_out_tex,
+        into: 2,
+    });
+
+    let frame = Frame { commands, bytes };
+    gpu.submit(SubmissionId(1), &frame);
+    let mut got = Vec::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while got.len() < 2 {
+        for reply in gpu.poll() {
+            match reply.body {
+                ReplyBody::Readback { id, bytes, .. } => got.push((id, bytes)),
+                ReplyBody::Fault { reason, .. } => panic!("GPU fault: {reason}"),
+                ReplyBody::Refused(r) => panic!("GPU refused: {r:?}"),
+                _ => {}
+            }
+        }
+        assert!(std::time::Instant::now() < deadline, "GPU watchdog");
+        std::thread::yield_now();
+    }
+    got.sort_by_key(|(id, _)| *id);
+    let decode_rgba16f = |raw: &[u8]| -> Vec<[f32; 4]> {
+        raw.chunks_exact(8)
+            .map(|c| {
+                [
+                    f16_to_f32(u16::from_le_bytes([c[0], c[1]])),
+                    f16_to_f32(u16::from_le_bytes([c[2], c[3]])),
+                    f16_to_f32(u16::from_le_bytes([c[4], c[5]])),
+                    f16_to_f32(u16::from_le_bytes([c[6], c[7]])),
+                ]
+            })
+            .collect()
+    };
+    let unsharp = decode_rgba16f(&got[0].1);
+    let sharp = decode_rgba16f(&got[1].1);
+
+    // Every pixel must be finite and within [0.05, 1.1] (no NaN leak, no wild RCAS overshoot).
+    for px in unsharp.iter().chain(sharp.iter()) {
+        assert!(
+            px[0].is_finite() && (0.05..=1.1).contains(&px[0]),
+            "px={px:?}"
+        );
+    }
+    // Edge transition across x=7 -> x=8 on row 8 must have higher contrast with RCAS enabled.
+    let row = 8 * 16;
+    let edge_unsharp = sharp_step(&unsharp, row);
+    let edge_sharp = sharp_step(&sharp, row);
+    assert!(
+        edge_sharp > edge_unsharp + 0.02,
+        "RCAS must increase edge contrast without ringing: unsharp={edge_unsharp:.4}, sharp={edge_sharp:.4}"
+    );
+}
+
+fn sharp_step(img: &[[f32; 4]], row: usize) -> f32 {
+    img[row + 8][0] - img[row + 7][0]
 }

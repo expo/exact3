@@ -1,12 +1,14 @@
 //! Omitted bindings retain intent without changing their reader's default.
 use exact_engine_api::{Answered, Engine, Question};
-use exact_engine_interim::Interim;
+#[path = "support/style_session.rs"]
+mod style_session;
 use exact_style::StyleRead;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
+use style_session::StyleSession as Interim;
 
 #[path = "support/window_keys.rs"]
 mod window_keys;

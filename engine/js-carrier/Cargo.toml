@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 contract = { path = "../../contract/cli" }
+exact-auth-door = { path = "../../auth/door" }
 exact-engine-api = { path = "../api" }
 exact-engine-carrier = { path = "../carrier" }
 exact-js-api = { path = "../../js/api" }
@@ -15,6 +16,19 @@ exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 exact-js-ts-build = { path = "../../js/ts-build" }
 exact-js-value = { path = "../../js/value" }
 exact-plan = { path = "../../plan" }
+exact-secrets = { path = "../../secrets" }
 exact-session = { path = "../../session" }
+exact-store-api = { path = "../../store/api" }
 
 tempfile = "3"
+
+[dev-dependencies]
+exact-auth-oauth = { path = "../../auth/oauth" }
+exact-auth-test-idp = { path = "../../auth/test-idp" }
+exact-engine-interim = { path = "../interim" }
+exact-engine-origin = { path = "../interim/origin" }
+exact-origin-start = { path = "../origin-start" }
+exact-partition-writer = { path = "../partition-writer" }
+exact-store-file-host = { path = "../../store/file-host" }
+ureq = { version = "=3.4.0", default-features = false }
+url = "2"

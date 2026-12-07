@@ -198,7 +198,6 @@ pub(crate) fn features_inner(
     for cap in [
         d::Capability::MultiDrawIndirect,
         d::Capability::TransientAttachments,
-        d::Capability::TimestampQueries,
     ] {
         if c.has(cap) {
             return Err(format!(
@@ -231,6 +230,10 @@ pub(crate) fn features_inner(
         (
             d::Capability::TextureCompressionEtc2,
             wgpu::Features::TEXTURE_COMPRESSION_ETC2,
+        ),
+        (
+            d::Capability::TimestampQueries,
+            wgpu::Features::TIMESTAMP_QUERY,
         ),
     ] {
         if c.has(cap) {

@@ -838,12 +838,12 @@ fn seeded_text_geometry() {
 #[test]
 fn counter_engine_steps() {
     let mut engine =
-        exact_engine_interim::Interim::new(&support::counter().join("app.contract"), 1).unwrap();
+        support::core_engine::from_path(&support::counter().join("app.contract"), 1).unwrap();
     let report = exact_engine_slice::run(&mut engine, &support::counter()).unwrap();
     assert!(report.failures().is_empty(), "{:?}", report.failures());
     let temp = tempfile::tempdir().unwrap();
     let app = support::variant(temp.path());
-    let mut engine = exact_engine_interim::Interim::new(&app.join("app.contract"), 2).unwrap();
+    let mut engine = support::core_engine::from_path(&app.join("app.contract"), 2).unwrap();
     let report = exact_engine_slice::run(&mut engine, &app).unwrap();
     assert!(report.failures().is_empty(), "{:?}", report.failures());
 }

@@ -13,7 +13,9 @@
 //! row that differs.
 
 use super::expr::{function, opcode, Disposition};
-use exact_engine_api::{Answered, Engine, Metrics, Platform, Question, Reply, Viewport};
+use exact_engine_api::{
+    Answered, Engine, Measurement, Metrics, Question, Reply, StyledPlatform, Viewport,
+};
 use exact_kernel::PropId;
 use exact_plan::{BindingKind, Opcode, Stdlib};
 use serde_json::{json, Value};
@@ -445,10 +447,12 @@ pub(crate) fn build(source: &str) -> Result<String, String> {
 }
 
 struct Mono;
-impl Platform for Mono {
-    fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
+impl StyledPlatform for Mono {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
+        let size = r.runs[0].style.font_size;
         Metrics {
-            width: text.len() as f32 * size / 2.,
+            width: len as f32 * size / 2.,
             height: size,
             baseline: size * 0.8,
         }
@@ -457,18 +461,20 @@ impl Platform for Mono {
 
 /// What the hostless engine presents for each id, once the rows are delivered.
 pub(crate) fn engine(source: &str, ids: &[String]) -> BTreeMap<String, String> {
-    use exact_engine_interim::{Interim, Links};
-    let plan = contract::compile(source).unwrap().encode();
-    let mut engine = Interim::from_plan(
-        &plan,
+    use exact_core_engine::{CoreEngine, HostInputs};
+    let plan = contract::compile(source).unwrap();
+    let mut engine = CoreEngine::new(
+        plan,
         1,
-        Box::new(Mono),
-        Viewport {
-            width: 390.,
-            height: 844.,
-            font: 17.,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Mono),
+            column: exact_kernel::style::metrics::column(),
         },
-        Links::ALL,
     )
     .unwrap();
     engine.open("/").unwrap();

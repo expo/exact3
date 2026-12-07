@@ -107,7 +107,8 @@ pub use logic::{
     web_linked, web_rust_mode,
 };
 pub use manifest::{
-    Activity, AuthManifest, CapturedManifest, Configuration, Manifest, Parameter, Widget,
+    web_auth, Activity, AuthManifest, CapturedManifest, Configuration, Manifest, Parameter,
+    WebAuth, Widget, WEB_FIX, WEB_PATHS,
 };
 pub use map::{
     compile_path_mapped_with_omissions, contract_revision, contract_revision_label, paint_row,

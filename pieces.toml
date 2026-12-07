@@ -103,6 +103,7 @@ grow = [
   [1146, "Split routed apps that send data, or read data their route addresses, into content-addressed route modules behind an inline boot and import-map integrity: the runtime module publishes the code every route repeats once, each route's module carries every branch of the view only it selects by name, a deferred visit yields to a later one, and held presses keep their order with edits (LLP 1191 D2.3)."],
   [527, "Add SPT1 closed style preset decoding, StreamDecoder, in-place SlotDelta patching, ServerAction digest/allowlist guards, and CSSOM sanitization (LLP 1219.000/1219.001)."],
   [154, "Add persistent binary X3RS push subscriber with 4-byte keepalives, resumable X-Exact-Last-Seq headers, and bounded reconnect backoff in surface-host.mjs (LLP 1220.000 D2)."],
+  [425, "Answer exactAccount, exactSignIn and exactSignOut on the web from auth.web's same-origin cookie session, with an account runtime in every page that declares it: one session-owned account state that fences a change of login across tabs before the session is asked, holds peers and the signing-out tab fenced through a sign-out in flight, refuses account-scoped sends while fenced, and keeps a per-account origin private file system partition keyed by the configured issuer with staged writes that restore prior content on a fenced overwrite (LLP 1172.009 E5, E11, E15)."],
 ]
 
 [[piece]]
@@ -336,6 +337,8 @@ grow = [
   [958, "Add native ReorderDrop intake, validation, single-list and cross-list dispatch, Table::Reorder Core publication, and end-to-end tests in engine/interim and engine/core (LLP 1215.004)."],
   [51, "Add CoreEngine::pop_window_intent FIFO helper and save/restore authored inline styles across adaptive split layout transitions (LLP 1212.003 D1)."],
   [931, "Add CoreEngine armed-deadline clock arm, Lifecycle wrapper, non-native composition observations, standard exactViewport defaults, and ordinary submit admission (Wave 5B)."],
+  [20, "Add structural same_type check for inline enum resource signatures in core-data and core-plan, and generalize exact-style read_trace over DataSource (Wave 5C)."],
+  [296, "Answer an account app's app.ts sources on ibex3 beside its partition: one successful bytecode build, one runtime per door and login scope, retired without waiting with its undelivered answers dropped when the door, the link's generation or the login moves, and every owed call failed when its thread ends (LLP 1172.009 E5, E15; LLP 1172.026.006 §8)."],
 ]
 
 [[piece]]
@@ -816,6 +819,9 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-upscale"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-upscale seeded_"
 interface = "game/upscale/src/lib.rs"
 ceiling = 1200
+grow = [
+    [1689, "Add multi-pass FSR 3-style compute upscaler (Fsr3Pass) and end-to-end camera motion, bilinear, Filmic SDR, and EDR tonemap passes in exact-game-upscale (LLP 1183.028)."],
+]
 
 [[piece]]
 path = "game/clusters"
@@ -1057,6 +1063,7 @@ grow = [
   [13, "Sample Property::Height in AndroidGestureSession and ExactJni.gestureSampleTransform for height-drag parity (LLP 1215.003)."],
   [109, "Add LLP 1210.000 runtime VectorRecord canvas bounds and gradient lowering in android/session."],
   [1, "Gate android/session runtime_vector behind runtime-vector feature on Android so hello pays 0 B (P9, LLP 1210.000)."],
+  [46, "Cut over android/session off interim onto CoreEngine with product-selected const-generic boot and Erased engine adapter (Wave 5D-1)."],
 ]
 
 [[piece]]
@@ -1076,6 +1083,7 @@ grow = [
   [15, "Expose gestureNextDeadline across Android hybrid Rust FFI and JNI for long-press deadline scheduling (LLP 1215.003)."],
   [972, "Add Android hybrid ExactApp multi-window lifecycle, NavSnapshot restoration, WindowWaker auth-fence, zero-AAR foldable hinge bridge, optional entries delta tail, and per-column occlusion and Predictive Back (LLP 1212.003 D3)."],
   [539, "Add Android hybrid Table::Reorder delta encoding, JNI reorder exports, private RenderNode overlay, edge auto-scroll, and TalkBack reorder actions (LLP 1215.004)."],
+  [-215, "Delete interim/images/kernel fallback paths from android/hybrid and make CoreEngine unconditional (Wave 5D-1)."],
 ]
 
 [[piece]]
@@ -1136,6 +1144,7 @@ interface = "auth/door/src/lib.rs"
 ceiling = 1750
 grow = [
   [480, "Park bearer requests answered 401 or expired behind one ticketed refresh step without a scan while their engine admits them, give each one shared second chance that a duplicate answer, a cancel before or after it is handed out again, or a retirement ends, send each again once under a newer token whoever committed it, keep a completion landing under a held lease until the record reads, hand any refusal but invalid_grant a retryable failure for the requests of its turn, and keep an answer the store did not take for the next refresh (LLP 1146 D2, LLP 1172.009 E5, E15)."],
+  [9, "Show the door's own identity, drawn at random when it opens, and carry it on each capability the door hands out, so the door admits only its own capabilities and the account app.ts carrier binds each runtime to one door (LLP 1172.026.006 §8)."],
 ]
 
 [[piece]]

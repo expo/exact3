@@ -36,6 +36,13 @@ mod field;
 pub mod live_time;
 mod panels;
 pub use panels::{native_bar, tabs};
+#[cfg(not(exact_core_no_std))]
+mod queries;
+#[cfg(not(exact_core_no_std))]
+pub use queries::{
+    app_source_names, app_sources, back_guards_required, dialog_commands_required, has_app_sources,
+    never_wakes,
+};
 mod regions;
 mod sites;
 mod state;
@@ -763,9 +770,10 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             {
                 mapped("resources.host-fact-fields".into(), 1);
             }
-            if signature
-                .is_some_and(|s| (!sampled && Some(s.ty) != answer) || s.params.len != r.args.len)
-            {
+            if signature.is_some_and(|s| {
+                (!sampled && !answer.is_some_and(|a| exact_core_data::same_type(p, s.ty, a)))
+                    || s.params.len != r.args.len
+            }) {
                 mapped("resources.signature".into(), 1);
             }
             if !exact_core_data::stand_in_fits(p, r.ty) {

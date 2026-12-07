@@ -13,7 +13,7 @@ fn feed_builds_a_first_paint_before_its_reply() {
     let html = std::fs::read_to_string(options.out.join("index.html")).unwrap();
     assert!(html.contains("data-testid=\"count\">0</div>"));
     assert!(html.contains("function deliver("));
-    let mut engine = exact_engine_interim::Interim::new(&app.join("app.contract"), 1).unwrap();
+    let mut engine = support::core_engine::from_path(&app.join("app.contract"), 1).unwrap();
     let report = exact_engine_slice::run(&mut engine, &app).unwrap();
     assert!(report.failures().is_empty(), "{:?}", report.failures());
 }

@@ -19,16 +19,24 @@ pub struct AuthManifest {
 }
 
 impl Manifest {
-    /// The common web-target refusal for a manifest selecting native PKCE.
-    pub fn web_account_refusal(json: &serde_json::Value) -> Option<(&'static str, &'static str)> {
-        (json
+    /// The common web-target refusal for a manifest selecting native PKCE
+    /// without a valid web cookie session (`auth.web`, LLP 1172.009 E5).
+    pub fn web_account_refusal(json: &serde_json::Value) -> Option<(String, &'static str)> {
+        if json
             .pointer("/auth/kind")
             .and_then(serde_json::Value::as_str)
-            == Some("oauth2-pkce"))
-        .then_some((
-            "`auth`: account sign-in is not yet supported on the web target",
-            "Remove the account declaration or build for a native host",
-        ))
+            != Some("oauth2-pkce")
+        {
+            return None;
+        }
+        match web_auth(json) {
+            Ok(Some(_)) => None,
+            Ok(None) => Some((
+                "`auth`: account sign-in is not yet supported on the web target".into(),
+                WEB_FIX,
+            )),
+            Err(why) => Some((why, WEB_PATHS)),
+        }
     }
 
     /// The web target's refusal of `plan`, built from `input`: the manifest
@@ -50,18 +58,23 @@ impl Manifest {
         json: Option<&serde_json::Value>,
         input: &Path,
     ) -> Option<CompileError> {
-        const FIX: &str = "Remove the account declaration or build for a native host";
-        let message = match json.and_then(Self::web_account_refusal) {
-            Some((message, _)) => message.to_string(),
-            None => format!(
-                "`{}`: account sign-in is not yet supported on the web target",
-                plan.account_call()?
+        if json.is_some_and(|json| matches!(web_auth(json), Ok(Some(_)))) {
+            return None;
+        }
+        let (message, fix) = match json.and_then(Self::web_account_refusal) {
+            Some(refusal) => refusal,
+            None => (
+                format!(
+                    "`{}`: account sign-in is not yet supported on the web target",
+                    plan.account_call()?
+                ),
+                WEB_FIX,
             ),
         };
         Some(CompileError {
             pass: "target",
             id: "target-account-unsupported".into(),
-            message: format!("{message}. {FIX}"),
+            message: format!("{message}. {fix}"),
             span: Span::default(),
             file: Some(input.into()),
             related: Box::new([]),
@@ -81,6 +94,9 @@ impl Manifest {
             || (auth.len() == 1 && auth.get("scope").is_some_and(serde_json::Value::is_string))
         {
             return Ok(None);
+        }
+        if auth.remove("web").is_some() {
+            web_auth(&self.json)?;
         }
         let scopes = auth.remove("scopes");
         let mut string = |key: &str| match auth.remove(key) {
@@ -125,6 +141,80 @@ impl Manifest {
             secret,
         }))
     }
+}
+
+/// The web target's account sign-in, from `auth.web`: a same-origin cookie
+/// session a backend for the page sets `HttpOnly`, so no script on the page
+/// reads a token (LLP 1172.009 E5). Each path is on the page's own origin;
+/// `issuer` is the configured `auth.issuer`, which keys each account's
+/// partition and is the one other origin a sign-in may continue to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub struct WebAuth {
+    pub issuer: String,
+    pub session: String,
+    pub sign_in: String,
+    pub sign_out: String,
+}
+
+/// The fix for a web build of an account app without `auth.web`.
+pub const WEB_FIX: &str = "Add `auth.web` with kind `cookie-session` and same-origin `session`, `signIn` and `signOut` paths, remove the account declaration, or build for a native host";
+/// The fix for an `auth.web` path the web target refuses.
+pub const WEB_PATHS: &str =
+    "Give `auth.web` paths on the page's own origin, such as `/auth/session`";
+
+/// `auth.web` read from the manifest `json`: none when absent, or why it is
+/// refused. An endpoint on another origin, or under any scheme, is refused
+/// at build (P13): the session cookie is sent only to the page's origin.
+pub fn web_auth(json: &serde_json::Value) -> Result<Option<WebAuth>, String> {
+    let Some(web) = json.pointer("/auth/web") else {
+        return Ok(None);
+    };
+    let mut web = web
+        .as_object()
+        .ok_or("app.json auth.web must be an object")?
+        .clone();
+    let mut string = |key: &str| match web.remove(key) {
+        Some(serde_json::Value::String(text)) if !text.is_empty() => Ok(text),
+        _ => Err(format!("app.json auth.web.{key} needs a nonempty string")),
+    };
+    if string("kind")? != "cookie-session" {
+        return Err("app.json auth.web.kind must be `cookie-session`".into());
+    }
+    let mut path = |key: &str| {
+        let url = string(key)?;
+        if !same_origin_path(&url) {
+            return Err(format!("app.json auth.web.{key} needs a path on the page's own origin, such as `/auth/session`, without a scheme, host, `//`, `\\`, percent escape, `.` or `..` segment, or fragment"));
+        }
+        Ok(url)
+    };
+    let issuer = json
+        .pointer("/auth/issuer")
+        .and_then(serde_json::Value::as_str)
+        .filter(|issuer| endpoint_ok(issuer))
+        .ok_or("app.json auth.web needs auth.issuer, an absolute HTTPS URL (HTTP only for localhost, 127.0.0.1 or [::1])")?;
+    let auth = WebAuth {
+        issuer: issuer.into(),
+        session: path("session")?,
+        sign_in: path("signIn")?,
+        sign_out: path("signOut")?,
+    };
+    if let Some(key) = web.keys().next() {
+        return Err(format!(
+            "app.json auth.web has unknown key `{key}`; remove it"
+        ));
+    }
+    Ok(Some(auth))
+}
+
+/// A path the browser resolves against the page's own origin and no other.
+fn same_origin_path(url: &str) -> bool {
+    let path = url.split('?').next().unwrap_or_default();
+    url.starts_with('/')
+        && !url.starts_with("//")
+        && url_text_ok(url)
+        && !url.contains('%')
+        && path.split('/').skip(1).all(|s| !matches!(s, "." | ".."))
 }
 
 impl AuthManifest {

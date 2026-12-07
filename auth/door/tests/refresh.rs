@@ -594,6 +594,35 @@ fn a_second_answer_to_one_request_is_refused_and_it_is_sent_again_once() {
     assert_eq!(host.sent.len(), 2);
 }
 
+/// A 401 to one door's request, answered or cancelled through another device's door at the
+/// same generation and login, is refused there and leaves the request's one second chance,
+/// and its refresh, to its own door.
+#[test]
+fn a_capability_is_admitted_only_by_the_door_that_handed_it_out() {
+    let world = World::new();
+    let device = World::sharing(&world);
+    let mut beside = signed_in(&device);
+    let (mut host, work, reply) = refused_once(&world);
+    let capability = work.capability();
+    assert_ne!(capability.door_id(), beside.door.id());
+    let shown = (beside.door.generation(), beside.door.snapshot().generation);
+    assert_eq!((capability.generation(), capability.login()), shown);
+    let verdict = beside.door.deliver(capability, reply.clone());
+    assert_eq!(verdict, Verdict::StaleGeneration);
+    beside.door.cancel(capability);
+    let own = host.door.deliver(capability, reply);
+    assert_eq!(own, Verdict::Queued, "another door spent its second chance");
+    host.hold = false;
+    host.settle();
+    assert_eq!((host.refreshed, provider(&world).refreshes()), (1, 1));
+    assert_eq!(
+        bearers_sent(&host).len(),
+        2,
+        "one first send and one second chance"
+    );
+    assert_eq!(profiles(&mut host, 1), ["alice"]);
+}
+
 #[test]
 fn a_request_cancelled_or_retired_while_it_waits_is_never_sent() {
     // Cancelled by the host's carrier while it waits on the refresh.

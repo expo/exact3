@@ -297,6 +297,11 @@ function CreateTextureViewMip(r,s){
   const c={tag:39,name:'CreateTextureViewMip',handle:read0(r),texture:read0(r),base_mip:r.u32(),mip_count:r.u32()};
   s.frame.commands[s.index]=c;if(s.direct)s.command(c);else s.check(c);
 }
+function CreateAnisotropicSampler(r,s){
+  if(s.run&&!s.direct)return s.command(s.frame.commands[s.index]);
+  const c={tag:40,name:'CreateAnisotropicSampler',handle:read0(r),desc:read6(r),anisotropy:r.u8()};
+  s.frame.commands[s.index]=c;if(s.direct)s.command(c);else s.check(c);
+}
 const commandReaders=[];
 commandReaders[0]=CreateBuffer;
 commandReaders[1]=CreateTexture;
@@ -337,6 +342,7 @@ commandReaders[36]=DispatchWorkgroupsIndirect;
 commandReaders[37]=EndComputePass;
 commandReaders[38]=ReadBuffer;
 commandReaders[39]=CreateTextureViewMip;
+commandReaders[40]=CreateAnisotropicSampler;
 Object.freeze(commandReaders);
 export function readCommand(tag,r,s){const read=commandReaders[tag];if(!read)r.fail('unknown wire tag');return read(r,s); }
 export const frameMagic="EGPU",frameVersion=5;

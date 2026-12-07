@@ -12,8 +12,7 @@ fn products() -> PathBuf {
 }
 #[test]
 fn products_engine_steps() {
-    let mut engine =
-        exact_engine_interim::Interim::new(&products().join("app.contract"), 3).unwrap();
+    let mut engine = support::core_engine::from_path(&products().join("app.contract"), 3).unwrap();
     use exact_engine_api::{Engine, Reply, Verdict};
     // Both targets begin with the same server-known answer, before common observations.
     let manifest: serde_json::Value =

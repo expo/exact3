@@ -513,6 +513,7 @@ impl Session {
                     | CreateTexture(..)
                     | CreateTextureView(..)
                     | CreateSampler(..)
+                    | CreateAnisotropicSampler(..)
                     | CreateShaderModule(..)
                     | CreateBindGroupLayout(..)
                     | CreateBindGroup { .. }

@@ -1,7 +1,7 @@
 //! A plan without an account partition links no account code (P9): no crate a host links for
 //! one reaches the account link, the sign-in flow or the credential store through its normal
 //! dependencies. The probe reads each manifest's path dependencies, the only way a workspace
-//! crate links another.
+//! crate links another. The account link in turn names none of the crates that run `app.ts`.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -137,4 +137,76 @@ fn seeded_an_apple_session_that_links_the_sign_in_unit_is_seen() {
         linked,
         ["exact-apple-auth", "exact-auth-oauth", "exact-secrets"]
     );
+}
+
+/// The crates that carry `app.ts` to ibex3, which the account link never links (P9).
+const MODULE_CRATES: [&str; 4] = [
+    "exact-js-ibex",
+    "exact-js-ibex-compile",
+    "exact-js-ts-build",
+    "exact-engine-js-carrier",
+];
+
+/// Every module crate `manifest` names as a dependency, in any section and any form: `name =
+/// …`, `name.workspace = true` or a `[….name]` table.
+fn module_crates(manifest: &str) -> Vec<&'static str> {
+    let key = |line: &str| match line.trim().strip_prefix('[') {
+        Some(table) => table
+            .trim_end_matches(']')
+            .rsplit('.')
+            .next()
+            .map(str::to_owned),
+        None => line.split_once('=').map(|(name, _)| name.to_owned()),
+    };
+    let names: Vec<String> = manifest
+        .lines()
+        .filter_map(key)
+        .map(|name| {
+            name.trim()
+                .split('.')
+                .next()
+                .unwrap_or("")
+                .trim_matches(['"', '\''])
+                .to_owned()
+        })
+        .collect();
+    MODULE_CRATES
+        .into_iter()
+        .filter(|module| names.iter().any(|name| name == module))
+        .collect()
+}
+
+fn door_manifest() -> String {
+    std::fs::read_to_string(root().join("auth/door/Cargo.toml")).unwrap()
+}
+
+#[test]
+fn the_account_link_links_no_module_runtime() {
+    assert_eq!(module_crates(&door_manifest()), Vec::<&str>::new());
+}
+
+#[test]
+fn seeded_account_link_with_a_module_runtime_is_refused() {
+    let manifest = door_manifest();
+    assert_eq!(manifest.matches("[dependencies]\n").count(), 1);
+    for (line, linked) in [
+        (
+            "exact-js-ibex = { path = \"../../js/ibex\" }",
+            "exact-js-ibex",
+        ),
+        ("exact-js-ibex.workspace = true", "exact-js-ibex"),
+        ("exact-js-ts-build.workspace = true", "exact-js-ts-build"),
+        ("'exact-js-ibex' = { workspace = true }", "exact-js-ibex"),
+        (
+            "\"exact-js-ibex-compile\" = { path = \"../../js/ibex-compile\" }",
+            "exact-js-ibex-compile",
+        ),
+        (
+            "[dependencies.exact-engine-js-carrier]\npath = \"../../engine/js-carrier\"",
+            "exact-engine-js-carrier",
+        ),
+    ] {
+        let seeded = manifest.replace("[dependencies]\n", &format!("[dependencies]\n{line}\n"));
+        assert_eq!(module_crates(&seeded), [linked], "{line}");
+    }
 }

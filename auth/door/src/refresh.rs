@@ -308,9 +308,9 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
 
     /// The host's carrier stopped carrying `capability`'s request: it is not sent again,
     /// whether it waits on a refresh or was handed out again already, and a later answer to
-    /// it is refused.
+    /// it is refused. A capability another door handed out cancels nothing here.
     pub fn cancel(&mut self, capability: &DoorCapability) {
-        let Some(resend) = &capability.resend else {
+        let (Some(resend), true) = (&capability.resend, capability.door == self.id) else {
             return;
         };
         if resend.state.fetch_or(CANCELLED, SeqCst) == PARKED {

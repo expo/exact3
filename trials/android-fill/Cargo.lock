@@ -22,9 +22,10 @@ name = "android-fill"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
  "exact-engine-api",
- "exact-engine-interim",
  "exact-kernel",
+ "exact-plan",
  "exact-scene",
  "libc",
  "serde",
@@ -279,6 +280,138 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-core"
+version = "0.1.0"
+dependencies = [
+ "exact-kernel",
+]
+
+[[package]]
+name = "exact-core-data"
+version = "0.1.0"
+dependencies = [
+ "exact-core",
+ "exact-core-eval",
+ "exact-num",
+ "exact-plan",
+]
+
+[[package]]
+name = "exact-core-engine"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core",
+ "exact-core-link",
+ "exact-core-plan",
+ "exact-engine-api",
+ "exact-engine-host",
+ "exact-kernel",
+ "exact-location",
+ "exact-num",
+ "exact-plan",
+ "exact-route",
+ "exact-scene",
+ "exact-textflow",
+ "libm",
+ "serde_json",
+]
+
+[[package]]
+name = "exact-core-eval"
+version = "0.1.0"
+dependencies = [
+ "exact-core",
+ "exact-core-route",
+ "exact-motion",
+ "exact-num",
+ "exact-plan",
+ "exact-route",
+ "exact-stdlib",
+ "libm",
+]
+
+[[package]]
+name = "exact-core-fetch"
+version = "0.1.0"
+dependencies = [
+ "exact-core",
+ "exact-core-data",
+ "exact-core-http",
+ "exact-js-value",
+ "exact-num",
+ "exact-plan",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "exact-core-http"
+version = "0.1.0"
+dependencies = [
+ "exact-core",
+]
+
+[[package]]
+name = "exact-core-layout"
+version = "0.1.0"
+dependencies = [
+ "exact-core",
+ "exact-layout",
+ "exact-layout-block",
+ "exact-layout-flex",
+ "exact-layout-grid",
+]
+
+[[package]]
+name = "exact-core-link"
+version = "0.1.0"
+dependencies = [
+ "exact-core",
+ "exact-core-eval",
+ "exact-core-fetch",
+ "exact-core-layout",
+ "exact-core-plan",
+ "exact-kernel",
+ "exact-plan",
+ "exact-runner",
+]
+
+[[package]]
+name = "exact-core-plan"
+version = "0.1.0"
+dependencies = [
+ "exact-core",
+ "exact-core-data",
+ "exact-core-eval",
+ "exact-core-regions",
+ "exact-kernel",
+ "exact-num",
+ "exact-plan",
+ "exact-scene",
+ "libm",
+ "serde_json",
+]
+
+[[package]]
+name = "exact-core-regions"
+version = "0.1.0"
+dependencies = [
+ "exact-core",
+ "exact-core-eval",
+ "exact-num",
+ "exact-plan",
+]
+
+[[package]]
+name = "exact-core-route"
+version = "0.1.0"
+dependencies = [
+ "exact-plan",
+ "exact-route",
+]
+
+[[package]]
 name = "exact-engine-api"
 version = "0.1.0"
 dependencies = [
@@ -297,26 +430,6 @@ dependencies = [
  "exact-location",
  "exact-plan",
  "exact-scene",
-]
-
-[[package]]
-name = "exact-engine-interim"
-version = "0.1.0"
-dependencies = [
- "contract",
- "contract-lower",
- "contract-syntax",
- "exact-engine-api",
- "exact-engine-host",
- "exact-forma",
- "exact-kernel",
- "exact-location",
- "exact-model",
- "exact-plan",
- "exact-route",
- "exact-runner",
- "exact-scene",
- "serde_json",
 ]
 
 [[package]]
@@ -376,6 +489,49 @@ dependencies = [
  "sha2",
  "smol_str",
  "taffy",
+]
+
+[[package]]
+name = "exact-layout"
+version = "0.1.0"
+dependencies = [
+ "exact-layout-unit",
+ "hashbrown 0.15.5",
+ "libm",
+]
+
+[[package]]
+name = "exact-layout-block"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+ "exact-text",
+]
+
+[[package]]
+name = "exact-layout-flex"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-block",
+ "exact-layout-unit",
+ "libm",
+]
+
+[[package]]
+name = "exact-layout-grid"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+]
+
+[[package]]
+name = "exact-layout-unit"
+version = "0.1.0"
+dependencies = [
+ "libm",
 ]
 
 [[package]]
@@ -486,6 +642,20 @@ name = "exact-svg-filter"
 version = "0.1.0"
 
 [[package]]
+name = "exact-text"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+ "exact-text-tables",
+ "libm",
+]
+
+[[package]]
+name = "exact-text-tables"
+version = "0.1.0"
+
+[[package]]
 name = "exact-textflow"
 version = "0.1.0"
 dependencies = [
@@ -498,6 +668,12 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+
+[[package]]
+name = "foldhash"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
 
 [[package]]
 name = "form_urlencoded"
@@ -523,6 +699,15 @@ name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
+
+[[package]]
+name = "hashbrown"
+version = "0.15.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
+dependencies = [
+ "foldhash",
+]
 
 [[package]]
 name = "hashbrown"
@@ -710,7 +895,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
- "hashbrown",
+ "hashbrown 0.17.2",
 ]
 
 [[package]]
@@ -795,7 +980,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9aa4f6ef44f0524537e718a3951e95ca7a8ba2bea672a81c52f1366354edb9b"
 dependencies = [
  "allocator-api2",
- "hashbrown",
+ "hashbrown 0.17.2",
  "oxc_data_structures",
  "rustc-hash",
 ]
@@ -959,7 +1144,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "715ee1d0b6ec3aae7688b5a70bd72fd8fc67b3c489f8db670efcb970b5ea3e6a"
 dependencies = [
  "compact_str",
- "hashbrown",
+ "hashbrown 0.17.2",
  "oxc_allocator",
  "oxc_estree",
 ]

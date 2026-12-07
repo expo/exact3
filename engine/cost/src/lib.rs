@@ -1,5 +1,4 @@
 use exact_engine_api::*;
-use exact_engine_interim::{Interim, Links, DEFAULT_VIEWPORT};
 use exact_scene::Snapshot;
 use serde_json::{json, Value};
 #[cfg(test)]
@@ -301,8 +300,19 @@ pub fn run_with<E: Engine>(mut e: E, n: usize, turn: usize, blocked: bool) -> Sa
     sample.url = e.url();
     sample
 }
-pub fn interim(plan: &[u8]) -> Interim {
-    Interim::from_plan(plan, 7, Box::new(Font), DEFAULT_VIEWPORT, Links::ALL).unwrap()
+#[cfg(test)]
+pub(crate) fn core_engine(plan: &[u8]) -> exact_core_engine::CoreEngine {
+    let plan = exact_plan::Plan::decode(plan).unwrap();
+    exact_core_engine::CoreEngine::new(
+        &plan,
+        7,
+        exact_core_engine::HostInputs {
+            viewport: DEFAULT_VIEWPORT,
+            platform: Box::new(Font),
+            column: exact_kernel::style::metrics::column(),
+        },
+    )
+    .unwrap()
 }
 pub fn same(a: &Sample, b: &Sample) -> Result<(), String> {
     if a.frames != b.frames || a.texts != b.texts || a.url != b.url {

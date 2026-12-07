@@ -472,7 +472,7 @@ pub fn command_kind(c: &Command) -> &'static str {
         CreateBuffer(..) => "buffer",
         CreateTexture(..) => "texture",
         CreateTextureView(..) => "view",
-        CreateSampler(..) => "sampler",
+        CreateSampler(..) | CreateAnisotropicSampler(..) => "sampler",
         CreateShaderModule(..) => "source",
         CreateBakedShaderModule(..) => "baked",
         CreateBindGroupLayout(..) => "group layout",

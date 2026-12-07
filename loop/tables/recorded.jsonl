@@ -1298,6 +1298,7 @@
 {"command":"cargo test -p exact-sdui-host","seconds":0.177,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-sdui-wire -p exact-sdui-server -- --skip sdui_demo_runs_all_three_routes_live_in_chromium","seconds":1.676,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-sdui-server --test sdui_demo_e2e","seconds":2.727,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"prepare: bun install --frozen-lockfile && env CARGO_INCREMENTAL=0 cargo test --locked -p exact-static-web --test account_admission --no-run\ncheck: CHROME_NO_SANDBOX=1 bun test web/tests/auth-cookie-opfs.test.mjs --test-name-pattern '^(?!webkit )'","seconds":142.0,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test -p exact-apple-auth --test host -- --ignored","seconds":15.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-apple-auth","seconds":0.25,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-apple-tool --test sign_in -- --ignored --nocapture","seconds":120.0,"build_seconds":0.0,"evidence":"apportioned"}

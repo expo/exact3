@@ -7,9 +7,10 @@ edition = "2021"
 publish = false
 
 [dependencies]
+exact-core-engine = { path = "../../engine/core-engine" }
 exact-engine-api = { path = "../../engine/api" }
-exact-engine-interim = { path = "../../engine/interim" }
 exact-kernel = { path = "../../kernel" }
+exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
@@ -33,9 +34,11 @@ strip = true
 [profile.release.build-override]
 strip = false
 
-[profile.release.package.exact-kernel]
+[profile.release.package.exact-core]
 opt-level = 3
-[profile.release.package.exact-runner]
+[profile.release.package.exact-core-plan]
+opt-level = 3
+[profile.release.package.exact-kernel]
 opt-level = 3
 [profile.release.package.taffy]
 opt-level = 3

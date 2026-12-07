@@ -758,11 +758,38 @@ fn cases(t: &mut Trace, s: &Scenario) {
 }
 
 fn retired_callback(s: &Scenario) -> exact_engine_api::Verdict {
+    use exact_core_engine::{CoreEngine, HostInputs};
     use exact_engine_api::*;
+    struct Mono;
+    impl StyledPlatform for Mono {
+        fn measure(&self, r: &Measurement<'_>) -> Metrics {
+            let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
+            let size = r.runs[0].style.font_size;
+            Metrics {
+                width: len as f32 * size / 2.,
+                height: size,
+                baseline: size * 0.8,
+            }
+        }
+    }
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("app.contract");
     std::fs::write(&path, saves_product::source(s)).unwrap();
-    let mut e = exact_engine_interim::Interim::new(&path, 1).unwrap();
+    let plan = contract::compile_path(&path).unwrap();
+    let mut e = CoreEngine::new(
+        plan,
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Mono),
+            column: exact_kernel::style::metrics::column(),
+        },
+    )
+    .unwrap();
     e.open("/").unwrap();
     let first = e.take_work().remove(0);
     let response = |body| Reply::Response {

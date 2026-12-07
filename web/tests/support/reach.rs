@@ -233,9 +233,19 @@ fn journey_state<D: exact_runner::DataSource>(r: &Runner<D>) -> String {
 }
 #[test]
 fn reach_served_journey_cases() {
+    struct Declared;
+    impl exact_runner::DataSource for Declared {
+        fn query(
+            &mut self,
+            name: &str,
+            _: &[exact_plan::Value],
+        ) -> Result<exact_plan::Value, exact_runner::DataError> {
+            Err(exact_runner::DataError::UnknownSource(name.into()))
+        }
+    }
     let mut r = Runner::boot(
         contract::compile(REACH).unwrap(),
-        exact_engine_interim::Declared,
+        Declared,
         exact_kernel::Kernel::with_monospace(),
         Default::default(),
         "/",

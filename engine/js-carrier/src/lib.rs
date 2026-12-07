@@ -12,11 +12,13 @@ use exact_session::{AppCarriers, Hosts, Started};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+mod account;
 mod deadline;
+pub use account::{AccountJsCarrier, Scope};
 use deadline::Deadline;
 
 #[derive(Clone)]
@@ -41,6 +43,27 @@ impl Default for Options {
     }
 }
 
+impl Options {
+    /// Refuse options an app.ts runtime cannot run under.
+    pub(crate) fn admit(&self) -> Result<(), String> {
+        if self.config.runaway_timeout_ms == 0 {
+            return Err("app.ts requires a runaway backstop. Set a positive timeout.".into());
+        }
+        if self.bundle_timeout.is_zero() {
+            return Err("app.ts requires a bundle deadline. Set a positive bundle timeout.".into());
+        }
+        if self.mode == BuildMode::Release
+            && !(self.config.freeze_intrinsics && self.config.disable_eval)
+        {
+            return Err(
+                "app.ts release requires freeze_intrinsics and disable_eval. Enable both options."
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Counts {
     #[cfg(debug_assertions)]
@@ -54,6 +77,8 @@ pub struct Work {
     pub joined: usize,
     pub bundles: usize,
     pub runtimes: usize,
+    /// Answers an account carrier did not deliver: their login had ended.
+    pub dropped: usize,
     pub asked: usize,
     pub invoked: usize,
     pub answered: usize,
@@ -65,7 +90,7 @@ impl Counts {
         *self.work.lock().unwrap()
     }
 
-    fn count(&self, changed: impl FnOnce(&mut Work)) {
+    pub(crate) fn count(&self, changed: impl FnOnce(&mut Work)) {
         changed(&mut self.work.lock().unwrap());
     }
 }
@@ -134,20 +159,20 @@ impl Carrier {
         hear: Arc<dyn Fn(Heard) + Send + Sync>,
         lost: impl FnOnce(String) + Send + 'static,
     ) -> Result<Self, String> {
-        if options.config.runaway_timeout_ms == 0 {
-            return Err("app.ts requires a runaway backstop. Set a positive timeout.".into());
-        }
-        if options.bundle_timeout.is_zero() {
-            return Err("app.ts requires a bundle deadline. Set a positive bundle timeout.".into());
-        }
-        if options.mode == BuildMode::Release
-            && !(options.config.freeze_intrinsics && options.config.disable_eval)
-        {
-            return Err(
-                "app.ts release requires freeze_intrinsics and disable_eval. Enable both options."
-                    .into(),
-            );
-        }
+        Self::spawn(app, plan, options, Arc::default(), hear, lost)
+    }
+
+    /// [`Carrier::start`], its runtime made from the bytecode `compiled` holds, built by the
+    /// first runtime that needs it.
+    pub(crate) fn spawn(
+        app: &Path,
+        plan: Vec<u8>,
+        options: Options,
+        compiled: Shared,
+        hear: Arc<dyn Fn(Heard) + Send + Sync>,
+        lost: impl FnOnce(String) + Send + 'static,
+    ) -> Result<Self, String> {
+        options.admit()?;
         let app = app.to_owned();
         let (send, receive) = mpsc::channel::<Asked>();
         let closing = Arc::new(AtomicBool::new(false));
@@ -163,8 +188,9 @@ impl Carrier {
                         break;
                     }
                     let outcome = catch_unwind(AssertUnwindSafe(|| {
-                        let ready = execution
-                            .get_or_insert_with(|| Execution::prepare(&app, &plan, &options));
+                        let ready = execution.get_or_insert_with(|| {
+                            Execution::prepare(&app, &plan, &options, &compiled)
+                        });
                         if stopping.load(Ordering::Acquire) {
                             return;
                         }
@@ -209,9 +235,17 @@ impl Carrier {
         self.counts.count(|work| work.asked += 1);
         Ok(())
     }
+
+    /// Close the channel and hand back the module thread, unjoined: it ends once the call it
+    /// is running returns, and runs none after it.
+    pub(crate) fn close(&mut self) -> Option<JoinHandle<()>> {
+        self.closing.store(true, Ordering::Release);
+        drop(self.send.take());
+        self.thread.take()
+    }
 }
 
-enum BuildFailure {
+pub(crate) enum BuildFailure {
     Deadline(Duration),
     Invalid(String),
 }
@@ -234,11 +268,8 @@ impl BuildFailure {
 
 impl Drop for Carrier {
     fn drop(&mut self) {
-        self.closing.store(true, Ordering::Release);
-        drop(self.send.take());
         if let Some(thread) = self
-            .thread
-            .take()
+            .close()
             .filter(|worker| worker.thread().id() != thread::current().id())
         {
             let _ = thread.join();
@@ -248,22 +279,18 @@ impl Drop for Carrier {
     }
 }
 
-struct Execution {
-    carrier: IbexAppCarrier,
+/// The bytecode compiled from `app.ts` against the plan: immutable bytes, which many runtimes
+/// may run.
+pub(crate) struct Compiled {
+    plan: Plan,
+    bytecode: Vec<u8>,
 }
 
-impl Execution {
-    fn prepare(app: &Path, plan: &[u8], options: &Options) -> Result<Self, BuildFailure> {
-        #[cfg(debug_assertions)]
-        options.counts.count(|work| work.bundles += 1);
-        let deadline = Deadline::new(options.bundle_timeout);
-        let result = Self::build(app, plan, options, &deadline);
-        if deadline.expired() {
-            return Err(BuildFailure::Deadline(options.bundle_timeout));
-        }
-        result.map_err(BuildFailure::Invalid)
-    }
+/// The slot the runtimes of one carrier share: empty until a build succeeds. A failed build
+/// leaves it empty, so the next runtime builds again.
+pub(crate) type Shared = Arc<Mutex<Option<Compiled>>>;
 
+impl Compiled {
     fn build(
         app: &Path,
         plan: &[u8],
@@ -307,7 +334,79 @@ impl Execution {
             .map_err(|why| why.to_string())?;
         let bytecode = compile_bundle("app.bundle.mjs", &input, bundle.manifest.export_range)
             .map_err(|why| why.to_string())?;
-        let carrier = IbexAppCarrier::from_plan(plan, bytecode.bytes, options.config.clone())?;
+        Ok(Self {
+            plan,
+            bytecode: bytecode.bytes,
+        })
+    }
+}
+
+struct Execution {
+    carrier: IbexAppCarrier,
+}
+
+impl Execution {
+    /// A fresh runtime over the bytecode `compiled` holds. While it holds none, this runtime
+    /// builds it and opens over it within the bundle deadline, and keeps it only when both
+    /// succeed within it.
+    fn prepare(
+        app: &Path,
+        plan: &[u8],
+        options: &Options,
+        compiled: &Mutex<Option<Compiled>>,
+    ) -> Result<Self, BuildFailure> {
+        Self::prepare_with(app, plan, options, compiled, |_| {}, Self::keep)
+    }
+
+    fn prepare_with(
+        app: &Path,
+        plan: &[u8],
+        options: &Options,
+        compiled: &Mutex<Option<Compiled>>,
+        after_open: impl FnOnce(&mut Deadline),
+        keep: fn(
+            &mut Option<Compiled>,
+            Result<(Self, Compiled), String>,
+            bool,
+            Duration,
+        ) -> Result<Self, BuildFailure>,
+    ) -> Result<Self, BuildFailure> {
+        let mut held = compiled.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(compiled) = held.as_ref() {
+            return Self::open(compiled, options).map_err(BuildFailure::Invalid);
+        }
+        #[cfg(debug_assertions)]
+        options.counts.count(|work| work.bundles += 1);
+        let mut deadline = Deadline::new(options.bundle_timeout);
+        let built = Compiled::build(app, plan, options, &deadline)
+            .and_then(|compiled| Ok((Self::open(&compiled, options)?, compiled)));
+        after_open(&mut deadline);
+        keep(&mut held, built, deadline.expired(), options.bundle_timeout)
+    }
+
+    /// Keep what was `built` in `held` only when it was built and opened before its deadline
+    /// had `expired`: a build over its deadline is refused and not kept.
+    fn keep(
+        held: &mut Option<Compiled>,
+        built: Result<(Self, Compiled), String>,
+        expired: bool,
+        limit: Duration,
+    ) -> Result<Self, BuildFailure> {
+        if expired {
+            return Err(BuildFailure::Deadline(limit));
+        }
+        let (execution, compiled) = built.map_err(BuildFailure::Invalid)?;
+        *held = Some(compiled);
+        Ok(execution)
+    }
+
+    /// A runtime of its own over `compiled`: nothing another runtime ran is in its heap.
+    fn open(compiled: &Compiled, options: &Options) -> Result<Self, String> {
+        let carrier = IbexAppCarrier::from_plan(
+            compiled.plan.clone(),
+            compiled.bytecode.clone(),
+            options.config.clone(),
+        )?;
         #[cfg(debug_assertions)]
         let carrier = {
             let mut carrier = carrier;
@@ -350,41 +449,4 @@ impl Execution {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn native_bundle_selects_app_exports_beside_host_account_sources() {
-        if Tools::resolve().is_err() {
-            return;
-        }
-        let app = tempfile::tempdir().unwrap();
-        std::fs::write(
-            app.path().join("app.ts"),
-            "export const appSource = () => ({state: 'local'});\n",
-        )
-        .unwrap();
-        let plan = contract::compile(
-            "shape Account\n  state: string\ncomponent App\n  resource account = exactAccount() as shape Account\n  resource own = appSource() as shape Account\n  view\n    text account.state + own.state\n",
-        )
-        .unwrap()
-        .encode();
-        for mode in [
-            BuildMode::Release,
-            BuildMode::Development {
-                skip_typecheck: false,
-            },
-        ] {
-            let options = Options {
-                mode,
-                ..Options::default()
-            };
-            let deadline = Deadline::new(options.bundle_timeout);
-            let execution = Execution::build(app.path(), &plan, &options, &deadline).unwrap();
-            assert_eq!(
-                execution.carrier.source_names().collect::<Vec<_>>(),
-                ["appSource"]
-            );
-        }
-    }
-}
+mod tests;

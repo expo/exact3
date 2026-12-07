@@ -1421,6 +1421,7 @@ fn work(n: usize, repeated: bool) -> Result<(), String> {
         asked: n,
         invoked: n,
         answered: n,
+        dropped: 0,
     };
     if actual != bound {
         return Err(format!(

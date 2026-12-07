@@ -1,4 +1,4 @@
-use exact_engine_api::{Metrics, Platform};
+use exact_engine_api::{Measurement, Metrics, Platform, StyledPlatform};
 use std::{cell::Cell, rc::Rc};
 
 /// Pin the current thread to one CPU core. Supported on Linux and Android via
@@ -240,6 +240,18 @@ impl Platform for StandInFont {
             height: size * lines,
             baseline: size * 0.8,
         }
+    }
+}
+
+impl StyledPlatform for StandInFont {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let width = match r.width {
+            exact_scene::text::AxisOffer::Definite(w) => w,
+            exact_scene::text::AxisOffer::MinContent => 0.,
+            exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
+        };
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        Platform::measure(self, &text, r.runs[0].style.font_size, width)
     }
 }
 

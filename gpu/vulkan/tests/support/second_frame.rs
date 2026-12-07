@@ -52,7 +52,9 @@ fn frame(slot: u32, upload: bool) -> Frame {
             Command::CreateBuffer(h, _) => Some((Kind::Buffer, erase(h))),
             Command::CreateTexture(h, _) => Some((Kind::Texture, erase(h))),
             Command::CreateTextureView(h, _) => Some((Kind::TextureView, erase(h))),
-            Command::CreateSampler(h, _) => Some((Kind::Sampler, erase(h))),
+            Command::CreateSampler(h, _) | Command::CreateAnisotropicSampler(h, _, _) => {
+                Some((Kind::Sampler, erase(h)))
+            }
             Command::CreateBindGroupLayout(h, _) => Some((Kind::BindGroupLayout, erase(h))),
             Command::CreateBindGroup(h, _, _) => Some((Kind::BindGroup, erase(h))),
             Command::CreatePipelineLayout(h, _) => Some((Kind::PipelineLayout, erase(h))),

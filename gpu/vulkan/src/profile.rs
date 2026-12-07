@@ -43,6 +43,8 @@ pub struct Profile {
     pub display_timing: bool,
     pub independent_blend: bool,
     pub indirect_first_instance: bool,
+    pub sampler_anisotropy: bool,
+    pub max_sampler_anisotropy: u8,
     pub sample_count_two: bool,
     /// `fullDrawIndexUint32`: without it an index value above 2^24 - 1 is out of range.
     pub full_draw_index: bool,
@@ -102,6 +104,14 @@ impl Profile {
                 && has(khr::swapchain::NAME),
             independent_blend: features.core.independent_blend != vk::FALSE,
             indirect_first_instance: features.core.draw_indirect_first_instance != vk::FALSE,
+            sampler_anisotropy: features.core.sampler_anisotropy != vk::FALSE,
+            max_sampler_anisotropy: if features.core.sampler_anisotropy != vk::FALSE
+                && limits.max_sampler_anisotropy.is_finite()
+            {
+                limits.max_sampler_anisotropy.clamp(1.0, 16.0) as u8
+            } else {
+                1
+            },
             full_draw_index: features.core.full_draw_index_uint32 != vk::FALSE,
             sample_count_two: (limits.framebuffer_color_sample_counts
                 & limits.framebuffer_depth_sample_counts)
@@ -158,6 +168,16 @@ impl Profile {
             names.push(google::display_timing::NAME);
         }
         names
+    }
+
+    /// Clamps a validated sampler anisotropy (`1..=16`) to what this device supports,
+    /// matching WebGPU/`wgpu`/Metal clamp semantics while keeping `VkSamplerCreateInfo` valid.
+    pub(super) fn clamp_anisotropy(self, requested: u8) -> u8 {
+        if self.sampler_anisotropy {
+            requested.min(self.max_sampler_anisotropy).max(1)
+        } else {
+            1
+        }
     }
 
     pub(super) fn grant(self, requested: Capabilities) -> Result<(), String> {
@@ -217,4 +237,49 @@ pub(super) struct Features {
     pub vertices: vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT<'static>,
     pub maintenance: vk::PhysicalDeviceMaintenance5FeaturesKHR<'static>,
     pub robustness: vk::PhysicalDeviceRobustness2FeaturesEXT<'static>,
+}
+
+#[cfg(test)]
+mod anisotropy_tests {
+    use super::*;
+
+    fn profile_with(enabled: bool, max_aniso: f32) -> Profile {
+        let mut features = Features::default();
+        features.core.robust_buffer_access = vk::TRUE;
+        features.core.sampler_anisotropy = if enabled { vk::TRUE } else { vk::FALSE };
+        let limits = vk::PhysicalDeviceLimits {
+            max_sampler_anisotropy: max_aniso,
+            ..Default::default()
+        };
+        Profile::select::<crate::presentation_mode::Plain>(
+            vk::API_VERSION_1_3,
+            &features,
+            |_| false,
+            &limits,
+            None,
+        )
+        .expect("Vulkan 1.3 profile selects")
+    }
+
+    #[test]
+    fn sampler_anisotropy_clamps_to_device_support_and_handles_nan() {
+        let off = profile_with(false, 16.0);
+        assert!(!off.sampler_anisotropy);
+        assert_eq!(off.max_sampler_anisotropy, 1);
+        assert_eq!(off.clamp_anisotropy(8), 1);
+
+        let cap4 = profile_with(true, 4.0);
+        assert!(cap4.sampler_anisotropy);
+        assert_eq!(cap4.max_sampler_anisotropy, 4);
+        assert_eq!(cap4.clamp_anisotropy(16), 4);
+        assert_eq!(cap4.clamp_anisotropy(2), 2);
+
+        let cap16 = profile_with(true, 32.0);
+        assert_eq!(cap16.max_sampler_anisotropy, 16);
+        assert_eq!(cap16.clamp_anisotropy(16), 16);
+
+        let nan = profile_with(true, f32::NAN);
+        assert_eq!(nan.max_sampler_anisotropy, 1);
+        assert_eq!(nan.clamp_anisotropy(8), 1);
+    }
 }

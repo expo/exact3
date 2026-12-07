@@ -366,6 +366,100 @@ fn pkce_manifest_matches_the_browser_corpus() {
     }
 }
 
+/// `auth.web` admits only paths on the page's own origin (LLP 1172.009 E5): another origin, a
+/// scheme, a protocol-relative or relative URL, a dot segment, an escape or a fragment is
+/// refused when the manifest is read, for every endpoint.
+#[test]
+fn web_cookie_session_admits_only_same_origin_paths() {
+    let cases: Vec<(bool, String)> =
+        serde_json::from_str(include_str!("fixtures/account/web-cases.json")).unwrap();
+    let web = serde_json::json!({
+        "kind": "cookie-session",
+        "session": "/auth/session",
+        "signIn": "/auth/sign-in",
+        "signOut": "/auth/sign-out"
+    });
+    for (valid, url) in cases {
+        for key in ["session", "signIn", "signOut"] {
+            let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+            manifest["auth"]["web"] = web.clone();
+            manifest["auth"]["web"][key] = url.clone().into();
+            let app = App::new("web-cookie", SOURCE, Some(&manifest.to_string()));
+            let read = Manifest::read(&app.0).and_then(|m| m.auth().map(|_| m));
+            let refusal = Manifest::web_account_refusal(&manifest);
+            if valid {
+                read.unwrap();
+                assert_eq!(refusal, None, "{key}: {url}");
+                let web = contract::web_auth(&manifest).unwrap().unwrap();
+                assert!([web.session, web.sign_in, web.sign_out].contains(&url));
+            } else {
+                let why = read.unwrap_err();
+                assert!(why.contains(key), "{key}: {url}: {why}");
+                assert!(
+                    refusal.is_some_and(|(why, _)| why.contains(key)),
+                    "{key}: {url}"
+                );
+            }
+        }
+    }
+}
+
+/// Native PKCE without `auth.web` stays refused on the web, and `auth.web` needs its kind,
+/// its three paths and nothing else, beside a valid `auth.issuer`.
+#[test]
+fn web_cookie_session_needs_its_kind_and_paths() {
+    let manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+    let (message, fix) = Manifest::web_account_refusal(&manifest).unwrap();
+    assert!(message.contains("account sign-in is not yet supported on the web target"));
+    assert!(
+        fix.contains("auth.web") && fix.contains("native host"),
+        "{fix}"
+    );
+    let web = serde_json::json!({
+        "kind": "cookie-session",
+        "session": "/auth/session",
+        "signIn": "/auth/sign-in",
+        "signOut": "/auth/sign-out"
+    });
+    for (edit, refused) in [
+        ("kind", Some(serde_json::json!("oauth2-pkce"))),
+        ("signOut", None),
+        ("extra", Some(serde_json::json!("/x"))),
+    ] {
+        let mut manifest = manifest.clone();
+        manifest["auth"]["web"] = web.clone();
+        match refused {
+            Some(value) => manifest["auth"]["web"][edit] = value,
+            None => {
+                manifest["auth"]["web"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(edit);
+            }
+        }
+        let why = contract::web_auth(&manifest).unwrap_err();
+        assert!(why.contains(edit), "{edit}: {why}");
+        assert!(Manifest::web_account_refusal(&manifest).is_some(), "{edit}");
+    }
+    // The configured issuer keys each account's partition and is the one other origin a
+    // sign-in may continue to, so `auth.web` needs a valid one.
+    let mut with_web = manifest.clone();
+    with_web["auth"]["web"] = web;
+    assert_eq!(
+        contract::web_auth(&with_web).unwrap().unwrap().issuer,
+        "http://127.0.0.1:8787"
+    );
+    for issuer in [
+        serde_json::json!(null),
+        serde_json::json!("http://issuer.example"),
+    ] {
+        let mut manifest = with_web.clone();
+        manifest["auth"]["issuer"] = issuer;
+        let why = contract::web_auth(&manifest).unwrap_err();
+        assert!(why.contains("auth.issuer"), "{why}");
+    }
+}
+
 #[test]
 fn both_loopback_issue_hosts_admit_a_port() {
     let fixture = repository().join("contract/tests/fixtures/account/app.contract");

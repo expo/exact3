@@ -31,6 +31,12 @@ pub struct Viewport {
     pub height: f32,
     pub font: f32,
 }
+/// Default phone viewport used by hostless tests and cost harnesses.
+pub const DEFAULT_VIEWPORT: Viewport = Viewport {
+    width: 390.,
+    height: 844.,
+    font: 17.,
+};
 /// What only the platform can answer, asked synchronously during layout and only within a
 /// call the host made.
 pub trait Platform {

@@ -15,11 +15,15 @@ delivery = ["exact-android-session/delivery"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 exact-android-session = { path = "../session" }
-exact-engine-interim = { path = "../../engine/interim" }
+exact-core = { path = "../../engine/core" }
+exact-core-engine = { path = "../../engine/core-engine" }
+exact-core-eval = { path = "../../engine/core-eval" }
+exact-core-fetch = { path = "../../engine/core-fetch" }
+exact-core-layout = { path = "../../engine/core-layout" }
+exact-core-plan = { path = "../../engine/core-plan" }
 
 [build-dependencies]
-exact-engine-interim = { path = "../../engine/interim" }
-exact-kernel = { path = "../../kernel" }
-exact-motion = { path = "../../motion" }
+exact-core-link = { path = "../../engine/core-link" }
+exact-core-plan = { path = "../../engine/core-plan" }
 exact-plan = { path = "../../plan" }
 sha2 = "0.10"

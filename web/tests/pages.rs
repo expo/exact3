@@ -7,7 +7,7 @@ fn app() -> std::path::PathBuf {
 
 #[test]
 fn pages_navigation_slice_holds_through_the_engine() {
-    let mut engine = exact_engine_interim::Interim::new(&app().join("app.contract"), 1).unwrap();
+    let mut engine = support::core_engine::from_path(&app().join("app.contract"), 1).unwrap();
     let report = exact_engine_slice::run(&mut engine, &app()).unwrap();
     assert!(report.failures().is_empty(), "{:?}", report.failures());
     assert_eq!(report.0.len(), 16);
@@ -16,7 +16,7 @@ fn pages_navigation_slice_holds_through_the_engine() {
 #[test]
 fn pages_cold_detail_and_authored_back_cancel_through_the_engine() {
     use exact_engine_api::*;
-    let mut engine = exact_engine_interim::Interim::new(&app().join("app.contract"), 1).unwrap();
+    let mut engine = support::core_engine::from_path(&app().join("app.contract"), 1).unwrap();
     assert_eq!(engine.open("/notes/2").unwrap(), "/notes/2");
     let work = engine.take_work();
     assert_eq!(
@@ -41,7 +41,7 @@ fn pages_cold_detail_and_authored_back_cancel_through_the_engine() {
     assert_eq!(engine.url(), "/");
     assert_eq!(
         engine.take_cancelled(),
-        vec![exact_engine_interim::Interim::info(&work[1].capability).ticket]
+        vec![work[1].capability.info().ticket]
     );
     assert_eq!(
         engine.deliver(
@@ -134,7 +134,7 @@ fn pages_generated_urls_agree_with_location() {
                     .as_ref()
                     .is_some_and(|url| table.open(url).is_ok() || fallback.open(url).is_ok());
                 let mut engine =
-                    exact_engine_interim::Interim::new(&app().join("app.contract"), 1).unwrap();
+                    support::core_engine::from_path(&app().join("app.contract"), 1).unwrap();
                 let actual = engine.open(&url).ok();
                 let actual_admitted = actual.is_some()
                     && matches!(

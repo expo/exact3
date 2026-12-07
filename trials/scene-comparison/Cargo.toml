@@ -14,8 +14,11 @@ scene = []
 projection = []
 
 [dependencies]
+contract = { path = "../../contract/cli" }
+exact-core-engine = { path = "../../engine/core-engine" }
 exact-engine-api = { path = "../../engine/api" }
-exact-engine-interim = { path = "../../engine/interim" }
+exact-kernel = { path = "../../kernel" }
+exact-scene = { path = "../../scene" }
 serde_json = "1"
 
 [build-dependencies]

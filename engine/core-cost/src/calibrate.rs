@@ -98,7 +98,7 @@ impl<const DIRTY_ALL: bool> LayoutDriver for MeasuredDriver<DIRTY_ALL> {
         style: &ComputedStyle,
         text: &str,
         root_space: Option<Constraints>,
-    ) -> Result<(), CoreFault> {
+    ) -> Result<bool, CoreFault> {
         if DIRTY_ALL {
             if let Some(space) = root_space {
                 self.root = Some((id, space));
@@ -120,8 +120,11 @@ impl<const DIRTY_ALL: bool> LayoutDriver for MeasuredDriver<DIRTY_ALL> {
     fn set_style(&mut self, id: SlotId, style: &ComputedStyle) -> Result<(), CoreFault> {
         self.inner.set_style(id, style)
     }
-    fn set_text(&mut self, id: SlotId, text: &str) -> Result<(), CoreFault> {
+    fn set_text(&mut self, id: SlotId, text: &str) -> Result<bool, CoreFault> {
         self.inner.set_text(id, text)
+    }
+    fn set_text_source(&mut self, source: &TextSource) {
+        self.inner.set_text_source(source);
     }
     fn set_kind(&mut self, id: SlotId, kind: LayoutKind) -> Result<(), CoreFault> {
         self.inner.set_kind(id, kind)

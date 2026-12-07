@@ -1034,3 +1034,180 @@ fn indexed_bind_group_layout_and_pass_reads_validate_large_inputs() {
     v.pass_reads.insert(sampled);
     assert!(v.draw(false).is_ok());
 }
+
+#[test]
+fn sampler_anisotropy_validation_enforces_range_and_linear_filters() {
+    type Check = fn(&SamplerDesc, u8) -> Result<(), String>;
+    let verify = |check: Check| -> Result<(), String> {
+        let valid_iso = SamplerDesc {
+            address: AddressMode::ClampToEdge,
+            mag: Filter::Nearest,
+            min: Filter::Nearest,
+            mipmap: Filter::Nearest,
+            compare: None,
+        };
+        check(&valid_iso, 1)?;
+        let valid_aniso = SamplerDesc {
+            address: AddressMode::Repeat,
+            mag: Filter::Linear,
+            min: Filter::Linear,
+            mipmap: Filter::Linear,
+            compare: None,
+        };
+        check(&valid_aniso, 2)?;
+        check(&valid_aniso, 8)?;
+        check(&valid_aniso, 16)?;
+        check(
+            &SamplerDesc {
+                compare: Some(Compare::GreaterEqual),
+                ..valid_aniso.clone()
+            },
+            8,
+        )?;
+        for bad_aniso in [0u8, 17u8, 255u8] {
+            match check(&valid_aniso, bad_aniso) {
+                Err(e) if e.contains("sampler anisotropy") => {}
+                other => return Err(format!("anisotropy {bad_aniso} gave {other:?}")),
+            }
+        }
+        for bad_filter in [
+            SamplerDesc {
+                min: Filter::Nearest,
+                ..valid_aniso.clone()
+            },
+            SamplerDesc {
+                mag: Filter::Nearest,
+                ..valid_aniso.clone()
+            },
+            SamplerDesc {
+                mipmap: Filter::Nearest,
+                ..valid_aniso.clone()
+            },
+            SamplerDesc {
+                min: Filter::Nearest,
+                compare: Some(Compare::GreaterEqual),
+                ..valid_aniso.clone()
+            },
+        ] {
+            for aniso in [2u8, 8u8] {
+                match check(&bad_filter, aniso) {
+                    Err(e) if e.contains("anisotropic filter") => {}
+                    other => return Err(format!("non-linear anisotropic({aniso}) gave {other:?}")),
+                }
+            }
+        }
+        Ok(())
+    };
+    verify(crate::validate::check_sampler).unwrap();
+
+    let linear = SamplerDesc {
+        address: AddressMode::Repeat,
+        mag: Filter::Linear,
+        min: Filter::Linear,
+        mipmap: Filter::Linear,
+        compare: None,
+    };
+    let nearest = SamplerDesc {
+        address: AddressMode::ClampToEdge,
+        mag: Filter::Nearest,
+        min: Filter::Nearest,
+        mipmap: Filter::Nearest,
+        compare: None,
+    };
+    let table = ResourceTable::new(1, Capabilities::default());
+
+    // Frame-level acceptance: anisotropy == 1 with Nearest, anisotropy == 16 with Linear,
+    // comparison + linear anisotropy, plus bind-group & destroy lifecycle.
+    let ok_frame = Frame {
+        commands: vec![
+            Command::CreateAnisotropicSampler(Handle::new(0, 1), linear.clone(), 16),
+            Command::CreateAnisotropicSampler(Handle::new(1, 1), nearest.clone(), 1),
+            Command::CreateAnisotropicSampler(
+                Handle::new(2, 1),
+                SamplerDesc {
+                    compare: Some(Compare::GreaterEqual),
+                    ..linear.clone()
+                },
+                8,
+            ),
+            Command::CreateBindGroupLayout(
+                Handle::new(0, 1),
+                vec![BindingLayout {
+                    binding: 0,
+                    visibility: Stages::Fragment,
+                    kind: BindingKind::Sampler,
+                }],
+            ),
+            Command::CreateBindGroup(
+                Handle::new(0, 1),
+                Handle::new(0, 1),
+                vec![Binding {
+                    binding: 0,
+                    resource: BindingResource::Sampler(Handle::new(0, 1)),
+                }],
+            ),
+            Command::Destroy(Kind::BindGroup, Handle::new(0, 1)),
+            Command::Destroy(Kind::BindGroupLayout, Handle::new(0, 1)),
+            Command::Destroy(Kind::Sampler, Handle::new(0, 1)),
+            Command::Destroy(Kind::Sampler, Handle::new(1, 1)),
+            Command::Destroy(Kind::Sampler, Handle::new(2, 1)),
+        ],
+        bytes: vec![],
+    };
+    assert!(validate(&ok_frame, &table).is_ok());
+
+    // Duplicate sampler handle collision between CreateSampler and CreateAnisotropicSampler.
+    let dup_frame = Frame {
+        commands: vec![
+            Command::CreateSampler(Handle::new(0, 1), linear.clone()),
+            Command::CreateAnisotropicSampler(Handle::new(0, 1), linear.clone(), 4),
+        ],
+        bytes: vec![],
+    };
+    let dup_err = validate(&dup_frame, &table).unwrap_err();
+    assert_eq!(dup_err.command_index, 1, "{dup_err:?}");
+
+    // Refused CreateAnisotropicSampler leaves the ResourceTable unchanged (transactionality).
+    let bad_frame = Frame {
+        commands: vec![Command::CreateAnisotropicSampler(
+            Handle::new(0, 1),
+            SamplerDesc {
+                min: Filter::Nearest,
+                ..linear.clone()
+            },
+            8,
+        )],
+        bytes: vec![],
+    };
+    let err = validate(&bad_frame, &table).unwrap_err();
+    assert!(err.reason.contains("anisotropic filter"), "{err:?}");
+    assert!(validate(&ok_frame, &table).is_ok());
+
+    let seeded_skip_filter: Check = |_, anisotropy| {
+        if (1..=16).contains(&anisotropy) {
+            Ok(())
+        } else {
+            Err("sampler anisotropy".into())
+        }
+    };
+    assert!(
+        verify(seeded_skip_filter)
+            .expect_err("seeded skip-filter must fail")
+            .contains("non-linear anisotropic")
+    );
+
+    let seeded_skip_bounds: Check = |d, anisotropy| {
+        if anisotropy == 1
+            || (d.min == Filter::Linear && d.mag == Filter::Linear && d.mipmap == Filter::Linear)
+        {
+            Ok(())
+        } else {
+            Err("anisotropic filter".into())
+        }
+    };
+    assert!(
+        verify(seeded_skip_bounds)
+            .expect_err("seeded skip-bounds must fail")
+            .contains("anisotropy 0")
+    );
+}

@@ -88,8 +88,30 @@ fn unavailable_transient_is_named() {
     unavailable(Capabilities::TRANSIENT_ATTACHMENTS, "TransientAttachments");
 }
 #[test]
-fn unavailable_timers_are_named() {
-    unavailable(Capabilities::TIMESTAMP_QUERIES, "TimestampQueries");
+fn timers_capability_is_granted_when_adapter_supports_it_or_named_when_absent() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
+        .expect("host GPU adapter");
+    let supported = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+    match pollster::block_on(WgpuDevice::new(Capabilities::TIMESTAMP_QUERIES)) {
+        Ok(device) => {
+            assert!(
+                supported,
+                "TimestampQueries granted without adapter TIMESTAMP_QUERY"
+            );
+            assert!(device.capabilities().has(Capability::TimestampQueries));
+        }
+        Err(reason) => {
+            assert!(
+                !supported,
+                "adapter supports TIMESTAMP_QUERY but WgpuDevice refused it: {reason}"
+            );
+            assert!(
+                reason.contains("TimestampQueries"),
+                "must name TimestampQueries on refusal, got: {reason}"
+            );
+        }
+    }
 }
 fn unavailable(cap: Capabilities, name: &str) {
     let result = pollster::block_on(WgpuDevice::new(cap));

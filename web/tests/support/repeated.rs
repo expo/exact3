@@ -1,5 +1,5 @@
+use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::*;
-use exact_engine_interim::Interim;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -15,23 +15,23 @@ pub fn app(temp: &Path) -> PathBuf {
     std::fs::write(app.join("app.contract"), source).unwrap();
     app
 }
-fn find(e: &mut Interim, id: &str) -> Option<Node> {
+fn find(e: &mut CoreEngine, id: &str) -> Option<Node> {
     let Answered::Node(node) = e.sync(Question::Find { test_id: id.into() }).unwrap() else {
         panic!()
     };
     node
 }
-fn text(e: &mut Interim, id: &str) -> String {
+fn text(e: &mut CoreEngine, id: &str) -> String {
     let node = find(e, id).unwrap();
     let Answered::Texts(text) = e.sync(Question::Text { node }).unwrap() else {
         panic!()
     };
     text.join("")
 }
-fn frame(e: &mut Interim, verdict: Verdict) -> Value {
+fn frame(e: &mut CoreEngine, verdict: Verdict) -> Value {
     json!({"verdict":verdict,"selected":text(e,"selected"),"rows":text(e,"list")})
 }
-fn press(e: &mut Interim, id: &str) -> Verdict {
+fn press(e: &mut CoreEngine, id: &str) -> Verdict {
     let node = find(e, id).unwrap();
     e.post(Event::Press { node });
     e.run()
@@ -44,7 +44,33 @@ pub fn reply(rows: Value) -> Reply {
     }
 }
 pub fn trace(app: &Path) -> Vec<Value> {
-    let mut e = Interim::new(&app.join("app.contract"), 1).unwrap();
+    struct Mono;
+    impl StyledPlatform for Mono {
+        fn measure(&self, r: &Measurement<'_>) -> Metrics {
+            let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
+            let size = r.runs[0].style.font_size;
+            Metrics {
+                width: len as f32 * size / 2.,
+                height: size,
+                baseline: size * 0.8,
+            }
+        }
+    }
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let mut e = CoreEngine::new(
+        plan,
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Mono),
+            column: exact_kernel::style::metrics::column(),
+        },
+    )
+    .unwrap();
     e.open("/").unwrap();
     let first = e.take_work().remove(0);
     assert_eq!(

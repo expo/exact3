@@ -166,8 +166,10 @@ struct Model<'a> {
 
 impl<'a> Model<'a> {
     fn new(fixture: &'a Fixture, plan: exact_plan::Plan) -> Self {
+        #[path = "support/core_engine.rs"]
+        mod core_engine;
         let links = RunnerLinks {
-            router: Some(exact_engine_interim::checked_router),
+            router: Some(core_engine::checked_router),
             ..RunnerLinks::ALL
         };
         let runner = Runner::boot_with_delivery_linked(

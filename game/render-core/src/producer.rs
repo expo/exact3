@@ -18,7 +18,7 @@ use crate::view::ViewMath;
 use exact_game_core::data::KeySet;
 use exact_game_core::math::Pose;
 use exact_game_core::{Look, Looks, Owner, ViewId};
-use exact_gpu_device::{AddressMode, Compare, Filter, Format, SamplerDesc, VertexFormat};
+use exact_gpu_device::{Format, SamplerDesc, VertexFormat};
 use std::borrow::Cow;
 
 pub(crate) fn variant_index(
@@ -411,7 +411,7 @@ pub(crate) struct Registered {
     pub pose_order_y: bool,
     /// Each texture: its binding, its size, and its pixels as RGBA bytes.
     pub textures: Vec<(u32, [u32; 2], Vec<u8>)>,
-    pub samplers: Vec<(u32, SamplerDesc)>,
+    pub samplers: Vec<(u32, SamplerDesc, u8)>,
     pub arrays: Vec<Array>,
     pub layers: Option<&'static crate::layers::LayerHooks>,
     pub geometry: Vec<Geometry>,
@@ -676,48 +676,6 @@ impl Registrar<'_> {
                 |a| a.size[0] as usize * a.size[1] as usize * 4
             },
         });
-    }
-
-    /// A sampler at a binding of the producer's group.
-    pub fn sampler(&mut self, binding: u32, filter: Filter) {
-        self.sampler_address(binding, filter, AddressMode::ClampToEdge, Filter::Nearest);
-    }
-
-    /// A sampler whose addressing and mip filter the producer chooses.
-    #[inline]
-    pub fn sampler_address(
-        &mut self,
-        binding: u32,
-        filter: Filter,
-        address: AddressMode,
-        mipmap: Filter,
-    ) {
-        self.registered.samplers.push((
-            binding,
-            SamplerDesc {
-                address,
-                mag: filter,
-                min: filter,
-                mipmap,
-                compare: None,
-            },
-        ));
-    }
-
-    /// A sampler at a binding of the producer's group that compares depth, as
-    /// `sampler_comparison`: a texel passes where the depth given is at least
-    /// its own (depth being reversed, as near or nearer).
-    pub fn comparison_sampler(&mut self, binding: u32, filter: Filter) {
-        self.registered.samplers.push((
-            binding,
-            SamplerDesc {
-                address: AddressMode::ClampToEdge,
-                mag: filter,
-                min: filter,
-                mipmap: Filter::Nearest,
-                compare: Some(Compare::GreaterEqual),
-            },
-        ));
     }
 
     /// Vertices of a layout, and the indices that draw them, or `None` to draw

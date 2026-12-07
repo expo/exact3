@@ -1,4 +1,4 @@
-check = '''cargo test --locked -p exact-engine-js-carrier --test hostless_ibex --test module_only && {
+check = '''cargo test --locked -p exact-engine-js-carrier --test hostless_ibex --test module_only --test account_ibex && {
   release=$(cargo test --locked --release -p exact-engine-js-carrier --test hostless_ibex -- --exact app_ts_answers_can_be_saved_in_an_origin_collection seeded_reopen_republishes_retained_rows --test-threads=1)
   status=$?
   printf '%s\n' "$release"
@@ -15,11 +15,11 @@ gate = false
 platform = "linux"
 
 package = "exact-engine-js-carrier"
-paths = ["engine/api", "engine/calls", "engine/carrier", "js/api", "js/ts-build", "js/ibex", "js/ibex-compile", "session"]
+paths = ["auth/door", "contract/tests/fixtures/account", "engine/api", "engine/calls", "engine/carrier", "engine/js-carrier", "js/api", "js/ts-build", "js/ibex", "js/ibex-compile", "session"]
 block_on_dependency_change = true
 
 requires = [
   'root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc"; }',
 ]
 
-reason = "Hostless TypeScript calls, journal replay, and runtime containment run on ibex3 with the native TypeScript tools."
+reason = "Hostless TypeScript calls, journal replay, runtime containment, and app.ts beside an account partition (one runtime per login) run on ibex3 with the native TypeScript tools."

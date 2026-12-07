@@ -223,6 +223,7 @@ impl Adapter {
             .robust_buffer_access(true)
             .independent_blend(p.independent_blend)
             .draw_indirect_first_instance(p.indirect_first_instance)
+            .sampler_anisotropy(p.sampler_anisotropy)
             .full_draw_index_uint32(p.full_draw_index);
         #[cfg(test)]
         let matched = crate::model::matched();

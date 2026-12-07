@@ -24,7 +24,7 @@ pub enum Bound {
 }
 
 /// The counters in the order the laws name them.
-pub const NAMES: [&str; 15] = [
+pub const NAMES: [&str; 16] = [
     "rows_rendered",
     "rows_reconciled",
     "bindings_run",

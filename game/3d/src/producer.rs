@@ -275,6 +275,8 @@ pub struct Solids<M: models::Mode = ()> {
     environment: Option<(Owner, Environment)>,
     /// Gradient scale (`2^mip_lod_bias`) applied to model texture sampling (`1.0` = no bias).
     mip_grad_scale: f32,
+    /// Max anisotropic filtering clamp (`1..=16`) for model texture samplers (`1` = isotropic).
+    pub(crate) anisotropy: u8,
     /// The cascades, and what draws them.
     shadows: Option<(Shadows, &'static Parts<M>)>,
     /// What draws panes, once told it draws them.
@@ -310,6 +312,7 @@ impl Solids {
             fill: None,
             environment: None,
             mip_grad_scale: 1.0,
+            anisotropy: 1,
             shadows: None,
             panes: None,
             fits: Vec::new(),
@@ -317,6 +320,15 @@ impl Solids {
             faults: 0,
             visits: 0,
         }
+    }
+}
+
+impl<M: models::Mode> Solids<M> {
+    pub(crate) fn unregistered(&self, what: &str, id: u32) {
+        assert!(
+            self.drawn.is_none(),
+            "{what} {id} is given to a producer a renderer has: give every {what} first"
+        );
     }
 }
 
@@ -599,13 +611,6 @@ impl $($generic)* Solids<$mode> {
 
     pub(crate) fn fault(&self, fault: SolidsFault) -> bool {
         cfg!(debug_assertions) && self.faults & 1 << fault as u64 != 0
-    }
-
-    pub(crate) fn unregistered(&self, what: &str, id: u32) {
-        assert!(
-            self.drawn.is_none(),
-            "{what} {id} is given to a producer a renderer has: give every {what} first"
-        );
     }
 
     /// The shader text: the crate's, with each seeded fault's change made.

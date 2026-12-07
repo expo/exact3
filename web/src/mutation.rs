@@ -37,6 +37,9 @@ pub(crate) fn script(
     let retire = if cold { hover } else { plan_hover };
     let no_requests =
         plan.fetches.is_empty() && plan.resources.is_empty() && plan.mutations.is_empty();
+    if let Some(why) = crate::admission::auth::refusal(plan, census, true) {
+        return Err(why.into());
+    }
     let deferred_local = census.split_regions && !cold && no_requests;
     let local = deferred_local
         || crate::list_window::enabled(plan) && no_requests && plan.timers.is_empty() && !cold
@@ -350,7 +353,7 @@ pub(crate) fn script(
         if page.request_head.sources.contains(&index) {
             js.push_str(&format!("formatters[{index}]"));
         } else {
-            js.push_str(&request(plan, f)?);
+            js.push_str(&crate::admission::auth::factory(plan, f, request(plan, f)?));
         }
         js.push(',');
     }
@@ -381,7 +384,7 @@ pub(crate) fn script(
             .iter()
             .map(|a| expr(plan, plan.arg(a).expr))
             .collect::<Checked<Vec<_>>>()?;
-        js.push_str(&format!("{{value:{},pending:false,failed:false,failure:null,active:null,gate:()=>{},request:()=>requestFor({source},[{args}]),decode:v=>{},source:{},origin:{}}},",initial,gates.first().map_or("true",String::as_str),decode(plan,row.ty,&crate::resource::sources::selected(plan,plan.fetches[source].pointer,"v"),Some(plan.str(row.name)))?,quote(plan.str(row.source)),quote(plan.str(plan.fetches[source].origin))));
+        js.push_str(&format!("{{value:{},pending:false,failed:false,failure:null,active:null,gate:()=>{},request:()=>requestFor({source},[{args}]),decode:v=>{},source:{},origin:{}}},",initial,gates.first().map_or("true",String::as_str),crate::admission::auth::seen(plan,row,decode(plan,row.ty,&crate::resource::sources::selected(plan,plan.fetches[source].pointer,"v"),Some(plan.str(row.name)))?),quote(plan.str(row.source)),quote(plan.str(plan.fetches[source].origin))));
         let key = format!("resource {i}");
         if !census.drops(&key) {
             census.record(key, "script");
@@ -1232,6 +1235,7 @@ pub(crate) fn script(
         script
     });
     activation.push_str(&js);
+    crate::admission::auth::runtime(plan, census.web_auth.as_ref(), &mut activation)?;
     #[cfg(test)]
     {
         let bytes = &census.publication_work.activation_bytes;

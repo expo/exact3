@@ -1,0 +1,19 @@
+[
+  [true, "/auth/session"],
+  [true, "/auth/session?next=/notes"],
+  [true, "/auth/v1.0/session"],
+  [false, "https://elsewhere.example/auth/session"],
+  [false, "http://127.0.0.1:8787/auth/session"],
+  [false, "//elsewhere.example/auth/session"],
+  [false, "javascript:alert(1)"],
+  [false, "data:text/html,signed-in"],
+  [false, "auth/session"],
+  [false, "/auth/../session"],
+  [false, "/auth/./session"],
+  [false, "/auth/%2e%2e/session"],
+  [false, "/auth\\session"],
+  [false, "/auth/session#signed-in"],
+  [false, "/auth/ses sion"],
+  [false, "/auth/session\u0085"],
+  [false, ""]
+]

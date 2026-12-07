@@ -18,23 +18,11 @@ use exact_core_cost::drive::{
 };
 use exact_core_cost::*;
 use exact_engine_cost::Sample;
-use exact_engine_interim::Interim;
 use serde_json::{json, Value};
 
 const WARMUPS: usize = 2;
 const READINGS: usize = 5;
 const SIZES: [usize; 3] = [10, 1_000, 10_000];
-
-fn layout(e: &mut Interim) {
-    e.image_layout(|_, _, _| ()).unwrap();
-}
-fn unkept() -> Options<Interim> {
-    Options {
-        layout: Some(layout),
-        frames: false,
-        ..Options::default()
-    }
-}
 
 fn none<E>(_: &E) {}
 
@@ -105,14 +93,8 @@ fn report(tag: &str, head: Value, names: &[&str], v: &[Vec<Sample>], classes: Ve
     println!("{tag} {line}");
 }
 
-const ROWS: [&str; 5] = [
-    "interim-16",
-    "interim-16-split",
-    "interim-17-split",
-    "core",
-    "core-dynamic",
-];
-const COMPARED: [(&str, &str); 2] = [("interim-16", "core"), ("interim-16", "core-dynamic")];
+const ROWS: [&str; 2] = ["core-dynamic", "core"];
+const COMPARED: [(&str, &str); 1] = [("core-dynamic", "core")];
 
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
@@ -131,23 +113,13 @@ fn rows_on_both_engines() {
         let mut ops = Op::matrix(n);
         ops.push(Op::Scroll);
         for op in ops {
-            let (bytes, plan) = match op {
-                Op::Scroll => (scroll, &scroll_plan),
-                _ => (&rows[..], &rows_plan),
+            let plan = match op {
+                Op::Scroll => &scroll_plan,
+                _ => &rows_plan,
             };
             let (v, classes) = subjects(
                 &ROWS,
                 |name| match name {
-                    "interim-16" => {
-                        let e = interim_at(bytes, 16.);
-                        rows_op_with(e, n, op, none, &Options::default())
-                    }
-                    "interim-16-split" => {
-                        rows_op_with(interim_at(bytes, 16.), n, op, none, &unkept())
-                    }
-                    "interim-17-split" => {
-                        rows_op_with(interim_at(bytes, 17.), n, op, none, &unkept())
-                    }
                     "core" if matches!(op, Op::Scroll) => {
                         let e = product::scroll::core(plan);
                         rows_op_with(e, n, op, none, &Options::default())
@@ -163,10 +135,10 @@ fn rows_on_both_engines() {
             let head = json!({"n": n, "op": op.name(n), "body_bytes": v[0][0].body_bytes});
             let name = op.name(n);
             let ratio =
-                cell(&v[3])["total"].as_f64().unwrap() / cell(&v[0])["total"].as_f64().unwrap();
+                cell(&v[1])["total"].as_f64().unwrap() / cell(&v[0])["total"].as_f64().unwrap();
             failures.extend(decided(&name, n, ratio, &classes));
             if name.starts_with("press") {
-                presses.push((name.clone(), n, cell(&v[3])["total"].as_f64().unwrap()));
+                presses.push((name.clone(), n, cell(&v[1])["total"].as_f64().unwrap()));
             }
             report("DECIDING", head, &ROWS, &v, classes);
         }
@@ -237,16 +209,12 @@ fn cost_rows_turns_on_both_engines() {
     release();
     let plan = exact_engine_cost::rows_plan();
     let decoded = decode(&plan);
-    let names = ["engine-cost", "interim-16", "core", "core-dynamic"];
+    let names = ["core-dynamic", "core"];
     for n in SIZES {
         for turn in 1..=4 {
             let (v, classes) = subjects(
                 &names,
                 |name| match name {
-                    "engine-cost" => {
-                        exact_engine_cost::rows_run(exact_engine_cost::interim(&plan), n, turn)
-                    }
-                    "interim-16" => exact_engine_cost::rows_run(interim(&plan), n, turn),
                     "core" => exact_engine_cost::rows_run(product::rows::core(&decoded), n, turn),
                     _ => exact_engine_cost::rows_run(core(&decoded).unwrap(), n, turn),
                 },
@@ -513,7 +481,7 @@ fn notes_on_both_engines() {
         "the product's plan is the measured one"
     );
     let decoded = decode(&plan);
-    let names = ["interim-16", "core", "core-dynamic"];
+    let names = ["core-dynamic", "core"];
     let mut reads =
         std::collections::BTreeMap::<usize, std::collections::BTreeMap<usize, [Read; 2]>>::new();
     let mut failures = vec![];
@@ -522,7 +490,6 @@ fn notes_on_both_engines() {
             let (mut v, classes) = subjects(
                 &names,
                 |name| match name {
-                    "interim-16" => exact_engine_cost::run(interim(&plan), n, *turn),
                     "core" => exact_engine_cost::run(product::notes::core(&decoded), n, *turn),
                     _ => exact_engine_cost::run(core(&decoded).unwrap(), n, *turn),
                 },
@@ -579,7 +546,6 @@ fn notes_consecutive_turns_on_both_engines() {
     use exact_core_cost::drive::{notes_consecutive, NotesTurn};
     release();
     const TIMES: usize = 200;
-    let plan = notes_plan();
     let decoded = decode(product::notes::BYTES);
     let mut reads =
         std::collections::BTreeMap::<&str, std::collections::BTreeMap<usize, [Read; 2]>>::new();
@@ -588,20 +554,20 @@ fn notes_consecutive_turns_on_both_engines() {
         for turn in NotesTurn::ALL {
             let times = if turn == NotesTurn::Open { 20 } else { TIMES };
             let keep = |k: usize| k < 2 || k == times - 1;
-            let run = |core: bool, keep: &dyn Fn(usize) -> bool| -> Vec<Sample> {
-                if core {
+            let run = |linked: bool, keep: &dyn Fn(usize) -> bool| -> Vec<Sample> {
+                if linked {
                     notes_consecutive(|| product::notes::core(&decoded), n, turn, times, keep)
                 } else {
-                    notes_consecutive(|| interim(&plan), n, turn, times, keep)
+                    notes_consecutive(|| core(&decoded).unwrap(), n, turn, times, keep)
                 }
             };
             let mut line = json!({"n": n, "op": turn.name(), "turns": times});
             let mut both: Vec<Vec<Sample>> = vec![];
-            for (name, core) in [("interim-16", false), ("core", true)] {
+            for (name, linked) in [("core-dynamic", false), ("core", true)] {
                 for _ in 0..WARMUPS {
-                    run(core, &|_| false);
+                    run(linked, &|_| false);
                 }
-                let v = run(core, &keep);
+                let v = run(linked, &keep);
                 let totals: Vec<u64> = v
                     .iter()
                     .map(|s| {
@@ -661,7 +627,6 @@ fn consecutive_turns_on_both_engines() {
     const TIMES: usize = 200;
     let rows = decode(product::rows::BYTES);
     let notes = decode(product::notes::BYTES);
-    let whole = notes_plan();
     let mut failures = vec![];
     for n in SIZES {
         for kind in [
@@ -671,24 +636,24 @@ fn consecutive_turns_on_both_engines() {
             Consecutive::Type,
             Consecutive::Reply(0),
         ] {
-            let run = |core: bool| match (kind, core) {
+            let run = |linked: bool| match (kind, linked) {
                 (Consecutive::Type, true) => {
                     consecutive(product::notes::core(&notes), n, kind, TIMES)
                 }
-                (Consecutive::Type, false) => consecutive(interim(&whole), n, kind, TIMES),
+                (Consecutive::Type, false) => consecutive(core(&notes).unwrap(), n, kind, TIMES),
                 (_, true) => consecutive(product::rows::core(&rows), n, kind, TIMES),
-                (_, false) => consecutive(interim(product::rows::BYTES), n, kind, TIMES),
+                (_, false) => consecutive(core(&rows).unwrap(), n, kind, TIMES),
             };
             let mut line = json!({"n": n, "op": kind.name(n), "turns": TIMES});
             let mut means = [0.; 2];
-            for (k, (name, core)) in [("interim-16", false), ("core", true)]
+            for (k, (name, linked)) in [("core-dynamic", false), ("core", true)]
                 .into_iter()
                 .enumerate()
             {
                 for _ in 0..WARMUPS {
-                    run(core);
+                    run(linked);
                 }
-                let v = run(core);
+                let v = run(linked);
                 let mean = v.iter().sum::<u64>() as f64 / v.len() as f64;
                 let worst = *v.iter().max().unwrap();
                 let at = v.iter().position(|&w| w == worst).unwrap();

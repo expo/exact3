@@ -1,3 +1,4 @@
+pub mod core_engine;
 use std::path::{Path, PathBuf};
 
 pub fn hello() -> PathBuf {

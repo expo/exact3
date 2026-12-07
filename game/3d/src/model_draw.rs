@@ -47,7 +47,7 @@ pub(super) fn register(
             .flat_map(|t| [t[0], t[2], t[1]]),
     );
     a.placeholder = Some(r.geometry(&LAYOUT, vertices, Some(indices)));
-    register_pools(&s.layers, &s.encodings, &mut a.pixels, r);
+    register_pools(&s.layers, &s.encodings, &mut a.pixels, solids.anisotropy, r);
     let model = |mut p: Pipeline| {
         p.vertex = "model_vertex".into();
         p.layout = LAYOUT.to_vec();
@@ -204,6 +204,7 @@ fn register_pools(
     layers: &[u32; 6],
     encodings: &[exact_game_asset::model_picture::Encoding; 6],
     pixels: &mut [Vec<Vec<u8>>; 6],
+    anisotropy: u8,
     r: &mut Registrar<'_>,
 ) {
     for (i, &count) in layers.iter().enumerate() {
@@ -223,8 +224,20 @@ fn register_pools(
         };
         r.mip_array(i as u32 + 2, POOLS[i], [side; 2], layers, format, levels);
     }
-    r.sampler_address(8, Filter::Linear, AddressMode::Repeat, Filter::Linear);
-    r.sampler_address(9, Filter::Linear, AddressMode::ClampToEdge, Filter::Linear);
+    r.sampler_anisotropic(
+        8,
+        Filter::Linear,
+        AddressMode::Repeat,
+        Filter::Linear,
+        anisotropy,
+    );
+    r.sampler_anisotropic(
+        9,
+        Filter::Linear,
+        AddressMode::ClampToEdge,
+        Filter::Linear,
+        anisotropy,
+    );
 }
 
 pub(super) fn text(_: &Attached<()>, text: &mut String) {
@@ -363,7 +376,7 @@ pub(super) mod animated {
                 .flat_map(|t| [t[0], t[2], t[1]]),
         );
         a.placeholder = Some(r.geometry(&LAYOUT, vertices, Some(indices)));
-        register_pools(&s.layers, &s.encodings, &mut a.pixels, r);
+        register_pools(&s.layers, &s.encodings, &mut a.pixels, solids.anisotropy, r);
         let model = |mut p: Pipeline| {
             p.vertex = "model_vertex".into();
             p.layout = LAYOUT.to_vec();

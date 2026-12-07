@@ -192,3 +192,130 @@ fn seeded_oversized_texture_is_refused_before_backend_arithmetic() {
         |r| matches!(&r.body,ReplyBody::Refused(r) if r.command_index==0 && r.reason.contains("limit"))
     ));
 }
+
+#[test]
+fn anisotropic_sampler_creates_on_gpu_and_refuses_seeded_invalid_descriptors() {
+    let mut device = pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap();
+    let linear = SamplerDesc {
+        address: AddressMode::Repeat,
+        mag: Filter::Linear,
+        min: Filter::Linear,
+        mipmap: Filter::Linear,
+        compare: None,
+    };
+    let nearest = SamplerDesc {
+        address: AddressMode::ClampToEdge,
+        mag: Filter::Nearest,
+        min: Filter::Nearest,
+        mipmap: Filter::Nearest,
+        compare: None,
+    };
+    let cmp_linear = SamplerDesc {
+        compare: Some(Compare::GreaterEqual),
+        ..linear.clone()
+    };
+    let s8 = Handle::new(0, 1);
+    let s1 = Handle::new(1, 1);
+    let s16 = Handle::new(2, 1);
+    let scmp = Handle::new(3, 1);
+    let layout = Handle::new(0, 1);
+    let group = Handle::new(0, 1);
+    device.submit(
+        SubmissionId(1),
+        &Frame {
+            commands: vec![
+                Command::CreateAnisotropicSampler(s8, linear.clone(), 8),
+                Command::CreateAnisotropicSampler(s1, nearest, 1),
+                Command::CreateAnisotropicSampler(s16, linear.clone(), 16),
+                Command::CreateAnisotropicSampler(scmp, cmp_linear, 8),
+                Command::CreateBindGroupLayout(
+                    layout,
+                    vec![
+                        BindingLayout {
+                            binding: 0,
+                            visibility: Stages::Fragment,
+                            kind: BindingKind::Sampler,
+                        },
+                        BindingLayout {
+                            binding: 1,
+                            visibility: Stages::Fragment,
+                            kind: BindingKind::ComparisonSampler,
+                        },
+                    ],
+                ),
+                Command::CreateBindGroup(
+                    group,
+                    layout,
+                    vec![
+                        Binding {
+                            binding: 0,
+                            resource: BindingResource::Sampler(s8),
+                        },
+                        Binding {
+                            binding: 1,
+                            resource: BindingResource::Sampler(scmp),
+                        },
+                    ],
+                ),
+                Command::Destroy(Kind::BindGroup, Handle::new(0, 1)),
+                Command::Destroy(Kind::BindGroupLayout, Handle::new(0, 1)),
+                Command::Destroy(Kind::Sampler, Handle::new(0, 1)),
+                Command::Destroy(Kind::Sampler, Handle::new(1, 1)),
+                Command::Destroy(Kind::Sampler, Handle::new(2, 1)),
+                Command::Destroy(Kind::Sampler, Handle::new(3, 1)),
+            ],
+            bytes: vec![],
+        },
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut committed = false;
+    while !committed {
+        for r in device.poll() {
+            match r.body {
+                ReplyBody::Committed if r.submission == SubmissionId(1) => committed = true,
+                ReplyBody::Refused(e) => panic!("unexpected refusal: {e:?}"),
+                ReplyBody::Fault { reason, .. } => panic!("unexpected fault: {reason}"),
+                ReplyBody::DeviceLost { .. } => panic!("unexpected device loss"),
+                _ => {}
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for commit"
+        );
+    }
+
+    // Seeded invalid: anisotropy out of bounds and non-linear filter with anisotropy > 1.
+    for (sub, desc, aniso, expect_msg) in [
+        (2u64, linear.clone(), 0u8, "sampler anisotropy"),
+        (3u64, linear.clone(), 17u8, "sampler anisotropy"),
+        (
+            4u64,
+            SamplerDesc {
+                mipmap: Filter::Nearest,
+                ..linear
+            },
+            8u8,
+            "anisotropic filter",
+        ),
+    ] {
+        device.submit(
+            SubmissionId(sub),
+            &Frame {
+                commands: vec![Command::CreateAnisotropicSampler(
+                    Handle::new(sub as u32, 1),
+                    desc,
+                    aniso,
+                )],
+                bytes: vec![],
+            },
+        );
+        let replies = device.poll();
+        assert!(
+            replies.iter().any(
+                |r| matches!(&r.body, ReplyBody::Refused(refusal) if refusal.command_index == 0 && refusal.reason.contains(expect_msg))
+            ),
+            "expected refusal containing {expect_msg:?}, got {replies:?}"
+        );
+    }
+}

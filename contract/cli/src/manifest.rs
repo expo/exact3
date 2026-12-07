@@ -6,7 +6,7 @@
 use std::path::Path;
 
 pub(crate) mod auth;
-pub use auth::AuthManifest;
+pub use auth::{web_auth, AuthManifest, WebAuth, WEB_FIX, WEB_PATHS};
 mod schema;
 mod widgets;
 pub use widgets::{Configuration, Parameter, Widget};

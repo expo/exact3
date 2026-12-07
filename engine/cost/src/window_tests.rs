@@ -129,7 +129,12 @@ fn reported(s: &Snapshot, node: Node, row: usize) -> Event {
 }
 
 #[inline(never)]
-fn window_input(engine: &mut Interim, report: Event, offset: usize, extra: ExtraWork<'_>) {
+fn window_input(
+    engine: &mut exact_core_engine::CoreEngine,
+    report: Event,
+    offset: usize,
+    extra: ExtraWork<'_>,
+) {
     walk_prefix(extra.prefix, offset);
     walk_entered_pairs(extra.entered);
     if let Some(array) = extra.unchanged_array {
@@ -164,7 +169,10 @@ fn walk_entered_pairs(entered: &[Value]) {
 }
 
 #[inline(never)]
-fn window_take(engine: &mut Interim, entered: &[Value]) -> Option<exact_scene::Revision> {
+fn window_take(
+    engine: &mut exact_core_engine::CoreEngine,
+    entered: &[Value],
+) -> Option<exact_scene::Revision> {
     let revision = engine.take_revision().unwrap();
     if revision.is_some() {
         walk_entered_pairs(entered);
@@ -173,12 +181,15 @@ fn window_take(engine: &mut Interim, entered: &[Value]) -> Option<exact_scene::R
 }
 
 #[inline(never)]
-fn window_acknowledge(engine: &mut Interim, ack: Acknowledgement) {
+fn window_acknowledge(engine: &mut exact_core_engine::CoreEngine, ack: Acknowledgement) {
     accepted(engine.acknowledge(ack));
 }
 
 #[inline(never)]
-fn window_work(engine: &mut Interim, retained: &[Value]) -> (usize, usize, String) {
+fn window_work(
+    engine: &mut exact_core_engine::CoreEngine,
+    retained: &[Value],
+) -> (usize, usize, String) {
     walk_prefix(retained, retained.len());
     (
         engine.take_work().len(),
@@ -199,7 +210,7 @@ fn published_rows(s: &Snapshot) -> BTreeSet<usize> {
 }
 
 fn drain(
-    engine: &mut Interim,
+    engine: &mut exact_core_engine::CoreEngine,
     s: &mut Snapshot,
     counter: Counter,
     phases: &mut Costs,
@@ -256,7 +267,7 @@ fn window_sample(
     counter: Counter,
     seed: Seed,
 ) -> Costs {
-    let mut engine = interim(plan.bytes());
+    let mut engine = core_engine(plan.bytes());
     let mut s = Snapshot::default();
     engine.open("/").unwrap();
     if matches!(plan, Fixture::Reply(_)) {

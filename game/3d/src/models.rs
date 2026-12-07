@@ -775,6 +775,7 @@ impl Solids {
             fill,
             environment,
             mip_grad_scale,
+            anisotropy,
             shadows,
             panes,
             fits,
@@ -798,6 +799,7 @@ impl Solids {
             fill,
             environment,
             mip_grad_scale,
+            anisotropy,
             shadows: shadows.map(|(s, _)| (s, &Parts::<M>::VALUE)),
             panes: panes.map(|_| &Panes::<M>::VALUE),
             fits,
@@ -1293,6 +1295,19 @@ pub(super) fn register_bounds(state: &mut State, r: &mut Registrar<'_>) -> &'sta
         ..HOOKS
     };
     &SPATIAL
+}
+
+impl<M: Mode> Solids<M> {
+    /// Sets the anisotropic filtering clamp (`1..=16`) for model texture samplers.
+    /// Defaults to `1` (isotropic). Panics if already registered or `max` is outside `1..=16`.
+    pub fn anisotropy(&mut self, max: u8) {
+        self.unregistered("anisotropy", 0);
+        assert!(
+            (1..=16).contains(&max),
+            "anisotropy must be in 1..=16, got {max}"
+        );
+        self.anisotropy = max;
+    }
 }
 
 pub(super) fn patch_mip_bias(text: &mut String) {

@@ -64,6 +64,17 @@ pub enum Presented {
     Device,
 }
 
+/// Color transfer mode requested for a native window surface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WindowColor {
+    /// Standard 8-bit unorm sRGB presentation (`Bgra8Unorm` or `Rgba8Unorm`).
+    #[default]
+    Sdr,
+    /// Extended dynamic range linear float16 presentation (`Rgba16Float` with
+    /// `ExtendedSrgbLinear`) when supported by the surface, falling back to SDR.
+    Hdr,
+}
+
 /// The 8-bit unorm format the blit is written for, of those a surface offers;
 /// refuses a surface with neither.
 fn pick(offered: &[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat, String> {
@@ -74,6 +85,32 @@ fn pick(offered: &[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat, String> 
     wanted.into_iter().find(|f| offered.contains(f)).ok_or_else(|| {
         format!("the window offers no Bgra8Unorm or Rgba8Unorm surface, only {offered:?}; fix: open it on a display with an 8-bit format")
     })
+}
+
+/// Picks the surface format and color space for `color`, preferring linear fp16
+/// EDR when `WindowColor::Hdr` is requested and supported, else 8-bit SDR.
+fn pick_color(
+    offered: &[wgpu::TextureFormat],
+    rgba16f_spaces: wgpu::SurfaceColorSpaces,
+    color: WindowColor,
+) -> Result<(wgpu::TextureFormat, wgpu::SurfaceColorSpace), String> {
+    if color == WindowColor::Hdr
+        && rgba16f_spaces.contains(wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR)
+    {
+        return Ok((
+            wgpu::TextureFormat::Rgba16Float,
+            wgpu::SurfaceColorSpace::ExtendedSrgbLinear,
+        ));
+    }
+    Ok((pick(offered)?, wgpu::SurfaceColorSpace::Auto))
+}
+
+fn readback_format(format: wgpu::TextureFormat) -> Format {
+    match format {
+        wgpu::TextureFormat::Bgra8Unorm => Format::Bgra8Unorm,
+        wgpu::TextureFormat::Rgba16Float => Format::Rgba16Float,
+        _ => Format::Rgba8Unorm,
+    }
 }
 
 /// The presentation mode with the least latency that does not tear: a mailbox
@@ -151,14 +188,14 @@ fn configure_surface(
             desired_maximum_frame_latency: LATENCY,
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
             view_formats: vec![],
-            color_space: wgpu::SurfaceColorSpace::Auto,
+            color_space: setup.color_space,
         },
     );
     let mut error = Box::pin(scope.pop());
     match error.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(None) => Ok(()),
         Poll::Ready(Some(e)) => Err(format!(
-            "window configuration refused: {e}; fix: use a size within device limits"
+            "window configuration refused: {e}; fix: use a size within device limits and a surface-supported color mode"
         )),
         Poll::Pending => Err("window configuration pending; fix: run natively".into()),
     }
@@ -172,12 +209,39 @@ const LATENCY: u32 = 1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Setup {
     format: wgpu::TextureFormat,
+    color_space: wgpu::SurfaceColorSpace,
     mode: wgpu::PresentMode,
     usage: wgpu::TextureUsages,
 }
 
+impl Setup {
+    fn is_hdr(self) -> bool {
+        self.format == wgpu::TextureFormat::Rgba16Float
+            && self.color_space == wgpu::SurfaceColorSpace::ExtendedSrgbLinear
+    }
+
+    fn describe(self) -> String {
+        let Self {
+            format,
+            color_space,
+            mode,
+            ..
+        } = self;
+        if color_space == wgpu::SurfaceColorSpace::Auto {
+            format!(
+                "{format:?}, {mode:?}, frame latency {LATENCY} asked (the least the surface allows)"
+            )
+        } else {
+            format!(
+                "{format:?} ({color_space:?}), {mode:?}, frame latency {LATENCY} asked (the least the surface allows)"
+            )
+        }
+    }
+}
+
 pub(crate) struct Window {
     pub(crate) surface: wgpu::Surface<'static>,
+    color: WindowColor,
     setup: Setup,
     blit: wgpu::RenderPipeline,
     presented: Option<(SubmissionId, Presented)>,
@@ -205,6 +269,18 @@ impl WgpuDevice {
         size: Size,
         requested: Capabilities,
     ) -> Result<Self, (String, Box<WindowSurface>)> {
+        Self::for_window_color(window, id, size, requested, WindowColor::Sdr).await
+    }
+
+    /// A device that presents surface `id` to the window using `color` (`Sdr` or
+    /// `Hdr` with automatic SDR fallback when the surface lacks linear fp16 EDR).
+    pub async fn for_window_color(
+        window: WindowSurface,
+        id: SurfaceId,
+        size: Size,
+        requested: Capabilities,
+        color: WindowColor,
+    ) -> Result<Self, (String, Box<WindowSurface>)> {
         let instance = window.instance.clone();
         let mut device = match Self::on(instance, Some(&window.surface), requested, false).await {
             Ok(device) => device,
@@ -213,16 +289,19 @@ impl WgpuDevice {
         if let Err(e) = device.attach(id, Handle::new(0, device.generation()), size) {
             return Err((e, Box::new(window)));
         }
-        device.renew(id, window)?;
+        device.renew_with_color(id, window, color)?;
         Ok(device)
     }
 
-    /// The window's format, presentation mode and frame latency, for a report.
+    /// Whether window `id` is actively configured for linear fp16 HDR/EDR presentation.
+    pub fn window_is_hdr(&self, id: SurfaceId) -> bool {
+        self.windows.get(&id).is_some_and(|w| w.setup.is_hdr())
+    }
+
+    /// The window's format, non-default color space (if any), presentation mode,
+    /// and frame latency, for a report.
     pub fn window_setup(&self, id: SurfaceId) -> Option<String> {
-        let Setup { format, mode, .. } = self.windows.get(&id)?.setup;
-        Some(format!(
-            "{format:?}, {mode:?}, frame latency {LATENCY} asked (the least the surface allows)"
-        ))
+        Some(self.windows.get(&id)?.setup.describe())
     }
 
     /// The last present to window `id`: the submission that made it and what
@@ -233,6 +312,7 @@ impl WgpuDevice {
     }
 
     /// Replaces window `id`'s lost surface with one made again from its window,
+    /// preserving its requested color mode (even after [`take_window`](Self::take_window)),
     /// and gives the old one back to be dropped where it was made; a refusal
     /// gives back the new one.
     pub fn renew(
@@ -240,15 +320,41 @@ impl WgpuDevice {
         id: SurfaceId,
         window: WindowSurface,
     ) -> Result<Option<WindowSurface>, (String, Box<WindowSurface>)> {
-        let setup = self.setup(&window.surface).and_then(|setup| {
-            let size = self.surfaces[&id].1;
-            self.configure(&window.surface, setup, size).map(|()| setup)
-        });
+        let color = self
+            .windows
+            .get(&id)
+            .map(|w| w.color)
+            .or_else(|| self.window_colors.get(&id).copied())
+            .unwrap_or(WindowColor::Sdr);
+        self.renew_with_color(id, window, color)
+    }
+
+    /// Replaces window `id`'s surface with one configured for `color`, giving the
+    /// old one back to be dropped where it was made; a refusal gives back the new one.
+    pub fn renew_with_color(
+        &mut self,
+        id: SurfaceId,
+        window: WindowSurface,
+        color: WindowColor,
+    ) -> Result<Option<WindowSurface>, (String, Box<WindowSurface>)> {
+        let size = match self.surfaces.get(&id) {
+            Some((_, size)) => *size,
+            None => {
+                return Err((
+                    format!("surface {} is not attached; fix: attach it first", id.0),
+                    Box::new(window),
+                ));
+            }
+        };
+        let setup = self
+            .setup(&window.surface, color)
+            .and_then(|setup| self.configure(&window.surface, setup, size).map(|()| setup));
         let setup = match setup {
             Ok(setup) => setup,
             Err(e) => return Err((e, Box::new(window))),
         };
-        let window = self.window(window.surface, setup);
+        let window = self.window(window.surface, color, setup);
+        self.window_colors.insert(id, color);
         let old = self.windows.insert(id, window);
         Ok(old.map(|w| WindowSurface {
             instance: self.instance.clone(),
@@ -336,19 +442,23 @@ impl WgpuDevice {
         }
     }
 
-    fn setup(&self, surface: &wgpu::Surface<'static>) -> Result<Setup, String> {
+    fn setup(&self, surface: &wgpu::Surface<'static>, color: WindowColor) -> Result<Setup, String> {
         let offered = surface.get_capabilities(&self.physical);
+        let rgba16f_spaces = offered.color_spaces(wgpu::TextureFormat::Rgba16Float);
+        let (format, color_space) = pick_color(&offered.formats, rgba16f_spaces, color)?;
         Ok(Setup {
-            format: pick(&offered.formats)?,
+            format,
+            color_space,
             mode: mode(&offered.present_modes),
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         })
     }
 
-    fn window(&self, surface: wgpu::Surface<'static>, setup: Setup) -> Window {
+    fn window(&self, surface: wgpu::Surface<'static>, color: WindowColor, setup: Setup) -> Window {
         let (blit, presented, held, read) = (self.blit(BLIT, setup.format), None, None, None);
         Window {
             surface,
+            color,
             setup,
             blit,
             presented,
@@ -394,18 +504,22 @@ impl WgpuDevice {
         let mut setups = vec![];
         for (id, window) in &mut self.windows {
             window.held = None;
-            let setup = next.setup(&window.surface)?;
+            let setup = next.setup(&window.surface, window.color)?;
             next.configure(&window.surface, setup, self.surfaces[id].1)?;
-            setups.push((*id, setup));
+            setups.push((*id, window.color, setup));
         }
-        for (id, setup) in setups {
+        for (id, color, setup) in setups {
             let surface = self
                 .windows
                 .remove(&id)
                 .expect("a window just configured")
                 .surface;
-            let window = next.window(surface, setup);
+            let window = next.window(surface, color, setup);
+            next.window_colors.insert(id, color);
             next.windows.insert(id, window);
+        }
+        for (id, color) in &self.window_colors {
+            next.window_colors.entry(*id).or_insert(*color);
         }
         Ok(())
     }
@@ -521,11 +635,11 @@ impl WgpuDevice {
             pass.draw(0..3, 0..1);
         }
         self.queue.submit([encoder.finish()]);
-        let bgra = window.setup.format == wgpu::TextureFormat::Bgra8Unorm;
+        let format = readback_format(window.setup.format);
         if let Some(into) = self.windows.get_mut(&id).and_then(|w| w.read.take()) {
             let desc = TextureDesc {
                 size: self.surfaces[&id].1,
-                format: [Format::Rgba8Unorm, Format::Bgra8Unorm][usize::from(bgra)],
+                format,
                 samples: SampleCount::One,
                 usage: TextureUsage::COPY_SRC,
                 layers: 0,
@@ -692,6 +806,7 @@ mod tests {
         let swapchain = Rc::new(());
         let mut setup = super::Setup {
             format: F::Bgra8Unorm,
+            color_space: wgpu::SurfaceColorSpace::Auto,
             mode: wgpu::PresentMode::Fifo,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         };
@@ -773,6 +888,171 @@ mod tests {
         let error = arms_read(seeded).expect_err("the seeded failure was not refused");
         assert!(
             error.contains("COPY_SRC committed despite configure refusal"),
+            "refused for another reason: {error}"
+        );
+    }
+
+    type PickColor = fn(
+        &[F],
+        wgpu::SurfaceColorSpaces,
+        super::WindowColor,
+    ) -> Result<(F, wgpu::SurfaceColorSpace), String>;
+
+    fn check_color(pick_color: PickColor) -> Result<(), String> {
+        let offered = [F::Rgba16Float, F::Bgra8Unorm, F::Rgba8Unorm];
+        let hdr_spaces = wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR;
+        let sdr = pick_color(&offered, hdr_spaces, super::WindowColor::Sdr)?;
+        if sdr != (F::Bgra8Unorm, wgpu::SurfaceColorSpace::Auto) {
+            return Err(format!("SDR picked {sdr:?}"));
+        }
+        let hdr = pick_color(&offered, hdr_spaces, super::WindowColor::Hdr)?;
+        if hdr != (F::Rgba16Float, wgpu::SurfaceColorSpace::ExtendedSrgbLinear) {
+            return Err(format!("HDR picked {hdr:?}"));
+        }
+        let fallback = pick_color(
+            &[F::Bgra8Unorm, F::Rgba8Unorm],
+            wgpu::SurfaceColorSpaces::empty(),
+            super::WindowColor::Hdr,
+        )?;
+        if fallback != (F::Bgra8Unorm, wgpu::SurfaceColorSpace::Auto) {
+            return Err(format!("HDR fallback picked {fallback:?}"));
+        }
+        let non_linear_only = pick_color(
+            &offered,
+            wgpu::SurfaceColorSpaces::SRGB,
+            super::WindowColor::Hdr,
+        )?;
+        if non_linear_only != (F::Bgra8Unorm, wgpu::SurfaceColorSpace::Auto) {
+            return Err(format!(
+                "HDR without ExtendedSrgbLinear picked {non_linear_only:?}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn hdr_window_selects_rgba16float_extended_linear_srgb_and_falls_back_to_sdr() {
+        check_color(super::pick_color).unwrap();
+    }
+
+    #[test]
+    fn seeded_hdr_window_ignoring_rgba16float_is_refused() {
+        let seeded: PickColor =
+            |offered, _, _| Ok((super::pick(offered)?, wgpu::SurfaceColorSpace::Auto));
+        let error = check_color(seeded).expect_err("the seeded failure was not refused");
+        assert!(
+            error.contains("HDR picked"),
+            "refused for another reason: {error}"
+        );
+    }
+
+    #[test]
+    fn seeded_hdr_window_configuring_auto_color_space_for_hdr_is_refused() {
+        let seeded: PickColor = |offered, spaces, color| {
+            let (fmt, _) = super::pick_color(offered, spaces, color)?;
+            Ok((fmt, wgpu::SurfaceColorSpace::Auto))
+        };
+        let error = check_color(seeded).expect_err("the seeded failure was not refused");
+        assert!(
+            error.contains("HDR picked"),
+            "refused for another reason: {error}"
+        );
+    }
+
+    type ReadbackFmt = fn(F) -> super::Format;
+
+    fn check_readback_format(f: ReadbackFmt) -> Result<(), String> {
+        let cases = [
+            (F::Bgra8Unorm, super::Format::Bgra8Unorm),
+            (F::Rgba8Unorm, super::Format::Rgba8Unorm),
+            (F::Rgba16Float, super::Format::Rgba16Float),
+        ];
+        for (input, want) in cases {
+            let got = f(input);
+            if got != want {
+                return Err(format!(
+                    "readback format for {input:?} was {got:?}, want {want:?}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn window_readback_format_matches_surface_format() {
+        check_readback_format(super::readback_format).unwrap();
+    }
+
+    #[test]
+    fn seeded_window_readback_using_rgba8_for_hdr_is_refused() {
+        let seeded: ReadbackFmt = |format| {
+            [super::Format::Rgba8Unorm, super::Format::Bgra8Unorm]
+                [usize::from(format == F::Bgra8Unorm)]
+        };
+        let error = check_readback_format(seeded).expect_err("the seeded failure was not refused");
+        assert!(
+            error.contains("Rgba16Float"),
+            "refused for another reason: {error}"
+        );
+    }
+
+    type Report = fn(super::Setup) -> (bool, String);
+
+    fn check_setup_report(report: Report) -> Result<(), String> {
+        let sdr = super::Setup {
+            format: F::Bgra8Unorm,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            mode: wgpu::PresentMode::Fifo,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        };
+        let hdr_auto = super::Setup {
+            format: F::Rgba16Float,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            mode: wgpu::PresentMode::Fifo,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        };
+        let hdr = super::Setup {
+            format: F::Rgba16Float,
+            color_space: wgpu::SurfaceColorSpace::ExtendedSrgbLinear,
+            mode: wgpu::PresentMode::Mailbox,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        };
+        let (is_hdr_sdr, desc_sdr) = report(sdr);
+        if is_hdr_sdr || desc_sdr.contains("Auto") {
+            return Err(format!("SDR reported hdr={is_hdr_sdr}, desc={desc_sdr:?}"));
+        }
+        let (is_hdr_auto, _) = report(hdr_auto);
+        if is_hdr_auto {
+            return Err("Rgba16Float with Auto color space reported HDR".to_string());
+        }
+        let (is_hdr, desc_hdr) = report(hdr);
+        if !is_hdr || !desc_hdr.contains("ExtendedSrgbLinear") {
+            return Err(format!("HDR reported hdr={is_hdr}, desc={desc_hdr:?}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn window_setup_and_hdr_status_reflect_active_setup() {
+        check_setup_report(|s| (s.is_hdr(), s.describe())).unwrap();
+    }
+
+    #[test]
+    fn seeded_window_is_hdr_ignoring_color_space_is_refused() {
+        let seeded: Report = |s| (s.format == F::Rgba16Float, s.describe());
+        let error = check_setup_report(seeded).expect_err("the seeded failure was not refused");
+        assert!(
+            error.contains("Auto color space"),
+            "refused for another reason: {error}"
+        );
+    }
+
+    #[test]
+    fn seeded_window_setup_dropping_hdr_color_space_is_refused() {
+        let seeded: Report = |s| (s.is_hdr(), format!("{:?}, {:?}", s.format, s.mode));
+        let error = check_setup_report(seeded).expect_err("the seeded failure was not refused");
+        assert!(
+            error.contains("HDR reported"),
             "refused for another reason: {error}"
         );
     }

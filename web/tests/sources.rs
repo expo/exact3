@@ -1,6 +1,8 @@
 // Every source type row is decoded against the hostless engine, including invalid replies.
-use exact_engine_api::{Answered, Engine, Metrics, Platform, Question, Reply, Viewport};
-use exact_engine_interim::{Interim, Links};
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::{
+    Answered, Engine, Measurement, Metrics, Question, Reply, StyledPlatform, Viewport,
+};
 use exact_plan::TypeKind;
 use serde_json::{json, Value};
 use std::{
@@ -79,27 +81,31 @@ fn build_mode(source: &str, development: bool) -> String {
     std::fs::read_to_string(out.join("index.html")).unwrap()
 }
 struct Mono;
-impl Platform for Mono {
-    fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
+impl StyledPlatform for Mono {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
+        let size = r.runs[0].style.font_size;
         Metrics {
-            width: text.len() as f32 * size / 2.,
+            width: len as f32 * size / 2.,
             height: size,
             baseline: size * 0.8,
         }
     }
 }
 fn engine(source: &str, body: &str, status: u16, ids: &[String]) -> BTreeMap<String, String> {
-    let plan = contract::compile(source).unwrap().encode();
-    let mut e = Interim::from_plan(
-        &plan,
+    let plan = contract::compile(source).unwrap();
+    let mut e = CoreEngine::new(
+        plan,
         1,
-        Box::new(Mono),
-        Viewport {
-            width: 390.,
-            height: 844.,
-            font: 17.,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Mono),
+            column: exact_kernel::style::metrics::column(),
         },
-        Links::ALL,
     )
     .unwrap();
     e.open("/").unwrap();

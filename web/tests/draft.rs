@@ -9,7 +9,7 @@ fn draft() -> PathBuf {
 }
 #[test]
 fn draft_engine_steps() {
-    let mut engine = exact_engine_interim::Interim::new(&draft().join("app.contract"), 4).unwrap();
+    let mut engine = support::core_engine::from_path(&draft().join("app.contract"), 4).unwrap();
     let report = exact_engine_slice::run(&mut engine, &draft()).unwrap();
     assert!(report.failures().is_empty(), "{:?}", report.failures());
 }

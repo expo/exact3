@@ -99,11 +99,10 @@ fn notes_memory_by_phase() {
     let plan = decode(bytes);
     let mut held = Vec::new();
     for n in [10, 1_000, 10_000] {
-        let interim = phases(|| interim(bytes), n);
         let core = phases(|| product::notes::core(&plan), n);
-        for ((phase, il, ip), (_, cl, cp)) in interim.iter().zip(&core) {
-            let line = serde_json::json!({"n": n, "phase": phase, "current_live": il,
-                "current_peak": ip, "core_live": cl, "core_peak": cp});
+        for (phase, cl, cp) in &core {
+            let line = serde_json::json!({"n": n, "phase": phase,
+                "core_live": cl, "core_peak": cp});
             println!("PHASE {line}");
         }
         held.push((n, core[3].1, core[1].2));

@@ -642,10 +642,18 @@ impl Gpu {
             None => Vec::new(),
         };
         let mut samplers = Vec::new();
-        for (binding, desc) in &registered.samplers {
+        for (binding, desc, anisotropy) in &registered.samplers {
             let binding = *binding;
             let sampler = self.handle();
-            w.push(Command::CreateSampler(sampler, desc.clone()));
+            if *anisotropy > 1 {
+                w.push(Command::CreateAnisotropicSampler(
+                    sampler,
+                    desc.clone(),
+                    *anisotropy,
+                ));
+            } else {
+                w.push(Command::CreateSampler(sampler, desc.clone()));
+            }
             entries.push(BindingLayout {
                 binding,
                 visibility: Stages::Fragment,
