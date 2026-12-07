@@ -348,6 +348,7 @@ fn link_surface(workspace: &Path, sdk: &Sdk, stage: &Path) -> Result<()> {
     let flags = [
         format!("-Clink-arg=-Wl,-z,max-page-size={PAGE}"),
         "-Clink-arg=-Wl,--no-undefined".into(),
+        "--cfg=exact_baked_shaders".into(),
     ];
     let messages = run(
         cargo(workspace, sdk)

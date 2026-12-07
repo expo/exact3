@@ -68,8 +68,22 @@ pub(super) fn start_frame(
             loop {
                 match start.try_recv() {
                     Ok(()) => {
-                        if let Err(reason) = run(&mut frame) {
-                            report(Err(reason));
+                        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            run(&mut frame)
+                        }));
+                        match outcome {
+                            Ok(Ok(())) => {}
+                            Ok(Err(reason)) => report(Err(reason)),
+                            Err(payload) => {
+                                let why = payload
+                                    .downcast_ref::<&str>()
+                                    .map(|s| (*s).to_string())
+                                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                                    .unwrap_or_else(|| "non-string panic".into());
+                                report(Err(format!(
+                                    "world frame thread panicked: {why}; fix: reopen or reset the world"
+                                )));
+                            }
                         }
                         return;
                     }

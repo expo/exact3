@@ -1095,3 +1095,27 @@ fn seeded_any_earlier_listener_status_starts_with_the_stale_reading() {
     });
     assert_eq!(reading, (Ok(()), vec![Lifecycle::Thermal(0)]));
 }
+
+#[test]
+fn frame_thread_panic_reports_terminal_refusal_instead_of_silent_death() {
+    let (_main, frame) = ShellCrossing::new().split();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let report: LaunchStatus = std::sync::Arc::new(move |status| {
+        let _ = tx.send(status);
+    });
+    let (start, _id) = start_frame(
+        frame,
+        |_frame| -> Result<(), String> { panic!("seeded android frame panic") },
+        report,
+    )
+    .unwrap();
+    start().unwrap();
+    let status = rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("panic must report terminal status instead of silent thread death");
+    let why = status.expect_err("panic must report Err");
+    assert!(
+        why.contains("seeded android frame panic"),
+        "unexpected panic status: {why}"
+    );
+}

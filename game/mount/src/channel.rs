@@ -302,20 +302,13 @@ impl<E, W> Handle<E, W> {
         if let Err(why) = facts.pixels() {
             return Err(Unsent { value: window, why });
         }
-        self.windows
-            .lock()
-            .unwrap()
-            .offer(id, window, facts, at, self.published)?;
+        crate::lock(&self.windows).offer(id, window, facts, at, self.published)?;
         self.shared.wake.signal();
         Ok(())
     }
     /// Publish a sticky end. The returned completion owns everything its waiter needs.
     pub fn end_window(&self, id: WindowId, at: WallTime) -> Result<WindowWait, Refusal> {
-        let wait = self
-            .windows
-            .lock()
-            .unwrap()
-            .request(id, at, self.published)?;
+        let wait = crate::lock(&self.windows).request(id, at, self.published)?;
         self.shared.wake.signal();
         Ok(wait)
     }
@@ -333,14 +326,42 @@ impl<E, W> Drop for Notices<E, W> {
     fn drop(&mut self) {
         // Construction may have been cancelled before a mount owned these windows.
         self.shared.end();
-        self.windows.lock().unwrap().seal(WallTime(0));
+        crate::lock(&self.windows).seal(WallTime(0));
         loop {
-            let action = self.windows.lock().unwrap().take_end();
+            let action = crate::lock(&self.windows).take_end();
             let Some((id, _, _, window)) = action else {
                 break;
             };
-            self.windows.lock().unwrap().complete(id);
+            crate::lock(&self.windows).complete(id);
             drop(window);
         }
+    }
+}
+
+#[cfg(test)]
+mod poison_tests {
+    use super::*;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    #[test]
+    fn poisoned_windows_mutex_retires_cleanly_without_double_panic() {
+        let (handle, notices) = channel::<(), ()>();
+        let poisoned = Arc::clone(&notices.windows);
+        let _ = catch_unwind(AssertUnwindSafe(move || {
+            let _guard = poisoned.lock().unwrap();
+            panic!("seeded lock holder panic");
+        }));
+        assert!(notices.windows.is_poisoned());
+        // Dropping Notices and calling Handle::end_window must recover via into_inner
+        // instead of double-panicking during unwind teardown (LLP 1219.000 D3.3).
+        drop(notices);
+        let wait = handle
+            .end_window(WindowId::INITIAL, WallTime(0))
+            .expect("sealed window end returns already-completed wait");
+        assert_eq!(
+            wait.wait(std::time::Duration::from_millis(10)),
+            crate::WindowEnd::Completed
+        );
+        drop(handle);
     }
 }

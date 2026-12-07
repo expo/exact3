@@ -59,7 +59,7 @@ fn raise(code: &'static str, arguments: Vec<Argument>) -> ! {
 // The build reads these declarations for the sidecar so both profiles render the same sentence.
 macro_rules! refusals {
     ($( $name:ident ($($arg:ident : $ty:ty),*) = $code:literal : $message:literal; )*) => {
-        $( pub(crate) fn $name($($arg: $ty),*) -> ! {
+        $( #[cfg_attr(exact_baked_shaders, allow(dead_code))] pub(crate) fn $name($($arg: $ty),*) -> ! {
             let _ = ($(&$arg),*);
             #[cfg(not(any(exact_delivery_refusals, exact_render_delivery_refusals, all(target_arch = "wasm32", not(debug_assertions)))))]
             panic!($message);

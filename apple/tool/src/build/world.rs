@@ -146,7 +146,9 @@ pub(super) fn table_crate(
         crate-type = ["staticlib"]
 
         [profile.release]
-        panic = "abort"
+        overflow-checks = true
+        panic = "unwind"
+        codegen-units = 1
     };
     let mut manifest = toml::Value::Table(manifest);
     let fields = manifest.as_table_mut().expect("a table");
@@ -160,13 +162,10 @@ pub(super) fn table_crate(
     fs::write(dir.join("Cargo.toml"), written).map_err(|e| e.to_string())?;
     fs::write(dir.join("lib.rs"), table_source(worlds)?).map_err(|e| e.to_string())?;
     // Start resolution from the app's own lockfile when present so its world
-    // packages resolve offline; fall back to the world unit's lockfile.
-    let lock = [
-        app_dir.join("Cargo.lock"),
-        root.join("apple/world/Cargo.lock"),
-    ]
-    .into_iter()
-    .find(|p| p.is_file());
+    // packages resolve offline; fall back to the game workspace's lockfile (LLP 1219.000 D1.2, D3.3).
+    let lock = [app_dir.join("Cargo.lock"), root.join("game/Cargo.lock")]
+        .into_iter()
+        .find(|p| p.is_file());
     if let Some(lock) = lock {
         if !dir.join("Cargo.lock").exists() {
             fs::copy(&lock, dir.join("Cargo.lock")).map_err(|e| e.to_string())?;
@@ -175,9 +174,124 @@ pub(super) fn table_crate(
     Ok(dir.join("Cargo.toml"))
 }
 
-/// Builds the app's world archive, its world table's `staticlib`, for the
-/// requested Apple target triple into an isolated target directory under
-/// `out_dir` (never touching shared `target/`).
+/// Darwin `ld -r` platform tuple for an Apple Rust target triple:
+/// `(arch, ld_platform, min_version, sdk_name)`.
+fn darwin_platform(
+    target: &str,
+) -> Option<(&'static str, &'static str, &'static str, &'static str)> {
+    match target {
+        "aarch64-apple-ios" => Some(("arm64", "ios", "16.0", "iphoneos")),
+        "aarch64-apple-ios-sim" => Some(("arm64", "ios-simulator", "16.0", "iphonesimulator")),
+        "aarch64-apple-darwin" => Some(("arm64", "macos", "13.0", "macosx")),
+        "x86_64-apple-darwin" => Some(("x86_64", "macos", "13.0", "macosx")),
+        _ => None,
+    }
+}
+
+/// Builds the `xcrun ld -r` arguments that prelink the generated world staticlib
+/// into a single relocatable Mach-O object exporting only `_exact_world_*`
+/// (LLP 1219.000 D3.3), hiding its internal `std`, allocator, and
+/// `panic_unwind`/`rust_eh_personality` symbols from root UI archives.
+fn ld_r_args(
+    archive: &Path,
+    isolated: &Path,
+    arch: &str,
+    platform: &str,
+    min_version: &str,
+    sdk_version: &str,
+) -> Vec<String> {
+    vec![
+        "ld".into(),
+        "-r".into(),
+        "-arch".into(),
+        arch.into(),
+        "-platform_version".into(),
+        platform.into(),
+        min_version.into(),
+        sdk_version.into(),
+        "-exported_symbol".into(),
+        "_exact_world_*".into(),
+        "-force_load".into(),
+        archive.display().to_string(),
+        "-o".into(),
+        isolated.display().to_string(),
+    ]
+}
+
+/// Refuses any defined global symbol in `nm -gU` output that does not belong to
+/// the `_exact_world_*` C ABI surface (catching leaked `rust_eh_personality`,
+/// allocator, or `std` symbols before linking into the app Mach-O).
+fn verify_isolated_exports(nm_output: &str) -> Result<()> {
+    let leaked: Vec<&str> = nm_output
+        .lines()
+        .filter_map(|line| line.split_whitespace().last())
+        .filter(|sym| !sym.starts_with("_exact_world_"))
+        .collect();
+    if !leaked.is_empty() {
+        return Err(format!(
+            "isolated world object exported non-world global symbols: {}; fix: keep `-exported_symbol _exact_world_*` in `ld -r`",
+            leaked.join(", ")
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Prelinks a Darwin world `staticlib` with `xcrun ld -r -exported_symbol _exact_world_*`
+/// into an isolated relocatable object and verifies its global symbol table.
+#[cfg(target_os = "macos")]
+fn isolate_symbols(archive: &Path, target: &str, out_dir: &Path) -> Result<PathBuf> {
+    let Some((arch, platform, min_version, sdk_name)) = darwin_platform(target) else {
+        return Ok(archive.to_path_buf());
+    };
+    let sdk_version = Command::new("xcrun")
+        .args(["--sdk", sdk_name, "--show-sdk-version"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| min_version.to_string());
+    let isolated = out_dir.join("world-table-isolated.o");
+    let args = ld_r_args(
+        archive,
+        &isolated,
+        arch,
+        platform,
+        min_version,
+        &sdk_version,
+    );
+    let prelink = Command::new("xcrun")
+        .args(&args)
+        .output()
+        .map_err(|e| format!("failed to spawn xcrun ld -r: {e}"))?;
+    if !prelink.status.success() {
+        return Err(format!(
+            "xcrun ld -r failed for {target}: {}",
+            String::from_utf8_lossy(&prelink.stderr).trim()
+        )
+        .into());
+    }
+    let nm = Command::new("xcrun")
+        .args(["nm", "-gU"])
+        .arg(&isolated)
+        .output()
+        .map_err(|e| format!("failed to inspect isolated world symbols via xcrun nm: {e}"))?;
+    if !nm.status.success() {
+        return Err(format!(
+            "xcrun nm -gU failed on {}: {}",
+            isolated.display(),
+            String::from_utf8_lossy(&nm.stderr).trim()
+        )
+        .into());
+    }
+    verify_isolated_exports(&String::from_utf8_lossy(&nm.stdout))?;
+    Ok(isolated)
+}
+
+/// Builds the app's world archive (prelinked to an `_exact_world_*`-isolated
+/// relocatable Mach-O object on Darwin per LLP 1219.000 D3.3) for the requested
+/// Apple target triple into an isolated target directory under `out_dir`.
 pub(super) fn build_archive(
     root: &Path,
     app_dir: &Path,
@@ -186,6 +300,11 @@ pub(super) fn build_archive(
     out_dir: &Path,
 ) -> Result<PathBuf> {
     let manifest = table_crate(root, app_dir, worlds, out_dir)?;
+    let mut rustflags = std::env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
+    if !rustflags.is_empty() {
+        rustflags.push('');
+    }
+    rustflags.push_str("--cfg=exact_baked_shaders");
     let output = Command::new("cargo")
         .args([
             "build",
@@ -197,6 +316,7 @@ pub(super) fn build_archive(
             "--message-format=json",
         ])
         .env("CARGO_TARGET_DIR", out_dir.join("world-target"))
+        .env("CARGO_ENCODED_RUSTFLAGS", &rustflags)
         .stderr(std::process::Stdio::inherit())
         .output()
         .map_err(|e| format!("failed to spawn cargo for the world table: {e}"))?;
@@ -208,7 +328,7 @@ pub(super) fn build_archive(
     }
     // Cargo names the archive it wrote, so no path inside the target directory is assumed.
     let name = TABLE_PACKAGE.replace('-', "_");
-    String::from_utf8_lossy(&output.stdout)
+    let archive = String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter(|row| row["reason"] == "compiler-artifact" && row["target"]["name"] == name)
@@ -221,7 +341,15 @@ pub(super) fn build_archive(
                 .find(|path| path.extension().is_some_and(|ext| ext == "a"))
         })
         .next()
-        .ok_or_else(|| "Cargo did not report the world archive".into())
+        .ok_or_else(|| "Cargo did not report the world archive")?;
+    #[cfg(target_os = "macos")]
+    {
+        isolate_symbols(&archive, target, out_dir)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(archive)
+    }
 }
 
 #[cfg(test)]
@@ -554,5 +682,282 @@ mod link_check {
             status.success(),
             "generated Plant Life world table failed to compile/link/mount"
         );
+    }
+
+    #[test]
+    fn table_manifest_uses_game_release_profile_and_lockfile() {
+        let root = root();
+        let out = scratch("profile-unwind");
+        let manifest = table_crate(
+            &root,
+            &root.join("apps/plant-life"),
+            &plant_life_worlds(),
+            &out,
+        )
+        .unwrap();
+        let value: toml::Value = fs::read_to_string(&manifest).unwrap().parse().unwrap();
+        let release = &value["profile"]["release"];
+        assert_eq!(release["overflow-checks"].as_bool(), Some(true));
+        assert_eq!(release["panic"].as_str(), Some("unwind"));
+        assert!(
+            manifest.with_file_name("Cargo.lock").is_file(),
+            "generated world table must copy game/Cargo.lock"
+        );
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn ld_r_isolation_command_and_symbol_audit_enforce_world_only_exports() {
+        assert_eq!(
+            darwin_platform("aarch64-apple-ios"),
+            Some(("arm64", "ios", "16.0", "iphoneos"))
+        );
+        assert_eq!(
+            darwin_platform("aarch64-apple-ios-sim"),
+            Some(("arm64", "ios-simulator", "16.0", "iphonesimulator"))
+        );
+        let args = ld_r_args(
+            Path::new("/tmp/libw.a"),
+            Path::new("/tmp/world.o"),
+            "arm64",
+            "ios-simulator",
+            "16.0",
+            "18.0",
+        );
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["-exported_symbol", "_exact_world_*"]));
+        assert!(args.windows(2).any(|w| w == ["-force_load", "/tmp/libw.a"]));
+        verify_isolated_exports(
+            "0000000000000000 T _exact_world_mount
+0000000000000010 T _exact_world_close
+",
+        )
+        .unwrap();
+        let leaked = verify_isolated_exports(
+            "0000000000000000 T _exact_world_mount
+0000000000000020 T _rust_eh_personality
+0000000000000030 T ___rust_alloc
+",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            leaked.contains("_rust_eh_personality") && leaked.contains("___rust_alloc"),
+            "{leaked}"
+        );
+    }
+
+    /// Wave 0 linked-binary falsification gate (LLP 1219.000 D3.3): builds a real
+    /// release world staticlib with `overflow-checks = true` + `panic = "unwind"`,
+    /// prelinks it with `xcrun ld -r -exported_symbol _exact_world_*`, verifies
+    /// zero leaked global symbols, links it alongside a second C object defining
+    /// conflicting `_rust_eh_personality` and `___rust_alloc` (simulating `#![no_std]`
+    /// `apple/src/no_std_rt.rs`), runs the linked Mach-O executable, triggers a
+    /// release integer overflow inside a tick, and proves the host process stays
+    /// alive and reads the terminal refusal via `exact_world_take_refusal`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn darwin_ld_r_isolates_unwind_world_and_contains_release_overflow() {
+        let root = root();
+        let out = scratch("darwin-ld-r-overflow");
+        let world_pkg = out.join("overflow-world");
+        let app_dir = out.join("app");
+        fs::create_dir_all(world_pkg.join("src")).unwrap();
+        fs::create_dir_all(&app_dir).unwrap();
+        let apple_world = root.join("apple/world").canonicalize().unwrap();
+        let game_core = root.join("game/core").canonicalize().unwrap();
+        let game_host = root.join("game/host").canonicalize().unwrap();
+        let game_mount = root.join("game/mount").canonicalize().unwrap();
+        fs::write(
+            world_pkg.join("Cargo.toml"),
+            format!(
+                r#"[package]
+name = "overflow-world"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+exact-apple-world = {{ path = {:?}, features = ["fixture"] }}
+exact-game-core = {{ path = {:?} }}
+exact-game-host = {{ path = {:?} }}
+exact-game-mount = {{ path = {:?} }}
+"#,
+                apple_world.display().to_string(),
+                game_core.display().to_string(),
+                game_host.display().to_string(),
+                game_mount.display().to_string(),
+            ),
+        )
+        .unwrap();
+        fs::write(
+            world_pkg.join("src/lib.rs"),
+            r#"use exact_apple_world::{AppleDeviceEvent, HostedWorld, Sides, WorldSurface};
+use exact_game_core::{Game, Identity, Input, Registration, Sim, World};
+use exact_game_host::{Refusal, WallTime};
+use exact_game_mount::Made;
+
+struct OverflowGame;
+impl Game for OverflowGame {
+    type Args = u32;
+    fn registration() -> Registration {
+        Registration::new()
+    }
+    fn setup(_: &mut World, _: &u32) {}
+    fn tick(_: &mut World, _: &Input, _: &u32) {
+        let base = std::hint::black_box(u32::MAX);
+        let _ = base + std::hint::black_box(1u32);
+    }
+}
+
+struct EmptySurface;
+impl WorldSurface for EmptySurface {
+    fn command_topic(&self) -> &str {
+        "cmd"
+    }
+    fn record(&mut self, _: &Sim) -> Option<String> {
+        None
+    }
+}
+
+pub fn apple_world(
+    _args: &str,
+    kept: Option<&[u8]>,
+    at: WallTime,
+    sides: Sides,
+) -> Result<Made<AppleDeviceEvent>, Refusal> {
+    HostedWorld::make::<OverflowGame>(
+        0u32,
+        1,
+        Identity { logic: 0x0f10_0001, content: 0 },
+        EmptySurface,
+        sides,
+        kept,
+        at,
+    )
+}
+"#,
+        )
+        .unwrap();
+        fs::write(
+            app_dir.join("Cargo.toml"),
+            format!(
+                r#"[package]
+name = "overflow-app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+overflow-world = {{ path = {:?} }}
+"#,
+                world_pkg.display().to_string(),
+            ),
+        )
+        .unwrap();
+
+        let target = if cfg!(target_arch = "aarch64") {
+            "aarch64-apple-darwin"
+        } else {
+            "x86_64-apple-darwin"
+        };
+        let worlds = BTreeMap::from([("world".to_string(), "overflow-world".to_string())]);
+        let isolated = build_archive(&root, &app_dir, &worlds, target, &out).unwrap();
+        assert_eq!(
+            isolated.extension().and_then(|e| e.to_str()),
+            Some("o"),
+            "Darwin build_archive must return prelinked isolated .o"
+        );
+
+        // Link the isolated .o against a C host executable that ALSO defines
+        // `rust_eh_personality` and `__rust_alloc` (simulating `#![no_std]` no_std_rt.rs).
+        let host_c = out.join("host.c");
+        let host_bin = out.join("host_bin");
+        fs::write(
+            &host_c,
+            r#"#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include "exact_world.h"
+
+// Conflicting runtime symbols mimicking `#![no_std]` apple/src/no_std_rt.rs:
+int rust_eh_personality(void) { return 0; }
+void *__rust_alloc(size_t size, size_t align) { (void)size; (void)align; return NULL; }
+
+static void on_wake(uintptr_t ctx) { (void)ctx; }
+
+int main(void) {
+    const char *surf = "world";
+    ExactWorldHandle *h = exact_world_mount(
+        (const uint8_t *)surf, strlen(surf),
+        NULL, 0, NULL, 64, 64, 1.0f, 0, on_wake, on_wake);
+    if (!h) { fprintf(stderr, "mount returned null
+"); return 2; }
+    // Wait up to 5s for the tick overflow to end the world cleanly.
+    for (int i = 0; i < 500 && !exact_world_ended(h); i++) { usleep(10000); }
+    if (!exact_world_ended(h)) {
+        fprintf(stderr, "world did not end after overflow
+");
+        exact_world_close(h);
+        return 3;
+    }
+    uint8_t buf[512];
+    size_t n = exact_world_take_refusal(h, buf, sizeof(buf) - 1);
+    buf[n] = 0;
+    exact_world_close(h);
+    if (n == 0 || strstr((const char *)buf, "overflow") == NULL) {
+        fprintf(stderr, "unexpected refusal (%zu): %s
+", n, (const char *)buf);
+        return 4;
+    }
+    printf("CONTAINED: %s
+", (const char *)buf);
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        let include_dir = root.join("apple/world/include");
+        let cc = Command::new("xcrun")
+            .args(["clang", "-I"])
+            .arg(&include_dir)
+            .arg(&host_c)
+            .arg(&isolated)
+            .args([
+                "-framework",
+                "Foundation",
+                "-framework",
+                "Metal",
+                "-framework",
+                "QuartzCore",
+                "-framework",
+                "CoreFoundation",
+                "-framework",
+                "Security",
+                "-liconv",
+                "-o",
+            ])
+            .arg(&host_bin)
+            .output()
+            .expect("spawn xcrun clang");
+        assert!(
+            cc.status.success(),
+            "linking isolated world .o alongside conflicting rust_eh_personality/__rust_alloc failed:
+{}",
+            String::from_utf8_lossy(&cc.stderr)
+        );
+        let run = Command::new(&host_bin)
+            .output()
+            .expect("run linked host binary");
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        let _ = fs::remove_dir_all(&out);
+        assert!(
+            run.status.success(),
+            "linked host binary failed or aborted on release tick overflow (status {:?}): stdout={stdout:?} stderr={stderr:?}",
+            run.status.code()
+        );
+        assert!(stdout.contains("CONTAINED:"), "stdout={stdout:?}");
     }
 }

@@ -8,6 +8,7 @@ use exact_game_core::Tick;
 pub(crate) type Write = fn(&mut Gpu, &mut Writer, Tick, f32, &[u8]);
 
 pub(crate) struct Uniform {
+    #[allow(dead_code)]
     pub shader: fn(&mut String),
     pub write: Write,
 }

@@ -111,6 +111,8 @@ pub struct Sides {
     pub anchors: AnchorSlot,
     pub haptics: HapticQueue,
     pub wake: Arc<dyn Fn() + Send + Sync>,
+    /// Optional per-session non-fatal fault sink (LLP 1209.004 D1, LLP 1219.000 D3.3).
+    pub fault_sink: Option<Arc<dyn Fn(&str) + Send + Sync>>,
     /// A behaviour broken on purpose in the world these sides are handed to.
     #[cfg(test)]
     pub(crate) seed: hosted::Seed,
@@ -122,9 +124,17 @@ impl Sides {
             anchors: Arc::default(),
             haptics: Arc::default(),
             wake,
+            fault_sink: None,
             #[cfg(test)]
             seed: hosted::Seed::None,
         }
+    }
+
+    /// Attaches a per-session fault sink for terminal world refusals and caught
+    /// frame-thread panics (zero global state; unconfigured sessions pay nothing).
+    pub fn with_fault_sink(mut self, sink: Arc<dyn Fn(&str) + Send + Sync>) -> Self {
+        self.fault_sink = Some(sink);
+        self
     }
 }
 
@@ -372,7 +382,7 @@ impl WorldSession {
         Self::start_row_with(row, window, facts, Sides::new(wake), store)
     }
 
-    fn start_row_with(
+    pub fn start_row_with(
         row: &WorldRow,
         window: AppleWindow,
         facts: ViewFacts,
@@ -412,6 +422,7 @@ impl WorldSession {
         facts.pixels().map_err(|why| why.0)?;
         let clocks = AppleClocks::new();
         let status = Arc::new(Status::default());
+        status.set_fault_sink(sides.fault_sink.clone());
         let (handle, notices) = channel::<AppleDeviceEvent, AppleWindow>();
         let shared = status.clone();
         let wake = sides.wake.clone();
@@ -502,7 +513,16 @@ impl WorldSession {
         #[cfg(not(test))]
         let marks = true;
         let body = move || {
-            body();
+            if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+                let why = payload
+                    .downcast_ref::<&str>()
+                    .map(|s| (*s).to_string())
+                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "non-string panic".into());
+                ending.0.refuse(Refusal(format!(
+                    "world frame thread panicked: {why}; fix: reopen or reset the world"
+                )));
+            }
             ending.0.ended.store(marks, Ordering::SeqCst);
             (ending.1)();
         };

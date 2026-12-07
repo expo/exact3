@@ -83,7 +83,7 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
 
     pub(super) fn windows(&mut self, through: u64) -> Result<(), Refusal> {
         loop {
-            let end = self.notices.windows.lock().unwrap().take_end();
+            let end = crate::lock(&self.notices.windows).take_end();
             if let Some((id, at, after, unused)) = end {
                 let attached = self.window_id == Some(id) && self.window.is_some();
                 let owner = if attached { self.window.take() } else { unused };
@@ -110,7 +110,7 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
                     drop(owner);
                     None
                 };
-                if self.notices.windows.lock().unwrap().complete(id) {
+                if crate::lock(&self.notices.windows).complete(id) {
                     self.host.output(Output::WindowTimeout(id));
                 }
                 drop(terminal_owner);
@@ -125,13 +125,13 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
                     self.lose()?;
                 }
             }
-            let arrival = self.notices.windows.lock().unwrap().take_arrival(through);
+            let arrival = crate::lock(&self.notices.windows).take_arrival(through);
             let Some((id, w, facts, at)) = arrival else {
                 return Ok(());
             };
             self.pixels = self.world.as_mut().unwrap().view(facts)?;
             self.viewed = true;
-            if self.notices.windows.lock().unwrap().pending() {
+            if crate::lock(&self.notices.windows).pending() {
                 continue;
             }
             if !self.lost {
@@ -156,9 +156,9 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
     }
     pub(super) fn close(&mut self, at: WallTime, save: bool) -> Result<(), Refusal> {
         self.notices.shared.end();
-        self.notices.windows.lock().unwrap().seal(at);
+        crate::lock(&self.notices.windows).seal(at);
         let mut ended = self.windows(u64::MAX);
-        while self.notices.windows.lock().unwrap().pending() {
+        while crate::lock(&self.notices.windows).pending() {
             ended = ended.and(self.windows(u64::MAX));
         }
         // A window that ended cleanly can leave a receipt waiting for its commit, and a
@@ -229,7 +229,7 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
                     if self.window_id != Some(id) {
                         continue;
                     }
-                    let facts = slot.lock().expect("size slot").take().unwrap();
+                    let facts = crate::lock(&slot).take().unwrap();
                     self.pixels = self.world.as_mut().unwrap().view(facts)?;
                     if self.window.is_some() && !self.lost {
                         self.host

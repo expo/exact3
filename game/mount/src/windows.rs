@@ -30,7 +30,7 @@ impl WindowWait {
         self.wait_with(bound, |changed, state, duration| {
             changed
                 .wait_timeout_while(state, duration, |s| !s.done)
-                .unwrap()
+                .unwrap_or_else(|e| e.into_inner())
                 .0
         })
     }
@@ -40,7 +40,7 @@ impl WindowWait {
         bound: Duration,
         wait: impl FnOnce(&Condvar, MutexGuard<'a, EndState>, Duration) -> MutexGuard<'a, EndState>,
     ) -> WindowEnd {
-        let state = self.completion.state.lock().unwrap();
+        let state = crate::lock(&self.completion.state);
         let mut state = wait(
             &self.completion.changed,
             state,
@@ -177,7 +177,7 @@ impl<W> Windows<W> {
         let s = self.slots.pop_front().unwrap();
         assert_eq!(s.id, id);
         self.completed = id.0;
-        let mut state = s.completion.state.lock().unwrap();
+        let mut state = crate::lock(&s.completion.state);
         state.done = true;
         s.completion.changed.notify_all();
         state.missed

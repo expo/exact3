@@ -1093,3 +1093,182 @@ fn c_abi_a_refusal_after_the_mount_returned_ends_the_world_with_its_reason() {
     unsafe { exact_world_close(handle) };
     assert!(counters.released());
 }
+
+/// A game whose tick intentionally overflows under `overflow-checks = true` / panics,
+/// exercising frame-thread panic containment and optional per-session fault-sink
+/// forwarding (LLP 1219.000 D3.3, LLP 1209.004 D1).
+struct PanickingTickGame;
+
+impl exact_game_core::Game for PanickingTickGame {
+    type Args = u32;
+    fn registration() -> exact_game_core::Registration {
+        exact_game_core::Registration::new()
+    }
+    fn setup(_: &mut exact_game_core::World, _: &u32) {}
+    fn tick(_: &mut exact_game_core::World, _: &exact_game_core::Input, _: &u32) {
+        panic!("seeded tick overflow panic");
+    }
+}
+
+struct EmptySurface;
+impl WorldSurface for EmptySurface {
+    fn command_topic(&self) -> &str {
+        "cmd"
+    }
+    fn record(&mut self, _: &exact_game_core::Sim) -> Option<String> {
+        None
+    }
+}
+
+struct PanickingFrameWorld;
+impl exact_game_host::World<AppleDeviceEvent> for PanickingFrameWorld {
+    fn shaders(
+        &mut self,
+        _: exact_game_host::Format,
+        _: u32,
+        _: &mut exact_game_host::RegisterBundle<'_>,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+    fn view(&mut self, facts: exact_game_host::ViewFacts) -> Result<[u32; 2], Refusal> {
+        facts.pixels()
+    }
+    fn admit(&mut self, _: exact_game_host::Input<'_, AppleDeviceEvent>) -> Result<(), Refusal> {
+        Ok(())
+    }
+    fn frame(
+        &mut self,
+        _: exact_game_host::FrameClock,
+        _: &mut exact_game_host::Frame,
+    ) -> Result<exact_game_host::FrameAnswer, exact_game_host::Failed> {
+        panic!("seeded mid-frame host panic");
+    }
+    fn record(&mut self, _: &mut String) -> Result<exact_game_host::RecordAnswer, Refusal> {
+        Ok(exact_game_host::RecordAnswer::default())
+    }
+    fn replies(&mut self, _: &[exact_game_host::Reply]) {}
+    fn state(&mut self, _: exact_game_host::Event, _: WallTime) -> Result<(), Refusal> {
+        Ok(())
+    }
+    fn pressure(&mut self, _: exact_game_host::Level, _: exact_game_host::Level) {}
+    fn save(&mut self, _: WallTime) -> Result<Vec<u8>, Refusal> {
+        Ok(vec![])
+    }
+}
+
+fn panicking_frame_make(
+    _: &str,
+    _: Option<&[u8]>,
+    _: WallTime,
+    _: Sides,
+) -> Result<Made<AppleDeviceEvent>, Refusal> {
+    Ok(Made::Ready {
+        world: Box::new(PanickingFrameWorld),
+        occupancy: exact_game_host::Occupancy::default(),
+    })
+}
+
+fn panicking_tick_make(
+    _: &str,
+    kept: Option<&[u8]>,
+    at: WallTime,
+    sides: Sides,
+) -> Result<Made<AppleDeviceEvent>, Refusal> {
+    exact_apple_world::HostedWorld::make::<PanickingTickGame>(
+        0u32,
+        1,
+        exact_game_core::Identity {
+            logic: 0xdead_0001,
+            content: 0,
+        },
+        EmptySurface,
+        sides,
+        kept,
+        at,
+    )
+}
+
+#[test]
+fn panicking_tick_ends_world_reports_refusal_and_notifies_fault_sink() {
+    let wake_count = Arc::new(AtomicUsize::new(0));
+    let w = Arc::clone(&wake_count);
+    let faults = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let f = Arc::clone(&faults);
+    let sides = Sides::new(Arc::new(move || {
+        w.fetch_add(1, Ordering::SeqCst);
+    }))
+    .with_fault_sink(Arc::new(move |why| {
+        f.lock().unwrap().push(why.to_string());
+    }));
+    let row = WorldRow {
+        surface: "panic-tick",
+        make: panicking_tick_make,
+    };
+    let session = WorldSession::start_row_with(
+        &row,
+        AppleWindow::Headless,
+        exact_game_host::ViewFacts {
+            points: [64.0, 64.0],
+            scale: 1.0,
+            safe: [0.0; 4],
+        },
+        sides,
+        None,
+    )
+    .unwrap();
+    assert!(
+        until(|| session.ended().then_some(())).is_some(),
+        "frame thread must end cleanly after tick panic"
+    );
+    let refusal = session.take_refusal().expect("panic refusal must surface");
+    assert!(
+        refusal.0.contains("seeded tick overflow panic"),
+        "unexpected refusal: {}",
+        refusal.0
+    );
+    assert!(wake_count.load(Ordering::SeqCst) >= 1);
+    let recorded = faults.lock().unwrap();
+    assert!(
+        recorded
+            .iter()
+            .any(|msg| msg.contains("seeded tick overflow panic")),
+        "fault sink must receive terminal panic refusal: {recorded:?}"
+    );
+    session.close();
+}
+
+#[test]
+fn panicking_frame_retires_mount_and_keeps_host_alive() {
+    let wake_count = Arc::new(AtomicUsize::new(0));
+    let w = Arc::clone(&wake_count);
+    let row = WorldRow {
+        surface: "panic-frame",
+        make: panicking_frame_make,
+    };
+    let session = WorldSession::start_row_with(
+        &row,
+        AppleWindow::Headless,
+        exact_game_host::ViewFacts {
+            points: [64.0, 64.0],
+            scale: 1.0,
+            safe: [0.0; 4],
+        },
+        Sides::new(Arc::new(move || {
+            w.fetch_add(1, Ordering::SeqCst);
+        })),
+        None,
+    )
+    .unwrap();
+    assert!(
+        until(|| session.ended().then_some(())).is_some(),
+        "frame thread must mark ended after mid-frame panic"
+    );
+    let refusal = session.take_refusal().expect("mid-frame panic refusal");
+    assert!(
+        refusal.0.contains("seeded mid-frame host panic"),
+        "unexpected refusal: {}",
+        refusal.0
+    );
+    assert!(wake_count.load(Ordering::SeqCst) >= 1);
+    session.close();
+}

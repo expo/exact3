@@ -144,6 +144,7 @@ unsafe fn mount_with(
     let Some(row) = name.and_then(|name| registry.iter().find(|row| row.surface == name)) else {
         return std::ptr::null_mut();
     };
+    #[allow(unused_variables)]
     let Some((pixels, facts)) = layer_facts(pixels[0], pixels[1], scale) else {
         return std::ptr::null_mut();
     };

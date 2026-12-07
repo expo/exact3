@@ -46,12 +46,20 @@ pub(crate) struct Status {
     untaken: Mutex<VecDeque<Refusal>>,
     saved: Mutex<Option<Vec<u8>>>,
     aside: Mutex<Option<Vec<u8>>>,
+    fault_sink: Mutex<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
 }
 
 impl Status {
     /// Records a refusal as the latest, and for the view to take while fewer
     /// than [`MAX_PENDING_REFUSALS`] wait.
+    pub(crate) fn set_fault_sink(&self, sink: Option<Arc<dyn Fn(&str) + Send + Sync>>) {
+        *lock(&self.fault_sink) = sink;
+    }
     pub(crate) fn refuse(&self, why: Refusal) {
+        let sink = lock(&self.fault_sink).clone();
+        if let Some(sink) = sink {
+            sink(&why.0);
+        }
         let mut untaken = lock(&self.untaken);
         if untaken.len() < MAX_PENDING_REFUSALS {
             untaken.push_back(why.clone());

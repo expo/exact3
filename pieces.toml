@@ -210,6 +210,7 @@ grow = [
   [120, "Reconcile apple ceiling after merging main (base headroom shared with main; LLP 1210.000)."],
   [42, "Wire DoubleTap, LongPress, and PanRelease gesture commits and deadline timer scheduling in AppleGestureSession and GestureBridge (LLP 1215.003)."],
   [549, "Complete ExactApp RAII wake/links C ABI, AppDelegate/SceneDelegate multi-window lifecycle, SplitHost authored widths and secondary-column navigation, WindowHost fixes, and gated multi-scene publication (LLP 1212.003 D1-D2)."],
+  [438, "Add frame-thread panic containment, optional per-session fault sink, game/Cargo.toml world-table resolution, and Darwin ld -r symbol isolation with linked overflow falsification test (LLP 1219.000 D2.2, D3.3)."],
 ]
 
 [[piece]]
@@ -1059,7 +1060,7 @@ check = "cargo test -p exact-android-tool --lib"
 seeded = "cargo test -p exact-android-tool --lib seeded_"
 interface = "android/tool/src/lib.rs"
 ceiling = 1250
-grow = [[13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."], [568, "Package the game: ExactSurfaceActivity, libexact_surface.so linked for Android, and each game's baked Vulkan bundle as an asset, signed with a development key kept outside the tree, made owner-only and never the published package, and verified from the signed package's own entries by name, storage, the Activity's class, bundle framing and the host's decode, load alignment, exports and needed libraries, badging with target API 35, and signature, per LLP 1183.014 N11, N12, N13."]]
+grow = [[13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."], [568, "Package the game: ExactSurfaceActivity, libexact_surface.so linked for Android, and each game's baked Vulkan bundle as an asset, signed with a development key kept outside the tree, made owner-only and never the published package, and verified from the signed package's own entries by name, storage, the Activity's class, bundle framing and the host's decode, load alignment, exports and needed libraries, badging with target API 35, and signature, per LLP 1183.014 N11, N12, N13."], [1, "Pass --cfg=exact_baked_shaders when building release libexact_surface.so (LLP 1219.000 D3.1)."]]
 
 [[piece]]
 path = "android/hello"
@@ -1117,10 +1118,13 @@ path = "android/shell"
 # W1 landing-order exception (LLP 1183.014 N6, LLP 1177.010 §3). The queue
 # lands the edge, its N4–N6 checks and their seeds in one squashed commit.
 # The checks were observed failing on their seeds before passing.
-check = "cargo test -p exact-android-shell"
-seeded = "cargo test -p exact-android-shell seeded_"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-android-shell"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-android-shell seeded_"
 interface = "android/shell/src/lib.rs"
 ceiling = 3496
+grow = [
+  [11, "Catch frame-thread panics at start_frame and report terminal refusal (LLP 1219.000 D3.3)."],
+]
 
 [[piece]]
 path = "host/terminal"

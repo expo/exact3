@@ -15,6 +15,10 @@ pub use ledger::{Outcomes, Reading, MAX_PICTURES, MAX_STAMPS};
 pub use record::Snapshot;
 pub use windows::{WindowEnd, WindowId, WindowWait};
 
+pub(crate) fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 use channel::Notice;
 use exact_game_host::{
     Event, Failed, Format, Frame, FrameAnswer, HostTime, Input, Made, Next, Occupancy, Refusal,
@@ -101,7 +105,7 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
             facts,
         } = launch;
         notices.bind();
-        notices.windows.lock().unwrap().launch(window, facts, at);
+        crate::lock(&notices.windows).launch(window, facts, at);
         if notices.shared.ended() {
             return Ok(None);
         }
@@ -328,7 +332,7 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
         // Release an unused drawable before draining an end that can acknowledge it.
         if wake.interrupted()
             || self.notices.pending() != 0
-            || self.notices.windows.lock().unwrap().pending()
+            || crate::lock(&self.notices.windows).pending()
         {
             drop(result);
             self.drain()?;

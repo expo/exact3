@@ -239,6 +239,7 @@ impl<S: WorldSurface> HostedWorld<S> {
             anchors: anchors_slot,
             haptics: haptics_queue,
             wake,
+            fault_sink: None,
             #[cfg(test)]
             seed: tests::Seed::None,
         };
