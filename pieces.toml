@@ -571,7 +571,6 @@ check = "cargo test -p exact-svg-parse"
 seeded = "cargo test -p exact-svg-parse seeded_"
 interface = "svg-parse/src/lib.rs"
 ceiling = 1250
-grow = []
 
 [[piece]]
 path = "textflow"
