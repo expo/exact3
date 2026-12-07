@@ -88,6 +88,7 @@ struct State {
     columns: Option<&'static crate::ColumnLink>,
     now_ms: f64,
     settled_ms: f64,
+    change_key: Option<f64>,
     graph: Bindings<Value, Vec<Step>, Destination>,
     derives: Vec<Option<Derived>>,
     executable: BTreeMap<u32, alloc::rc::Rc<[Step]>>,
@@ -549,6 +550,41 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// The session clock, in milliseconds.
     pub fn now(&self) -> f64 {
         self.now_ms
+    }
+    /// Set the explicit arrival key inherited by any `change(...)` timer opened during the
+    /// current turn.
+    pub fn set_change_key(&mut self, key: Option<f64>) {
+        if let Some(state) = self.state.as_mut() {
+            state.change_key = key;
+        }
+    }
+    /// Reschedule a repeating live timer or polled source after a live completion sample.
+    pub fn reschedule_live_due(&mut self, due: crate::Due, nominal: f64, done: f64, cutoff: f64) {
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        match due {
+            crate::Due::Poll(index) if DATA => {
+                if let Some(data) = state.data.as_mut() {
+                    data.reschedule_poll(index, nominal, done, cutoff);
+                }
+            }
+            crate::Due::Timer(index) => {
+                let row = &self.plan.timers[index];
+                if !(row.once || row.change) {
+                    if let Some(slot) = state.timers.get_mut(index) {
+                        if slot.armed {
+                            slot.next_ms = timers::beat_after(
+                                nominal,
+                                row.interval_ms as f64,
+                                done.max(cutoff),
+                            );
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
     }
     /// Advance the session clock. Schedulers run current-time work through the data book.
     pub fn advance(&mut self, delta: f64) -> Result<(), ActionError> {

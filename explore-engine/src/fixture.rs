@@ -1,20 +1,22 @@
 use contract_syntax::{File, Node, parse};
-use exact_engine_api::{Metrics, Platform, SessionLifecycle};
-use exact_engine_calls::CapturedAppSources;
-use exact_engine_interim::{Calling, DEFAULT_VIEWPORT, Lifecycle, Links};
+use exact_core_engine::{CoreEngine, HostInputs, Lifecycle};
+use exact_engine_api::{
+    DEFAULT_VIEWPORT, Measurement, Metrics, Platform, SessionLifecycle, StyledPlatform,
+};
 use exact_explore_runner::{HostPolicy, Prepared};
 use exact_model::{PressMode, fixtures::Fixture};
+use exact_plan::Plan;
 
 use crate::{Boundary, Subject};
 
-type ClockOnly = Calling<CapturedAppSources<true, true>>;
+type ClockOnly = CoreEngine;
 pub type Shipping = Lifecycle<ClockOnly>;
 
 pub fn open(plan: &[u8], session: u64) -> Shipping {
     Lifecycle::select(open_clock(plan, session))
 }
 
-fn open_clock(plan: &[u8], session: u64) -> ClockOnly {
+fn open_clock(plan: &[u8], session: u64) -> CoreEngine {
     struct TextMetrics;
     impl Platform for TextMetrics {
         fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
@@ -25,12 +27,21 @@ fn open_clock(plan: &[u8], session: u64) -> ClockOnly {
             }
         }
     }
-    Calling::from_plan_inputs::<true>(
-        plan,
+    impl StyledPlatform for TextMetrics {
+        fn measure(&self, r: &Measurement<'_>) -> Metrics {
+            let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+            Platform::measure(self, &text, r.runs[0].style.font_size, f32::INFINITY)
+        }
+    }
+    let decoded = Plan::decode(plan).expect("decode fixture plan");
+    CoreEngine::new(
+        &decoded,
         session,
-        Box::new(TextMetrics),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
+        HostInputs {
+            viewport: DEFAULT_VIEWPORT,
+            platform: Box::new(TextMetrics),
+            column: exact_kernel::style::metrics::column(),
+        },
     )
     .expect("construct fixture")
 }

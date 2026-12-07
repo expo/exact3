@@ -431,6 +431,15 @@ fn check_model_pause(
     Ok(())
 }
 
+fn visits(probe: &Probe<Timed>) -> Vec<u64> {
+    probe
+        .shown
+        .entries()
+        .into_iter()
+        .map(|(entry, _)| entry.visit)
+        .collect()
+}
+
 fn check_routed_work(plan: &Plan) -> Result<(), String> {
     for (cover, remove, top) in [
         (false, false, "entry"),
@@ -441,7 +450,7 @@ fn check_routed_work(plan: &Plan) -> Result<(), String> {
         probe.show();
         probe.raw("Entry");
         probe.run_inputs();
-        let entry = probe.engine.scene_facts().visits.last().unwrap().0;
+        let entry = *visits(&probe).last().unwrap();
         assert_eq!(probe.engine.url(), "/entry");
         probe.raw("Start");
         probe.run_inputs();
@@ -470,9 +479,9 @@ fn check_routed_work(plan: &Plan) -> Result<(), String> {
                 assert_eq!(probe.engine.url(), url);
             }
         }
-        let visits = probe.engine.scene_facts().visits;
+        let list = visits(&probe);
         assert_eq!(
-            visits.len(),
+            list.len(),
             if remove {
                 1
             } else if cover {
@@ -481,7 +490,7 @@ fn check_routed_work(plan: &Plan) -> Result<(), String> {
                 2
             }
         );
-        assert_eq!(visits.iter().any(|(id, _)| *id == entry), !remove);
+        assert_eq!(list.contains(&entry), !remove);
         let Some(current) = probe.engine.armed_deadline() else {
             return Err(format!("{top}: the timer is no longer armed"));
         };
@@ -535,7 +544,7 @@ fn check_routed_work(plan: &Plan) -> Result<(), String> {
             assert_eq!(probe.engine.post(Event::Back), Verdict::Queued);
             probe.run_inputs();
             assert_eq!(probe.engine.url(), "/entry");
-            assert_eq!(probe.engine.scene_facts().visits.last().unwrap().0, entry);
+            assert_eq!(*visits(&probe).last().unwrap(), entry);
             assert_eq!(stamp(&probe, "entry"), "1/true/1");
         }
     }
@@ -585,7 +594,7 @@ fn check_visit_gate(plan: &Plan, change: VisitChange) -> Result<(), String> {
     probe.show();
     probe.raw("Entry");
     probe.run_inputs();
-    let visit = probe.engine.scene_facts().visits.last().unwrap().0;
+    let visit = *visits(&probe).last().unwrap();
     probe.raw("Start");
     probe.run_inputs();
     let arm = probe.engine.armed_deadline().expect("start armed a timer");
@@ -610,12 +619,7 @@ fn check_visit_gate(plan: &Plan, change: VisitChange) -> Result<(), String> {
         }
     }
     assert_eq!(
-        probe
-            .engine
-            .scene_facts()
-            .visits
-            .iter()
-            .any(|(id, _)| *id == visit),
+        visits(&probe).contains(&visit),
         !matches!(change, VisitChange::Pop)
     );
     let closed_deadline = probe.engine.armed_deadline();
@@ -646,7 +650,7 @@ fn check_visit_gate(plan: &Plan, change: VisitChange) -> Result<(), String> {
         assert_eq!(probe.engine.post(Event::Back), Verdict::Queued);
         probe.run_inputs();
         assert_eq!(probe.engine.url(), "/entry");
-        assert_eq!(probe.engine.scene_facts().visits.last().unwrap().0, visit);
+        assert_eq!(*visits(&probe).last().unwrap(), visit);
     }
     let before = probe.next;
     let mut replies = Vec::new();
@@ -786,7 +790,7 @@ fn check_tab_gate(plan: &Plan) -> Result<(), String> {
         probe.run_inputs();
     }
     assert_eq!(probe.engine.url(), "/entry");
-    let entry = probe.engine.scene_facts().visits.last().unwrap().0;
+    let entry = *visits(&probe).last().unwrap();
     assert!(
         probe.engine.armed_deadline().is_some(),
         "start armed a timer"
@@ -824,7 +828,7 @@ fn check_tab_gate(plan: &Plan) -> Result<(), String> {
     probe.raw("First");
     probe.run_inputs();
     assert_eq!(probe.engine.url(), "/entry");
-    assert_eq!(probe.engine.scene_facts().visits.last().unwrap().0, entry);
+    assert_eq!(*visits(&probe).last().unwrap(), entry);
     let fresh = probe.engine.take_work();
     assert_eq!(fresh.len(), 1, "one fresh read when the tab's gate reopens");
     assert_eq!(fresh[0].url, read.url);

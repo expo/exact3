@@ -731,15 +731,21 @@ where
             return Verdict::Ended;
         }
         #[cfg(not(exact_core_no_std))]
-        if queued.arrival.is_some() {
-            self.settle_timed_arrival(&mut queued.arrival, queued.order);
-        }
+        let due_verdict = if queued.arrival.is_some() {
+            self.settle_timed_arrival(&mut queued.arrival, queued.order)
+        } else {
+            Verdict::Accepted
+        };
+        #[cfg(exact_core_no_std)]
+        let due_verdict = Verdict::Accepted;
         if DATA || const { SELECT & exact_core_plan::TIMERS != 0 } {
             if let Some(arrival) = queued.arrival_ms {
                 self.live_due(arrival);
             }
             if let Event::Clock { by_ms } = event {
                 if let Some(verdict) = self.clock_due(by_ms) {
+                    #[cfg(not(exact_core_no_std))]
+                    self.finish_timed_arrival();
                     return verdict;
                 }
             }
@@ -752,13 +758,19 @@ where
         {
             let node = match **input {
                 Event::Press { node } | Event::Text { node, .. } => node,
-                _ => return Verdict::Dropped,
+                _ => {
+                    #[cfg(not(exact_core_no_std))]
+                    self.finish_timed_arrival();
+                    return Verdict::Dropped;
+                }
             };
             let target = exact_scene::Target::new(*revision, node, *generation);
             if self
                 .displayed(target, exact_scene::Snapshot::accepts_target)
                 .is_none()
             {
+                #[cfg(not(exact_core_no_std))]
+                self.finish_timed_arrival();
                 return Verdict::Dropped;
             }
             input.as_mut()
@@ -768,6 +780,8 @@ where
         let secure = queued.secure || self.secure(input);
         let mut writes = Vec::new();
         let verdict = self.dispatch(input, &mut writes);
+        #[cfg(not(exact_core_no_std))]
+        self.finish_timed_arrival();
         if secure {
             input::mask(&mut event, &mut writes);
         }
@@ -776,7 +790,11 @@ where
         #[cfg(exact_core_no_std)]
         let arrival = None;
         self.record_with_arrival(Cause::Event(event), verdict, writes, arrival);
-        verdict
+        if due_verdict != Verdict::Accepted {
+            due_verdict
+        } else {
+            verdict
+        }
     }
 
     fn sync(&mut self, question: Question) -> Result<Answered, Verdict> {
@@ -822,6 +840,17 @@ where
     fn deliver(&mut self, capability: &Capability, reply: Reply) -> Verdict {
         self.sync_auth_fence();
         self.deliver_reply(capability, reply)
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    fn replay_delivery(
+        &mut self,
+        capability: &Capability,
+        reply: Reply,
+        arrival: Option<Arrival>,
+    ) -> Verdict {
+        self.sync_auth_fence();
+        self.replay_delivered(capability, reply, arrival)
     }
 
     fn take_work(&mut self) -> Vec<Work<Capability>> {

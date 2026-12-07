@@ -1,13 +1,14 @@
-//! Armed deadlines and arrival-stamped input admission for [`CoreEngine`].
+//! Armed deadlines, live-clock ordering, and journal replay for [`CoreEngine`].
 use super::*;
 use exact_core_plan::MAX_CLOCK;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum PostedOrder {
     #[default]
     Arrival,
     Worker(f64),
     Untimed,
+    Replay,
 }
 
 #[derive(Default)]
@@ -17,6 +18,7 @@ pub(super) struct ClockArm {
     pub(super) selected: bool,
     pub(super) before_open: Option<Box<dyn FnMut() -> f64>>,
     last_arrival: Option<f64>,
+    pub(super) turn_sample: Option<f64>,
 }
 
 impl ClockArm {
@@ -40,7 +42,7 @@ impl ClockArm {
     }
 }
 
-fn clamp_clock(sample: f64, floor: f64) -> f64 {
+pub(super) fn clamp_clock(sample: f64, floor: f64) -> f64 {
     if (floor..=MAX_CLOCK).contains(&sample) {
         sample
     } else {
@@ -57,7 +59,8 @@ where
         self.scene.session()
     }
 
-    pub(super) fn posted_len(&self) -> usize {
+    /// Number of posted inputs currently waiting in the queue.
+    pub fn posted_len(&self) -> usize {
         self.queue.len()
     }
 
@@ -101,23 +104,26 @@ where
         matches!(event, Event::Clock { .. }) && self.clock_arm.selected && self.clock.is_some()
     }
 
-    fn clock_floor(&self) -> f64 {
+    pub(super) fn clock_floor(&self) -> f64 {
         let now = self.session.as_ref().map_or(0., Session::now);
         self.clock_arm
             .last_arrival
             .map_or(now, |last| last.max(now))
     }
 
-    fn read_live_floor(&mut self) -> Option<f64> {
-        let floor = self.clock_floor();
+    /// Read the live clock, clamped only against the committed session clock.
+    pub(super) fn read_live_now(&mut self) -> Option<f64> {
+        let floor = self.session.as_ref().map_or(0., Session::now);
         let sample = self.clock.as_mut()?();
-        let reading = clamp_clock(sample, floor);
-        self.clock_arm.last_arrival = Some(reading);
-        Some(reading)
+        Some(clamp_clock(sample, floor))
     }
 
     pub(super) fn capture_arm(&mut self) -> Option<ArmedDeadline> {
         self.clock_arm.selected = true;
+        self.internal_arm()
+    }
+
+    pub(super) fn internal_arm(&mut self) -> Option<ArmedDeadline> {
         let Some(time) = self.issued_deadline() else {
             self.clock_arm.retire();
             return None;
@@ -173,35 +179,36 @@ where
         let before = self.recorded();
         let (verdict, halted) = self.clock_due_armed(&arm, end, arrival);
         self.clock_arm.retire();
-        if !halted && self.recorded() == before {
-            let session = self.session.as_mut().expect("open session");
-            let remaining = (end - session.now()).max(0.);
-            let _ = session.advance(remaining);
-            let now_ms = session.now();
-            let firing = ClockFiring {
-                arm,
-                now_ms,
-                step: Some(ClockStep {
-                    scheduled_ms: None,
-                    by_ms: remaining,
-                }),
-                live: None,
-                arrival,
-            };
-            self.record_with_arrival(
-                Cause::ClockFired(Box::new(firing)),
-                Verdict::Accepted,
-                Vec::new(),
-                arrival,
-            );
-        } else if !halted {
-            let session = self.session.as_mut().expect("open session");
-            let remaining = (end - session.now()).max(0.);
-            if remaining > 0. {
+        if self.clock.is_none() {
+            if !halted && self.recorded() == before {
+                let session = self.session.as_mut().expect("open session");
+                let remaining = (end - session.now()).max(0.);
                 let _ = session.advance(remaining);
+                let now_ms = session.now();
+                let firing = ClockFiring {
+                    arm,
+                    now_ms,
+                    step: Some(ClockStep {
+                        scheduled_ms: None,
+                        by_ms: remaining,
+                    }),
+                    live: None,
+                    arrival,
+                };
+                self.record_with_arrival(
+                    Cause::ClockFired(Box::new(firing)),
+                    Verdict::Accepted,
+                    Vec::new(),
+                    arrival,
+                );
+            } else if !halted {
+                let session = self.session.as_mut().expect("open session");
+                let remaining = (end - session.now()).max(0.);
+                if remaining > 0. {
+                    let _ = session.advance(remaining);
+                }
             }
         }
-        let _ = self.read_live_floor();
         verdict
     }
 
@@ -226,6 +233,66 @@ where
         }
         self.clock_arm.last_arrival = Some(at_ms);
         self.push_input(event, false, false, Some(arrival), PostedOrder::Arrival)
+    }
+
+    /// Post a shown input with the host's reading on the selected session clock.
+    pub fn post_shown_at(
+        &mut self,
+        identity: ShownIdentity,
+        revision: u64,
+        generation: u32,
+        input: impl Into<ShownInput>,
+        at_ms: f64,
+    ) -> Verdict {
+        if !at_ms.is_finite() || at_ms < 0. || at_ms > MAX_CLOCK || at_ms < self.clock_floor() {
+            return Verdict::AppRefused;
+        }
+        let Ok(arrival) = Arrival::try_from(at_ms) else {
+            return Verdict::AppRefused;
+        };
+        let verdict = self.queue_shown(identity, revision, generation, input.into(), Some(arrival));
+        if verdict == Verdict::Queued {
+            self.clock_arm.last_arrival = Some(at_ms);
+        }
+        verdict
+    }
+
+    /// Replay a journaled event through ordinary dispatch and restore its recorded arrival.
+    #[doc(hidden)]
+    pub fn replay_event(&mut self, event: Event, arrival: Option<Arrival>) -> Verdict {
+        if !self.queue.is_empty() {
+            return Verdict::OutOfOrder;
+        }
+        let captured = matches!(&event, Event::Shown { .. });
+        let posted = self.push_input(event, false, captured, arrival, PostedOrder::Replay);
+        if posted != Verdict::Queued {
+            return posted;
+        }
+        self.run()
+    }
+
+    /// Replay one journaled clock step against the session's schedule.
+    #[doc(hidden)]
+    pub fn replay_clock_step(&mut self, firing: &ClockFiring) -> Verdict {
+        if self.clock.is_some() {
+            return Verdict::AppRefused;
+        }
+        if firing.arm.construction.session != self.scene.session() {
+            return Verdict::WrongSession;
+        }
+        if self.session.is_none() {
+            return Verdict::Ended;
+        }
+        let Some(step) = firing.step else {
+            return Verdict::AppRefused;
+        };
+        if firing
+            .arrival
+            .is_some_and(|at| !(0. ..=MAX_CLOCK).contains(&at.ms()))
+        {
+            return Verdict::AppRefused;
+        }
+        self.replay_single_clock_step(firing, step)
     }
 
     pub(super) fn post_worker_input(
@@ -267,7 +334,7 @@ where
         event: Event,
         secure: bool,
         captured: bool,
-        arrival: Option<Arrival>,
+        mut arrival: Option<Arrival>,
         order: PostedOrder,
     ) -> Verdict {
         if self.queue.len() == QUEUE_BOUND {
@@ -275,17 +342,19 @@ where
         }
         #[cfg(exact_native)]
         let secure = secure || self.secure(&event);
-        let arrival_ms = if arrival.is_none()
-            && DATA
-            && self.links.data.is_some_and(|links| links.has_schedule())
+        if arrival.is_none()
+            && order == PostedOrder::Arrival
+            && self.clock.is_some()
             && !matches!(event, Event::Clock { .. })
         {
-            self.clock.as_mut().map(|sample| sample())
-        } else {
-            None
-        };
+            if let Some(now) = self.read_live_now() {
+                let stamped = now.max(self.clock_floor());
+                self.clock_arm.last_arrival = Some(stamped);
+                arrival = Arrival::try_from(stamped).ok();
+            }
+        }
         self.queue.push_back(QueuedInput {
-            arrival_ms,
+            arrival_ms: None,
             event,
             secure,
             captured,
@@ -313,35 +382,67 @@ where
         input::refused_at_posting(event)
     }
 
+    /// Settle live due work prior to a queued timed input, caching its sampled live time and
+    /// setting the session's change key for the duration of the turn.
     pub(super) fn settle_timed_arrival(
         &mut self,
         arrival: &mut Option<Arrival>,
         order: PostedOrder,
-    ) {
+    ) -> Verdict {
         let Some(base) = *arrival else {
-            return;
+            return Verdict::Accepted;
         };
-        let Some(live) = self.read_live_floor() else {
-            return;
+        if order == PostedOrder::Replay {
+            let target = base.observed_ms().unwrap_or(base.ms());
+            if let Some(session) = self.session.as_mut() {
+                let by = (target - session.now()).max(0.);
+                if by > 0. {
+                    let _ = session.advance(by);
+                }
+                session.set_change_key(Some(base.ms()));
+            }
+            return Verdict::Accepted;
+        }
+        let Some(live) = self.read_live_now() else {
+            if let Some(session) = self.session.as_mut() {
+                session.set_change_key(Some(base.ms()));
+            }
+            return Verdict::Accepted;
         };
         if let Ok(observed) = base.with_observation(live) {
             *arrival = Some(observed);
         }
+        let mut due_verdict = Verdict::Accepted;
         let cutoff = match order {
-            PostedOrder::Untimed => return,
-            PostedOrder::Arrival => base.ms().min(live),
-            PostedOrder::Worker(stamp_ms) => stamp_ms.min(live),
+            PostedOrder::Untimed | PostedOrder::Replay => None,
+            PostedOrder::Arrival => Some(base.ms().min(live)),
+            PostedOrder::Worker(stamp_ms) => Some(stamp_ms.min(live)),
         };
-        let Some(first) = self.issued_deadline() else {
-            return;
-        };
-        if first.at_ms > cutoff {
-            return;
+        if let Some(cutoff) = cutoff {
+            if self.issued_deadline().is_some_and(|d| d.at_ms <= cutoff) {
+                if let Some(arm) = self.internal_arm() {
+                    let (verdict, _) =
+                        self.drive_due_with_live(cutoff, Some((&arm, *arrival)), Some(live));
+                    due_verdict = verdict;
+                    self.clock_arm.retire();
+                }
+            }
         }
-        let Some(arm) = self.capture_arm() else {
-            return;
-        };
-        self.clock_due_armed(&arm, cutoff, *arrival);
-        self.clock_arm.retire();
+        if let Some(session) = self.session.as_mut() {
+            let by = (live - session.now()).max(0.);
+            if by > 0. {
+                let _ = session.advance(by);
+            }
+            session.set_change_key(Some(base.ms()));
+        }
+        self.clock_arm.turn_sample = Some(live);
+        due_verdict
+    }
+
+    pub(super) fn finish_timed_arrival(&mut self) {
+        self.clock_arm.turn_sample = None;
+        if let Some(session) = self.session.as_mut() {
+            session.set_change_key(None);
+        }
     }
 }

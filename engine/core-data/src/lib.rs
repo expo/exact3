@@ -33,6 +33,7 @@ mod book;
 pub mod host_facts;
 mod members;
 mod mutations;
+pub mod polls;
 pub mod terminal_surface;
 pub mod viewport;
 pub use book::{Book, MutationEffects};
@@ -352,6 +353,7 @@ struct Data<const SENDS: bool = true, const CALLS: bool = true, const MEMBERS: b
     viewport: Option<Box<viewport::Samples>>,
     terminal_surface: Option<Box<terminal_surface::Samples>>,
     host_facts: Option<Box<host_facts::Samples>>,
+    polls: Option<Box<polls::Samples>>,
     local_slots: usize,
     failure_readers: Vec<usize>,
     mutation_by_slot: BTreeMap<exact_plan::SlotsId, usize>,
@@ -734,6 +736,7 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
     let mut samples = None;
     let mut term_samples = None;
     let mut host_samples = None;
+    let mut poll_samples = None;
     let mut resources = Vec::with_capacity(plan.resources.len());
     for (index, row) in plan.resources.iter().enumerate() {
         let name = plan.str(row.name);
@@ -761,7 +764,14 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
         let sampled_surface = source == "exactSurface" && terminal_surface.is_some();
         let sampled_host =
             !sampled_surface && host_facts.is_some() && host_facts::is_host_resource(source);
-        let sampled = sampled_viewport || sampled_surface || sampled_host;
+        let sampled_poll = (!sampled_viewport && !sampled_surface && !sampled_host)
+            .then(|| {
+                plan.modules.iter().find(|m| {
+                    m.live && !m.send && plan.sources[m.source.0 as usize].name == row.source
+                })
+            })
+            .flatten();
+        let sampled = sampled_viewport || sampled_surface || sampled_host || sampled_poll.is_some();
         if sampled_viewport {
             let (project, points) = viewport.ok_or("link viewport sampling")?;
             if row.args.len != 0 || each.is_some() || project(plan, ty, points).is_none() {
@@ -811,6 +821,16 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
                 })
                 .rows
                 .push(resources.len());
+        } else if let Some(module) = sampled_poll {
+            if each.is_some() {
+                return Err(format!("declare a scalar polled resource for {name}"));
+            }
+            let entry = polls::from_module(plan, resources.len(), ty, plan.str(module.substitute))
+                .ok_or_else(|| format!("declare a polled live substitute for {name}"))?;
+            poll_samples
+                .get_or_insert_with(|| Box::new(polls::Samples::default()))
+                .entries
+                .push(entry);
         }
         if (!sampled && !same_type(plan, signature.ty, ty)) || signature.params.len != row.args.len
         {
@@ -861,6 +881,7 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
         viewport: samples,
         terminal_surface: term_samples,
         host_facts: host_samples,
+        polls: poll_samples,
         resources,
         local_slots: plan.slots.len(),
         failure_readers,

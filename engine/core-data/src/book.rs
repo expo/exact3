@@ -32,6 +32,16 @@ pub trait Book {
     fn replace_host_facts(&mut self, facts: host_facts::HostFacts)
         -> Option<host_facts::HostFacts>;
     fn due(&self) -> Option<(f64, Due)>;
+    fn step_poll(
+        &mut self,
+        index: usize,
+        plan: &Plan,
+        now_ms: f64,
+        nominal: f64,
+        live: bool,
+        cutoff: f64,
+    ) -> Option<usize>;
+    fn reschedule_poll(&mut self, index: usize, nominal: f64, done: f64, cutoff: f64);
     fn set_follow(&mut self, index: usize, armed: bool, now: f64);
     fn defer(&mut self, index: usize, deferred: bool) -> bool;
     fn waiting(&self, index: usize) -> usize;
@@ -132,10 +142,29 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
     }
 
     fn due(&self) -> Option<(f64, Due)> {
-        if SENDS {
-            Data::due(self)
-        } else {
-            None
+        let mutation = if SENDS { Data::due(self) } else { None };
+        let poll = self.polls.as_ref().and_then(|p| p.due());
+        [mutation, poll]
+            .into_iter()
+            .flatten()
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+    }
+    fn step_poll(
+        &mut self,
+        index: usize,
+        plan: &Plan,
+        now_ms: f64,
+        nominal: f64,
+        live: bool,
+        cutoff: f64,
+    ) -> Option<usize> {
+        self.polls
+            .as_mut()?
+            .step(index, plan, now_ms, nominal, live, cutoff)
+    }
+    fn reschedule_poll(&mut self, index: usize, nominal: f64, done: f64, cutoff: f64) {
+        if let Some(polls) = self.polls.as_mut() {
+            polls.reschedule_live(index, nominal, done, cutoff);
         }
     }
     fn set_follow(&mut self, index: usize, armed: bool, now: f64) {
@@ -250,7 +279,8 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
                     .as_ref()
                     .filter(|h| h.rows.binary_search(&index).is_ok())
                     .and_then(|h| (h.project)(plan, &plan.resources[index], &h.facts))
-            });
+            })
+            .or_else(|| self.polls.as_ref().and_then(|p| p.value(index).cloned()));
         self.resources[index].ask::<MEMBERS>(plan, run, scope, force, prior, sample)
     }
 

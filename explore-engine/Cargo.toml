@@ -6,10 +6,10 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-core-engine = { path = "../engine/core-engine" }
 exact-engine-api = { path = "../engine/api" }
-exact-engine-interim = { path = "../engine/interim" }
-exact-engine-calls = { path = "../engine/calls" }
 exact-explore-runner = { path = "../explore-runner" }
+exact-kernel = { path = "../kernel" }
 exact-model = { path = "../model" }
 exact-plan = { path = "../plan" }
 exact-scene = { path = "../scene" }

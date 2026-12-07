@@ -370,6 +370,14 @@ where
         }
     }
 
+    pub(super) fn sample_turn_clock(&mut self) -> Option<f64> {
+        #[cfg(not(exact_core_no_std))]
+        if let Some(sample) = self.clock_arm.turn_sample {
+            return Some(sample);
+        }
+        self.clock.as_mut().map(|clock| clock())
+    }
+
     #[cfg(exact_native)]
     fn deliver_action_args(
         &mut self,
@@ -378,8 +386,8 @@ where
         extra_args: &[Value],
         writes: &mut Vec<Write>,
     ) -> Verdict {
+        let sample = self.sample_turn_clock();
         let session = self.session.as_mut().expect("mounted target");
-        let sample = self.clock.as_mut().map(|clock| clock());
         let changed = match session.dispatch_at_args(id, kind, extra_args, sample) {
             Ok(changed) => changed,
             Err(error) => {
@@ -514,8 +522,8 @@ where
         payload: Option<Value>,
         writes: &mut Vec<Write>,
     ) -> Verdict {
+        let sample = self.sample_turn_clock();
         let session = self.session.as_mut().expect("mounted target");
-        let sample = self.clock.as_mut().map(|clock| clock());
         let changed = match session.dispatch_at(id, kind, payload, sample) {
             Ok(changed) => changed,
             Err(error) => {

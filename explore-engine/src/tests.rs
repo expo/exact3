@@ -738,7 +738,7 @@ component Child
     assert_eq!(
         engine.resize(Viewport {
             width: 620.0,
-            ..exact_engine_interim::DEFAULT_VIEWPORT
+            ..exact_engine_api::DEFAULT_VIEWPORT
         }),
         Verdict::Accepted
     );

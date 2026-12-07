@@ -65,7 +65,7 @@ pub(super) fn init<const DATA: bool>(
         } else {
             Vec::new()
         };
-        let immediate = !(row.gated || row.keyed);
+        let immediate = !(row.gated || row.keyed || row.change);
         slots.push(TimerSlot {
             gate,
             key,
@@ -131,10 +131,12 @@ pub(super) fn gate_step<const DATA: bool>(
                 index: i,
                 armed: on,
                 key,
-                next_ms: if on {
-                    now_ms + row.interval_ms as f64
-                } else {
+                next_ms: if !on {
                     f64::INFINITY
+                } else if row.change && row.interval_ms == 0 {
+                    state.change_key.unwrap_or(now_ms)
+                } else {
+                    now_ms + row.interval_ms as f64
                 },
             });
         }
@@ -181,14 +183,11 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
     cutoff: f64,
 ) -> Result<Vec<SlotsId>, ActionError> {
     let row = &session.plan.timers[index];
-    let (once, interval, action) = (row.once, row.interval_ms as f64, row.action);
-    let (nominal, old_key) = {
-        let slot = &session
-            .state
-            .as_ref()
-            .ok_or(ActionError::MissingRouter)?
-            .timers[index];
-        (slot.next_ms, slot.current_key.clone())
+    let (once, interval, action) = (row.once || row.change, row.interval_ms as f64, row.action);
+    let (nominal, old_key, old_change_key) = {
+        let state = session.state.as_ref().ok_or(ActionError::MissingRouter)?;
+        let slot = &state.timers[index];
+        (slot.next_ms, slot.current_key.clone(), state.change_key)
     };
     let next_ms = if once {
         f64::INFINITY
@@ -200,13 +199,15 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
     if !once && (!next_ms.is_finite() || next_ms <= nominal) {
         return Err(ActionError::ClockOutOfRange);
     }
-    session
-        .state
-        .as_mut()
-        .ok_or(ActionError::MissingRouter)?
-        .timers[index]
-        .next_ms = next_ms;
+    {
+        let state = session.state.as_mut().ok_or(ActionError::MissingRouter)?;
+        state.timers[index].next_ms = next_ms;
+        state.change_key = Some(nominal);
+    }
     let result = session.invoke(action, &[], Context::default(), |_, _| Ok(()));
+    if let Some(state) = session.state.as_mut() {
+        state.change_key = old_change_key;
+    }
     if live && !once && result.is_ok() {
         let done = session.now_ms;
         if let Some(state) = session.state.as_mut() {

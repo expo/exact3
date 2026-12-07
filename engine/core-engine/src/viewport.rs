@@ -44,7 +44,17 @@ where
             self.drain();
         }
         let mut published = false;
+        #[cfg(not(exact_core_no_std))]
+        let live_now = self.read_live_now();
         if let Some(session) = &mut self.session {
+            #[cfg(not(exact_core_no_std))]
+            if let Some(now) = live_now {
+                let by = (now - session.now()).max(0.);
+                if by > 0. {
+                    let _ = session.advance(by);
+                }
+                session.set_change_key(Some(now));
+            }
             let epoch = session.reader().epoch();
             let resized = if let Some(values) = insets.filter(|_| linked) {
                 session.resize_sample_using(&self.sites.roots, next, body, points, |turn| {
@@ -55,6 +65,8 @@ where
             } else {
                 Ok(())
             };
+            #[cfg(not(exact_core_no_std))]
+            session.set_change_key(None);
             if let Err(error) = resized {
                 let exact_core_plan::ActionError::Core(e) = error else {
                     return Verdict::AppRefused;

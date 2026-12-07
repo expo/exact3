@@ -1,9 +1,9 @@
 use super::{Fixture, Schedule, Step, Trace, mark, result};
+use exact_core_engine::{CoreEngine, HostInputs, never_wakes};
 use exact_engine_api::{
-    Acknowledgement, Cause, Deadlines, Engine, Event, Metrics, Node, Platform, Reply,
-    ShownIdentity, ShownInputs, Turn, Verdict, Viewport,
+    Acknowledgement, Cause, DEFAULT_VIEWPORT, Deadlines, Engine, Event, Metrics, Node, Platform,
+    Reply, ShownIdentity, ShownInputs, StyledPlatform, Turn, Verdict, Viewport,
 };
-use exact_engine_interim::{CapturedInputs, DEFAULT_VIEWPORT, Interim, Links, never_wakes};
 use exact_plan::{Plan, builder::PlanBuilder, generated::SourcesId};
 use exact_scene::{Snapshot, Text};
 use std::{cell::Cell, collections::VecDeque, rc::Rc};
@@ -11,8 +11,8 @@ use std::{cell::Cell, collections::VecDeque, rc::Rc};
 #[path = "owner_pause.rs"]
 mod owner_pause;
 
-type Timed = Interim<CapturedInputs<true, true>>;
-type Quiet = Interim<CapturedInputs<false, false>>;
+type Timed = CoreEngine;
+type Quiet = CoreEngine;
 const SESSION: u64 = 7;
 
 fn fixture_reply() -> Reply {
@@ -31,6 +31,13 @@ impl Platform for TextMetrics {
             height: size,
             baseline: size,
         }
+    }
+}
+impl StyledPlatform for TextMetrics {
+    fn measure(&self, request: &exact_scene::text::Measurement<'_>) -> Metrics {
+        let text: String = request.runs.iter().map(|run| run.text.as_ref()).collect();
+        let size = request.runs.first().map_or(16., |run| run.style.font_size);
+        <Self as Platform>::measure(self, &text, size, f32::INFINITY)
     }
 }
 
@@ -301,12 +308,14 @@ impl Probe<Timed> {
 }
 
 fn timed(plan: &Plan) -> Timed {
-    Timed::from_captured_plan::<true>(
-        &plan.encode(),
+    CoreEngine::new(
+        plan,
         SESSION,
-        Box::new(TextMetrics),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
+        HostInputs {
+            viewport: DEFAULT_VIEWPORT,
+            platform: Box::new(TextMetrics),
+            column: exact_kernel::style::metrics::column(),
+        },
     )
     .expect("select timed engine")
 }
@@ -560,7 +569,7 @@ pub(super) fn observe(schedule: &Schedule) -> Trace {
                 }
             }
             Step::ReadQueue => {
-                let len = probe.engine.posted().len();
+                let len = probe.engine.posted_len();
                 probe.trace.push(mark("queued", len));
                 probe.collect();
             }
@@ -683,9 +692,7 @@ fn reply_and_retirement(plan: &Plan, run_press_first: bool) -> Trace {
     );
     probe.collect();
     probe.trace.push(result("reply", verdict));
-    probe
-        .trace
-        .push(mark("queued", probe.engine.posted().len()));
+    probe.trace.push(mark("queued", probe.engine.posted_len()));
     probe.show();
     probe
         .trace
@@ -715,12 +722,14 @@ fn clockless(plan: &Plan, schedule: &Schedule, classify_each_post: bool) -> Trac
         classify(plan),
         "select the clockless carrier from the decoded plan"
     );
-    let engine = Quiet::from_captured_plan::<true>(
-        &plan.encode(),
+    let engine = Quiet::new(
+        plan,
         SESSION,
-        Box::new(TextMetrics),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
+        HostInputs {
+            viewport: DEFAULT_VIEWPORT,
+            platform: Box::new(TextMetrics),
+            column: exact_kernel::style::metrics::column(),
+        },
     )
     .expect("select clockless engine");
     let mut probe = Probe::new(engine);

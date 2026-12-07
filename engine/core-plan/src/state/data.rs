@@ -545,12 +545,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn visit_due(
         &mut self,
         through: f64,
+        visit: impl FnMut(&mut Self, f64, crate::Due) -> bool,
+    ) -> bool {
+        self.visit_due_bounded(through, true, visit)
+    }
+
+    /// Like [`Self::visit_due`], capping either total fires (`limit_total = true`, live clock)
+    /// or consecutive fires at the same timestamp (`limit_total = false`, seek clock).
+    pub fn visit_due_bounded(
+        &mut self,
+        through: f64,
+        limit_total: bool,
         mut visit: impl FnMut(&mut Self, f64, crate::Due) -> bool,
     ) -> bool {
         let mut deferred = Vec::new();
         let mut fires = 0usize;
+        let mut last_at = None;
         let mut exhausted = false;
         while let Some((at, due)) = self.due().filter(|(at, _)| *at <= through) {
+            if !limit_total && last_at != Some(at.to_bits()) {
+                fires = 0;
+                last_at = Some(at.to_bits());
+            }
             if fires >= timers::FIRE_LIMIT {
                 exhausted = true;
                 break;
@@ -591,6 +607,35 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             crate::Due::LiveTime => self.tick_live_times(),
             crate::Due::Timer(index) if const { SELECT & crate::TIMERS != 0 } => {
                 timers::step(self, index, live, cutoff)
+            }
+            crate::Due::Poll(index) if DATA => {
+                let (old_key, now_ms, resource) = {
+                    let state = self.state.as_mut().ok_or(ActionError::MissingRouter)?;
+                    let old_key = state.change_key;
+                    let now_ms = self.now_ms;
+                    let resource = state
+                        .data
+                        .as_mut()
+                        .and_then(|d| d.step_poll(index, &self.plan, now_ms, at, live, cutoff))
+                        .ok_or(ActionError::MissingRouter)?;
+                    state.change_key = Some(at);
+                    (old_key, now_ms, resource)
+                };
+                let _ = now_ms;
+                let res = self.settle(
+                    &Context::default(),
+                    |_, _| {
+                        Ok(ActionIntents {
+                            refresh: BTreeSet::from([resource]),
+                            ..Default::default()
+                        })
+                    },
+                    |_, _| Ok(()),
+                );
+                if let Some(state) = self.state.as_mut() {
+                    state.change_key = old_key;
+                }
+                res
             }
             due if DATA
                 && SELECT & crate::SCHEDULED != 0

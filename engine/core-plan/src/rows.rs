@@ -57,6 +57,8 @@ impl<L: Fn(&str) -> Option<Lower>> Rows<'_, L> {
                                 | "completion.exactDelivery"
                                 | "resource.exactActivities"
                                 | "completion.exactActivities"
+                                | "resource.exactPage"
+                                | "completion.exactPage"
                         ))
                     || (self.host_facts
                         && self.work

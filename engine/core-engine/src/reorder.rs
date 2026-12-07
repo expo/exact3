@@ -122,7 +122,13 @@ where
             .map_or(Value::NONE, |b| Value::some(Value::str(b)));
         let record_val =
             Value::record(vec![Value::str(&p.from_list_id), Value::str(&p.to_list_id)]);
-        let sample = self.clock.as_mut().map(|clock| clock());
+        let sample = {
+            #[cfg(not(exact_core_no_std))]
+            let cached = self.clock_arm.turn_sample;
+            #[cfg(exact_core_no_std)]
+            let cached = None;
+            cached.or_else(|| self.clock.as_mut().map(|clock| clock()))
+        };
         let changed = match session
             .dispatch_reorder_drop(target_id, item_val, before_val, record_val, sample)
         {

@@ -86,7 +86,7 @@ pub(super) struct Samples {
 pub fn is_host_resource(source: &str) -> bool {
     matches!(
         source,
-        "exactTime" | "exactDelivery" | "exactActivities" | "exactSurface"
+        "exactTime" | "exactDelivery" | "exactActivities" | "exactSurface" | "exactPage"
     )
 }
 
@@ -130,6 +130,12 @@ pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Val
             let name = surface_name(plan, row)?;
             project_surface(plan, row.ty, facts.surfaces.get(name).map(String::as_str))
         }
+        "exactPage" => {
+            if row.args.len != 0 {
+                return None;
+            }
+            project_page(plan, row.ty)
+        }
         _ => None,
     }
 }
@@ -157,6 +163,31 @@ fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
                 "resolvedLocale" => Value::str(&facts.resolved_locale),
                 "timeZone" => Value::str(&facts.time_zone),
                 "seed" => Value::Number(facts.seed),
+                _ => return None,
+            };
+            value.conforms(plan, field.ty).then_some(value)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Value::record(fields))
+}
+
+fn project_page(plan: &Plan, ty: TypesId) -> Option<Value> {
+    let record = plan.type_(ty);
+    if record.kind != TypeKind::Record {
+        return None;
+    }
+    let fields = record
+        .fields
+        .iter()
+        .map(|index| {
+            let field = plan.field(index);
+            let value = match plan.str(field.name) {
+                "visibilityState" => Value::str("visible"),
+                "frozen" | "canShare" | "canShareFiles" | "canSharePictures" | "canOpenFiles"
+                | "persisted" | "iframePartition" => Value::Bool(false),
+                "onLine" | "hasFocus" => Value::Bool(true),
+                "navigationType" | "name" => Value::str(""),
+                "restores" => Value::Number(0.0),
                 _ => return None,
             };
             value.conforms(plan, field.ty).then_some(value)

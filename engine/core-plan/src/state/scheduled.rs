@@ -49,6 +49,7 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
             |_, _| Ok(()),
         ),
         crate::Due::Timer(index) => timers::step(session, index, false, at),
+        crate::Due::Poll(_) => Ok(Vec::new()),
         crate::Due::LiveTime => session.tick_live_times(),
     }
 }
@@ -74,6 +75,9 @@ pub(super) fn deliver<const SELECT: u32>(
     let mut before: BTreeMap<_, _> = old.into_iter().collect();
     let writes = &mut receipt.writes;
     session.visit_due(session.now(), |session, _, due| {
+        if !matches!(due, crate::Due::Then(_) | crate::Due::Queue(_)) {
+            return false;
+        }
         if let crate::Due::Then(index) = due {
             let id = session.plan.mutations[index]
                 .then
@@ -97,7 +101,7 @@ pub(super) fn deliver<const SELECT: u32>(
                     crate::Due::Then(index) => session.plan.mutations[index].then,
                     crate::Due::Queue(_) => None,
                     crate::Due::Timer(index) => Some(session.plan.timers[index].action),
-                    crate::Due::LiveTime => None,
+                    crate::Due::Poll(_) | crate::Due::LiveTime => None,
                 };
                 receipt.refused.get_or_insert((id, error));
                 return false;

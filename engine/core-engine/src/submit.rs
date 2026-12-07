@@ -164,6 +164,22 @@ where
         generation: u32,
         input: impl Into<ShownInput>,
     ) -> Verdict {
+        self.queue_shown(identity, revision, generation, input.into(), None)
+    }
+}
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
+where
+    Self: DataPath,
+{
+    pub(super) fn queue_shown(
+        &mut self,
+        identity: ShownIdentity,
+        revision: u64,
+        generation: u32,
+        input: ShownInput,
+        arrival: Option<Arrival>,
+    ) -> Verdict {
         if let Err(v) = self.receiver.epoch.check_construction(
             self.scene.session(),
             &identity.construction,
@@ -174,7 +190,7 @@ where
         if !self.receiver.captured {
             return Verdict::StaleGeneration;
         }
-        let (input, secure) = input.into().into_parts();
+        let (input, secure) = input.into_parts();
         let event = match input {
             #[cfg(exact_native)]
             Event::Submit { .. } if !self.sites.submit => return Verdict::AppRefused,
@@ -193,14 +209,15 @@ where
                 input: Box::new(event),
             },
         };
-        self.enqueue(event, secure, true)
+        self.push_input(
+            event,
+            secure,
+            true,
+            arrival,
+            clock_arm::PostedOrder::Arrival,
+        )
     }
-}
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
-{
+
     pub(super) fn admit_shown_input(
         &mut self,
         event: Event,

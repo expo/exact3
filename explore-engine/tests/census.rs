@@ -13,7 +13,16 @@ const INPUTS: &[(&str, &[&str])] = &[
     (
         "Event",
         &[
-            "Back", "Clock", "Native", "Observed", "Press", "Scroll", "Shown", "Submit", "Text",
+            "Back",
+            "Clock",
+            "DismissModal",
+            "Native",
+            "Observed",
+            "Press",
+            "Scroll",
+            "Shown",
+            "Submit",
+            "Text",
         ],
     ),
     ("Question", &["Find", "SetToken", "Site", "Sources", "Text"]),
@@ -222,6 +231,18 @@ const MAPPING: &[(&str, Coverage)] = &[
     ("Engine::turns", Step(ReadTurns)),
     ("Engine::next_turn_index", Awaited("record tests")),
     ("Engine::forget_turns", Awaited("record tests")),
+    (
+        "Engine::retire_step",
+        Awaited("session retirement step driven at engine teardown"),
+    ),
+    (
+        "KeptAnswers::open_kept",
+        Awaited("kept-answer launch preloading is exercised by host transport tests"),
+    ),
+    (
+        "KeptAnswers::take_kept",
+        Awaited("kept-answer launch preloading is exercised by host transport tests"),
+    ),
     ("ShownInputs::shown_identity", Step(CaptureShown)),
     ("ShownInputs::post_shown", Step(ShownAdmission)),
     ("Deadlines::live_clock", Step(InstallLiveClock)),
@@ -282,15 +303,15 @@ const MAPPING: &[(&str, Coverage)] = &[
     ),
     (
         "Collections::collection_info",
-        Awaited("the explorer drives the interim engine, which has no origin collection"),
+        Awaited("the explorer drives the core engine without an origin collection"),
     ),
     (
         "Collections::take_collection_work",
-        Awaited("the explorer drives the interim engine, which releases no collection work"),
+        Awaited("the explorer drives the core engine without releasing collection work"),
     ),
     (
         "Collections::deliver_collection",
-        Awaited("the explorer drives the interim engine, which has no collection door"),
+        Awaited("the explorer drives the core engine without a collection door"),
     ),
 ];
 

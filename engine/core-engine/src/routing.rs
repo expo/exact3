@@ -422,7 +422,7 @@ where
         if !ROUTES {
             return Verdict::CommitRefused;
         }
-        let sample = self.clock.as_mut().map(|clock| clock());
+        let sample = self.sample_turn_clock();
         let session = self.session.as_mut().expect("open document");
         let Some((routes, current)) = session.route() else {
             return Verdict::CommitRefused;
@@ -478,7 +478,7 @@ where
     ) -> Verdict {
         let mut writes = Vec::new();
         let verdict = if force_hold && ROUTES {
-            let sample = self.clock.as_mut().map(|clock| clock());
+            let sample = self.sample_turn_clock();
             let session = self.session.as_mut().expect("open document");
             let Some((routes, _)) = session.route() else {
                 return Verdict::CommitRefused;

@@ -242,6 +242,47 @@ component Item
             .filter(|k| support::keys().any(|name| name == k.as_str()))
             .cloned(),
     );
+    let poll_src = r#"
+shape Reading
+  timestamp: number
+component App
+  state count = 0
+  resource reading = readClock() as shape Reading else empty()
+  action tick
+    count = count + 1
+  task changed key=1
+    change(tick)
+  view
+    text `${count}/${reading.timestamp}`
+"#;
+    let mut poll_plan = Plan::decode(&contract::compile(poll_src).unwrap().encode()).unwrap();
+    poll_plan.slots[0].persist = true;
+    let source_index = poll_plan
+        .sources
+        .iter()
+        .position(|row| poll_plan.str(row.name) == "readClock")
+        .unwrap();
+    let mut poll_builder = exact_plan::builder::PlanBuilder::from_plan(poll_plan);
+    poll_builder.module(
+        exact_plan::generated::SourcesId(source_index as u32),
+        ("fixture", "@fixture/meters"),
+        "readClock",
+        false,
+        true,
+        "always",
+        "",
+        r#"{"takes":[],"default":{"timestamp":0},"poll":{"option":"period","default":5},"samples":{"rate":1000}}"#,
+    );
+    let poll_plan = poll_builder.finish().unwrap();
+    let poll_adm = DYNAMIC.admit(&poll_plan).unwrap();
+    assert!(poll_adm.missing.is_empty(), "{:?}", poll_adm.missing);
+    keys.extend(
+        poll_adm
+            .used
+            .keys()
+            .filter(|k| support::keys().any(|name| name == k.as_str()))
+            .cloned(),
+    );
     // Observed: the dynamic loader's own lookup, its rows with no unit selected and
     // its lists not. The table's inventory below is only what is expected of it.
     let lookup = DYNAMIC.lookup::<UNREAD_ROWS>();

@@ -514,6 +514,7 @@ fn emit_for(p: &Plan, terminal_surface: bool, with_images: bool) -> Result<(Stri
         if admission.used.contains_key("resource.exactTime")
             || admission.used.contains_key("resource.exactDelivery")
             || admission.used.contains_key("resource.exactActivities")
+            || admission.used.contains_key("resource.exactPage")
             || (!terminal_surface && admission.used.contains_key("resource.exactSurface"))
             || admission.used.contains_key("send.startActivity")
             || admission.used.contains_key("send.updateActivity")

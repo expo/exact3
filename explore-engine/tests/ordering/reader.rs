@@ -1,6 +1,5 @@
 use super::*;
 use exact_engine_api::{Answered, ClockFiring, Question};
-use exact_engine_interim::Answering;
 
 #[test]
 fn reader_future_arrival_cannot_drive_timers_past_live_time() {
@@ -109,10 +108,10 @@ fn sync_keeps_stamps_and_the_legacy_append_gets_its_own() {
         Verdict::Queued
     );
     time.set(7.);
-    probe
-        .engine
-        .posted()
-        .push_back(Event::Press { node: third });
+    assert_eq!(
+        probe.engine.post(Event::Press { node: third }),
+        Verdict::Queued
+    );
     time.set(10.);
     assert!(matches!(
         probe.engine.sync(Question::Find {
@@ -190,7 +189,7 @@ fn poll_plan(http: bool) -> Plan {
 }
 
 #[test]
-#[ignore = "engine/interim/src/replies.rs owns direct delivery's advance"]
+#[ignore = "direct delivery advances due work to live time"]
 fn direct_reply_leaves_independent_poll_behind_press() {
     let mut probe = Probe::new(timed(&poll_plan(true)));
     let time = settable_clock(&mut probe.engine);
@@ -281,23 +280,19 @@ fn rekeying_plan(rows: usize) -> Plan {
     plan.finish().unwrap()
 }
 
-fn check_rekeying_change<const SHOWN: bool>(plan: &Plan, rows: usize)
-where
-    CapturedInputs<true, SHOWN>: Answering,
-{
-    let engine = || {
-        Interim::<CapturedInputs<true, SHOWN>>::from_captured_plan::<true>(
-            &plan.encode(),
-            SESSION,
-            Box::new(TextMetrics),
-            DEFAULT_VIEWPORT,
-            Links::ALL,
-        )
-        .unwrap()
+fn check_rekeying_change<const SHOWN: bool>(plan: &Plan, rows: usize) {
+    let engine = || timed(plan);
+    let post = |p: &mut Probe<Timed>| {
+        if SHOWN {
+            let id = p.engine.shown_identity();
+            p.shown("first", id);
+        } else {
+            p.raw("first");
+        }
     };
     let mut seek = Probe::new(engine());
     seek.show();
-    seek.raw("first");
+    post(&mut seek);
     assert_eq!(seek.engine.run(), Verdict::Accepted);
     assert_eq!(seek.engine.turns(seek.next).len(), 1);
     assert!(seek.engine.deadline().is_none());
@@ -306,7 +301,7 @@ where
     let time = settable_clock(&mut probe.engine);
     probe.show();
     time.set(1.);
-    probe.raw("first");
+    post(&mut probe);
     time.set(10.);
     let start = std::time::Instant::now();
     let verdict = probe.engine.run();
@@ -321,7 +316,10 @@ where
     assert!(due.iter().all(
         |turn| matches!(turn.cause, Cause::ClockFired(_)) && turn.verdict == Verdict::Accepted
     ));
-    assert!(matches!(press.cause, Cause::Event(Event::Press { .. })));
+    assert!(matches!(
+        &press.cause,
+        Cause::Event(Event::Press { .. }) | Cause::Event(Event::Shown { .. })
+    ));
     assert_eq!(press.verdict, Verdict::Accepted);
     assert_eq!(probe.engine.posted_len(), 0);
     assert!(probe.engine.deadline().is_none());

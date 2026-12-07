@@ -342,6 +342,7 @@ grow = [
   [931, "Add CoreEngine armed-deadline clock arm, Lifecycle wrapper, non-native composition observations, standard exactViewport defaults, and ordinary submit admission (Wave 5B)."],
   [20, "Add structural same_type check for inline enum resource signatures in core-data and core-plan, and generalize exact-style read_trace over DataSource (Wave 5C)."],
   [296, "Answer an account app's app.ts sources on ibex3 beside its partition: one successful bytecode build, one runtime per door and login scope, retired without waiting with its undelivered answers dropped when the door, the link's generation or the login moves, and every owed call failed when its thread ends (LLP 1172.009 E5, E15; LLP 1172.026.006 §8)."],
+  [747, "Add synchronous polled live module substitutes, change timers, exactPage host facts, live-clock ordering, and journal clock-step/delivery replay in CoreEngine so explore-engine cuts off interim (Wave 5D-3)."],
 ]
 
 [[piece]]
