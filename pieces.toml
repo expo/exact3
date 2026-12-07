@@ -320,7 +320,7 @@ grow = [
   [243, "Add the account sources' engine application and the account partition's start in its own directory (LLP 1172.026 §1.2, LLP 1172.009 E5)."],
   [40, "Route DoubleTap, LongPress, and PanRelease native gesture commits through engine/interim and engine/core-engine (LLP 1215.003)."],
   [854, "Load a paged served collection one page at a time and reload it whole: the origin engine's page loop, the paged writer's door answer, reload resume/next-load admission, and normal durable start (Worker::start_paged, Collection::paged_worker), the page op and reply, paging carried in the admitted plan, and the cursor walk and mapped page decoder reached only from the paged entries (LLP 1198.001 D1)."],
-  [1840, "Admit Canvas/WebView boxes, synchronous host-owned facts (exactTime/exactDelivery/exactActivities/exactSurface), activity mutations, gesture transforms, ColourScope, and live time elements with width reservation in Core, closing all remaining workspace admission gaps."],
+  [1841, "Admit Canvas/WebView boxes, synchronous host-owned facts (exactTime/exactDelivery/exactActivities/exactSurface), activity mutations, gesture transforms, ColourScope, and live time elements with width reservation in Core, closing all remaining workspace admission gaps."],
 ]
 
 [[piece]]

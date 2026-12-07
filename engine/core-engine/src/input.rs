@@ -188,22 +188,6 @@ where
                 let Some(id) = self.numbers.resolve(&session.reader(), *node) else {
                     return Verdict::CommitRefused;
                 };
-                if matches!(event, Event::Press { .. }) && session.handler(id, Press).is_none() {
-                    let href_and_target = session.reader().get(id).and_then(|row| {
-                        let target = carried::target_prop(&row.properties)?;
-                        let href = row
-                            .properties
-                            .owned(exact_core::scene_delta::StringProperty::Href)
-                            .ok()
-                            .flatten()?;
-                        Some((href, target))
-                    });
-                    if let Some((href, link_target)) = href_and_target {
-                        if let Some(verdict) = self.open_link_target(&href, &link_target) {
-                            return verdict;
-                        }
-                    }
-                }
                 let (kind, payload) = if let Event::Text { text, .. } = event {
                     let kind = Input;
                     #[cfg(exact_native)]
@@ -217,6 +201,22 @@ where
                     };
                     (kind, Some(Value::str(text)))
                 } else {
+                    if session.handler(id, Press).is_none() {
+                        let href_and_target = session.reader().get(id).and_then(|row| {
+                            let target = carried::target_prop(&row.properties)?;
+                            let href = row
+                                .properties
+                                .owned(exact_core::scene_delta::StringProperty::Href)
+                                .ok()
+                                .flatten()?;
+                            Some((href, target))
+                        });
+                        if let Some((href, link_target)) = href_and_target {
+                            if let Some(verdict) = self.open_link_target(&href, &link_target) {
+                                return verdict;
+                            }
+                        }
+                    }
                     (Press, None)
                 };
                 self.deliver_action(id, kind, payload, writes)

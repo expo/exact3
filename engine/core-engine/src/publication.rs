@@ -1135,11 +1135,12 @@ impl exact_scene::Visit for Changed<'_> {
         if !R::BY_NODE {
             return;
         }
+        let (held_map, now_map) = (R::of(self.held), R::of(self.now));
+        if held_map.is_empty() && now_map.is_empty() {
+            return;
+        }
         self.compared += 1;
-        let (held, now) = (
-            R::of(self.held).get(&self.key),
-            R::of(self.now).get(&self.key),
-        );
+        let (held, now) = (held_map.get(&self.key), now_map.get(&self.key));
         match (held, now) {
             (_, Some(row)) if held != Some(row) => {
                 R::of_mut(self.rows).insert(self.key, row.clone());
