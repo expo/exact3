@@ -61,7 +61,7 @@ fn screen(mut started: Started<Engine>, signal: &Signal) -> Started<Engine> {
 }
 
 fn rows(started: &Started<Engine>) -> Vec<(String, String)> {
-    let Some(Value::List(rows)) = started.engine.0.runner().unwrap().slot("notes") else {
+    let Some(Value::List(rows)) = started.engine.0.slot("notes") else {
         panic!("the opened window is a list");
     };
     rows.iter()

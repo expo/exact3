@@ -18,7 +18,7 @@ const HOSTS: [&str; 12] = [
     "runner",
     "engine/calls",
     "engine/interim",
-    "engine/interim/origin",
+    "engine/origin",
     "engine/origin-start",
     "session",
     "session/host",

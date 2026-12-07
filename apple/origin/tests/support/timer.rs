@@ -2,8 +2,7 @@
 use super::*;
 use crate::clock::Seed;
 use crate::startup_tests::{clock_fixture, listing, product, Styled, CLOCK_FIXTURE};
-use exact_engine_api::Revision;
-use exact_engine_interim::DEFAULT_VIEWPORT;
+use exact_engine_api::{Revision, DEFAULT_VIEWPORT};
 use exact_engine_origin::CollectionLinks;
 use exact_origin_start::Progress;
 use exact_plan::Value;
@@ -147,8 +146,12 @@ fn boot_reading(seed: Option<Seed>) -> BootReading {
     unsafe {
         assert!(exact_origin_view_live_clock(raw, now));
         open(raw, true);
-        let runner = (*raw.cast::<Presentation>()).started.engine.0.runner();
-        let due = runner.unwrap().timer_due_ms();
+        let due = (*raw.cast::<Presentation>())
+            .started
+            .engine
+            .0
+            .timer_deadline()
+            .map(|(due, _)| due);
         let at = deadline(raw, 50_300.).map(|(at, _)| at);
         assert!(exact_origin_view_wake(raw, 50_300.));
         let early = slot(raw, "fired");
@@ -202,8 +205,12 @@ fn supplied_clock(seed: Option<Seed>) -> (Option<f64>, Option<f64>, Option<Value
             ..Launch::NONE
         };
         launching_with(launch, || open(raw, false));
-        let runner = (*raw.cast::<Presentation>()).started.engine.0.runner();
-        let due = runner.unwrap().timer_due_ms();
+        let due = (*raw.cast::<Presentation>())
+            .started
+            .engine
+            .0
+            .timer_deadline()
+            .map(|(due, _)| due);
         let at = deadline(raw, 50_000.).map(|(at, _)| at);
         set_host!(50_250.);
         assert!(exact_origin_view_wake(raw, 50_250.));
@@ -244,12 +251,8 @@ fn past_the_range(seed: Option<Seed>) -> (bool, String, Option<f64>) {
             exact_origin_view_open_monotonic(raw, root.as_ptr(), root.len())
         });
         let session = &*raw.cast::<Presentation>();
-        let clock = session
-            .started
-            .engine
-            .0
-            .runner()
-            .map(|runner| runner.now_ms());
+        let engine = &session.started.engine.0;
+        let clock = engine.is_open().then(|| engine.now_ms());
         let read = (opened, session.error.clone(), clock);
         exact_origin_view_free(raw);
         read
@@ -392,7 +395,7 @@ fn wake_behind_a_press(seeded: bool) -> (Option<Value>, Option<Value>, f64, usiz
         set_host!(50_008.);
         if seeded {
             let session = &mut *raw.cast::<Presentation>();
-            let from = session.started.engine.0.runner().unwrap().now_ms();
+            let from = session.started.engine.0.now_ms();
             session
                 .clock
                 .waiting
@@ -402,13 +405,7 @@ fn wake_behind_a_press(seeded: bool) -> (Option<Value>, Option<Value>, f64, usiz
         }
         let waited = (*raw.cast::<Presentation>()).clock.waiting.len();
         assert!(exact_origin_view_run(raw));
-        let clock = (*raw.cast::<Presentation>())
-            .started
-            .engine
-            .0
-            .runner()
-            .unwrap()
-            .now_ms();
+        let clock = (*raw.cast::<Presentation>()).started.engine.0.now_ms();
         let read = (slot(raw, "first"), slot(raw, "second"), clock, waited);
         exact_origin_view_free(raw);
         read
@@ -466,7 +463,7 @@ fn refused_press_then_text(
             let session = &*raw.cast::<Presentation>();
             (
                 session.clock.waiting.len(),
-                session.started.engine.0.interim().posted_len(),
+                session.started.engine.0.engine().posted_len(),
             )
         };
         let posted = (

@@ -48,7 +48,7 @@ pub(super) fn open_wall(
     url: &str,
     sample: impl FnOnce() -> (SystemTime, f64),
 ) -> Result<String, String> {
-    if engine.runner().is_some() {
+    if engine.is_open() {
         return open_location(engine, url);
     }
     extending_launch(
@@ -182,7 +182,7 @@ fn open_live<S: FnMut() -> f64 + 'static>(
     facts: impl FnOnce(&mut Launch, f64, &mut S) -> Result<(), String>,
     #[cfg(test)] seed: Option<Seed>,
 ) -> Opened {
-    if engine.runner().is_some() {
+    if engine.is_open() {
         return open_location(engine, url).map(|opened| (opened, None));
     }
     let mut offset = 0.;

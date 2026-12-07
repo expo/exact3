@@ -21,8 +21,7 @@ use support::*;
 
 /// The `signInAttempt` mutation's last outcome code, if it has one.
 fn attempt_code(host: &mut Host<'_>) -> Option<String> {
-    let runner = host.engine().runner().unwrap();
-    let text = format!("{:?}", runner.slot("signInAttempt"));
+    let text = format!("{:?}", host.engine().slot("signInAttempt"));
     [
         "signed_in",
         "sign_in_in_progress",
@@ -574,8 +573,7 @@ fn seeded_a_refused_sign_out_leaves_an_open_sign_in_to_finish() {
     host.post("sign-out", None);
     host.door.pump();
     acknowledge(host.engine());
-    let runner = host.engine().runner().unwrap();
-    let signed_out = format!("{:?}", runner.slot("signOutAttempt"));
+    let signed_out = format!("{:?}", host.engine().slot("signOutAttempt"));
     assert!(signed_out.contains("storage_busy"), "{signed_out}");
     let callback = authorize(url, "alice");
     assert_eq!(

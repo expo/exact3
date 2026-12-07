@@ -223,6 +223,7 @@ grow = [
   [196, "Wire real Metal rendering in apple/world via exact-game-hosted RenderedWorld, Capabilities::BASE_INSTANCE, and baked Metal pixel-readback/seeded tests (LLP 1221.000 D4.2)."],
   [3, "Gate Capabilities::BASE_INSTANCE off iOS Simulator Apple1/Apple2 GPU and add D3.3 unwind tick/M3-M4 lifecycle checks (LLP 1221.000 D3.3, D4.2)."],
   [2611, "Add the Apple account origin unit (apple/account-origin): the account door over the Keychain store with per-account partitions and a lease the pumping thread only tries, an origin-owned start thread that makes the door's first read of the store, its lease included, for the door's open alone, the store read again off the pumping thread after an unlock, kept when heard while the door opens, the off-main token carrier with its exchange cancellation gate that numbers every request, token requests included, refuses redirects, caps bodies, stops a retired exchange before carrier registration or cancels it once registered, cancels retired requests and refuses a send after it closes, prewarm and first-unlock startup, mount-scoped session view entries, its Swift host and scene controller wired through Links.swift with the delivery host kept across remounts, build selection that refuses an account partition without a sign-in or using what the account archive lacks, and their lifecycle, Swift harness and P9 selection checks and seeds (LLP 1172.009 E4, E5, E11, E15; LLP 1172.026.006 §8)."],
+  [25, "Extract read_test_identifiers in apple/src/identifiers.rs and cut apple/origin and apple/account-origin over to CoreEngine (Wave 5E-1c, LLP 1190 C10)."],
 ]
 
 [[piece]]
@@ -253,6 +254,7 @@ grow = [
     [97, "Merge with main: thread CompileMode through startup::prepare and PreparedCollection::compile_in, and reconcile the base slack spent by both branches."],
     [37, "Admit selected package declarations and verify manifest provider entries in session/src/edit.rs, session/src/lookup.rs, and session/src/origin_tests/manifest.rs (LLP 1172.008)."],
     [43, "Start a paged app in the development session on the paged writer with the paging-aware reader, and check it in session/src/origin_tests/paged.rs (LLP 1198.001 D1)."],
+    [45, "Cut session/src/origin.rs over to CoreEngine-backed Collecting with temporary Provenance/Resolved bridges until Wave 5E-3 (Wave 5E-1c, LLP 1190 C10)."],
 ]
 
 [[piece]]
@@ -347,6 +349,7 @@ grow = [
   [704, "Add generic marked-action evaluation in core-eval, ActionHook and account mode (exactAccount caching + sealed header handles) in core-data/core-fetch/core-plan, and CoreEngine origin/host hooks (Wave 5E-1a)."],
   [39, "Collect and drain FIFO postMessage(text, target) SurfaceMessage commands in CoreEngine for embedded world HUDs (LLP 1221.000 D4.3)."],
   [1093, "Add opt-in CoreEngine development compilation, provenance, turn detail, and read-only style snapshot feature plus StyleRead for CoreEngine (Wave 5E-1b)."],
+  [571, "Move engine/origin onto CoreEngine via ActionHook and add CurrentResource, reachstart, measure/frame geometry, and direct port-fact overlay to core (Wave 5E-1c, LLP 1190 C10)."],
 ]
 
 [[piece]]

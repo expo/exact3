@@ -191,15 +191,25 @@ where
         if by_ms.is_none() && self.clock.is_some() {
             return None;
         }
-        let end = by_ms.map_or(first.at_ms.max(first.now_ms), |delta| first.now_ms + delta);
-        if !end.is_finite()
-            || end < first.now_ms
-            || end > exact_core_plan::MAX_CLOCK
-            || first.at_ms > end
-        {
+        let mut end = by_ms.map_or(first.at_ms.max(first.now_ms), |delta| first.now_ms + delta);
+        if !end.is_finite() || end < first.now_ms || end > exact_core_plan::MAX_CLOCK {
             return None;
         }
-        let (verdict, halted) = self.drive_due(end);
+        #[cfg(not(exact_core_no_std))]
+        let live_end = if by_ms.is_some() && self.clock.is_some() {
+            if let Some(live) = self.read_live_now() {
+                end = end.max(live);
+            }
+            Some(end)
+        } else {
+            None
+        };
+        #[cfg(exact_core_no_std)]
+        let live_end = None;
+        if first.at_ms > end {
+            return None;
+        }
+        let (verdict, halted) = self.drive_due_with_live(end, None, live_end);
         if !halted {
             let session = self.session.as_mut().unwrap();
             let remaining = end - session.now();
@@ -223,6 +233,21 @@ where
         let Some(first) = self.session_deadline() else {
             return;
         };
+        if self.clock_arm.uncaptured_live && !self.clock_arm.selected {
+            let is_timer = self
+                .session
+                .as_ref()
+                .and_then(Session::due)
+                .is_some_and(|(_, due)| {
+                    !matches!(
+                        due,
+                        exact_core_plan::Due::Then(_) | exact_core_plan::Due::Queue(_)
+                    )
+                });
+            if is_timer {
+                return;
+            }
+        }
         if !(first.at_ms..=exact_core_plan::MAX_CLOCK).contains(&arrival_ms) {
             return;
         }

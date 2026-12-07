@@ -19,8 +19,7 @@ contract-lower = { path = "../../contract/lower" }
 contract-syntax = { path = "../../contract/syntax" }
 contract-types = { path = "../../contract/types" }
 exact-engine-api = { path = "../api" }
-exact-engine-interim = { path = "../interim" }
-exact-engine-origin = { path = "../interim/origin" }
+exact-engine-origin = { path = "../origin" }
 exact-plan = { path = "../../plan" }
 exact-runner = { path = "../../runner" }
 exact-store-memory = { path = "../../store/memory" }

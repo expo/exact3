@@ -35,8 +35,7 @@ use exact_engine_api::{
     Acknowledgement, Answered, Calls, CapabilityInfo, Question, Refusal, Revision, Ticket, Turn,
     Viewport, Work,
 };
-use exact_engine_interim::Declared;
-use exact_engine_origin::{Application, Collecting, CollectionCapability, CollectionLinks, Origin};
+use exact_engine_origin::{Collecting, CollectionCapability, CollectionLinks, Origin};
 use exact_engine_origin_development::{application_style_trace, compiled_with_application};
 use exact_origin_start::{Launched, Progress, StartRefused, Started, Why};
 use exact_partition_writer::{NotPosted, Posted, ProjectedOrigin, Worker};
@@ -146,22 +145,22 @@ impl<D: exact_origin_start::AsyncClose> exact_origin_start::AsyncClose for Posts
 }
 
 /// The origin engine as the start drives it; it reads as the engine itself.
-pub(crate) struct Opened<A: Application = Declared>(Collecting<A>);
+pub(crate) struct Opened(Collecting);
 
-impl<A: Application> std::ops::Deref for Opened<A> {
-    type Target = Collecting<A>;
-    fn deref(&self) -> &Collecting<A> {
+impl std::ops::Deref for Opened {
+    type Target = Collecting;
+    fn deref(&self) -> &Collecting {
         &self.0
     }
 }
 
-impl<A: Application> std::ops::DerefMut for Opened<A> {
-    fn deref_mut(&mut self) -> &mut Collecting<A> {
+impl std::ops::DerefMut for Opened {
+    fn deref_mut(&mut self) -> &mut Collecting {
         &mut self.0
     }
 }
 
-impl<A: Application> exact_origin_start::Collection for Opened<A> {
+impl exact_origin_start::Collection for Opened {
     type Capability = CollectionCapability;
     fn opening(&mut self) -> Option<CollectionWork<CollectionCapability>> {
         self.0.opening()
@@ -383,7 +382,7 @@ fn start_declared(
     app: &Path,
     prepared: PreparedCollection,
 ) -> Result<(), String> {
-    let engine = launch_prepared::<_, Declared>(
+    let engine = launch_prepared(
         &begun.inbox,
         begun.tell.clone(),
         app,
@@ -434,7 +433,7 @@ fn start_carried<D: Door>(
     carrier: carried::Hostless,
     door: impl FnOnce(Worker<CollectionCapability>) -> D,
 ) -> Result<(), String> {
-    let engine = launch_prepared::<_, AppSources>(
+    let engine = launch_prepared(
         &begun.inbox,
         begun.tell.clone(),
         app,
@@ -453,20 +452,20 @@ fn start_carried<D: Door>(
 /// engine, the door its work is posted to and the answers the writer queued), and the end's
 /// wait. The engine drops first, then the door: a writer is dropped only together with the
 /// engine whose capabilities it holds.
-pub(crate) struct Collected<D: Door = Worker<CollectionCapability>, A: Application = Declared> {
-    started: Started<Opened<A>, Posts<D>>,
+pub(crate) struct Collected<D: Door = Worker<CollectionCapability>> {
+    started: Started<Opened, Posts<D>>,
     /// How long the end waits for the writer: [`END`]; a check's door may shorten it.
     wait: Duration,
 }
 
-impl<D: Door, A: Application> std::ops::Deref for Collected<D, A> {
-    type Target = Started<Opened<A>, Posts<D>>;
+impl<D: Door> std::ops::Deref for Collected<D> {
+    type Target = Started<Opened, Posts<D>>;
     fn deref(&self) -> &Self::Target {
         &self.started
     }
 }
 
-impl<D: Door, A: Application> std::ops::DerefMut for Collected<D, A> {
+impl<D: Door> std::ops::DerefMut for Collected<D> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.started
     }
@@ -536,14 +535,14 @@ fn checked_app_id<'a>(
 }
 
 /// Pump the writer until it answers, then join it when the session is dropped.
-pub(crate) fn launch_prepared<D: Door, A: Application>(
+pub(crate) fn launch_prepared<D: Door>(
     inbox: &mpsc::Receiver<Msg>,
     tell: mpsc::Sender<Msg>,
     app: &Path,
     prepared: PreparedCollection,
     prepare_session: impl FnOnce() -> Result<(), String>,
     door: impl FnOnce(Worker<CollectionCapability>) -> D,
-) -> Result<Collected<D, A>, String> {
+) -> Result<Collected<D>, String> {
     let PreparedCollection {
         compiled,
         app_id,
@@ -582,7 +581,7 @@ pub(crate) fn launch_prepared<D: Door, A: Application>(
             epoch: launched.epoch,
             draws: Draws::Live(Box::new(draw)),
         };
-        compiled_with_application::<A>(&compiled, identity, origin, selection).map(Opened)
+        compiled_with_application(&compiled, identity, origin, selection).map(Opened)
     };
     let refused = |why| rendered(app, &app_id, why);
     let directory = collection_directory(&app_id, &name);
@@ -775,7 +774,7 @@ fn writes(op: &Op) -> bool {
     }
 }
 
-impl<D: Door, A: Application> Collected<D, A> {
+impl<D: Door> Collected<D> {
     /// The session's end, once: the started collection's, waiting up to the door's wait,
     /// as the close's answer.
     fn close(&mut self) -> api::Ended {
@@ -821,24 +820,24 @@ impl<D: Door, A: Application> Collected<D, A> {
     }
 
     #[cfg(test)]
-    pub(crate) fn collecting(&self) -> &Collecting<A> {
+    pub(crate) fn collecting(&self) -> &Collecting {
         &self.started.engine
     }
 }
 
 /// An engine the session's loop did not end (a check's own, or one dropped by unwinding)
 /// ends here; after [`Carries::end`] nothing is left to wait for.
-impl<D: Door, A: Application> Drop for Collected<D, A> {
+impl<D: Door> Drop for Collected<D> {
     fn drop(&mut self) {
         self.close();
     }
 }
 
-impl<D: Door, A: Application> Engine for Collected<D, A> {
+impl<D: Door> Engine for Collected<D> {
     /// The inner engine's capabilities, and a served collection's request's.
     type Capability = exact_engine_origin::Capability;
     fn info(capability: &Self::Capability) -> CapabilityInfo {
-        <Collecting<A> as Engine>::info(capability)
+        <Collecting as Engine>::info(capability)
     }
     fn post(&mut self, event: Event) -> Verdict {
         self.engine.post(event)
@@ -903,7 +902,7 @@ impl<D: Door, A: Application> Engine for Collected<D, A> {
 
 /// Journal replay rebuilds an engine, which an origin session refuses ([`NO_REMAKE`]): its
 /// replay entries are reached only past that refusal, and refuse.
-impl<D: Door, A: Application> Carries for Collected<D, A> {
+impl<D: Door> Carries for Collected<D> {
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
         self.engine.take_calls()
     }
@@ -949,18 +948,18 @@ impl<D: Door, A: Application> Carries for Collected<D, A> {
     }
 }
 
-impl<D: Door, A: Application> Resolved for Collected<D, A> {
+impl<D: Door> Resolved for Collected<D> {
     fn state(&self, paths: &[String]) -> Result<Vec<String>, String> {
-        self.engine.interim().state(paths)
+        self.engine.engine().state(paths)
     }
     fn state_schema(&self) -> Result<String, String> {
-        self.engine.interim().state_schema()
+        self.engine.engine().state_schema()
     }
     fn screen(&self) -> Result<Vec<String>, String> {
-        self.engine.interim().screen()
+        self.engine.engine().screen()
     }
     fn resolved(&self) -> Result<Option<Tables>, String> {
-        self.engine.interim().walk()
+        self.engine.engine().walk()
     }
     fn style_trace(
         &mut self,
@@ -973,40 +972,76 @@ impl<D: Door, A: Application> Resolved for Collected<D, A> {
     }
 }
 
-impl<D: Door, A: Application> Provenance for Collected<D, A> {
+impl<D: Door> Provenance for Collected<D> {
     fn detail(&self, turn: u64) -> Option<exact_engine_interim::Detail> {
-        self.engine.interim().detail(turn).cloned()
+        let d = self.engine.engine().detail(turn)?;
+        Some(exact_engine_interim::Detail {
+            target: d.target.clone(),
+            handler: d.handler.clone(),
+            old: d.old.clone(),
+            refusal: d.refusal.clone(),
+        })
     }
     fn declared(&self, kind: exact_engine_interim::Declaration, name: &str) -> Option<String> {
-        let declared = self.engine.interim().declared(kind, name);
-        declared.map(|p| p.to_string())
+        let kind = match kind {
+            exact_engine_interim::Declaration::Slot => exact_core_engine::Declaration::Slot,
+            exact_engine_interim::Declaration::Resource => exact_core_engine::Declaration::Resource,
+            exact_engine_interim::Declaration::Action => exact_core_engine::Declaration::Action,
+        };
+        self.engine
+            .engine()
+            .declared(kind, name)
+            .map(|p| p.to_string())
     }
     fn place(&self, source: exact_engine_api::Source) -> Option<String> {
-        self.engine.interim().place(source).map(|p| p.to_string())
+        self.engine
+            .engine()
+            .source_place(source)
+            .map(|p| p.to_string())
     }
     fn mounted(&self, sites: &[u64]) -> Vec<exact_engine_api::Mounted> {
-        self.engine.interim().mounted(sites)
+        self.engine.engine().mounted(sites)
     }
     fn mounted_at(
         &self,
         at: &exact_session_host::SourcePosition,
     ) -> Option<exact_session_host::Located> {
-        crate::provenance::mounted_at(self.engine.interim(), at)
+        let (place, sites, nodes) = self
+            .engine
+            .engine()
+            .mounted_at(&at.file, at.line, at.col?)?;
+        Some(exact_session_host::Located {
+            file: place.path,
+            range: place.range,
+            position: place.position,
+            sites,
+            nodes,
+        })
     }
     fn enclosing_callers(&self, use_id: u32) -> Option<Vec<exact_session_host::selection::Place>> {
-        crate::provenance::enclosing_callers(self.engine.interim(), use_id)
+        self.engine
+            .engine()
+            .enclosing_callers(use_id)?
+            .map(|(file, [start, end])| {
+                Some(exact_session_host::selection::Place {
+                    file: file.to_str()?.into(),
+                    start,
+                    end,
+                })
+            })
+            .collect()
     }
     fn development_locations(&self) -> Option<crate::DevelopmentLocations<'_>> {
-        self.engine.interim().development_locations()
+        self.engine.engine().development_locations()
     }
     fn plain_mounts(&self) -> Option<Vec<(u64, Vec<String>)>> {
-        self.engine.interim().plain_mounts()
+        self.engine.engine().plain_mounts()
     }
     fn scene(&self) -> Vec<exact_engine_api::Mounted> {
-        self.engine.interim().scene()
+        self.engine.engine().scene()
     }
     fn selection_scene(&self) -> Vec<exact_engine_interim::SelectionMount> {
-        self.engine.interim().selection_scene()
+        self.engine.engine().selection_scene()
     }
     fn located(&mut self, kind: u8, id: u64) -> Option<String> {
         let place = self.engine.located(kind, id);
@@ -1014,7 +1049,19 @@ impl<D: Door, A: Application> Provenance for Collected<D, A> {
         place.map(|p| p.to_string())
     }
     fn excluded(&self, test_id: &str) -> Option<Vec<exact_engine_interim::Exclusion>> {
-        self.engine.interim().excluded(test_id)
+        self.engine.engine().excluded(test_id).map(|list| {
+            list.into_iter()
+                .map(|e| exact_engine_interim::Exclusion {
+                    site: e.site,
+                    use_id: e.use_id,
+                    caller: e.caller,
+                    region: e.region,
+                    kind: e.kind,
+                    now: e.now,
+                    reads: e.reads,
+                })
+                .collect()
+        })
     }
 }
 

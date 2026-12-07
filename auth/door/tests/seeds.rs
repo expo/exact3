@@ -15,13 +15,11 @@ use exact_auth_door::{Committed, FencedDirectory, Phase, Unheld};
 use exact_auth_oauth::AuthSessionController;
 use exact_auth_oauth::{AccountSnapshot, AccountState, AuthError, AuthOutcome};
 use exact_engine_api::{Engine as _, FailureKind, Reply, Verdict, Work};
-use exact_engine_calls::{AccountSources, AppSources};
 use exact_engine_origin::{descriptor, Capability, CollectionCapability, CollectionLinks};
 use exact_origin_start::{start_account, AccountDirectory, AsyncClose, CloseProgress, Door};
 use exact_origin_start::{ProductLinks, Progress, Retry, Started};
 use exact_partition_writer::ProjectedOrigin;
 use exact_plan::collection::{Admission, CollectionPlan};
-use exact_runner::runner::DataSource;
 use exact_secrets::TypedBackend;
 use exact_store_api::StoreDirectory;
 use exact_store_file_host::{account_collection_partition, NativeDirectory};
@@ -97,7 +95,7 @@ fn seeded_a_carrier_without_the_grant_check_sends_an_ungranted_credential() {
         Some(""),
         "the profile is never answered"
     );
-    let failures = format!("{:?}", host.engine().runner().unwrap().failed_resources());
+    let failures = format!("{:?}", host.engine().failed_resources());
     assert!(failures.contains("is not granted"), "{failures}");
     assert!(exposures(&mut host, &token).is_empty());
     drop(host);
@@ -108,13 +106,7 @@ fn seeded_a_carrier_without_the_grant_check_sends_an_ungranted_credential() {
     let [who]: [_; 1] = answer_account(&mut engine, &plan, &alice)
         .try_into()
         .unwrap();
-    let seal = engine
-        .runner()
-        .unwrap()
-        .data_ref()
-        .application()
-        .seal()
-        .to_owned();
+    let seal = engine.account_seal().unwrap().to_owned();
     let mut controller =
         AuthSessionController::new(world.auth(), &world.store, Counted::new()).unwrap();
     controller.load_initial().unwrap();
@@ -216,7 +208,7 @@ fn carrier_failure_scrubbed(world: &World, token: &str, seed: bool) {
         Verdict::Accepted
     );
     host.settle();
-    let failures = format!("{:?}", host.engine().runner().unwrap().failed_resources());
+    let failures = format!("{:?}", host.engine().failed_resources());
     assert!(failures.contains("did not reach its server"), "{failures}");
     assert!(exposures(&mut host, &token).is_empty());
     drop(host);
@@ -354,7 +346,7 @@ fn seeded_a_dispatch_that_sends_what_it_read_before_a_sign_out_sends_the_bearer(
     let [who]: [_; 1] = answer_account(&mut engine, &plan, &alice)
         .try_into()
         .unwrap();
-    let seal = engine.runner().unwrap().data_ref().application().seal();
+    let seal = engine.account_seal().unwrap().to_owned();
     let controller = other(&world);
     let read = |name: &str| match name {
         SECRET => controller.read_secret_for_header(name),
@@ -363,7 +355,7 @@ fn seeded_a_dispatch_that_sends_what_it_read_before_a_sign_out_sends_the_bearer(
             Ok(world.store.read_typed(name)?)
         }
     };
-    let headers = fill(who.headers, &seal.to_owned(), |_| true, read).unwrap();
+    let headers = fill(who.headers, &seal, |_| true, read).unwrap();
     let sent = [Sent {
         url: who.url,
         headers,
@@ -448,27 +440,35 @@ fn seeded_a_source_that_reads_the_runner_store_sends_its_value() {
         "the store keeps the value"
     );
 
-    // The link: the account sources seal every credential, whatever the store keeps.
-    let sources = AccountSources::default();
-    sealed_not_planted(sources.header_secret(&store, SECRET), planted).unwrap();
+    // The link: the account engine seals every credential, whatever the store keeps.
+    let world = World::new();
+    let (mut engine, plan) = bare(&world);
+    let alice = snapshot(&world, AccountState::SignedIn, "alice", "");
+    let [who]: [_; 1] = answer_account(&mut engine, &plan, &alice)
+        .try_into()
+        .unwrap();
+    let carried = who
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        .and_then(|(_, value)| value.strip_prefix("Bearer "))
+        .map(str::to_owned);
+    sealed_not_planted(carried, planted).unwrap();
 
     // The handle is filled only from the login: with nobody signed in, the request is
     // refused unsent, and the planted value is not a fallback.
-    let sealed = sources.header_secret(&store, SECRET).unwrap();
-    let headers = vec![("Authorization".into(), format!("Bearer {sealed}"))];
-    let world = World::new();
+    let seal = engine.account_seal().unwrap().to_owned();
     let controller =
         AuthSessionController::new(world.auth(), &world.store, Counted::new()).unwrap();
     let read = |name: &str| controller.read_secret_for_header(name);
-    let refused = fill(headers, sources.seal(), |n| n == SECRET, read).unwrap_err();
+    let refused = fill(who.headers, &seal, |n| n == SECRET, read).unwrap_err();
     assert!(
         refused.contains("is absent") && !refused.contains(planted),
         "{refused}"
     );
 
-    // The seed: a source that reads the runner's store, as every other source does.
-    let ordinary = AppSources::default();
-    assert!(sealed_not_planted(ordinary.header_secret(&store, SECRET), planted).is_err());
+    // The seed: reading directly from the store sends the planted value instead of a handle.
+    assert!(sealed_not_planted(store.get(SECRET).map(str::to_owned), planted).is_err());
 }
 
 #[test]

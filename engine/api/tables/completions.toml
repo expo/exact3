@@ -73,7 +73,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "exclusive borrow"
 status = "carried"
 interim = "collection open, edit and read"
-evidence = "engine/api/src/collections.rs: Collections, CollectionReply; engine/interim/origin/src/lib.rs: Collecting::deliver_collection"
+evidence = "engine/api/src/collections.rs: Collections, CollectionReply; engine/origin/src/lib.rs: Collecting::deliver_collection"
 scope = "An origin collection's open, edit and read each answer once to a capability minted for that operation. The selected receiver compares session, construction stamp and generation, ticket, owner, the answer's kind and an edit's operation before consuming anything; a refused delivery leaves the capability and every HTTP ticket able to settle. Only a plan with a collection links it."
 finding = []
 

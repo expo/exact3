@@ -199,7 +199,7 @@ where
     }
 }
 
-trait SessionCalls: Answering {}
+pub(crate) trait SessionCalls: Answering {}
 
 impl SessionCalls for AppSources {}
 

@@ -41,9 +41,9 @@ pub unsafe fn read<S: Answering>(
 
 /// # Safety
 /// The cursor is null or belongs to this exclusive UIKit session turn.
-#[cfg(exact_core_product)]
-pub unsafe fn read(
-    engine: &crate::CoreEngine,
+#[inline]
+pub unsafe fn read_test_identifiers(
+    mut query: impl FnMut(Option<(u64, u64)>, &mut dyn FnMut(u32, u32, &str)) -> Option<(u64, u64)>,
     mut cursor: *mut Cursor,
     context: *mut c_void,
     receive: Receive,
@@ -58,7 +58,7 @@ pub unsafe fn read(
         let (bytes, count) = value.map_or((ptr::null(), 0), |s| (s.as_ptr(), s.len()));
         receive(context, slot, id, bytes, count);
     };
-    if let Some((incarnation, epoch)) = engine.test_identifiers(since, |slot, id, name| {
+    if let Some((incarnation, epoch)) = query(since, &mut |slot, id, name| {
         seen.insert(slot);
         publish::<false>(&mut state.names, slot, id, Some(name), &mut emit);
     }) {
@@ -73,6 +73,23 @@ pub unsafe fn read(
         state.epoch = epoch;
     }
     cursor
+}
+
+/// # Safety
+/// The cursor is null or belongs to this exclusive UIKit session turn.
+#[cfg(exact_core_product)]
+pub unsafe fn read(
+    engine: &crate::CoreEngine,
+    cursor: *mut Cursor,
+    context: *mut c_void,
+    receive: Receive,
+) -> *mut Cursor {
+    read_test_identifiers(
+        |since, f| engine.test_identifiers(since, |slot, id, name| f(slot, id, name)),
+        cursor,
+        context,
+        receive,
+    )
 }
 
 /// # Safety

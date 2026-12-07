@@ -4,7 +4,6 @@
 use exact_auth_door::{Directories, DoorConfig, Product};
 use exact_auth_oauth::AuthConfig;
 use exact_engine_api::{Metrics, Platform, Viewport};
-use exact_engine_interim::Links;
 use exact_plan::collection::{Admission, CollectionPlan};
 use exact_store_api::StoreDirectory;
 use exact_store_file_host::NativeDirectory;
@@ -122,10 +121,9 @@ impl Launch<NativeDirectory> {
     ) -> Result<Self, String> {
         let (auth, grants) = read_record(record)?;
         let read = CollectionPlan::decode_extended;
-        let opened = CollectionPlan::decode_with_account(&envelope, Admission::Open, read)
+        let _opened = CollectionPlan::decode_with_account(&envelope, Admission::Open, read)
             .map_err(|error| error.to_string())?;
         let product = Product {
-            links: Links::required_units(&opened),
             session: SESSION,
             viewport,
             platform: Rc::new(move || Box::new(Lent(measure))),

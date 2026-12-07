@@ -106,6 +106,8 @@ struct State {
     action_hook: Option<alloc::rc::Rc<core::cell::RefCell<dyn hooks::ActionHook>>>,
     #[cfg(not(exact_core_no_std))]
     pending_direct_slots: Vec<(SlotsId, Value)>,
+    #[cfg(not(exact_core_no_std))]
+    geometry_frames: BTreeMap<String, [f64; 4]>,
 }
 impl State {
     fn columns<const SELECT: u32>(&self) -> Option<&'static crate::ColumnLink> {
@@ -244,7 +246,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if self.plan.slots.get(id.0 as usize)?.owner.is_some() {
             return None;
         }
-        Some(&self.state.as_ref()?.graph.slots.get(id.0 as usize)?.value)
+        let state = self.state.as_ref()?;
+        #[cfg(not(exact_core_no_std))]
+        if let Some((_, value)) = state
+            .pending_direct_slots
+            .iter()
+            .find(|(slot, _)| *slot == id)
+        {
+            return Some(value);
+        }
+        Some(&state.graph.slots.get(id.0 as usize)?.value)
     }
     pub fn derive(&self, id: DerivesId) -> Option<&Value> {
         let state = self.state.as_ref()?;
@@ -953,6 +964,45 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
     fn note_route_reset(&mut self) {
         self.did_reset = true;
     }
+    #[cfg(not(exact_core_no_std))]
+    fn geometry(
+        &mut self,
+        op: exact_plan::Stdlib,
+        args: &[Value],
+        pc: usize,
+    ) -> Result<Value, Trap> {
+        if matches!(op, exact_plan::Stdlib::Frame | exact_plan::Stdlib::Measure) {
+            let Some(id) = args.first().and_then(Value::as_str) else {
+                return Err(Trap::TypeMismatch {
+                    pc,
+                    op: Opcode::Call,
+                });
+            };
+            let answer = match self.state.geometry_frames.get(id) {
+                Some(&[x, y, w, h]) => alloc::vec![
+                    Value::Number(x),
+                    Value::Number(y),
+                    Value::Number(w),
+                    Value::Number(h),
+                    Value::Bool(false),
+                    Value::Bool(false),
+                ],
+                None => alloc::vec![
+                    Value::Number(0.0),
+                    Value::Number(0.0),
+                    Value::Number(0.0),
+                    Value::Number(0.0),
+                    Value::Bool(false),
+                    Value::Bool(true),
+                ],
+            };
+            return Ok(Value::record(answer));
+        }
+        Err(Trap::MissingCapability {
+            pc,
+            capability: "geometry",
+        })
+    }
     fn reads(&mut self) -> Option<&mut BTreeSet<usize>> {
         Some(&mut self.reads)
     }
@@ -1088,10 +1138,22 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
                 .map(|(_, v)| v.clone())
                 .ok_or(Trap::BadScope { pc, depth: 0 });
         }
-        graph
+        let value = graph
             .read(index, self.changes, &mut self.reads)
             .cloned()
-            .ok_or(Trap::Malformed { pc })
+            .ok_or(Trap::Malformed { pc })?;
+        #[cfg(not(exact_core_no_std))]
+        if !self.changes.contains_key(&index) {
+            if let Some((_, direct)) = self
+                .state
+                .pending_direct_slots
+                .iter()
+                .find(|(slot, _)| *slot == id)
+            {
+                return Ok(direct.clone());
+            }
+        }
+        Ok(value)
     }
     fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
         self.context

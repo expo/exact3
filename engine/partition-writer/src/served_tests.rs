@@ -15,7 +15,6 @@ use crate::tests::*;
 use crate::*;
 use exact_collection_door::{CollectionKind, Collections};
 use exact_engine_api::{Engine, Reply, Verdict, Work};
-use exact_engine_interim::Links;
 use exact_engine_origin::{
     descriptor, Capability, Collecting, CollectionCapability, CollectionLinks, Origin,
 };
@@ -155,17 +154,8 @@ fn try_launch_with(
         epoch: writer.epoch(),
         draws: Draws::Live(Box::new(|| [1; 16])),
     };
-    let links = Links::ALL.into();
-    let mut engine = Collecting::new_selected(
-        &bytes,
-        7,
-        Box::new(Fixed),
-        VIEWPORT,
-        links,
-        collection,
-        origin,
-    )
-    .unwrap();
+    let mut engine =
+        Collecting::new_selected(&bytes, 7, Box::new(Fixed), VIEWPORT, collection, origin).unwrap();
     engine.open("/").unwrap();
     present(&mut engine);
     Ok(Served {
@@ -242,8 +232,7 @@ impl Served {
 
     /// The presented rows' keys and titles, in order.
     pub(super) fn shown_rows(&self) -> Vec<(f64, String)> {
-        let runner = self.engine.runner().expect("open");
-        let Some(PlanValue::List(rows)) = runner.slot("items") else {
+        let Some(PlanValue::List(rows)) = self.engine.slot("items") else {
             panic!("the window is a list");
         };
         (rows.iter())
@@ -259,8 +248,7 @@ impl Served {
 
     /// The presented rows' titles, in order.
     pub(super) fn shown(&self) -> Vec<String> {
-        let runner = self.engine.runner().expect("open");
-        let Some(PlanValue::List(rows)) = runner.slot("items") else {
+        let Some(PlanValue::List(rows)) = self.engine.slot("items") else {
             panic!("the window is a list");
         };
         (rows.iter())
@@ -388,8 +376,7 @@ fn a_refused_reply_commits_nothing() {
 impl Served {
     /// The collection's failure, as `failure(items)` reads it.
     pub(super) fn failure(&self) -> Option<String> {
-        let runner = self.engine.runner().expect("open");
-        match runner.slot("#collection:failure:items") {
+        match self.engine.slot("#collection:failure:items") {
             Some(PlanValue::Option(Some(failure))) => Some(format!("{failure:?}")),
             _ => None,
         }
@@ -467,8 +454,7 @@ component Issues
         )
     };
     let rows_of = |served: &Served| -> Vec<(String, f64, String, Option<String>)> {
-        let runner = served.engine.runner().expect("open");
-        let Some(PlanValue::List(rows)) = runner.slot("items") else {
+        let Some(PlanValue::List(rows)) = served.engine.slot("items") else {
             panic!("window list");
         };
         rows.iter()

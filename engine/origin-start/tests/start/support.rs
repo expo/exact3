@@ -3,8 +3,7 @@
 //! thread, and a host that pumps once for each burst of wakes.
 
 use exact_collection_door::{CollectionReply, CollectionWork};
-use exact_engine_api::{Metrics, Platform, Verdict};
-use exact_engine_interim::{Calling, Links, DEFAULT_VIEWPORT};
+use exact_engine_api::{Metrics, Platform, Verdict, DEFAULT_VIEWPORT};
 use exact_engine_origin::{
     Collecting, CollectionCapability, CollectionLinks, Origin, SelectedCollection,
 };
@@ -117,15 +116,7 @@ pub fn open(launched: Launched, selection: SelectedCollection) -> Result<Engine,
         epoch,
         draws,
     };
-    let opened = Collecting::opened_selected(selection, 7, DEFAULT_VIEWPORT, origin, |plan, _| {
-        Calling::new(
-            &plan.encode(),
-            7,
-            Box::new(Fixed),
-            DEFAULT_VIEWPORT,
-            Links::ALL,
-        )
-    });
+    let opened = Collecting::from_selected(selection, 7, Box::new(Fixed), DEFAULT_VIEWPORT, origin);
     opened.map(Engine)
 }
 

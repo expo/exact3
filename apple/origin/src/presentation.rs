@@ -187,13 +187,15 @@ impl Presentation {
     /// preserving the first refusal while finishing eligible firings through `elapsed`.
     #[cfg(any(test, feature = "timer"))]
     fn clock_to(&mut self, elapsed: f64) -> bool {
-        let runner = self.started.engine.0.runner();
-        let Some(from) = runner
-            .filter(|runner| runner.timer_due_ms().is_some_and(|due| due <= elapsed))
-            .map(|runner| runner.now_ms())
-        else {
+        let engine = &self.started.engine.0;
+        let due = engine
+            .is_open()
+            .then(|| engine.timer_deadline().map(|(due, _)| due))
+            .flatten();
+        if !due.is_some_and(|due| due <= elapsed) {
             return true;
-        };
+        }
+        let from = engine.now_ms();
         #[cfg(test)]
         if self.clock.seed == Some(Seed::IntervalClock) {
             return self.post_clock((elapsed - from).max(0.));
@@ -231,7 +233,7 @@ impl Presentation {
 
     #[cfg(test)]
     pub(super) fn runner_slot(&self, name: &str) -> Option<&exact_plan::Value> {
-        self.started.engine.0.runner()?.slot(name)
+        self.started.engine.0.slot(name)
     }
 
     /// Post a press or text. A timed origin records it with its arrival for the deferred run.
@@ -410,9 +412,10 @@ entry!(exact_origin_view_open_monotonic(s, url: *const u8, len: usize) -> bool {
 #[cfg(any(test, feature = "timer"))]
 entry!(exact_origin_view_live_clock(s, now: extern "C" fn() -> f64) -> bool {
     s.clock.now = Some(now);
-    let Some(start) = s.started.engine.0.runner().map(|runner| runner.now_ms()) else {
+    if !s.started.engine.0.is_open() {
         return true;
-    };
+    }
+    let start = s.started.engine.0.now_ms();
     // An open session keeps its reading: the host's reading now is where it reads `start`.
     let base = now() - start;
     s.clock.base = base;
@@ -429,8 +432,9 @@ entry!(exact_origin_view_deadline(s, now: f64, at: *mut f64, leeway: *mut f64) -
         .started
         .engine
         .0
-        .runner()
-        .and_then(|runner| Some((runner.timer_due_ms()?, runner.timer_tolerance_ms())))
+        .is_open()
+        .then(|| s.started.engine.0.timer_deadline())
+        .flatten()
     else {
         return false;
     };
@@ -472,9 +476,17 @@ entry!(exact_origin_view_take(s) -> *mut c_void {
 });
 
 entry!(exact_origin_view_identifiers(s, cursor: *mut Cursor, context: *mut c_void, receive: Receive) -> *mut Cursor {
-    s.started.engine.0.runner().map_or(cursor, |runner| {
-        identifiers::read_kernel(runner.kernel(), cursor, context, receive)
-    })
+    let engine = &s.started.engine.0;
+    if engine.is_open() {
+        identifiers::read_test_identifiers(
+            |since, emit| engine.engine().test_identifiers(since, |s, i, n| emit(s, i, n)),
+            cursor,
+            context,
+            receive,
+        )
+    } else {
+        cursor
+    }
 });
 
 entry!(exact_origin_view_error(s, len: *mut usize) -> *const u8 {
@@ -541,7 +553,7 @@ entry!(exact_origin_view_field_edit_queued(s, node: u32, generation: u32) -> boo
     if s.holds_text(node, generation) {
         return true;
     }
-    s.started.engine.0.interim().field_edit_queued(Target::new(0, node, generation))
+    s.started.engine.0.engine().field_edit_queued(Target::new(0, node, generation))
 });
 
 /// # Safety

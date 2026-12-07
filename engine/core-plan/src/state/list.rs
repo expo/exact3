@@ -74,6 +74,7 @@ pub(crate) struct List {
     /// The last accepted host position. A keyed edit can correct the anchor
     /// before the host reports another position.
     observed_offset: f64,
+    start_armed: bool,
     edge_armed: bool,
     /// A mounted row was rendered again since its height was last measured: the extent
     /// the list holds may be stale until a report measures it.
@@ -551,6 +552,7 @@ impl List {
             port: None,
             offset: 0.,
             observed_offset: 0.,
+            start_armed: true,
             edge_armed: true,
             remeasure: false,
             mounts: Default::default(),
@@ -865,6 +867,7 @@ impl List {
                             .map_err(corrupt)?;
                         self.staged_prefix.push(row);
                     }
+                    self.start_armed = true;
                     // Measured reads are held by index, which a prepend shifts.
                     if body_changed || program.positions || !self.measured_reads.rows.is_empty() {
                         self.invalidate(&mut index).map_err(corrupt)?;
@@ -924,6 +927,7 @@ impl List {
             && (found.keyed.iter()).all(|(i, row)| row.identity == self.row(*i).identity);
         if stands {
             if found.len == 0 {
+                self.start_armed = true;
                 self.edge_armed = true;
             }
             if body_changed {
@@ -990,6 +994,27 @@ impl List {
         }
         let keys = items.iter().map(|r| Rc::from(r.identity.as_str()));
         index.replace_keys(keys.collect()).map_err(corrupt)?;
+        let old_first = (old_len > 0).then(|| self.row(0).identity.as_str());
+        let old_second = (old_len > 1).then(|| self.row(1).identity.as_str());
+        let start_paged = old_first
+            .and_then(|first| index.position(first))
+            .is_some_and(|first_at| {
+                let new_between = |range: core::ops::Range<usize>| {
+                    let keys: BTreeSet<&str> =
+                        range.map(|at| items[at].identity.as_str()).collect();
+                    !(0..old_len).any(|j| keys.contains(self.row(j).identity.as_str()))
+                };
+                match (first_at, old_second) {
+                    (0, None) => items.len() > 1,
+                    (0, Some(second)) => index
+                        .position(second)
+                        .is_some_and(|q| q > 1 && new_between(1..q)),
+                    (p, _) => new_between(0..p),
+                }
+            });
+        if items.is_empty() || start_paged {
+            self.start_armed = true;
+        }
         let old_last = (old_len > 0)
             .then(|| self.row(old_len - 1))
             .and_then(|row| index.position(&row.identity));

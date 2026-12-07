@@ -649,6 +649,29 @@ impl Links {
             self,
         )
     }
+
+    /// Check that a standalone bytecode unit (such as a collection write-site argument)
+    /// uses only opcodes and stdlib entries admitted by these links.
+    pub fn check_code(self, p: &Plan, code: exact_plan::Code) -> Result<(), String> {
+        let mut admission = Admission::default();
+        let lookup = self.lookup::<{ u32::MAX }>();
+        code::Scan::default().walk(p.code(code), |i| {
+            let name = alloc::format!("{:?}", i.op);
+            if !(self.opcodes)(&name) {
+                *admission
+                    .missing
+                    .entry(alloc::format!("opcode.{name}"))
+                    .or_default() += 1;
+            }
+            if let Some(f) = i.function {
+                let key = alloc::format!("stdlib.{}", f.name());
+                if lookup(&key).is_none() {
+                    *admission.missing.entry(key).or_default() += 1;
+                }
+            }
+        });
+        admission.require_supported()
+    }
 }
 pub mod lists;
 mod rows;

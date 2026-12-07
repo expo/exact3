@@ -338,10 +338,12 @@ pub(super) fn inspect<const SELECT: u32>(
             count(format!("value.prop.{name}"), 1);
         }
     }
-    if n.handlers
-        .iter()
-        .any(|h| p.handler(h).event == EventKind::Reachend)
-        && !virtualized
+    if n.handlers.iter().any(|h| {
+        matches!(
+            p.handler(h).event,
+            EventKind::Reachstart | EventKind::Reachend
+        )
+    }) && !virtualized
     {
         count("list.edge-without-window".into(), 1);
     }

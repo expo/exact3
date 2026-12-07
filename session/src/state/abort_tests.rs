@@ -1,6 +1,6 @@
 use super::*;
 use exact_engine_api::{Call, Write};
-use exact_engine_interim::{Answering, Application, Capability, Declared, TicketHistory};
+use exact_engine_interim::{Answering, Calling, Capability, Compiled, Declared, TicketHistory};
 use exact_plan::{Plan, Value};
 use exact_runner::{DataError, DataSource, Outcome, Request, RequestOut, Runner, Store};
 
@@ -87,15 +87,7 @@ impl Answering for Fetches {
     fn wrote(_: &mut Runner<Self>, _: Verdict, _: &mut Vec<Write>) {}
 }
 
-impl Application for Fetches {
-    fn wrote_from<S: DataSource>(
-        _: &mut Runner<S>,
-        _: fn(&mut S) -> &mut Self,
-        _: Verdict,
-        _: &mut Vec<Write>,
-    ) {
-    }
-}
+impl crate::SessionCalls for Fetches {}
 
 #[test]
 fn the_live_reply_is_journaled_after_its_aborted_sibling() {
@@ -103,43 +95,19 @@ fn the_live_reply_is_journaled_after_its_aborted_sibling() {
     let signal = dir.path().join("abort");
     let app = dir.path().join("app.contract");
     let source = format!(
-        r#"shape Note
-  id: string
-  title: string
-collection notes: Note key id origin
-  order (id)
-component Notes
+        r#"component Notes
   resource a = first({:?}) as shape string else empty()
   resource b = second() as shape string else empty()
   view
     column
       text a
       text b
-      list virtualized=true height=192 estimated-item-height=48
-        for n in notes
-          text n.title height=48
 "#,
         signal.to_str().unwrap()
     );
     std::fs::write(&app, source).unwrap();
-    std::fs::write(
-        dir.path().join("app.json"),
-        r#"{"app":{"id":"test.session.abort","name":"Notes"}}"#,
-    )
-    .unwrap();
-    let prepared =
-        crate::origin::PreparedCollection::compile(dir.path(), Some(dir.path().join("store")))
-            .unwrap();
-    let (tell, inbox) = std::sync::mpsc::channel();
-    let engine = crate::origin::launch_prepared::<_, Fetches>(
-        &inbox,
-        tell,
-        dir.path(),
-        prepared,
-        || Ok(()),
-        std::convert::identity,
-    )
-    .unwrap();
+    let compiled = Compiled::new(dir.path()).unwrap();
+    let engine = Calling::<Fetches>::compiled(&compiled, 7).unwrap();
     let mut state = State::new(engine, Box::new(|| unreachable!()), None, String::new());
     assert!(matches!(
         state.handle(Op::Open("/".into())).unwrap(),

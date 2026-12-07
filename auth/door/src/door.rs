@@ -34,7 +34,6 @@ use exact_collection_door::{
 };
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Calls, Engine as _};
 use exact_engine_api::{Reply, Verdict};
-use exact_engine_calls::AccountSources;
 use exact_engine_origin::SelectedCollection;
 use exact_engine_origin::{descriptor, Capability, Collecting, CollectionLinks};
 use exact_origin_start::{AccountDirectory, CloseProgress, Closing, Ended, Launched};
@@ -55,7 +54,7 @@ const RETRY: Duration = Duration::from_millis(20);
 const RETRIES: u32 = 100;
 
 /// The engine a plan with an account partition runs.
-pub type AccountEngine = Collecting<AccountSources>;
+pub type AccountEngine = Collecting;
 
 /// Builds the engine for a checked selection at a writer's epoch, or at epoch 0 outside any
 /// partition: the host's measure, viewport, links and draws.

@@ -70,7 +70,7 @@ fn seeded_opcode_claim_is_refused_by_translation() {
     )
     .unwrap();
     let start = p.code.len();
-    // An opcode the evaluator has no step for.
+    // An opcode refused by a restricted link set, then claimed without a matching lowerer.
     p.code.to_mut().extend([
         Opcode::CurrentResource as u8,
         0,
@@ -84,14 +84,26 @@ fn seeded_opcode_claim_is_refused_by_translation() {
         len: 6,
     };
     let plan = Plan::decode(&p.encode()).unwrap();
-    let report = admit(&plan).unwrap();
+    let without = Links {
+        opcodes: |name| name != "CurrentResource" && exact_core_eval::supports(name),
+        ..DYNAMIC
+    };
+    let report = without.admit(&plan).unwrap();
     assert_eq!(
         report.missing,
         Counts::from([("opcode.CurrentResource".into(), 1)])
     );
-    // Links that claim the opcode: admission accepts an opcode by the links' names.
+    // Links that claim the opcode while their lowerer refuses it: admission accepts an opcode
+    // by the links' names, and translation refuses the body.
     let claimed = Links {
         opcodes: |name| name == "CurrentResource" || exact_core_eval::supports(name),
+        body: |bytes| {
+            if bytes.first() == Some(&(Opcode::CurrentResource as u8)) {
+                Err("translation lacks opcode.CurrentResource".into())
+            } else {
+                exact_core_eval::lower(bytes)
+            }
+        },
         ..DYNAMIC
     };
     assert!(inspect(

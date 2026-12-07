@@ -60,6 +60,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             _ => None,
         };
+        let reply_outcome = match &reply {
+            Some((_, Ok(_))) => Ok(()),
+            Some((_, Err(cause))) => Err(cause.message().map(str::to_owned)),
+            None => Err(None),
+        };
         #[cfg(not(exact_core_no_std))]
         let account_landed = match (target, &reply) {
             (Some(crate::WorkTarget::Resource(resource)), Some((_, Ok(value))))
@@ -792,7 +797,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     };
                     exact_core_data::Failure::new("error", &message, "")
                 });
-                data.spent(cap, cause);
+                let outcome = match (&result, &reply_outcome) {
+                    (Ok(_), Ok(())) => Ok(()),
+                    (Ok(_), Err(msg)) => Err(msg.as_deref()),
+                    _ => Err(None),
+                };
+                data.spent(cap, cause, outcome);
             }
         }
         #[cfg(not(exact_core_no_std))]

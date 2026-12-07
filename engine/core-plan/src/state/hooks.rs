@@ -38,6 +38,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
+    /// Update the laid-out border-box frames (`[x, y, width, height]`) indexed by element `id`,
+    /// used to answer `measure(id)` and `frame(id)` calls during action evaluation.
+    pub fn set_geometry_frames(&mut self, frames: BTreeMap<String, [f64; 4]>) {
+        if let Some(state) = self.state.as_mut() {
+            state.geometry_frames = frames;
+        }
+    }
+
     /// Enable account mode (`exactAccount` caching and sealed header handles) on this session.
     pub fn enable_accounts(&mut self) -> Option<String> {
         if !DATA {
@@ -84,9 +92,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return;
         };
         for (slot, value) in writes {
-            if let Some(cell) = state.graph.slots.get_mut(slot.0 as usize) {
-                cell.value = value.clone();
-            }
             if let Some(existing) = state
                 .pending_direct_slots
                 .iter_mut()
@@ -118,6 +123,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .enumerate()
             .find(|(_, row)| row.owner.is_none() && self.plan.str(row.name) == name)?;
         self.slot(SlotsId(index as u32))
+    }
+
+    /// Read a root derive's committed value by its declared Contract name.
+    pub fn derive_by_name(&self, name: &str) -> Option<&Value> {
+        let (index, _) = self
+            .plan
+            .derives
+            .iter()
+            .enumerate()
+            .find(|(_, row)| row.owner.is_none() && self.plan.str(row.name) == name)?;
+        self.derive(exact_plan::DerivesId(index as u32))
     }
 
     /// Read a scalar resource's settled value by its declared Contract name.
@@ -169,6 +185,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     },
                     _ => None,
                 })
+                .or_else(|| data.failure_message(index))
                 .unwrap_or("failed")
                 .to_owned();
             out.push((self.plan.str(row.name).to_owned(), message));

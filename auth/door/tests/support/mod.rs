@@ -16,8 +16,7 @@ use exact_auth_oauth::{AuthSessionController, Refreshed, TokenTransport};
 use exact_auth_test_idp::{IdpConfig, TestIdp};
 use exact_engine_api::{Acknowledgement, Answered, Call, Calls as _, Engine as _, Event};
 use exact_engine_api::{CallFailure, CallFailureKind, FailureKind, Metrics, Platform, Question};
-use exact_engine_api::{Reply, Verdict, Work};
-use exact_engine_interim::{Links, DEFAULT_VIEWPORT};
+use exact_engine_api::{Reply, Verdict, Work, DEFAULT_VIEWPORT};
 use exact_engine_origin::{Capability, CollectionLinks};
 use exact_origin_start::{Launched, Why};
 use exact_partition_writer::Refused;
@@ -472,7 +471,6 @@ fn port_of(issuer: &str) -> u16 {
 /// The product as a device build selects it, on one session number for every login.
 pub fn product(draws: Rc<Cell<u128>>) -> Product {
     Product {
-        links: Links::ALL,
         session: SESSION,
         viewport: DEFAULT_VIEWPORT,
         platform: Rc::new(|| Box::new(Fixed)),
@@ -916,8 +914,7 @@ impl Host<'_> {
 
     /// The `Account` record's fields: state, subject, error.
     pub fn account(&mut self) -> (String, String, String) {
-        let runner = self.engine().runner().unwrap();
-        let Some(Value::Record(fields)) = runner.shown_resource("account") else {
+        let Some(Value::Record(fields)) = self.engine().resource("account") else {
             panic!("the account is answered");
         };
         let text = |i: usize| fields[i].as_str().unwrap().to_owned();
@@ -925,8 +922,7 @@ impl Host<'_> {
     }
 
     pub fn profile(&mut self) -> Option<String> {
-        let runner = self.engine().runner().unwrap();
-        match runner.shown_resource("profile") {
+        match self.engine().resource("profile") {
             Some(Value::Record(fields)) => fields[0].as_str().map(str::to_owned),
             _ => None,
         }
@@ -934,8 +930,7 @@ impl Host<'_> {
 
     /// The titles the open window shows, in its order.
     pub fn listed(&mut self) -> Vec<String> {
-        let runner = self.engine().runner().unwrap();
-        let Some(Value::List(rows)) = runner.slot("notes") else {
+        let Some(Value::List(rows)) = self.engine().slot("notes") else {
             return Vec::new();
         };
         rows.iter()
@@ -1202,15 +1197,13 @@ pub fn exposures_in(engine: &mut AccountEngine, token: &str) -> Vec<String> {
         }
     };
     look("turns", format!("{:?}", engine.turns(0)));
-    let runner = engine.runner().unwrap();
     for name in ["account", "profile"] {
-        look(name, format!("{:?}", runner.resource(name)));
-        look(name, format!("{:?}", runner.shown_resource(name)));
+        look(name, format!("{:?}", engine.resource(name)));
     }
     for slot in ["signInAttempt", "signOutAttempt", "draft"] {
-        look(slot, format!("{:?}", runner.slot(slot)));
+        look(slot, format!("{:?}", engine.slot(slot)));
     }
-    look("failures", format!("{:?}", runner.failed_resources()));
-    look("journal", runner.journal().collect::<Vec<_>>().join("\n"));
+    look("failures", format!("{:?}", engine.failed_resources()));
+    look("journal", engine.engine().journal_lines().join("\n"));
     seen
 }

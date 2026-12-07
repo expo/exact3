@@ -29,8 +29,9 @@ exact-session-host = { path = "host" }
 exact-studio = { path = "../studio" }
 exact-collection-api = { path = "../store/collection-api" }
 exact-collection-door = { path = "../engine/api/collections" }
-exact-engine-origin = { path = "../engine/interim/origin" }
-exact-engine-origin-development = { path = "../engine/interim/origin/development" }
+exact-core-engine = { path = "../engine/core-engine", features = ["state-schema"] }
+exact-engine-origin = { path = "../engine/origin", features = ["state-schema"] }
+exact-engine-origin-development = { path = "../engine/origin/development" }
 exact-partition-writer = { path = "../engine/partition-writer" }
 exact-origin-start = { path = "../engine/origin-start" }
 exact-store-api = { path = "../store/api" }

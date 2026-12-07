@@ -336,6 +336,17 @@ pub trait Scope {
     fn clock(&mut self) -> Option<f64> {
         None
     }
+    fn geometry(
+        &mut self,
+        _op: exact_plan::Stdlib,
+        _args: &[Value],
+        pc: usize,
+    ) -> Result<Value, Trap> {
+        Err(Trap::MissingCapability {
+            pc,
+            capability: "geometry",
+        })
+    }
     fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap>;
     fn derive(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
@@ -405,6 +416,7 @@ pub enum ResourcePart {
     Value,
     Pending,
     Failed,
+    Current,
 }
 
 #[derive(Clone)]
@@ -670,6 +682,9 @@ pub mod op {
     pub fn failed_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         resource(f, s, ResourcePart::Failed)
     }
+    pub fn current_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        resource(f, s, ResourcePart::Current)
+    }
     pub fn refresh(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let index = f.index(s, f.plan.resources.len())?;
         if f.depth != 0 {
@@ -784,7 +799,7 @@ macro_rules! handlers {
 handlers! {
     Number => number, Str => string, LoadSlot => load_slot,
     LoadDerive => load_derive, StoreSlot => store_slot, Return => finish,
-    LoadResource => load_resource, PendingResource => pending_resource, FailedResource => failed_resource, FailureResource => failure_resource,
+    LoadResource => load_resource, PendingResource => pending_resource, FailedResource => failed_resource, FailureResource => failure_resource, CurrentResource => current_resource,
     Refresh => refresh,
     Command => command,
     Send => send, PendingMutation => pending_mutation, FailedMutation => failed_mutation, FailureMutation => failure_mutation,

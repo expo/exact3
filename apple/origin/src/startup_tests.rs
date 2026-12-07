@@ -577,7 +577,6 @@ fn clock_engine(app: &contract::CompiledCollection) -> Collecting {
         1,
         Box::new(Measure),
         DEFAULT_VIEWPORT,
-        exact_engine_interim::Links::ALL.into(),
         CollectionLinks::for_admitted_plan(&app.plan),
         Origin {
             app_id: app.plan.plan().app_id.clone(),
@@ -616,7 +615,7 @@ fn clocked_origin_open_uses_the_first_supplied_exact_time_answer() {
     })
     .unwrap();
     assert_eq!(
-        engine.runner().unwrap().resource("wall"),
+        engine.resource("wall"),
         Some(&Value::record(vec![
             Value::Number(10_000_000.),
             Value::Number(120.),
@@ -645,8 +644,7 @@ fn fallback_wall_sample_excludes_the_pause_since_elapsed_start() {
         None,
     )
     .unwrap();
-    let runner = engine.runner().unwrap();
-    assert_eq!(runner.wall_time().epoch_at_zero, 9_920.);
+    assert_eq!(engine.wall_time().epoch_at_zero, 9_920.);
     let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
         test_id: "sample".into(),
     }) else {
@@ -655,11 +653,10 @@ fn fallback_wall_sample_excludes_the_pause_since_elapsed_start() {
     elapsed.set(100.);
     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
-    let runner = engine.runner().unwrap();
-    let Some(Value::Number(sampled)) = runner.slot("sampled") else {
+    let Some(Value::Number(sampled)) = engine.slot("sampled") else {
         panic!("the authored action sampled elapsed time");
     };
-    assert_eq!(runner.wall_time().epoch_at_zero + sampled, 10_020.);
+    assert_eq!(engine.wall_time().epoch_at_zero + sampled, 10_020.);
 }
 
 #[test]
@@ -698,8 +695,7 @@ fn bracketed_wall_sample_retries_a_stall_between_wall_and_elapsed() {
     )
     .unwrap();
     assert_eq!(wall_calls.get(), 2, "wide bracket must trigger a retry");
-    let runner = engine.runner().unwrap();
-    assert_eq!(runner.wall_time().epoch_at_zero, 10_000.);
+    assert_eq!(engine.wall_time().epoch_at_zero, 10_000.);
     let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
         test_id: "sample".into(),
     }) else {
@@ -708,11 +704,10 @@ fn bracketed_wall_sample_retries_a_stall_between_wall_and_elapsed() {
     live_elapsed.set(100.);
     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
-    let runner = engine.runner().unwrap();
-    let Some(Value::Number(sampled)) = runner.slot("sampled") else {
+    let Some(Value::Number(sampled)) = engine.slot("sampled") else {
         panic!("the authored action sampled elapsed time");
     };
-    assert_eq!(runner.wall_time().epoch_at_zero + sampled, 10_100.);
+    assert_eq!(engine.wall_time().epoch_at_zero + sampled, 10_100.);
 }
 
 #[cfg(unix)]
@@ -741,7 +736,7 @@ fn wall_only_origin_open_reads_the_local_offset_and_keeps_the_seek_clock() {
     assert!(!exact_engine_origin::reads_elapsed_clock(&app.plan));
     let mut engine = clock_engine(&app);
     clock::open_wall(&mut engine, "/", || (std::time::SystemTime::now(), 0.)).unwrap();
-    let Some(Value::Record(wall)) = engine.runner().unwrap().resource("wall") else {
+    let Some(Value::Record(wall)) = engine.resource("wall") else {
         panic!("the first resource answer contains wall time");
     };
     assert_eq!(wall[1], Value::Number(120.));
@@ -752,7 +747,7 @@ fn wall_only_origin_open_reads_the_local_offset_and_keeps_the_seek_clock() {
     };
     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
-    assert_eq!(engine.runner().unwrap().now_ms(), 0.);
+    assert_eq!(engine.now_ms(), 0.);
 }
 
 #[test]
@@ -770,7 +765,7 @@ fn elapsed_only_origin_open_samples_the_live_clock_on_each_action() {
     let sample = Rc::new(Cell::new(0.));
     let clock = sample.clone();
     clock::open_monotonic(&mut engine, "/", move || clock.get(), None).unwrap();
-    assert_eq!(engine.runner().unwrap().wall_time(), WallTime::default());
+    assert_eq!(engine.wall_time(), WallTime::default());
     let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
         test_id: "sample".into(),
     }) else {
@@ -780,10 +775,7 @@ fn elapsed_only_origin_open_samples_the_live_clock_on_each_action() {
         sample.set(instant);
         assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
         assert_eq!(engine.run(), Verdict::Accepted);
-        assert_eq!(
-            engine.runner().unwrap().slot("sampled"),
-            Some(&Value::Number(instant))
-        );
+        assert_eq!(engine.slot("sampled"), Some(&Value::Number(instant)));
     }
     // The production sampler also reaches the same action.
     let mut real = clock_engine(&app);
@@ -795,7 +787,7 @@ fn elapsed_only_origin_open_samples_the_live_clock_on_each_action() {
     };
     assert_eq!(real.post(Event::Press { node }), Verdict::Queued);
     assert_eq!(real.run(), Verdict::Accepted);
-    assert!(matches!(real.runner().unwrap().slot("sampled"), Some(Value::Number(ms)) if *ms > 0.));
+    assert!(matches!(real.slot("sampled"), Some(Value::Number(ms)) if *ms > 0.));
 }
 
 #[test]

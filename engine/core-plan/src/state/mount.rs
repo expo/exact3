@@ -48,7 +48,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
         Vec::new()
     };
     let resource_slots = if DATA {
-        p.resources.len() * 3 + failure_readers.len()
+        p.resources.len() * 4 + failure_readers.len()
     } else {
         0
     };
@@ -272,9 +272,10 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
                         Some(operand) == router_slot_idx || Some(operand) == hold_slot_idx
                     }
                     Opcode::LoadDerive => deferred_derives.contains(&(operand as usize)),
-                    Opcode::LoadResource | Opcode::PendingResource | Opcode::FailedResource => {
-                        !guard_res.contains(&(operand as usize))
-                    }
+                    Opcode::LoadResource
+                    | Opcode::PendingResource
+                    | Opcode::FailedResource
+                    | Opcode::CurrentResource => !guard_res.contains(&(operand as usize)),
                     _ => false,
                 };
                 if hits {

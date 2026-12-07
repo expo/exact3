@@ -431,9 +431,13 @@ impl OriginState {
         slots: &[Value],
         eval_body: impl FnOnce(
             &[u32],
-            &mut dyn FnMut(usize, &[Value], bool) -> Result<Option<Value>, E>,
+            &mut dyn FnMut(
+                usize,
+                &[Value],
+                bool,
+                &mut dyn FnMut(exact_plan::Code, &[(SlotsId, Value)], &[Value]) -> Result<Value, E>,
+            ) -> Result<Option<Value>, E>,
         ) -> Result<(), E>,
-        mut eval_arg: impl FnMut(exact_plan::Code, &[(SlotsId, Value)], &[Value]) -> Result<Value, E>,
         on_refusal: impl Fn(usize, &'static str) -> E,
     ) -> Result<Vec<(SlotsId, Value)>, E> {
         let Some((offsets, sites)) = self.markers.get(&action.0) else {
@@ -459,76 +463,83 @@ impl OriginState {
             overrides.push((n.pending, n.before.0.clone()));
             overrides.push((n.result, n.before.1.clone()));
         }
-        let mut at_write =
-            |at: usize, locals: &[Value], binds_id: bool| -> Result<Option<Value>, E> {
-                let index = sites[at];
-                let site = &decl.sites[index];
-                let pc = site.statement_offset as usize;
-                let made = match site.operation {
-                    Operation::Add => {
-                        let bytes =
-                            self.draw(&mut capture, index, pc)
-                                .map_err(|trap| match trap {
-                                    Trap::MissingCapability { pc, capability } => {
-                                        on_refusal(pc, capability)
-                                    }
-                                    _ => on_refusal(pc, "draw refusal"),
-                                })?;
-                        Some(hex(bytes))
-                    }
-                    Operation::Put | Operation::Set | Operation::Remove => None,
-                };
-                if before + points.len() == MAX_POINTS {
-                    let fix = "at most eight collection points in one turn: split the action";
-                    return Err(on_refusal(pc, fix));
+        let mut at_write = |at: usize,
+                            locals: &[Value],
+                            binds_id: bool,
+                            eval_arg: &mut dyn FnMut(
+            exact_plan::Code,
+            &[(SlotsId, Value)],
+            &[Value],
+        ) -> Result<Value, E>|
+         -> Result<Option<Value>, E> {
+            let index = sites[at];
+            let site = &decl.sites[index];
+            let pc = site.statement_offset as usize;
+            let made = match site.operation {
+                Operation::Add => {
+                    let bytes = self
+                        .draw(&mut capture, index, pc)
+                        .map_err(|trap| match trap {
+                            Trap::MissingCapability { pc, capability } => {
+                                on_refusal(pc, capability)
+                            }
+                            _ => on_refusal(pc, "draw refusal"),
+                        })?;
+                    Some(hex(bytes))
                 }
-                let places = match site.operation {
-                    Operation::Set => match self.sets.get(&index) {
-                        Some(places) => places.as_slice(),
-                        None => {
-                            return Err(on_refusal(
-                                pc,
-                                "a set site whose field places were read at open",
-                            ));
-                        }
-                    },
-                    Operation::Add | Operation::Put | Operation::Remove => &[],
-                };
-                let value = eval_arg(site.argument, &overrides, locals)?;
-                let made_value = made.as_deref().filter(|_| binds_id).map(|key| {
-                    #[cfg(debug_assertions)]
-                    self.count(|c| c.add_result_values += 1);
-                    Value::str(key)
-                });
-                let point = match site.operation {
-                    Operation::Add => {
-                        let key = made.map(|k| (self.key_index, k));
-                        row(&kinds, &value, key).map(Point::Add)
-                    }
-                    Operation::Put => row(&kinds, &value, None).map(Point::Put),
-                    Operation::Set => set(&kinds, self.key_index, places, &value),
-                    Operation::Remove => (value.as_str())
-                        .map(|key| Point::Remove(key.into()))
-                        .ok_or("a remove argument that returns the key string"),
-                };
-                let point = point.map_err(|fix| on_refusal(pc, fix))?;
-                if let (Some(pending), Some(result)) = (site.pending, site.result) {
-                    if !named.iter().any(|n: &Named| n.result == result) {
-                        let slot = |s: SlotsId| slots[s.0 as usize].clone();
-                        named.push(Named {
-                            pending,
-                            result,
-                            before: (slot(pending), slot(result)),
-                        });
-                    }
-                } else if STAMPED && stamps.is_some() {
-                    unnamed
-                        .get_or_insert_with(Default::default)
-                        .push((action, site.statement_offset));
-                }
-                points.push(point);
-                Ok(made_value)
+                Operation::Put | Operation::Set | Operation::Remove => None,
             };
+            if before + points.len() == MAX_POINTS {
+                let fix = "at most eight collection points in one turn: split the action";
+                return Err(on_refusal(pc, fix));
+            }
+            let places = match site.operation {
+                Operation::Set => match self.sets.get(&index) {
+                    Some(places) => places.as_slice(),
+                    None => {
+                        return Err(on_refusal(
+                            pc,
+                            "a set site whose field places were read at open",
+                        ));
+                    }
+                },
+                Operation::Add | Operation::Put | Operation::Remove => &[],
+            };
+            let value = eval_arg(site.argument, &overrides, locals)?;
+            let made_value = made.as_deref().filter(|_| binds_id).map(|key| {
+                #[cfg(debug_assertions)]
+                self.count(|c| c.add_result_values += 1);
+                Value::str(key)
+            });
+            let point = match site.operation {
+                Operation::Add => {
+                    let key = made.map(|k| (self.key_index, k));
+                    row(&kinds, &value, key).map(Point::Add)
+                }
+                Operation::Put => row(&kinds, &value, None).map(Point::Put),
+                Operation::Set => set(&kinds, self.key_index, places, &value),
+                Operation::Remove => (value.as_str())
+                    .map(|key| Point::Remove(key.into()))
+                    .ok_or("a remove argument that returns the key string"),
+            };
+            let point = point.map_err(|fix| on_refusal(pc, fix))?;
+            if let (Some(pending), Some(result)) = (site.pending, site.result) {
+                if !named.iter().any(|n: &Named| n.result == result) {
+                    let slot = |s: SlotsId| slots[s.0 as usize].clone();
+                    named.push(Named {
+                        pending,
+                        result,
+                        before: (slot(pending), slot(result)),
+                    });
+                }
+            } else if STAMPED && stamps.is_some() {
+                unnamed
+                    .get_or_insert_with(Default::default)
+                    .push((action, site.statement_offset));
+            }
+            points.push(point);
+            Ok(made_value)
+        };
         eval_body(offsets, &mut at_write)?;
         if let Draws::Replay(left) = &capture.draws {
             if let Some(next) = left.front().filter(|d| d.turn == capture.evaluations) {

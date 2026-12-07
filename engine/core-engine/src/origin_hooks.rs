@@ -17,7 +17,19 @@ impl CoreEngine {
         id: u64,
         host: HostInputs,
     ) -> Result<Self, String> {
-        use exact_core_plan::{tabs, TABS};
+        Self::new_origin(plan, id, host, true)
+    }
+
+    /// Open a dynamic [`CoreEngine`] for an origin-collection or development host,
+    /// admitting image nodes (including synthesized tab chrome) and optional account sources.
+    #[cfg(not(exact_core_product))]
+    pub fn new_origin(
+        plan: impl IntoPlan,
+        id: u64,
+        host: HostInputs,
+        accounts: bool,
+    ) -> Result<Self, String> {
+        use exact_core_plan::{tabs, IMAGES, TABS};
         let plan = plan.into_plan();
         let base = exact_core_link::dynamic(host.column);
         static ACCOUNT_SOURCES: exact_core_plan::SourceLinks = exact_core_plan::SOURCES
@@ -25,9 +37,13 @@ impl CoreEngine {
             .with_host_facts()
             .with_members()
             .with_accounts();
-        let property_mask = base.property_mask & !TABS | tabs(&plan);
+        let property_mask = (base.property_mask & !TABS) | tabs(&plan) | IMAGES;
         let links = Links {
-            data: Some(&ACCOUNT_SOURCES),
+            data: if accounts {
+                Some(&ACCOUNT_SOURCES)
+            } else {
+                base.data
+            },
             property_mask,
             ..base
         };
@@ -60,6 +76,18 @@ where
         self.session.as_ref().map_or(0., Session::now)
     }
 
+    /// Set the initial elapsed session clock reading applied when `open()` boots.
+    pub fn set_boot_clock(&mut self, start_ms: f64) {
+        self.boot_clock = start_ms;
+    }
+
+    /// Lend a live elapsed-time sampler without enabling captured-clock arrival settlement
+    /// (origin hosts manage timer cutoffs explicitly via `clock_to` or `Event::Clock`).
+    pub fn lend_uncaptured_clock(&mut self, clock: Box<dyn FnMut() -> f64>) -> Verdict {
+        self.clock_arm.uncaptured_live = true;
+        self.lend_clock(clock)
+    }
+
     /// Current wall-clock host facts (`epoch_at_zero`, `utc_offset`), if configured.
     pub fn wall_time(&self) -> (f64, f64) {
         self.host_facts
@@ -75,6 +103,48 @@ where
         }
     }
 
+    /// Snapshot root-relative laid-out border-box frames for mounted nodes carrying `id="..."`,
+    /// so `measure(id)` / `frame(id)` read the current scene's geometry during action dispatch.
+    pub(super) fn sync_geometry_frames(&mut self) {
+        let (Some(projection), Some(session)) = (self.last.as_ref(), self.session.as_mut()) else {
+            return;
+        };
+        let mut origins = alloc::collections::BTreeMap::new();
+        let mut frames = alloc::collections::BTreeMap::new();
+        let reader = session.reader();
+        for item in &projection.tables.items {
+            if let Some(slot) = self.numbers.resolve(&reader, item.node.node) {
+                if let Some(row) = reader.get(slot) {
+                    let parent = row
+                        .layout
+                        .and_then(|l| l.parent)
+                        .and_then(|p| origins.get(&p).copied())
+                        .unwrap_or((0.0, 0.0));
+                    let abs_x = parent.0 + item.node.x as f64;
+                    let abs_y = parent.1 + item.node.y as f64;
+                    origins.insert(slot, (abs_x, abs_y));
+                    if let Ok(Some(id)) = row
+                        .properties
+                        .owned(exact_core::scene_delta::StringProperty::Id)
+                    {
+                        if !id.is_empty() {
+                            frames.insert(
+                                id,
+                                [
+                                    abs_x,
+                                    abs_y,
+                                    item.node.width as f64,
+                                    item.node.height as f64,
+                                ],
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        session.set_geometry_frames(frames);
+    }
+
     /// Enable account mode on the open session and return its 32-hex-digit header seal.
     pub fn enable_accounts(&mut self) -> Option<String> {
         self.session.as_mut()?.enable_accounts()
@@ -88,6 +158,11 @@ where
     /// Read a root slot's committed value by its declared Contract name.
     pub fn slot_by_name(&self, name: &str) -> Option<&Value> {
         self.session.as_ref()?.slot_by_name(name)
+    }
+
+    /// Read a root derive's committed value by its declared Contract name.
+    pub fn derive_by_name(&self, name: &str) -> Option<&Value> {
+        self.session.as_ref()?.derive_by_name(name)
     }
 
     /// Read a scalar resource's settled value by its declared Contract name.

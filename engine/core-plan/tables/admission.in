@@ -129,9 +129,6 @@ admission! {
         ("table.writes", Metadata),
         ("table.timers", Metadata),
         ("table.modules", Metadata),
-        ("modules.extension", Metadata),
-        ("modules.package", Metadata),
-        ("modules.declared", Metadata),
         ("modules.live", Metadata),
         ("modules.request", Metadata),
         ("modules.substitute", Metadata),
@@ -333,6 +330,7 @@ admission! {
         ("prop.virtualized", Metadata),
         ("prop.initialItemCount", Metadata),
         ("prop.reachMargin", Metadata),
+        ("handlers.event.reachstart", Metadata),
         ("handlers.event.reachend", Metadata),
         ("handlers.event.reorderdrop", Metadata),
     }

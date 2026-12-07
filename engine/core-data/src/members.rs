@@ -23,6 +23,7 @@ pub(super) struct Live {
     ordinals: Vec<usize>,
     free: BTreeSet<usize>,
     pending: usize,
+    stale: usize,
     failed: BTreeMap<usize, Failure>,
     aggregate: OnceCell<Value>,
     // Release the last full list at the next full read. Dropping its elements on a
@@ -49,6 +50,7 @@ struct Member {
 pub struct Change {
     pub(super) pending: bool,
     pub(super) failed: bool,
+    pub(super) current: bool,
     pub(super) changed: bool,
     pub(super) payload: Box<dyn core::any::Any>,
 }
@@ -61,6 +63,7 @@ impl Change {
         Question::Family(Self {
             pending: land.pending(),
             failed: land.failed(),
+            current: land.current(),
             changed: land.changed(),
             payload: land,
         })
@@ -100,6 +103,7 @@ pub struct Edit {
 pub struct Land {
     updates: BTreeMap<usize, Update>,
     pending: usize,
+    stale: usize,
     failed: usize,
     changed: bool,
     projection: OnceCell<Value>,
@@ -109,6 +113,15 @@ pub struct Land {
 struct Update {
     value: Option<Value>,
     failure: Option<Failure>,
+    answered: bool,
+}
+
+fn member_is_current(member: &Member, context: usize) -> bool {
+    member
+        .asked
+        .asked
+        .as_deref()
+        .is_some_and(|now| member.asked.is_current(now, context))
 }
 
 impl Live {
@@ -143,9 +156,13 @@ impl Live {
     pub(super) fn failed(&self) -> bool {
         !self.failed.is_empty()
     }
+    pub(super) fn current(&self) -> bool {
+        self.stale == 0
+    }
 
     pub(super) fn install_reply(&mut self, land: Land) {
         self.pending = land.pending;
+        self.stale = land.stale;
         if land.changed {
             let old = self.aggregate.take();
             if let Some(value) = land.projection.into_inner() {
@@ -168,6 +185,9 @@ impl Live {
             }
             if let Some(value) = update.value {
                 member.value = value;
+            }
+            if update.answered {
+                member.asked.answered = member.asked.asked.clone();
             }
             member.failure = update.failure;
             member.asked.active = None;
@@ -209,6 +229,7 @@ impl Family {
         let mut cancel = Vec::new();
         live.order.clear();
         live.pending = 0;
+        live.stale = 0;
         live.failed.clear();
         let mut changed = false;
         let mut argument_reads = BTreeSet::new();
@@ -287,7 +308,10 @@ impl Family {
                         member.asked.closed = matches!(other, Question::Close);
                         member.failure = None;
                         match other {
-                            Question::Close => member.asked.asked = None,
+                            Question::Close => {
+                                member.asked.asked = None;
+                                member.asked.answered = None;
+                            }
                             Question::Rejected { args, cause } => {
                                 member.asked.asked = Some(args);
                                 member.failure = Some(cause);
@@ -305,10 +329,12 @@ impl Family {
                 }
             }
             let pending = member.asked.active.is_some() || calls.contains_key(&id);
+            let stale = !member_is_current(member, resource.context);
             if let Some(cause) = member.failure.clone() {
                 live.failed.insert(i, cause);
             }
             live.pending += usize::from(pending);
+            live.stale += usize::from(stale);
         }
         if let Some(reads) = self.join_reads(scope) {
             if live.join_reads != *reads {
@@ -345,6 +371,7 @@ impl Family {
             Question::Family(Change {
                 pending: live.pending != 0,
                 failed: live.failed(),
+                current: live.stale == 0,
                 changed: values_changed,
                 payload: Box::new(Edit {
                     live,
@@ -466,25 +493,41 @@ impl Land {
         Self {
             updates: Default::default(),
             pending: live.pending,
+            stale: live.stale,
             failed: live.failed.len(),
             changed: false,
             projection: Default::default(),
         }
     }
-    pub(super) fn add(&mut self, live: &Live, id: usize, answer: Answer) {
+    pub(super) fn add(&mut self, live: &Live, id: usize, answer: Answer, context: usize) {
         let member = live.member(id);
-        let (value, failure) = match answer {
+        let was_stale = !member_is_current(member, context);
+        let (value, failure, answered) = match answer {
             Ok(value) => (
                 (!exact_core_eval::equivalent(&member.value, &value)).then_some(value),
                 None,
+                true,
             ),
-            Err(cause) => (None, Some(cause)),
+            Err(cause) => (None, Some(cause), false),
+        };
+        let now_stale = if answered {
+            member.asked.closed || member.asked.asked.is_none()
+        } else {
+            was_stale
         };
         self.pending -= usize::from(member.asked.active.is_some());
+        self.stale = self.stale - usize::from(was_stale) + usize::from(now_stale);
         self.failed =
             self.failed - usize::from(member.failure.is_some()) + usize::from(failure.is_some());
         self.changed |= value.is_some();
-        let old = self.updates.insert(id, Update { value, failure });
+        let old = self.updates.insert(
+            id,
+            Update {
+                value,
+                failure,
+                answered,
+            },
+        );
         debug_assert!(old.is_none(), "a live member concludes once per settlement");
         self.projection.take();
     }
@@ -493,6 +536,9 @@ impl Land {
     }
     pub(super) fn failed(&self) -> bool {
         self.failed != 0
+    }
+    pub(super) fn current(&self) -> bool {
+        self.stale == 0
     }
     pub(super) fn changed(&self) -> bool {
         self.changed

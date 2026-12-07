@@ -30,8 +30,8 @@ fn pitch_one() -> String {
 }
 
 pub(super) fn status(served: &Served, subject: &str) -> Option<PlanValue> {
-    let runner = served.engine.runner().expect("open");
-    runner
+    served
+        .engine
         .slot(&format!("#collection:{subject}:items"))
         .cloned()
 }

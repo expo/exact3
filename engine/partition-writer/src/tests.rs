@@ -8,7 +8,6 @@ use exact_collection_door::{collection_id, Collections};
 use exact_engine_api::{
     Acknowledgement, Answered, Engine, Event, Metrics, Node, Platform, Question, Verdict, Viewport,
 };
-use exact_engine_interim::Links;
 use exact_engine_origin::{field_number, Collecting, CollectionCapability, Origin};
 use exact_plan::collection::{Admission, CollectionPlan};
 use exact_plan::{TypeKind, Value as PlanValue};
@@ -1123,8 +1122,7 @@ impl<B: Backing> Launch<B> {
             epoch: writer.epoch(),
             draws,
         };
-        let engine =
-            Collecting::new(bytes, 7, Box::new(Fixed), VIEWPORT, Links::ALL, origin).unwrap();
+        let engine = Collecting::new(bytes, 7, Box::new(Fixed), VIEWPORT, origin).unwrap();
         let mut launch = Self {
             engine: Box::new(engine),
             writer,
@@ -1219,8 +1217,7 @@ pub fn type_draft(engine: &mut Collecting, text: &str) {
 
 /// The presented window, as (key, title) pairs in order.
 pub fn window(engine: &Collecting) -> Vec<(String, String)> {
-    let runner = engine.runner().expect("open");
-    let Some(PlanValue::List(rows)) = runner.slot(NAME) else {
+    let Some(PlanValue::List(rows)) = engine.slot(NAME) else {
         panic!("the window is a list");
     };
     rows.iter()

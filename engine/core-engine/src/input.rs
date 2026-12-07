@@ -524,6 +524,8 @@ where
         payload: Option<Value>,
         writes: &mut Vec<Write>,
     ) -> Verdict {
+        #[cfg(not(exact_core_no_std))]
+        self.sync_geometry_frames();
         let sample = self.sample_turn_clock();
         let session = self.session.as_mut().expect("mounted target");
         let changed = match session.dispatch_at(id, kind, payload, sample) {
@@ -893,8 +895,14 @@ where
                     Verdict::CommitRefused
                 })?;
             self.publication.changed(false);
-            if frame.reached {
-                let kind = exact_plan::EventKind::Reachend;
+            let reached_kind = if frame.reached_start {
+                Some(exact_plan::EventKind::Reachstart)
+            } else if frame.reached {
+                Some(exact_plan::EventKind::Reachend)
+            } else {
+                None
+            };
+            if let Some(kind) = reached_kind {
                 let repeated = initial.is_some();
                 let before = initial.get_or_insert_with(|| {
                     let session = self.session.as_ref().unwrap();
@@ -926,7 +934,12 @@ where
                     }
                 }
                 if verdict != Verdict::Accepted {
-                    self.session.as_mut().unwrap().rearm_window_end(id);
+                    let session = self.session.as_mut().unwrap();
+                    if kind == exact_plan::EventKind::Reachstart {
+                        session.rearm_window_start(id);
+                    } else {
+                        session.rearm_window_end(id);
+                    }
                     return Err(verdict);
                 }
             }
@@ -940,7 +953,10 @@ where
                 corrected.clamp(0., maximum)
             };
             // An accepted handler can invalidate measurements without moving the anchor.
-            if !frame.reached && frame.measured && next == frame.offset && maximum == frame.maximum
+            if reached_kind.is_none()
+                && frame.measured
+                && next == frame.offset
+                && maximum == frame.maximum
             {
                 return Ok(Some(ScrollPosition {
                     offset: next,

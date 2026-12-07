@@ -10,7 +10,7 @@ gate = false
 platform = "macos"
 package = "exact-apple-tool"
 
-paths = ["apple", "engine/origin-start", "engine/partition-writer", "engine/interim/origin", "store/file-host", "scene", "apps/notebook"]
+paths = ["apple", "engine/origin-start", "engine/partition-writer", "engine/origin", "store/file-host", "scene", "apps/notebook"]
 
 requires = ["xcrun --find simctl"]
 

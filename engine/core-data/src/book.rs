@@ -55,8 +55,12 @@ pub trait Book {
     fn binding(&self, index: usize) -> usize;
     fn bind(&mut self, index: usize, binding: usize);
     fn cell(&self, index: usize, part: ResourcePart) -> usize;
+    fn is_current(&self, index: usize) -> bool;
+    fn question_current(&self, index: usize, question: &Question) -> bool;
     fn failure_readers(&self) -> &[usize];
     fn failure_cell(&self, index: usize) -> Option<usize>;
+    #[cfg(not(exact_core_no_std))]
+    fn failure_message(&self, index: usize) -> Option<&str>;
     fn cause<'a>(&'a self, resource: usize, question: &'a Question) -> Option<&'a Failure>;
     fn ask(
         &self,
@@ -105,7 +109,12 @@ pub trait Book {
     fn reserve_failure(&mut self) -> Result<(), CoreFault>;
     fn pending_failures(&self) -> &[(Target, u64, Failure)];
     fn settled_failures(&mut self);
-    fn spent(&mut self, cap: Capability, refused: Option<Failure>);
+    fn spent(
+        &mut self,
+        cap: Capability,
+        refused: Option<Failure>,
+        outcome: Result<(), Option<&str>>,
+    );
     fn mutations(
         &self,
         plan: &Plan,
@@ -266,7 +275,12 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
 
     fn failure_cell(&self, index: usize) -> Option<usize> {
         let offset = self.failure_readers.binary_search(&index).ok()?;
-        Some(self.local_slots + self.resources.len() * 3 + offset)
+        Some(self.local_slots + self.resources.len() * 4 + offset)
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    fn failure_message(&self, index: usize) -> Option<&str> {
+        self.resources.get(index)?.held.failure.as_deref()
     }
 
     fn cause<'a>(&'a self, resource: usize, question: &'a Question) -> Option<&'a Failure> {
@@ -281,6 +295,14 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
 
     fn cell(&self, index: usize, part: ResourcePart) -> usize {
         Data::cell(self, index, part)
+    }
+
+    fn is_current(&self, index: usize) -> bool {
+        Data::is_current(self, index)
+    }
+
+    fn question_current(&self, index: usize, question: &Question) -> bool {
+        Data::question_current(self, index, question)
     }
 
     fn ask(
@@ -386,7 +408,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
             None => Box::new(members::Land::new(&f.live)),
             _ => unreachable!("member answers precede reasks"),
         };
-        land.add(&f.live, id, answer);
+        land.add(&f.live, id, answer, self.resources[family].context);
         members::Change::reply(land)
     }
     fn indexed_changes(
@@ -473,8 +495,13 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
         Data::settled_failures(self);
     }
 
-    fn spent(&mut self, cap: Capability, refused: Option<Failure>) {
-        Data::spent(self, cap, refused);
+    fn spent(
+        &mut self,
+        cap: Capability,
+        refused: Option<Failure>,
+        outcome: Result<(), Option<&str>>,
+    ) {
+        Data::spent(self, cap, refused, outcome);
     }
 
     fn mutations(

@@ -16,6 +16,7 @@ pub(super) struct ClockArm {
     serial: u64,
     active: bool,
     pub(super) selected: bool,
+    pub(super) uncaptured_live: bool,
     pub(super) before_open: Option<Box<dyn FnMut() -> f64>>,
     last_arrival: Option<f64>,
     pub(super) turn_sample: Option<f64>,
@@ -342,19 +343,24 @@ where
         }
         #[cfg(exact_native)]
         let secure = secure || self.secure(&event);
+        let mut arrival_ms = None;
         if arrival.is_none()
             && order == PostedOrder::Arrival
             && self.clock.is_some()
             && !matches!(event, Event::Clock { .. })
         {
-            if let Some(now) = self.read_live_now() {
-                let stamped = now.max(self.clock_floor());
-                self.clock_arm.last_arrival = Some(stamped);
-                arrival = Arrival::try_from(stamped).ok();
+            if !self.clock_arm.uncaptured_live || self.clock_arm.selected {
+                if let Some(now) = self.read_live_now() {
+                    let stamped = now.max(self.clock_floor());
+                    self.clock_arm.last_arrival = Some(stamped);
+                    arrival = Arrival::try_from(stamped).ok();
+                }
+            } else if DATA && self.links.data.is_some_and(|links| links.has_schedule()) {
+                arrival_ms = self.clock.as_mut().map(|sample| sample());
             }
         }
         self.queue.push_back(QueuedInput {
-            arrival_ms: None,
+            arrival_ms,
             event,
             secure,
             captured,

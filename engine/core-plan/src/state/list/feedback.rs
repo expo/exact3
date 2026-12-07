@@ -12,6 +12,7 @@ pub struct WindowFeedback {
     pub offset: f64,
     pub maximum: f64,
     pub measured: bool,
+    pub reached_start: bool,
     pub reached: bool,
 }
 
@@ -152,7 +153,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let top_first = index.prefix(first)?;
         let bottom_last = index.prefix(last + 1)?;
         let guard = height * 0.15;
-        let lo = if first == 0 {
+        let mut lo = if first == 0 {
             f64::NEG_INFINITY
         } else {
             top_first + guard
@@ -162,12 +163,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         } else {
             bottom_last - height - guard
         };
+        if list.start_armed && self.handler(id, EventKind::Reachstart).is_some() {
+            let band = list.options.margin.resolve(height)[0] + height * 2.0;
+            let first_bottom = index.prefix(1).unwrap_or(0.0);
+            lo = lo.max(first_bottom + band + 1.0);
+        }
         if list.edge_armed && self.handler(id, EventKind::Reachend).is_some() {
             let band = list.options.margin.resolve(height)[1] + height * 2.0;
             let last_top = index.prefix(index.len().saturating_sub(1)).unwrap_or(0.0);
             hi = hi.min(last_top - height - band - 1.0);
         }
         (lo < hi).then_some((lo, hi))
+    }
+
+    pub fn rearm_window_start(&mut self, id: SlotId) {
+        if let Some((list, _)) = self.window_mut(id) {
+            list.start_armed = true;
+        }
     }
 
     pub fn rearm_window_end(&mut self, id: SlotId) {
@@ -184,7 +196,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let fault = |f| ActionError::Core(CoreVerdict::Refused(exact_core::RefusalCause::Fault(f)));
         let (old, live) =
             window(self.state.as_ref(), id).ok_or_else(|| fault(CoreFault::StaleSlot))?;
-        let handles = self.handler(id, EventKind::Reachend).is_some();
+        let handles_start = self.handler(id, EventKind::Reachstart).is_some();
+        let handles_end = self.handler(id, EventKind::Reachend).is_some();
         let port = self
             .core
             .scroll_port(id)
@@ -284,7 +297,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             &mut outer,
                             false,
                         )?;
-                        let feedback = change.edited_list(id).feedback(height, before, handles)?;
+                        let feedback = change.edited_list(id).feedback(
+                            height,
+                            before,
+                            handles_start,
+                            handles_end,
+                        )?;
                         (FeedbackChange::Windows(change, outer), feedback)
                     } else {
                         let realized = within(&next.site.frames, &mut image, |scope| {
@@ -295,7 +313,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         })?;
                         let mut patch = next.place(old, &program, turn, id, live, realized)?;
                         patch.index_turn = Some(armed);
-                        let feedback = patch.list.feedback(height, before, handles)?;
+                        let feedback =
+                            patch
+                                .list
+                                .feedback(height, before, handles_start, handles_end)?;
                         (FeedbackChange::Window(patch), feedback)
                     };
                     let mut journal = core::mem::take(&mut image.journal);
@@ -363,7 +384,8 @@ impl List {
         &mut self,
         height: f64,
         before: f64,
-        handles: bool,
+        handles_start: bool,
+        handles_end: bool,
     ) -> Result<WindowFeedback, CoreFault> {
         let index = self.index.borrow();
         let window = index
@@ -378,15 +400,23 @@ impl List {
                 [None, None],
             )
             .map_err(|_| CoreFault::InvalidPlan)?;
-        let within = index
+        let within_start = index.len() > 0 && range.segments.iter().any(|r| r.contains(&0));
+        let within_end = index
             .len()
             .checked_sub(1)
             .is_some_and(|i| range.segments.iter().any(|r| r.contains(&i)));
-        if measured && !within {
+        if measured && !within_start {
+            self.start_armed = true;
+        }
+        if measured && !within_end {
             self.edge_armed = true;
         }
-        let edge = handles && self.edge_armed && within;
-        if edge {
+        let start_edge = handles_start && self.start_armed && within_start;
+        let end_edge = !start_edge && handles_end && self.edge_armed && within_end;
+        if start_edge {
+            self.start_armed = false;
+        }
+        if end_edge {
             self.edge_armed = false;
         }
         let total = index.total_height();
@@ -395,7 +425,8 @@ impl List {
             offset: self.offset,
             maximum: (total - height).max(0.),
             measured: measured && total == before,
-            reached: edge,
+            reached_start: start_edge,
+            reached: end_edge,
         })
     }
 }

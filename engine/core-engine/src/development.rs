@@ -326,7 +326,7 @@ impl CoreEngine {
             platform: Box::new(Monospace),
             column: exact_core_plan::StyleColumn::Web,
         };
-        let mut engine = Self::new(app.plan.clone(), session, host)?;
+        let mut engine = Self::new_origin(app.plan.clone(), session, host, false)?;
         engine.dev = Some(Box::new(DevState::from_compiled(app, DEFAULT_VIEWPORT)));
         Ok(engine)
     }

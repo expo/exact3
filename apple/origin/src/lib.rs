@@ -12,13 +12,11 @@ mod probe;
 
 use directory::Directory;
 
-use exact_apple_session::links::Registry;
+use exact_apple_session::links::FixedRegistry;
 use exact_collection_door::{CollectionReply, CollectionWork, Collections};
 use exact_engine_api::{StyledPlatform, Verdict, Viewport};
-use exact_engine_interim::SelectedLinks;
 use exact_engine_origin::{
     descriptor, ClockEntries, Collecting, CollectionCapability, CollectionLinks, Origin,
-    OriginSource,
 };
 use exact_origin_start::{Collection, Launched, ProductLinks, StartRefused, Starting, Why};
 use exact_partition_writer::ProjectedOrigin;
@@ -27,7 +25,7 @@ use exact_runner::runner::Draws;
 use exact_store_file_host::{collection_partition, NativeDirectory};
 use std::{ffi::c_void, path::PathBuf, time::Duration};
 
-type OriginRegistry = Registry<OriginSource>;
+type OriginRegistry = FixedRegistry;
 
 extern "C" {
     fn exact_apple_origin_product_links() -> *mut c_void;
@@ -249,13 +247,7 @@ fn select_product(
     name: &str,
     path: &std::path::Path,
     product: Product,
-) -> Result<
-    (
-        exact_engine_origin::SelectedCollection,
-        SelectedLinks<OriginSource>,
-    ),
-    StartRefused,
-> {
+) -> Result<exact_engine_origin::SelectedCollection, StartRefused> {
     let refused = |why| StartRefused {
         name: name.into(),
         path: path.into(),
@@ -269,7 +261,7 @@ fn select_product(
     let links = product.links.selected();
     let checked = links.check(selected.plan());
     checked.map_err(|reason| refused(Why::Engine(reason)))?;
-    Ok((selected, links))
+    Ok(selected)
 }
 
 /// Select requests with account classification, for a plan that needs it.
@@ -405,9 +397,7 @@ fn start_with_registry(
         descriptor,
         silent,
         wake,
-        move |launched, selection| {
-            open_styled(selection, session, platform, viewport, links, launched)
-        },
+        move |launched, selection| open_styled(selection, session, platform, viewport, launched),
     )
 }
 
@@ -417,7 +407,6 @@ fn open_styled(
     session: u64,
     platform: Box<dyn StyledPlatform>,
     viewport: Viewport,
-    links: SelectedLinks<OriginSource>,
     launched: Launched,
 ) -> Result<OriginEngine, String> {
     let origin = Origin {
@@ -436,7 +425,7 @@ fn open_styled(
             key
         })),
     };
-    Collecting::from_styled_selection::<true>(selection, session, platform, viewport, links, origin)
+    Collecting::from_styled_dynamic(selection, session, platform, viewport, origin)
         .map(OriginEngine)
 }
 

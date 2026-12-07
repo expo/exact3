@@ -49,13 +49,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .cloned();
             #[cfg(not(exact_core_no_std))]
             if let Some(hook) = hooked {
-                let slot_values: Vec<Value> = state
+                let mut slot_values: Vec<Value> = state
                     .graph
                     .slots
                     .iter()
                     .take(plan.slots.len())
                     .map(|cell| cell.value.clone())
                     .collect();
+                for (slot, value) in &state.pending_direct_slots {
+                    if let Some(cell) = slot_values.get_mut(slot.0 as usize) {
+                        *cell = value.clone();
+                    }
+                }
                 let mut extra_writes = Vec::new();
                 let mut extra_journal = Vec::new();
                 hook.borrow_mut()

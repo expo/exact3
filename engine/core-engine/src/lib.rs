@@ -200,6 +200,7 @@ pub struct CoreEngine<
     /// The solver's refusal of the last resize, if one refused it.
     resize_refused: Option<LayoutRefusalKey>,
     clock: Option<Box<dyn FnMut() -> f64>>,
+    boot_clock: f64,
     #[cfg(not(exact_core_no_std))]
     clock_arm: clock_arm::ClockArm,
     scene: Scene,
@@ -378,6 +379,7 @@ where
             refused: Vec::new(),
             resize_refused: None,
             clock: None,
+            boot_clock: 0.,
             #[cfg(not(exact_core_no_std))]
             clock_arm: clock_arm::ClockArm::default(),
             scene,
@@ -952,7 +954,7 @@ where
             inputs,
             self.viewport,
             &canonical,
-            0.,
+            self.boot_clock,
             launch_rooted,
             split_geom,
             self.host_facts.as_deref().cloned(),

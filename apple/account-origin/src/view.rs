@@ -164,7 +164,9 @@ entry!(exact_account_view_open(v, url: *const u8, len: usize) -> bool {
 
 entry!(exact_account_view_live_clock(v, now: extern "C" fn() -> f64) -> bool {
     // The door opened the engine: the host's reading now is where its clock reads its own.
-    let start = v.call(|engine| Ok(engine.runner().map(|runner| runner.now_ms()))).flatten();
+    let start = v
+        .call(|engine| Ok(engine.is_open().then(|| engine.now_ms())))
+        .flatten();
     let base = now() - start.unwrap_or(0.);
     v.base = base;
     let clock = move || now() - base;
@@ -174,8 +176,10 @@ entry!(exact_account_view_live_clock(v, now: extern "C" fn() -> f64) -> bool {
 
 entry!(exact_account_view_deadline(v, now: f64, at: *mut f64, leeway: *mut f64) -> bool {
     let due = v.call(|engine| {
-        let runner = engine.runner().ok_or("no session is open")?;
-        Ok(runner.timer_due_ms().map(|due| (due, runner.timer_tolerance_ms())))
+        if !engine.is_open() {
+            return Err("no session is open".into());
+        }
+        Ok(engine.timer_deadline())
     });
     let Some((due, tolerance)) = due.flatten() else {
         return false;
@@ -188,7 +192,12 @@ entry!(exact_account_view_deadline(v, now: f64, at: *mut f64, leeway: *mut f64) 
 
 entry!(exact_account_view_wake(v, now: f64) -> bool {
     let cutoff = now - v.base;
-    let due = v.call(|engine| Ok(engine.runner().and_then(|runner| runner.timer_due_ms())));
+    let due = v.call(|engine| {
+        Ok(engine
+            .is_open()
+            .then(|| engine.timer_deadline().map(|(due, _)| due))
+            .flatten())
+    });
     if !due.flatten().is_some_and(|due| due <= cutoff) {
         return true;
     }
@@ -218,8 +227,13 @@ entry!(exact_account_view_take(v) -> *mut c_void {
 
 entry!(exact_account_view_identifiers(v, cursor: *mut Cursor, context: *mut c_void, receive: Receive) -> *mut Cursor {
     let mount = v.mount;
-    match v.origin().engine_for(mount).ok().and_then(|engine| engine.runner()) {
-        Some(runner) => identifiers::read_kernel(runner.kernel(), cursor, context, receive),
+    match v.origin().engine_for(mount).ok().filter(|engine| engine.is_open()) {
+        Some(engine) => identifiers::read_test_identifiers(
+            |since, emit| engine.engine().test_identifiers(since, |s, i, n| emit(s, i, n)),
+            cursor,
+            context,
+            receive,
+        ),
         None => cursor,
     }
 });
@@ -278,11 +292,11 @@ entry!(exact_account_view_text(v, target: *const Target, bytes: *const u8, len: 
 
 entry!(exact_account_view_field_edit_queued(v, node: u32, generation: u32) -> bool {
     let target = Target::new(0, node, generation);
-    v.call(|engine| Ok(engine.interim().field_edit_queued(target))).unwrap_or(false)
+    v.call(|engine| Ok(engine.engine().field_edit_queued(target))).unwrap_or(false)
 });
 
 entry!(exact_account_view_scroll_quiet(v, node: u32, min: *mut f64, max: *mut f64) -> bool {
-    let quiet = v.call(|engine| Ok(engine.interim().scroll_quiet_interval(node)));
+    let quiet = v.call(|engine| Ok(engine.engine().scroll_quiet_interval(node)));
     let Some((lo, hi)) = quiet.flatten() else {
         return false;
     };
