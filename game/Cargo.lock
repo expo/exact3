@@ -272,11 +272,13 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 name = "chronobounce"
 version = "0.1.0"
 dependencies = [
+ "exact-apple-world",
  "exact-game-audio",
  "exact-game-core",
  "exact-game-data",
  "exact-game-durable",
  "exact-game-foresight",
+ "exact-game-host",
  "exact-game-math",
 ]
 
@@ -584,11 +586,19 @@ dependencies = [
 name = "exact-game-android-surface"
 version = "0.1.0"
 dependencies = [
- "exact-android-shell",
  "exact-game-android",
+ "exact-game-android-surface-ffi",
  "exact-game-drift",
  "exact-game-greybox",
- "exact-game-plant-life",
+ "exact-gpu-vulkan",
+]
+
+[[package]]
+name = "exact-game-android-surface-ffi"
+version = "0.1.0"
+dependencies = [
+ "exact-android-shell",
+ "exact-game-android",
  "exact-gpu-vulkan",
  "libc",
 ]

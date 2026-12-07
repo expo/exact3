@@ -682,11 +682,118 @@ mod tests {
         .into_iter()
         .map(|(name, path)| (name.to_string(), root.join(path).canonicalize().unwrap()))
         .collect();
-        let _ = fs::remove_dir_all(&out);
         assert_eq!(dependencies, want);
         assert!(
             source.contains(r#"    "world" => chronobounce::apple_world,"#),
             "{source}"
+        );
+        // Compile, link, and mount ChronoBounce's generated table to verify real
+        // `chronobounce::apple_world` export, `fire`, and `rewind` commands (LLP 1225.001 D3).
+        let mut cargo_toml = fs::read_to_string(&manifest).unwrap();
+        cargo_toml.push_str(&format!(
+            "\n[dev-dependencies]\nexact-apple-world = {{ path = {:?}, features = [\"fixture\"] }}\n",
+            root.join("apple/world").display().to_string()
+        ));
+        fs::write(&manifest, cargo_toml).unwrap();
+        let mut lib_rs = fs::read_to_string(manifest.with_file_name("lib.rs")).unwrap();
+        lib_rs.push_str(
+            r#"
+#[cfg(test)]
+mod chronobounce_mount_check {
+    use super::exact_world_mount;
+    use exact_apple_world::ffi::{
+        exact_world_close, exact_world_post_message, exact_world_take_record,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    extern "C" fn on_signal(_: usize) {}
+    extern "C" fn on_release(ctx: usize) {
+        let count = unsafe { &*(ctx as *const AtomicUsize) };
+        count.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn wait_record(handle: *mut exact_apple_world::ffi::ExactWorldHandle, needle: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut buf = vec![0u8; 65_536];
+        let mut last = String::new();
+        while Instant::now() < deadline {
+            let n = unsafe { exact_world_take_record(handle, buf.as_mut_ptr(), buf.len()) };
+            if n > 0 {
+                let s = String::from_utf8(buf[..n].to_vec()).unwrap();
+                if s.contains(needle) {
+                    return s;
+                }
+                last = s;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("timed out waiting for record containing {needle:?}; last={last:?}");
+    }
+
+    #[test]
+    fn mounts_chronobounce_and_runs_fire_and_rewind() {
+        let released = AtomicUsize::new(0);
+        let good = b"world";
+        let handle = unsafe {
+            exact_world_mount(
+                good.as_ptr(),
+                good.len(),
+                std::ptr::null(),
+                0,
+                std::ptr::null_mut(),
+                64,
+                64,
+                1.0,
+                (&released as *const AtomicUsize) as usize,
+                Some(on_signal),
+                Some(on_release),
+            )
+        };
+        assert!(!handle.is_null(), "ChronoBounce 'world' must mount");
+        let init = wait_record(handle, "\"shotsLeft\":5");
+        assert!(init.contains("\"chimesRemaining\":5"), "{init}");
+
+        let fire = b"fire";
+        assert!(unsafe { exact_world_post_message(handle, fire.as_ptr(), fire.len()) });
+        let after_fire = wait_record(handle, "\"shotsLeft\":4");
+        assert!(after_fire.contains("\"shotsLeft\":4"), "{after_fire}");
+
+        let rewind = b"rewind";
+        assert!(unsafe { exact_world_post_message(handle, rewind.as_ptr(), rewind.len()) });
+        let after_rewind = wait_record(handle, "\"shardsCarried\":1");
+        assert!(after_rewind.contains("\"score\":50"), "{after_rewind}");
+
+        unsafe { exact_world_close(handle) };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while released.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(released.load(Ordering::SeqCst), 1);
+    }
+}
+"#,
+        );
+        fs::write(manifest.with_file_name("lib.rs"), lib_rs).unwrap();
+        let target_dir = root.join("target/apple-world-table-check");
+        let status = Command::new("cargo")
+            .args([
+                "test",
+                "--offline",
+                "--manifest-path",
+                &manifest.display().to_string(),
+                "--lib",
+                "chronobounce_mount_check::mounts_chronobounce_and_runs_fire_and_rewind",
+                "--",
+                "--exact",
+            ])
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .status()
+            .expect("spawn cargo test for ChronoBounce generated world table");
+        let _ = fs::remove_dir_all(&out);
+        assert!(
+            status.success(),
+            "generated ChronoBounce world table failed to compile/link/mount"
         );
     }
 

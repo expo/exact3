@@ -13,3 +13,7 @@ exact-game-data.workspace = true
 exact-game-durable.workspace = true
 exact-game-foresight.workspace = true
 exact-game-math.workspace = true
+
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
+exact-apple-world = { path = "../../../apple/world" }
+exact-game-host = { path = "../../host" }

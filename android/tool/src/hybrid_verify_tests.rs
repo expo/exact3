@@ -293,7 +293,11 @@ fn hybrid_verify_app_json_normalizes_hyphens_and_respects_package_override() {
         map_world_crate("exact-game-drift").unwrap().as_deref(),
         Some("drift")
     );
-    assert!(map_world_crate("exact-game-unknown").is_err());
+    assert_eq!(
+        map_world_crate("exact-game-custom").unwrap(),
+        Some("custom".into())
+    );
+    assert!(map_world_crate("9bad").is_err());
 }
 
 #[test]
@@ -600,4 +604,42 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
         &debug_tools
     )
     .is_err());
+}
+
+#[test]
+fn seeded_hybrid_verify_refuses_non_world_key_and_cross_world_symbol_leaks() {
+    use crate::hybrid_verify::check_surface_world_isolation;
+
+    for bad_json in [
+        r#"{"app":{"id":"org.exact3.bad"},"worlds":{"garden":"exact-game-plant-life"}}"#,
+        r#"{"app":{"id":"org.exact3.bad"},"worlds":{"world":"exact-game-plant-life","extra":"exact-game-drift"}}"#,
+        r#"{"app":{"id":"org.exact3.bad"},"worlds":["exact-game-plant-life"]}"#,
+        r#"{"app":{"id":"org.exact3.bad"},"worlds":{"world":""}}"#,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("app.json"), bad_json).unwrap();
+        let err = resolve_expectations(&HybridVerifyOptions {
+            app_dir: Some(dir.path().to_path_buf()),
+            ..Default::default()
+        })
+        .expect_err("malformed or unsupported worlds map must fail closed");
+        assert!(!err.is_empty());
+    }
+
+    let clean = "0000000000001000 T JNI_OnLoad\n0000000000002000 t exact_game_plant_life::contract_hud::hosted_world\n";
+    assert!(check_surface_world_isolation("plant-life", clean).is_ok());
+
+    let leaked_drift = format!("{clean}0000000000003000 t exact_game_drift::hosted_from_args\n");
+    let err = check_surface_world_isolation("plant-life", &leaked_drift).unwrap_err();
+    assert!(err.contains("exact_game_drift::"), "{err}");
+
+    let leaked_greybox =
+        format!("{clean}0000000000003100 t exact_game_greybox::hosted_from_args\n");
+    let err = check_surface_world_isolation("plant-life", &leaked_greybox).unwrap_err();
+    assert!(err.contains("exact_game_greybox::"), "{err}");
+
+    let leaked_apple =
+        format!("{clean}0000000000003200 t exact_apple_world::ffi::exact_world_mount\n");
+    let err = check_surface_world_isolation("plant-life", &leaked_apple).unwrap_err();
+    assert!(err.contains("exact_apple_world"), "{err}");
 }

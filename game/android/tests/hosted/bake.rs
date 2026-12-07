@@ -72,6 +72,7 @@ pub fn drift() -> Game {
         registered: Registered {
             name: "drift",
             hosted: exact_game_drift::hosted_from_args,
+            bundle_sha256: None,
         },
         spec: drift_spec,
         table: || expected_table(&drift_spec(), TargetKind::Vulkan).expect("drift shader table"),
@@ -83,6 +84,7 @@ pub fn greybox() -> Game {
         registered: Registered {
             name: "greybox",
             hosted: exact_game_greybox::hosted_from_args,
+            bundle_sha256: None,
         },
         spec: greybox_spec,
         table: || {

@@ -670,13 +670,13 @@ pub fn contract_window() -> Result<exact_game_native::Options<ContractWindowed>,
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 #[derive(Default)]
 struct ApplePlantLifeSurface {
     last_json: String,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 impl exact_apple_world::WorldSurface for ApplePlantLifeSurface {
     fn command_topic(&self) -> &str {
         SAY
@@ -910,10 +910,20 @@ pub fn hosted_with_bundle_for(
     )
 }
 
+/// Platform-neutral hosted world entry point used by generated native world
+/// tables (`exact-android-world-table` and `apple_world`, LLP 1225.001 D1).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn hosted_world(
+    _args: &str,
+    bundle: Option<&[u8]>,
+) -> Result<exact_game_hosted::HostedWorld, exact_game_host::Refusal> {
+    hosted_with_bundle(Args::default(), bundle)
+}
+
 /// Entry point exported for `exact-apple-world`'s generated world table: mounts
 /// Plant Life's real 3D `exact-game-hosted` session (`ContractWindowed` +
 /// `exact-game-render-core` + `ApplePlantLifeSurface`, LLP 1221.000 D4.2).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn apple_world(
     _args: &str,
     kept: Option<&[u8]>,

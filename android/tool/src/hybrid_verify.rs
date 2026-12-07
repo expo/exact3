@@ -15,6 +15,7 @@ use crate::sdk::{run, Sdk};
 use crate::verify::{
     self, directory_in_range, elf, entry, half, launchable, native_extraction, signature,
 };
+use crate::world_table::parse_app_worlds;
 use crate::{Result, TARGET_SDK};
 use std::collections::HashSet;
 use std::fs;
@@ -127,7 +128,8 @@ impl HybridTools for LiveTools<'_> {
                     "--example",
                     "bake_shaders",
                     "--",
-                    "--verify-vulkan",
+                    "--verify",
+                    "vulkan",
                 ])
                 .arg(&path);
             run(
@@ -155,24 +157,19 @@ pub(crate) fn normalize_package(raw: &str) -> Result<String> {
     Ok(folded)
 }
 
-/// Map a declared `worlds.world` crate name in `app.json` to its baked Android world name.
+/// Map a declared `worlds.world` crate name to its canonical Android world/shader stem.
+#[cfg(test)]
 pub(crate) fn map_world_crate(crate_name: &str) -> Result<Option<String>> {
     let trimmed = crate_name.trim();
     if trimmed.is_empty() {
         return Ok(None);
     }
-    match trimmed {
-        "exact-game-plant-life" => Ok(Some("plant-life".into())),
-        "exact-game-drift" => Ok(Some("drift".into())),
-        "exact-game-greybox" => Ok(Some("greybox".into())),
-        other => Err(format!(
-            "unsupported Android world crate {other:?} in app.json"
-        )),
-    }
+    Ok(Some(crate::world_table::world_stem(trimmed)?))
 }
 
 /// Derive expected package ID and expected world non-circularly from `<app-dir>/app.json`,
 /// applying explicit `--package` override to package only without altering world detection.
+/// Uses the canonical fail-closed single-`"world"` parser (`LLP 1225.001` D2).
 pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<HybridExpectation> {
     let mut app_pkg: Option<String> = None;
     let mut app_world: Option<String> = None;
@@ -191,12 +188,8 @@ pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<Hybr
             if let Some(id) = id {
                 app_pkg = Some(normalize_package(id)?);
             }
-            if let Some(world_crate) = value
-                .get("worlds")
-                .and_then(|w| w.get("world"))
-                .and_then(|v| v.as_str())
-            {
-                app_world = map_world_crate(world_crate)?;
+            if let Some(spec) = parse_app_worlds(app_dir)? {
+                app_world = Some(spec.stem);
             }
         }
     }
@@ -230,6 +223,30 @@ const SURFACE_DEV_GUARDS: [&str; 5] = [
     "exact_game_core::development::delivery",
     "exact_game_core::development::recording",
 ];
+
+/// Verify that an app-specific `libexact_surface.so` does not leak unrelated in-tree
+/// worlds (`drift`/`greybox`/`plant-life`) or `exact_apple_world` (LLP 1225.001 D1/D2).
+pub(crate) fn check_surface_world_isolation(expected_world: &str, symbols: &str) -> Result<()> {
+    if symbols.contains("exact_apple_world::") {
+        return Err(
+            "libexact_surface.so leaked exact_apple_world symbols into an Android build (LLP 1225.001 D1)"
+                .into(),
+        );
+    }
+    let built_in_worlds = [
+        ("plant-life", "exact_game_plant_life::"),
+        ("drift", "exact_game_drift::"),
+        ("greybox", "exact_game_greybox::"),
+    ];
+    for (stem, prefix) in built_in_worlds {
+        if stem != expected_world && symbols.contains(prefix) {
+            return Err(format!(
+                "libexact_surface.so for world {expected_world:?} leaked unrelated world symbol prefix {prefix} (violates P9 per-app world table isolation, LLP 1225.001 D2)"
+            ));
+        }
+    }
+    Ok(())
+}
 
 fn no_surface_driver_symbols(symbols: &str) -> Result<()> {
     if symbols.trim().is_empty() {
@@ -372,11 +389,12 @@ pub(crate) fn verify_hybrid_with(
         let symbols = tools.unstripped_symbols(HYBRID_LIB, unstripped_android)?;
         verify::no_driver(&symbols)?;
     }
-    if expected.world.is_some() {
+    if let Some(world) = expected.world.as_deref() {
         if let Some(unstripped_surface) = &options.unstripped_surface {
             let symbols = tools.unstripped_symbols(SURFACE_LIB, unstripped_surface)?;
             no_surface_driver_symbols(&symbols)?;
             no_naga_symbols(&symbols)?;
+            check_surface_world_isolation(world, &symbols)?;
         }
     } else if options.unstripped_surface.is_some() {
         return Err(

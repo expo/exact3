@@ -78,6 +78,11 @@ pub fn make_hosted_with_bundle(
 
 /// The world a launch's argument object names, before `into_made`, so a host
 /// can install its hooks first.
+/// Platform-neutral hosted world entry point (LLP 1225.001 D1).
+pub fn hosted_world(args: &str, bundle: Option<&[u8]>) -> Result<HostedWorld, Refusal> {
+    hosted_from_args(args, bundle)
+}
+
 pub fn hosted_from_args(args: &str, bundle: Option<&[u8]>) -> Result<HostedWorld, Refusal> {
     let fields = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(args)
         .map_err(|why| Refusal(format!("supply a Grey Box argument object: {why}")))?;
