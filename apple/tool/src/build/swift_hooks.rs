@@ -435,7 +435,7 @@ impl SwiftHooks {
             };
             let _ = writeln!(
                 out,
-                "  @MainActor func gestureFace(_ id: UInt32) {{ guard let view = views[id], let s = snapshot else {{ return }}; let dsl: String? = (s.row(id, .gesture) as ExactSceneGesture?).map {{ _ in stringBytes {{ exact_snapshot_side_text(s.raw, SceneTable.gesture.rawValue, UInt64(id), $0) }} }}; ExactGestureBridge.sync(view, in: self, nodeId: UInt64(id), dsl: dsl, paintLayer: {paint}{commit_arg}) }}"
+                "  @MainActor func gestureFace(_ id: UInt32) {{ guard let view = views[id], let s = snapshot else {{ return }}; let row: ExactSceneGesture? = s.row(id, .gesture); let dsl: String? = row.map {{ _ in stringBytes {{ exact_snapshot_side_text(s.raw, SceneTable.gesture.rawValue, UInt64(id), $0) }} }}; ExactGestureBridge.sync(view, in: self, nodeId: UInt64(id), dsl: dsl, paintLayer: {paint}{commit_arg}, styleMask: row?.style_mask ?? 0, tx: Double(row?.tx ?? 0), ty: Double(row?.ty ?? 0), scale: Double(row?.scale ?? 1), rotate: Double(row?.rotate ?? 0), opacity: Double(row?.opacity ?? 1), height: Double(row?.height ?? 0)) }}"
             );
             if self.gesture_commits {
                 out.push_str("  @MainActor func dispatchGestureCommit(_ nodeId: UInt64, _ wire: UInt32, _ vals: [Double]) {\n");

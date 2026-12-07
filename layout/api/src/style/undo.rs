@@ -101,11 +101,13 @@ impl SimpleTree {
         node.text = snap.text;
         node.paragraph_limit = snap.paragraph_limit;
         node.epoch = snap.epoch;
+        node.has_leaf = snap.has_leaf;
         let new_own_deps = self.own_deps(k);
         let new_vert = self.unsupported_boxes(k);
         walk.refusal = RefusalWalk::new(parent, old_vert, new_vert).with_child(k);
         walk.deps = DependencyWalk::new(Some(k), cur_own_deps, new_own_deps);
         walk.keywords = KeywordWalk::new(parent, keywords, self.node(k).keyword_uses());
+        self.bump_natural_gen();
     }
     fn undo_detach(&mut self, k: NodeKey, walk: &mut AncestorUndo) {
         if let Some(p) = self.parent(k) {
@@ -134,9 +136,11 @@ impl SimpleTree {
             }
             _ => {
                 self.undo_detach(key, walk);
+                self.bump_natural_gen();
                 return former.is_none();
             }
         }
+        self.bump_natural_gen();
         true
     }
 
@@ -171,6 +175,7 @@ impl SimpleTree {
         } else {
             self.free.push(k.index);
         }
+        self.bump_natural_gen();
     }
     pub(crate) fn slot_count(&self) -> usize {
         self.slots.len()
@@ -215,6 +220,7 @@ impl SimpleTree {
         if let Some(removed) = &mut self.removed {
             removed.push(k);
         }
+        self.bump_natural_gen();
         RemovedNode {
             key: k,
             parent,
@@ -266,12 +272,14 @@ impl SimpleTree {
         if let Some(table) = &mut self.leaves {
             table.restore(removed.key, removed.has_leaf);
         }
+        slot.1.as_mut().unwrap().has_leaf = removed.has_leaf;
         if let (Some(p), Some(idx)) = (removed.parent, removed.index) {
             self.undo_attach(removed.key, (p, idx), walk);
             if let Some(ep) = removed.parent_epoch {
                 self.node_mut(p).epoch = ep;
             }
         }
+        self.bump_natural_gen();
     }
 }
 

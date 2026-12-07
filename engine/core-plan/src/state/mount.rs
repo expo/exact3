@@ -89,9 +89,18 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     }
     for g in &p.route_guards {
         let steps = lower(p.code(g.predicate))?;
-        state
-            .route_guards
-            .push((g.route.0 as usize, steps, g.redirect_to.0 as usize));
+        let resources: Vec<usize> = p
+            .route_guard_resources(g)
+            .into_iter()
+            .map(|r| r as usize)
+            .collect();
+        state.route_guards.push(guards::RouteGuardSpec {
+            route: g.route.0 as usize,
+            steps,
+            redirect_to: g.redirect_to.0 as usize,
+            resources,
+            hold_slot: g.hold_slot,
+        });
     }
     for (i, row) in p.slots.iter().enumerate() {
         if row.owner.is_some() {
@@ -124,25 +133,21 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
             .source(core, value)
             .map_err(|e| format!("{e:?}"))?;
     }
-    enforce_boot_route_guards::<DATA>(p, &mut state);
     if DATA {
         data::sources(&mut state, core, mutations)?;
     }
     let mut questions = BTreeMap::new();
-    for index in root_order {
-        if DATA && index >= p.derives.len() {
-            data::boot_question(
-                p,
-                &mut state,
-                &changes,
-                &mut questions,
-                index - p.derives.len(),
-            )?;
-            continue;
-        }
+    let eval_root_derive = |index: usize,
+                            p: &Plan,
+                            core: &mut CoreSession,
+                            state: &mut State,
+                            changes: &BTreeMap<usize, Value>,
+                            questions: &BTreeMap<usize, exact_core_data::Question>,
+                            journal: &mut Vec<String>|
+     -> Result<(), String> {
         let row = &p.derives[index];
         if row.unsettled {
-            continue;
+            return Ok(());
         }
         let derived = if let Some(slot) = direct(p.code(row.body), Opcode::LoadSlot).map(SlotsId) {
             lower(p.code(row.body))?;
@@ -160,8 +165,8 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
         } else {
             let name = p.str(row.name);
             let body = lower(p.code(row.body))?;
-            let mut image = Image::<DATA>::new(&state, &changes);
-            image.questions = Some(&questions);
+            let mut image = Image::<DATA>::new(state, changes);
+            image.questions = Some(questions);
             if state.order_members {
                 image.deriving = index as u32;
             }
@@ -189,6 +194,110 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
             Derived { slot, alias: None }
         };
         state.derives[index] = Some(derived);
+        Ok(())
+    };
+    if state.route_guards.is_empty() {
+        for index in root_order {
+            if DATA && index >= p.derives.len() {
+                data::boot_question(
+                    p,
+                    &mut state,
+                    &changes,
+                    &mut questions,
+                    index - p.derives.len(),
+                )?;
+                continue;
+            }
+            eval_root_derive(
+                index,
+                p,
+                core,
+                &mut state,
+                &changes,
+                &questions,
+                &mut journal,
+            )?;
+        }
+    } else {
+        // 3-phase guarded boot (`LLP 1212.001` D1/D2):
+        // Phase 1: evaluate R(guard) boot questions and non-router root derives.
+        let guard_res = guards::guard_resources_set(&state.route_guards);
+        let router_slot_idx = p.router.map(|s| s.0);
+        let hold_slot_idx = guards::hold_slot(&state.route_guards).map(|s| s.0);
+        let mut deferred_derives = BTreeSet::new();
+        let mut deferred_order = Vec::new();
+        for index in root_order {
+            if DATA && index >= p.derives.len() {
+                let res = index - p.derives.len();
+                if guard_res.contains(&res) {
+                    data::boot_question(p, &mut state, &changes, &mut questions, res)?;
+                } else {
+                    deferred_order.push(index);
+                }
+                continue;
+            }
+            let row = &p.derives[index];
+            let mut reader = exact_plan::bytes::Reader::new(p.code(row.body));
+            let mut depends_post_guard = false;
+            while !reader.is_empty() {
+                let Ok((op, args)) = exact_core_eval::instruction(&mut reader) else {
+                    break;
+                };
+                let operand = args.first().copied().unwrap_or(0) as u32;
+                let hits = match op {
+                    Opcode::LoadSlot => {
+                        Some(operand) == router_slot_idx || Some(operand) == hold_slot_idx
+                    }
+                    Opcode::LoadDerive => deferred_derives.contains(&(operand as usize)),
+                    Opcode::LoadResource | Opcode::PendingResource | Opcode::FailedResource => {
+                        !guard_res.contains(&(operand as usize))
+                    }
+                    _ => false,
+                };
+                if hits {
+                    depends_post_guard = true;
+                    break;
+                }
+            }
+            if depends_post_guard {
+                deferred_derives.insert(index);
+                deferred_order.push(index);
+            } else {
+                eval_root_derive(
+                    index,
+                    p,
+                    core,
+                    &mut state,
+                    &changes,
+                    &questions,
+                    &mut journal,
+                )?;
+            }
+        }
+        // Phase 2: enforce route guards (Allow / Hold / Redirect) before router-dependent work.
+        guards::enforce_boot::<DATA>(p, &mut state)?;
+        // Phase 3: evaluate remaining router-dependent derives and lifted `each` resources.
+        for index in deferred_order {
+            if DATA && index >= p.derives.len() {
+                data::boot_question(
+                    p,
+                    &mut state,
+                    &changes,
+                    &mut questions,
+                    index - p.derives.len(),
+                )?;
+                continue;
+            }
+            eval_root_derive(
+                index,
+                p,
+                core,
+                &mut state,
+                &changes,
+                &questions,
+                &mut journal,
+            )?;
+        }
     }
     for (i, row) in p.slots.iter().enumerate() {
         if !row.late {

@@ -93,6 +93,8 @@ pub(crate) struct Census {
     pub native: bool,
     pub fragment_mode: Option<String>,
     pub title: String,
+    pub app_id: Option<String>,
+    pub webpage_origin: Option<String>,
     pub scheme_cookie: Option<crate::commands::SchemeCookie>,
     pub sites: Vec<serde_json::Value>,
     pub selections: crate::provenance::Selections,

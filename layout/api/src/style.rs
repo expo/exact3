@@ -10,8 +10,11 @@ use crate::{
 use exact_layout_unit::*;
 
 mod order;
+mod resolve;
 mod state;
+mod tree;
 mod undo;
+pub use resolve::*;
 pub(crate) use undo::{AncestorUndo, NodeFieldsSnapshot, RemovedNode};
 
 macro_rules! keywords {
@@ -71,14 +74,28 @@ impl LengthValue {
     pub fn is_percentage(self) -> bool {
         matches!(self, Self::Percent(_) | Self::AuthoredPercent(_))
     }
+    /// Whether this value is literally `0px` (positive or negative zero).
+    #[inline]
+    pub fn is_zero_px(self) -> bool {
+        matches!(self, Self::Px(px) if (px.to_bits() & 0x7fff_ffff) == 0)
+    }
+    /// Whether this value can never read a percentage basis (`Auto`, `Px`, or `Keyword`).
+    #[inline]
+    pub fn is_non_basis(self) -> bool {
+        matches!(self, Self::Auto | Self::Px(_) | Self::Keyword(_))
+    }
     /// Whether resolving this value needs the percentage basis.
-    #[inline(never)]
+    #[inline]
     pub fn reads_basis(self, calc: &CalcTable) -> bool {
         match self {
             Self::Percent(_) | Self::AuthoredPercent(_) => true,
-            Self::Calc(id) => calc.get(id).reads_basis(),
+            Self::Calc(id) => Self::calc_reads_basis(id, calc),
             _ => false,
         }
+    }
+    #[inline(never)]
+    fn calc_reads_basis(id: CalcId, calc: &CalcTable) -> bool {
+        calc.get(id).reads_basis()
     }
     /// A percentage, or a `calc()` whose only term is one: CSS Values 4
     /// §10.10 simplifies `calc(p%)` to `p%`, so both take one path.
@@ -91,63 +108,6 @@ impl LengthValue {
             other => other.is_percentage(),
         }
     }
-}
-
-/// Resolve an authored length once. Indefiniteness is separate from an invalid value.
-pub fn resolve_length(
-    value: LengthValue,
-    basis: Option<LayoutUnit>,
-    calc: &CalcTable,
-) -> Result<Option<LayoutUnit>, UnitDiagnostic> {
-    let px = match value {
-        LengthValue::Auto => return Ok(None),
-        LengthValue::Keyword(_) => return Err(UnitDiagnostic::NeedsIntrinsicSize),
-        LengthValue::Px(px) => f64::from(px),
-        // A programmatic fraction that is not finite is refused whether or
-        // not the basis is definite, in either representation.
-        LengthValue::Percent(p) => {
-            if !p.is_finite() {
-                return Err(UnitDiagnostic::NanInput);
-            }
-            let Some(basis) = basis else { return Ok(None) };
-            percent_px(basis, p)
-        }
-        LengthValue::AuthoredPercent(p) => return Ok(basis.map(|basis| p.against(basis))),
-        LengthValue::Calc(id) => {
-            let expr = calc.get(id);
-            if expr.has_nan() || expr.fraction.is_infinite() {
-                // A comparison's entry is marked by an infinite fraction;
-                // every comparison the table holds reads its basis.
-                let Some(compare) = calc.compare else {
-                    return Err(UnitDiagnostic::NanInput);
-                };
-                let Some(basis) = basis else { return Ok(None) };
-                compare(calc, id, basis)
-            } else {
-                let basis = if !expr.reads_basis() {
-                    LayoutUnit::ZERO
-                } else {
-                    let Some(basis) = basis else { return Ok(None) };
-                    basis
-                };
-                expr.at(basis)
-            }
-        }
-    };
-    LayoutUnit::saturating_from_f64(px, Rounding::Trunc).map(Some)
-}
-
-/// Resolve each length against its own axis basis.
-pub fn resolve_lengths<const N: usize>(
-    values: [LengthValue; N],
-    bases: [Option<LayoutUnit>; N],
-    calc: &CalcTable,
-) -> Result<[Option<LayoutUnit>; N], UnitDiagnostic> {
-    let mut resolved = [None; N];
-    for i in 0..N {
-        resolved[i] = resolve_length(values[i], bases[i], calc)?;
-    }
-    Ok(resolved)
 }
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub enum VerticalAlign {
@@ -644,6 +604,17 @@ impl Default for LineCount {
         Self(core::num::NonZeroU8::new(2).unwrap())
     }
 }
+/// Per-node metadata fetched in a single tree lookup on hot layout paths.
+#[derive(Clone, Copy)]
+pub struct NodeInfo<'a> {
+    pub style: &'a BoxStyle,
+    pub children: &'a [NodeKey],
+    pub deps: &'a SubtreeDeps,
+    pub epoch: Epoch,
+    pub has_text: bool,
+    pub has_leaf: bool,
+}
+
 pub trait LayoutTree {
     /// Release one owned tree slot after the last question. Borrowed stores have none.
     fn retire_slot(&mut self) -> bool;
@@ -673,8 +644,25 @@ pub trait LayoutTree {
     fn text_source(&self, node: NodeKey) -> (&str, Option<TextVersion>, &TextSourceId);
     fn paragraph_limit(&self, node: NodeKey) -> Option<core::num::NonZeroU32>;
     fn epoch(&self, node: NodeKey) -> Epoch;
+    /// Generation bumped on any style, structure, text, or leaf-contract change.
+    /// Returns `None` when the tree does not track a subtree-validity generation.
+    fn natural_gen(&self) -> Option<u64> {
+        None
+    }
     fn deps(&self, node: NodeKey) -> &SubtreeDeps;
     fn calc_table(&self) -> &CalcTable;
+    /// Combined hot-path node lookup; defaults to individual trait methods.
+    #[inline]
+    fn node_info(&self, node: NodeKey) -> NodeInfo<'_> {
+        NodeInfo {
+            style: self.style(node),
+            children: self.children(node),
+            deps: self.deps(node),
+            epoch: self.epoch(node),
+            has_text: !self.text(node).is_empty(),
+            has_leaf: self.has_measured_leaf(node),
+        }
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct TextVersion(pub u64);
@@ -798,6 +786,7 @@ struct TreeNode {
     paragraph_limit: Option<core::num::NonZeroU32>,
     epoch: Epoch,
     deps: SubtreeDeps,
+    has_leaf: bool,
     unsupported_boxes: u32,
     refusal: Option<Box<LayoutRefusal>>,
     refusing_children: RefusingChildren,
@@ -851,6 +840,7 @@ pub struct SimpleTree {
     free: Vec<u32>,
     pub(crate) removed: Option<Vec<NodeKey>>,
     turn: Epoch,
+    natural_gen: u64,
     text_identity: core::cell::OnceCell<TextSourceId>,
     pub calc: CalcTable,
     /// The text style of a node that sets none.
@@ -919,6 +909,14 @@ impl SimpleTree {
     pub fn touch_local(&mut self, key: NodeKey) {
         self.node_mut(key).epoch = self.turn;
     }
+    #[inline]
+    pub(crate) fn bump_natural_gen(&mut self) {
+        self.natural_gen = self.natural_gen.wrapping_add(1);
+    }
+    #[inline]
+    pub(crate) fn set_node_has_leaf(&mut self, key: NodeKey, has_leaf: bool) {
+        self.node_mut(key).has_leaf = has_leaf;
+    }
     fn replace_text(&mut self, key: NodeKey, bytes: String) {
         let text = (!bytes.is_empty()).then(|| {
             let source = self.text_identity.get_or_init(TextSourceId::default);
@@ -929,17 +927,32 @@ impl SimpleTree {
     pub fn set_epoch(&mut self, key: NodeKey, epoch: Epoch) {
         self.node_mut(key).epoch = epoch;
     }
+    #[cold]
     #[inline(never)]
+    fn invalid_node() -> ! {
+        panic!("removed node")
+    }
+    #[inline]
     fn node(&self, key: NodeKey) -> &TreeNode {
         let (generation, n) = &self.slots[key.index as usize];
-        assert_eq!(*generation, key.owner().generation);
-        n.as_deref().expect("removed node")
+        if *generation != key.owner().generation {
+            Self::invalid_node();
+        }
+        match n.as_deref() {
+            Some(node) => node,
+            None => Self::invalid_node(),
+        }
     }
-    #[inline(never)]
+    #[inline]
     fn node_mut(&mut self, key: NodeKey) -> &mut TreeNode {
         let (generation, n) = &mut self.slots[key.index as usize];
-        assert_eq!(*generation, key.generation);
-        n.as_deref_mut().expect("removed node")
+        if *generation != key.generation {
+            Self::invalid_node();
+        }
+        match n.as_deref_mut() {
+            Some(node) => node,
+            None => Self::invalid_node(),
+        }
     }
     /// Whether the node is in the tree; an anonymous text key is while its
     /// owner is.
@@ -1053,6 +1066,7 @@ impl SimpleTree {
             paragraph_limit: None,
             epoch: self.turn,
             deps,
+            has_leaf: false,
         };
         let index = self.free.pop().unwrap_or_else(|| {
             let i = self.slots.len().try_into().expect("node table exhausted");
@@ -1076,6 +1090,7 @@ impl SimpleTree {
             self.adjust_crossed(Some(p), SubtreeDeps::default(), deps, crossed);
             self.touch_local(p);
         }
+        self.bump_natural_gen();
         key
     }
     /// Update `k`'s `BoxStyle` without walking ancestor epochs; touches `k` and its
@@ -1116,6 +1131,7 @@ impl SimpleTree {
         if let Some(p) = self.parent(k) {
             self.touch_local(p);
         }
+        self.bump_natural_gen();
     }
     /// Update `k`'s text without walking ancestor epochs.
     pub fn set_text_local(&mut self, k: NodeKey, text: String, crossed: &mut Vec<NodeKey>) {
@@ -1131,6 +1147,7 @@ impl SimpleTree {
             }
         }
         self.touch_local(k);
+        self.bump_natural_gen();
     }
     /// Move `k` to `index` among `p`'s children without walking ancestor epochs.
     pub fn reparent_local(
@@ -1150,6 +1167,7 @@ impl SimpleTree {
         if same_parent {
             self.move_at(p, k, index, None);
             self.touch_local(p);
+            self.bump_natural_gen();
             return;
         }
         if let Some(old_p) = self.parent(k) {
@@ -1169,6 +1187,7 @@ impl SimpleTree {
         self.adjust_keywords(Some(p), KeywordUses::default(), self.node(k).keyword_uses());
         self.adjust_crossed(Some(p), SubtreeDeps::default(), *self.deps(k), crossed);
         self.touch_local(p);
+        self.bump_natural_gen();
     }
     /// Detach `k` from its parent and promote its direct children to roots, without
     /// walking ancestor epochs. Returns the removed node's former children.
@@ -1199,6 +1218,7 @@ impl SimpleTree {
         if let Some(removed) = &mut self.removed {
             removed.push(k);
         }
+        self.bump_natural_gen();
         children
     }
     #[inline(never)]
@@ -1253,6 +1273,7 @@ impl SimpleTree {
             paragraph_limit: None,
             epoch: self.turn,
             deps,
+            has_leaf: false,
         };
         let index = self.free.pop().unwrap_or_else(|| {
             let i = self.slots.len().try_into().expect("node table exhausted");
@@ -1276,6 +1297,7 @@ impl SimpleTree {
             self.adjust(Some(p), SubtreeDeps::default(), deps);
             self.touch(p);
         }
+        self.bump_natural_gen();
         key
     }
     pub fn set_style(&mut self, k: NodeKey, style: BoxStyle) {
@@ -1295,6 +1317,7 @@ impl SimpleTree {
         self.adjust_keywords(self.parent(k), keywords, self.node(k).keyword_uses());
         self.adjust(Some(k), old, new);
         self.touch(k);
+        self.bump_natural_gen();
     }
     /// Limit this node's paragraph to its first lines. Descendants do not inherit it.
     pub fn set_paragraph_limit(&mut self, key: NodeKey, limit: Option<core::num::NonZeroU32>) {
@@ -1302,6 +1325,7 @@ impl SimpleTree {
         if node.paragraph_limit != limit {
             node.paragraph_limit = limit;
             self.touch(key);
+            self.bump_natural_gen();
         }
     }
     pub fn set_text(&mut self, k: NodeKey, text: String) {
@@ -1309,7 +1333,8 @@ impl SimpleTree {
         let n = self.node_mut(k);
         let (old, new) = n.replace_refusal(n.style.admission(&n.text_style, n.text_class()));
         self.adjust_unsupported(Some(k), old, new);
-        self.touch(k)
+        self.touch(k);
+        self.bump_natural_gen();
     }
     pub fn set_text_style(&mut self, k: NodeKey, mut style: TextStyle) {
         style.font.font = style.font.font.at_size(style.font.size);
@@ -1328,7 +1353,8 @@ impl SimpleTree {
         self.adjust_unsupported(Some(k), before, after);
         self.node_mut(k).text_style = alloc::rc::Rc::new(style);
         self.adjust(Some(k), old, new);
-        self.touch(k)
+        self.touch(k);
+        self.bump_natural_gen();
     }
     fn detach(&mut self, k: NodeKey) {
         if let Some(p) = self.parent(k) {
@@ -1352,6 +1378,7 @@ impl SimpleTree {
         if same_parent {
             self.move_at(p, k, index, None);
             self.touch(p);
+            self.bump_natural_gen();
             return;
         }
         self.detach(k);
@@ -1361,6 +1388,7 @@ impl SimpleTree {
         self.adjust_keywords(Some(p), KeywordUses::default(), self.node(k).keyword_uses());
         self.adjust(Some(p), SubtreeDeps::default(), *self.deps(k));
         self.touch(p);
+        self.bump_natural_gen();
     }
     pub fn remove(&mut self, k: NodeKey) {
         self.detach(k);
@@ -1381,6 +1409,7 @@ impl SimpleTree {
                 removed.push(key)
             }
         }
+        self.bump_natural_gen();
     }
 }
 fn check_lengths(deps: &SubtreeDeps) -> Result<(), LayoutRefusal> {
@@ -1388,92 +1417,6 @@ fn check_lengths(deps: &SubtreeDeps) -> Result<(), LayoutRefusal> {
         return Err(LayoutRefusal::InvalidLength(UnitDiagnostic::NanInput));
     }
     Ok(())
-}
-
-impl LayoutTree for SimpleTree {
-    fn retire_slot(&mut self) -> bool {
-        SimpleTree::retire_slot(self)
-    }
-    fn has_unread_keywords(&self, root: NodeKey) -> bool {
-        !root.is_anonymous_text() && self.node(root).keyword_uses() != KeywordUses::default()
-    }
-    fn contains(&self, node: NodeKey) -> bool {
-        self.contains(node)
-    }
-    fn check_subtree(&self, node: NodeKey) -> Result<(), LayoutRefusal> {
-        if let Some(reason) = self.subtree_refusal(node) {
-            return Err(reason);
-        }
-        check_lengths(self.deps(node))
-    }
-    fn has_leaf_storage(&self) -> bool {
-        self.leaves.is_some()
-    }
-    fn leaf_source(&self, node: NodeKey) -> Option<Option<&alloc::rc::Rc<dyn crate::MeasureLeaf>>> {
-        self.leaves.as_ref()?.get(node)
-    }
-    fn mutations(&mut self) -> Option<&mut dyn crate::TreeMutations> {
-        Some(self)
-    }
-
-    /// Table membership, not source availability: a leaf awaiting a post
-    /// for its current font is still a leaf, and its frame refuses.
-    fn has_measured_leaf(&self, node: NodeKey) -> bool {
-        !node.is_anonymous_text()
-            && self
-                .leaves
-                .as_ref()
-                .is_some_and(|table| table.get(node).is_some())
-    }
-    fn children(&self, k: NodeKey) -> &[NodeKey] {
-        if k.is_anonymous_text() {
-            return &[];
-        }
-        &self.node(k).children
-    }
-    fn parent(&self, k: NodeKey) -> Option<NodeKey> {
-        if k.is_anonymous_text() {
-            return Some(k.owner());
-        }
-        self.node(k).parent
-    }
-    fn style(&self, k: NodeKey) -> &BoxStyle {
-        let n = self.node(k);
-        if k.is_anonymous_text() {
-            n.anonymous.get_or_init(|| anonymous_style(&n.style))
-        } else {
-            &n.style
-        }
-    }
-    fn text_style(&self, k: NodeKey) -> &TextStyle {
-        &self.node(k).text_style
-    }
-    fn paragraph_limit(&self, k: NodeKey) -> Option<core::num::NonZeroU32> {
-        self.node(k).paragraph_limit
-    }
-    fn text(&self, k: NodeKey) -> &str {
-        self.node(k).text()
-    }
-    fn text_source(&self, k: NodeKey) -> (&str, Option<TextVersion>, &TextSourceId) {
-        let node = self.node(k);
-        (
-            node.text(),
-            node.text.as_ref().map(|text| text.version),
-            self.text_identity.get_or_init(TextSourceId::default),
-        )
-    }
-    fn epoch(&self, k: NodeKey) -> Epoch {
-        self.node(k).epoch
-    }
-    fn deps(&self, k: NodeKey) -> &SubtreeDeps {
-        if k.is_anonymous_text() {
-            return &self.anonymous_deps;
-        }
-        &self.node(k).deps
-    }
-    fn calc_table(&self) -> &CalcTable {
-        &self.calc
-    }
 }
 
 #[cfg(test)]

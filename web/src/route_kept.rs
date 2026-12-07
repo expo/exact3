@@ -225,6 +225,8 @@ pub(super) fn session(
     let fingerprint = format!("{:x}", Sha256::digest(key.to_string()));
     let source = super::select_template(source, "kept-prune", dev && own);
     let source = super::select_template(&source, "owner-kept", own);
+    let app_key = crate::route_window::app_id_hash(plan, plan.facts.app_id.as_deref());
+    let source = source.replace("/*app.key*/", &app_key);
     Ok(format!(
         "const scopeKey=\"{}\";{}",
         &fingerprint[..16],

@@ -665,12 +665,13 @@ fn cancelling_a_hidden_root_releases_its_published_fragment() {
         },
     );
     let mut job = LayoutReleases::default().into_job(1, 1, tree, super::page::solvers());
-    let before = job.arena().fragment_count();
+    let arena = job.arena().clone();
+    let before = arena.fragment_count();
     job.start(root, space(390), Solver::Block).unwrap();
     let mut published = false;
     for _ in 0..8 {
         assert!(matches!(job.step(&mut Budget::new(1)), Poll::Yielded));
-        if job.arena().fragment_count() > before {
+        if arena.fragment_count() > before {
             published = true;
             break;
         }
@@ -679,7 +680,8 @@ fn cancelling_a_hidden_root_releases_its_published_fragment() {
     assert!(job.accepted_root().is_none());
     job.cancel();
     while job.drain_releases(1) != 0 {}
-    assert_eq!(job.arena().fragment_count(), before);
+    drained(job.retire());
+    assert_eq!(arena.fragment_count(), before);
 }
 
 #[test]

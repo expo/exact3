@@ -1,0 +1,25 @@
+{
+  "a failed load can be retried": {
+    "calls": [
+      "loadNotes() failed as unavailable",
+      "loadNotes()"
+    ]
+  },
+  "a failed save keeps the draft and can be retried": {
+    "calls": [
+      "loadNotes()",
+      "addNote(\"Call the office\") failed as unavailable",
+      {"optional": "loadNotes()"},
+      "addNote(\"Call the office\")",
+      "loadNotes()"
+    ],
+    "labels": {
+      "draft": "New note"
+    }
+  },
+  "a blank draft sends nothing": {
+    "calls": [
+      "loadNotes()"
+    ]
+  }
+}

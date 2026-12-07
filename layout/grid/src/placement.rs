@@ -97,6 +97,56 @@ enum Phase {
     Done,
 }
 
+#[derive(Default)]
+struct Occupancy {
+    origin: [i64; 2],
+    /// Bitset for columns `0..64` relative to `origin[0]`, indexed by `row - origin[1]`.
+    narrow: Vec<u64>,
+    /// Overflow for columns `>= 64` relative to `origin[0]`.
+    wide: BTreeMap<[usize; 2], u64>,
+}
+
+impl Occupancy {
+    #[inline]
+    fn is_set(&self, [column, row]: [i64; 2]) -> bool {
+        let c = (column - self.origin[0]) as usize;
+        let r = (row - self.origin[1]) as usize;
+        if c < 64 {
+            self.narrow
+                .get(r)
+                .is_some_and(|&bits| bits & (1u64 << c) != 0)
+        } else {
+            self.wide
+                .get(&[r, c >> 6])
+                .is_some_and(|&bits| bits & (1u64 << (c & 63)) != 0)
+        }
+    }
+
+    #[inline]
+    fn set(&mut self, [column, row]: [i64; 2]) {
+        let c = (column - self.origin[0]) as usize;
+        let r = (row - self.origin[1]) as usize;
+        if c < 64 {
+            if r >= self.narrow.len() {
+                self.narrow.resize(r + 1, 0);
+            }
+            self.narrow[r] |= 1u64 << c;
+        } else {
+            *self.wide.entry([r, c >> 6]).or_default() |= 1u64 << (c & 63);
+        }
+    }
+
+    fn retire(&mut self, arena: &FragmentArena) {
+        self.narrow.clear();
+        arena.retire_values(core::mem::take(&mut self.wide));
+    }
+
+    fn clear_step(&mut self) -> bool {
+        self.narrow.clear();
+        self.wide.pop_first().is_none()
+    }
+}
+
 pub(crate) struct Placement {
     pub items: Vec<Item>,
     pub out_of_flow: Vec<NodeKey>,
@@ -107,11 +157,14 @@ pub(crate) struct Placement {
     children: BoxChildren,
     phase: Phase,
     ordered: BTreeMap<(i32, usize), Item>,
+    order_zero: Vec<Item>,
+    order_zero_cursor: usize,
     queue: [Vec<usize>; 3],
     group: usize,
     index: usize,
-    occupied: BTreeMap<[i64; 2], u64>,
+    occupied: Occupancy,
     locked_cursor: BTreeMap<i64, i64>,
+    dense_cursor: BTreeMap<(Option<i64>, [i64; 2]), [i64; 2]>,
     locked_first: i64,
     max_auto_span: i64,
     minor: usize,
@@ -122,8 +175,9 @@ pub(crate) struct Placement {
 impl Placement {
     pub fn retire(&mut self, arena: &FragmentArena) {
         arena.retire_values(core::mem::take(&mut self.ordered));
-        arena.retire_values(core::mem::take(&mut self.occupied));
+        self.occupied.retire(arena);
         arena.retire_values(core::mem::take(&mut self.locked_cursor));
+        arena.retire_values(core::mem::take(&mut self.dense_cursor));
         for coverage in self.coverage.iter_mut().filter_map(Option::take) {
             arena.retire_values(coverage);
         }
@@ -149,17 +203,32 @@ impl Placement {
             children,
             phase: Phase::Gather(0),
             ordered: BTreeMap::new(),
+            order_zero: Vec::new(),
+            order_zero_cursor: 0,
             queue: Default::default(),
             group: 0,
             index: 0,
-            occupied: BTreeMap::new(),
+            occupied: Occupancy::default(),
             locked_cursor: BTreeMap::new(),
+            dense_cursor: BTreeMap::new(),
             locked_first: 0,
             max_auto_span: 0,
             minor,
             dense: flow.packing == GridPacking::Dense,
             cursor: [0; 2],
         })
+    }
+
+    #[inline]
+    fn enqueue_item(&mut self, item: Item, major: usize, minor: usize) {
+        let definite = item.definite.map(|p| p.is_some());
+        let group = match (definite[major], definite[minor]) {
+            (true, true) => 0,
+            (true, false) => 1,
+            (false, _) => 2,
+        };
+        self.queue[group].push(self.items.len());
+        self.items.push(item);
     }
 
     /// Absolute placement uses existing grid lines and the padding edges.
@@ -189,7 +258,19 @@ impl Placement {
                     Some(Some(node)) => node,
                     Some(None) => return Ok(false),
                     None => {
-                        self.phase = Phase::Sort;
+                        if self.ordered.is_empty() {
+                            self.occupied.origin = self.first;
+                            self.phase = Phase::Start;
+                        } else {
+                            self.order_zero = core::mem::take(&mut self.items);
+                            self.order_zero_cursor = 0;
+                            for q in &mut self.queue {
+                                q.clear();
+                            }
+                            self.items
+                                .reserve(self.order_zero.len() + self.ordered.len());
+                            self.phase = Phase::Sort;
+                        }
                         return Ok(false);
                     }
                 };
@@ -219,27 +300,37 @@ impl Placement {
                         self.max_auto_span = self.max_auto_span.max(span[axis]);
                     }
                 }
-                self.ordered.insert(
-                    (style.order, i),
-                    Item {
-                        node,
-                        definite,
-                        start: [0; 2],
-                        span,
-                    },
-                );
+                let item = Item {
+                    node,
+                    definite,
+                    start: [0; 2],
+                    span,
+                };
+                if style.order == 0 {
+                    self.enqueue_item(item, major, minor);
+                } else {
+                    self.ordered.insert((style.order, i), item);
+                }
             }
             Phase::Sort => {
-                if let Some((_, item)) = self.ordered.pop_first() {
-                    let definite = item.definite.map(|p| p.is_some());
-                    let group = match (definite[major], definite[minor]) {
-                        (true, true) => 0,
-                        (true, false) => 1,
-                        (false, _) => 2,
-                    };
-                    self.queue[group].push(self.items.len());
-                    self.items.push(item);
+                let negative = self
+                    .ordered
+                    .first_key_value()
+                    .is_some_and(|(&(ord, _), _)| ord < 0);
+                let next = if negative {
+                    self.ordered.pop_first().map(|(_, item)| item)
+                } else if self.order_zero_cursor < self.order_zero.len() {
+                    let item = self.order_zero[self.order_zero_cursor];
+                    self.order_zero_cursor += 1;
+                    Some(item)
                 } else {
+                    self.ordered.pop_first().map(|(_, item)| item)
+                };
+                if let Some(item) = next {
+                    self.enqueue_item(item, major, minor);
+                } else {
+                    self.order_zero = Vec::new();
+                    self.occupied.origin = self.first;
                     self.phase = Phase::Start;
                 }
             }
@@ -282,14 +373,23 @@ impl Placement {
                         }
                     }
                     _ => {
-                        if !self.dense {
-                            start = self.cursor;
-                        }
-                        if let Some(locked) = axes[minor] {
-                            if locked < start[minor] {
-                                start[major] += 1;
+                        if self.dense {
+                            if let Some(&saved) = self.dense_cursor.get(&(axes[minor], item.span)) {
+                                start = saved;
+                            } else if let Some(locked) = axes[minor] {
+                                if locked < start[minor] {
+                                    start[major] += 1;
+                                }
+                                start[minor] = locked;
                             }
-                            start[minor] = locked;
+                        } else {
+                            start = self.cursor;
+                            if let Some(locked) = axes[minor] {
+                                if locked < start[minor] {
+                                    start[major] += 1;
+                                }
+                                start[minor] = locked;
+                            }
                         }
                     }
                 }
@@ -302,8 +402,7 @@ impl Placement {
             Phase::Mark(mut candidate) => {
                 let item = &mut self.items[self.queue[self.group][self.index]];
                 for _ in 0..CELLS_PER_CHARGE {
-                    let (key, bit) = occupancy_location(candidate.cell);
-                    *self.occupied.entry(key).or_default() |= bit;
+                    self.occupied.set(candidate.cell);
                     if candidate.advance(item.span) {
                         item.start = candidate.start;
                         self.phase = Phase::Placed;
@@ -331,8 +430,19 @@ impl Placement {
                     self.phase = Phase::LockRows(item.start[major]);
                     return Ok(false);
                 }
-                if self.group == 2 && !self.dense {
-                    self.cursor = item.start;
+                if self.group == 2 {
+                    if self.dense {
+                        let mut next = item.start;
+                        if item.definite[minor].is_some() {
+                            next[major] += item.span[major];
+                        } else {
+                            next[minor] += item.span[minor];
+                        }
+                        self.dense_cursor
+                            .insert((item.definite[minor], item.span), next);
+                    } else {
+                        self.cursor = item.start;
+                    }
                 }
                 self.index += 1;
                 self.phase = Phase::Start;
@@ -353,8 +463,9 @@ impl Placement {
             }
             Phase::ClearOccupancy => {
                 for _ in 0..CELLS_PER_CHARGE {
-                    if self.occupied.pop_first().is_none()
+                    if self.occupied.clear_step()
                         && self.locked_cursor.pop_first().is_none()
+                        && self.dense_cursor.pop_first().is_none()
                     {
                         self.phase = Phase::Done;
                         return Ok(true);
@@ -385,8 +496,7 @@ impl Placement {
                     )?;
                 }
             }
-            let (key, bit) = occupancy_location(candidate.cell);
-            if self.occupied.get(&key).is_some_and(|bits| bits & bit != 0) {
+            if self.occupied.is_set(candidate.cell) {
                 if self.group == 2 && item.definite[minor].is_some() {
                     candidate.start[major] += 1;
                 } else {
@@ -399,10 +509,6 @@ impl Placement {
         }
         Ok(Phase::Probe(candidate))
     }
-}
-
-fn occupancy_location([column, row]: [i64; 2]) -> ([i64; 2], u64) {
-    ([row, column.div_euclid(64)], 1 << column.rem_euclid(64))
 }
 
 #[cfg(test)]
@@ -419,8 +525,7 @@ mod tests {
         )
         .unwrap();
         for column in 0..2_000 {
-            let (key, bit) = occupancy_location([column, 0]);
-            *grid.occupied.entry(key).or_default() |= bit;
+            grid.occupied.set([column, 0]);
         }
         grid.group = 2;
         let item = Item {

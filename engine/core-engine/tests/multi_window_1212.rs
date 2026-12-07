@@ -487,3 +487,142 @@ fn cross_window_auth_fence_rotates_replies_resets_siblings_without_deadlock_and_
         .expect("fresh valid snapshot restores");
     assert_eq!(win_c.url(), "/login");
 }
+
+#[test]
+fn settled_guards_hold_suppress_visit_fetches_and_evaluate_after_derives_and_replies_1212_001() {
+    let src = r#"
+shape Session
+  signedIn: bool
+
+shape SecretDoc
+  body: string
+
+source getSession() as shape Session
+  url "https://notes.example/session"
+
+source loadSecret() as shape SecretDoc
+  url "https://notes.example/secret-doc"
+
+routes nav pending=AuthSplash
+  home "/" Home
+    secret "/secret" Secret
+      when canEnter else redirect login
+      child "/secret/child" Child
+  login "/login" Login
+  notfound NotFound
+
+component App
+  state forceOut = false
+  resource session = getSession() as shape Session else empty()
+  derive canEnter = session.signedIn and not forceOut
+  action kickOut
+    forceOut = true
+  provide
+    kickOut = kickOut
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      outlet
+
+component AuthSplash
+  view
+    text "Checking session..." testId="pending-splash"
+
+component Home
+  view
+    text "Home"
+
+component Secret
+  resource doc = loadSecret() as shape SecretDoc else empty()
+  inject
+    kickOut: action
+  view
+    column
+      text doc.body testId="secret-body"
+      button press=kickOut testId="kick-out"
+        text "Kick"
+
+component Child
+  view
+    text "Secret Child" testId="secret-child"
+
+component Login
+  view
+    text "Login" testId="login-screen"
+
+component NotFound
+  props
+    url: string
+  view
+    text url
+"#;
+    let plan = contract::compile(src).expect("settled guard app compiles");
+    let app = ExactApp::new(Plan::decode(&plan.encode()).expect("decodes"));
+    let mut engine = CoreEngine::new(app.plan(), 1, host(800.0)).expect("engine");
+    engine.attach_app(app.clone(), true, || {});
+
+    // 1. Cold open to `/secret/child` (inherits parent guard from `secret`!):
+    //    `session` is unsettled -> MUST enter `Hold` (URL stays `/secret/child`,
+    //    `pending-splash` renders, and ONLY `getSession` is called — 0 `loadSecret` calls!).
+    let url = engine.open("/secret/child").expect("cold open");
+    assert_eq!(url, "/secret/child", "Hold must not mutate Router URL");
+    let _hold_rev = take_and_ack(&mut engine);
+    // Pending splash is mounted; secret child is NOT mounted during Hold!
+    let _splash = find_node(&mut engine, "pending-splash");
+    assert!(matches!(
+        engine.sync(Question::Find {
+            test_id: "secret-child".into()
+        }),
+        Ok(Answered::Node(None))
+    ));
+    let work = engine.take_work();
+    assert_eq!(
+        work.len(),
+        1,
+        "only R(guard) getSession may fire during Hold"
+    );
+    assert!(work[0].url.contains("/session"), "got {}", work[0].url);
+
+    // 2. Deliver `getSession -> { signedIn: true }`:
+    //    Guard evaluates AFTER reply + derive `canEnter`, flips Hold -> Allow in place
+    //    (same URL, mounts `secret-child`, and now fires `loadSecret`!).
+    let cap = work[0].capability.clone();
+    let deliver_ok = engine.deliver(
+        &cap,
+        Reply::Response {
+            status: 200,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: br#"{"signedIn":true}"#.to_vec(),
+        },
+    );
+    assert_eq!(deliver_ok, Verdict::Accepted);
+    assert_eq!(engine.url(), "/secret/child");
+    let _ = take_and_ack(&mut engine);
+    let _child = find_node(&mut engine, "secret-child");
+    let after_work = engine.take_work();
+    assert!(
+        after_work.iter().any(|w| w.url.contains("/secret-doc")),
+        "visit-owned resource fires once guard settles Allow: {after_work:?}"
+    );
+
+    // 3. Open a fresh session on `/secret` and settle `getSession -> { signedIn: false }`:
+    //    Hold -> Redirect replaces/opens `/login` cleanly!
+    let mut denied = CoreEngine::new(app.plan(), 2, host(800.0)).expect("denied");
+    denied.attach_app(app.clone(), true, || {});
+    assert_eq!(denied.open("/secret").unwrap(), "/secret");
+    let _ = take_and_ack(&mut denied);
+    let dwork = denied.take_work();
+    assert_eq!(dwork.len(), 1);
+    assert!(dwork[0].url.contains("/session"));
+    assert_eq!(
+        denied.deliver(
+            &dwork[0].capability,
+            Reply::Response {
+                status: 200,
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: br#"{"signedIn":false}"#.to_vec(),
+            },
+        ),
+        Verdict::Accepted
+    );
+    assert_eq!(denied.url(), "/login");
+}

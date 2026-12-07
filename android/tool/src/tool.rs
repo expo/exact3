@@ -3,6 +3,7 @@ use std::path::Path;
 mod activity;
 mod build;
 mod delivery;
+mod game;
 mod ledger;
 mod sdk;
 mod verify;
@@ -54,6 +55,9 @@ pub fn preflight() -> Result<()> {
 }
 
 pub use build::build;
+pub use game::{
+    build_game, build_game_with_key, game_signer, verify_bundles, verify_game_apk, GameSizes,
+};
 
 fn workspace() -> Result<std::path::PathBuf> {
     Path::new(env!("CARGO_MANIFEST_DIR"))

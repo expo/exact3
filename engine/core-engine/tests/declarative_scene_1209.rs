@@ -280,13 +280,13 @@ component LoginScreen
         column: Column::Web,
     };
 
-    // 1. Cold open to guarded route while signed out redirects to /login?next=%2Fnotes%2F42#sec!
+    // 1. Cold open to guarded route while signed out redirects to /login?next=%2Fnotes%2F42%23sec!
     let mut cold = CoreEngine::new(&plan, 1, inputs()).unwrap();
     assert_eq!(
         cold.open("/notes/42#sec").unwrap(),
-        "/login?next=%2Fnotes%2F42#sec"
+        "/login?next=%2Fnotes%2F42%23sec"
     );
-    assert_eq!(cold.url(), "/login?next=%2Fnotes%2F42#sec");
+    assert_eq!(cold.url(), "/login?next=%2Fnotes%2F42%23sec");
 
     // 2. Signed-out in-app push redirects to /login; signed-in push mounts /notes/42;
     //    then setting `locked = true` (compound predicate!) reactively evicts to /login!
@@ -310,7 +310,9 @@ component LoginScreen
         Verdict::Queued
     );
     assert_eq!(engine.run(), Verdict::Accepted);
-    assert_eq!(engine.url(), "/login?next=%2Fnotes%2F42#sec");
+    // LLP 1212.001 D1: protected `#fragment` is percent-encoded inside `?next=`,
+    // never leaked onto `/login#sec`.
+    assert_eq!(engine.url(), "/login?next=%2Fnotes%2F42%23sec");
     let r1 = engine.take_revision().unwrap().unwrap();
     ack(&mut engine, &r1);
 
@@ -341,7 +343,9 @@ component LoginScreen
         Verdict::Queued
     );
     assert_eq!(engine.run(), Verdict::Accepted);
-    assert_eq!(engine.url(), "/login?next=%2Fnotes%2F42#sec");
+    // LLP 1212.001 D1: protected `#fragment` is percent-encoded inside `?next=`,
+    // never leaked onto `/login#sec`.
+    assert_eq!(engine.url(), "/login?next=%2Fnotes%2F42%23sec");
 }
 
 #[test]

@@ -1,0 +1,27 @@
+{
+  "structure": {
+    "uses": 3,
+    "holds": [
+      "-less",
+      "-more",
+      "-value",
+      "-help",
+      "-hint"
+    ],
+    "wraps": "summary"
+  },
+  "the steppers change their own numbers": {
+    "calls": [],
+    "labels": {
+      "adults-help": "About Adults",
+      "children-help": "About Children",
+      "rooms-help": "About Rooms"
+    }
+  },
+  "less stops at each minimum": {
+    "calls": []
+  },
+  "each stepper's hint is its own": {
+    "calls": []
+  }
+}

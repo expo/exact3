@@ -20,6 +20,15 @@ fn reclaim_on_native_web_store_at_allowance() {
     reading::reclaim_web();
 }
 
+#[test]
+fn reload_reclaim_on_native_web_store_at_allowance() {
+    reading::reload_web::reclaim_at_allowance();
+}
+
+#[allow(dead_code)]
+#[path = "reload/fixture.rs"]
+mod reload_fixture;
+
 #[allow(dead_code)]
 #[path = "origin/fixture.rs"]
 mod origin_fixture;

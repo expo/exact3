@@ -71,15 +71,30 @@ pub(crate) fn document(
     let Some(route) = (plan.routes.iter()).position(|row| entry_matches(plan, row, name)) else {
         return Ok(Launch::default());
     };
-    // Guarded destinations serve the public bootstrap shell with zero early protected
-    // fetches until account/guard state resolves (LLP 1209 D1/D4).
-    if plan
+    // Guarded destinations suppress protected visit-owned fetches during Hold while
+    // allowing R(guard) root auth resources to launch early at cold boot (`LLP 1212.001` D2).
+    let route_guard_res: Option<BTreeSet<usize>> = if plan
         .route_guards
         .iter()
         .any(|g| g.route.0 as usize == route)
     {
-        return Ok(Launch::default());
-    }
+        let mut allowed = BTreeSet::new();
+        for g in plan
+            .route_guards
+            .iter()
+            .filter(|g| g.route.0 as usize == route)
+        {
+            for r in plan.route_guard_resources(g) {
+                allowed.insert(r as usize);
+            }
+        }
+        if allowed.is_empty() {
+            return Ok(Launch::default());
+        }
+        Some(allowed)
+    } else {
+        None
+    };
     let own = own_params(plan.route_table(), route);
 
     let draft = Plan::new(plan);
@@ -99,6 +114,11 @@ pub(crate) fn document(
         let index = (plan.resources.iter())
             .position(|r| plan.str(r.name) == row.resource)
             .ok_or("A launch row names a resource")?;
+        if let Some(allowed) = &route_guard_res {
+            if !allowed.contains(&index) {
+                continue;
+            }
+        }
         let (source, fetch) = (plan.fetches.iter().enumerate())
             .find(|(_, f)| plan.str(plan.sources[f.source.0 as usize].name) == row.source)
             .ok_or("A launch row names a declared source")?;
@@ -386,6 +406,7 @@ const STARTUP_ACCEPTS: &str = concat!(
     "entry.status='Cancelled';cancelled.push(entry.capability.ticket);entry.controller?.abort();return false;}",
 );
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn startup_activation(
     js: &mut String,
     launch: bool,
@@ -393,6 +414,7 @@ pub(crate) fn startup_activation(
     scroll: bool,
     restore_controls: bool,
     cold_press: bool,
+    guards: bool,
     controls: &crate::control::Hooks,
 ) {
     let (entry, show, wake, wait) = if restore_controls && !controls.ordinary {
@@ -425,6 +447,9 @@ pub(crate) fn startup_activation(
         js.push_str("let startupScroll;");
     }
     js.push_str("function activate(){try{if(routeOpen())return;");
+    if guards {
+        js.push_str("routeGuardEnforce();");
+    }
     if scroll {
         js.push_str("startupScroll=startupScroll?.();");
     }

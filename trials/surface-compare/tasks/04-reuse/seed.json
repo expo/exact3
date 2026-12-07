@@ -1,0 +1,5 @@
+{
+  "test": "less stops at each minimum",
+  "reason": "`rooms-value` shows \"0\"",
+  "why": "the stepper's `less` ignores its minimum"
+}

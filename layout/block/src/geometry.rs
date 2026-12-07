@@ -5,13 +5,13 @@ use exact_layout::*;
 
 pub(crate) type U = LayoutUnit;
 pub(crate) const Z: U = U::ZERO;
+#[inline]
 pub fn sides(
     values: [LengthValue; 4],
     basis: Option<U>,
     calc: &CalcTable,
 ) -> Result<LayoutSides, UnitDiagnostic> {
-    let [top, right, bottom, left] =
-        resolve_lengths(values, [basis; 4], calc)?.map(|v| v.unwrap_or(Z));
+    let [top, right, bottom, left] = resolve_signed_edges(&values, basis, calc)?;
     Ok(LayoutSides {
         top,
         right,
@@ -125,64 +125,41 @@ impl Metrics {
             ..Self::default()
         }
     }
-    pub fn new(
+    #[cold]
+    #[inline(never)]
+    fn apply_aspect_ratio(
         s: &BoxStyle,
         sp: &ConstraintSpace,
-        calc: &CalcTable,
-    ) -> Result<Self, UnitDiagnostic> {
-        let ratio = AspectRatio::preferred(s.aspect_ratio)?;
-        let padding = sides(s.padding, sp.percent_basis[0], calc)?;
-        let border = s.padding_edge_inset();
-        let start = point(padding.left + border.left, padding.top + border.top);
-        let edges = [
-            start.x + padding.right + border.right,
-            start.y + padding.bottom + border.bottom,
-        ];
-        let border_box = |v, axis: usize| {
-            Ok(resolve_length(v, sp.percent_basis[axis], calc)?
-                .map(|v| s.specified_border_size(v, axis, edges[axis])))
+        edges: [U; 2],
+        min: &mut [U; 2],
+        max: &mut [U; 2],
+        size: &mut [Option<U>; 2],
+        definite: &mut [bool; 2],
+        grows: &mut [bool; 2],
+    ) -> Result<(), UnitDiagnostic> {
+        let Some(r) = AspectRatio::preferred(s.aspect_ratio)? else {
+            return Ok(());
         };
-        let mut min = [Z; 2];
-        let mut max = [U::MAX; 2];
-        let mut size = [None; 2];
-        for a in 0..2 {
-            min[a] = edges[a];
-            if !sp.ignore_own_bounds[a] {
-                min[a] = border_box(s.min_size[a], a)?.unwrap_or(edges[a]);
-                max[a] = border_box(s.max_size[a], a)?.unwrap_or(U::MAX);
-            }
-            size[a] = if let Some((fixed, _)) = sp.fixed[a] {
-                Some(fixed)
-            } else if sp.ignore_own_size[a] {
-                None
-            } else {
-                border_box(s.size[a], a)?.map(|v| v.min(max[a]).max(min[a]))
-            };
-        }
-        let raw = |value: U, to: usize, ratio: AspectRatio| {
+        let raw = |value: U, to: usize| {
             let e = if s.ratio_box_sizing() == BoxSizing::ContentBox {
                 [0, 1].map(|a| edges[a] - s.gutter_extent(a))
             } else {
                 [Z; 2]
             };
-            ratio.transfer(value - e[1 - to], to == 0) + e[to]
+            r.transfer(value - e[1 - to], to == 0) + e[to]
         };
         let content_min = |a: usize| s.min_size[a] == LengthValue::Auto && !s.is_scroll_container();
-        let mut definite = [0, 1].map(|a| size[a].is_some() && sp.fixed[a].is_none_or(|p| p.1 .0));
-        let mut grows = [false; 2];
-        if let (None, Some(h), Some(r), false) = (size[0], size[1], ratio, sp.ignore_own_size[0]) {
-            size[0] = Some(raw(h, 0, r).min(max[0]).max(min[0]));
+        if let (None, Some(h), false) = (size[0], size[1], sp.ignore_own_size[0]) {
+            size[0] = Some(raw(h, 0).min(max[0]).max(min[0]));
             definite[0] = definite[1];
             grows[0] = content_min(0);
         }
-        if let (None, None, Some(r)) = (size[0], size[1], ratio) {
-            // Transferred limits (css-sizing-4 §5.3): the block axis's limits,
-            // through the ratio, bound a width that the ratio turns into height.
+        if size[0].is_none() && size[1].is_none() {
             if !sp.ignore_own_bounds[0] && s.min_size[1] != LengthValue::Auto {
-                min[0] = min[0].max(raw(min[1], 0, r).min(max[0]));
+                min[0] = min[0].max(raw(min[1], 0).min(max[0]));
             }
             if !sp.ignore_own_bounds[0] && max[1] != U::MAX {
-                max[0] = max[0].min(raw(max[1], 0, r).max(min[0]));
+                max[0] = max[0].min(raw(max[1], 0).max(min[0]));
             }
         }
         if size[0].is_none() {
@@ -191,10 +168,71 @@ impl Metrics {
                 definite[0] = true;
             }
         }
-        if let (Some(w), None, Some(r)) = (size[0], size[1], ratio) {
-            size[1] = Some(raw(w, 1, r).min(max[1]).max(min[1]));
+        if let (Some(w), None) = (size[0], size[1]) {
+            size[1] = Some(raw(w, 1).min(max[1]).max(min[1]));
             definite[1] = definite[0];
             grows[1] = content_min(1);
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    pub fn new(
+        s: &BoxStyle,
+        sp: &ConstraintSpace,
+        calc: &CalcTable,
+    ) -> Result<Self, UnitDiagnostic> {
+        let padding = sides(s.padding, sp.percent_basis[0], calc)?;
+        let border = s.padding_edge_inset();
+        let start = point(padding.left + border.left, padding.top + border.top);
+        let edges = [
+            start.x + padding.right + border.right,
+            start.y + padding.bottom + border.bottom,
+        ];
+        let mut min = edges;
+        let mut max = [U::MAX; 2];
+        let mut size = [None; 2];
+        for a in 0..2 {
+            if !sp.ignore_own_bounds[a] {
+                if s.min_size[a] != LengthValue::Auto && !s.min_size[a].is_zero_px() {
+                    min[a] = resolve_length(s.min_size[a], sp.percent_basis[a], calc)?
+                        .map_or(edges[a], |v| s.specified_border_size(v, a, edges[a]));
+                }
+                if s.max_size[a] != LengthValue::Auto {
+                    max[a] = resolve_length(s.max_size[a], sp.percent_basis[a], calc)?
+                        .map_or(U::MAX, |v| s.specified_border_size(v, a, edges[a]));
+                }
+            }
+            size[a] = if let Some((fixed, _)) = sp.fixed[a] {
+                Some(fixed)
+            } else if sp.ignore_own_size[a] || s.size[a] == LengthValue::Auto {
+                None
+            } else {
+                resolve_length(s.size[a], sp.percent_basis[a], calc)?.map(|v| {
+                    s.specified_border_size(v, a, edges[a])
+                        .min(max[a])
+                        .max(min[a])
+                })
+            };
+        }
+        let mut definite = [0, 1].map(|a| size[a].is_some() && sp.fixed[a].is_none_or(|p| p.1 .0));
+        let mut grows = [false; 2];
+        if s.aspect_ratio.is_some() {
+            Self::apply_aspect_ratio(
+                s,
+                sp,
+                edges,
+                &mut min,
+                &mut max,
+                &mut size,
+                &mut definite,
+                &mut grows,
+            )?;
+        } else if size[0].is_none() {
+            if let Available::Definite(w) = sp.available[0] {
+                size[0] = Some(w.min(max[0]).max(min[0]));
+                definite[0] = true;
+            }
         }
         Ok(Self {
             padding,
@@ -244,4 +282,65 @@ impl Metrics {
     pub fn empty(&self) -> bool {
         self.edges[1] == Z && self.used(1, Z) == Z
     }
+}
+
+pub(crate) fn try_answer_empty_block(
+    kind: &QuestionKind,
+    ctx: &StepContext<'_>,
+    budget: &mut Budget,
+) -> Option<Result<FrameAnswer, LayoutRefusal>> {
+    let (QuestionKind::Layout(sp) | QuestionKind::Measure(sp)) = kind else {
+        return None;
+    };
+    if !sp.new_formatting_context
+        || sp.fragmentainer.is_some()
+        || sp.incoming_break.is_some()
+        || sp.writing.mode != WritingMode::HorizontalTb
+    {
+        return None;
+    }
+    let s = ctx.tree.style(ctx.node);
+    if s.display != Display::Block
+        || s.aspect_ratio.is_some()
+        || s.columns.is_some()
+        || s.is_scroll_container()
+        || !ctx.tree.children(ctx.node).is_empty()
+        || !ctx.tree.text(ctx.node).is_empty()
+    {
+        return None;
+    }
+    budget.charge(1);
+    let calc = ctx.tree.calc_table();
+    let metrics = match Metrics::new(s, sp, calc) {
+        Ok(m) => m,
+        Err(e) => return Some(Err(e.into())),
+    };
+    let width = metrics.used(0, Z);
+    let height = metrics.used(1, Z);
+    let size = LayoutSize { width, height };
+    let proof = if metrics.size[1].is_some_and(|h| h == height) && metrics.definite[1] {
+        HeightProof::Definite
+    } else {
+        HeightProof::Measured
+    };
+    let id = ctx.arena.insert(Fragment {
+        node: ctx.node,
+        key: ctx.key.unwrap(),
+        size,
+        padding: metrics.padding,
+        border: s.border,
+        overflow: LayoutRect {
+            width,
+            height,
+            ..Default::default()
+        },
+        bfc_block_offset: Some(
+            sp.bfc_offset
+                .map_or(sp.margin_strut.positive + sp.margin_strut.negative, |p| p.y),
+        ),
+        proof,
+        provisional: ctx.provisional,
+        ..Default::default()
+    });
+    Some(Ok(FrameAnswer::Layout(id)))
 }

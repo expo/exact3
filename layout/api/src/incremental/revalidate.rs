@@ -252,11 +252,9 @@ impl LayoutJob {
                             },
                             FrameAnswer::Layout(new_frag),
                         ) => {
-                            let equal = parent_summary_eq(
-                                &style,
-                                &self.state.arena.get(*old_frag),
-                                &self.state.arena.get(new_frag),
-                            );
+                            let equal = self.state.arena.with_pair(*old_frag, new_frag, |a, b| {
+                                parent_summary_eq(&style, a, b)
+                            });
                             if !equal {
                                 let serial = self.state.last_root_run_serial;
                                 if serial != 0 && !self.tree.children(node).is_empty() {
@@ -284,11 +282,9 @@ impl LayoutJob {
                             },
                             FrameAnswer::Layout(new_frag),
                         ) => {
-                            let equal = parent_summary_eq(
-                                &style,
-                                &self.state.arena.get(*old_frag),
-                                &self.state.arena.get(new_frag),
-                            );
+                            let equal = self.state.arena.with_pair(*old_frag, new_frag, |a, b| {
+                                parent_summary_eq(&style, a, b)
+                            });
                             if !equal {
                                 self.state.arena.release(new_frag);
                                 all_equal = false;
@@ -312,7 +308,7 @@ impl LayoutJob {
                             input.epoch = node_epoch;
                             updated.answers.push((
                                 solver,
-                                ObservedAnswer::Intrinsic(Box::new(IntrinsicAnswer {
+                                ObservedAnswer::Intrinsic(alloc::rc::Rc::new(IntrinsicAnswer {
                                     input,
                                     sizes: new_sizes,
                                 })),

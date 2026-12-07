@@ -1,0 +1,4 @@
+{
+  "the message counts the item just added": { "calls": [] },
+  "clear empties the cart": { "calls": [] }
+}

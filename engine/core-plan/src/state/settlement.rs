@@ -29,6 +29,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             crate::field::repeated::<SELECT>(&self.plan, state.columns::<SELECT>(), paint_rows);
         let mut refusal = None;
         let mut turn_did_reset = false;
+        let mut next_settled_guard_resources = state.settled_guard_resources.clone();
         let mut refuse = |error, fault| {
             refusal = Some(error);
             fault
@@ -104,18 +105,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     .map_err(|e| refuse(ActionError::write(e, name), CoreFault::TypeMismatch))?;
                 final_writes.insert(id, value);
             }
-            // Enforce compiled route guards across both navigation turns and reactive
-            // state changes (e.g. sign-out) before router admission and resource settlement.
-            enforce_turn_route_guards::<DATA>(&self.plan, state, &mut final_writes);
-            // The router's last write wins, as state's does: the route link checks the
-            // router the turn commits.
+            // Check router admission on direct writes before staging.
             if !admits(state, &self.plan, &final_writes) {
                 return Err(refuse(ActionError::RouterRefused, CoreFault::InvalidPlan));
             }
-            // Detect whether this turn committed a `reset` (evaluated `reset(...)` AND
+            // Detect whether this turn's action committed a `reset` (evaluated `reset(...)` AND
             // committed disjoint VisitIds strictly above the prior `next` counter across
             // every retained tab; LLP 1212.000 D4).
-            let did_reset = action_did_reset
+            let mut did_reset = action_did_reset
                 && self
                     .plan
                     .router
@@ -150,15 +147,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
             }
-            if did_reset && !self.plan.route_guards.is_empty() {
-                commands.retain(|(cmd, _)| cmd != "openWindow");
-            }
-            turn_did_reset = did_reset;
             let clock = state.graph.clock_source();
             let clock_changed = state.now_ms != state.settled_ms;
             let mut affected = state.graph.clock_readers(clock_changed);
             let mut candidate = Candidate::default();
             let mut questions = BTreeMap::new();
+            let mut settled_view = state.settled_guard_resources.clone();
+            if did_reset && !self.plan.route_guards.is_empty() {
+                settled_view.clear();
+            }
             if let (true, Some(mutations)) = (DATA, &mutation_changes) {
                 data::stage_mutations(state, turn, &mut candidate, &mut affected, mutations)?;
             }
@@ -168,6 +165,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     let crate::WorkTarget::Resource(resource) = *target else {
                         continue;
                     };
+                    settled_view.insert(resource);
                     data::stage_reply(
                         &self.plan,
                         state,
@@ -205,6 +203,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             }
             if let (true, Some((resource, value))) = (DATA, reply) {
+                settled_view.insert(resource);
                 delivered::staged::<SELECT>()(
                     &self.plan,
                     state,
@@ -231,6 +230,175 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             let mut names = self.mounted.names.clone();
             let mut runs = 0;
+
+            // Phase 1 & 2 for guarded plans (`LLP 1212.001` D1/D2):
+            // Settle non-router root derives affected by slot/reply writes BEFORE evaluating
+            // `route_guards`, then re-stage any router/`@route_hold` changes before Phase 3
+            // runs lifted `Destination::Resource` and regions.
+            if !state.route_guards.is_empty() {
+                let router_slot_idx = self.plan.router.map(|s| s.0 as usize);
+                let hold_slot_idx = guards::hold_slot(&state.route_guards).map(|s| s.0 as usize);
+                let mut deferred = Vec::new();
+                while let Some(index) = affected.pop_first() {
+                    let binding = &state.graph.bindings[index];
+                    let is_pre_guard_derive = matches!(binding.target, Destination::Derive(..))
+                        && !binding
+                            .reads
+                            .iter()
+                            .any(|&r| Some(r) == router_slot_idx || Some(r) == hold_slot_idx);
+                    if !is_pre_guard_derive {
+                        deferred.push(index);
+                        continue;
+                    }
+                    runs += 1;
+                    let mut scope = Image::<DATA>::new(state, &candidate.changes);
+                    scope.questions = Some(&questions);
+                    let invalid = Trap::TypeMismatch {
+                        pc: binding.body.last().map_or(0, |s| s.pc),
+                        op: Opcode::Return,
+                    };
+                    let Destination::Derive(slot, ty, id) = binding.target else {
+                        unreachable!();
+                    };
+                    if state.order_members {
+                        scope.deriving = id.0;
+                    }
+                    let v =
+                        eval(state.run, &binding.body, &self.plan, &mut scope).map_err(|trap| {
+                            refuse(
+                                ActionError::Trap(trap.at(ReadSite::Derive(id))),
+                                CoreFault::InvalidPlan,
+                            )
+                        })?;
+                    journal.append(&mut scope.journal);
+                    candidate.subscribe(&state.graph, index, scope.reads);
+                    if !v.conforms(&self.plan, ty) {
+                        let cause = if v.typed(&self.plan, ty) {
+                            let name = self.plan.str(self.plan.derive(id).name);
+                            ActionError::NonFiniteDerive { name: name.into() }
+                        } else {
+                            ActionError::Trap(invalid.at(ReadSite::Derive(id)))
+                        };
+                        return Err(refuse(cause, CoreFault::TypeMismatch));
+                    }
+                    candidate.stage(
+                        &state.graph,
+                        turn,
+                        slot.0 as usize,
+                        v,
+                        &mut affected,
+                        exact_core_eval::equivalent,
+                    )?;
+                }
+                affected.extend(deferred);
+                if let Some(router_slot) = self.plan.router {
+                    let current_router = candidate
+                        .changes
+                        .get(&(router_slot.0 as usize))
+                        .or_else(|| {
+                            state
+                                .graph
+                                .slots
+                                .get(router_slot.0 as usize)
+                                .map(|s| &s.value)
+                        })
+                        .cloned();
+                    if let Some(router_val) = current_router {
+                        let was_holding = hold_slot_idx
+                            .and_then(|idx| {
+                                candidate
+                                    .changes
+                                    .get(&idx)
+                                    .or_else(|| state.graph.slots.get(idx).map(|s| &s.value))
+                            })
+                            .is_some_and(|v| matches!(v, Value::Bool(true)));
+                        match guards::evaluate_active_and_tabs::<DATA>(
+                            &self.plan,
+                            state,
+                            &candidate.changes,
+                            &settled_view,
+                            &router_val,
+                            was_holding,
+                        ) {
+                            guards::GuardEval::Refused => {
+                                return Err(refuse(
+                                    ActionError::RouterRefused,
+                                    CoreFault::InvalidPlan,
+                                ));
+                            }
+                            guards::GuardEval::Hold { hold_slot } => {
+                                if let Some(slot) = hold_slot {
+                                    candidate.stage(
+                                        &state.graph,
+                                        turn,
+                                        slot.0 as usize,
+                                        Value::Bool(true),
+                                        &mut affected,
+                                        exact_core_eval::equivalent,
+                                    )?;
+                                }
+                            }
+                            guards::GuardEval::Allow { hold_slot } => {
+                                if let Some(slot) = hold_slot {
+                                    if was_holding {
+                                        candidate.stage(
+                                            &state.graph,
+                                            turn,
+                                            slot.0 as usize,
+                                            Value::Bool(false),
+                                            &mut affected,
+                                            exact_core_eval::equivalent,
+                                        )?;
+                                    }
+                                }
+                            }
+                            guards::GuardEval::Redirect {
+                                router,
+                                hold_slot,
+                                is_reset,
+                            } => {
+                                let mut check = BTreeMap::new();
+                                check.insert(router_slot, router.clone());
+                                if !admits(state, &self.plan, &check) {
+                                    return Err(refuse(
+                                        ActionError::RouterRefused,
+                                        CoreFault::InvalidPlan,
+                                    ));
+                                }
+                                candidate.stage(
+                                    &state.graph,
+                                    turn,
+                                    router_slot.0 as usize,
+                                    router,
+                                    &mut affected,
+                                    exact_core_eval::equivalent,
+                                )?;
+                                if let Some(slot) = hold_slot {
+                                    if was_holding {
+                                        candidate.stage(
+                                            &state.graph,
+                                            turn,
+                                            slot.0 as usize,
+                                            Value::Bool(false),
+                                            &mut affected,
+                                            exact_core_eval::equivalent,
+                                        )?;
+                                    }
+                                }
+                                if is_reset {
+                                    did_reset = true;
+                                    settled_view.clear();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if did_reset && !self.plan.route_guards.is_empty() {
+                commands.retain(|(cmd, _)| cmd != "openWindow");
+            }
+            turn_did_reset = did_reset;
+            next_settled_guard_resources = settled_view;
 
             while let Some(index) = affected.pop_first() {
                 runs += 1;
@@ -594,6 +762,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         let (prepared, written) = result.map_err(|v| refusal.unwrap_or(ActionError::Core(v)))?;
         state.last_turn_reset = turn_did_reset;
+        state.settled_guard_resources = next_settled_guard_resources;
         let commit =
             || install::<DATA, SELECT>(state, &mut self.mounted, &mut self.journal, prepared);
         #[cfg(test)]

@@ -4,16 +4,16 @@ use crate::no_std_collections::HashMap;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::*;
-use alloc::{collections::BinaryHeap, rc::Rc};
+use alloc::collections::BinaryHeap;
 pub type SceneKey = (NodeKey, u32);
 fn key(f: &Fragment) -> SceneKey {
     (f.node, f.index)
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Geometry {
     pub size: LayoutSize,
     pub overflow: LayoutRect,
-    pub scroll: Option<ScrollGeometry>,
+    pub scroll: Option<alloc::boxed::Box<ScrollGeometry>>,
     pub padding: LayoutSides,
     pub border: LayoutSides,
     pub lines: Option<LinesId>,
@@ -24,7 +24,7 @@ impl From<&Fragment> for Geometry {
         Self {
             size: f.size,
             overflow: f.overflow,
-            scroll: f.scroll,
+            scroll: f.scroll.clone(),
             padding: f.padding,
             border: f.border,
             lines: f.lines,
@@ -38,7 +38,7 @@ pub struct Placement {
     pub offset: LayoutPoint,
     pub ordinal: usize,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneRecord {
     pub geometry: Geometry,
     pub placement: Placement,
@@ -84,23 +84,9 @@ struct Pair {
     new: Option<Visit>,
 }
 struct Children {
-    old: Option<Rc<Fragment>>,
-    new: Option<Rc<Fragment>>,
+    old: Option<FragmentId>,
+    new: Option<FragmentId>,
     index: usize,
-}
-impl Children {
-    fn child(f: &Option<Rc<Fragment>>, index: usize) -> Option<Visit> {
-        let f = f.as_ref()?;
-        let c = f.children.get(index)?;
-        Some(Visit {
-            id: c.fragment,
-            place: Placement {
-                parent: Some(key(f)),
-                ordinal: index,
-                offset: c.offset,
-            },
-        })
-    }
 }
 /// The boundaries patched since the fragments being compared were made: the live
 /// fragment of each, and for each node above one how many lie below it. Lent by the
@@ -123,6 +109,7 @@ struct Operations {
 impl Operations {
     const CHUNK: usize = 128;
 
+    #[inline]
     fn push(&mut self, op: ReceiptOp) {
         if self.tail.len() == Self::CHUNK {
             self.chunks.push(core::mem::replace(
@@ -130,6 +117,11 @@ impl Operations {
                 Vec::with_capacity(Self::CHUNK),
             ));
         }
+        self.tail.push(op);
+    }
+
+    #[inline]
+    fn push_direct(&mut self, op: ReceiptOp) {
         self.tail.push(op);
     }
 
@@ -213,11 +205,10 @@ impl ReceiptDiffJob {
 
     fn has_patched_descendant(&self, id: FragmentId, patches: &Option<DiffOverrides<'_>>) -> bool {
         let Some(ov) = patches else { return false };
-        let f = self.arena.get(id);
-        ov.above.contains_key(&f.node)
+        self.arena.with(id, |f| ov.above.contains_key(&f.node))
     }
     fn unmatched(&mut self, visit: Visit, old: bool, patches: &mut Option<DiffOverrides<'_>>) {
-        let k = key(&self.arena.get(visit.id));
+        let k = self.arena.with(visit.id, key);
         if let Some(mut pair) = self.unmatched.remove(&k) {
             if old {
                 pair.old = Some(visit)
@@ -257,7 +248,11 @@ impl ReceiptDiffJob {
             if a.id == b.id && a.place == b.place && !self.has_patched_descendant(a.id, patches) {
                 return;
             }
-            if a.id == b.id || key(&self.arena.get(a.id)) == key(&self.arena.get(b.id)) {
+            if a.id == b.id
+                || self
+                    .arena
+                    .with_pair(a.id, b.id, |fa, fb| key(fa) == key(fb))
+            {
                 self.compare(Pair { old, new }, patches);
                 return;
             }
@@ -270,11 +265,11 @@ impl ReceiptDiffJob {
         }
     }
     fn compare(&mut self, pair: Pair, patches: &mut Option<DiffOverrides<'_>>) {
-        let old = pair.old.map(|v| self.arena.get(v.id));
-        let new = pair.new.map(|v| self.arena.get(v.id));
-        match (pair.old, pair.new) {
+        let has_children = match (pair.old, pair.new) {
             (Some(a), Some(b)) => {
-                let k = key(new.as_ref().unwrap());
+                let (k, new_geo, new_has_children) = self.arena.with(b.id, |f| {
+                    (key(f), Geometry::from(f), !f.children.is_empty())
+                });
                 if a.place.parent != b.place.parent || a.place.offset != b.place.offset {
                     self.ops.push(ReceiptOp::Replace {
                         key: k,
@@ -292,79 +287,118 @@ impl ReceiptDiffJob {
                     if !self.has_patched_descendant(a.id, patches) {
                         return;
                     }
+                    new_has_children
                 } else {
-                    let geometry = Geometry::from(new.as_deref().unwrap());
-                    if geometry != Geometry::from(old.as_deref().unwrap()) {
-                        self.ops.push(ReceiptOp::Update { key: k, geometry })
+                    let (old_geo, old_has_children) = self
+                        .arena
+                        .with(a.id, |f| (Geometry::from(f), !f.children.is_empty()));
+                    if new_geo != old_geo {
+                        self.ops.push(ReceiptOp::Update {
+                            key: k,
+                            geometry: new_geo,
+                        })
                     }
+                    old_has_children || new_has_children
                 }
             }
             (_, Some(b)) => {
-                let f = new.as_deref().unwrap();
+                let (k, geometry, ch) = self.arena.with(b.id, |f| {
+                    (key(f), Geometry::from(f), !f.children.is_empty())
+                });
                 self.ops.push(ReceiptOp::Insert {
-                    key: key(f),
+                    key: k,
                     record: SceneRecord {
-                        geometry: f.into(),
+                        geometry,
                         placement: b.place,
                     },
-                })
+                });
+                ch
             }
-            (Some(_), None) => self.ops.push(ReceiptOp::Remove {
-                key: key(old.as_deref().unwrap()),
-            }),
+            (Some(a), None) => {
+                let (k, ch) = self.arena.with(a.id, |f| (key(f), !f.children.is_empty()));
+                self.ops.push(ReceiptOp::Remove { key: k });
+                ch
+            }
             (None, None) => unreachable!(),
-        }
-        if old.iter().chain(&new).any(|f| !f.children.is_empty()) {
-            self.lists.push(Children { old, new, index: 0 })
+        };
+        if has_children {
+            self.lists.push(Children {
+                old: pair.old.map(|v| v.id),
+                new: pair.new.map(|v| v.id),
+                index: 0,
+            })
         }
     }
     fn advance(&mut self, patches: &mut Option<DiffOverrides<'_>>) {
         if let Some(cursor) = self.lists.last_mut() {
             let idx = cursor.index;
-            let len = cursor
-                .old
-                .iter()
-                .chain(&cursor.new)
-                .map(|f| f.children.len())
-                .max()
-                .unwrap();
-            let old_has_patch = cursor.old.as_ref().is_some_and(|f| {
-                patches
-                    .as_ref()
-                    .is_some_and(|ov| ov.above.contains_key(&f.node))
-            });
-            if idx % CHUNK_SIZE == 0
-                && !old_has_patch
-                && cursor
-                    .old
-                    .as_ref()
-                    .zip(cursor.new.as_ref())
-                    .is_some_and(|(a, b)| a.children.chunk_ptr_eq(&b.children, idx / CHUNK_SIZE))
-            {
-                cursor.index += CHUNK_SIZE;
-                if cursor.index >= len {
-                    self.lists.pop();
+            let old_id = cursor.old;
+            let new_id = cursor.new;
+            enum Step {
+                Skip(usize),
+                Visit(Option<Visit>, Option<Visit>, usize),
+            }
+            let step = {
+                let store = self.arena.store.borrow();
+                let old = old_id.map(|id| &store.fragments.get(&id).expect("unknown fragment").0);
+                let new = new_id.map(|id| &store.fragments.get(&id).expect("unknown fragment").0);
+                let len = old
+                    .map_or(0, |f| f.children.len())
+                    .max(new.map_or(0, |f| f.children.len()));
+                let old_has_patch = old.is_some_and(|f| {
+                    patches
+                        .as_ref()
+                        .is_some_and(|ov| ov.above.contains_key(&f.node))
+                });
+                if idx % CHUNK_SIZE == 0
+                    && !old_has_patch
+                    && old.zip(new).is_some_and(|(a, b)| {
+                        a.children.chunk_ptr_eq(&b.children, idx / CHUNK_SIZE)
+                    })
+                {
+                    Step::Skip(len)
+                } else {
+                    let child = |f: Option<&Fragment>| -> Option<Visit> {
+                        let f = f?;
+                        let c = f.children.get(idx)?;
+                        Some(Visit {
+                            id: c.fragment,
+                            place: Placement {
+                                parent: Some(key(f)),
+                                ordinal: idx,
+                                offset: c.offset,
+                            },
+                        })
+                    };
+                    let mut a = child(old);
+                    let b = child(new);
+                    if let (Some(visit), Some(ov)) = (&mut a, patches.as_mut()) {
+                        let f = &store.fragments.get(&visit.id).expect("unknown fragment").0;
+                        if f.index == 0 {
+                            if let Some(&(live_id, _)) = ov.live.get(&f.node) {
+                                visit.id = live_id;
+                                ov.consumed.push(f.node);
+                            }
+                        }
+                    }
+                    Step::Visit(a, b, len)
                 }
-                return;
-            }
-            let (mut a, b) = (
-                Children::child(&cursor.old, idx),
-                Children::child(&cursor.new, idx),
-            );
-            cursor.index += 1;
-            if cursor.index == len {
-                self.lists.pop();
-            }
-            if let (Some(visit), Some(ov)) = (&mut a, patches.as_mut()) {
-                let f = self.arena.get(visit.id);
-                if f.index == 0 {
-                    if let Some(&(live_id, _)) = ov.live.get(&f.node) {
-                        visit.id = live_id;
-                        ov.consumed.push(f.node);
+            };
+            match step {
+                Step::Skip(len) => {
+                    cursor.index += CHUNK_SIZE;
+                    if cursor.index >= len {
+                        self.lists.pop();
                     }
                 }
+                Step::Visit(a, b, len) => {
+                    cursor.index += 1;
+                    if cursor.index == len {
+                        self.lists.pop();
+                    }
+                    self.match_entries(a, b, patches);
+                }
             }
-            self.match_entries(a, b, patches);
             return;
         }
         if let Some((id, k)) = self.by_id.pop() {
@@ -402,12 +436,192 @@ impl ReceiptDiffJob {
             ops: core::mem::take(&mut self.ops.tail),
         }
     }
+    fn step_cold_batch(
+        initial: &mut Option<Pair>,
+        lists: &mut Vec<Children>,
+        ops: &mut Operations,
+        store: &crate::fragment::Storage,
+        direct: bool,
+    ) {
+        if let Some(pair) = initial.take() {
+            let b = pair.new.unwrap();
+            let f = &store.fragments.get(&b.id).expect("unknown fragment").0;
+            let op = ReceiptOp::Insert {
+                key: key(f),
+                record: SceneRecord {
+                    geometry: Geometry::from(f),
+                    placement: b.place,
+                },
+            };
+            if direct {
+                ops.push_direct(op);
+            } else {
+                ops.push(op);
+            }
+            if !f.children.is_empty() {
+                lists.push(Children {
+                    old: None,
+                    new: Some(b.id),
+                    index: 0,
+                });
+            }
+        }
+        let mut remaining = 256usize;
+        while remaining > 0 {
+            let Some(last) = lists.last() else {
+                break;
+            };
+            let parent_id = last.new.unwrap();
+            let mut idx = last.index;
+            let parent = &store.fragments.get(&parent_id).expect("unknown fragment").0;
+            let parent_key = key(parent);
+            let len = parent.children.len();
+            let mut descended_mid: Option<(FragmentId, usize)> = None;
+            let mut descended: Option<FragmentId> = None;
+            while remaining > 0 && idx < len {
+                let (slice, in_chunk) = if let Some(all) = parent.children.single_slice() {
+                    (all, idx)
+                } else {
+                    (
+                        parent.children.chunk_slice(idx / CHUNK_SIZE),
+                        idx % CHUNK_SIZE,
+                    )
+                };
+                let base_idx = idx;
+                let take = (slice.len() - in_chunk).min(remaining).min(len - idx);
+                for (offset, c) in slice[in_chunk..in_chunk + take].iter().enumerate() {
+                    let cur_idx = base_idx + offset;
+                    idx = cur_idx + 1;
+                    remaining -= 1;
+                    let f = &store
+                        .fragments
+                        .get(&c.fragment)
+                        .expect("unknown fragment")
+                        .0;
+                    let f_key = key(f);
+                    let op = ReceiptOp::Insert {
+                        key: f_key,
+                        record: SceneRecord {
+                            geometry: Geometry::from(f),
+                            placement: Placement {
+                                parent: Some(parent_key),
+                                ordinal: cur_idx,
+                                offset: c.offset,
+                            },
+                        },
+                    };
+                    if direct {
+                        ops.push_direct(op);
+                    } else {
+                        ops.push(op);
+                    }
+                    if !f.children.is_empty() {
+                        if direct {
+                            if let Some(sub) = f.children.single_slice() {
+                                if sub.len() <= remaining {
+                                    let mut sub_desc = None;
+                                    for (si, gc) in sub.iter().enumerate() {
+                                        remaining -= 1;
+                                        let gf = &store
+                                            .fragments
+                                            .get(&gc.fragment)
+                                            .expect("unknown fragment")
+                                            .0;
+                                        ops.push_direct(ReceiptOp::Insert {
+                                            key: key(gf),
+                                            record: SceneRecord {
+                                                geometry: Geometry::from(gf),
+                                                placement: Placement {
+                                                    parent: Some(f_key),
+                                                    ordinal: si,
+                                                    offset: gc.offset,
+                                                },
+                                            },
+                                        });
+                                        if !gf.children.is_empty() {
+                                            sub_desc = Some((si + 1, gc.fragment));
+                                            break;
+                                        }
+                                    }
+                                    if let Some((next_si, gf_id)) = sub_desc {
+                                        if next_si < sub.len() {
+                                            descended_mid = Some((c.fragment, next_si));
+                                        }
+                                        descended = Some(gf_id);
+                                        break;
+                                    }
+                                    if remaining == 0 {
+                                        break;
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
+                        descended = Some(c.fragment);
+                        break;
+                    }
+                }
+                if descended.is_some() {
+                    break;
+                }
+            }
+            if idx == len {
+                lists.pop();
+            } else {
+                lists.last_mut().unwrap().index = idx;
+            }
+            if let Some((mid_id, mid_idx)) = descended_mid {
+                lists.push(Children {
+                    old: None,
+                    new: Some(mid_id),
+                    index: mid_idx,
+                });
+            }
+            if let Some(child_id) = descended {
+                lists.push(Children {
+                    old: None,
+                    new: Some(child_id),
+                    index: 0,
+                });
+            }
+        }
+    }
     fn step_patched(
         &mut self,
         budget: &mut Budget,
         patches: &mut Option<DiffOverrides<'_>>,
     ) -> Option<LayoutReceipt> {
         if self.finished {
+            return None;
+        }
+        let cold = self.base.is_none() && patches.is_none();
+        if cold {
+            let direct = self.ops.chunks.is_empty() && budget.remaining >= 64;
+            let store = self.arena.store.borrow();
+            if direct && self.ops.tail.is_empty() {
+                self.ops.tail.reserve(store.fragments.len());
+            }
+            while budget.charge(1) {
+                Self::step_cold_batch(
+                    &mut self.initial,
+                    &mut self.lists,
+                    &mut self.ops,
+                    &store,
+                    direct,
+                );
+                if self.lists.is_empty() {
+                    if let Some(ops) = self.ops.collect_one() {
+                        drop(store);
+                        core::mem::take(&mut self.unmatched).retire(&self.arena);
+                        self.finished = true;
+                        return Some(LayoutReceipt {
+                            base_root: self.base,
+                            new_root: self.root,
+                            ops,
+                        });
+                    }
+                }
+            }
             return None;
         }
         while budget.charge(1) {
@@ -472,24 +686,24 @@ pub fn apply_receipt(
         }
     }
     for op in &receipt.ops {
-        match *op {
+        match op {
             ReceiptOp::Insert { key, record } => {
-                scene.records.insert(key, record);
+                scene.records.insert(*key, record.clone());
             }
             ReceiptOp::Update { key, geometry } => {
-                scene.records.get_mut(&key).unwrap().geometry = geometry
+                scene.records.get_mut(key).unwrap().geometry = geometry.clone()
             }
             ReceiptOp::Replace {
                 key,
                 parent,
                 offset,
             } => {
-                let p = &mut scene.records.get_mut(&key).unwrap().placement;
-                p.parent = parent;
-                p.offset = offset;
+                let p = &mut scene.records.get_mut(key).unwrap().placement;
+                p.parent = *parent;
+                p.offset = *offset;
             }
             ReceiptOp::Reorder { key, ordinal } => {
-                scene.records.get_mut(&key).unwrap().placement.ordinal = ordinal
+                scene.records.get_mut(key).unwrap().placement.ordinal = *ordinal
             }
             ReceiptOp::Remove { .. } => {}
         }
@@ -501,24 +715,25 @@ pub fn fresh_walk(arena: &FragmentArena, root: FragmentId) -> SceneModel {
     let mut records = HashMap::new();
     let mut stack = vec![(root, Placement::default())];
     while let Some((id, placement)) = stack.pop() {
-        let f = arena.get(id);
-        records.insert(
-            key(&f),
-            SceneRecord {
-                geometry: Geometry::from(f.as_ref()),
-                placement,
-            },
-        );
-        for (ordinal, c) in f.children.iter().enumerate() {
-            stack.push((
-                c.fragment,
-                Placement {
-                    parent: Some(key(&f)),
-                    offset: c.offset,
-                    ordinal,
+        arena.with(id, |f| {
+            records.insert(
+                key(f),
+                SceneRecord {
+                    geometry: Geometry::from(f),
+                    placement,
                 },
-            ))
-        }
+            );
+            for (ordinal, c) in f.children.iter().enumerate() {
+                stack.push((
+                    c.fragment,
+                    Placement {
+                        parent: Some(key(f)),
+                        offset: c.offset,
+                        ordinal,
+                    },
+                ))
+            }
+        });
     }
     SceneModel {
         root: Some(root),

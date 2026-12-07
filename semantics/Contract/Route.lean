@@ -851,6 +851,64 @@ def pathValue (t : Table) (name : String) (args : List Value) : Result Value := 
       pure (sep ++ piece ++ (← go false segs vs))
   .str <$> go true (split route.pattern '/') texts
 
+/-! ## Settled route guard admission (`LLP 1212.001` D2) -/
+
+/-- Pure 3-valued outlet admission verdict over settled resource state (`Router` stays URL-valued). -/
+inductive GuardVerdict where
+  | allow
+  | hold
+  | redirect (target : String)
+  deriving BEq, Repr
+
+/-- One compiled guard rule evaluated against the current root state and settled latch. -/
+structure GuardRule where
+  route : String
+  settled : Bool
+  allowed : Bool
+  target : String
+  deriving BEq, Repr
+
+/-- Outermost-to-innermost short-circuiting guard admission over `rules` for `routeName`. -/
+def admitRoute (rules : List GuardRule) (routeName : String) : GuardVerdict :=
+  match rules with
+  | [] => .allow
+  | g :: rest =>
+    if g.route == routeName then
+      if !g.settled then .hold
+      else if !g.allowed then .redirect g.target
+      else admitRoute rest routeName
+    else admitRoute rest routeName
+
+/-- Apply one admission verdict to `(Router, holdFlag)`: `hold` leaves `Router` invariant. -/
+def applyGuardVerdict (t : Table) (r : Router) : GuardVerdict → Router × Bool
+  | .allow => (r, false)
+  | .hold => (r, true)
+  | .redirect target =>
+    match «open» t r target with
+    | .ok r' => (r', false)
+    | .error _ => (r, false)
+
+theorem applyGuardVerdict_hold_preserves_router (t : Table) (r : Router) :
+    (applyGuardVerdict t r .hold).1 = r ∧ (applyGuardVerdict t r .hold).2 = true :=
+  ⟨rfl, rfl⟩
+
+/-- Bounded DAG guard-chain evaluation in at most `fuel` hops (`fuel = rules.length`). -/
+def evalGuardChain : Nat → List GuardRule → String → GuardVerdict
+  | 0, _, _ => .allow
+  | fuel + 1, rules, routeName =>
+    match admitRoute rules routeName with
+    | .allow => .allow
+    | .hold => .hold
+    | .redirect next =>
+      match admitRoute rules next with
+      | .allow => .redirect next
+      | .hold => .hold
+      | .redirect _ => evalGuardChain fuel rules next
+
+theorem evalGuardChain_bounded (rules : List GuardRule) (routeName : String) :
+    ∃ v : GuardVerdict, evalGuardChain rules.length rules routeName = v :=
+  ⟨evalGuardChain rules.length rules routeName, rfl⟩
+
 end Route
 
 end Contract

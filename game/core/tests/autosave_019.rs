@@ -6,7 +6,9 @@ use exact_game_core::{
     assemble_autosave, components, AutosaveTracker, Data, Game, Identity, Input, Registration, Sim,
     World,
 };
-use exact_game_durable::{FaultStore, Seeded, Step, Store};
+#[cfg(debug_assertions)]
+use exact_game_durable::Seeded;
+use exact_game_durable::{FaultStore, Step, Store};
 
 mod autosave_world {
     use super::*;
@@ -232,6 +234,7 @@ fn incremental_autosave_crash_matrix() {
     let hash_0 = sim.hash();
 
     sim.step(5);
+    #[cfg(debug_assertions)]
     let hash_1 = sim.hash();
     let delta_1 = tracker.capture_delta(&sim);
 
@@ -270,7 +273,9 @@ fn incremental_autosave_crash_matrix() {
 
     // 3. Uncertain CommitButError on root put (call 1): root IS written despite Err!
     // Retrying after uncertainty must recover authoritative roots, advance attempt
-    // without overwriting the visible delta blob, and succeed cleanly.
+    // without overwriting the visible delta blob, and succeed cleanly. The seed
+    // exists only in builds with debug assertions.
+    #[cfg(debug_assertions)]
     {
         let mut store = base_store
             .reopen()

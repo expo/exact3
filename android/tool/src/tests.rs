@@ -2,7 +2,7 @@ use super::*;
 use crate::delivery::ASSET;
 use crate::verify::verify;
 
-fn elf(alignment: u64) -> Vec<u8> {
+pub(crate) fn elf(alignment: u64) -> Vec<u8> {
     let mut bytes = vec![0; 177];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     bytes[16..18].copy_from_slice(&3u16.to_le_bytes());
@@ -41,8 +41,6 @@ fn archive_with_entries(
     extra: &[(&str, &[u8])],
 ) -> Vec<u8> {
     let elf = elf(alignment);
-    let mut bytes = Vec::new();
-    let mut directory = Vec::new();
     let mut stored = vec![
         ("AndroidManifest.xml", &b"manifest"[..], 0),
         ("resources.arsc", &b"resource table"[..], 0),
@@ -51,8 +49,20 @@ fn archive_with_entries(
         ("lib/arm64-v8a/libhello_android.so", &elf[..], method),
     ];
     stored.extend(extra.iter().map(|&(name, payload)| (name, payload, 0)));
+    zip(&stored, signed, descriptor.then_some(PLAN))
+}
+
+/// A ZIP of `stored` entries, each with its method, with signature framing when `signed`
+/// and a data descriptor after the entry named `descriptor`.
+pub(crate) fn zip(
+    stored: &[(&str, &[u8], u16)],
+    signed: bool,
+    descriptor: Option<&str>,
+) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut directory = Vec::new();
     let count = stored.len() as u16;
-    for (name, payload, method) in stored {
+    for &(name, payload, method) in stored {
         let compressed = if method == 8 {
             let size = payload.len() as u16;
             [
@@ -74,7 +84,7 @@ fn archive_with_entries(
         });
         let mut common = Vec::new();
         common.extend_from_slice(&20u16.to_le_bytes());
-        let descriptor = descriptor && name == PLAN;
+        let descriptor = descriptor == Some(name);
         let flags = if descriptor { 8u16 } else { 0 };
         common.extend_from_slice(&flags.to_le_bytes());
         common.extend_from_slice(&method.to_le_bytes());
@@ -136,7 +146,7 @@ fn badging(min: u32) -> Result<(String, String)> {
     ))
 }
 
-fn manifest_tree(extraction: &str) -> String {
+pub(crate) fn manifest_tree(extraction: &str) -> String {
     format!(
         r#"N: android=http://schemas.android.com/apk/res/android (line=1)
   E: manifest (line=1)
@@ -233,9 +243,10 @@ fn android_piece_ceilings_are_independent() {
     let table: toml::Value = toml::from_str(include_str!("../../../pieces.toml")).unwrap();
     let pieces = table["piece"].as_array().unwrap();
     for (path, bound, un_grown) in [
-        // Opt-in delivery and gesture commits grow android (LLP 1172.014, LLP 1215.003); module manifests grow the tool's.
-        ("android", 2636, false),
-        ("android/tool", 1582, false),
+        // Opt-in delivery and gesture commits grow android (LLP 1172.014, LLP 1215.003); module
+        // manifests and the game package grow the tool's (LLP 1183.014 N13).
+        ("android", 2649, false),
+        ("android/tool", 2150, false),
         ("android/hello", 85, true),
         ("android/shell", 3496, true),
     ] {

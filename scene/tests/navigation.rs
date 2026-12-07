@@ -81,17 +81,35 @@ fn navigation_records_destinations_and_refuses_ambiguous_platform_intent() {
 
 #[test]
 fn gesture_side_table_projects_contract_dsl_raises_view_and_updates_incrementally() {
-    let Gesture { node: _, spec_offset: _, spec_count: _ } = Gesture::default();
+    let Gesture {
+        node: _,
+        style_mask: _,
+        tx: _,
+        ty: _,
+        scale: _,
+        rotate: _,
+        opacity: _,
+        height: _,
+        spec_offset: _,
+        spec_count: _,
+    } = Gesture::default();
     let source = r#"component App
   state open = true
+  state detent = -220
+  state h = 120
   action toggle
     open = not open
+  action closeSheet
+    detent = 0
+    h = 64
   view
     column
       button press=toggle testId="toggle"
         text "Toggle"
+      button press=closeSheet testId="close"
+        text "Close"
       if open
-        column testId="sheet" gesture="detents(translate, 0, 300, 600, resistance=0.2)"
+        column testId="sheet" translate=`0px ${detent}px` height=`${h}px` gesture="detents(translate, -220, -110, 0, resistance=0.2)"
           text "Sheet"
 "#;
     let plan = contract::compile(source).expect("compile contract");
@@ -107,16 +125,22 @@ fn gesture_side_table_projects_contract_dsl_raises_view_and_updates_incrementall
     let sheet_id = runner.kernel().node_by_key(sheet_key).unwrap().id;
     let toggle_key = runner.kernel().find_by_test_id("toggle")[0];
     let toggle_view = runner.kernel().node_by_key(toggle_key).unwrap().id;
+    let close_key = runner.kernel().find_by_test_id("close")[0];
+    let close_view = runner.kernel().node_by_key(close_key).unwrap().id;
 
     let mut producer = Producer::new(1, 1).unwrap();
     let rev1 = producer.publish(runner.kernel(), &Facts::default()).unwrap().unwrap();
     let mut snapshot = Snapshot::default();
     snapshot.apply(&rev1).unwrap();
 
-    // Gesture row is atomically projected in Revision 1 and raises a plain `column` to UIKit View!
+    // Gesture row is atomically projected in Revision 1 with authored translate & raises View!
     let (row, spec) = snapshot.row::<Gesture>(sheet_id).expect("projected Gesture row");
     assert_eq!(row.node, sheet_id);
-    assert_eq!(spec, "detents(translate, 0, 300, 600, resistance=0.2)");
+    assert_eq!(row.style_mask & 1, 1);
+    assert_eq!(row.style_mask & (1 << 4), 1 << 4);
+    assert_eq!(row.ty, -220.0);
+    assert_eq!(row.height, 120.0);
+    assert_eq!(spec, "detents(translate, -220, -110, 0, resistance=0.2)");
     assert_eq!(snapshot.tier(sheet_id, Host::Uikit), Some(Tier::View));
     producer
         .acknowledge(&Acknowledgement {
@@ -127,11 +151,29 @@ fn gesture_side_table_projects_contract_dsl_raises_view_and_updates_incrementall
         })
         .unwrap();
 
-    // Unmount via kernel commit: incremental Revision 2 cleanly removes the sheet & Gesture row.
-    runner.dispatch(toggle_view, exact_runner::Event::Press).unwrap();
+    // Authored translate update emits an incremental Gesture row delta (two-way state sync!).
+    runner.dispatch(close_view, exact_runner::Event::Press).unwrap();
     let rev2 = producer.publish(runner.kernel(), &Facts::default()).unwrap().unwrap();
     assert_eq!(rev2.header.whole, 0);
+    assert!(!rev2.gestures.is_empty(), "expected incremental Gesture style update");
     snapshot.apply(&rev2).unwrap();
+    let (row2, _) = snapshot.row::<Gesture>(sheet_id).expect("updated Gesture row");
+    assert_eq!(row2.ty, 0.0);
+    assert_eq!(row2.height, 64.0);
+    producer
+        .acknowledge(&Acknowledgement {
+            session: 1,
+            revision: rev2.header.revision,
+            generation: 1,
+            ..Acknowledgement::default()
+        })
+        .unwrap();
+
+    // Unmount via kernel commit: incremental Revision 3 cleanly removes the sheet & Gesture row.
+    runner.dispatch(toggle_view, exact_runner::Event::Press).unwrap();
+    let rev3 = producer.publish(runner.kernel(), &Facts::default()).unwrap().unwrap();
+    assert_eq!(rev3.header.whole, 0);
+    snapshot.apply(&rev3).unwrap();
     assert!(snapshot.row::<Gesture>(sheet_id).is_none());
 }
 

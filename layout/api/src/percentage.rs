@@ -5,10 +5,29 @@ use crate::LayoutUnit;
 use core::str::FromStr;
 
 /// An authored CSS percentage, expressed in decimal. The default is zero.
+/// Stored as three 32-bit words (align 4) so `LengthValue` stays 16 bytes instead of 24.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AuthoredPercentage {
-    coefficient: i64,
+    coeff_lo: u32,
+    coeff_hi: u32,
     exponent: i32,
+}
+
+impl AuthoredPercentage {
+    #[inline]
+    const fn from_parts(coefficient: i64, exponent: i32) -> Self {
+        let bits = coefficient as u64;
+        Self {
+            coeff_lo: bits as u32,
+            coeff_hi: (bits >> 32) as u32,
+            exponent,
+        }
+    }
+
+    #[inline]
+    const fn coefficient(self) -> i64 {
+        ((self.coeff_hi as u64) << 32 | (self.coeff_lo as u64)) as i64
+    }
 }
 
 impl FromStr for AuthoredPercentage {
@@ -46,20 +65,17 @@ impl FromStr for AuthoredPercentage {
             .saturating_add(
                 i32::try_from(joined.len() - trimmed.len()).map_err(|_| "percentage precision")?,
             );
-        Ok(Self {
-            coefficient: if negative { -coefficient } else { coefficient },
+        Ok(Self::from_parts(
+            if negative { -coefficient } else { coefficient },
             exponent,
-        })
+        ))
     }
 }
 
 impl AuthoredPercentage {
     /// Construct from basis points where `10_000` equals `100%`.
     pub const fn from_basis_points(basis_points: i32) -> Self {
-        Self {
-            coefficient: basis_points as i64,
-            exponent: -4,
-        }
+        Self::from_parts(basis_points as i64, -4)
     }
 
     /// The nearest binary fraction, for bounds that need no exact units.
@@ -68,11 +84,11 @@ impl AuthoredPercentage {
         let scale = 10f64.powi(self.exponent);
         #[cfg(exact_core_no_std)]
         let scale = libm::pow(10.0, f64::from(self.exponent));
-        self.coefficient as f64 * scale
+        self.coefficient() as f64 * scale
     }
 
     pub fn is_zero(self) -> bool {
-        self.coefficient == 0
+        self.coeff_lo == 0 && self.coeff_hi == 0
     }
 
     /// The exact sum of two authored percentages, as `calc()` adds terms.
@@ -81,25 +97,22 @@ impl AuthoredPercentage {
         let scale = |p: Self| {
             10_i64
                 .checked_pow((p.exponent - exponent).unsigned_abs())
-                .and_then(|m| p.coefficient.checked_mul(m))
+                .and_then(|m| p.coefficient().checked_mul(m))
         };
-        Some(Self {
-            coefficient: scale(self)?.checked_add(scale(other)?)?,
+        Some(Self::from_parts(
+            scale(self)?.checked_add(scale(other)?)?,
             exponent,
-        })
+        ))
     }
 
     pub fn negated(self) -> Self {
-        Self {
-            coefficient: -self.coefficient,
-            exponent: self.exponent,
-        }
+        Self::from_parts(-self.coefficient(), self.exponent)
     }
 
     /// The percentage of `basis` in raw layout units, exact up to the
     /// remainder of one division, so a `calc()` sum rounds once.
     pub(crate) fn raw_units(self, basis: LayoutUnit) -> f64 {
-        let raw = i128::from(basis.raw()) * i128::from(self.coefficient);
+        let raw = i128::from(basis.raw()) * i128::from(self.coefficient());
         if raw == 0 {
             0.
         } else if self.exponent < 0 {
@@ -120,7 +133,7 @@ impl AuthoredPercentage {
     /// multiplied by the count before the one division, so the sum of several equal
     /// percentages is exact where the product of a resolved one is not (LLP 1186 §1.2).
     pub fn sum_against(self, basis: LayoutUnit, count: i64) -> (i128, f64) {
-        let raw = (i128::from(basis.raw()) * i128::from(self.coefficient))
+        let raw = (i128::from(basis.raw()) * i128::from(self.coefficient()))
             .saturating_mul(i128::from(count));
         if self.exponent >= 0 {
             let multiplier = 10_i128.checked_pow(self.exponent as u32);
@@ -133,7 +146,7 @@ impl AuthoredPercentage {
     }
 
     pub(crate) fn against(self, basis: LayoutUnit) -> LayoutUnit {
-        let raw = i128::from(basis.raw()) * i128::from(self.coefficient);
+        let raw = i128::from(basis.raw()) * i128::from(self.coefficient());
         let raw = if raw == 0 {
             0
         } else if self.exponent < 0 {

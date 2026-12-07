@@ -153,6 +153,7 @@ pub(crate) struct Facts {
     pub(crate) validation_writes: OnceCell<BTreeSet<u32>>,
     /// Whether any reachable code does arithmetic (`resource::guarded`).
     pub(crate) guarded: OnceCell<bool>,
+    pub(crate) app_id: Option<String>,
     pub(crate) commands: OnceCell<crate::commands::Selection>,
     pub(crate) controlled: OnceCell<bool>,
     pub(crate) direct_form: OnceCell<bool>,

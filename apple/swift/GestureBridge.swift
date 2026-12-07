@@ -194,6 +194,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   private var primaryGestureId: UInt32 = 1
   private var lastTime: Double = 0
   private var currentTy: Double = 0
+  private var dragOriginCenter: CGPoint?
   private var handoffBounds: (Double, Double)?
   private weak var handoffScroll: UIScrollView?
   private var handoffLastY: Double = 0
@@ -230,7 +231,9 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
 
   static func sync(
     _ view: UIView, in host: AnyObject? = nil, nodeId: UInt64, dsl: String?,
-    paintLayer: CALayer? = nil, onCommit: ((UInt64, UInt32, [Double]) -> Void)? = nil
+    paintLayer: CALayer? = nil, onCommit: ((UInt64, UInt32, [Double]) -> Void)? = nil,
+    styleMask: UInt32 = 0, tx: Double = 0, ty: Double = 0, scale: Double = 1,
+    rotate: Double = 0, opacity: Double = 1, height: Double = 0
   ) {
     if let host, let onCommit {
       GestureSessionHost.forHost(host).onCommit = onCommit
@@ -238,6 +241,9 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     let existing = (view.gestureRecognizers ?? []).compactMap { $0 as? ExactGestureBridge }
     if let dsl, existing.count == 1, existing[0].nodeId == nodeId, existing[0].dsl == dsl {
       existing[0].paintLayer = paintLayer
+      existing[0].applyAuthoredStyle(
+        mask: styleMask, tx: tx, ty: ty, scale: scale, rotate: rotate, opacity: opacity,
+        height: height, immediate: false)
       return
     }
     detach(view)
@@ -248,7 +254,30 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       let bridge = ExactGestureBridge(nodeId: nodeId, dsl: dsl, sessionHost: sessionHost)
       bridge.paintLayer = paintLayer
       view.addGestureRecognizer(bridge)
+      bridge.applyAuthoredStyle(
+        mask: styleMask, tx: tx, ty: ty, scale: scale, rotate: rotate, opacity: opacity,
+        height: height, immediate: true)
     }
+  }
+
+  private func applyAuthoredStyle(
+    mask: UInt32, tx: Double, ty: Double, scale: Double, rotate: Double, opacity: Double,
+    height: Double, immediate: Bool
+  ) {
+    guard mask != 0 else { return }
+    let now = max(lastTime, CACurrentMediaTime())
+    if mask & 1 != 0 { hostSession.observeStyle(nodeId: nodeId, prop: 0, x: tx, y: ty, now: now) }
+    if mask & 2 != 0 { hostSession.observeStyle(nodeId: nodeId, prop: 1, x: scale, y: 0, now: now) }
+    if mask & 4 != 0 {
+      hostSession.observeStyle(nodeId: nodeId, prop: 2, x: rotate, y: 0, now: now)
+    }
+    if mask & 8 != 0 {
+      hostSession.observeStyle(nodeId: nodeId, prop: 3, x: opacity, y: 0, now: now)
+    }
+    if mask & 16 != 0 {
+      hostSession.observeStyle(nodeId: nodeId, prop: 4, x: height, y: 0, now: now)
+    }
+    if immediate || (mask & 16 != 0) { sampleAndApply(now: now) }
   }
 
   static func detach(_ view: UIView) {
@@ -274,6 +303,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
 
   func close() {
     handoffScroll = nil
+    dragOriginCenter = nil
     setVisual(.identity, alpha: 1.0)
     hostSession.releaseTouches(ownedBy: self, cancelAt: max(lastTime, CACurrentMediaTime()))
     hostSession.unregister(self)
@@ -283,7 +313,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   @discardableResult
   fileprivate func sampleAndApply(now: Double) -> Bool {
     guard let raw = hostSession.raw, view != nil else { return false }
-    var vals = [Double](repeating: 0.0, count: 5)
+    var vals = [Double](repeating: 0.0, count: 6)
     let active = vals.withUnsafeMutableBufferPointer {
       exact_gesture_sample_transform(raw, nodeId, now, $0.baseAddress)
     }
@@ -292,6 +322,21 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       .rotated(by: CGFloat(vals[3] * .pi / 180.0))
       .scaledBy(x: CGFloat(vals[2]), y: CGFloat(vals[2]))
     setVisual(transform, alpha: CGFloat(min(1.0, max(0.0, vals[4]))))
+    if let view, vals[5].isFinite, vals[5] > 0 {
+      let h = CGFloat(vals[5])
+      let dh = h - view.bounds.size.height
+      if abs(dh) > 0.05 {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        view.bounds.size.height = h
+        view.center.y += dh * 0.5
+        if let paintLayer {
+          paintLayer.bounds.size.height = h
+          paintLayer.position.y += dh * 0.5
+        }
+        CATransaction.commit()
+      }
+    }
     return active
   }
 
@@ -341,8 +386,10 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       let winPt = touch.location(in: window)
       let rawPt: CGPoint
       if let view, let parent = view.superview {
+        if phase == 0 && dragOriginCenter == nil { dragOriginCenter = view.center }
+        let anchor = dragOriginCenter ?? view.center
         let p = touch.location(in: parent)
-        rawPt = CGPoint(x: p.x - view.center.x, y: p.y - view.center.y)
+        rawPt = CGPoint(x: p.x - anchor.x, y: p.y - anchor.y)
       } else {
         rawPt = winPt
       }
@@ -405,8 +452,9 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       applyState(nextState, phase: phase)
     }
     guard steppedAny else { return }
-    if phase >= 2 && !hostSession.hasActiveTouches(for: self) && state == .possible {
-      state = .failed
+    if phase >= 2 && !hostSession.hasActiveTouches(for: self) {
+      dragOriginCenter = nil
+      if state == .possible { state = .failed }
     }
     if state != .possible && state != .failed {
       if sampleAndApply(now: latestTime) { hostSession.setDisplayLink(true) }
@@ -444,6 +492,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   }
   override func reset() {
     handoffScroll = nil
+    dragOriginCenter = nil
     hostSession.releaseTouches(ownedBy: self, cancelAt: max(lastTime, CACurrentMediaTime()))
     super.reset()
   }

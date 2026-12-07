@@ -269,7 +269,7 @@ pub struct Session {
     sent_nodes: HashMap<u32, u32>,
     sent_children: HashMap<u32, Vec<u32>>,
     gesture_nodes: BTreeSet<u32>,
-    prev_gesture_styles: HashMap<u32, (u8, [u32; 5])>,
+    prev_gesture_styles: HashMap<u32, (u8, [u32; 6])>,
     #[cfg(exact_core_product)]
     test_id_cursor: Option<(u64, u64)>,
     #[cfg(exact_core_product)]
@@ -1404,7 +1404,6 @@ impl Session {
             }
         }
 
-        #[cfg(not(exact_core_product))]
         crate::gestures::encode_gesture_tail(
             &mut buf,
             whole,
@@ -1413,17 +1412,7 @@ impl Session {
             removed_gestures,
             &mut self.gesture_nodes,
             &mut self.prev_gesture_styles,
-            kernel,
-        );
-        #[cfg(exact_core_product)]
-        crate::gestures::encode_gesture_tail(
-            &mut buf,
-            whole,
-            removed,
-            gesture_updates,
-            removed_gestures,
-            &mut self.gesture_nodes,
-            &mut self.prev_gesture_styles,
+            &self.snapshot,
         );
 
         self.delta_buf = buf;

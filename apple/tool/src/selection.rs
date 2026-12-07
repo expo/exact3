@@ -740,6 +740,51 @@ fn has_heading(plan: &exact_plan::Plan, n: &exact_plan::NodesRow) -> bool {
             && u32::from(b.id) == exact_scene::UIKIT_HEADING_PROPERTY
     })
 }
+fn has_gesture(plan: &exact_plan::Plan, n: &exact_plan::NodesRow) -> bool {
+    n.bindings.iter().map(|id| plan.binding(id)).any(|b| {
+        b.kind == exact_plan::BindingKind::Prop
+            && b.id == exact_kernel::PropId::Dataset as u16
+            && pushes_str(plan, b.expr, "exact-gesture")
+    })
+}
+fn pushes_str(plan: &exact_plan::Plan, code: exact_plan::Code, target: &str) -> bool {
+    use exact_plan::{Opcode, Operand};
+    let bytes = &plan.code[code.offset as usize..(code.offset + code.len) as usize];
+    let mut at = 0;
+    while at < bytes.len() {
+        let Some(op) = Opcode::from_wire(bytes[at]) else {
+            return false;
+        };
+        at += 1;
+        for operand in op.operands() {
+            let width = match operand {
+                Operand::U8 | Operand::Enum(_) => 1,
+                Operand::U16 => 2,
+                Operand::U32 | Operand::Str | Operand::Idx(_) => 4,
+                Operand::F64 => 8,
+            };
+            if let (Operand::Str, Some(word)) = (operand, bytes.get(at..at + 4)) {
+                let text = plan.str(exact_plan::StrId(u32::from_le_bytes(
+                    word.try_into().unwrap(),
+                )));
+                if text == target {
+                    return true;
+                }
+            }
+            at = at.saturating_add(width);
+        }
+    }
+    false
+}
+fn gesture_carried_style(id: u32) -> bool {
+    id == exact_kernel::StyleId::Translate as u32
+        || id == exact_kernel::StyleId::TranslatePercent as u32
+        || id == exact_kernel::StyleId::TranslateZ as u32
+        || id == exact_kernel::StyleId::Scale as u32
+        || id == exact_kernel::StyleId::Rotate as u32
+        || id == exact_kernel::StyleId::RotateAxis as u32
+        || id == exact_kernel::StyleId::Opacity as u32
+}
 /// Translation styles select the styled measurement and presentation link.
 pub fn text_styles(plan: &exact_plan::Plan) -> bool {
     plan.nodes.iter().any(|n| {
@@ -758,6 +803,7 @@ pub fn style_refusals(plan: &exact_plan::Plan) -> Vec<(u32, &'static str)> {
         .enumerate()
         .filter(|(i, _)| !vectors.contains(&(*i as u32)))
         .flat_map(|(i, n)| {
+            let gesture = has_gesture(plan, &n);
             n.bindings
                 .iter()
                 .map(|id| plan.binding(id))
@@ -766,8 +812,9 @@ pub fn style_refusals(plan: &exact_plan::Plan) -> Vec<(u32, &'static str)> {
                     let (name, carried, heading_only, _) =
                         exact_scene_images::uikit_style(b.id.into())
                             .expect("a plan style has a kernel row");
-                    let carried =
-                        carried || exact_scene::uikit_style(b.id.into()).is_some_and(|r| r.1);
+                    let carried = carried
+                        || exact_scene::uikit_style(b.id.into()).is_some_and(|r| r.1)
+                        || (gesture && gesture_carried_style(b.id.into()));
                     (!carried && !(heading_only && has_heading(plan, &n)))
                         .then_some((i as u32, name))
                 })

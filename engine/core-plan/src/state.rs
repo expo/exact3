@@ -89,7 +89,8 @@ struct State {
     derives: Vec<Option<Derived>>,
     executable: BTreeMap<u32, alloc::rc::Rc<[Step]>>,
     actions: Vec<Vec<Step>>,
-    route_guards: Vec<(usize, Vec<Step>, usize)>,
+    route_guards: Vec<guards::RouteGuardSpec>,
+    settled_guard_resources: BTreeSet<usize>,
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
     last_turn_reset: bool,
@@ -141,6 +142,8 @@ pub type ActionError = exact_core::vm::action::ActionFault<ActionsId, EventError
 mod actions;
 mod columns;
 mod data;
+mod guards;
+pub use guards::TabGuardVerdict;
 pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;
@@ -263,43 +266,27 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map(|s| core::mem::take(&mut s.last_turn_reset))
             .unwrap_or(false)
     }
-    /// Evaluate synchronous `route_guards` against `router` across ALL retained tabs
-    /// (`LLP 1212.000` D4 restored-snapshot validation). Returns `true` iff every retained
-    /// tab's top route passes its declared guard.
-    pub fn guards_allow_all_tabs(&self, router: &exact_core_eval::routes::Router) -> bool {
+    /// Evaluate `route_guards` against `router` across ALL visits on ALL retained tabs
+    /// (`LLP 1212.000` D4, `LLP 1212.001` D1/D2).
+    pub fn check_guards_all_tabs(
+        &self,
+        router: &exact_core_eval::routes::Router,
+    ) -> TabGuardVerdict {
         let Some(state) = self.state.as_ref() else {
-            return true;
+            return TabGuardVerdict::Allow;
         };
-        if state.route_guards.is_empty() {
-            return true;
-        }
-        let changes = BTreeMap::new();
-        let mut scope = Image::<DATA>::new(state, &changes);
-        for tab in &router.tabs {
-            let Some(top) = tab.stack.last() else {
-                continue;
-            };
-            let Some(route_idx) = self
-                .plan
-                .routes
-                .iter()
-                .position(|r| self.plan.str(r.name) == top.name)
-            else {
-                continue;
-            };
-            for (g_route, steps, _) in &state.route_guards {
-                if *g_route == route_idx {
-                    let allowed = match eval(state.run, steps, &self.plan, &mut scope) {
-                        Ok(Value::Bool(b)) => b,
-                        _ => false,
-                    };
-                    if !allowed {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
+        let empty = BTreeMap::new();
+        guards::check_all_tabs::<DATA>(
+            &self.plan,
+            state,
+            &empty,
+            &state.settled_guard_resources,
+            router,
+        )
+    }
+    /// Whether synchronous `route_guards` allow every retained visit on every tab.
+    pub fn guards_allow_all_tabs(&self, router: &exact_core_eval::routes::Router) -> bool {
+        self.check_guards_all_tabs(router) == TabGuardVerdict::Allow
     }
     /// Update or clear a replaced image box's host-reported natural size in points.
     pub fn set_intrinsic_size(
@@ -1251,115 +1238,6 @@ fn admits(state: &State, plan: &Plan, writes: &BTreeMap<SlotsId, Value>) -> bool
     };
     (state.routes.as_ref().zip(state.router))
         .is_some_and(|(routes, link)| link.admits(plan, routes, value))
-}
-
-fn guard_redirect_url(
-    plan: &Plan,
-    top: &exact_core_eval::routes::Entry,
-    target_idx: usize,
-) -> String {
-    let target = &plan.routes[target_idx];
-    let mut url = plan.str(target.pattern).to_owned();
-    let accepts_next =
-        plan.route_params.iter().any(|rp| {
-            rp.route.0 as usize == target_idx && rp.is_query && plan.str(rp.name) == "next"
-        }) || plan.query_params.iter().any(|q| plan.str(q.name) == "next");
-    if accepts_next && !url.contains("next=") {
-        let sep = if url.contains('?') { '&' } else { '?' };
-        url.push(sep);
-        url.push_str("next=");
-        url.push_str(&exact_core_eval::routes::encode_uri_component(&top.url));
-    }
-    if !top.fragment.is_empty() && !url.contains('#') {
-        url.push('#');
-        url.push_str(&top.fragment);
-    }
-    url
-}
-
-fn evaluate_route_guard<const DATA: bool>(
-    plan: &Plan,
-    state: &State,
-    writes: &BTreeMap<SlotsId, Value>,
-    candidate: &Value,
-) -> Option<Value> {
-    if state.route_guards.is_empty() {
-        return None;
-    }
-    let routes = state.routes.as_ref()?;
-    let run = state.run?;
-    let router = routes.router(candidate)?;
-    let top = exact_core_eval::routes::top(&router)?;
-    let route_idx = routes
-        .table
-        .routes
-        .iter()
-        .position(|r| r.name == top.name)?;
-    let (_, steps, target_idx) = state
-        .route_guards
-        .iter()
-        .find(|(idx, _, _)| *idx == route_idx)?;
-    let changes: BTreeMap<usize, Value> = writes
-        .iter()
-        .map(|(id, val)| (id.0 as usize, val.clone()))
-        .collect();
-    let mut scope = Image::<DATA>::new(state, &changes);
-    let allowed = match run(steps, plan, &mut scope) {
-        Ok(Value::Bool(b)) => b,
-        Ok(_) => true,
-        Err(_) => false,
-    };
-    if allowed {
-        return None;
-    }
-    let target_url = guard_redirect_url(plan, top, *target_idx);
-    let (redirected, refusal) = exact_core_eval::routes::open(&routes.table, router, &target_url);
-    refusal.is_none().then(|| routes.value(&redirected))
-}
-
-fn enforce_boot_route_guards<const DATA: bool>(plan: &Plan, state: &mut State) {
-    if state.route_guards.is_empty() {
-        return;
-    }
-    let Some(router_slot) = plan.router else {
-        return;
-    };
-    let current = match state.graph.slots.get(router_slot.0 as usize) {
-        Some(slot) => slot.value.clone(),
-        None => return,
-    };
-    let empty = BTreeMap::new();
-    if let Some(redirected) = evaluate_route_guard::<DATA>(plan, state, &empty, &current) {
-        if let Some(slot) = state.graph.slots.get_mut(router_slot.0 as usize) {
-            slot.value = redirected;
-        }
-    }
-}
-
-fn enforce_turn_route_guards<const DATA: bool>(
-    plan: &Plan,
-    state: &State,
-    writes: &mut BTreeMap<SlotsId, Value>,
-) {
-    if state.route_guards.is_empty() {
-        return;
-    }
-    let Some(router_slot) = plan.router else {
-        return;
-    };
-    let candidate = match writes.get(&router_slot).or_else(|| {
-        state
-            .graph
-            .slots
-            .get(router_slot.0 as usize)
-            .map(|s| &s.value)
-    }) {
-        Some(v) => v.clone(),
-        None => return,
-    };
-    if let Some(redirected) = evaluate_route_guard::<DATA>(plan, state, writes, &candidate) {
-        writes.insert(router_slot, redirected);
-    }
 }
 
 pub(crate) mod delivered;

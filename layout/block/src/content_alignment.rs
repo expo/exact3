@@ -32,6 +32,10 @@ impl Alignment {
         }
     }
 
+    pub(super) fn is_active(&self) -> bool {
+        self.divisor.is_some()
+    }
+
     pub(super) fn begin(&mut self, free: U) -> bool {
         self.shift = self
             .divisor
@@ -45,7 +49,11 @@ impl Alignment {
             let offset = &mut f.children[self.child];
             offset.y = offset.y + dy;
             self.child += 1;
-        } else if let Some(entry) = f.pending_oof.get_mut(self.positioned) {
+        } else if let Some(entry) = f
+            .extras
+            .as_deref_mut()
+            .and_then(|ex| ex.pending_oof.get_mut(self.positioned))
+        {
             self.positioned += 1;
             entry.static_position.y = entry.static_position.y + dy;
             if let Some(cb) = &mut entry.containing_block {
@@ -63,7 +71,7 @@ impl Alignment {
             let bottom = f.overflow.y + f.overflow.height + dy;
             f.overflow.y = (f.overflow.y + dy).min(Z);
             f.overflow.height = bottom - f.overflow.y;
-            if let Some(scroll) = &mut f.scroll_content {
+            if let Some(scroll) = f.scroll_content_mut() {
                 scroll.shift_block(dy);
             }
             return true;
@@ -90,16 +98,19 @@ mod work_seed {
 
     impl SolverFrame for Twice {
         fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
+            let held = budget.remaining.saturating_sub(1);
+            budget.remaining -= held;
             let aligning = matches!(self.frame.flow.phase, Phase::AlignContent);
             if aligning && self.saved.is_none() {
-                self.saved = Some(self.frame.flow.alignment.clone());
+                self.saved = Some(self.frame.flow.extras().alignment.clone());
             }
             let step = self.frame.step(ctx, budget);
             if aligning && !matches!(self.frame.flow.phase, Phase::AlignContent) && !self.repeated {
                 self.repeated = true;
-                self.frame.flow.alignment = self.saved.take().unwrap();
+                self.frame.flow.extras().alignment = self.saved.take().unwrap();
                 self.frame.flow.phase = Phase::AlignContent;
             }
+            budget.remaining += held;
             step
         }
     }

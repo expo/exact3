@@ -60,6 +60,33 @@ public final class MainActivity extends android.app.Activity {{
 "
     );
     io(
+        fs::write(stage.join("MainActivity.java"), activity),
+        "write Android Activity",
+    )?;
+    compile_classes(
+        sdk,
+        stage,
+        label,
+        &manifest,
+        &["MainActivity.java"],
+        java,
+        MIN_SDK,
+    )
+}
+
+/// Links `manifest`, with `label` as the app's name, into `unsigned.apk`, and compiles the
+/// Java sources (`staged`, already in the stage, then `java`, copied beside them) into
+/// `classes.dex` for `min_api`.
+pub(crate) fn compile_classes(
+    sdk: &Sdk,
+    stage: &Path,
+    label: &str,
+    manifest: &str,
+    staged: &[&str],
+    java: &[PathBuf],
+    min_api: u32,
+) -> Result<()> {
+    io(
         fs::create_dir_all(stage.join("res/values")),
         "create Android resources directory",
     )?;
@@ -76,10 +103,6 @@ public final class MainActivity extends android.app.Activity {{
     io(
         fs::write(stage.join("AndroidManifest.xml"), manifest),
         "write Android manifest",
-    )?;
-    io(
-        fs::write(stage.join("MainActivity.java"), activity),
-        "write Android Activity",
     )?;
     run(
         sdk.command(&sdk.aapt2).current_dir(stage).args([
@@ -105,7 +128,7 @@ public final class MainActivity extends android.app.Activity {{
             ]),
         "link Android resources and manifest",
     )?;
-    let mut sources = vec!["MainActivity.java".to_string()];
+    let mut sources: Vec<String> = staged.iter().map(|source| source.to_string()).collect();
     for source in java {
         let name = source
             .file_name()
@@ -130,7 +153,7 @@ public final class MainActivity extends android.app.Activity {{
     run(
         sdk.command(&sdk.d8)
             .current_dir(stage)
-            .args(["--release", "--min-api", &MIN_SDK.to_string(), "--lib"])
+            .args(["--release", "--min-api", &min_api.to_string(), "--lib"])
             .arg(&sdk.jar)
             .args(["--output", "."])
             .args(&classes),

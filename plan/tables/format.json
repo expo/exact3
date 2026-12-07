@@ -1170,12 +1170,15 @@
     },
     {
       "name": "route_guards", "format_extension": true, "component_extension": true,
-      "_comment": "Synchronous two-state route guards (`when <pred> else redirect <target>`, LLP 1212 D1/D2/D4; omitted when empty).",
+      "_comment": "Route guards (`when <pred> else redirect <target>`, LLP 1212 D1/D2/D4, LLP 1212.001 D1/D2; omitted when empty).",
       "fields": [
         {"name": "route", "codec": "idx:routes"},
         {"name": "predicate", "codec": "code"},
         {"name": "redirect_to", "codec": "idx:routes"},
-        {"name": "slot_name", "codec": "str"}
+        {"name": "slot_name", "codec": "str"},
+        {"name": "resources", "codec": "str"},
+        {"name": "pending_component", "codec": "str"},
+        {"name": "hold_slot", "codec": "opt:slots"}
       ]
     },
     {

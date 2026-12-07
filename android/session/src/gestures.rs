@@ -159,9 +159,9 @@ impl AndroidGestureSession {
         self.runtime.primary_gesture_id(pid)
     }
 
-    /// Advances the session's `Engine` to `now_s` and samples `[tx, ty, scale, rotate_deg, opacity]`
-    /// for `node`, returning `true` while a hold or spring animation is still active.
-    pub fn sample_transform(&mut self, node: u64, now_s: f64) -> ([f64; 5], bool) {
+    /// Advances the session's `Engine` to `now_s` and samples `[tx, ty, scale, rotate_deg, opacity, height]`
+    /// (`height` is `NaN` unless `node` runs a `Property::Height` program), returning `true` while active.
+    pub fn sample_transform(&mut self, node: u64, now_s: f64) -> ([f64; 6], bool) {
         let t = now_s.max(self.engine.now());
         let _ = self.engine.advance(t);
         let _ = self.engine.frame();
@@ -181,9 +181,16 @@ impl AndroidGestureSession {
             .engine
             .value(node, Property::Opacity)
             .unwrap_or(Value::new(1.0, 0.0));
+        let h = if self.runtime.height_program_nodes().contains(&node) {
+            self.engine
+                .value(node, Property::Height)
+                .map_or(f64::NAN, |v| v.x)
+        } else {
+            f64::NAN
+        };
         let active = self.engine.settle_time().is_some()
             || Property::ALL.iter().any(|p| self.engine.is_held(node, *p));
-        ([tr.x, tr.y, sc.x, rot.x, op.x], active)
+        ([tr.x, tr.y, sc.x, rot.x, op.x, h], active)
     }
 
     /// Returns `(min_detent, max_detent)` when `node` declares a vertical `scroll=handoff` detent sheet.
@@ -262,6 +269,9 @@ impl AndroidGestureSession {
         value: Value,
         now_s: f64,
     ) -> bool {
+        if property == Property::Height && !self.runtime.height_program_nodes().contains(&node) {
+            return false;
+        }
         if self.engine.is_held(node, property) || self.engine.target(node, property) == Some(value)
         {
             return false;

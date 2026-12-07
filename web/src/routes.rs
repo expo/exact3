@@ -1054,7 +1054,6 @@ pub(crate) fn session(
     let redo = plan.routes.len() > 1 || fallback || parameterized || !plan.query_params.is_empty();
     // The development route door can invoke these operations without an authored call.
     let [mut back, mut replace, mut select, mut reset] = [plan.facts.development; 4];
-    let mut authored_reset = false;
     let mut authored_shorten = false;
     let shrinking = [
         Stdlib::Back,
@@ -1067,15 +1066,7 @@ pub(crate) fn session(
     let router = plan.router.map(|id| u64::from(id.0));
     let (mut saved_router, mut router_store) = (false, false);
     plan.each_code(&mut |code| {
-        if back
-            && replace
-            && select
-            && reset
-            && authored_reset
-            && authored_shorten
-            && saved_router
-            && router_store
-        {
+        if back && replace && select && reset && authored_shorten && saved_router && router_store {
             return;
         }
         let instructions = exact_runner::vm::instructions(plan.code(code))
@@ -1086,9 +1077,7 @@ pub(crate) fn session(
                 back |= op.args[0] == Stdlib::Back as u64;
                 replace |= op.args[0] == Stdlib::Replace as u64;
                 select |= op.args[0] == Stdlib::Select as u64;
-                let is_reset = op.args[0] == Stdlib::Reset as u64;
-                reset |= is_reset;
-                authored_reset |= is_reset;
+                reset |= op.args[0] == Stdlib::Reset as u64;
                 authored_shorten |= shrinking.contains(&op.args[0]);
             }
         }
@@ -1130,6 +1119,7 @@ pub(crate) fn session(
         source = checked_route_hooks(source, &[(HEADING_CHILD, recurse)])?;
     }
     let continuation = crate::regions::eligible(plan);
+    let source = select_template(&source, "embed", false);
     let source = select_template(&source, "cold-continuation", continuation);
     let source = select_template(&source, "continuation", has_continuation);
     let source = select_template(&source, "startup", startup);
@@ -1152,9 +1142,7 @@ pub(crate) fn session(
     let source = select_template(&source, "id-queries", has_id_queries);
     let has_guards = !plan.route_guards.is_empty();
     let source = select_template(&source, "guards", has_guards);
-    let source = select_template(&source, "auth-fence", has_guards || authored_reset);
-    let source = select_template(&source, "embed", false);
-    let source = select_template(&source, "split-push", !plan.route_splits.is_empty());
+    let source = select_template(&source, "auth-fence", has_guards);
     let has_modal = plan
         .routes
         .iter()
@@ -1196,6 +1184,7 @@ pub(crate) fn session(
     let version = private.then_some(SAVED_PATH_RULE_VERSION);
     let key = json!([routes, query, expanded, version]);
     let source = kept::session(plan, &source, key, plan.facts.development)?;
+    let source = select_template(&source, "split-push", !plan.route_splits.is_empty());
     let source = select_template(&source, "redo", redo);
     let source = select_template(&source, "saved-router", redo && saved_router);
     let source = select_template(&source, "stamp-skip", !slots.is_empty());

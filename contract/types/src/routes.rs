@@ -1,6 +1,7 @@
 //! @ref LLP 1038 D2/D3 — one checked table, four positional shapes, encoded paths.
 
 use super::*;
+use std::collections::BTreeSet;
 
 /// The router's table of the routes the author declared, unchecked: what a
 /// location is matched against at run time (`Table::matches`), so what a
@@ -92,7 +93,39 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             routes.rows.get(e.route).map_or(routes.span, |r| r.span),
         );
     }
-    // Validate optional `shell=<Component>` header attribute (`LLP 1209` D2).
+    let check_pure_component = |attr_name: &str,
+                                err_id: &'static str,
+                                context: &str,
+                                field: &contract_syntax::Attr|
+     -> Result<(), TypeError> {
+        let Expr::Ident(comp_name, _) = &field.value else {
+            return err(
+                err_id,
+                format!("`{attr_name}=` on {context} must name a component"),
+                field.span,
+            );
+        };
+        let Some(comp) = file.components.iter().find(|c| c.name == *comp_name) else {
+            return err(
+                err_id,
+                format!("`{attr_name}=` on {context} names unknown component `{comp_name}`"),
+                field.span,
+            );
+        };
+        let has_required_prop = !comp.props.is_empty();
+        let has_effects = !comp.resources.is_empty() || !comp.mutations.is_empty();
+        if has_required_prop || has_effects {
+            return err(
+                err_id,
+                format!(
+                    "`{attr_name}=` component `{comp_name}` on {context} must be a pure view with no required props, resources, or mutations"
+                ),
+                field.span,
+            );
+        }
+        Ok(())
+    };
+    // Validate optional `shell=<Component>` and `pending=<Component>` header attributes.
     for field in &routes.fields {
         if field.name == "shell" {
             let Expr::Ident(comp_name, _) = &field.value else {
@@ -109,6 +142,8 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                     field.span,
                 );
             }
+        } else if field.name == "pending" {
+            check_pure_component("pending", "route-guard-pending-pure", "`routes`", field)?;
         }
     }
     let check_enum = |kind: &contract_syntax::RouteParamKindAst,
@@ -239,39 +274,12 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                         min_width = n as u32;
                     }
                     "empty" => {
-                        let Expr::Ident(comp_name, _) = &field.value else {
-                            return err(
-                                "route-split-empty",
-                                format!(
-                                    "`empty=` on split route `{}` must name a component",
-                                    row.name
-                                ),
-                                field.span,
-                            );
-                        };
-                        let Some(comp) = file.components.iter().find(|c| c.name == *comp_name)
-                        else {
-                            return err(
-                                "route-split-empty",
-                                format!(
-                                    "`empty=` on split route `{}` names unknown component `{comp_name}`",
-                                    row.name
-                                ),
-                                field.span,
-                            );
-                        };
-                        let has_required_prop = !comp.props.is_empty();
-                        let has_effects = !comp.resources.is_empty() || !comp.mutations.is_empty();
-                        if has_required_prop || has_effects {
-                            return err(
-                                "route-split-empty",
-                                format!(
-                                    "`empty=` component `{comp_name}` on split route `{}` must be a pure view with no required props, resources, or mutations",
-                                    row.name
-                                ),
-                                field.span,
-                            );
-                        }
+                        check_pure_component(
+                            "empty",
+                            "route-split-empty",
+                            &format!("split route `{}`", row.name),
+                            field,
+                        )?;
                     }
                     _ => {}
                 }
@@ -314,6 +322,14 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             }
         }
         for field in &row.fields {
+            if field.name == "pending" {
+                check_pure_component(
+                    "pending",
+                    "route-guard-pending-pure",
+                    &format!("route `{}`", row.name),
+                    field,
+                )?;
+            }
             if field.name == "window" {
                 let valid = matches!(
                     &field.value,
@@ -351,11 +367,11 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                 .insert((row.name.clone(), qp.name.clone()), qp.kind.clone());
         }
         if let Some(guard) = &row.guard {
-            if !routes
+            let Some(target) = routes
                 .rows
                 .iter()
-                .any(|r| !r.notfound && r.name == guard.redirect_to)
-            {
+                .find(|r| !r.notfound && r.name == guard.redirect_to)
+            else {
                 return err(
                     "route-guard-target",
                     format!(
@@ -364,7 +380,98 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                     ),
                     guard.span,
                 );
+            };
+            let has_path_param = !target.path_params.is_empty()
+                || target.pattern.split('/').any(|s| s.starts_with(':'));
+            let has_required_query = target
+                .query_params
+                .iter()
+                .any(|q| q.default_value.is_none());
+            if has_path_param || has_required_query {
+                return err(
+                    "route-guard-target-params",
+                    format!(
+                        "guard on route `{}` cannot redirect to `{}` because target routes may not require path or query parameters",
+                        row.name, target.name
+                    ),
+                    guard.span,
+                );
             }
+        }
+    }
+    // Propagate parent guards onto nested descendants, verify acyclicity (DAG),
+    // and refuse `render=build` / `render=cached` on guarded routes (`LLP 1212.001` D1).
+    let mut expanded_edges: Vec<Vec<(usize, Span)>> = vec![Vec::new(); routes.rows.len()];
+    for (row_idx, row) in routes.rows.iter().enumerate() {
+        let mut chain = Vec::new();
+        let mut cur = Some(row_idx);
+        while let Some(ci) = cur {
+            chain.push(ci);
+            cur = routes.rows[ci].parent;
+        }
+        chain.reverse();
+        for ci in chain {
+            if let Some(g) = &routes.rows[ci].guard {
+                if let Some(target_idx) = routes
+                    .rows
+                    .iter()
+                    .position(|r| !r.notfound && r.name == g.redirect_to)
+                {
+                    if !expanded_edges[row_idx]
+                        .iter()
+                        .any(|(t, _)| *t == target_idx)
+                    {
+                        expanded_edges[row_idx].push((target_idx, g.span));
+                    }
+                }
+            }
+        }
+        if !expanded_edges[row_idx].is_empty() {
+            for field in &row.fields {
+                if field.name == "render"
+                    && matches!(&field.value, Expr::Ident(w, _) if matches!(w.as_str(), "build" | "cached"))
+                {
+                    return err(
+                        "route-guard-static-render",
+                        format!(
+                            "guarded route `{}` cannot use `render=build` or `render=cached` (P13)",
+                            row.name
+                        ),
+                        field.span,
+                    );
+                }
+            }
+        }
+    }
+    let mut color = vec![0u8; routes.rows.len()];
+    fn guard_dfs(
+        u: usize,
+        edges: &[Vec<(usize, Span)>],
+        rows: &[contract_syntax::RouteDecl],
+        color: &mut [u8],
+    ) -> Result<(), TypeError> {
+        color[u] = 1;
+        for &(v, span) in &edges[u] {
+            if color[v] == 1 {
+                return err(
+                    "route-guard-cycle",
+                    format!(
+                        "route guard redirect cycle involving `{}` -> `{}`",
+                        rows[u].name, rows[v].name
+                    ),
+                    span,
+                );
+            }
+            if color[v] == 0 {
+                guard_dfs(v, edges, rows, color)?;
+            }
+        }
+        color[u] = 2;
+        Ok(())
+    }
+    for i in 0..routes.rows.len() {
+        if color[i] == 0 && !expanded_edges[i].is_empty() {
+            guard_dfs(i, &expanded_edges, &routes.rows, &mut color)?;
         }
     }
     // Validate static acyclic single-hop redirect rows (`LLP 1209` D1/D2).
@@ -1163,9 +1270,96 @@ pub fn query_calls(file: &File) -> Vec<&Expr> {
         .collect()
 }
 
+/// Type-check every route guard expression in the root-only environment and
+/// enforce `route-guard-resource-shape` (`LLP 1212.001` D1/D2).
+pub(super) fn check_route_guards(file: &File, scope: &Scope, types: &Types, sink: &mut Sink) {
+    let Some(routes) = &file.routes else {
+        return;
+    };
+    let Some(root) = file.components.first() else {
+        return;
+    };
+    let mut root_allowed: BTreeSet<&str> = BTreeSet::new();
+    root_allowed.insert(routes.slot.as_str());
+    for s in &root.states {
+        root_allowed.insert(s.name.as_str());
+    }
+    for d in &root.derives {
+        root_allowed.insert(d.name.as_str());
+    }
+    for r in &root.resources {
+        root_allowed.insert(r.name.as_str());
+    }
+    for s in &file.shapes {
+        root_allowed.insert(s.name.as_str());
+    }
+    for e in &file.enums {
+        root_allowed.insert(e.name.as_str());
+    }
+    for row in &routes.rows {
+        let Some(guard) = &row.guard else {
+            continue;
+        };
+        let mut bound = BTreeSet::new();
+        let mut idents = BTreeSet::new();
+        contract_syntax::inline::routes::collect_expr_idents(
+            &guard.condition,
+            &mut bound,
+            &mut idents,
+        );
+        let mut scope_err = false;
+        for name in &idents {
+            if !root_allowed.contains(name.as_str()) {
+                sink.errors.push(TypeError {
+                    id: "type-route-guard-scope",
+                    message: format!(
+                        "guard on route `{}` references `{name}`, which is not a root state, derive, or resource",
+                        row.name
+                    ),
+                    span: guard.span,
+                });
+                scope_err = true;
+            }
+        }
+        if !scope_err {
+            match infer(&guard.condition, scope, &types.shapes) {
+                Ok(Ty::Bool) => {}
+                Ok(other) => {
+                    sink.errors.push(TypeError {
+                        id: "type-route-guard-bool",
+                        message: format!(
+                            "guard condition on route `{}` must have type `bool`, got `{other:?}`",
+                            row.name
+                        ),
+                        span: guard.span,
+                    });
+                }
+                Err(e) => sink.errors.push(e),
+            }
+        }
+        let guard_res =
+            contract_syntax::inline::routes::guard_root_resources(file, &guard.condition);
+        for rname in guard_res {
+            if let Some(res) = root.resources.iter().find(|r| r.name == rname) {
+                if res.gate.is_some() || res.each.is_some() || !res.args.is_empty() {
+                    sink.errors.push(TypeError {
+                        id: "route-guard-resource-shape",
+                        message: format!(
+                            "guard on route `{}` reads resource `{rname}`, which must be an ungated, non-`each`, zero-argument root resource",
+                            row.name
+                        ),
+                        span: guard.span,
+                    });
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod query_tests {
     use super::*;
+    use std::collections::BTreeSet;
     #[test]
     fn app_corpus_and_reference_query_names_are_literals() {
         fn collect(path: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {

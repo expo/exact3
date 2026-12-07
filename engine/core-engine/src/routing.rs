@@ -351,11 +351,49 @@ where
         Verdict::Accepted
     }
 
-    /// Replace the router with a validated restored snapshot (`LLP 1212.000` D4).
+    /// Replace the router with a validated restored snapshot (`LLP 1212.000` D4,
+    /// `LLP 1212.001` D2). When `force_hold` is true, forces a `set_route` turn even
+    /// if the restored router equals the current one so Phase 2 guard evaluation seats
+    /// `@route_hold = true` atomically.
     #[cfg(not(exact_core_no_std))]
-    pub(super) fn apply_restored_router(&mut self, router: exact_route::Router) -> Verdict {
+    pub(super) fn apply_restored_router(
+        &mut self,
+        router: exact_route::Router,
+        force_hold: bool,
+    ) -> Verdict {
         let mut writes = Vec::new();
-        let verdict = self.navigate(|_, _, _, _| router, &mut writes);
+        let verdict = if force_hold && ROUTES {
+            let sample = self.clock.as_mut().map(|clock| clock());
+            let session = self.session.as_mut().expect("open document");
+            let Some((routes, _)) = session.route() else {
+                return Verdict::CommitRefused;
+            };
+            let value = routes.value(&router);
+            if session.set_route(value, sample).is_err() {
+                Verdict::CommitRefused
+            } else {
+                let slot = self.plan.router.unwrap();
+                writes.push(journal::write(
+                    &self.plan,
+                    slot,
+                    session.slot(slot).unwrap(),
+                ));
+                reproject::<DATA, ROUTES, SELECT>(
+                    &self.plan,
+                    session,
+                    self.viewport,
+                    self.dual_screen,
+                    &mut self.url,
+                    &mut self.entries,
+                    &self.covered,
+                );
+                self.publication.changed(true);
+                self.sync_window_target();
+                Verdict::Accepted
+            }
+        } else {
+            self.navigate(|_, _, _, _| router, &mut writes)
+        };
         self.record(Cause::Open(self.url.clone()), verdict, writes);
         verdict
     }

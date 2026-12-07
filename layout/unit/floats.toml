@@ -35,9 +35,9 @@ reason = "The named conversions. LayoutUnit::from_f32, from_f64 and saturating_f
 "from_f32" = "named 2, local 1, call 2"
 "from_f64" = "named 1, local 1, call 1"
 "percent_px" = "named 3, local 1, arithmetic 1, call 2"
-"quantize" = "named 2, local 3, arithmetic 1, cast 1, call 6"
+"quantize" = "named 4, local 3, arithmetic 1, comparison 2, cast 1, call 8"
 "resolve_percent" = "named 1, local 1, call 2"
-"saturating_from_f64" = "named 1, local 1, call 1"
+"saturating_from_f64" = "named 2, local 1, arithmetic 1, cast 1, call 3"
 "to_f64" = "named 3, arithmetic 1, call 2"
 
 ["layout/unit/src/distribution.rs"]
@@ -52,7 +52,7 @@ reason = "A flex factor is clamped to its domain and becomes an integer multiple
 ["layout/api/src/percentage.rs"]
 class = "conversion"
 reason = "An authored decimal percentage of a typed basis: raw_units is exact to the remainder of one integer division, sum_against multiplies by a count before that division and returns the whole units with the fraction left, and fraction is the nearest binary fraction, for bounds that need no exact units."
-"fraction" = "named 3, arithmetic 1, cast 1, call 1, constant 1"
+"fraction" = "named 4, local 1, arithmetic 1, cast 1, call 1, constant 1"
 "raw_units" = "named 7, arithmetic 3, cast 5, call 2, constant 3"
 "sum_against" = "named 3, arithmetic 1, cast 2, constant 2"
 
@@ -95,10 +95,20 @@ reason = "Computed style holds authored pixels, binary fractions, flex factors, 
 "has_nan" = "local 2, call 3, field 2"
 "insert" = "named 1, call 1, constant 1, field 2"
 "is_percentage_in" = "comparison 1, constant 1, field 1"
+"is_zero_px" = "local 1, call 1"
 "reads_basis" = "comparison 1, constant 1, field 1"
 "resolve" = "local 2, call 4, field 2"
-"resolve_length" = "named 1, local 4, call 7, field 2"
 "set_text_style" = "call 1, field 1"
+
+["layout/api/src/style/resolve.rs"]
+class = "style"
+reason = "Length resolution turns authored pixels, binary percentages, and calc results into layout units once, toward zero (LLP 1186 §1.1)."
+"resolve_length" = "named 1, local 2, call 3"
+"resolve_length_slow" = "named 1, local 4, call 7, field 2"
+"resolve_nonneg_edges" = "named 5, local 4, call 14"
+"resolve_nonneg_one" = "named 1, local 2, call 3"
+"resolve_signed_edges" = "named 5, local 4, call 14"
+"resolve_signed_one" = "named 1, local 2, call 3"
 
 ["layout/api/src/ratio.rs"]
 class = "style"
@@ -120,12 +130,15 @@ reason = "A host block's offer is written into the root's computed style, which 
 class = "host"
 reason = "A host's measurement states its ratio as a float. A ratio equal to the quotient of the measured dimensions transfers by those dimensions exactly; any other transfers in f64 and is truncated once, as a font-relative block's ems times its font size are."
 "LeafMetrics" = "stored 1"
-"answer" = "local 3, call 14, field 1"
+"answer" = "call 1, field 1"
+"answer_complex" = "local 3, call 14, field 1"
 "eq" = "call 1, field 2"
 "fmt" = "field 1"
 "measure" = "local 1, call 3, field 1"
+"measure_leaf_cached" = "call 1, field 1"
 "ratio_components" = "named 1, local 1, arithmetic 1, comparison 1, call 2"
-"read" = "named 2, local 1, arithmetic 1, call 5, field 1"
+"read_em_block" = "named 2, local 1, arithmetic 1, call 5, field 1"
+"record_memo" = "call 1, field 1"
 "transfer_natural" = "named 1, local 2, arithmetic 2, call 2"
 "valid" = "local 1, comparison 1, call 2, constant 1, field 1"
 
@@ -184,7 +197,7 @@ reason = "Each operand of a share is formed as the pinned browser forms it (LLP 
 "factor" = "named 4, local 1, comparison 1, call 2, constant 3"
 "fmt" = "field 2"
 "new" = "constant 4"
-"next" = "named 3, local 3, arithmetic 2, comparison 1, cast 2, call 1, constant 1"
+"next" = "named 4, local 3, arithmetic 2, comparison 1, cast 2, call 1, constant 1"
 "round" = "constant 2, field 2"
 "step" = "named 2, local 1, arithmetic 4, comparison 2, cast 2, call 3, constant 2, field 12"
 
@@ -290,9 +303,42 @@ reason = "The flex factors are copied from computed style into the item that dis
 
 ["layout/flex/src/layout.rs"]
 class = "distribution"
-reason = "An item shrink factor is tested against zero before its minimum is asked for, and the sum of the grow factors through an item is copied to its target."
+reason = "An item's flex factors are tested against zero and one before measuring, and the sum of the grow factors through an item is copied to its target."
 "add_to_line" = "field 2"
-"step" = "comparison 1, constant 1, field 1"
+"measure_base" = "comparison 2, constant 2, field 2"
+"step" = "comparison 4, constant 4, field 4"
+
+["layout/flex/src/simple_inline.rs"]
+class = "distribution"
+reason = "The inline flex fast path reads flex factors from computed style, widens them via factor (layout/flex/src/distribution.rs) in CSS order in binary64, and passes the running sum to PhaseShares."
+"solve_simple_flex_items" = "local 1, arithmetic 1, comparison 8, call 3, constant 8, field 17"
+
+["layout/flex/src/simple_inline/support.rs"]
+class = "distribution"
+reason = "Inline flex support stores item flex factors from computed style, tests grow and shrink against zero and one, and runs the CSS Flexbox §9.7 freeze loop in binary64 matching distribution::Resolution."
+"EMPTY" = "constant 3"
+"SimpleItem" = "stored 3"
+"SimpleLine" = "stored 1"
+"child_is_simple_inner" = "comparison 3, constant 3, field 3"
+"default" = "call 1"
+"nested_child_unsolvable" = "comparison 1, constant 1, field 1"
+"resolve_line_flex" = "named 5, local 7, arithmetic 5, comparison 3, cast 2, call 7, constant 5, field 9"
+"validate_flex_children" = "comparison 2, constant 2, field 2"
+
+["layout/grid/src/simple_inline/support.rs"]
+class = "distribution"
+reason = "Exact intrinsic inline sizing tests a flex child's grow and shrink factors against zero to check whether it participates as an inflexible item."
+"exact_intrinsic_inline" = "comparison 2, constant 2, field 2"
+
+["layout/api/src/job/cold.rs"]
+class = "style"
+reason = "Root space normalization checks whether an authored pixel width is finite and non-negative before normalizing the root available width."
+"normalize_root_space" = "local 1, comparison 1, call 1, constant 1"
+
+["layout/flex/src/layout/cold.rs"]
+class = "distribution"
+reason = "An item's shrink factor is tested against zero before asking for its automatic minimum."
+"step_cold_loop" = "comparison 1, constant 1, field 1"
 
 ["layout/api/src/lines.rs"]
 class = "advance"

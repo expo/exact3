@@ -4,12 +4,15 @@ use crate::incremental::finished;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::*;
+mod cold;
 mod shaping;
 use crate::no_std_collections::HashMap;
 use alloc::{
     collections::{BTreeMap, LinkedList, VecDeque},
     rc::Rc,
 };
+pub use cold::ColdContext;
+use cold::InlineOutcome;
 use core::cell::RefCell;
 pub(crate) use shaping::ShapeStore;
 
@@ -175,8 +178,17 @@ pub struct Question {
 }
 pub type SolverFactory = fn(NodeKey, &QuestionKind) -> Result<Box<dyn SolverFrame>, LayoutRefusal>;
 type LeafFrameFactory = fn(&QuestionKind, Option<Rc<dyn MeasureLeaf>>) -> Box<dyn SolverFrame>;
+type LeafInlineAnswer = fn(
+    &QuestionKind,
+    Option<&dyn MeasureLeaf>,
+    &StepContext<'_>,
+    Epoch,
+    &mut Pages<LeafMemo>,
+    &mut Budget,
+) -> Result<FrameAnswer, LayoutRefusal>;
 struct LeafFactory {
     frame: LeafFrameFactory,
+    answer: LeafInlineAnswer,
     apply_offer: fn(&dyn LayoutTree, NodeKey, &mut ConstraintSpace) -> Result<(), LayoutRefusal>,
 }
 type ConfiguredFactory = dyn Fn(&Question) -> Option<Result<Box<dyn SolverFrame>, LayoutRefusal>>;
@@ -193,6 +205,13 @@ pub struct SolverRegistry {
     leaf: Option<&'static LeafFactory>,
 }
 impl SolverRegistry {
+    pub(crate) fn is_default(&self) -> bool {
+        self.configured.is_none()
+    }
+    #[inline]
+    pub(crate) fn has_leaf_factory(&self) -> bool {
+        self.leaf.is_some()
+    }
     pub fn new(block: SolverFactory) -> Self {
         Self {
             block,
@@ -219,27 +238,12 @@ impl SolverRegistry {
     pub fn register_measured_leaves(&mut self) {
         self.leaf = Some(&LeafFactory {
             frame: crate::leaf::frame,
+            answer: crate::leaf::answer_inline,
             apply_offer: crate::leaf::apply_block_offer,
         });
     }
 
-    fn frame(
-        &self,
-        tree: &impl LayoutTree,
-        question: &Question,
-    ) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
-        // A tree that never held a measured leaf has no table to consult. A leaf
-        // answers block, flex and grid questions; any other goes to its solver.
-        if tree.has_leaf_storage()
-            && matches!(question.solver, Solver::Block | Solver::Flex | Solver::Grid)
-        {
-            if let Some(source) = tree.leaf_source(question.node) {
-                let create = self
-                    .leaf
-                    .ok_or(LayoutRefusal::UnlinkedSolver("measured leaf"))?;
-                return Ok((create.frame)(&question.kind, source.cloned()));
-            }
-        }
+    fn frame_non_leaf(&self, question: &Question) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
         if let Some(result) = self
             .configured
             .as_ref()
@@ -280,6 +284,41 @@ pub trait SolverFrame {
     /// Prepare a run from that layout under the same constraint space.
     fn resume(&mut self, _: &SavedChildren<'_>) -> bool {
         false
+    }
+    /// Release arena references and trim oversized scratch buffers before entering
+    /// the current layout's reusable frame pool.
+    fn prepare_for_pool(&mut self) -> bool {
+        false
+    }
+    /// Reinitialize a pooled frame for a new node and question, reusing its heap
+    /// allocation and scratch vectors.
+    fn recycle(&mut self, _node: NodeKey, _kind: &QuestionKind) -> bool {
+        false
+    }
+    /// Answers a simple empty box inline without popping or resetting the pooled frame.
+    fn try_answer_inline(
+        &self,
+        _kind: &QuestionKind,
+        _ctx: &StepContext<'_>,
+        _budget: &mut Budget,
+    ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
+        None
+    }
+    /// True only for built-in solvers whose box semantics match synchronous
+    /// inline child evaluation; custom and reference frames return `false`.
+    fn allows_cold_inline_dispatch(&self) -> bool {
+        false
+    }
+    /// Synchronous fast-path for simple containers when per-child
+    /// incremental observations are not being recorded.
+    fn try_answer_cold_inline(
+        &self,
+        _kind: &QuestionKind,
+        _ctx: &StepContext<'_>,
+        _cold: &mut ColdContext<'_>,
+        _budget: &mut Budget,
+    ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
+        None
     }
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep;
 }
@@ -347,15 +386,25 @@ pub(crate) struct Posting {
 
 type RetiredWork = Rc<RefCell<LinkedList<Box<Work>>>>;
 
+const MAX_POOLED_FRAMES: usize = 4;
+
 #[derive(Default)]
 pub(crate) struct Work {
     pub(crate) release: Option<RetiredWork>,
     pub(crate) stack: Vec<ActiveFrame>,
+    pub(crate) frame_pool: [Vec<Box<dyn SolverFrame>>; 3],
     pub(crate) answer: Option<Answer>,
+    pub(crate) answer_proof: Option<HeightProof>,
+    pub(crate) pending_ask: Option<Question>,
+    pub(crate) root_cold: Option<QuestionKind>,
     pub(crate) diff: Option<Box<ReceiptDiffJob>>,
     pub(crate) root: Option<FragmentId>,
     pub(crate) preserve_layout_root: bool,
     pub(crate) record_observations: bool,
+    pub(crate) warm_same_space: bool,
+    pub(crate) used_cold: bool,
+    pub(crate) builtin_solvers: [u8; 3],
+    pub(crate) dirty_prev: Vec<(NodeKey, FragmentId)>,
     /// What the box of the frame on top saved, while it is read: that frame waits. Only
     /// a solver that resumes knows its type.
     pub(crate) resuming: core::cell::Cell<Option<Box<dyn core::any::Any>>>,
@@ -389,12 +438,46 @@ impl Drop for Work {
     }
 }
 impl Work {
+    #[inline]
+    pub(crate) fn pool_slot(solver: Solver) -> Option<usize> {
+        match solver {
+            Solver::Block => Some(0),
+            Solver::Flex => Some(1),
+            Solver::Grid => Some(2),
+            _ => None,
+        }
+    }
+    #[inline]
+    pub(crate) fn pop_pooled_frame(
+        &mut self,
+        solver: Solver,
+        node: NodeKey,
+        kind: &QuestionKind,
+    ) -> Option<Box<dyn SolverFrame>> {
+        let slot = Self::pool_slot(solver)?;
+        let mut frame = self.frame_pool[slot].pop()?;
+        if frame.recycle(node, kind) {
+            Some(frame)
+        } else {
+            None
+        }
+    }
+    #[inline]
+    pub(crate) fn recycle_frame(&mut self, solver: Solver, mut frame: Box<dyn SolverFrame>) {
+        if let Some(slot) = Self::pool_slot(solver) {
+            if self.frame_pool[slot].len() < MAX_POOLED_FRAMES && frame.prepare_for_pool() {
+                self.frame_pool[slot].push(frame);
+            }
+        }
+    }
     pub(crate) fn clear_answer(&mut self, arena: &FragmentArena) {
+        self.answer_proof = None;
         if let Some(Ok(FrameAnswer::Layout(id))) = self.answer.take() {
             arena.release(id)
         }
     }
     fn retire_one(&mut self, arena: &FragmentArena) -> bool {
+        self.pending_ask = None;
         if let Some(posting) = self.posting.take() {
             posting.close(arena);
         }
@@ -466,21 +549,23 @@ pub(crate) struct JobState {
     pub(crate) generation: u64,
     pub(crate) serial: u64,
     pub(crate) arena: FragmentArena,
-    /// A box's answers and what its parent asked it are held apart from their tables,
-    /// whose spare room is then a pointer wide.
-    pub(crate) caches: crate::pages::Pages<Box<NodeCache>>,
+    pub(crate) caches: crate::pages::Pages<NodeCache>,
+    pub(crate) leaf_memos: crate::pages::Pages<LeafMemo>,
     pub(crate) accepted_roots: Pages<(SpaceId, Solver, FragmentId)>,
     pub(crate) patched_live: crate::receipt::PatchedLive,
     /// For each node above a patched boundary, how many lie below it.
     pub(crate) patched_above: Pages<u32>,
+    pub(crate) any_patched_descendant: bool,
     pub(crate) txn: crate::incremental::TxnState,
     pub(crate) bookmarks: crate::incremental::Bookmarks,
     pub(crate) pass_serial: u64,
     pub(crate) last_root_run_serial: u64,
     pub(crate) current: Option<Box<Work>>,
+    pub(crate) spare_work: Option<Box<Work>>,
     pub(crate) retired: RetiredWork,
     pub(crate) reclaim_next: bool,
     pub(crate) accepted: Option<FragmentId>,
+    pub(crate) last_layout_used_cold: bool,
     pub(crate) cancellations: u32,
     pub(crate) shaping: Option<Box<dyn ShapeStore>>,
 }
@@ -554,7 +639,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             kind: QuestionKind::Layout(space),
         };
         if applied {
-            self.ask(&mut work, root)?;
+            self.ask(&mut work, root, None)?;
         } else {
             let root = Some(root);
             work.batch = Some(Box::new(Batch { left, root }));
@@ -565,7 +650,16 @@ impl<T: LayoutTree> LayoutJob<T> {
     /// The epoch `node` is asked at. A boundary that held below `node` left every
     /// answer cached for it, at any space, holding what the boundary replaced: the first
     /// question after that retires them all by advancing the node's own epoch.
+    #[inline]
     fn retire_patched(&mut self, node: NodeKey) -> Epoch {
+        if !self.state.any_patched_descendant {
+            return self.tree.epoch(node);
+        }
+        self.retire_patched_slow(node)
+    }
+
+    #[inline(never)]
+    fn retire_patched_slow(&mut self, node: NodeKey) -> Epoch {
         let patched = self.state.caches.observation(&node);
         if patched.is_some_and(|o| o.has_patched_descendant) {
             self.save_observed_for_txn(node);
@@ -590,7 +684,73 @@ impl<T: LayoutTree> LayoutJob<T> {
         self.tree.epoch(node)
     }
 
-    pub(crate) fn ask(&mut self, work: &mut Work, mut q: Question) -> Result<(), LayoutRefusal> {
+    #[inline(never)]
+    fn finish_inline_answer(
+        &mut self,
+        work: &mut Work,
+        caller: Option<(NodeKey, Solver, Epoch, u64)>,
+        node: NodeKey,
+        solver: Solver,
+        input: CacheInput,
+        answer: FrameAnswer,
+    ) {
+        if !self.state.bookmarks.is_empty() {
+            self.state.bookmarks.remove(&self.state.arena, &node);
+        }
+        if !self.state.txn.isolated.is_empty() {
+            self.state.txn.isolated.remove(&node);
+        }
+        match (answer, input) {
+            (FrameAnswer::Layout(id), CacheInput::Box(kind, space, epoch)) => {
+                let cache = self.state.caches.cache_for(&self.state.arena, node);
+                let (proof, f_prov) = cache.store_finished(
+                    solver,
+                    kind,
+                    id,
+                    space,
+                    epoch,
+                    !self.state.txn.active && !work.record_observations,
+                );
+                if work.record_observations {
+                    let serial = if kind == CacheKind::Layout {
+                        self.state.pass_serial = self.state.pass_serial.wrapping_add(1).max(1);
+                        self.state.pass_serial
+                    } else {
+                        0
+                    };
+                    if work.stack.is_empty() {
+                        self.state.last_root_run_serial = serial;
+                    } else {
+                        self.record_observation(caller, node, solver, input, answer, Some(serial));
+                    }
+                }
+                if let Some(parent) = work.stack.last_mut() {
+                    parent.provisional = parent.provisional.max(f_prov);
+                }
+                work.answer = Some(Ok(answer));
+                work.answer_proof = Some(proof);
+            }
+            (FrameAnswer::Intrinsic(s), CacheInput::Intrinsic(k)) => {
+                self.state
+                    .caches
+                    .cache_for(&self.state.arena, node)
+                    .store_intrinsic(solver, k, s);
+                if work.record_observations && !work.stack.is_empty() {
+                    self.record_observation(caller, node, solver, input, answer, Some(0));
+                }
+                work.answer = Some(Ok(answer));
+            }
+            _ => panic!("solver answered a different question"),
+        }
+    }
+
+    #[inline(never)]
+    pub(crate) fn ask(
+        &mut self,
+        work: &mut Work,
+        mut q: Question,
+        budget: Option<&mut Budget>,
+    ) -> Result<(), LayoutRefusal> {
         if !self.tree.contains(q.node) {
             return Err(LayoutRefusal::UnknownNode);
         }
@@ -649,48 +809,194 @@ impl<T: LayoutTree> LayoutJob<T> {
                     } else {
                         deps
                     };
-                let id = self.state.arena.intern_space(space, deps);
-                CacheInput::Box(kind, id, epoch)
+                let mut norm = space.normalize(deps);
+                if work.stack.is_empty()
+                    && !work.record_observations
+                    && self.tree.parent(q.node).is_none()
+                {
+                    self.normalize_root_space(q.node, q.solver, &mut norm);
+                }
+                let hash = crate::space::fast_hash(&norm);
+                if let Some(cache) = self.state.caches.get(&q.node) {
+                    if let Some(id) = self.state.arena.lookup_space_hashed(&norm, hash) {
+                        let flex_measure_hit = kind == CacheKind::Measure
+                            && q.solver == Solver::Flex
+                            && !work.record_observations
+                            && self.has_builtin_solver(work, Solver::Flex);
+                        let hit = cache.lookup(q.solver, kind, (id, epoch)).or_else(|| {
+                            flex_measure_hit
+                                .then(|| cache.lookup(q.solver, CacheKind::Layout, (id, epoch)))
+                                .flatten()
+                        });
+                        if let Some((frag_id, proof)) = hit {
+                            let answer = FrameAnswer::Layout(frag_id);
+                            if work.record_observations && caller.is_some() {
+                                self.record_observation(
+                                    caller,
+                                    q.node,
+                                    q.solver,
+                                    CacheInput::Box(kind, id, epoch),
+                                    answer,
+                                    None,
+                                );
+                            }
+                            self.state.arena.retain(frag_id);
+                            work.answer = Some(Ok(answer));
+                            work.answer_proof = Some(proof);
+                            return Ok(());
+                        }
+                        self.state.arena.retain_space(id);
+                        *space = norm;
+                        CacheInput::Box(kind, id, epoch)
+                    } else {
+                        let id = self.state.arena.intern_space_hashed(norm, hash);
+                        *space = norm;
+                        CacheInput::Box(kind, id, epoch)
+                    }
+                } else {
+                    let id = self.state.arena.intern_space_hashed(norm, hash);
+                    *space = norm;
+                    CacheInput::Box(kind, id, epoch)
+                }
             }
             QuestionKind::Intrinsic(i) => {
                 i.epoch = epoch;
+                if let Some(sizes) = self
+                    .state
+                    .caches
+                    .get(&q.node)
+                    .and_then(|cache| cache.intrinsic(q.solver, *i))
+                {
+                    let answer = FrameAnswer::Intrinsic(sizes);
+                    if work.record_observations && caller.is_some() {
+                        self.record_observation(
+                            caller,
+                            q.node,
+                            q.solver,
+                            CacheInput::Intrinsic(*i),
+                            answer,
+                            None,
+                        );
+                    }
+                    work.answer = Some(Ok(answer));
+                    return Ok(());
+                }
                 CacheInput::Intrinsic(*i)
             }
         };
-        let cached = self
-            .state
-            .caches
-            .get(&q.node)
-            .and_then(|cache| match input {
-                CacheInput::Box(kind, space, epoch) => cache
-                    .lookup(q.solver, kind, (space, epoch))
-                    .map(|(id, _)| FrameAnswer::Layout(id)),
-                CacheInput::Intrinsic(key) => {
-                    cache.intrinsic(q.solver, key).map(FrameAnswer::Intrinsic)
+        let leaf_source = if self.tree.has_leaf_storage()
+            && matches!(q.solver, Solver::Block | Solver::Flex | Solver::Grid)
+        {
+            self.tree.leaf_source(q.node)
+        } else {
+            None
+        };
+        if let Some(source) = leaf_source {
+            let Some(leaf) = self.registry.leaf else {
+                if let CacheInput::Box(_, id, _) = input {
+                    self.state.arena.release_space(id);
                 }
+                return Err(LayoutRefusal::UnlinkedSolver("measured leaf"));
+            };
+            if let Some(budget) = budget.filter(|b| b.remaining > 0) {
+                budget.charge(1);
+                let key = match input {
+                    CacheInput::Box(_, s, e) => Some((s, e)),
+                    _ => None,
+                };
+                let ctx = StepContext {
+                    prior: None,
+                    tree: &self.tree,
+                    arena: &self.state.arena,
+                    node: q.node,
+                    key,
+                    child: None,
+                    child_proof: None,
+                    provisional: None,
+                    shaping: &[],
+                };
+                let res = (leaf.answer)(
+                    &q.kind,
+                    source.map(Rc::as_ref),
+                    &ctx,
+                    epoch,
+                    &mut self.state.leaf_memos,
+                    budget,
+                );
+                match res {
+                    Ok(answer) => {
+                        self.finish_inline_answer(work, caller, q.node, q.solver, input, answer);
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        if let CacheInput::Box(_, id, _) = input {
+                            self.state.arena.release_space(id);
+                        }
+                        return Err(e);
+                    }
+                }
+            }
+            let solver = (leaf.frame)(&q.kind, source.cloned());
+            work.stack.push(ActiveFrame {
+                solver_id: q.solver,
+                node: q.node,
+                caller,
+                run_serial: 0,
+                input,
+                solver,
+                shaping: Vec::new(),
+                provisional: None,
             });
-        if let Some(answer) = cached {
-            if work.record_observations && caller.is_some() {
-                self.record_observation(caller, q.node, q.solver, input, answer, None);
-            }
-            if let (CacheInput::Box(_, space, _), FrameAnswer::Layout(id)) = (input, answer) {
-                self.state.arena.release_space(space);
-                self.state.arena.retain(id);
-            }
-            work.answer = Some(Ok(answer));
+            self.state.enter(&self.tree, work);
             return Ok(());
         }
-        if let (
-            CacheInput::Box(_, id, _),
-            QuestionKind::Layout(space) | QuestionKind::Measure(space),
-        ) = (input, &mut q.kind)
-        {
-            *space = self.state.arena.space(id);
+        let mut prebuilt_frame = None;
+        let save_root_cold = budget.is_none()
+            && work.stack.is_empty()
+            && self.registry.is_default()
+            && !work.record_observations
+            && Work::pool_slot(q.solver).is_some();
+        if self.registry.is_default() {
+            if let Some(budget) = budget.filter(|b| {
+                b.remaining > 0
+                    && (!work.record_observations || self.state.bookmarks.get(&q.node).is_none())
+            }) {
+                match self.try_ask_inline(work, &q, input, budget) {
+                    Ok(InlineOutcome::Answered(Ok(answer))) => {
+                        self.finish_inline_answer(work, caller, q.node, q.solver, input, answer);
+                        return Ok(());
+                    }
+                    Ok(InlineOutcome::Answered(Err(e))) | Err(e) => {
+                        if let CacheInput::Box(_, id, _) = input {
+                            self.state.arena.release_space(id);
+                        }
+                        return Err(e);
+                    }
+                    Ok(InlineOutcome::Fallback(frame)) => {
+                        prebuilt_frame = frame;
+                    }
+                }
+            }
         }
-        let frame = self.registry.frame(&self.tree, &q);
+        let frame = match prebuilt_frame {
+            Some(solver) => Ok(solver),
+            None => {
+                let pooled = if self.registry.is_default() {
+                    work.pop_pooled_frame(q.solver, q.node, &q.kind)
+                } else {
+                    None
+                };
+                match pooled {
+                    Some(solver) => Ok(solver),
+                    None => self.registry.frame_non_leaf(&q),
+                }
+            }
+        };
         match frame {
             Ok(solver) => {
-                self.state.caches.cache_for(&self.state.arena, q.node);
+                if save_root_cold {
+                    work.root_cold = Some(q.kind);
+                }
                 work.stack.push(ActiveFrame {
                     solver_id: q.solver,
                     node: q.node,
@@ -787,6 +1093,8 @@ impl<T: LayoutTree> LayoutJob<T> {
             let from = removed.len().saturating_sub(WRITES_A_CALL);
             for node in removed.drain(from..) {
                 self.state.caches.remove(&node);
+                self.state.leaf_memos.remove(&node);
+                self.state.arena.clear_natural(&node);
             }
             left |= from != 0;
         }
@@ -800,6 +1108,44 @@ impl<T: LayoutTree> LayoutJob<T> {
         });
         true
     }
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn finish_provisional(
+        arena: &FragmentArena,
+        cache: &mut NodeCache,
+        solver_id: Solver,
+        kind: CacheKind,
+        id: FragmentId,
+        space: SpaceId,
+        epoch: Epoch,
+        provisional: Option<EstimateRevision>,
+        evict_older: bool,
+    ) -> (HeightProof, Option<EstimateRevision>, FrameAnswer) {
+        let (f_proof, f_prov) = arena.with(id, |f| {
+            assert_eq!(f.key, (space, epoch));
+            (f.proof, f.provisional)
+        });
+        let provisional = f_prov.or(provisional);
+        let id = if provisional != f_prov {
+            let cloned = arena.with(id, |f| Fragment {
+                provisional,
+                ..f.clone()
+            });
+            let stamped = arena.insert(cloned);
+            arena.release(id);
+            stamped
+        } else {
+            id
+        };
+        if evict_older && epoch.0 != 0 {
+            cache.evict_older_epochs(epoch);
+        }
+        cache.store(solver_id, kind, id);
+        arena.release_space(space);
+        (f_proof, provisional, FrameAnswer::Layout(id))
+    }
+
     pub fn drain_releases(&mut self, limit: usize) -> usize {
         self.state.drain_releases(limit)
     }
@@ -810,11 +1156,12 @@ impl<T: LayoutTree> LayoutJob<T> {
     /// Accepts the layout `work` finished, whose receipt is `receipt`.
     fn accept(&mut self, mut work: Box<Work>, receipt: LayoutReceipt) -> Poll {
         let root = work.root.take().unwrap();
+        self.state.last_layout_used_cold = work.used_cold;
         if let Some(old) = self.state.accepted.replace(root) {
             self.state.arena.release(old)
         }
-        work.release = None;
-        drop(work);
+        work.diff = None;
+        self.state.recycle_work(work);
         self.state.cancellations = 0;
         Poll::Done(AcceptedLayout { root, receipt })
     }
@@ -839,7 +1186,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                 self.check_shape();
                 continue;
             }
-            let Some(mut w) = self.state.current.take() else {
+            let Some(w) = self.state.current.as_mut() else {
                 let mut all = self.writes.len();
                 let pending = all != 0 || self.applying;
                 if budget.charge(1) && (!pending || self.apply_writes(&mut all)) {
@@ -847,83 +1194,101 @@ impl<T: LayoutTree> LayoutJob<T> {
                 }
                 return Poll::Yielded;
             };
-            if let Some(batch) = &mut w.batch {
-                budget.charge(1);
-                if self.apply_writes(&mut batch.left) {
-                    match w.batch.take().and_then(|batch| batch.root) {
-                        Some(root) => {
-                            if let Err(e) = self.ask(&mut w, root) {
-                                return self.refuse(w, e);
+            if w.batch.is_some()
+                || w.posting.is_some()
+                || w.received < w.requested
+                || w.stack.is_empty()
+                || w.diff.is_some()
+            {
+                let mut w = self.state.current.take().unwrap();
+                if let Some(batch) = &mut w.batch {
+                    budget.charge(1);
+                    if self.apply_writes(&mut batch.left) {
+                        match w.batch.take().and_then(|batch| batch.root) {
+                            Some(root) => {
+                                if let Err(e) = self.ask(&mut w, root, None) {
+                                    return self.refuse(w, e);
+                                }
+                            }
+                            None => {
+                                let receipt = w.diff.as_mut().unwrap().kept();
+                                return self.accept(w, receipt);
                             }
                         }
-                        None => {
-                            let receipt = w.diff.as_mut().unwrap().kept();
-                            return self.accept(w, receipt);
+                    }
+                    // One call applies one part of a queue, whatever budget it has left:
+                    // the layout behind a batch goes on in the next poll, where it may
+                    // finish and apply a part of the writes behind it.
+                    self.state.current = Some(w);
+                    return Poll::Yielded;
+                }
+                if w.posting.is_some() {
+                    budget.charge(1);
+                    if let Some(batch) = self.post(&mut w) {
+                        if !batch.requests.is_empty() {
+                            return self.await_post(w, batch);
                         }
                     }
+                    self.state.current = Some(w);
+                    continue;
                 }
-                // One call applies one part of a queue, whatever budget it has left:
-                // the layout behind a batch goes on in the next poll, where it may
-                // finish and apply a part of the writes behind it.
-                self.state.current = Some(w);
-                return Poll::Yielded;
-            }
-            if w.posting.is_some() {
-                budget.charge(1);
-                if let Some(batch) = self.post(&mut w) {
-                    if !batch.requests.is_empty() {
-                        return self.await_post(w, batch);
-                    }
+                if w.received < w.requested {
+                    self.state.current = Some(w);
+                    return Poll::NeedsShaping(ShapeBatch::default());
                 }
-                self.state.current = Some(w);
-                continue;
-            }
-            if w.received < w.requested {
-                self.state.current = Some(w);
-                return Poll::NeedsShaping(ShapeBatch::default());
-            }
-            if w.stack.is_empty() && w.diff.is_none() {
-                let Some(Ok(FrameAnswer::Layout(root))) = w.answer.take() else {
-                    unreachable!("root must answer a layout question")
-                };
-                w.root = Some(root);
-                w.diff = Some(Box::new(ReceiptDiffJob::new(
-                    &self.state.arena,
-                    self.state.accepted,
-                    root,
-                )));
-            }
-            if let Some(diff) = &mut w.diff {
-                if let Some(receipt) = diff.step(budget) {
-                    // The writes held behind the layout are its last batch. Where this
-                    // call does not apply them all the diff keeps the receipt, and the
-                    // poll that applies the last of them accepts the layout.
-                    let mut left = self.writes.len();
-                    if self.apply_writes(&mut left) {
-                        return self.accept(w, receipt);
+                if w.stack.is_empty() && w.diff.is_none() {
+                    let Some(Ok(FrameAnswer::Layout(root))) = w.answer.take() else {
+                        unreachable!("root must answer a layout question")
+                    };
+                    w.root = Some(root);
+                    w.diff = Some(Box::new(ReceiptDiffJob::new(
+                        &self.state.arena,
+                        self.state.accepted,
+                        root,
+                    )));
+                }
+                if let Some(diff) = &mut w.diff {
+                    if let Some(receipt) = diff.step(budget) {
+                        // The writes held behind the layout are its last batch. Where this
+                        // call does not apply them all the diff keeps the receipt, and the
+                        // poll that applies the last of them accepts the layout.
+                        let mut left = self.writes.len();
+                        if self.apply_writes(&mut left) {
+                            return self.accept(w, receipt);
+                        }
+                        diff.keep(receipt);
+                        w.batch = Some(Box::new(Batch { left, root: None }));
+                        self.state.current = Some(w);
+                        return Poll::Yielded;
                     }
-                    diff.keep(receipt);
-                    w.batch = Some(Box::new(Batch { left, root: None }));
                     self.state.current = Some(w);
                     return Poll::Yielded;
                 }
                 self.state.current = Some(w);
-                return Poll::Yielded;
+                continue;
             }
             if self.state.reclaim_next
-                && (!self.state.retired.borrow().is_empty()
-                    || !self.state.arena.release_queue().is_empty())
+                && (self.state.arena.has_pending_releases()
+                    || !self.state.retired.borrow().is_empty())
             {
                 budget.charge(1);
                 self.drain_releases(RELEASE_PER_CHARGE);
                 self.state.reclaim_next = false;
-                self.state.current = Some(w);
                 continue;
             }
+            if let Some(kind) = self.state.current.as_mut().unwrap().root_cold.take() {
+                let mut w = self.state.current.take().unwrap();
+                match self.try_root_cold(&mut w, kind, budget) {
+                    Some(Ok(())) => {
+                        self.state.current = Some(w);
+                        continue;
+                    }
+                    Some(Err(e)) => return self.refuse(w, e),
+                    None => self.state.current = Some(w),
+                }
+            }
             self.state.reclaim_next = true;
-            self.state.current = Some(w);
             let next = self.state.step_frame(&self.tree, budget);
-            let mut w = self.state.current.take().unwrap();
             match next {
                 FrameStep::Continue => {}
                 FrameStep::Ask(q) => {
@@ -931,46 +1296,69 @@ impl<T: LayoutTree> LayoutJob<T> {
                     {
                         budget.layout_work.child_questions += 1;
                     }
+                    let mut w = self.state.current.take().unwrap();
                     w.clear_answer(&self.state.arena);
-                    if let Err(e) = self.ask(&mut w, q) {
+                    if let Err(e) = self.ask(&mut w, q, Some(budget)) {
                         return self.refuse(w, e);
                     }
+                    self.state.current = Some(w);
                 }
-                FrameStep::Refuse(error) => return self.refuse(w, error),
+                FrameStep::Refuse(error) => {
+                    let w = self.state.current.take().unwrap();
+                    return self.refuse(w, error);
+                }
                 FrameStep::Shape(inputs) => {
+                    let mut w = self.state.current.take().unwrap();
                     self.start_post(&mut w, inputs);
                     if let Some(batch) = self.post(&mut w) {
                         if !batch.requests.is_empty() {
                             return self.await_post(w, batch);
                         }
                     }
+                    self.state.current = Some(w);
                 }
                 FrameStep::Finish(mut answer) => {
-                    w.clear_answer(&self.state.arena);
+                    let state = &mut self.state;
+                    let w = state.current.as_mut().unwrap();
+                    w.clear_answer(&state.arena);
                     let mut frame = w.stack.pop().unwrap();
-                    self.state
-                        .arena
-                        .retire_values(core::mem::take(&mut frame.shaping));
-                    let cache = self.state.caches.get_mut(&frame.node).unwrap();
+                    if !frame.shaping.is_empty() {
+                        state
+                            .arena
+                            .retire_values(core::mem::take(&mut frame.shaping));
+                    }
+                    let cache = state.caches.cache_for(&state.arena, frame.node);
                     let mut provisional = frame.provisional;
+                    let mut proof = None;
                     match (answer, frame.input) {
                         (FrameAnswer::Layout(id), CacheInput::Box(kind, space, epoch)) => {
-                            let f = self.state.arena.get(id);
-                            assert_eq!(f.key, (space, epoch));
-                            provisional = f.provisional.or(provisional);
-                            let id = if provisional != f.provisional {
-                                let stamped = self.state.arena.insert(Fragment {
-                                    provisional,
-                                    ..(*f).clone()
-                                });
-                                self.state.arena.release(id);
-                                answer = FrameAnswer::Layout(stamped);
-                                stamped
+                            if provisional.is_none() {
+                                let (f_proof, f_prov) = cache.store_finished(
+                                    frame.solver_id,
+                                    kind,
+                                    id,
+                                    space,
+                                    epoch,
+                                    !state.txn.active,
+                                );
+                                proof = Some(f_proof);
+                                provisional = f_prov;
                             } else {
-                                id
-                            };
-                            cache.store(frame.solver_id, kind, id);
-                            self.state.arena.release_space(space)
+                                let (f_proof, f_prov, updated) = Self::finish_provisional(
+                                    &state.arena,
+                                    cache,
+                                    frame.solver_id,
+                                    kind,
+                                    id,
+                                    space,
+                                    epoch,
+                                    provisional,
+                                    !state.txn.active,
+                                );
+                                proof = Some(f_proof);
+                                provisional = f_prov;
+                                answer = updated;
+                            }
                         }
                         (FrameAnswer::Intrinsic(s), CacheInput::Intrinsic(k)) => {
                             if provisional.is_none() {
@@ -982,19 +1370,36 @@ impl<T: LayoutTree> LayoutJob<T> {
                     if let Some(parent) = w.stack.last_mut() {
                         parent.provisional = parent.provisional.max(provisional)
                     }
+                    if self.registry.configured.is_none() {
+                        w.recycle_frame(frame.solver_id, frame.solver);
+                    }
                     w.answer = Some(Ok(answer));
+                    w.answer_proof = proof;
                 }
             }
-            self.state.current = Some(w);
         }
         Poll::Yielded
     }
 }
 impl JobState {
-    pub(crate) fn work(&self) -> Box<Work> {
-        let mut work = Box::<Work>::default();
+    pub(crate) fn work(&mut self) -> Box<Work> {
+        let mut work = self.spare_work.take().unwrap_or_default();
         work.release = Some(self.retired.clone());
         work
+    }
+    pub(crate) fn recycle_work(&mut self, mut work: Box<Work>) {
+        work.release = None;
+        work.answer_proof = None;
+        work.root_cold = None;
+        work.preserve_layout_root = false;
+        work.record_observations = false;
+        work.warm_same_space = false;
+        work.used_cold = false;
+        work.dirty_prev.clear();
+        work.next_run = 0;
+        work.requested = 0;
+        work.received = 0;
+        self.spare_work = Some(work);
     }
     pub(crate) fn retire(&self, mut work: Box<Work>) {
         work.release = None;
@@ -1013,10 +1418,7 @@ impl JobState {
             CacheInput::Box(_, s, e) => Some((s, e)),
             _ => None,
         };
-        let proof = match w.answer {
-            Some(Ok(FrameAnswer::Layout(id))) => Some(self.arena.get(id).proof),
-            _ => None,
-        };
+        let proof = w.answer_proof;
         let mut ctx = StepContext {
             prior: w.record_observations.then_some(ChildAnswers {
                 serial: frame.run_serial,

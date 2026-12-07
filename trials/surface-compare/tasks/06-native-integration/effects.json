@@ -1,0 +1,30 @@
+{
+  "copy asks the platform and says so": {
+    "calls": [],
+    "commands": [
+      "copyText \"https://example.com/invite/42\"",
+      "haptic \"success\""
+    ],
+    "labels": {
+      "copy": "Copy invite link"
+    }
+  },
+  "a second copy keeps the notice two seconds from itself": {
+    "calls": [],
+    "commands": [
+      "copyText \"https://example.com/invite/42\"",
+      "haptic \"success\"",
+      "copyText \"https://example.com/invite/42\"",
+      "haptic \"success\""
+    ],
+    "labels": {
+      "copy": "Copy invite link"
+    }
+  },
+  "open asks the platform": {
+    "calls": [],
+    "commands": [
+      "openURL \"https://example.com/invite/42\""
+    ]
+  }
+}

@@ -186,6 +186,21 @@ impl Writes {
             .collect()
     }
 
+    /// The same writes under other keys; entries an earlier write replaced stay charged.
+    pub(crate) fn rekey(self, rename: impl Fn(Vec<u8>) -> Vec<u8>) -> Result<Self, Refusal> {
+        let kept: usize = self
+            .entries
+            .iter()
+            .map(|(key, value)| ENTRY_HEADER_BYTES + key.len() + value.as_ref().map_or(0, Vec::len))
+            .sum();
+        let mut renamed = Self::new(None);
+        for (key, value) in self.entries {
+            renamed.write(rename(key), value, false)?;
+        }
+        renamed.submitted += self.submitted.saturating_sub(kept);
+        Ok(renamed)
+    }
+
     pub(crate) fn limit_submitted(&self, limit: usize) -> Result<(), Refusal> {
         if self.submitted > limit {
             return Err(oversize(self.submitted, limit));

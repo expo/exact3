@@ -763,16 +763,16 @@ pub unsafe extern "C" fn Java_exact_android_Native_gestureSampleTransform(
     handle: JLong,
     node_id: JLong,
     now_s: JDouble,
-    out5: JDoubleArray,
+    out6: JDoubleArray,
 ) -> JBoolean {
-    if handle == 0 || out5.is_null() {
+    if handle == 0 || out6.is_null() {
         return 0;
     }
     let session = &mut *(handle as *mut HybridGestureSession);
     let (vals, active) = session.sample_transform(node_id as u64, now_s);
     let set: extern "C" fn(JNIEnv, JDoubleArray, JSize, JSize, *const JDouble) =
         std::mem::transmute(env_fn(env, FN_SET_DOUBLE_ARRAY_REGION));
-    set(env, out5, 0, 5, vals.as_ptr());
+    set(env, out6, 0, 6, vals.as_ptr());
     u8::from(active)
 }
 

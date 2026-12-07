@@ -4,33 +4,31 @@
 //! on a window the shell's crossing hands over, through the pump.
 #![allow(dead_code)]
 
-use exact_android_shell::{
-    FrameHandle, Insets, LaunchClock, MainHandle, RawViewFacts, ShellCrossing, WindowId,
-};
+use exact_android_shell::{FrameHandle, LaunchClock, MainHandle, ShellCrossing, WindowId};
 use exact_game_android::{
     AndroidFrameHost, AndroidSurfaceOps, AtomicSaveWriter, Lease, PlatformClocks, Pump, Readings,
-    Registered, VulkanSurface,
+    VulkanSurface,
 };
 use exact_game_host::{
-    Event, Failed, Format, Frame, FrameAnswer, FrameClock, HostTime, Input, Level, Made, Next,
+    Event, Failed, Format, Frame, FrameAnswer, FrameClock, HostTime, Input, Level, Next,
     RecordAnswer, Refusal, RegisterBundle, Reply, ViewFacts, WallTime, World,
 };
 use exact_game_hosted::{DeviceEvent, TickSample};
 use exact_game_mount::{
     channel, Closure, FrameHost, Handle, Launch, Mount, NoticeWake, Output, Turn,
 };
-use exact_game_render_core::{Renderer, ShaderKeys};
-use exact_gpu_bake::{bake_game, shader_key, GameShaderLedger, GameTarget, ShaderRequest};
-use exact_gpu_device::{Capabilities, Command, Presentation, ReplyBody, SurfaceId, VertexLayout};
+use exact_gpu_device::{Command, Presentation, ReplyBody, SurfaceId};
 use exact_gpu_vulkan::{
     monotonic_ns, DisplayUpdate, PacedVulkanDevice, UpdateSink, UpdateSource, VulkanFrameExecutor,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::{cell::RefCell, collections::BTreeMap, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use std::{time::Duration, time::Instant};
 
-pub const PERIOD: u64 = 16_666_667;
+mod bake;
+pub use bake::*;
+
 pub const BOUND: Duration = Duration::from_secs(1);
 
 /// A display that offers its next update whenever the executor parks for
@@ -95,64 +93,6 @@ impl UpdateSource for Display {
 pub type Executor = VulkanFrameExecutor<Display>;
 pub type Host<S = VulkanSurface> = AndroidFrameHost<PacedVulkanDevice, Executor, S, PlatformClocks>;
 
-/// A game under test: its registration and the table its renderer's
-/// selections make.
-pub struct Game {
-    pub registered: Registered,
-    pub table: fn() -> ShaderKeys,
-}
-
-fn table(renderer: &mut Renderer, producers: fn(&mut Renderer)) -> ShaderKeys {
-    renderer.record_selections().unwrap();
-    producers(renderer);
-    renderer
-        .shader_table(|text| shader_key(text).expect("a key"))
-        .expect("the game's table")
-}
-
-pub fn drift() -> Game {
-    Game {
-        registered: Registered {
-            name: "drift",
-            hosted: exact_game_drift::hosted_from_args,
-        },
-        table: || {
-            let mut renderer = Renderer::new(Capabilities::default(), 1, 0);
-            table(&mut renderer, exact_game_drift::interactive::producers)
-        },
-    }
-}
-
-pub fn greybox() -> Game {
-    Game {
-        registered: Registered {
-            name: "greybox",
-            hosted: exact_game_greybox::hosted_from_args,
-        },
-        table: || {
-            let mut renderer = Renderer::for_post(Capabilities::default(), 1, 0);
-            table(&mut renderer, exact_game_greybox::host::producers)
-        },
-    }
-}
-
-/// A view of these pixels at density 1.
-pub fn raw(width_px: u32, height_px: u32) -> RawViewFacts {
-    RawViewFacts {
-        width_px,
-        height_px,
-        density: 1.0,
-        status: Insets([0; 4]),
-        navigation: Insets([0; 4]),
-        caption: Insets([0; 4]),
-        cutout: Insets([0; 4]),
-    }
-}
-
-/// The view every run opens: half Drift's window, whose movers it shows.
-pub const WIDTH: u32 = 272;
-pub const HEIGHT: u32 = 272;
-
 /// The executor and a device of its first generation, or why there is none.
 pub fn vulkan() -> Result<(Executor, PacedVulkanDevice), String> {
     vulkan_with(Display::default())
@@ -185,83 +125,6 @@ pub fn vulkan_or_skip(test: &str) -> Option<(Executor, PacedVulkanDevice)> {
             None
         }
     }
-}
-
-/// The game's bundle: its table, then the Vulkan manifest baked from every
-/// module and vertex layout its first frames request of a device that
-/// compiles source.
-pub fn bundle(game: &Game) -> Vec<u8> {
-    let made = (game.registered.hosted)("{}", None)
-        .unwrap()
-        .into_made(None, WallTime(0))
-        .unwrap();
-    let Made::Ready { mut world, .. } = made else {
-        panic!("a fresh world set a save aside");
-    };
-    world
-        .shaders(Format::Rgba8Unorm, 0, &mut |_| Ok(()))
-        .unwrap();
-    world
-        .view(exact_game_android::host_facts(
-            raw(WIDTH, HEIGHT).derive().unwrap(),
-        ))
-        .unwrap();
-    let mut modules: Vec<(String, Vec<Vec<VertexLayout>>)> = vec![];
-    let mut handles = BTreeMap::new();
-    for index in 0..8 {
-        let mut frame = Frame {
-            commands: vec![],
-            bytes: vec![],
-        };
-        let clock = FrameClock {
-            began: HostTime(index * PERIOD),
-            target: HostTime((index + 1) * PERIOD),
-            period: PERIOD,
-        };
-        world.frame(clock, &mut frame).unwrap();
-        for command in &frame.commands {
-            match command {
-                Command::CreateShaderModule(handle, code, _) => {
-                    let range = &frame.bytes[code.offset as usize..][..code.length as usize];
-                    let text = String::from_utf8(range.to_vec()).unwrap();
-                    let index = match modules.iter().position(|(t, _)| *t == text) {
-                        Some(index) => index,
-                        None => {
-                            modules.push((text, vec![]));
-                            modules.len() - 1
-                        }
-                    };
-                    handles.insert(handle.index, index);
-                }
-                Command::CreateRenderPipeline(_, desc) => {
-                    let layouts = &mut modules[handles[&desc.shader.index]].1;
-                    if !layouts.contains(&desc.vertices) {
-                        layouts.push(desc.vertices.clone());
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    assert!(!modules.is_empty(), "the game requested no module");
-    let mut requests = vec![];
-    for (text, layouts) in &modules {
-        for layout in layouts {
-            requests.push(ShaderRequest {
-                source_sha256: exact_gpu_manifest::sha256(text.as_bytes()),
-                wgsl: text,
-                vertices: layout,
-            });
-        }
-    }
-    let name = game.registered.name;
-    let ledger: GameShaderLedger<'_> = [(name, requests)].into();
-    let validator = exact_gpu_bake::SpirvValidator::open(
-        std::env::var_os("EXACT_SPIRV_VAL").unwrap_or_else(|| "spirv-val".into()),
-    )
-    .expect("the pinned validator; fix: run under gpu/scripts/vulkan-environment.mjs");
-    let manifest = bake_game(&ledger, name, &GameTarget::Vulkan(validator)).unwrap();
-    [(game.table)().encode(), manifest].concat()
 }
 
 /// A picture the target held, read back after the frame that drew it.

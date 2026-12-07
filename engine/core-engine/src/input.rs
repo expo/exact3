@@ -492,6 +492,17 @@ where
                 did_route_change = true;
             }
         }
+        let (did_reset, opened_windows) =
+            Self::collect_window_commit(session, self.webpage_origin.as_deref());
+        self.publication.changed(false);
+        self.apply_window_commit(did_route_change, did_reset, opened_windows);
+        Verdict::Accepted
+    }
+
+    pub(super) fn collect_window_commit(
+        session: &mut exact_core_plan::Session<DATA, SELECT>,
+        webpage_origin: Option<&str>,
+    ) -> (bool, Vec<(String, Option<String>, bool)>) {
         let did_reset = session.take_did_reset();
         let commands = session.drain_named_commands("openWindow");
         let mut opened_windows = Vec::new();
@@ -505,7 +516,7 @@ where
                     .route()
                     .map(|(routes, _)| {
                         let key = routes
-                            .entity_key(url, reuse_override, self.webpage_origin.as_deref())
+                            .entity_key(url, reuse_override, webpage_origin)
                             .ok()
                             .flatten();
                         let reuse = reuse_override.unwrap_or_else(|| key.is_some());
@@ -515,7 +526,15 @@ where
                 opened_windows.push((url.to_owned(), target_id, reuse));
             }
         }
-        self.publication.changed(false);
+        (did_reset, opened_windows)
+    }
+
+    pub(super) fn apply_window_commit(
+        &mut self,
+        did_route_change: bool,
+        did_reset: bool,
+        opened_windows: Vec<(String, Option<String>, bool)>,
+    ) {
         if did_route_change {
             self.sync_window_target();
         }
@@ -534,7 +553,6 @@ where
                 issued_epoch,
             });
         }
-        Verdict::Accepted
     }
 
     /// Read the retained host offset after a refused scroll without sending another input.

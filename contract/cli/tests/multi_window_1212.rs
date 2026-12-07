@@ -315,3 +315,243 @@ component Home
         );
     }
 }
+
+#[test]
+fn settled_guard_compile_time_soundness_and_plan_wire_round_trip_1212_001() {
+    // Valid settled resource-backed guard with ancestor propagation and pure `pending=`:
+    let ok_src = r#"
+shape Session
+  signedIn: bool
+
+source getSession() as shape Session
+  url "https://notes.example/session"
+
+routes nav pending=AuthSplash
+  home "/" Home
+    secret "/secret" Secret
+      when canEnter else redirect login
+      child "/secret/child" Child
+  login "/login" Login
+  notfound NotFound
+
+component App
+  resource session = getSession() as shape Session else empty()
+  derive canEnter = session.signedIn
+  view
+    main navigationKey=`${top(nav).id}`
+      outlet
+
+component AuthSplash
+  view
+    text "Checking session..."
+
+component Home
+  view
+    text "Home"
+
+component Secret
+  view
+    text "Secret"
+
+component Child
+  view
+    text "Child"
+
+component Login
+  view
+    text "Login"
+
+component NotFound
+  props
+    url: string
+  view
+    text url
+"#;
+    let plan = contract::compile(ok_src).expect("settled guard app compiles");
+    let decoded = exact_plan::Plan::decode(&plan.encode()).expect("plan decodes");
+    // Ancestor guard on `secret` is propagated onto `child` (2 rows total).
+    assert_eq!(decoded.route_guards.len(), 2);
+    assert!(decoded.route_hold_slot().is_some());
+    for g in &decoded.route_guards {
+        assert_eq!(decoded.route_guard_resources(g), vec![0]);
+        assert_eq!(decoded.str(g.pending_component), "AuthSplash");
+        assert_eq!(g.hold_slot, decoded.route_hold_slot());
+    }
+
+    // W1 compile-time refusals (`LLP 1212.001` D1/D2):
+    let bad_cases: &[(&str, &str)] = &[
+        (
+            "type-route-guard-bool",
+            r#"
+routes nav
+  home "/" Home
+    secret "/secret" Secret
+      when count else redirect login
+  login "/login" Login
+component App
+  state count = 1
+  view
+    outlet
+component Home
+  view
+    text "Home"
+component Secret
+  view
+    text "Secret"
+component Login
+  view
+    text "Login"
+"#,
+        ),
+        (
+            "type-route-guard-scope",
+            r#"
+routes nav
+  home "/" Home
+    secret "/secret/:id" Secret
+      when id == "1" else redirect login
+  login "/login" Login
+component App
+  view
+    outlet
+component Home
+  view
+    text "Home"
+component Secret
+  props
+    id: string
+  view
+    text id
+component Login
+  view
+    text "Login"
+"#,
+        ),
+        (
+            "route-guard-target-params",
+            r#"
+routes nav
+  home "/" Home
+    secret "/secret" Secret
+      when ok else redirect errPage
+  errPage "/err/:code" ErrPage
+component App
+  state ok = false
+  view
+    outlet
+component Home
+  view
+    text "Home"
+component Secret
+  view
+    text "Secret"
+component ErrPage
+  props
+    code: string
+  view
+    text code
+"#,
+        ),
+        (
+            "route-guard-cycle",
+            r#"
+routes nav
+  home "/" Home
+    parent "/p" Parent
+      when ok else redirect nested
+      nested "/p/nested" Nested
+component App
+  state ok = false
+  view
+    outlet
+component Home
+  view
+    text "Home"
+component Parent
+  view
+    text "P"
+component Nested
+  view
+    text "N"
+"#,
+        ),
+        (
+            "route-guard-static-render",
+            r#"
+routes nav
+  home "/" Home
+    secret "/secret" Secret render=build
+      when ok else redirect login
+  login "/login" Login
+component App
+  state ok = true
+  view
+    outlet
+component Home
+  view
+    text "Home"
+component Secret
+  view
+    text "Secret"
+component Login
+  view
+    text "Login"
+"#,
+        ),
+        (
+            "route-guard-resource-shape",
+            r#"
+shape Session
+  signedIn: bool
+source getSession(org: string) as shape Session
+  url "https://notes.example/session"
+routes nav
+  home "/" Home
+    secret "/secret" Secret
+      when session.signedIn else redirect login
+  login "/login" Login
+component App
+  state org = "a"
+  resource session = getSession(org) as shape Session else empty()
+  view
+    outlet
+component Home
+  view
+    text "Home"
+component Secret
+  view
+    text "Secret"
+component Login
+  view
+    text "Login"
+"#,
+        ),
+        (
+            "route-guard-pending-pure",
+            r#"
+routes nav pending=BadPending
+  home "/" Home
+component App
+  view
+    outlet
+component Home
+  view
+    text "Home"
+component BadPending
+  props
+    label: string
+  view
+    text label
+"#,
+        ),
+    ];
+
+    for (expected_id, src) in bad_cases {
+        let err = contract::compile(src).expect_err(&format!("expected refusal {expected_id}"));
+        let text = format!("{err:?}");
+        assert!(
+            text.contains(expected_id),
+            "expected error `{expected_id}`, got: {text}"
+        );
+    }
+}

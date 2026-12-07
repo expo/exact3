@@ -33,6 +33,7 @@ impl LayoutJob {
             serial: _,
             arena,
             caches,
+            leaf_memos: _, // Non-owning epoch-keyed host-leaf memo hints.
             accepted_roots,
             patched_live,
             patched_above,
@@ -41,11 +42,14 @@ impl LayoutJob {
             pass_serial: _,
             last_root_run_serial: _,
             current,
+            spare_work: _, // Non-owning reusable scratch frame pool.
             retired,
             reclaim_next,
             accepted,
+            last_layout_used_cold: _, // Non-owning hint for lazy cache seeding from accepted.
             cancellations: _,
             shaping,
+            any_patched_descendant: _, // Conservative hint: false implies no observed node has has_patched_descendant.
         } = state;
         let mut out = format!("session {session} generation {generation}\n");
         tree.state_text(&mut out);

@@ -1058,3 +1058,154 @@ fn flex_distributes_alignment_remainders_in_logical_order() {
         );
     }
 }
+
+#[test]
+fn cold_inline_preserves_custom_block_solver_and_unlinked_refusals() {
+    struct CustomBlock;
+    impl SolverFrame for CustomBlock {
+        fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
+            if !budget.charge(1) {
+                return FrameStep::Continue;
+            }
+            let size = LayoutSize {
+                width: px(77.),
+                height: px(33.),
+            };
+            let id = ctx.arena.insert(Fragment {
+                node: ctx.node,
+                key: ctx.key.unwrap(),
+                size,
+                overflow: LayoutRect {
+                    width: size.width,
+                    height: size.height,
+                    ..Default::default()
+                },
+                proof: HeightProof::Definite,
+                ..Default::default()
+            });
+            FrameStep::Finish(FrameAnswer::Layout(id))
+        }
+    }
+
+    // 1. Custom Block solver is never bypassed by Flex cold inline fast path.
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(
+        None,
+        BoxStyle {
+            display: Display::Flex,
+            size: [LengthValue::Px(200.), LengthValue::Auto],
+            ..Default::default()
+        },
+    );
+    tree.insert(
+        Some(root),
+        BoxStyle {
+            display: Display::Block,
+            size: [LengthValue::Px(10.), LengthValue::Px(10.)],
+            ..Default::default()
+        },
+    );
+    let mut reg = SolverRegistry::new(|_, _| Ok(Box::new(CustomBlock)));
+    exact_layout_flex::register_flex(&mut reg);
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, reg);
+    job.start(
+        root,
+        ConstraintSpace {
+            available: [Available::Definite(px(200.)), Available::MaxContent],
+            ..Default::default()
+        },
+        Solver::Flex,
+    )
+    .unwrap();
+    let Poll::Done(accepted) = job.step(&mut Budget::new(1024)) else {
+        panic!("expected custom block layout to finish");
+    };
+    let child_id = job
+        .arena()
+        .get(accepted.root)
+        .children
+        .get(0)
+        .unwrap()
+        .fragment;
+    let child_size = job.arena().get(child_id).size;
+    assert_eq!(child_size.width, px(77.));
+    assert_eq!(child_size.height, px(33.));
+
+    // 2. Unlinked Block solver refusal is never bypassed for empty block children.
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(
+        None,
+        BoxStyle {
+            display: Display::Flex,
+            size: [LengthValue::Px(200.), LengthValue::Auto],
+            ..Default::default()
+        },
+    );
+    tree.insert(
+        Some(root),
+        BoxStyle {
+            display: Display::Block,
+            size: [LengthValue::Px(20.), LengthValue::Px(20.)],
+            ..Default::default()
+        },
+    );
+    let mut reg = SolverRegistry::new(|_, _| Err(LayoutRefusal::UnlinkedSolver("block")));
+    exact_layout_flex::register_flex(&mut reg);
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, reg);
+    job.start(
+        root,
+        ConstraintSpace {
+            available: [Available::Definite(px(200.)), Available::MaxContent],
+            ..Default::default()
+        },
+        Solver::Flex,
+    )
+    .unwrap();
+    assert!(matches!(
+        job.step(&mut Budget::new(1024)),
+        Poll::Refused(LayoutRefusal::UnlinkedSolver("block"))
+    ));
+
+    // 3. Unlinked Grid solver refusal is never bypassed for grid children inside Flex.
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(
+        None,
+        BoxStyle {
+            display: Display::Flex,
+            size: [LengthValue::Px(200.), LengthValue::Auto],
+            ..Default::default()
+        },
+    );
+    let grid = tree.insert(
+        Some(root),
+        BoxStyle {
+            display: Display::Grid,
+            size: [LengthValue::Px(100.), LengthValue::Px(40.)],
+            ..Default::default()
+        },
+    );
+    tree.insert(
+        Some(grid),
+        BoxStyle {
+            display: Display::Block,
+            size: [LengthValue::Px(20.), LengthValue::Px(20.)],
+            ..Default::default()
+        },
+    );
+    let mut reg = SolverRegistry::new(exact_layout_block::block_factory);
+    exact_layout_flex::register_flex(&mut reg);
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, reg);
+    job.start(
+        root,
+        ConstraintSpace {
+            available: [Available::Definite(px(200.)), Available::MaxContent],
+            ..Default::default()
+        },
+        Solver::Flex,
+    )
+    .unwrap();
+    assert!(matches!(
+        job.step(&mut Budget::new(1024)),
+        Poll::Refused(LayoutRefusal::UnlinkedSolver("grid"))
+    ));
+}

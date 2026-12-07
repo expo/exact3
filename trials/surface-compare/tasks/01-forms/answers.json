@@ -1,0 +1,5 @@
+[
+  {"source": "register", "args": ["Sample User", "sample@example.com"], "reply": {"ok": true, "message": "created"}},
+  {"source": "register", "args": ["Member Two", "taken@example.com"], "reply": {"ok": false, "message": "That email is already registered."}},
+  {"source": "register", "args": ["Member Two", "member@example.com"], "reply": {"ok": true, "message": "created"}}
+]

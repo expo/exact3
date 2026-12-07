@@ -42,6 +42,7 @@ function routeSplitRemember(node,row){
 function routeSplitInert(pane,next){
   next=next||routeSplitAuthored;
   if(pane.inert===next)return;
+  if(next){const ae=(typeof r!=='undefined'&&r.getRootNode?r.getRootNode():document).activeElement;if(ae&&pane.contains(ae))ae.blur?.();}
   pane.inert=next;
   /*split-control{*/if(next)controlInside(pane,controlEnd);/*}else{*//*}split-control*/
 }
@@ -98,17 +99,18 @@ routeSplitMedia.addEventListener('change',({matches})=>{
   const modal=typeof routeSplitModal==='function'&&routeSplitModal();
   const cols=new Array(stack.length).fill(0);
   if(!modal){
-    let col=0,owner=-1;
+    let col=0,prevBase=-1;
+    const colOwner=[-1,-1,-1];
     for(let i=0;i<stack.length;i++){
-      if(i>0&&owner>=0){
-        const r=routeRows.find(x=>x.name===stack[i][1]);
-        const pName=r&&r.parent!==null?routeRows[r.parent]?.name:null;
-        const spec=pName&&routeSplits[pName];
-        if(spec&&stack[owner][1]===pName&&col<2&&(fold||w>=spec[1]))col++;
+      const rIdx=routeRows.findIndex(x=>x.name===stack[i][1]);
+      if(i>0&&rIdx>=0&&prevBase>=0&&col<2){
+        const r=routeRows[rIdx],prevSpec=routeSplits[routeRows[prevBase]?.name];
+        const isDesc=Array.isArray(r.anc)&&r.anc.includes(prevBase);
+        if(prevSpec&&isDesc&&(fold||w>=prevSpec[1])&&colOwner[col]===prevBase)col++;
       }
       cols[i]=col;
-      const ownSpec=routeSplits[stack[i][1]];
-      if(ownSpec&&(fold||w>=ownSpec[1]))owner=i;
+      if(colOwner[col]<0)colOwner[col]=rIdx;
+      prevBase=rIdx;
     }
   }
   let offset=0;

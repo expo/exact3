@@ -1,0 +1,5 @@
+{
+  "test": "invalid fields show their errors and send nothing",
+  "reason": "the calls made were",
+  "why": "the email check is missing, so an invalid email is sent"
+}

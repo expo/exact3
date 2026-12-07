@@ -233,10 +233,21 @@ impl Child {
             || !f.applies(BlockRule::AlignedBlockMargins)
                 && aligned(s, ctx.tree.text_style(node), justify);
         space.new_formatting_context = bfc;
-        let mut measure = space.clone();
-        measure.available[0] = Available::MaxContent;
-        let metrics = Metrics::new(s, &measure, ctx.tree.calc_table())?;
-        let width = metrics.size[0];
+        let need_metrics = float || justify.is_some() || !f.rects().is_empty();
+        let (required, preferred, inline_limits, probe_height) = if need_metrics {
+            let mut measure = space.clone();
+            measure.available[0] = Available::MaxContent;
+            let metrics = Metrics::new(s, &measure, ctx.tree.calc_table())?;
+            let width = metrics.size[0];
+            (
+                width.unwrap_or(metrics.min[0]),
+                width,
+                [metrics.clamp(0, U::MIN), metrics.clamp(0, U::MAX)],
+                metrics.size[1].unwrap_or(Z),
+            )
+        } else {
+            (Z, None, [Z, U::MAX], Z)
+        };
         Ok(Self {
             node,
             stage: Stage::Clear,
@@ -255,10 +266,10 @@ impl Child {
             l: Z,
             r: Z,
             next: None,
-            required: width.unwrap_or(metrics.min[0]),
-            preferred: width,
-            inline_limits: [metrics.clamp(0, U::MIN), metrics.clamp(0, U::MAX)],
-            probe_height: metrics.size[1].unwrap_or(Z),
+            required,
+            preferred,
+            inline_limits,
+            probe_height,
             assumed: None,
             attempts: 0,
             export_origin: LayoutPoint::default(),
@@ -319,10 +330,29 @@ impl Child {
         else {
             unreachable!()
         };
-        let frag = ctx.arena.get(id);
+        let (
+            frag_size,
+            frag_bfc_block_offset,
+            frag_exclusions_out,
+            frag_self_collapsing,
+            frag_proof,
+            frag_baselines,
+            frag_end_margin_strut,
+        ) = ctx.arena.with(id, |frag| {
+            (
+                frag.size,
+                frag.bfc_block_offset,
+                frag.exclusions_out,
+                frag.self_collapsing,
+                frag.proof,
+                frag.baselines,
+                frag.end_margin_strut,
+            )
+        });
         let style = ctx.tree.style(self.node);
-        if self.bfc && frag.size.height > self.probe_height && !f.rects.is_empty() {
-            self.probe_height = frag.size.height;
+        let has_rects = !f.rects().is_empty();
+        if self.bfc && frag_size.height > self.probe_height && has_rects {
+            self.probe_height = frag_size.height;
             self.reset_band(f);
             return FrameStep::Continue;
         }
@@ -330,9 +360,9 @@ impl Child {
         // fits beside the floats or moves below them; a leaf may answer
         // wider than its minimum, so the band is checked again.
         let band = (self.r - self.l - self.m.left - self.m.right).max(Z);
-        if self.bfc && !self.float && frag.size.width > band && !f.rects.is_empty() {
+        if self.bfc && !self.float && frag_size.width > band && has_rects {
             if let Some(next) = self.next {
-                self.required = self.required.max(frag.size.width);
+                self.required = self.required.max(frag_size.width);
                 self.y = next;
                 self.reset_band(f);
                 return FrameStep::Continue;
@@ -341,14 +371,14 @@ impl Child {
         let origin = f.origin();
         let mut lead = sum(self.strut);
         if !self.bfc && self.assumed.is_none() {
-            lead = frag.bfc_block_offset.unwrap_or(lead)
+            lead = frag_bfc_block_offset.unwrap_or(lead)
         }
         let mut offset = if self.bfc {
             self.y
         } else if self.adjoins {
             self.base
         } else if self.assumed.is_some() {
-            frag.bfc_block_offset.expect("resolved float placement") - origin.y
+            frag_bfc_block_offset.expect("resolved float placement") - origin.y
         } else {
             (self.base + lead).max(self.clearance.unwrap_or(U::MIN))
         };
@@ -357,11 +387,11 @@ impl Child {
                 offset = offset.max(floor - at.y);
             }
         }
-        if !self.bfc && !f.rects.is_empty() {
-            let produced = (origin.y + offset, frag.exclusions_out, frag.self_collapsing);
+        if !self.bfc && has_rects {
+            let produced = (origin.y + offset, frag_exclusions_out, frag_self_collapsing);
             if self.assumed != Some(produced) {
                 self.attempts += 1;
-                let bands = f.band_edges.len() + 1;
+                let bands = f.extras.as_deref().map_or(0, |e| e.band_edges.len()) + 1;
                 let limit = bands + 2;
                 debug_assert!(self.attempts < limit, "float layout did not converge");
                 if self.attempts < limit {
@@ -375,11 +405,10 @@ impl Child {
                 }
             }
         }
-        f.hold(ctx, id);
         let x = if self.float {
             self.x
         } else {
-            self.inline_offset(f, ctx, frag.size.width)
+            self.inline_offset(f, ctx, frag_size.width)
         };
         let p = point(x, offset);
         let mut visual = p;
@@ -394,8 +423,9 @@ impl Child {
             visual = translate(p, shift);
         }
         f.place(ctx, id, visual);
-        if let Some(scroll) = &mut f.scroll_content {
-            let margin = if frag.self_collapsing && !self.float {
+        let parent_padding = f.metrics.padding;
+        if let Some(scroll) = f.scroll_content_mut() {
+            let margin = if frag_self_collapsing && !self.float {
                 LayoutSides {
                     top: Z,
                     bottom: Z,
@@ -406,23 +436,24 @@ impl Child {
             };
             scroll.include_flow(
                 p,
-                frag.size,
+                frag_size,
                 margin,
-                f.metrics.padding,
+                parent_padding,
                 ctx.tree.style(ctx.node).writing.reversed_physical_axes(),
             );
         }
         f.width = f
             .width
-            .max(self.x + frag.size.width + self.m.right - f.metrics.start.x);
+            .max(self.x + frag_size.width + self.m.right - f.metrics.start.x);
         if self.float {
             let rect = LayoutRect {
                 x: origin.x + p.x - self.m.left,
                 y: origin.y + p.y - self.m.top,
-                width: (frag.size.width + self.m.left + self.m.right).max(Z),
-                height: (frag.size.height + self.m.top + self.m.bottom).max(Z),
+                width: (frag_size.width + self.m.left + self.m.right).max(Z),
+                height: (frag_size.height + self.m.top + self.m.bottom).max(Z),
             };
-            f.rects.push(ExclusionRect {
+            let ex = f.extras();
+            ex.rects.push(ExclusionRect {
                 rect,
                 side: if left(style.float, style.writing.direction) {
                     FloatSide::Left
@@ -430,19 +461,19 @@ impl Child {
                     FloatSide::Right
                 },
             });
-            f.float_bottom = f.float_bottom.max(rect.y + rect.height - origin.y);
-            f.float_top = Some(rect.y - origin.y);
-            f.dirty_exclusions = true;
+            ex.float_bottom = ex.float_bottom.max(rect.y + rect.height - origin.y);
+            ex.float_top = Some(rect.y - origin.y);
+            ex.dirty_exclusions = true;
         } else {
-            f.measured &= frag.proof != HeightProof::Unproved;
-            let last = super::alignment_baseline(style.display, frag.baselines);
-            f.baseline(frag.baselines.first, last, visual.y);
+            f.measured &= frag_proof != HeightProof::Unproved;
+            let last = super::alignment_baseline(style.display, frag_baselines);
+            f.baseline(frag_baselines.first, last, visual.y);
             // A self-collapsing box that clears a float, moved or not, ends
             // the collapse at its border edge (the pinned browser's margins
             // seeds 10142 and 10374).
             let cleared = self.clearance.is_some() || self.clears;
-            if frag.self_collapsing && !cleared {
-                f.pending = margin(join(self.strut, frag.end_margin_strut), self.m.bottom);
+            if frag_self_collapsing && !cleared {
+                f.pending = margin(join(self.strut, frag_end_margin_strut), self.m.bottom);
                 if self.adjoins {
                     f.leading = f.pending;
                     f.resolved_leading = sum(f.leading);
@@ -459,23 +490,23 @@ impl Child {
                 // they and its bottom margin follow it collapsed together
                 // (CSS 2 §8.3.1; the pinned browser's cleared-empty-block
                 // controls and margins seed 10094).
-                f.cleared_end_margin = frag.self_collapsing && cleared;
+                f.cleared_end_margin = frag_self_collapsing && cleared;
                 f.cursor = f
                     .cursor
                     .add_unit(offset - self.base)
-                    .add_unit(frag.size.height)
+                    .add_unit(frag_size.height)
                     .sub_unit(if f.cleared_end_margin {
-                        sum(frag.end_margin_strut)
+                        sum(frag_end_margin_strut)
                     } else {
                         Z
                     });
-                f.pending = margin(frag.end_margin_strut, self.m.bottom);
+                f.pending = margin(frag_end_margin_strut, self.m.bottom);
             }
-            if !self.bfc && frag.exclusions_out != self.space.exclusions {
-                if let Some(e) = frag.exclusions_out {
+            if !self.bfc && frag_exclusions_out != self.space.exclusions {
+                if let Some(e) = frag_exclusions_out {
                     self.exports = ctx.arena.exclusions(e).rects.into_vec();
                     self.scan = if self.space.exclusions.is_some() {
-                        f.rects.len()
+                        f.rects().len()
                     } else {
                         0
                     };
@@ -493,8 +524,24 @@ impl Child {
         let origin = f.origin();
         match self.stage {
             Stage::Clear => {
+                if !self.float && self.justify.is_none() && f.rects().is_empty() {
+                    self.l = f.metrics.start.x;
+                    self.r = self.l + f.metrics.inner(0).unwrap_or(U::MAX);
+                    let available = (self.r - self.l - self.m.left - self.m.right).max(Z);
+                    if matches!(self.space.available[0], Available::Definite(_)) {
+                        self.space.available[0] = Available::Definite(available);
+                    }
+                    self.x = self.l + self.m.left;
+                    if !self.bfc {
+                        self.space.exclusions = f.exclusion_id(ctx);
+                        self.space.clearance_floor = f.space.clearance_floor;
+                        self.space.margin_strut = self.strut;
+                    }
+                    self.stage = Stage::Receive;
+                    return f.ask_box(ctx, self.node, self.space.clone());
+                }
                 if s.clear != ClearSide::None {
-                    if let Some(e) = f.rects.get(self.scan) {
+                    if let Some(e) = f.rects().get(self.scan) {
                         self.scan += 1;
                         if clears(
                             s.clear,
@@ -516,9 +563,10 @@ impl Child {
                     self.adjoins = false;
                 }
                 if self.float {
+                    let float_top = f.extras.as_deref().and_then(|e| e.float_top);
                     self.y = (self.base + if f.adjoins { Z } else { sum(f.pending) })
                         .max(self.clearance.unwrap_or(U::MIN))
-                        .max(f.float_top.unwrap_or(U::MIN))
+                        .max(float_top.unwrap_or(U::MIN))
                         + self.m.top;
                 }
                 // A normal in-flow box takes the free band's width. Its
@@ -540,7 +588,7 @@ impl Child {
                 self.reset_band(f)
             }
             Stage::Band => {
-                if self.bfc && !f.rects.is_empty() {
+                if self.bfc && !f.rects().is_empty() {
                     // One query of the interval index: the innermost float
                     // edges over the box's block extent, and the next float
                     // bottom below its top when a float narrows the band.
@@ -555,7 +603,8 @@ impl Child {
                     {
                         f.exclusion_visits += 1;
                     }
-                    let [l, r] = f.exclusion_bands.edges(y, bottom);
+                    let bands = &f.extras.as_deref().unwrap().exclusion_bands;
+                    let [l, r] = bands.edges(y, bottom);
                     if let Some(l) = l {
                         self.l = self.l.max(l - origin.x);
                     }
@@ -563,8 +612,7 @@ impl Child {
                         self.r = self.r.min(r - origin.x);
                     }
                     if l.is_some() || r.is_some() {
-                        self.next = f
-                            .exclusion_bands
+                        self.next = bands
                             .next_bottom(y)
                             .map(|end| end - origin.y + if self.float { self.m.top } else { Z });
                     }
@@ -632,10 +680,11 @@ impl Child {
                         e.rect.x = e.rect.x + p.x;
                         e.rect.y = e.rect.y + p.y;
                     }
-                    f.float_bottom = f.float_bottom.max(e.rect.y + e.rect.height - origin.y);
-                    f.float_top = Some(f.float_top.unwrap_or(U::MIN).max(e.rect.y - origin.y));
-                    f.rects.push(e);
-                    f.dirty_exclusions = true;
+                    let ex = f.extras();
+                    ex.float_bottom = ex.float_bottom.max(e.rect.y + e.rect.height - origin.y);
+                    ex.float_top = Some(ex.float_top.unwrap_or(U::MIN).max(e.rect.y - origin.y));
+                    ex.rects.push(e);
+                    ex.dirty_exclusions = true;
                 } else {
                     f.phase = Phase::Children;
                 }
@@ -659,6 +708,8 @@ mod work_seed {
 
     impl SolverFrame for Rescan {
         fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
+            let held = budget.remaining.saturating_sub(1);
+            budget.remaining -= held;
             let probing = matches!(self.frame.flow.phase, Phase::Flow)
                 && self
                     .frame
@@ -667,12 +718,16 @@ mod work_seed {
                     .as_ref()
                     .is_some_and(|c| c.bfc && matches!(c.stage, Stage::Band));
             if self.seeded && probing {
-                for e in &self.frame.flow.rects {
+                let mut visits = 0u32;
+                for e in self.frame.flow.rects() {
                     core::hint::black_box(e.rect);
-                    self.frame.flow.exclusion_visits += 1;
+                    visits += 1;
                 }
+                self.frame.flow.exclusion_visits += visits;
             }
-            self.frame.step(ctx, budget)
+            let step = self.frame.step(ctx, budget);
+            budget.remaining += held;
+            step
         }
     }
 

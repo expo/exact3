@@ -342,7 +342,8 @@ function commit(w, traversing) {
   } else {
     if ((changed || (s.awaited && replaces)) && ((pub && !traversing) || pathAndQuery(current(w).url) !== top.url)) {
       const grew = now.length > old.length && old.every((v, i) => v.id === now[i].id);
-      if (pub && !traversing && (tabChanged || grew)) pushState(w, top.url); else {
+      const splitPush = w.split?.length > 0 && s.splitPush && now.length > 1 && now.length === old.length && prev?.id !== top.id;
+      if (pub && !traversing && (tabChanged || grew || splitPush)) pushState(w, top.url); else {
         const hash = current(w).url.indexOf('#');
         replaceState(w, top.url + (!pub && hash !== -1 ? current(w).url.slice(hash) : ''));
       }
@@ -454,6 +455,20 @@ function fallback(w, nav, e) {
     return out;
   };
   if (rule === 'redo') {
+    if (w.split?.length > 0 && saved.length === stack.length && stack.length > 1 && absent()) {
+      const prefixMatches = stack.slice(0, -1).every((visit, index) => {
+        w.reads++;
+        return saved[index]?.id === visit.id && saved[index].url === visit.url;
+      });
+      if (prefixMatches) {
+        const d = w.T.match(url);
+        const out = { tab: nav.tab, tabs: nav.tabs.map((t) => ({ name: t.name, stack: [...t.stack] })), next: Math.max(nav.next, id + 1) };
+        const tab = out.tabs.find((t) => t.name === out.tab);
+        tab.stack[tab.stack.length - 1] = { id, route: d.route.name, url: d.url, tab: out.tab };
+        if (byOwner(w) && w.ownNames.length) createOwn(w, [topOf(out)], e);
+        return out;
+      }
+    }
     if (saved.length !== stack.length + 1) return go();
     const matches = stack.every((visit, index) => {
       w.reads++;
@@ -608,7 +623,11 @@ export function apply(w, [kind, a, b]) {
     wake(w);
     capture(w);
     const held = b0.queue.length;
-    const accepted = turn(w, () => { s.nav = move(w.T, s.nav, kind, a); });
+    const accepted = turn(w, () => {
+      s.splitPush = kind === 'open';
+      s.nav = move(w.T, s.nav, kind, a);
+    });
+    s.splitPush = false;
     if (b === 'reject' && b0.queue.length > held) reject(w, b0.queue.pop());
     else if (accepted && !b && !held) while (b0.queue.length) confirm(w);
   } else if (kind === 'save-root' || kind === 'save-a') {

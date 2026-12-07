@@ -335,7 +335,10 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("routes", "name pattern parent tab notfound render activate paint pages pages_args presentation detents"),
         ("route_params", "route name is_query kind identity required default_value enum_values"),
         ("redirects", "from_pattern to_route param_map status"),
-        ("route_guards", "route predicate redirect_to slot_name"),
+        (
+            "route_guards",
+            "route predicate redirect_to slot_name resources pending_component hold_slot",
+        ),
         ("route_splits", "route width min_width"),
         ("route_windows", "route policy"),
         ("query_params", "name"),

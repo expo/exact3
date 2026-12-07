@@ -20,9 +20,11 @@ struct RawCursor {
 }
 
 const BEFORE_TEXT: usize = usize::MAX;
+const DONE_INDEX: u32 = u32::MAX;
 
 enum Cursor {
-    Measured(Walk),
+    Measured { parent: NodeKey, index: u32 },
+    MeasuredNested(Box<Walk>),
     Raw(Box<RawCursor>),
 }
 
@@ -43,15 +45,18 @@ impl BoxChildren {
     }
 
     /// For stores that represent every text item as a measured leaf.
-    #[inline(never)]
+    #[inline]
     pub fn measured(node: NodeKey) -> Self {
-        Self(Cursor::Measured(vec![(node, 0)]))
+        Self(Cursor::Measured {
+            parent: node,
+            index: 0,
+        })
     }
 
     /// Begin another walk with the same text selection.
     pub fn restarted(&self, node: NodeKey) -> Self {
         match &self.0 {
-            Cursor::Measured(_) => Self::measured(node),
+            Cursor::Measured { .. } | Cursor::MeasuredNested(_) => Self::measured(node),
             Cursor::Raw(raw) => (raw.ops.restart)(node),
         }
     }
@@ -62,15 +67,43 @@ impl BoxChildren {
 
     pub fn scan_text(&mut self, tree: &dyn LayoutTree, node: NodeKey) -> Option<bool> {
         match &mut self.0 {
-            Cursor::Measured(_) => Some(false),
+            Cursor::Measured { .. } | Cursor::MeasuredNested(_) => Some(false),
             Cursor::Raw(raw) => (raw.ops.scan)(&mut raw.text, tree, node),
         }
     }
 
     /// Advance over at most one tree edge, including display:contents ancestors.
+    #[inline]
     pub fn step(&mut self, tree: &dyn LayoutTree) -> Option<Option<NodeKey>> {
+        if let Cursor::Measured { parent, index } = &mut self.0 {
+            if *index == DONE_INDEX {
+                return None;
+            }
+            let p = *parent;
+            let i = *index as usize;
+            let Some(&child) = tree.children(p).get(i) else {
+                *index = DONE_INDEX;
+                return Some(None);
+            };
+            *index += 1;
+            return match tree.style(child).display {
+                Display::None => Some(None),
+                Display::Contents => {
+                    self.0 = Cursor::MeasuredNested(Box::new(vec![(p, i + 1), (child, 0)]));
+                    Some(None)
+                }
+                _ => Some(Some(child)),
+            };
+        }
+        self.step_slow(tree)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn step_slow(&mut self, tree: &dyn LayoutTree) -> Option<Option<NodeKey>> {
         let (walk, scanner) = match &mut self.0 {
-            Cursor::Measured(walk) => (walk, None),
+            Cursor::Measured { .. } => unreachable!(),
+            Cursor::MeasuredNested(walk) => (&mut **walk, None),
             Cursor::Raw(raw) => (&mut raw.walk, Some((raw.ops.scan, &mut raw.text))),
         };
         let &(parent, i) = walk.last()?;
@@ -102,16 +135,12 @@ impl BoxChildren {
 #[test]
 fn measured_flex_and_grid_cursors_have_no_text_scan_storage() {
     let root = NodeKey::default();
-    let BoxChildren(Cursor::Measured(measured)) = BoxChildren::measured(root) else {
-        panic!("measured flex and grid cursors use a plain walk");
-    };
+    let measured = BoxChildren::measured(root);
+    assert!(matches!(measured.0, Cursor::Measured { .. }));
     let BoxChildren(Cursor::Raw(raw)) = BoxChildren::new(root) else {
         panic!("raw flex and grid cursors hold a scanner");
     };
-    assert_eq!(
-        std::mem::size_of_val(&measured),
-        std::mem::size_of::<Walk>()
-    );
+    assert!(std::mem::size_of::<BoxChildren>() <= std::mem::size_of::<Walk>());
     assert!(std::mem::size_of::<BoxChildren>() < std::mem::size_of_val(&*raw));
     println!(
         "{} bytes for a measured cursor, {} extra bytes allocated by a raw cursor",

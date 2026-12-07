@@ -1347,6 +1347,24 @@ impl Plan {
             .iter()
             .any(|row| self.str(row.word) == word && row.platforms & bit != 0)
     }
+
+    /// Root resource indices read transitively by `row.predicate` (`LLP 1212.001` D2),
+    /// encoded as comma-separated decimal `u32` indices (`""` when synchronous).
+    pub fn route_guard_resources(&self, row: &RouteGuardsRow) -> Vec<u32> {
+        let s = self.str(row.resources);
+        if s.is_empty() {
+            return Vec::new();
+        }
+        s.split(',')
+            .filter_map(|part| part.parse::<u32>().ok())
+            .collect()
+    }
+
+    /// The synthesized `@route_hold` root bool slot, if any route guard is resource-backed
+    /// (`LLP 1212.001` D2).
+    pub fn route_hold_slot(&self) -> Option<SlotsId> {
+        self.route_guards.iter().find_map(|g| g.hold_slot)
+    }
 }
 
 pub mod collection;

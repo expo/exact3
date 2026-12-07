@@ -28,6 +28,8 @@ impl LayoutJob {
                     }
                     self.state.txn.removed_on_commit.pop();
                     self.state.caches.remove(&key);
+                    self.state.leaf_memos.remove(&key);
+                    self.state.arena.clear_natural(&key);
                     if let Some((s, _, f)) = self.state.accepted_roots.remove(&key) {
                         self.state.arena.release_space(s);
                         self.state.arena.release(f);
@@ -243,6 +245,8 @@ impl LayoutJob {
                     self.restore_epoch_if_live(p, ep);
                 }
                 self.state.caches.remove(&key);
+                self.state.leaf_memos.remove(&key);
+                self.state.arena.clear_natural(&key);
                 self.restore_root(key, None);
             }
             TxnUndo::Fields {
@@ -250,6 +254,7 @@ impl LayoutJob {
                 snapshot,
                 parent_epoch,
             } => {
+                self.state.leaf_memos.remove(&key);
                 self.tree.restore_fields(key, *snapshot, walk);
                 if let Some((p, ep)) = parent_epoch {
                     self.restore_epoch_if_live(p, ep);
@@ -292,6 +297,17 @@ impl LayoutJob {
                 }
             }
             TxnUndo::Observed { key, old } => self.restore_observation(key, old),
+            TxnUndo::ObservedHeader {
+                key,
+                parent_epoch,
+                parent_run,
+            } => {
+                if let Some(obs) = self.state.caches.observation_mut(&key) {
+                    obs.parent_epoch = parent_epoch;
+                    obs.parent_run = parent_run;
+                    obs.pending_matched = 0;
+                }
+            }
             TxnUndo::AcceptedRoot { key, old } => self.restore_root(key, old),
             // Put back a part at a time before it is taken off the log.
             TxnUndo::PatchedLive { .. } | TxnUndo::PatchedChain { .. } => {}

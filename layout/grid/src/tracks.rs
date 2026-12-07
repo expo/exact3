@@ -269,6 +269,25 @@ impl IntrinsicStage {
         Some(i64::from(target.min(cap).max(track.limit()).raw()))
     }
 
+    /// Direct single-track update for `grows_base()` stages, avoiding `Spread` allocation.
+    #[inline]
+    pub fn apply_single_track_base(self, track: &mut Track, target: LayoutUnit, flexible: bool) {
+        if !self.affected(track, flexible, false) || target <= track.base {
+            return;
+        }
+        let beyond = if matches!(self, Self::Minimum | Self::MinContent | Self::MaxContent) {
+            LayoutUnit::MAX
+        } else if let Breadth::Fit(cap) = track.max {
+            cap
+        } else {
+            LayoutUnit::MAX
+        };
+        let proposed = target.min(beyond);
+        if proposed > track.base {
+            track.base = proposed;
+        }
+    }
+
     pub fn next(self) -> Option<Self> {
         match self {
             Self::Minimum => Some(Self::MinContent),

@@ -43,7 +43,7 @@ pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use sites::{button_box, needs_clips, Site};
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, needs_session, ActionError, Admitted,
-    Session, WindowFeedback, MAX_CLOCK,
+    Session, TabGuardVerdict, WindowFeedback, MAX_CLOCK,
 };
 pub use vocab::Column as StyleColumn;
 

@@ -371,13 +371,13 @@ impl LineOutput {
         };
         let start = top + extent[0];
         let padding = f
-            .scroll_content
+            .scroll_content()
             .is_some()
             .then_some(f.metrics.padding.bottom)
             .unwrap_or(Z);
         let end = top + extent[1].max(self.line.height + padding);
         let [left, right] = self.inline_extent;
-        if f.scroll_content.is_none() {
+        if f.scroll_content().is_none() {
             f.include_overflow(
                 LayoutRect {
                     x: left,
@@ -388,7 +388,8 @@ impl LineOutput {
                 LayoutPoint::default(),
             );
         }
-        if let Some(scroll) = &mut f.scroll_content {
+        let parent_padding = f.metrics.padding;
+        if let Some(scroll) = f.scroll_content_mut() {
             scroll.include_flow(
                 point(left, start),
                 LayoutSize {
@@ -398,7 +399,7 @@ impl LineOutput {
                 LayoutSides::default(),
                 LayoutSides {
                     bottom: Z,
-                    ..f.metrics.padding
+                    ..parent_padding
                 },
                 ctx.tree.style(ctx.node).writing.reversed_physical_axes(),
             );
@@ -611,13 +612,14 @@ impl LineOutput {
                 f.place(ctx, id, at);
             } else {
                 let (static_position, static_writing) = self.static_position(f, ctx, a.node, pos);
-                f.pending_oof.push_back(OutOfFlow {
+                let static_rect = f.place_alignment(ctx, a.node).ok().flatten();
+                f.extras().pending_oof.push_back(OutOfFlow {
                     node: a.node,
                     static_position,
                     static_writing,
                     containing_block: None,
                     // Refused, if at all, when the box joined the run.
-                    static_rect: f.place_alignment(ctx, a.node).ok().flatten(),
+                    static_rect,
                 });
             }
             self.atomic += 1;
@@ -750,7 +752,7 @@ impl LineOutput {
             piece.extent_of.and_then(|n| fragments.get(&n)),
         ) {
             let m = sides(style.margin, f.metrics.inner(0), calc)?;
-            let size = ctx.arena.get(id).size;
+            let size = ctx.arena.with(id, |f| f.size);
             inline = inline + m.left;
             width = size.width;
             (padding, border) = Default::default();
@@ -797,7 +799,7 @@ impl LineOutput {
             ..Fragment::default()
         });
         *index += 1;
-        f.refs.push(id);
+        f.extras().refs.push(id);
         f.place(ctx, id, offset);
         // A zero-width inline can place a point beyond the line's text.
         // Hanging space does not move the line's scrollable edge.

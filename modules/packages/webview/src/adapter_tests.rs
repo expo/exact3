@@ -389,17 +389,19 @@ fn ios_partition_index_is_per_key_and_recorded_on_persistent_mount() {
     assert!(partition_index_is_per_key(&[embed, &seeded]).is_err());
     let seeded = embed.replace("partitionIndex.record(partitionId)", "");
     assert!(persistent_mount_records(&seeded).is_err());
+}
 
-    #[cfg(target_os = "macos")]
-    {
-        assert_eq!(run_partition_index_probe(SWIFT_SHARED.1, "real"), Ok(()));
-        let unfiltered = SWIFT_SHARED.1.replace(
-            "      .filter { (try? exactPartitionUUID(appId: appId, partitionId: $0)) != nil }\n",
-            "",
-        );
-        assert_ne!(unfiltered, SWIFT_SHARED.1);
-        assert!(run_partition_index_probe(&unfiltered, "seeded").is_err());
-    }
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "hourly: compiles ExactWebViewProfileHelpers.swift with swiftc"]
+fn swift_partition_index_probe() {
+    assert_eq!(run_partition_index_probe(SWIFT_SHARED.1, "real"), Ok(()));
+    let unfiltered = SWIFT_SHARED.1.replace(
+        "      .filter { (try? exactPartitionUUID(appId: appId, partitionId: $0)) != nil }\n",
+        "",
+    );
+    assert_ne!(unfiltered, SWIFT_SHARED.1);
+    assert!(run_partition_index_probe(&unfiltered, "seeded").is_err());
 }
 
 /// Exercises `ExactPartitionIndex` on macOS: two sessions' indexes over one suite record

@@ -1,8 +1,8 @@
-use exact_android_tool::{build, preflight, Product, Result};
+use exact_android_tool::{build, build_game, preflight, Product, Result};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight or exact-android-tool build <hello|reference> <build-directory>";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool build <hello|reference> <build-directory> or exact-android-tool game <build-directory>";
 
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -10,6 +10,13 @@ fn run() -> Result<()> {
         [command] if command == "preflight" => {
             preflight()?;
             println!("Android preflight passed");
+        }
+        [command, directory] if command == "game" => {
+            let sizes = build_game(Path::new(directory))?;
+            println!(
+                "{} {sizes:?}",
+                Path::new(directory).join("game.apk").display()
+            );
         }
         [command, product, directory] if command == "build" => {
             let product = match product.to_str() {

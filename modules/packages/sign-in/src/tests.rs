@@ -442,6 +442,7 @@ fn google_ios_client_id_is_optional_beside_required_server_client_id() {
 /// as `invalidArgument` on `google.iosClientId`.
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "hourly: compiles ExactSignIn.swift with swiftc"]
 fn swift_google_bridge_uses_ios_client_and_retains_presentation_context() {
     use exact_module_schema::codegen::generate_swift6;
     use std::path::Path;

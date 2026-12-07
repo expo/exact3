@@ -302,10 +302,12 @@ class ExactCanvasView(
         clipBottomDp: Float = Float.POSITIVE_INFINITY,
     ) {
         if (node.inert || node.opacity <= 0f || isInvisibleLeaf(node)) return
+        val gt = gestures.transformFor(node.id)
         val xPx = node.x * density
         val yPx = node.y * density
         val wPx = node.width * density
-        val hPx = node.height * density
+        val effHeightDp = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else node.height
+        val hPx = effHeightDp * density
         if (wPx <= 0f && hPx <= 0f && node.children.isEmpty()) return
 
         val shouldCache = canCache &&
@@ -317,8 +319,6 @@ class ExactCanvasView(
             hPx >= 1f &&
             wPx <= MAX_RENDER_NODE_PX &&
             hPx <= MAX_RENDER_NODE_PX
-
-        val gt = gestures.transformFor(node.id)
 
         if (shouldCache) {
             val rw = ceil(wPx).toInt().coerceAtLeast(1)
@@ -946,13 +946,14 @@ class ExactCanvasView(
     ): Boolean {
         if (node.inert || node.opacity <= 0f) return false
         val gt = gestures.transformFor(node.id)
+        val effH = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else node.height
         val nx: Float
         val ny: Float
         val sx: Float
         val sy: Float
         if (gt != null && gt.hasNonIdentity()) {
             val cx = node.width * 0.5f
-            val cy = node.height * 0.5f
+            val cy = effH * 0.5f
             val dx = localX - (node.x + gt.tx + cx)
             val dy = localY - (node.y + gt.ty + cy)
             val rad = -gt.rotateDeg * (Math.PI / 180.0)
@@ -969,7 +970,7 @@ class ExactCanvasView(
             sx = screenOffsetX + node.x
             sy = screenOffsetY + node.y
         }
-        if (nx < 0f || ny < 0f || nx > node.width || ny > node.height) return false
+        if (nx < 0f || ny < 0f || nx > node.width || ny > effH) return false
 
         val childY = if (node.isScrollable) ny + node.scrollY else ny
         val childSy = if (node.isScrollable) sy - node.scrollY else sy

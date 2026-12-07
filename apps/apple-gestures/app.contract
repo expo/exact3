@@ -1,0 +1,88 @@
+component App
+  state swipes = 0
+  state lastDir = "none"
+  state items = ["Row A", "Row B", "Row C"]
+  state photoCount = 0
+  state photoX = 0
+  state photoY = 0
+  state photoScale = 1
+  state drawerH = 64
+  state detent = 0
+
+  action onRight
+    swipes = swipes + 1
+    lastDir = "right"
+
+  action onLeft
+    swipes = swipes + 1
+    lastDir = "left"
+
+  action deleteItem(name: string)
+    items = items.slice(0, 32).filter(it => it != name)
+
+  action onPhotoRelease(x: number, y: number, s: number, vx: number, vy: number, vs: number)
+    photoCount = photoCount + 1
+    photoX = x
+    photoY = y
+    photoScale = s
+
+  action resetPhoto
+    photoX = 0
+    photoY = 0
+    photoScale = 1
+
+  action onDrawerRelease(h: number, v: number)
+    drawerH = h
+
+  action toggleDrawer
+    drawerH = drawerH > 90 ? 64 : 124
+
+  action onSnap(target: number, velocity: number)
+    detent = target
+
+  action closeSheet
+    detent = 0
+
+  view
+    column width="100%" height="100%" box-sizing="border-box" background-color="light-dark(#F8FAFC, #020617)" padding-left=16 padding-right=16 padding-bottom=16 padding-top=54 gap=10
+      column gap=2
+        text "Exact Gestures" font-size=22 font-weight=700 color="light-dark(#0F172A, #F8FAFC)" testId="gesture-title"
+        text `Swipes: ${swipes} (${lastDir}) · Rows: ${items.length} · Drawer: ${drawerH}px · Photo: ${photoCount} · Detent: ${detent}px` font-size=12 font-weight=600 color="light-dark(#2563EB, #60A5FA)" testId="gesture-status"
+
+      column height=72 box-sizing="border-box" border-radius=14 background-color="light-dark(#2563EB, #1D4ED8)" padding=12 gap=2 testId="swipe-card" gesture="swipe(both, knee=64, commit=110, resistance=0.2)" swiperight=onRight swipeleft=onLeft
+        text "1. Swipe Card" font-size=15 font-weight=700 color="light-dark(#FFFFFF, #F8FAFC)"
+        text `Swipes: ${swipes} (${lastDir})` font-size=12 color="light-dark(#DBEAFE, #BFDBFE)" testId="swipe-subtitle"
+
+      column gap=6 testId="swipe-list"
+        for item in items key=item
+          column height=36 box-sizing="border-box" border-radius=10 background-color="light-dark(#E2E8F0, #1E293B)" padding-left=12 padding-right=12 padding-top=8 padding-bottom=8 testId=`swipe-row-${item}` gesture="swipe(left, knee=56, commit=110, resistance=0.2)" swipeleft=deleteItem(item)
+            text `${item} — swipe left to delete` font-size=13 font-weight=600 color="light-dark(#0F172A, #F8FAFC)"
+
+      column height=72 box-sizing="border-box" border-radius=14 background-color="light-dark(#059669, #047857)" padding=12 gap=2 testId="photo-card" gesture="photo-transform(min-scale=0.6, max-scale=3.0)" transformrelease=onPhotoRelease translate=`${photoX}px ${photoY}px` scale=photoScale
+        text "2. Photo Transform" font-size=15 font-weight=700 color="light-dark(#FFFFFF, #F8FAFC)"
+        text `Photo commits: ${photoCount}` font-size=12 color="light-dark(#D1FAE5, #A7F3D0)" testId="photo-subtitle"
+
+      column height=`${drawerH}px` box-sizing="border-box" border-radius=14 background-color="light-dark(#7C3AED, #6D28D9)" padding=12 gap=2 testId="height-drawer" gesture="height-drag(min=64, max=124, detents=64 124)" heightrelease=onDrawerRelease
+        text "3. Height Drawer" font-size=15 font-weight=700 color="light-dark(#FFFFFF, #F8FAFC)"
+        text `Drawer: ${drawerH}px` font-size=12 color="light-dark(#EDE9FE, #DDD6FE)" testId="drawer-subtitle"
+
+      row gap=8
+        button press=resetPhoto testId="reset-photo" background-color="light-dark(#0F172A, #E2E8F0)" border-radius=10 padding-left=10 padding-right=10 padding-top=8 padding-bottom=8
+          text "Reset Photo" font-size=12 font-weight=600 color="light-dark(#FFFFFF, #0F172A)"
+        button press=toggleDrawer testId="toggle-drawer" background-color="light-dark(#0F172A, #E2E8F0)" border-radius=10 padding-left=10 padding-right=10 padding-top=8 padding-bottom=8
+          text "Toggle Drawer" font-size=12 font-weight=600 color="light-dark(#FFFFFF, #0F172A)"
+        button press=closeSheet testId="close-sheet" background-color="light-dark(#0F172A, #E2E8F0)" border-radius=10 padding-left=10 padding-right=10 padding-top=8 padding-bottom=8
+          text "Close Sheet" font-size=12 font-weight=600 color="light-dark(#FFFFFF, #0F172A)"
+
+      column height=40
+
+      column height=200 box-sizing="border-box" border-radius=18 background-color="light-dark(#1E293B, #0F172A)" padding=12 gap=6 testId="detent-sheet" gesture="detents(translate, -220, -110, 0, resistance=0.2, scroll=handoff)" detentrelease=onSnap translate=`0px ${detent}px`
+        text "4. Detent Sheet + Scroll" font-size=15 font-weight=700 color="light-dark(#FFFFFF, #F8FAFC)"
+        text `Detent: ${detent}px` font-size=12 color="light-dark(#CBD5E1, #94A3B8)" testId="detent-subtitle"
+        scroll height=124 box-sizing="border-box" display="flex" flex-direction="column" background-color="light-dark(#0F172A, #020617)" border-radius=10 padding=10 gap=6 testId="sheet-scroll"
+          text "Row 1 — scroll inside detent sheet" font-size=13 color="light-dark(#F8FAFC, #E2E8F0)"
+          text "Row 2 — commits detentrelease(target, velocity)" font-size=13 color="light-dark(#F8FAFC, #E2E8F0)"
+          text "Row 3 — tap Close Sheet to spring back to 0px" font-size=13 color="light-dark(#F8FAFC, #E2E8F0)"
+          text "Row 4 — two-way state sync across Web, iOS, Android" font-size=13 color="light-dark(#F8FAFC, #E2E8F0)"
+          text "Row 5 — rubber-band past top and bottom" font-size=13 color="light-dark(#F8FAFC, #E2E8F0)"
+          text "Row 6 — continuous downward handoff collapse" font-size=13 color="light-dark(#F8FAFC, #E2E8F0)"

@@ -9,11 +9,14 @@ use exact_collection_api::{
     origin::collection_id, Collection, Counts, Coverage, Cut, Demand, Descriptor, DescriptorError,
     Layout, Presented, Refusal, Row, Scalar, SourceId, Span, Value, Wire,
 };
-use exact_store_api::{Bound, Durability, Range, Store, StoreRead};
+use exact_store_api::{Bound, Durability, Range, Store, StoreRead, MAX_BATCH_BYTES};
 use std::collections::BTreeSet;
 
 mod checkpoint;
+mod space;
 pub use checkpoint::Checkpoint;
+use checkpoint::Load;
+use space::Spaces;
 
 const PAGED_HEAD: u8 = 2;
 
@@ -153,7 +156,10 @@ impl<'a> PagedCollection<'a> {
                 return Err(migrate);
             }
         }
-        Ok(PreparedPages(self))
+        Ok(PreparedPages(
+            self,
+            checkpoint.is_some_and(Checkpoint::reloaded),
+        ))
     }
 
     fn encode_head(self, seq: u64) -> Result<Vec<u8>, Refusal> {
@@ -206,7 +212,8 @@ impl<'a> PagedCollection<'a> {
             };
         }
         let fields_len = apart_fields(self.collection).count();
-        if layout.len() != fields_len + 54 {
+        let tail = layout.len().checked_sub(fields_len + 4);
+        if !matches!(tail, Some(checkpoint::BYTES | checkpoint::SPACES_BYTES)) {
             return Err(Refusal::DamagedStore);
         }
         let (fields, tail) = layout.split_at(fields_len);
@@ -250,32 +257,45 @@ impl<'a> PagedCollection<'a> {
     }
 }
 
-/// A checked page port ready to take the leased handle.
-pub struct PreparedPages<'a>(PagedCollection<'a>);
+/// A checked page port ready to take the leased handle. The flag says whether the
+/// collection has reloaded, and so may owe reclaim.
+pub struct PreparedPages<'a>(PagedCollection<'a>, bool);
 
 impl<'a> PreparedPages<'a> {
     /// Use the writable handle from the lease that supplied the admission view.
     pub fn attach<S: Store>(self, store: S) -> ServedPages<'a, S> {
+        let store = Spaces::new(store, self.0.collection.id);
         ServedPages {
             engine: Engine::from_store(self.0.schema, store, Default::default(), None),
             admitted: self.0,
+            reclaim_owed: self.1,
+            reclaim_full: false,
         }
     }
 }
 
 /// The page port owns the engine. Flat grants cannot write through it.
 pub struct ServedPages<'a, S> {
-    engine: Engine<'a, S>,
+    engine: Engine<'a, Spaces<S>>,
     admitted: PagedCollection<'a>,
+    reclaim_owed: bool,
+    /// A commit of the current reclaim job was refused as full: slice for a delete-only record.
+    reclaim_full: bool,
 }
 
 impl<'a, S: Store> ServedPages<'a, S> {
+    /// Recover the head and checkpoint; reads from now on see the checkpoint's active space.
     fn resume(&self) -> Result<(u64, Option<Checkpoint>), Refusal> {
         self.check_authority()?;
-        self.engine.fence(
-            self.admitted
-                .resume(self.store(), Refusal::SchemaChanged, |why| why),
-        )
+        let resumed = self.engine.fence(self.admitted.resume(
+            self.store(),
+            Refusal::SchemaChanged,
+            |why| why,
+        ))?;
+        self.engine
+            .store()
+            .show(resumed.1.map_or(0, Checkpoint::active));
+        Ok(resumed)
     }
 
     fn check_authority(&self) -> Result<(), Refusal> {
@@ -283,16 +303,6 @@ impl<'a, S: Store> ServedPages<'a, S> {
             return Err(Refusal::LostAuthority);
         }
         Ok(())
-    }
-
-    fn head(&self) -> Result<u64, Refusal> {
-        self.check_authority()?;
-        let bytes = self.engine.fence(
-            self.store()
-                .get(&head_key(self.admitted.source))
-                .map_err(store_refusal),
-        )?;
-        self.admitted.read_head(bytes).map(|(head, _)| head)
     }
 
     pub fn page(&mut self) -> Result<ServedPage<'_, 'a, S>, Refusal> {
@@ -309,7 +319,7 @@ impl<'a, S: Store> ServedPages<'a, S> {
         if demand.collection != self.admitted.collection.id {
             return Err(Refusal::WrongCollection);
         }
-        let head = self.head()?;
+        let (head, _) = self.resume()?;
         let rows = if limit == 0 {
             Vec::new()
         } else {
@@ -320,15 +330,50 @@ impl<'a, S: Store> ServedPages<'a, S> {
     }
 
     pub fn store(&self) -> &S {
-        self.engine.store()
+        self.engine.store().inner()
     }
 
     pub fn into_store(self) -> S {
-        self.engine.into_store()
+        self.engine.into_store().into_inner()
     }
 
+    /// Runs one store slice and, while a retired load space remains, one reclaim slice.
+    /// True means more is owed.
     pub fn maintain(&mut self) -> Result<bool, Refusal> {
-        self.engine.maintain()
+        let owed = self.engine.maintain()?;
+        if !self.reclaim_owed {
+            return Ok(owed);
+        }
+        Ok(self.reclaim(MAX_BATCH_BYTES)? || owed)
+    }
+
+    /// Deletes the next keys of a retired load space in one strict commit charged at most
+    /// `limit` bytes, and consumes no source number. True means call again.
+    pub fn reclaim(&mut self, limit: usize) -> Result<bool, Refusal> {
+        let (_, checkpoint) = self.resume()?;
+        let live = checkpoint.map_or([0; 2], |saved| [saved.active(), saved.target()]);
+        let id = self.admitted.collection.id;
+        let slice = space::slice(self.store(), id, live, limit, self.reclaim_full);
+        let Some((batch, part)) = self.engine.fence(slice)? else {
+            (self.reclaim_owed, self.reclaim_full) = (false, false);
+            return Ok(false);
+        };
+        // A full store keeps room for one delete-only record, not for the cursor put: once
+        // refused as full, the job's later slices submit that record alone until the job ends.
+        match part {
+            Some(part) if self.reclaim_full => self.engine.commit(&part, Durability::Strict)?,
+            part => match (self.engine.commit(&batch, Durability::Strict), part) {
+                (Err(Refusal::Full), Some(part)) => {
+                    self.engine.commit(&part, Durability::Strict)?;
+                    self.reclaim_full = true;
+                }
+                (outcome, _) => {
+                    outcome?;
+                    self.reclaim_full = false;
+                }
+            },
+        }
+        Ok(true)
     }
 }
 
@@ -337,7 +382,15 @@ pub struct ServedPage<'e, 'a, S> {
     owner: &'e mut ServedPages<'a, S>,
     head: u64,
     checkpoint: Option<Checkpoint>,
-    staged: Option<(Checkpoint, Marks, Writes)>,
+    staged: Option<Staged>,
+}
+
+/// An admitted page's checkpoint and writes; a retry of the saved page writes nothing.
+struct Staged {
+    next: Checkpoint,
+    marks: Marks,
+    writes: Option<Writes>,
+    retires: bool,
 }
 
 impl<S: Store> ServedPage<'_, '_, S> {
@@ -358,73 +411,69 @@ impl<S: Store> ServedPage<'_, '_, S> {
         Ok(())
     }
 
-    fn stage(
-        &self,
-        rows: Vec<Row>,
-        mut next: Checkpoint,
-    ) -> Result<(Checkpoint, Marks, Writes), Refusal> {
-        next.start(self.checkpoint)?;
+    fn stage(&self, rows: Vec<Row>, mut next: Checkpoint) -> Result<Staged, Refusal> {
         // Retries compare the submitted rows, before any served rank is assigned.
         next.rows = checkpoint::digest(&rows)?;
+        let id = self.owner.admitted.collection.id;
+        let acknowledged = match next.staged_earlier(self.checkpoint) {
+            Some(space) => {
+                let key = space::receipt_key(id, space, next.page);
+                let receipt = self.owner.store().get(&key).map_err(store_refusal)?;
+                receipt == Some(next.receipt())
+            }
+            None => false,
+        };
+        let load = next.start(self.checkpoint, acknowledged)?;
+        let (fresh, retired) = match load {
+            Load::Retry => {
+                return Ok(Staged {
+                    next,
+                    marks: Marks::default(),
+                    writes: None,
+                    retires: false,
+                })
+            }
+            Load::First => (self.head == 0, [None; 2]),
+            // Each reload starts an empty space at its page one.
+            Load::Reload { retired } => (next.page == 1, retired),
+        };
         let seq = self.head.checked_add(1).ok_or(Refusal::Exhausted)?;
         let engine = &self.owner.engine;
         let admitted = self.owner.admitted;
         let collection = admitted.collection;
-        let mut writes = Writes::new(None);
-        let mut marks = Marks::default();
-        if self.head == 0 {
-            let span = Span {
-                prefix: Vec::new(),
-                lo: Cut::Low,
-                hi: Cut::High,
-            };
-            marks.stage(
-                engine.store(),
-                &engine.jobs,
-                collection,
-                SpanKeys::new(collection, &span)?,
-                Coverage::Loaded,
-                None,
-                &mut writes,
-            )?;
+        let space = next.target();
+        let (marks, mut writes) = engine.store().within(space, |store| {
+            write_rows(store, &engine.jobs, admitted, fresh, rows, &mut next, seq)
+        })?;
+        if space != 0 {
+            writes = writes.rekey(|key| space::physical(collection.id, space, key))?;
         }
-        let mut seen = BTreeSet::new();
-        let mut counts = Counts::default();
-        for mut row in rows {
-            let position = collection.position(&row).map_err(position_error)?;
-            let key = primary_key(collection, &position.key)?;
-            if !seen.insert(key.clone()) {
-                return Err(Refusal::WrongPage);
-            }
-            // The point's old and new records live only for this iteration.
-            let mut prior = Rows::new();
-            if let Some(slot) = admitted.rank {
-                let old = gather(engine.store(), &mut prior, collection, &key)?;
-                let rank = match old.as_ref().and_then(|row| row.position.order.last()) {
-                    Some(Value::Unsigned(rank)) => *rank,
-                    Some(_) => return Err(Refusal::DamagedStore),
-                    None => next.take_rank()?,
-                };
-                row.fields[slot] = Value::Unsigned(rank);
-            }
-            Point::put(collection, &row)?.apply(
-                engine.store(),
-                &engine.jobs,
-                seq,
-                &mut prior,
-                &mut writes,
-                &mut counts,
-            )?;
+        for space in retired.into_iter().flatten() {
+            writes.put(space::job_key(collection.id, space), Vec::new())?;
         }
-        Ok((next, marks, writes))
+        // A staged page's receipt lets its late retry be told from a restart.
+        if space != 0 && next.next {
+            let key = space::receipt_key(collection.id, space, next.page);
+            writes.put(key, next.receipt())?;
+        }
+        Ok(Staged {
+            next,
+            marks,
+            writes: Some(writes),
+            retires: retired.iter().any(Option::is_some),
+        })
     }
 
     pub fn commit(self, token: Option<String>, limit: usize) -> Result<(), Refusal> {
         self.owner.check_authority()?;
-        let (next, marks, mut writes) = self.staged.ok_or(Refusal::WrongPage)?;
+        let staged = self.staged.ok_or(Refusal::WrongPage)?;
+        let (next, marks) = (staged.next, staged.marks);
         if next.next != token.is_some() {
             return Err(Refusal::WrongPage);
         }
+        let Some(mut writes) = staged.writes else {
+            return Ok(());
+        };
         let admitted = self.owner.admitted;
         let seq = self.head.checked_add(1).ok_or(Refusal::Exhausted)?;
         let mut layout: Vec<_> = apart_fields(admitted.collection).collect();
@@ -442,8 +491,71 @@ impl<S: Store> ServedPage<'_, '_, S> {
             Durability::Strict,
             marks.into_jobs(),
             Default::default(),
-        )
+        )?;
+        self.owner.reclaim_owed |= staged.retires;
+        Ok(())
     }
+}
+
+/// Rank and write one page's rows as the store shows them, with a loaded mark over the
+/// whole collection when the page starts an empty space.
+fn write_rows(
+    store: &impl Store,
+    jobs: &crate::reclaim::Jobs,
+    admitted: PagedCollection<'_>,
+    fresh: bool,
+    rows: Vec<Row>,
+    next: &mut Checkpoint,
+    seq: u64,
+) -> Result<(Marks, Writes), Refusal> {
+    let collection = admitted.collection;
+    let mut writes = Writes::new(None);
+    let mut marks = Marks::default();
+    if fresh {
+        let span = Span {
+            prefix: Vec::new(),
+            lo: Cut::Low,
+            hi: Cut::High,
+        };
+        marks.stage(
+            store,
+            jobs,
+            collection,
+            SpanKeys::new(collection, &span)?,
+            Coverage::Loaded,
+            None,
+            &mut writes,
+        )?;
+    }
+    let mut seen = BTreeSet::new();
+    let mut counts = Counts::default();
+    for mut row in rows {
+        let position = collection.position(&row).map_err(position_error)?;
+        let key = primary_key(collection, &position.key)?;
+        if !seen.insert(key.clone()) {
+            return Err(Refusal::WrongPage);
+        }
+        // The point's old and new records live only for this iteration.
+        let mut prior = Rows::new();
+        if let Some(slot) = admitted.rank {
+            let old = gather(store, &mut prior, collection, &key)?;
+            let rank = match old.as_ref().and_then(|row| row.position.order.last()) {
+                Some(Value::Unsigned(rank)) => *rank,
+                Some(_) => return Err(Refusal::DamagedStore),
+                None => next.take_rank()?,
+            };
+            row.fields[slot] = Value::Unsigned(rank);
+        }
+        Point::put(collection, &row)?.apply(
+            store,
+            jobs,
+            seq,
+            &mut prior,
+            &mut writes,
+            &mut counts,
+        )?;
+    }
+    Ok((marks, writes))
 }
 
 fn apart_fields<'a>(collection: &'a Collection<'a>) -> impl Iterator<Item = u8> + 'a {

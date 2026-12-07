@@ -1,0 +1,24 @@
+test "copy asks the platform and says so"
+  expect tree missing "copied"
+  expect text "copy" == "Copy link"
+  tap "copy"
+  expect text "copied" == "Copied"
+  clock +1999
+  expect text "copied" == "Copied"
+  clock +1
+  expect tree missing "copied"
+
+test "a second copy keeps the notice two seconds from itself"
+  tap "copy"
+  clock +1500
+  tap "copy"
+  clock +1999
+  expect text "copied" == "Copied"
+  clock +1
+  expect tree missing "copied"
+
+test "open asks the platform"
+  expect text "link" == "https://example.com/invite/42"
+  expect text "open" == "Open in browser"
+  tap "open"
+  expect tree missing "copied"

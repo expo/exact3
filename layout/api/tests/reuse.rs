@@ -144,7 +144,9 @@ fn independent_cache_slots_replay_proof_and_refuse_provisional_geometry() {
     let replays = |(id, proof)| id == first && proof == a.get(id).proof;
     assert!(replays(hit));
     assert!(!replays((hit.0, HeightProof::Unproved)));
-    cache.store(Solver::Block, CacheKind::Measure, make(5, None));
+    for i in 5..9 {
+        cache.store(Solver::Block, CacheKind::Measure, make(i, None));
+    }
     assert_eq!(
         cache.lookup(Solver::Block, CacheKind::Measure, key(3)),
         None
@@ -152,7 +154,9 @@ fn independent_cache_slots_replay_proof_and_refuse_provisional_geometry() {
     assert!(cache
         .lookup(Solver::Block, CacheKind::Layout, key(1))
         .is_some());
-    cache.store(Solver::Block, CacheKind::Layout, make(6, None));
+    for i in 9..12 {
+        cache.store(Solver::Block, CacheKind::Layout, make(i, None));
+    }
     assert_eq!(cache.lookup(Solver::Block, CacheKind::Layout, key(1)), None);
     assert!(cache
         .lookup(Solver::Block, CacheKind::Layout, key(2))
@@ -161,7 +165,7 @@ fn independent_cache_slots_replay_proof_and_refuse_provisional_geometry() {
         epoch: Epoch(i),
         ..Default::default()
     };
-    for i in 0..3 {
+    for i in 0..5 {
         cache.store_intrinsic(
             Solver::Block,
             intrinsic(i),
@@ -172,7 +176,7 @@ fn independent_cache_slots_replay_proof_and_refuse_provisional_geometry() {
         );
     }
     assert_eq!(cache.intrinsic(Solver::Block, intrinsic(0)), None);
-    for i in 1..3 {
+    for i in 1..5 {
         assert_eq!(
             cache
                 .intrinsic(Solver::Block, intrinsic(i))

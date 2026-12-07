@@ -200,8 +200,8 @@ fn normal(
     let mut records: Vec<_> = scene
         .records
         .iter()
-        .map(|(&key, &record)| {
-            let mut record = record;
+        .map(|(&key, record)| {
+            let mut record = record.clone();
             let lines = record.geometry.lines.take().map(|id| arena.lines(id));
             (key, record, lines)
         })

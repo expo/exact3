@@ -20,7 +20,7 @@ pub(crate) fn verify(
     Ok(sizes)
 }
 
-fn native_extraction(tree: &str) -> Result<()> {
+pub(crate) fn native_extraction(tree: &str) -> Result<()> {
     // The pinned aapt2 indents direct children of the manifest six spaces.
     let mut lines = tree.lines();
     let application = lines.find(|line| line.starts_with("      E: application "));
@@ -41,13 +41,26 @@ fn native_extraction(tree: &str) -> Result<()> {
 
 fn badging(output: &str, product: Product) -> Result<()> {
     let package = product.package();
+    let activity = format!("{package}.MainActivity");
+    launchable(output, package, MIN_SDK, TARGET_SDK, &activity)
+}
+
+/// Checks the badging names `package`, its least API, the API it targets and the one
+/// launchable `activity`, and is not debuggable.
+pub(crate) fn launchable(
+    output: &str,
+    package: &str,
+    min: u32,
+    target: u32,
+    activity: &str,
+) -> Result<()> {
     for (prefix, value, name) in [
         ("package: name=", package.to_owned(), "package"),
-        ("minSdkVersion:", MIN_SDK.to_string(), "minSdk"),
-        ("targetSdkVersion:", TARGET_SDK.to_string(), "targetSdk"),
+        ("minSdkVersion:", min.to_string(), "minSdk"),
+        ("targetSdkVersion:", target.to_string(), "targetSdk"),
         (
             "launchable-activity: name=",
-            format!("{package}.MainActivity"),
+            activity.into(),
             "launchable Activity",
         ),
     ] {
@@ -142,15 +155,16 @@ fn measure(bytes: &[u8], product: Product, delivery: bool) -> Result<Sizes> {
     Ok(sizes)
 }
 
-struct Entry<'a> {
-    name: &'a str,
-    method: u16,
-    data: &'a [u8],
+pub(crate) struct Entry<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) method: u16,
+    pub(crate) data: &'a [u8],
 }
 
 // The SDK pipeline produces single-disk ZIP32 APKs without archive comments. Hello stores
-// at most six entries: manifest, resources, dex, library, plan and a delivery bootstrap.
-fn directory(bytes: &[u8]) -> Option<(usize, usize, usize)> {
+// at most six entries: manifest, resources, dex, library, plan and a delivery bootstrap; the
+// game package six: manifest, resources, dex, library and two shader bundles.
+pub(crate) fn directory(bytes: &[u8]) -> Option<(usize, usize, usize)> {
     let end = bytes.len().checked_sub(22)?;
     let record = &bytes[end..];
     let offset = word(record, 16) as usize;
@@ -163,7 +177,7 @@ fn directory(bytes: &[u8]) -> Option<(usize, usize, usize)> {
         .then_some((end, offset, count))
 }
 
-fn signature(bytes: &[u8], directory: usize) -> Option<usize> {
+pub(crate) fn signature(bytes: &[u8], directory: usize) -> Option<usize> {
     let footer = directory.checked_sub(24)?;
     let len = usize::try_from(wide(bytes, footer)).ok()?.checked_add(8)?;
     let start = directory.checked_sub(len)?;
@@ -173,7 +187,11 @@ fn signature(bytes: &[u8], directory: usize) -> Option<usize> {
         .then_some(len)
 }
 
-fn entry<'a>(bytes: &'a [u8], payload_end: usize, central: &'a [u8]) -> Option<(Entry<'a>, usize)> {
+pub(crate) fn entry<'a>(
+    bytes: &'a [u8],
+    payload_end: usize,
+    central: &'a [u8],
+) -> Option<(Entry<'a>, usize)> {
     let name_len = half(central, 28) as usize;
     let name_end = 46 + name_len;
     let next = name_end + half(central, 30) as usize + half(central, 32) as usize;
@@ -207,7 +225,7 @@ fn entry<'a>(bytes: &'a [u8], payload_end: usize, central: &'a [u8]) -> Option<(
     ))
 }
 
-fn elf(bytes: &[u8]) -> Result<()> {
+pub(crate) fn elf(bytes: &[u8]) -> Result<()> {
     let invalid = "native library must be an ELF64 AArch64 shared object; rebuild with NDK clang";
     if bytes.len() < 64
         || !bytes.starts_with(b"\x7fELF\x02\x01\x01")
@@ -251,7 +269,7 @@ fn elf(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn half(bytes: &[u8], at: usize) -> u16 {
+pub(crate) fn half(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap())
 }
 
@@ -360,7 +378,7 @@ pub(crate) fn verify_apk(
     verify(&bytes, product, ceiling, delivery, || inspect(sdk, signed))
 }
 
-fn inspect(sdk: &Sdk, signed: &Path) -> Result<(String, String)> {
+pub(crate) fn inspect(sdk: &Sdk, signed: &Path) -> Result<(String, String)> {
     run(
         sdk.command(&sdk.zipalign)
             .args(["-c", "-P", "16", "-v", "4"])

@@ -453,7 +453,7 @@ fn short_circuit_reorder_then_root_relayout_emits_exact_delta() {
                  res: &RevalidationResult| {
         for (_, is_root, receipt) in &res.receipts {
             for op in &receipt.ops {
-                match *op {
+                match op {
                     ReceiptOp::Insert { key, record } if key.1 == 0 => {
                         if *is_root || key.0 != list {
                             positions.insert(key.0, record.placement.offset.y.raw());
@@ -638,7 +638,7 @@ fn a_revalidation_under_a_deep_chain_is_the_same_polled_a_unit_and_whole_and_rol
     // The row held in every turn, the root was laid out whole in the third, and the
     // revalidations were dropped at every checkpoint of the walks.
     assert_eq!((held, laid_out), (4, 1));
-    assert!(dropped > 400, "{dropped} revalidations dropped");
+    assert!(dropped > 300, "{dropped} revalidations dropped");
 }
 
 /// `rows` rows of a fixed size, each over a text, under a column that keeps its

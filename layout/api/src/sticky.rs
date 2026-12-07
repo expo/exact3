@@ -156,7 +156,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                 context.excluded = Some("sticky-columns");
             }
             let p = f.padding;
-            if let Some(scroll) = f.scroll {
+            if let Some(scroll) = f.scroll.as_deref() {
                 origin = LayoutPoint::default();
                 let port = scroll.port;
                 context.port = [

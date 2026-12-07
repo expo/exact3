@@ -8,18 +8,27 @@ use crate::{FragmentId, NodeKey};
 pub trait PageKey {
     fn slot(&self) -> u128;
 }
+impl PageKey for u32 {
+    #[inline(always)]
+    fn slot(&self) -> u128 {
+        u128::from(*self)
+    }
+}
 impl PageKey for FragmentId {
+    #[inline(always)]
     fn slot(&self) -> u128 {
         u128::from(self.0)
     }
 }
 impl PageKey for NodeKey {
+    #[inline(always)]
     fn slot(&self) -> u128 {
         (u128::from(self.generation) << 32) | u128::from(self.index)
     }
 }
 
 impl PageKey for crate::SceneKey {
+    #[inline(always)]
     fn slot(&self) -> u128 {
         (u128::from(self.1) << 64) | self.0.slot()
     }
@@ -60,7 +69,7 @@ impl<V> Default for Pages<V> {
 /// `dense_len`; a full chunk left without a page keeps no slots (`remove`).
 #[derive(Default)]
 struct PageIndex {
-    dense: alloc::collections::VecDeque<DenseChunk>,
+    dense: Vec<DenseChunk>,
     dense_base: usize,
     dense_len: usize,
     sparse: Option<Box<SparseIndex>>,
@@ -74,30 +83,30 @@ struct DenseChunk {
 }
 
 impl PageIndex {
-    #[inline]
+    #[inline(always)]
     fn place(&self, slot: u128) -> Option<(usize, usize)> {
         Some((self.get(slot >> 8)?, (slot & 255) as usize))
     }
 }
 
 impl<V> Pages<V> {
-    #[inline]
+    #[inline(always)]
     fn page(&self, index: usize) -> &Page<V> {
         &self.chunks[index / PAGES_PER_CHUNK][index % PAGES_PER_CHUNK]
     }
 
-    #[inline]
+    #[inline(always)]
     fn page_mut(&mut self, index: usize) -> &mut Page<V> {
         &mut self.chunks[index / PAGES_PER_CHUNK][index % PAGES_PER_CHUNK]
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn get(&self, key: &impl PageKey) -> Option<&V> {
         let (i, at) = self.index.place(key.slot())?;
         self.page(i).slots.get(at)?.as_ref()
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn get_mut(&mut self, key: &impl PageKey) -> Option<&mut V> {
         let (i, at) = self.index.place(key.slot())?;
         self.page_mut(i).slots.get_mut(at)?.as_mut()
@@ -149,6 +158,39 @@ impl<V> Pages<V> {
     }
     pub fn insert(&mut self, key: impl PageKey, value: V) -> Option<V> {
         self.entry(key.slot()).replace(value)
+    }
+    /// Insert into a slot known to be empty (e.g., monotonic fragment ids) without
+    /// zero-initializing and replacing a whole `Option<V>` on the stack.
+    #[inline]
+    pub(crate) fn insert_fresh(&mut self, key: impl PageKey, value: V) {
+        self.insert_fresh_with(key, move || value);
+    }
+    /// Insert into a slot known to be empty, constructing the value directly inside
+    /// the destination slot to avoid intermediate stack copies of large fragments.
+    #[inline]
+    pub(crate) fn insert_fresh_with(&mut self, key: impl PageKey, make: impl FnOnce() -> V) {
+        let slot = key.slot();
+        let number = slot >> 8;
+        let i = self
+            .index
+            .get(number)
+            .unwrap_or_else(|| self.push_page(number));
+        let page = &mut self.chunks[i / PAGES_PER_CHUNK][i % PAGES_PER_CHUNK];
+        let at = (slot & 255) as usize;
+        if at == page.slots.len() {
+            page.slots.push(Some(make()));
+            page.live += 1;
+            self.live += 1;
+        } else {
+            if at > page.slots.len() {
+                page.slots.resize_with(at + 1, || None);
+            }
+            if page.slots[at].is_none() {
+                page.live += 1;
+                self.live += 1;
+            }
+            page.slots[at] = Some(make());
+        }
     }
 
     pub fn remove(&mut self, key: &impl PageKey) -> Option<V> {
@@ -356,9 +398,19 @@ impl<V> Pages<V> {
             let cap = if index == 0 { 4 } else { PAGES_PER_CHUNK };
             self.chunks.push(Vec::with_capacity(cap));
         }
+        let slots = if self
+            .chunks
+            .last()
+            .and_then(|c| c.last())
+            .is_some_and(|prev| prev.number.checked_add(1) == Some(number) && prev.live >= 64)
+        {
+            Vec::with_capacity(PAGES_PER_CHUNK)
+        } else {
+            Vec::new()
+        };
         self.chunks.last_mut().unwrap().push(Page {
             number,
-            slots: Vec::new(),
+            slots,
             live: 0,
         });
         self.pages += 1;
@@ -447,13 +499,29 @@ impl<V: 'static> Pages<V> {
 const DENSE_CHUNKS: usize = 64;
 
 impl PageIndex {
-    #[inline]
+    #[inline(always)]
     fn get(&self, number: u128) -> Option<usize> {
-        if let Some(i) = self.dense_position(number) {
-            let slots = &self.dense[i / PAGES_PER_CHUNK].slots;
-            let slot = slots.get(i % PAGES_PER_CHUNK).copied().unwrap_or(ABSENT);
-            return (slot != ABSENT).then_some(slot as usize);
+        if (number >> 64) == 0 {
+            let n = number as usize;
+            if n < self.dense_len {
+                if self.dense_base == 0 && n < PAGES_PER_CHUNK {
+                    let slot = self.dense[0].slots[n];
+                    return (slot != ABSENT).then_some(slot as usize);
+                }
+                let first = self.dense_base * PAGES_PER_CHUNK;
+                if n >= first {
+                    let i = n - first;
+                    let slots = &self.dense[i / PAGES_PER_CHUNK].slots;
+                    let slot = slots.get(i % PAGES_PER_CHUNK).copied().unwrap_or(ABSENT);
+                    return (slot != ABSENT).then_some(slot as usize);
+                }
+            }
         }
+        self.get_sparse(number)
+    }
+
+    #[inline(never)]
+    fn get_sparse(&self, number: u128) -> Option<usize> {
         self.sparse.as_deref().and_then(|s| s.get(number))
     }
 
@@ -489,9 +557,9 @@ impl PageIndex {
                     PAGES_PER_CHUNK
                 };
                 let slots = Vec::with_capacity(cap);
-                self.dense.push_back(DenseChunk { slots, live: 0 });
+                self.dense.push(DenseChunk { slots, live: 0 });
             }
-            let chunk = self.dense.back_mut().unwrap();
+            let chunk = self.dense.last_mut().unwrap();
             chunk.slots.push(slot);
             chunk.live += 1;
             self.dense_len += 1;
@@ -545,7 +613,7 @@ impl PageIndex {
     /// what a 65th chunk does, once for each chunk.
     fn demote_first(&mut self) {
         let first = self.dense_base * PAGES_PER_CHUNK;
-        let front = self.dense.pop_front().unwrap();
+        let front = self.dense.remove(0);
         self.dense_base += 1;
         let sparse = self.sparse.get_or_insert_with(Box::default);
         for (at, &slot) in front.slots.iter().enumerate() {
@@ -557,9 +625,10 @@ impl PageIndex {
     }
 
     fn drop_empty_front(&mut self) {
-        while self.dense.front().is_some_and(|c| c.slots.is_empty()) {
-            self.dense.pop_front();
-            self.dense_base += 1;
+        let drop_n = self.dense.iter().take_while(|c| c.slots.is_empty()).count();
+        if drop_n != 0 {
+            self.dense.drain(..drop_n);
+            self.dense_base += drop_n;
         }
     }
 

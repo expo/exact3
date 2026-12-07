@@ -979,20 +979,27 @@ fn e7_hostless_digests_codegen_conformance_and_declared_only_honesty_for_webview
         trace_parity_passed: true,
     };
     assert!(!hostless_receipt.satisfies_bar());
+}
 
-    #[cfg(target_os = "macos")]
-    {
-        typecheck_swift6_against_generated_stub(
-            &swift_embed_stub.content,
-            &adapters::paths(&adapters::declared("embed", Target::Ios)),
-            "webview-embed",
-        );
-        typecheck_swift6_against_generated_stub(
-            &swift_part_stub.content,
-            &adapters::paths(&adapters::declared("partitioned", Target::Ios)),
-            "webview-partitioned",
-        );
-    }
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "hourly: compiles ExactWebView.swift adapters with swiftc"]
+fn swift_adapters_typecheck_against_generated_stubs() {
+    use crate::adapter_tests as adapters;
+    use exact_module_schema::codegen::generate_swift6;
+    let s = schema();
+    let swift_embed_stub = generate_swift6(&s, "embed", "ExactModules").unwrap();
+    let swift_part_stub = generate_swift6(&s, "partitioned", "ExactModules").unwrap();
+    typecheck_swift6_against_generated_stub(
+        &swift_embed_stub.content,
+        &adapters::paths(&adapters::declared("embed", Target::Ios)),
+        "webview-embed",
+    );
+    typecheck_swift6_against_generated_stub(
+        &swift_part_stub.content,
+        &adapters::paths(&adapters::declared("partitioned", Target::Ios)),
+        "webview-partitioned",
+    );
 }
 
 #[cfg(target_os = "macos")]

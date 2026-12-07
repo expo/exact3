@@ -1,0 +1,595 @@
+//! The game package (LLP 1183.014 N1, N11, N13): `ExactSurfaceActivity` over
+//! `libexact_surface.so`, which registers Drift and Grey Box, with each game's baked Vulkan
+//! bundle as its asset. It shares the SDK steps with Hello and nothing of Hello's inputs.
+
+use crate::activity::compile_classes;
+use crate::build::{cargo, development_key, io, output_directory, resolve, sign_with};
+use crate::sdk::{run, Sdk, RUST_TARGET};
+use crate::verify::{
+    directory, elf, entry, half, inspect, launchable, native_extraction, signature,
+};
+use crate::{Result, PAGE};
+use std::ffi::OsString;
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt;
+use std::{env, fs, path::Path, path::PathBuf, process::Command};
+
+const PACKAGE: &str = "com.exact.game";
+const ACTIVITY: &str = "dev.exact.shell.ExactSurfaceActivity";
+const ACTIVITY_SOURCE: &str = "android/shell/java/dev/exact/shell/ExactSurfaceActivity.java";
+const GAME_MANIFEST: &str = "game/Cargo.toml";
+const APK: &str = "game.apk";
+/// The least API of the game host and the API it targets (N12).
+const MIN_SDK: u32 = 33;
+const GAME_TARGET_SDK: u32 = 35;
+/// Names the game's development keystore; unset, it is kept in the user's cache.
+const KEYSTORE: &str = "EXACT_ANDROID_GAME_KEYSTORE";
+/// The kept key's validity: updates install over the game for as long as it is the signer.
+const KEY_DAYS: &str = "10000";
+const LIBRARY: &str = "lib/arm64-v8a/libexact_surface.so";
+/// One bundle for each game `libexact_surface.so` registers, opened as `<game>.shaders`.
+const SHADERS: [&str; 2] = ["assets/drift.shaders", "assets/greybox.shaders"];
+/// The libraries the platform provides; the package carries no other.
+const PLATFORM: [&str; 6] = [
+    "libandroid.so",
+    "libc.so",
+    "libdl.so",
+    "liblog.so",
+    "libm.so",
+    "libvulkan.so",
+];
+const CONFIGURATION: &str = "mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|\
+screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|\
+colorMode|fontWeightAdjustment|grammaticalGender";
+
+/// The bytes of a signed game package, by part; `shaders` follows the order of the bundles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GameSizes {
+    pub apk: u64,
+    pub library: u64,
+    pub dex: u64,
+    pub resources: u64,
+    pub shaders: [u64; 2],
+    pub signature: u64,
+    pub zip_overhead: u64,
+}
+
+/// The game package's manifest: the shell's Activity, launched and exported, on a device with
+/// Vulkan 1.1, handling every configuration change, with no permission.
+pub(crate) fn manifest() -> String {
+    format!(
+        r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{PACKAGE}" android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="{MIN_SDK}" android:targetSdkVersion="{GAME_TARGET_SDK}" />
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
+    <application android:label="@string/app_name" android:extractNativeLibs="false">
+        <activity android:name="{ACTIVITY}" android:exported="true" android:configChanges="{CONFIGURATION}" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+"#
+    )
+}
+
+/// Builds the signed game package `game.apk` in `directory`, signed with the game's kept
+/// development key (`keystore_path`).
+pub fn build_game(directory: &Path) -> Result<GameSizes> {
+    let keystore = keystore_path(
+        env::var_os(KEYSTORE),
+        env::home_dir(),
+        env::var_os("XDG_CACHE_HOME"),
+    )?;
+    build_game_with_key(directory, &keystore)
+}
+
+/// Builds `game.apk` in `directory`, signed with the key in `keystore`, which `keytool` makes
+/// there once if it is absent. The keystore stays outside the checkout and is not the package.
+pub fn build_game_with_key(directory: &Path, keystore: &Path) -> Result<GameSizes> {
+    let workspace = crate::workspace()?;
+    let directory = output_directory(&workspace, directory)?;
+    not_the_package(keystore, &directory.join(APK))?;
+    let sdk = Sdk::resolve(&workspace, false)?;
+    io(fs::create_dir_all(&directory), "create APK build directory")?;
+    let stage = io(
+        tempfile::tempdir_in(&directory),
+        "create APK staging directory",
+    )?;
+    let stage = stage.path();
+    let source = workspace.join(ACTIVITY_SOURCE);
+    compile_classes(&sdk, stage, "Exact", &manifest(), &[], &[source], MIN_SDK)?;
+    run(
+        bake(&workspace, &sdk).arg(stage.join("assets")),
+        "bake the games' Vulkan bundles",
+    )?;
+    link_surface(&workspace, &sdk, stage)?;
+    let keystore = game_key(&sdk, &workspace, keystore)?;
+    let signed = sign_with(
+        &sdk,
+        stage,
+        &[&["classes.dex", LIBRARY][..], &SHADERS].concat(),
+        &keystore,
+    )?;
+    let sizes = verify_signed(&sdk, &workspace, &signed)?;
+    io(
+        fs::rename(signed, directory.join(APK)),
+        "publish verified game APK",
+    )?;
+    Ok(sizes)
+}
+
+/// Verifies a signed game package with the SDK's tools.
+pub fn verify_game_apk(apk: &Path) -> Result<GameSizes> {
+    let workspace = crate::workspace()?;
+    verify_signed(&Sdk::resolve(&workspace, false)?, &workspace, apk)
+}
+
+/// The SHA-256 digest of the certificate `apksigner` reports for a signed package's one signer.
+pub fn game_signer(apk: &Path) -> Result<String> {
+    let sdk = Sdk::resolve(&crate::workspace()?, false)?;
+    let certificates = run(
+        sdk.command(&sdk.apksigner)
+            .args(["verify", "--print-certs"])
+            .arg(apk),
+        "read the game APK's signer certificate",
+    )?;
+    signer(&certificates)
+}
+
+/// The one certificate digest `apksigner verify --print-certs` reports, however it names the
+/// signer (`V3.0 Signer:`, `Signer #1`, or by its SDK range).
+pub(crate) fn signer(certificates: &str) -> Result<String> {
+    let mut digests: Vec<_> = certificates
+        .lines()
+        .filter_map(|line| line.split_once("certificate SHA-256 digest: "))
+        .filter(|(signer, _)| signer.contains("Signer"))
+        .map(|(_, digest)| digest.trim())
+        .collect();
+    digests.sort_unstable();
+    digests.dedup();
+    match digests.as_slice() {
+        [digest] => Ok(digest.to_string()),
+        _ => Err(format!(
+            "the game APK must name one signer certificate; sign it with apksigner: {certificates}"
+        )),
+    }
+}
+
+/// Decodes each bundle at `paths`, named `<game>.shaders`, as the host registers it: its key
+/// table must be the game's and its Vulkan manifest's framing, order and seals must hold.
+pub fn verify_bundles(paths: &[PathBuf]) -> Result<()> {
+    let workspace = crate::workspace()?;
+    verify_bundles_with(&workspace, &Sdk::resolve(&workspace, false)?, paths)
+}
+
+fn verify_bundles_with(workspace: &Path, sdk: &Sdk, paths: &[PathBuf]) -> Result<()> {
+    run(
+        bake(workspace, sdk).arg("--verify").args(paths),
+        "decode the games' Vulkan bundles as the host registers them",
+    )
+    .map(drop)
+}
+
+fn bake(workspace: &Path, sdk: &Sdk) -> Command {
+    let mut command = cargo(workspace, sdk);
+    command
+        .args(["run", "--locked", "--manifest-path", GAME_MANIFEST])
+        .args([
+            "-p",
+            "exact-game-android",
+            "--example",
+            "bake_shaders",
+            "--",
+        ]);
+    command
+}
+
+/// The keystore named by `EXACT_ANDROID_GAME_KEYSTORE`, else one in the user's cache.
+pub(crate) fn keystore_path(
+    given: Option<OsString>,
+    home: Option<PathBuf>,
+    cache: Option<OsString>,
+) -> Result<PathBuf> {
+    if let Some(given) = given.filter(|given| !given.is_empty()) {
+        return Ok(given.into());
+    }
+    let missing = || format!("no home directory for the game's development key; set {KEYSTORE}");
+    let cache = match cache.map(PathBuf::from).filter(|cache| cache.is_absolute()) {
+        Some(cache) if !cfg!(target_os = "macos") => cache,
+        _ if cfg!(target_os = "macos") => home.ok_or_else(missing)?.join("Library/Caches"),
+        _ => home.ok_or_else(missing)?.join(".cache"),
+    };
+    Ok(cache.join("exact/android/game-development.p12"))
+}
+
+/// Makes the game's development key at `keystore` once, outside the checkout, so every build
+/// signs as the last and `adb install -r` keeps the game's saves (N13). Gives its absolute path.
+fn game_key(sdk: &Sdk, workspace: &Path, keystore: &Path) -> Result<PathBuf> {
+    let keystore = io(std::path::absolute(keystore), "resolve the game's keystore")?;
+    let (Some(parent), Some(_)) = (keystore.parent(), keystore.file_name()) else {
+        return Err(format!("name a keystore file in {KEYSTORE}"));
+    };
+    io(
+        fs::create_dir_all(parent),
+        "create the game's keystore directory",
+    )?;
+    if io(parent.canonicalize(), "resolve the game's keystore")?.starts_with(workspace) {
+        return Err(format!(
+            "the game's keystore {} is inside the checkout; set {KEYSTORE} outside it",
+            keystore.display()
+        ));
+    }
+    if keystore.is_file() {
+        return Ok(keystore);
+    }
+    keep_key(&keystore, |key| development_key(sdk, key, KEY_DAYS))
+}
+
+/// Refuses a keystore that resolves, through links, `..`, or ASCII case on the final name, to
+/// the package `apk` publishes over, before any key is made there.
+pub(crate) fn not_the_package(keystore: &Path, apk: &Path) -> Result<()> {
+    let step = "resolve the game's keystore";
+    let (key, out) = (resolve(keystore, step)?, resolve(apk, step)?);
+    let same_name = key
+        .file_name()
+        .zip(out.file_name())
+        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+    if key == out || (key.parent() == out.parent() && same_name) {
+        return Err(format!(
+            "the game's keystore {} is the game APK it signs; set {KEYSTORE} to another file",
+            keystore.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Makes a key with `make` in an owner-only directory beside `keystore`, leaves it readable and
+/// writable by its owner alone, and links it as `keystore`.
+pub(crate) fn keep_key(keystore: &Path, make: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
+    let made = io(
+        tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir_in(keystore.parent().unwrap_or(Path::new("."))),
+        "stage the game's development key",
+    )?;
+    let key = made.path().join("development.p12");
+    make(&key)?;
+    io(
+        fs::set_permissions(&key, Permissions::from_mode(0o600)),
+        "restrict the game's development key to its owner",
+    )?;
+    // A link refuses an existing keystore, so a concurrent build's key is kept, not replaced.
+    match fs::hard_link(&key, keystore) {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+            Err(format!("keep the game's development key: {error}"))
+        }
+        _ => Ok(keystore.to_path_buf()),
+    }
+}
+
+fn verify_signed(sdk: &Sdk, workspace: &Path, apk: &Path) -> Result<GameSizes> {
+    let bytes = io(fs::read(apk), "read signed game APK")?;
+    let scratch = io(tempfile::tempdir(), "create game APK scratch directory")?;
+    let tools = Signed {
+        sdk,
+        workspace,
+        apk,
+        scratch: scratch.path(),
+    };
+    verify_game(&bytes, &tools)
+}
+
+/// What the SDK's tools read of a signed game package and of the entries it stores.
+pub(crate) trait Tools {
+    /// The package's alignment and signature checked, its badging and manifest tree.
+    fn inspect(&self) -> Result<(String, String)>;
+    /// The stored library's exports and dynamic section, as `llvm-nm` and `llvm-readelf` print.
+    fn links(&self, library: &[u8]) -> Result<(String, String)>;
+    /// Each stored bundle, by entry name, decoded as the host registers it.
+    fn bundles(&self, shaders: [(&str, &[u8]); 2]) -> Result<()>;
+}
+
+struct Signed<'a> {
+    sdk: &'a Sdk,
+    workspace: &'a Path,
+    apk: &'a Path,
+    scratch: &'a Path,
+}
+
+impl Signed<'_> {
+    fn extract(&self, name: &str, bytes: &[u8]) -> Result<PathBuf> {
+        let path = self.scratch.join(name.rsplit('/').next().unwrap_or(name));
+        io(fs::write(&path, bytes), "extract a game APK entry")?;
+        Ok(path)
+    }
+}
+
+impl Tools for Signed<'_> {
+    fn inspect(&self) -> Result<(String, String)> {
+        inspect(self.sdk, self.apk)
+    }
+
+    fn links(&self, library: &[u8]) -> Result<(String, String)> {
+        let library = self.extract(LIBRARY, library)?;
+        let exports = run(
+            self.sdk
+                .command(&self.sdk.nm)
+                .args(["--dynamic", "--defined-only", "--format=posix"])
+                .arg(&library),
+            "read libexact_surface.so exports",
+        )?;
+        let dynamic = run(
+            self.sdk
+                .command(&self.sdk.nm.with_file_name("llvm-readelf"))
+                .arg("--dynamic")
+                .arg(&library),
+            "read libexact_surface.so dynamic section",
+        )?;
+        Ok((exports, dynamic))
+    }
+
+    fn bundles(&self, shaders: [(&str, &[u8]); 2]) -> Result<()> {
+        let paths = shaders
+            .into_iter()
+            .map(|(name, bytes)| self.extract(name, bytes))
+            .collect::<Result<Vec<_>>>()?;
+        verify_bundles_with(self.workspace, self.sdk, &paths)
+    }
+}
+
+/// Links `libexact_surface.so` for the game host's least API with 16 KiB load segments and no
+/// unresolved symbol, and strips it into the stage.
+fn link_surface(workspace: &Path, sdk: &Sdk, stage: &Path) -> Result<()> {
+    let clang = sdk
+        .clang
+        .with_file_name(format!("{RUST_TARGET}{MIN_SDK}-clang"));
+    let flags = [
+        format!("-Clink-arg=-Wl,-z,max-page-size={PAGE}"),
+        "-Clink-arg=-Wl,--no-undefined".into(),
+    ];
+    let messages = run(
+        cargo(workspace, sdk)
+            .env("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", &clang)
+            .env("CC_aarch64_linux_android", &clang)
+            .env("AR_aarch64_linux_android", &sdk.ar)
+            .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"))
+            .args(["build", "--message-format=json", "--locked", "--release"])
+            .args(["--target", RUST_TARGET, "--manifest-path", GAME_MANIFEST])
+            .args(["-p", "exact-game-android-surface", "--lib"]),
+        "link libexact_surface.so",
+    )?;
+    let library = stage.join(LIBRARY);
+    io(
+        fs::create_dir_all(library.parent().unwrap()),
+        "create native library directory",
+    )?;
+    run(
+        sdk.command(&sdk.strip)
+            .args(["--strip-all", "-o"])
+            .arg(&library)
+            .arg(surface_artifact(&messages)?),
+        "strip libexact_surface.so",
+    )?;
+    Ok(())
+}
+
+fn surface_artifact(messages: &str) -> Result<PathBuf> {
+    let found: Vec<PathBuf> = messages
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|row| {
+            row["reason"] == "compiler-artifact" && row["target"]["name"] == "exact_surface"
+        })
+        .flat_map(|row| row["filenames"].as_array().cloned().unwrap_or_default())
+        .filter_map(|file| file.as_str().map(PathBuf::from))
+        .filter(|file| file.file_name() == Some("libexact_surface.so".as_ref()))
+        .collect();
+    match <[PathBuf; 1]>::try_from(found) {
+        Ok([library]) => Ok(library),
+        Err(_) => Err("Cargo did not report one libexact_surface.so; build exact-game-android-surface for Android".into()),
+    }
+}
+
+/// The library exports only the loader's entry, which registers the shell's natives, and
+/// needs only libraries the platform provides.
+pub(crate) fn surface_links(exports: &str, dynamic: &str) -> Result<()> {
+    let exported: Vec<_> = exports
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    if exported != ["JNI_OnLoad"] {
+        return Err(format!(
+            "{LIBRARY} exports {exported:?}; expected only JNI_OnLoad"
+        ));
+    }
+    let needed: Vec<_> = dynamic
+        .lines()
+        .filter(|line| line.contains("(NEEDED)"))
+        .filter_map(|line| line.split_once("Shared library: [")?.1.strip_suffix(']'))
+        .collect();
+    match needed.iter().find(|name| !PLATFORM.contains(name)) {
+        Some(name) => Err(format!(
+            "{LIBRARY} needs {name}, which the platform does not provide; link it statically"
+        )),
+        None if needed.is_empty() => Err(format!("{LIBRARY} names no needed library")),
+        None => Ok(()),
+    }
+}
+
+/// Checks a signed game package: its entries and each bundle's framing, its library's load
+/// segments and the class it defines, `inspect`'s badging and manifest tree, then what the
+/// library links and how each bundle decodes, read from the stored entries themselves.
+pub(crate) fn verify_game(bytes: &[u8], tools: &impl Tools) -> Result<GameSizes> {
+    let (sizes, library, shaders) = measure(bytes)?;
+    let (badge, tree) = tools.inspect()?;
+    launchable(&badge, PACKAGE, MIN_SDK, GAME_TARGET_SDK, ACTIVITY)?;
+    if let Some(line) = badge
+        .lines()
+        .find(|line| line.starts_with("uses-permission"))
+    {
+        return Err(format!(
+            "the game package asks {line}; it needs no permission"
+        ));
+    }
+    native_extraction(&tree)?;
+    let (exports, dynamic) = tools.links(library)?;
+    surface_links(&exports, &dynamic)?;
+    tools.bundles([(SHADERS[0], shaders[0]), (SHADERS[1], shaders[1])])?;
+    Ok(sizes)
+}
+
+/// The package's sizes, its stored library and its stored bundles in `SHADERS`' order.
+type Measured<'a> = (GameSizes, &'a [u8], [&'a [u8]; 2]);
+
+fn measure(bytes: &[u8]) -> Result<Measured<'_>> {
+    let invalid = "game APK ZIP directory is malformed; rebuild the game APK";
+    let (end, mut index, count) = directory(bytes).ok_or(invalid)?;
+    let block = signature(bytes, index)
+        .ok_or("game APK signature block is missing or malformed; sign it with apksigner")?;
+    let payload_end = index - block;
+    let mut sizes = GameSizes {
+        apk: bytes.len() as u64,
+        signature: block as u64,
+        ..GameSizes::default()
+    };
+    let mut seen = Vec::with_capacity(count);
+    let (mut library, mut shaders): (&[u8], [&[u8]; 2]) = (&[], [&[]; 2]);
+    for _ in 0..count {
+        let central = bytes
+            .get(index..end)
+            .filter(|row| {
+                row.len() >= 46 && row.starts_with(b"PK\x01\x02") && half(row, 8) & 8 == 0
+            })
+            .ok_or(invalid)?;
+        let (entry, length) = entry(bytes, payload_end, central).ok_or(invalid)?;
+        index += length;
+        if seen.contains(&entry.name) {
+            return Err(format!("duplicate game APK entry {}", entry.name));
+        }
+        seen.push(entry.name);
+        let len = entry.data.len() as u64;
+        let stored = |name: &str| match entry.method {
+            0 => Ok(()),
+            _ => Err(format!("{name} must be stored; pack it with zip -0")),
+        };
+        match entry.name {
+            LIBRARY => {
+                stored(LIBRARY)?;
+                elf(entry.data).map_err(|why| format!("{LIBRARY}: {why}"))?;
+                (sizes.library, library) = (len, entry.data);
+            }
+            name if SHADERS.contains(&name) => {
+                stored(name)?;
+                shader_bundle(name, entry.data)?;
+                let at = SHADERS.iter().position(|asset| *asset == name).unwrap();
+                (sizes.shaders[at], shaders[at]) = (len, entry.data);
+            }
+            "classes.dex" => {
+                defines(entry.data, ACTIVITY)?;
+                sizes.dex = len;
+            }
+            "AndroidManifest.xml" => sizes.resources += len,
+            "resources.arsc" if entry.method == 0 => sizes.resources += len,
+            name => {
+                return Err(format!(
+                    "unexpected game APK entry {name}; rebuild the game APK"
+                ))
+            }
+        }
+    }
+    if index != end {
+        return Err(invalid.into());
+    }
+    let required = [
+        &[
+            "AndroidManifest.xml",
+            "resources.arsc",
+            "classes.dex",
+            LIBRARY,
+        ][..],
+        &SHADERS,
+    ];
+    if let Some(missing) = required
+        .concat()
+        .into_iter()
+        .find(|name| !seen.contains(name))
+    {
+        return Err(format!(
+            "the game APK has no {missing}; rebuild the game APK"
+        ));
+    }
+    let parts = sizes.library + sizes.dex + sizes.resources + sizes.signature;
+    sizes.zip_overhead = (sizes.apk)
+        .checked_sub(parts + sizes.shaders.iter().sum::<u64>())
+        .ok_or(invalid)?;
+    Ok((sizes, library, shaders))
+}
+
+/// A game's bundle is its shader key table (`EXGSKEY1`, its rows), then the Vulkan manifest
+/// (`EXVKMNF1`, the shader ABI, a count of entries and the entries) the executor registers.
+/// The entries' seals are the host's to decode (`verify_bundles`).
+pub(crate) fn shader_bundle(name: &str, bytes: &[u8]) -> Result<()> {
+    fn take<'a>(at: &mut &'a [u8], length: usize) -> Option<&'a [u8]> {
+        let (head, rest) = at.split_at_checked(length)?;
+        *at = rest;
+        Some(head)
+    }
+    fn count(at: &mut &[u8]) -> Option<usize> {
+        Some(u32::from_le_bytes(take(at, 4)?.try_into().ok()?) as usize)
+    }
+    fn wide(at: &mut &[u8]) -> Option<usize> {
+        usize::try_from(u64::from_le_bytes(take(at, 8)?.try_into().ok()?)).ok()
+    }
+    fn framed(mut at: &[u8]) -> Option<()> {
+        at = at.strip_prefix(b"EXGSKEY1")?;
+        let rows = count(&mut at)?;
+        for _ in 0..rows {
+            let name = count(&mut at)?;
+            take(&mut at, name)?;
+            let words = count(&mut at)?;
+            take(&mut at, words.checked_mul(4)?.checked_add(40)?)?;
+        }
+        at = at.strip_prefix(b"EXVKMNF1")?;
+        let abi = wide(&mut at)?;
+        take(&mut at, abi)?;
+        let entries = wide(&mut at)?;
+        (rows > 0 && abi > 0 && entries > 0 && !at.is_empty()).then_some(())
+    }
+    framed(bytes).ok_or_else(|| format!(
+        "{name} is not a baked Vulkan bundle (a shader key table, then a Vulkan manifest); rebake it"
+    ))
+}
+
+/// `classes.dex` is a DEX file whose class definitions include `class`.
+pub(crate) fn defines(dex: &[u8], class: &str) -> Result<()> {
+    let descriptor = format!("L{};", class.replace('.', "/"));
+    let word = |at: usize| {
+        let bytes = dex.get(at..at.checked_add(4)?)?;
+        usize::try_from(u32::from_le_bytes(bytes.try_into().ok()?)).ok()
+    };
+    // Each table is located by its size and offset in the header.
+    let row = |size: usize, offset: usize, index: usize, width: usize| {
+        (index < word(size)?).then_some(())?;
+        word(word(offset)?.checked_add(index.checked_mul(width)?)?)
+    };
+    let string = |index: usize| -> Option<&[u8]> {
+        let mut at = row(0x38, 0x3c, index, 4)?;
+        // Past the ULEB128 count of UTF-16 units to the NUL-terminated MUTF-8 bytes.
+        while *dex.get(at)? & 0x80 != 0 {
+            at += 1;
+        }
+        let text = dex.get(at + 1..)?;
+        Some(&text[..text.iter().position(|&byte| byte == 0)?])
+    };
+    let named = |def: usize| string(row(0x40, 0x44, row(0x60, 0x64, def, 32)?, 4)?);
+    let defs = word(0x60).unwrap_or(0).min(dex.len() / 32);
+    if dex.starts_with(b"dex\n") && (0..defs).any(|def| named(def) == Some(descriptor.as_bytes())) {
+        Ok(())
+    } else {
+        Err(format!(
+            "classes.dex is not a DEX file that defines {class}; compile the shell's Activity into it"
+        ))
+    }
+}

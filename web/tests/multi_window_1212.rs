@@ -102,7 +102,8 @@ component NotFound
     assert!(out1.contains("function routeOpenWindow("));
     assert!(out1.contains("function routeWinHash("));
     assert!(out1.contains("'exact_'+h.toString(16).padStart(16,'0')"));
-    assert!(out1.contains("BroadcastChannel('exact:win:'+scopeKey)"));
+    assert!(out1.contains("BroadcastChannel('exact:win:"));
+    assert!(!out1.contains("BroadcastChannel('exact:win:'+scopeKey)"));
     assert!(!out1.contains("globalThis.navigation="));
 
     // P9: an ordinary routed app without `openWindow` or `split` or `guards`/`reset`
@@ -280,13 +281,68 @@ component NotFound
     text url
 "#;
     let (_d, out) = build_site("guarded-auth-fence", guarded);
-    assert!(out.contains("routeAfKey='exact:af:'+scopeKey"));
+    assert!(out.contains("routeAfKey='exact:af:"));
+    assert!(!out.contains("routeAfKey='exact:af:'+scopeKey"));
     assert!(out.contains("routeFenceBump"));
     assert!(out.contains("routeFenceSync"));
     assert!(out.contains("e.key===null"));
     assert!(out.contains("visibilitychange"));
     assert!(out.contains("routeFencePoll()"));
-    assert!(out.contains("fenced=(curRec.authGen??'0')!==routeAuthGen"));
+    assert!(out.contains("typeof curRec.authGen!=='string'||curRec.authGen!==routeAuthGen"));
+
+    // W1 (LLP 1212.001 D4): reset(...) without route guards emits zero auth-fence bytes.
+    let unguarded_reset = r#"
+routes nav
+  home "/" Home
+    item "/items/:id: uint" Item
+  login "/login" Login
+  redirect "/old" -> home status=301
+  notfound NotFound
+
+component App
+  state count = 0
+  action goHome
+    count = count + 1
+    nav = reset(nav, "/login")
+  provide
+    goHome = goHome
+    count = count
+  view
+    main navigationKey=`${top(nav).id}`
+      outlet
+
+component Home
+  inject
+    goHome: action
+    count: number
+  view
+    column
+      text `Count ${count}`
+      link href="/login"
+        text "Login"
+      button press=goHome
+        text "Reset"
+
+component Login
+  view
+    text "Login"
+
+component Item
+  props
+    id: number
+  view
+    text `Item ${id}`
+
+component NotFound
+  props
+    url: string
+  view
+    text url
+"#;
+    let (_d2, out2) = build_site("unguarded-reset", unguarded_reset);
+    assert!(!out2.contains("routeAfKey"));
+    assert!(!out2.contains("routeFenceBump"));
+    assert!(!out2.contains("routeAuthGen"));
 }
 
 #[test]

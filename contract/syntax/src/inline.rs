@@ -402,6 +402,16 @@ fn expand_prepared(
                 span: routes.span,
             },
         );
+        if routes::has_settled_route_guards(file) {
+            root.states.insert(
+                1,
+                Binding {
+                    name: routes::ROUTE_HOLD_SLOT.into(),
+                    expr: Expr::Bool(false, routes.span),
+                    span: routes.span,
+                },
+            );
+        }
     }
     let mut counter = 0u32;
     let records = record_constructors(file);

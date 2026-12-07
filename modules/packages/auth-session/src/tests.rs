@@ -580,6 +580,7 @@ fn seeded_host_refuses_bad_url_and_ungranted_callback_before_launching_the_sheet
 /// a loopback host is refused, and plain HTTPS and strict loopback are accepted.
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "hourly: compiles ExactAuthSession.swift with swiftc"]
 fn swift_adapter_refuses_userinfo_auth_urls() {
     use exact_module_schema::codegen::generate_swift6;
     use std::path::Path;

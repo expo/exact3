@@ -12,20 +12,20 @@ mod fixture;
 use fixture::*;
 
 #[derive(Clone)]
-struct Disk {
-    files: Files,
+pub(super) struct Disk {
+    pub(super) files: Files,
     cuts: Rc<RefCell<Vec<Crash>>>,
 }
 
 impl Disk {
-    fn new(files: Files) -> Self {
+    pub(super) fn new(files: Files) -> Self {
         Self {
             files,
             cuts: Default::default(),
         }
     }
 
-    fn take_cuts(&self) -> Vec<Crash> {
+    pub(super) fn take_cuts(&self) -> Vec<Crash> {
         self.cuts.take()
     }
 
@@ -86,13 +86,13 @@ impl Host for Disk {
     }
 }
 
-fn open(disk: Disk) -> impl Store {
+pub(super) fn open(disk: Disk) -> impl Store {
     WebDirectory::new(disk)
         .open(Path::new(PATH), EPOCH)
         .unwrap()
 }
 
-fn for_images(cuts: Vec<Crash>, mut check: impl FnMut(Image)) -> usize {
+pub(super) fn for_images(cuts: Vec<Crash>, mut check: impl FnMut(Image)) -> usize {
     let mut count = 0;
     for cut in cuts {
         let states = cut.states(0, 20_000, 0);

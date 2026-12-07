@@ -18,7 +18,7 @@ pub struct Fragment {
     pub children: ChildList,
     pub lines: Option<LinesId>,
     pub overflow: LayoutRect,
-    pub scroll: Option<crate::ScrollGeometry>,
+    pub scroll: Option<alloc::boxed::Box<crate::ScrollGeometry>>,
     pub baselines: Baselines,
     pub padding: LayoutSides,
     pub border: LayoutSides,
@@ -71,6 +71,44 @@ pub struct IntrinsicInput {
 pub struct MinMaxSizes {
     pub min_content: LayoutUnit,
     pub max_content: LayoutUnit,
+}
+
+pub const NO_LEAF_UNIT: i32 = i32::MIN;
+
+/// Cached host-leaf measurements for a node whose `natural_block_is_final()` holds.
+/// Non-owning epoch-keyed hint cleared on edit, rollback, or node removal.
+#[derive(Clone, Copy, Debug)]
+pub struct LeafMemo {
+    pub epoch: Epoch,
+    pub env: EnvRevision,
+    pub min_w: i32,
+    pub max_w: i32,
+    pub nat_h: i32,
+    pub nat_baseline: i32,
+    pub nat_block_cap: i32,
+    pub last_w: i32,
+    pub last_h: i32,
+    pub last_baseline: i32,
+    pub last_block_cap: i32,
+}
+
+impl LeafMemo {
+    #[inline]
+    pub fn empty(epoch: Epoch, env: EnvRevision) -> Self {
+        Self {
+            epoch,
+            env,
+            min_w: NO_LEAF_UNIT,
+            max_w: 0,
+            nat_h: 0,
+            nat_baseline: NO_LEAF_UNIT,
+            nat_block_cap: NO_LEAF_UNIT,
+            last_w: NO_LEAF_UNIT,
+            last_h: 0,
+            last_baseline: NO_LEAF_UNIT,
+            last_block_cap: NO_LEAF_UNIT,
+        }
+    }
 }
 
 /// Queued work that frees one value a step. A list is boxed behind this one method, so
@@ -168,7 +206,7 @@ impl Pending {
 #[derive(Default)]
 pub(crate) struct Storage {
     next: u32,
-    fragments: crate::pages::Pages<(Rc<Fragment>, usize)>,
+    pub(crate) fragments: crate::pages::Pages<(Fragment, u32)>,
     pending: Pending,
     spaces: SpaceInterner,
     exclusions: ExclusionSpaceInterner,
@@ -178,6 +216,8 @@ pub(crate) struct Storage {
     /// Behind a trait object made only where a record is set, so an arena
     /// that never holds one links none of the table's code.
     columns: Option<Box<dyn ColumnTable>>,
+    /// Cached subtree natural-size predicates, keyed by tree `natural_gen`.
+    natural_flags: crate::pages::Pages<(u64, u8)>,
 }
 
 /// The column records of an arena.
@@ -262,9 +302,7 @@ impl Storage {
         self.fragments.get_mut(&id).expect("unknown fragment").1 += 1
     }
     fn release_space(&mut self, id: SpaceId) {
-        let space = self.spaces.get(id).expect("unknown space");
-        let (exclusions, token) = (space.exclusions, space.incoming_break);
-        self.spaces.release(id);
+        let (exclusions, token) = self.spaces.release_edges(id);
         if let Some(e) = exclusions {
             self.pending.push_back(Release::Exclusions(e));
         }
@@ -272,13 +310,24 @@ impl Storage {
             self.pending.push_back(Release::Break(t));
         }
     }
+    fn retain_space_inner(&mut self, id: SpaceId) {
+        let space = self.spaces.retain(id);
+        let (exclusions, token) = (space.exclusions, space.incoming_break);
+        if let Some(e) = exclusions {
+            self.exclusions.retain(e);
+        }
+        if let Some(t) = token {
+            self.breaks.retain(t.0);
+        }
+    }
     fn retain_space_edges(&mut self, id: SpaceId) {
         let space = self.spaces.get(id).expect("unknown space");
-        if let Some(e) = space.exclusions {
-            self.exclusions.retain(e)
+        let (exclusions, token) = (space.exclusions, space.incoming_break);
+        if let Some(e) = exclusions {
+            self.exclusions.retain(e);
         }
-        if let Some(t) = space.incoming_break {
-            self.breaks.retain(t.0)
+        if let Some(t) = token {
+            self.breaks.retain(t.0);
         }
     }
     /// The last reference frees the list a line a step: the table, which only an arena
@@ -328,7 +377,11 @@ impl Storage {
                 if let Some(l) = f.lines {
                     self.pending.push_back(Release::Lines(l));
                 }
-                if !f.children.is_empty() {
+                if let Some(inline) = f.children.inline_slice() {
+                    for child in inline {
+                        self.pending.push_back(Release::Fragment(child.fragment));
+                    }
+                } else if !f.children.is_empty() {
                     self.pending
                         .push_back(Release::Children(f.children.released()))
                 }
@@ -386,8 +439,7 @@ impl FragmentArena {
             f.baselines.last = f.baselines.last.map(clamp);
         }
         let mut s = self.store.borrow_mut();
-        s.spaces.retain(f.key.0);
-        s.retain_space_edges(f.key.0);
+        s.retain_space_inner(f.key.0);
         if let Some(e) = f.exclusions_out {
             s.exclusions.retain(e)
         }
@@ -395,21 +447,183 @@ impl FragmentArena {
             s.lines.as_mut().unwrap().retain(l.0)
         }
         if let Some(t) = f.break_token {
-            s.breaks.retain(t.0)
+            s.breaks.retain(t.0);
         }
         let id = FragmentId(s.next);
         s.next = s.next.checked_add(1).expect("fragment arena exhausted");
-        s.fragments.get_or_insert_with(id, || (Rc::new(f), 1));
+        s.fragments.insert_fresh(id, (f, 1));
+        id
+    }
+    /// Interns `space` (normalized against `deps`), stamps `f.key = (space_id, epoch)`,
+    /// and inserts `f` in a single arena borrow without a separate retain/release pair.
+    #[inline]
+    pub fn insert_in_space(
+        &self,
+        space: &ConstraintSpace,
+        deps: &crate::SubtreeDeps,
+        epoch: Epoch,
+        mut f: Fragment,
+    ) -> FragmentId {
+        f.children.hold(self);
+        f.children.give();
+        if f.scroll.is_some() {
+            let clamp = |baseline: LayoutUnit| baseline.clamp(LayoutUnit::ZERO, f.size.height);
+            f.baselines.first = f.baselines.first.map(clamp);
+            f.baselines.last = f.baselines.last.map(clamp);
+        }
+        let norm = space.normalize(deps);
+        let hash = crate::space::fast_hash(&norm);
+        let mut s = self.store.borrow_mut();
+        let space_id = s.spaces.intern_hashed(norm, hash);
+        if let Some(e) = norm.exclusions {
+            s.exclusions.retain(e);
+        }
+        if let Some(t) = norm.incoming_break {
+            s.breaks.retain(t.0);
+        }
+        f.key = (space_id, epoch);
+        if let Some(e) = f.exclusions_out {
+            s.exclusions.retain(e);
+        }
+        if let Some(l) = f.lines {
+            s.lines.as_mut().unwrap().retain(l.0);
+        }
+        if let Some(t) = f.break_token {
+            s.breaks.retain(t.0);
+        }
+        let id = FragmentId(s.next);
+        s.next = s.next.checked_add(1).expect("fragment arena exhausted");
+        s.fragments.insert_fresh(id, (f, 1));
+        id
+    }
+    /// Interns `space` (normalized against `deps`) and constructs a simple leaf
+    /// fragment directly inside the arena page without copying a full `Fragment`
+    /// across the stack.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_leaf_in_space(
+        &self,
+        space: &ConstraintSpace,
+        deps: &crate::SubtreeDeps,
+        epoch: Epoch,
+        node: NodeKey,
+        size: LayoutSize,
+        padding: LayoutSides,
+        border: LayoutSides,
+        baselines: Baselines,
+        bfc_block_offset: Option<LayoutUnit>,
+        proof: HeightProof,
+    ) -> FragmentId {
+        let norm = space.normalize(deps);
+        let hash = crate::space::fast_hash(&norm);
+        let mut s = self.store.borrow_mut();
+        let space_id = s.spaces.intern_hashed(norm, hash);
+        if let Some(e) = norm.exclusions {
+            s.exclusions.retain(e);
+        }
+        if let Some(t) = norm.incoming_break {
+            s.breaks.retain(t.0);
+        }
+        let id = FragmentId(s.next);
+        s.next = s.next.checked_add(1).expect("fragment arena exhausted");
+        let overflow = LayoutRect {
+            x: LayoutUnit::ZERO,
+            y: LayoutUnit::ZERO,
+            width: size.width,
+            height: size.height,
+        };
+        s.fragments.insert_fresh_with(id, || {
+            (
+                Fragment {
+                    node,
+                    key: (space_id, epoch),
+                    size,
+                    overflow,
+                    padding,
+                    border,
+                    baselines,
+                    bfc_block_offset,
+                    proof,
+                    ..Default::default()
+                },
+                1,
+            )
+        });
         id
     }
     pub fn get(&self, id: FragmentId) -> Rc<Fragment> {
-        self.store
-            .borrow()
-            .fragments
-            .get(&id)
-            .expect("unknown fragment")
-            .0
-            .clone()
+        Rc::new(
+            self.store
+                .borrow()
+                .fragments
+                .get(&id)
+                .expect("unknown fragment")
+                .0
+                .clone(),
+        )
+    }
+    /// Reads a fragment by reference without cloning.
+    /// The closure must not mutate the arena.
+    #[inline]
+    pub fn with<R>(&self, id: FragmentId, f: impl FnOnce(&Fragment) -> R) -> R {
+        let store = self.store.borrow();
+        let frag = &store.fragments.get(&id).expect("unknown fragment").0;
+        f(frag)
+    }
+    /// If `parent` has a non-provisional child fragment at `index` for `node`,
+    /// returns `(child_id, epoch)`.
+    #[inline]
+    pub fn prev_child_at(
+        &self,
+        parent: FragmentId,
+        index: usize,
+        node: NodeKey,
+    ) -> Option<(FragmentId, Epoch)> {
+        let s = self.store.borrow();
+        let cid = s.fragments.get(&parent)?.0.children.get(index)?.fragment;
+        let cf = &s.fragments.get(&cid)?.0;
+        (cf.node == node && cf.provisional.is_none()).then_some((cid, cf.key.1))
+    }
+    /// If `parent` has a clean, non-provisional child fragment at `index` matching
+    /// `(node, epoch, space.normalize(deps))`, retains and returns its `FragmentId`.
+    #[inline]
+    pub fn reuse_child_if_matches(
+        &self,
+        parent: FragmentId,
+        index: usize,
+        node: NodeKey,
+        epoch: Epoch,
+        space: &ConstraintSpace,
+        deps: &crate::SubtreeDeps,
+    ) -> Option<FragmentId> {
+        let norm = space.normalize(deps);
+        let mut guard = self.store.borrow_mut();
+        let s = &mut *guard;
+        let cid = s.fragments.get(&parent)?.0.children.get(index)?.fragment;
+        let (cf, refs) = s.fragments.get_mut(&cid)?;
+        if cf.node == node
+            && cf.key.1 == epoch
+            && cf.provisional.is_none()
+            && s.spaces.get(cf.key.0) == Some(&norm)
+        {
+            *refs += 1;
+            Some(cid)
+        } else {
+            None
+        }
+    }
+    /// Reads two fragments under a single arena borrow.
+    #[inline]
+    pub(crate) fn with_pair<R>(
+        &self,
+        a: FragmentId,
+        b: FragmentId,
+        f: impl FnOnce(&Fragment, &Fragment) -> R,
+    ) -> R {
+        let store = self.store.borrow();
+        let fa = &store.fragments.get(&a).expect("unknown fragment").0;
+        let fb = &store.fragments.get(&b).expect("unknown fragment").0;
+        f(fa, fb)
     }
     /// Each fragment held with its references, and the fragments each distinct child
     /// list holds one reference to: for a check that every reference has an owner.
@@ -418,15 +632,19 @@ impl FragmentArena {
         let mut counts: Vec<_> = s
             .fragments
             .iter()
-            .map(|(slot, (_, n))| (FragmentId(slot as u32), *n))
+            .map(|(slot, (_, n))| (FragmentId(slot as u32), *n as usize))
             .collect();
         counts.sort();
         let mut lists = crate::no_std_collections::HashSet::new();
         let mut held = Vec::new();
         for (_, (fragment, _)) in s.fragments.iter() {
-            for chunk in fragment.children.chunks() {
-                if lists.insert(chunk.as_ptr()) {
-                    held.extend(chunk.iter().map(|child| child.fragment));
+            if let Some(inline) = fragment.children.inline_slice() {
+                held.extend(inline.iter().map(|child| child.fragment));
+            } else {
+                for chunk in fragment.children.chunks() {
+                    if lists.insert(chunk.as_ptr()) {
+                        held.extend(chunk.iter().map(|child| child.fragment));
+                    }
                 }
             }
         }
@@ -439,9 +657,11 @@ impl FragmentArena {
     pub fn contains(&self, id: FragmentId) -> bool {
         self.store.borrow().fragments.get(&id).is_some()
     }
+    #[inline]
     pub fn retain(&self, id: FragmentId) {
         self.store.borrow_mut().retain(id)
     }
+    #[inline]
     pub fn release(&self, id: FragmentId) {
         let mut s = self.store.borrow_mut();
         let refs = &mut s.fragments.get_mut(&id).expect("unknown fragment").1;
@@ -504,6 +724,10 @@ impl FragmentArena {
     pub fn release_queue(&self) -> ReleaseQueue {
         ReleaseQueue(self.clone())
     }
+    #[inline]
+    pub(crate) fn has_pending_releases(&self) -> bool {
+        !self.store.borrow().pending.is_empty()
+    }
     /// Public for tests.
     pub fn intern_space(&self, v: &ConstraintSpace, deps: &SubtreeDeps) -> SpaceId {
         let mut s = self.store.borrow_mut();
@@ -511,22 +735,32 @@ impl FragmentArena {
         s.retain_space_edges(id);
         id
     }
+    #[inline]
+    pub(crate) fn lookup_space_hashed(&self, norm: &ConstraintSpace, hash: u64) -> Option<SpaceId> {
+        self.store.borrow().spaces.lookup_hashed(norm, hash)
+    }
+    #[inline]
+    pub(crate) fn intern_space_hashed(&self, norm: ConstraintSpace, hash: u64) -> SpaceId {
+        let mut s = self.store.borrow_mut();
+        let (exclusions, token) = (norm.exclusions, norm.incoming_break);
+        let id = s.spaces.intern_hashed(norm, hash);
+        if let Some(e) = exclusions {
+            s.exclusions.retain(e);
+        }
+        if let Some(t) = token {
+            s.breaks.retain(t.0);
+        }
+        id
+    }
     pub fn space(&self, id: SpaceId) -> ConstraintSpace {
-        self.store
-            .borrow()
-            .spaces
-            .get(id)
-            .expect("unknown space")
-            .clone()
+        *self.store.borrow().spaces.get(id).expect("unknown space")
     }
     /// Public for tests.
     pub fn release_space(&self, id: SpaceId) {
         self.store.borrow_mut().release_space(id)
     }
     pub(crate) fn retain_space(&self, id: SpaceId) {
-        let mut s = self.store.borrow_mut();
-        s.spaces.retain(id);
-        s.retain_space_edges(id);
+        self.store.borrow_mut().retain_space_inner(id);
     }
     pub fn intern_exclusions(&self, v: ExclusionSpace) -> Option<ExclusionSpaceId> {
         self.store.borrow_mut().exclusions.intern(v)
@@ -656,6 +890,38 @@ impl FragmentArena {
         store.pending.push_back(Release::Items(steps));
         true
     }
+    /// Reads a cached natural-size predicate bit for `node` at tree generation `gen`.
+    #[inline]
+    pub fn natural_flag(&self, node: NodeKey, gen: u64, slot: u8) -> Option<bool> {
+        let store = self.store.borrow();
+        let &(entry_gen, bits) = store.natural_flags.get(&node)?;
+        if entry_gen != gen {
+            return None;
+        }
+        let known = 1u8 << (slot * 2);
+        ((bits & known) != 0).then_some((bits & (known << 1)) != 0)
+    }
+    /// Stores a cached natural-size predicate bit for `node` at tree generation `gen`.
+    #[inline]
+    pub fn set_natural_flag(&self, node: NodeKey, gen: u64, slot: u8, value: bool) {
+        let mut store = self.store.borrow_mut();
+        let known = 1u8 << (slot * 2);
+        let val = if value { known << 1 } else { 0 };
+        let entry = store.natural_flags.get_or_insert_with(node, || (gen, 0));
+        if entry.0 != gen {
+            *entry = (gen, known | val);
+        } else {
+            entry.1 = (entry.1 & !(known << 1)) | known | val;
+        }
+    }
+    #[inline]
+    pub(crate) fn clear_natural(&self, node: &NodeKey) {
+        self.store.borrow_mut().natural_flags.remove(node);
+    }
+    #[inline]
+    pub(crate) fn retire_natural_flag(&self) -> bool {
+        self.store.borrow_mut().natural_flags.pop().is_some()
+    }
     /// Removes the records of every container `keep` refuses; nothing to
     /// visit in an arena that never held a record.
     pub(crate) fn evict_column_records(&self, keep: impl Fn(NodeKey) -> bool) {
@@ -725,18 +991,61 @@ pub enum CacheKind {
     Measure,
 }
 type Key = (SpaceId, Epoch);
-type Entry = ((crate::Solver, Key), FragmentId);
+#[derive(Clone, Copy)]
+struct CacheEntry {
+    epoch: Epoch,
+    space: SpaceId,
+    fragment: FragmentId,
+    solver: crate::Solver,
+}
+impl CacheEntry {
+    #[inline(always)]
+    fn new(solver: crate::Solver, key: Key, fragment: FragmentId) -> Self {
+        Self {
+            epoch: key.1,
+            space: key.0,
+            fragment,
+            solver,
+        }
+    }
+    #[inline(always)]
+    fn matches(&self, solver: crate::Solver, key: Key) -> bool {
+        self.space == key.0 && self.epoch == key.1 && self.solver == solver
+    }
+}
+#[derive(Default)]
+struct CacheOverflow {
+    layouts: [Option<CacheEntry>; 2],
+    measures: [Option<CacheEntry>; 4],
+}
 pub struct NodeCache {
     pub(crate) observed: Option<Box<crate::incremental::ObservedNode>>,
     arena: FragmentArena,
     node: NodeKey,
-    layouts: [Option<Entry>; 2],
-    measure: Option<Entry>,
-    /// Made when a parent first asks the box an intrinsic question: most boxes are
-    /// asked none.
-    intrinsics: Option<Box<[Intrinsic; 2]>>,
+    layouts: [Option<CacheEntry>; 2],
+    /// Extra layout slots (2..4) and four measure slots, allocated lazily so single-pass
+    /// nodes pay one pointer instead of storing measure slots inline.
+    overflow: Option<Box<CacheOverflow>>,
+    /// Intrinsic slots (0..4), allocated lazily so layout-only nodes pay 8 bytes instead of 80.
+    intrinsics: Option<Box<[Intrinsic; 4]>>,
 }
 type Intrinsic = Option<((crate::Solver, IntrinsicInput), MinMaxSizes)>;
+const _: () = assert!(core::mem::size_of::<NodeCache>() <= 88);
+fn put_entry(
+    slots: &mut [Option<CacheEntry>],
+    solver: crate::Solver,
+    key: Key,
+    fragment: FragmentId,
+) -> Option<FragmentId> {
+    let end = slots
+        .iter()
+        .position(|v| v.is_some_and(|e| e.matches(solver, key)))
+        .unwrap_or(slots.len() - 1);
+    let old = slots[end].map(|e| e.fragment);
+    slots[..=end].rotate_right(1);
+    slots[0] = Some(CacheEntry::new(solver, key, fragment));
+    old
+}
 fn put<K: Copy + Eq, V: Copy>(slots: &mut [Option<(K, V)>], key: K, value: V) -> Option<V> {
     let end = slots
         .iter()
@@ -754,32 +1063,178 @@ impl NodeCache {
             observed: None,
             node,
             layouts: [None; 2],
-            measure: None,
+            overflow: None,
             intrinsics: None,
         }
     }
-    pub fn store(&mut self, solver: crate::Solver, kind: CacheKind, id: FragmentId) {
-        let f = self.arena.get(id);
-        assert_eq!(f.node, self.node);
-        if f.provisional.is_some() {
+    /// Evict cached entries from strictly older epochs once those epochs can never be
+    /// rolled back to, so removed subtrees are released immediately instead of being
+    /// pinned by stale cache slots.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn evict_older_epochs(&mut self, epoch: Epoch) {
+        if epoch.0 == 0 {
             return;
         }
-        let slots = match kind {
-            CacheKind::Layout => &mut self.layouts[..],
-            CacheKind::Measure => core::slice::from_mut(&mut self.measure),
+        let evict = |slots: &mut [Option<CacheEntry>], arena: &FragmentArena| {
+            for slot in slots.iter_mut() {
+                if slot.is_some_and(|e| e.epoch < epoch) {
+                    if let Some(e) = slot.take() {
+                        arena.release(e.fragment);
+                    }
+                }
+            }
         };
-        self.arena.retain(id);
-        if let Some(old) = put(slots, (solver, f.key), id) {
+        evict(&mut self.layouts, &self.arena);
+        if let Some(over) = self.overflow.as_deref_mut() {
+            evict(&mut over.layouts, &self.arena);
+            evict(&mut over.measures, &self.arena);
+        }
+        if let Some(intrinsics) = self.intrinsics.as_deref_mut() {
+            for slot in intrinsics.iter_mut() {
+                if slot.is_some_and(|((_, k), _)| k.epoch < epoch) {
+                    *slot = None;
+                }
+            }
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn insert_slot_slow(
+        &mut self,
+        kind: CacheKind,
+        solver: crate::Solver,
+        key: Key,
+        id: FragmentId,
+    ) -> Option<FragmentId> {
+        let entry = CacheEntry::new(solver, key, id);
+        match kind {
+            CacheKind::Layout => {
+                if let Some(over) = self.overflow.as_deref_mut() {
+                    if let Some(pos) = over
+                        .layouts
+                        .iter()
+                        .position(|v| v.is_some_and(|e| e.matches(solver, key)))
+                    {
+                        let old = over.layouts[pos].map(|e| e.fragment);
+                        over.layouts[..=pos].rotate_right(1);
+                        over.layouts[0] = self.layouts[1];
+                        self.layouts[1] = self.layouts[0];
+                        self.layouts[0] = Some(entry);
+                        old
+                    } else {
+                        let bumped = self.layouts[1];
+                        self.layouts[1] = self.layouts[0];
+                        self.layouts[0] = Some(entry);
+                        let old = over.layouts[1].map(|e| e.fragment);
+                        over.layouts[1] = over.layouts[0];
+                        over.layouts[0] = bumped;
+                        old
+                    }
+                } else {
+                    let bumped = self.layouts[1];
+                    self.layouts[1] = self.layouts[0];
+                    self.layouts[0] = Some(entry);
+                    let over = self
+                        .overflow
+                        .get_or_insert_with(|| Box::new(CacheOverflow::default()));
+                    over.layouts[0] = bumped;
+                    None
+                }
+            }
+            CacheKind::Measure => {
+                let over = self
+                    .overflow
+                    .get_or_insert_with(|| Box::new(CacheOverflow::default()));
+                put_entry(&mut over.measures[..], solver, key, id)
+            }
+        }
+    }
+
+    #[inline]
+    fn insert_slot(&mut self, kind: CacheKind, solver: crate::Solver, key: Key, id: FragmentId) {
+        let evicted = if kind == CacheKind::Layout {
+            if let Some(pos) = self
+                .layouts
+                .iter()
+                .position(|v| v.is_some_and(|e| e.matches(solver, key)))
+            {
+                let old = self.layouts[pos].map(|e| e.fragment);
+                self.layouts[..=pos].rotate_right(1);
+                self.layouts[0] = Some(CacheEntry::new(solver, key, id));
+                old
+            } else if self.overflow.is_none() && self.layouts[1].is_none() {
+                self.layouts[1] = self.layouts[0];
+                self.layouts[0] = Some(CacheEntry::new(solver, key, id));
+                None
+            } else {
+                self.insert_slot_slow(kind, solver, key, id)
+            }
+        } else {
+            self.insert_slot_slow(kind, solver, key, id)
+        };
+        if let Some(old) = evicted {
             self.arena.release(old)
         }
+    }
+    pub fn store(&mut self, solver: crate::Solver, kind: CacheKind, id: FragmentId) {
+        let key = {
+            let mut store = self.arena.store.borrow_mut();
+            let (f, refs) = store.fragments.get_mut(&id).expect("unknown fragment");
+            assert_eq!(f.node, self.node);
+            if f.provisional.is_some() {
+                return;
+            }
+            let key = f.key;
+            *refs += 1;
+            key
+        };
+        self.insert_slot(kind, solver, key, id);
+    }
+    /// Verify `(space, epoch)`, read `(proof, provisional)`, retain for the cache when
+    /// non-provisional, and release the frame's `space` reference under one arena borrow.
+    #[inline]
+    pub(crate) fn store_finished(
+        &mut self,
+        solver: crate::Solver,
+        kind: CacheKind,
+        id: FragmentId,
+        space: SpaceId,
+        epoch: Epoch,
+        evict_older: bool,
+    ) -> (HeightProof, Option<EstimateRevision>) {
+        if evict_older && epoch.0 != 0 {
+            self.evict_older_epochs(epoch);
+        }
+        let (proof, prov) = {
+            let mut store = self.arena.store.borrow_mut();
+            let (f, refs) = store.fragments.get_mut(&id).expect("unknown fragment");
+            assert_eq!(f.node, self.node);
+            assert_eq!(f.key, (space, epoch));
+            let proof = f.proof;
+            let prov = f.provisional;
+            if prov.is_none() {
+                *refs += 1;
+            }
+            store.release_space(space);
+            (proof, prov)
+        };
+        if prov.is_none() {
+            self.insert_slot(kind, solver, (space, epoch), id);
+        }
+        (proof, prov)
     }
     /// The fragments the cache holds a reference to.
     pub(crate) fn held(&self) -> impl Iterator<Item = FragmentId> + '_ {
         self.layouts
             .iter()
-            .chain([&self.measure])
+            .chain(
+                self.overflow
+                    .iter()
+                    .flat_map(|o| o.layouts.iter().chain(o.measures.iter())),
+            )
             .flatten()
-            .map(|(_, id)| *id)
+            .map(|e| e.fragment)
     }
     /// A borrowed cache answer. Retain the id when giving it to another owner.
     pub fn lookup(
@@ -788,35 +1243,58 @@ impl NodeCache {
         kind: CacheKind,
         key: Key,
     ) -> Option<(FragmentId, HeightProof)> {
-        let slots = match kind {
-            CacheKind::Layout => &self.layouts[..],
-            CacheKind::Measure => core::slice::from_ref(&self.measure),
+        let id = match kind {
+            CacheKind::Layout => self
+                .layouts
+                .iter()
+                .flatten()
+                .find(|e| e.matches(solver, key))
+                .or_else(|| {
+                    self.overflow
+                        .as_deref()?
+                        .layouts
+                        .iter()
+                        .flatten()
+                        .find(|e| e.matches(solver, key))
+                })
+                .map(|e| e.fragment)?,
+            CacheKind::Measure => self
+                .overflow
+                .as_deref()?
+                .measures
+                .iter()
+                .flatten()
+                .find(|e| e.matches(solver, key))
+                .map(|e| e.fragment)?,
         };
-        let (_, id) = slots.iter().flatten().find(|(k, _)| *k == (solver, key))?;
-        Some((*id, self.arena.get(*id).proof))
+        Some((id, self.arena.with(id, |f| f.proof)))
     }
+    #[inline(never)]
     pub fn store_intrinsic(
         &mut self,
         solver: crate::Solver,
         key: IntrinsicInput,
         sizes: MinMaxSizes,
     ) {
-        let slots = self.intrinsics.get_or_insert_with(|| Box::new([None; 2]));
-        put(&mut slots[..], (solver, key), sizes);
+        let needle = (solver, key);
+        let slots = self.intrinsics.get_or_insert_with(|| Box::new([None; 4]));
+        put(&mut slots[..], needle, sizes);
     }
+    #[inline]
     pub fn intrinsic(&self, solver: crate::Solver, key: IntrinsicInput) -> Option<MinMaxSizes> {
-        self.intrinsics
+        let slots = self.intrinsics.as_deref()?;
+        let needle = (solver, key);
+        slots
             .iter()
-            .flat_map(|slots| slots.iter())
             .flatten()
-            .find(|(k, _)| *k == (solver, key))
+            .find(|(k, _)| *k == needle)
             .map(|(_, s)| *s)
     }
 }
 // The observation and the solver's cached answers have the same node key.
-impl crate::pages::Pages<Box<NodeCache>> {
+impl crate::pages::Pages<NodeCache> {
     pub(crate) fn cache_for(&mut self, arena: &FragmentArena, node: NodeKey) -> &mut NodeCache {
-        self.get_or_insert_with(node, || Box::new(NodeCache::new(arena, node)))
+        self.get_or_insert_with(node, || NodeCache::new(arena, node))
     }
     pub(crate) fn observation(&self, node: &NodeKey) -> Option<&crate::incremental::ObservedNode> {
         self.get(node)?.observed.as_deref()
@@ -839,8 +1317,17 @@ impl Drop for NodeCache {
         if let Some(observation) = &mut self.observed {
             observation.release_all(&self.arena);
         }
-        for (_, id) in self.layouts.iter().chain([&self.measure]).flatten() {
-            self.arena.release(*id)
+        for e in self
+            .layouts
+            .iter()
+            .chain(
+                self.overflow
+                    .iter()
+                    .flat_map(|o| o.layouts.iter().chain(o.measures.iter())),
+            )
+            .flatten()
+        {
+            self.arena.release(e.fragment)
         }
     }
 }

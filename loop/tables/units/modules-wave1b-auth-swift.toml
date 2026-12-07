@@ -1,0 +1,12 @@
+check = "cargo test -p exact-pkg-auth-session -p exact-pkg-sign-in -p exact-pkg-webview -p exact-pkg-notifications --lib swift -- --ignored --nocapture"
+builds = "Compiles Wave 1B auth, sign-in, webview, and notifications Swift adapters with swiftc."
+hourly_seconds = 16.0
+
+gate = false
+platform = "macos"
+
+package = "exact-pkg-auth-session"
+
+paths = ["modules/packages/auth-session", "modules/packages/sign-in", "modules/packages/webview", "modules/packages/notifications"]
+
+reason = "Run the live macOS swiftc probes for Wave 1B auth, sign-in, webview, and notifications adapters outside the blocking units."

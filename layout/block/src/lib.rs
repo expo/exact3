@@ -47,6 +47,7 @@ mod place_seed;
 mod position;
 pub mod positioned;
 mod shaper;
+mod simple_inline;
 
 pub use button::{button_fits, configure_button_content, ButtonFrame};
 pub use clamp::{ClampFrame, ClampSizes};
@@ -197,6 +198,12 @@ type InlineEntry = fn(&mut MeasuredBlockFrame, &StepContext<'_>, Option<NodeKey>
 type Follows = fn(&mut MeasuredBlockFrame, &StepContext<'_>) -> Option<bool>;
 type ScanText<'a> = dyn FnMut(&dyn LayoutTree, NodeKey) -> Option<bool> + 'a;
 
+enum QuestionTag {
+    Layout,
+    Measure,
+    Intrinsic,
+}
+
 enum Phase {
     Init,
     Children,
@@ -234,6 +241,29 @@ pub struct BlockFrame {
     text_checkpoint: Option<Box<TextScan>>,
 }
 
+#[derive(Default)]
+pub(crate) struct BlockExtras {
+    /// display: contents children being walked, with the next index in each.
+    pub(crate) walk: Vec<(NodeKey, usize)>,
+    pub(crate) refs: Vec<FragmentId>,
+    pub(crate) root: Option<FragmentId>,
+    pub(crate) owned_exclusions: Option<ExclusionSpaceId>,
+    pub(crate) dirty_exclusions: bool,
+    pub(crate) rects: Vec<ExclusionRect>,
+    pub(crate) band_edges: BTreeSet<U>,
+    pub(crate) indexed_edges: usize,
+    /// The exclusions indexed by block interval, for independent boxes.
+    pub(crate) exclusion_bands: bands::Bands,
+    pub(crate) pending_oof: VecDeque<OutOfFlow>,
+    pub(crate) exported: Vec<OutOfFlow>,
+    pub(crate) position: Option<Box<PositionedBox>>,
+    pub(crate) bubbles: VecDeque<Bubble>,
+    pub(crate) float_bottom: U,
+    pub(crate) float_top: Option<U>,
+    pub(crate) alignment: content_alignment::Alignment,
+    pub(crate) scroll_content: Option<ScrollContent>,
+}
+
 pub(crate) struct MeasuredBlockFrame {
     shape_bands: Option<BandResolver>,
     /// What the inline phase keeps for the frame between its runs, held
@@ -245,29 +275,18 @@ pub(crate) struct MeasuredBlockFrame {
     /// none in a frame whose plan positions no box.
     follows: Option<Follows>,
     font_services: Option<Box<dyn Shaper>>,
-    kind: QuestionKind,
+    kind: QuestionTag,
     space: ConstraintSpace,
     metrics: Metrics,
     phase: Phase,
     index: usize,
-    /// display: contents children being walked, with the next index in each.
-    walk: Vec<(NodeKey, usize)>,
     /// A block-level box in flow stands before the walk's position.
     after_block: bool,
-    child: Option<Child>,
+    child: Option<Box<Child>>,
     paragraph: Option<Box<dyn InlinePhase>>,
     /// Inline alignment of block-level and positioned children, when built in.
     justify: Option<&'static flow::Alignment>,
     arena: Option<FragmentArena>,
-    refs: Vec<FragmentId>,
-    root: Option<FragmentId>,
-    owned_exclusions: Option<ExclusionSpaceId>,
-    dirty_exclusions: bool,
-    rects: Vec<ExclusionRect>,
-    band_edges: BTreeSet<U>,
-    indexed_edges: usize,
-    /// The exclusions indexed by block interval, for independent boxes.
-    exclusion_bands: bands::Bands,
     /// Exclusion probes of independent boxes: one per index query, one per
     /// rectangle a linear scan would read.
     #[cfg(debug_assertions)]
@@ -275,10 +294,8 @@ pub(crate) struct MeasuredBlockFrame {
     #[cfg(debug_assertions)]
     exclusion_reported: u32,
     children: ChildList,
-    pending_oof: VecDeque<OutOfFlow>,
-    exported: Vec<OutOfFlow>,
-    position: Option<PositionedBox>,
-    bubbles: VecDeque<Bubble>,
+    /// Rarely used float, out-of-flow, scroll, content-alignment, and contents state.
+    pub(crate) extras: Option<Box<BlockExtras>>,
     cursor: LayoutSum,
     leading: MarginStrut,
     resolved_leading: U,
@@ -291,14 +308,10 @@ pub(crate) struct MeasuredBlockFrame {
     own_text: bool,
     width: U,
     height: U,
-    float_bottom: U,
-    float_top: Option<U>,
     baselines: Baselines,
     intrinsics: MinMaxSizes,
     lines: Option<Box<dyn line_output::PendingLines>>,
-    alignment: content_alignment::Alignment,
     overflow: LayoutRect,
-    scroll_content: Option<ScrollContent>,
     #[cfg(debug_assertions)]
     unused_overflow_folds: u32,
     measured: bool,
@@ -394,17 +407,21 @@ impl BlockFrame {
 
 impl MeasuredBlockFrame {
     fn new(kind: &QuestionKind) -> Self {
-        let space = match kind {
-            QuestionKind::Intrinsic(i) => ConstraintSpace {
-                writing: i.writing,
-                env: i.env,
-                percent_basis: i.percent_basis,
-                fixed: [None, i.definite_block.map(|v| (v, Definite(true)))],
-                ignore_own_size: [i.ignore_preferred_inline_size, false],
-                ignore_own_bounds: [i.ignore_inline_bounds, false],
-                ..Default::default()
-            },
-            QuestionKind::Layout(s) | QuestionKind::Measure(s) => s.clone(),
+        let (tag, space) = match kind {
+            QuestionKind::Intrinsic(i) => (
+                QuestionTag::Intrinsic,
+                ConstraintSpace {
+                    writing: i.writing,
+                    env: i.env,
+                    percent_basis: i.percent_basis,
+                    fixed: [None, i.definite_block.map(|v| (v, Definite(true)))],
+                    ignore_own_size: [i.ignore_preferred_inline_size, false],
+                    ignore_own_bounds: [i.ignore_inline_bounds, false],
+                    ..Default::default()
+                },
+            ),
+            QuestionKind::Layout(s) => (QuestionTag::Layout, s.clone()),
+            QuestionKind::Measure(s) => (QuestionTag::Measure, s.clone()),
         };
         Self {
             justify: None,
@@ -413,33 +430,21 @@ impl MeasuredBlockFrame {
             inline: None,
             follows: None,
             font_services: None,
-            kind: kind.clone(),
+            kind: tag,
             space,
             metrics: Metrics::default(),
             phase: Phase::Init,
             index: 0,
-            walk: vec![],
             after_block: false,
             child: None,
             paragraph: None,
             arena: None,
-            refs: vec![],
-            root: None,
-            owned_exclusions: None,
-            dirty_exclusions: false,
-            rects: vec![],
-            band_edges: BTreeSet::new(),
-            indexed_edges: 0,
-            exclusion_bands: bands::Bands::default(),
             #[cfg(debug_assertions)]
             exclusion_visits: 0,
             #[cfg(debug_assertions)]
             exclusion_reported: 0,
             children: ChildList::default(),
-            pending_oof: VecDeque::new(),
-            exported: vec![],
-            position: None,
-            bubbles: VecDeque::new(),
+            extras: None,
             cursor: LayoutSum::ZERO,
             leading: MarginStrut::default(),
             resolved_leading: Z,
@@ -452,14 +457,10 @@ impl MeasuredBlockFrame {
             own_text: false,
             width: Z,
             height: Z,
-            float_bottom: Z,
-            float_top: None,
             baselines: Baselines::default(),
             intrinsics: MinMaxSizes::default(),
             lines: None,
-            alignment: content_alignment::Alignment::default(),
             overflow: LayoutRect::default(),
-            scroll_content: None,
             #[cfg(debug_assertions)]
             unused_overflow_folds: 0,
             measured: true,
@@ -554,7 +555,7 @@ impl MeasuredBlockFrame {
         }
     }
     fn intrinsic(&self) -> bool {
-        matches!(self.kind, QuestionKind::Intrinsic(_))
+        matches!(self.kind, QuestionTag::Intrinsic)
     }
     fn origin(&self) -> LayoutPoint {
         self.space.bfc_offset.unwrap_or_default()
@@ -562,9 +563,33 @@ impl MeasuredBlockFrame {
     fn cursor(&self) -> U {
         self.cursor.saturate_to_unit()
     }
+    #[inline]
+    pub(crate) fn extras(&mut self) -> &mut BlockExtras {
+        self.extras.get_or_insert_with(Box::default)
+    }
+    #[inline]
+    pub(crate) fn rects(&self) -> &[ExclusionRect] {
+        self.extras.as_deref().map_or(&[], |e| &e.rects)
+    }
+    #[inline]
+    pub(crate) fn walk(&self) -> &[(NodeKey, usize)] {
+        self.extras.as_deref().map_or(&[], |e| &e.walk)
+    }
+    #[inline]
+    pub(crate) fn scroll_content(&self) -> Option<&ScrollContent> {
+        self.extras
+            .as_deref()
+            .and_then(|e| e.scroll_content.as_ref())
+    }
+    #[inline]
+    pub(crate) fn scroll_content_mut(&mut self) -> Option<&mut ScrollContent> {
+        self.extras
+            .as_deref_mut()
+            .and_then(|e| e.scroll_content.as_mut())
+    }
     fn hold(&mut self, ctx: &StepContext<'_>, id: FragmentId) {
         ctx.arena.retain(id);
-        self.refs.push(id);
+        self.extras().refs.push(id);
     }
     fn child_percent_basis(&self) -> [Option<U>; 2] {
         [
@@ -581,6 +606,7 @@ impl MeasuredBlockFrame {
             .fragmentainer
             .is_some_and(|offer| offer.break_rules == BreakRules::COLUMN_CONTENT)
     }
+    #[inline(never)]
     fn child_space(&self, ctx: &StepContext<'_>, n: NodeKey) -> ConstraintSpace {
         let basis = self.child_percent_basis();
         ConstraintSpace {
@@ -595,7 +621,7 @@ impl MeasuredBlockFrame {
         }
     }
     fn ask_box(&self, ctx: &StepContext<'_>, node: NodeKey, space: ConstraintSpace) -> FrameStep {
-        let kind = if matches!(self.kind, QuestionKind::Measure(_)) {
+        let kind = if matches!(self.kind, QuestionTag::Measure) {
             QuestionKind::Measure(space)
         } else {
             QuestionKind::Layout(space)
@@ -628,47 +654,65 @@ impl MeasuredBlockFrame {
             }),
         })
     }
+    #[cold]
+    #[inline(never)]
     fn exclusion_id(&mut self, ctx: &StepContext<'_>) -> Option<ExclusionSpaceId> {
-        if self.dirty_exclusions {
-            if let Some(id) = self.owned_exclusions.take() {
-                ctx.arena.release_exclusions(id)
+        if let Some(ex) = self.extras.as_deref_mut() {
+            if ex.dirty_exclusions {
+                if let Some(id) = ex.owned_exclusions.take() {
+                    ctx.arena.release_exclusions(id)
+                }
+                ex.owned_exclusions = ctx.arena.intern_exclusions(ExclusionSpace {
+                    rects: ex.rects.clone().into(),
+                });
+                ex.dirty_exclusions = false;
             }
-            self.owned_exclusions = ctx.arena.intern_exclusions(ExclusionSpace {
-                rects: self.rects.clone().into(),
-            });
-            self.dirty_exclusions = false;
+            if ex.owned_exclusions.is_some() {
+                return ex.owned_exclusions;
+            }
         }
-        self.owned_exclusions.or(self.space.exclusions)
+        self.space.exclusions
     }
+    #[inline(never)]
     fn place(&mut self, ctx: &StepContext<'_>, id: FragmentId, offset: LayoutPoint) {
-        let f = ctx.arena.get(id);
+        let (node, size, r, has_oof) = ctx.arena.with(id, |f| {
+            let style = ctx.tree.style(f.node);
+            (
+                f.node,
+                f.size,
+                f.overflow_for_parent(style),
+                !f.out_of_flow.is_empty(),
+            )
+        });
         let placed = PlacedChild {
             fragment: id,
             offset,
         };
         self.children.extend([(ctx.arena, placed)]);
-        let style = ctx.tree.style(f.node);
-        let r = f.overflow_for_parent(style);
-        if let Some(scroll) = &mut self.scroll_content {
+        let style = ctx.tree.style(node);
+        let width = self.metrics.used(0, self.width);
+        let height = self.height;
+        let has_scroll = if let Some(scroll) = self.scroll_content_mut() {
             let owner = ctx.tree.style(ctx.node);
-            let port = owner.scrollport(LayoutSize {
-                width: self.metrics.used(0, self.width),
-                height: self.height,
-            });
+            let port = owner.scrollport(LayoutSize { width, height });
             let axes = owner.writing.reversed_physical_axes();
             if positioned(style) {
-                scroll.include_positioned(r, offset, f.size, port, axes);
+                scroll.include_positioned(r, offset, size, port, axes);
             } else {
                 scroll.include_in_flow(r, offset, port, axes);
             }
-        }
+            true
+        } else {
+            false
+        };
         // One accumulator a contribution: a scroll container publishes its
         // scroll bounds, any other box its overflow rectangle.
-        if self.scroll_content.is_none() && has_scrollable_area(r) {
+        if !has_scroll && has_scrollable_area(r) {
             self.include_overflow(r, offset);
         }
-        if !f.out_of_flow.is_empty() {
-            self.bubbles.push_back(Bubble {
+        if has_oof {
+            let f = ctx.arena.get(id);
+            self.extras().bubbles.push_back(Bubble {
                 fragment: f,
                 offset,
                 index: 0,
@@ -679,7 +723,7 @@ impl MeasuredBlockFrame {
         // A scroll container discards this rectangle; a fold into it is
         // counted with the scroll work, so the work law sees it.
         #[cfg(debug_assertions)]
-        if self.scroll_content.is_some() {
+        if self.scroll_content().is_some() {
             self.unused_overflow_folds += 1;
         }
         let left = offset.x + r.x;
@@ -702,6 +746,7 @@ impl MeasuredBlockFrame {
             self.baselines.last = Some(y + n);
         }
     }
+    #[inline(never)]
     fn init(&mut self, ctx: &StepContext<'_>, scan: &mut ScanText<'_>) -> FrameStep {
         // Block flow lays out anonymous column contents unbroken, at the
         // column width; the columns crate cuts the columns from it.
@@ -747,7 +792,7 @@ impl MeasuredBlockFrame {
             || separate(s);
         if !self.separate {
             if let Some(id) = self.space.exclusions {
-                self.rects = ctx.arena.exclusions(id).rects.into_vec();
+                self.extras().rects = ctx.arena.exclusions(id).rects.into_vec();
             }
         }
         self.leading = self.space.margin_strut;
@@ -758,16 +803,23 @@ impl MeasuredBlockFrame {
             self.pending = self.leading;
         }
         if !column_content {
-            self.scroll_content = s.is_scroll_container().then(ScrollContent::default);
-            self.alignment = content_alignment::Alignment::new(s);
+            if s.is_scroll_container() {
+                self.extras().scroll_content = Some(ScrollContent::default());
+            }
+            let alignment = content_alignment::Alignment::new(s);
+            if alignment.is_active() {
+                self.extras().alignment = alignment;
+            }
         }
-        let leaf = ctx.tree.children(ctx.node).is_empty();
+        let children_len = ctx.tree.children(ctx.node).len();
+        self.children = ChildList::with_hint(children_len);
+        let leaf = children_len == 0;
         self.phase = Phase::Children;
         if leaf && !self.own_text {
             self.complete_flow();
         } else if leaf
             && self.own_text
-            && matches!(self.kind, QuestionKind::Measure(_))
+            && matches!(self.kind, QuestionTag::Measure)
             && matches!(self.space.available[0], Available::Definite(_))
             && self.space.exclusions.is_none()
             && s.size[0] == LengthValue::Auto
@@ -796,22 +848,23 @@ impl MeasuredBlockFrame {
         }
         FrameStep::Continue
     }
+    #[inline(never)]
     fn complete_flow(&mut self) {
         let mut end = self.cursor;
         if (self.separate || !self.metrics.can_collapse_end() || self.cleared_end_margin)
             && !self.adjoins
         {
             end = end.add_unit(sum(self.pending));
-            if let Some(scroll) = self
-                .scroll_content
-                .as_mut()
-                .filter(|_| self.pending != MarginStrut::default())
-            {
-                scroll.include_block_flow_end(end.add_unit(self.metrics.padding.bottom));
+            let padding_bottom = self.metrics.padding.bottom;
+            let has_pending = self.pending != MarginStrut::default();
+            if let Some(scroll) = self.scroll_content_mut().filter(|_| has_pending) {
+                scroll.include_block_flow_end(end.add_unit(padding_bottom));
             }
         }
         if self.separate {
-            end = end.max(LayoutSum::ZERO.add_unit(self.float_bottom))
+            if let Some(ex) = self.extras.as_deref() {
+                end = end.max(LayoutSum::ZERO.add_unit(ex.float_bottom));
+            }
         }
         self.height = self
             .metrics
@@ -821,14 +874,22 @@ impl MeasuredBlockFrame {
             .sub_unit(self.metrics.edges[1])
             .sub_unit(end.sub_unit(self.metrics.start.y).saturate_to_unit())
             .saturate_to_unit();
-        if self.alignment.begin(free) {
+        if self
+            .extras
+            .as_deref_mut()
+            .is_some_and(|ex| ex.alignment.begin(free))
+        {
             self.phase = Phase::AlignContent;
         } else {
             self.after_flow();
         }
     }
     fn after_flow(&mut self) {
-        self.phase = if !self.pending_oof.is_empty() {
+        self.phase = if self
+            .extras
+            .as_deref()
+            .is_some_and(|ex| !ex.pending_oof.is_empty())
+        {
             Phase::Position
         } else {
             Phase::Publish
@@ -837,14 +898,14 @@ impl MeasuredBlockFrame {
     /// Visit at most one contents edge per frame step. Its anonymous text
     /// precedes its element children in the parent's flow (CSS Display 3 §2.5).
     fn peek(&mut self, ctx: &StepContext<'_>, scan: &mut ScanText<'_>) -> FlowChild {
-        let (parent, i) = *self.walk.last().unwrap_or(&(ctx.node, self.index));
+        let (parent, i) = *self.walk().last().unwrap_or(&(ctx.node, self.index));
         match ctx.tree.children(parent).get(i).copied() {
             Some(n) if ctx.tree.style(n).display == Display::Contents => {
                 let Some(renders) = scan(ctx.tree, n) else {
                     return FlowChild::Advanced;
                 };
                 self.bump();
-                self.walk.push((n, 0));
+                self.extras().walk.push((n, 0));
                 if !renders {
                     FlowChild::Advanced
                 } else {
@@ -852,8 +913,8 @@ impl MeasuredBlockFrame {
                 }
             }
             Some(n) => FlowChild::Box(n),
-            None if !self.walk.is_empty() => {
-                self.walk.pop();
+            None if !self.walk().is_empty() => {
+                self.extras().walk.pop();
                 FlowChild::Advanced
             }
             None => FlowChild::End,
@@ -910,7 +971,7 @@ impl MeasuredBlockFrame {
         }
     }
     fn bump(&mut self) {
-        match self.walk.last_mut() {
+        match self.extras.as_deref_mut().and_then(|e| e.walk.last_mut()) {
             Some((_, i)) => *i += 1,
             None => self.index += 1,
         }
@@ -985,7 +1046,7 @@ impl MeasuredBlockFrame {
                     x,
                     self.cursor() + if self.adjoins { Z } else { sum(self.pending) },
                 );
-                self.pending_oof.push_back(OutOfFlow {
+                self.extras().pending_oof.push_back(OutOfFlow {
                     node: n,
                     static_position: at,
                     static_writing: writing,
@@ -999,7 +1060,10 @@ impl MeasuredBlockFrame {
         } else {
             self.after_block |= s.float == FloatSide::None;
             match Child::new(self, ctx, n) {
-                Ok(child) => self.child = Some(child),
+                Ok(child) => match &mut self.child {
+                    Some(slot) => **slot = child,
+                    None => self.child = Some(Box::new(child)),
+                },
                 Err(error) => return error.into(),
             }
             self.phase = Phase::Flow;
@@ -1044,7 +1108,7 @@ impl MeasuredBlockFrame {
             self.exclusion_id(ctx)
         };
         let style = ctx.tree.style(ctx.node);
-        let scroll = self.scroll_content.and_then(|content| {
+        let scroll = self.scroll_content().copied().and_then(|content| {
             let reverse = if self.applies(BlockRule::RightToLeftOverflow) {
                 style.writing.reversed_physical_axes()
             } else {
@@ -1062,7 +1126,13 @@ impl MeasuredBlockFrame {
                 LayoutPoint::default(),
             );
         }
-        let overflow = scroll.map_or(self.overflow, |scroll| scroll.border_overflow(size));
+        let overflow = scroll
+            .as_deref()
+            .map_or(self.overflow, |scroll| scroll.border_overflow(size));
+        let exported = self
+            .extras
+            .as_deref_mut()
+            .map_or_else(Vec::new, |ex| core::mem::take(&mut ex.exported));
         let id = ctx.arena.insert(Fragment {
             node: ctx.node,
             key: ctx.key.unwrap(),
@@ -1080,7 +1150,7 @@ impl MeasuredBlockFrame {
             self_collapsing: collapsing,
             end_margin_strut: end,
             exclusions_out: out,
-            out_of_flow: core::mem::take(&mut self.exported).into(),
+            out_of_flow: exported.into(),
             proof: if self.metrics.size[1].is_some_and(|h| h == self.height)
                 && self.metrics.definite[1]
             {
@@ -1096,40 +1166,47 @@ impl MeasuredBlockFrame {
         if let Some(l) = lines {
             ctx.arena.release_lines(l)
         }
-        self.root = Some(id);
-        self.phase = Phase::Release;
-        FrameStep::Continue
+        if let Some(ex) = self.extras.as_deref_mut().filter(|e| !e.refs.is_empty()) {
+            ex.root = Some(id);
+            self.phase = Phase::Release;
+            FrameStep::Continue
+        } else {
+            FrameStep::Finish(FrameAnswer::Layout(id))
+        }
     }
 }
 impl MeasuredBlockFrame {
+    #[inline(always)]
     fn advance(
         &mut self,
         ctx: &mut StepContext<'_>,
         budget: &mut Budget,
         scan: &mut ScanText<'_>,
     ) -> FrameStep {
-        if let Some(rect) = self.rects.get(self.indexed_edges) {
-            let r = rect.rect;
-            if r.height > Z {
-                self.band_edges.insert(r.y);
-                self.band_edges.insert(r.y + r.height);
+        if let Some(ex) = self.extras.as_deref_mut() {
+            if let Some(rect) = ex.rects.get(ex.indexed_edges) {
+                let r = rect.rect;
+                if r.height > Z {
+                    ex.band_edges.insert(r.y);
+                    ex.band_edges.insert(r.y + r.height);
+                }
+                ex.exclusion_bands.add(*rect);
+                ex.indexed_edges += 1;
+                return FrameStep::Continue;
             }
-            self.exclusion_bands.add(*rect);
-            self.indexed_edges += 1;
-            return FrameStep::Continue;
-        }
-        if let Some(b) = self.bubbles.front_mut() {
-            self.pending_oof
-                .push_back(b.fragment.out_of_flow[b.index].forwarded(
-                    b.offset,
-                    &b.fragment,
-                    ctx.tree,
-                ));
-            b.index += 1;
-            if b.index == b.fragment.out_of_flow.len() {
-                self.bubbles.pop_front();
+            if let Some(b) = ex.bubbles.front_mut() {
+                ex.pending_oof
+                    .push_back(b.fragment.out_of_flow[b.index].forwarded(
+                        b.offset,
+                        &b.fragment,
+                        ctx.tree,
+                    ));
+                b.index += 1;
+                if b.index == b.fragment.out_of_flow.len() {
+                    ex.bubbles.pop_front();
+                }
+                return FrameStep::Continue;
             }
-            return FrameStep::Continue;
         }
         match self.phase {
             Phase::Init => return self.init(ctx, scan),
@@ -1167,9 +1244,8 @@ impl MeasuredBlockFrame {
             Phase::Flow => {
                 let mut child = self.child.take().unwrap();
                 let step = child.step(self, ctx);
-                if matches!(self.phase, Phase::Flow) {
-                    self.child = Some(child)
-                }
+                // Keep the allocated `Child` box for reuse by subsequent children.
+                self.child = Some(child);
                 return step;
             }
             Phase::Inline => {
@@ -1221,19 +1297,20 @@ impl MeasuredBlockFrame {
                 self.phase = Phase::Children
             }
             Phase::AlignContent => {
-                let mut alignment = core::mem::take(&mut self.alignment);
+                let mut alignment = core::mem::take(&mut self.extras().alignment);
                 if alignment.step(self) {
                     self.after_flow();
                 }
-                self.alignment = alignment;
+                self.extras().alignment = alignment;
             }
             Phase::Position => return self.position_step(ctx),
             Phase::Publish => return self.publish(ctx, budget),
             Phase::Release => {
-                if let Some(id) = self.refs.pop() {
+                let ex = self.extras();
+                if let Some(id) = ex.refs.pop() {
                     ctx.arena.release(id)
                 } else {
-                    return FrameStep::Finish(FrameAnswer::Layout(self.root.take().unwrap()));
+                    return FrameStep::Finish(FrameAnswer::Layout(ex.root.take().unwrap()));
                 }
             }
         }
@@ -1241,6 +1318,25 @@ impl MeasuredBlockFrame {
     }
 }
 impl SolverFrame for BlockFrame {
+    fn prepare_for_pool(&mut self) -> bool {
+        self.text_checkpoint = None;
+        self.flow.prepare_for_pool()
+    }
+    fn recycle(&mut self, node: NodeKey, kind: &QuestionKind) -> bool {
+        self.text_checkpoint = None;
+        self.flow.recycle(node, kind)
+    }
+    fn allows_cold_inline_dispatch(&self) -> bool {
+        self.flow.allows_cold_inline_dispatch()
+    }
+    fn try_answer_inline(
+        &self,
+        kind: &QuestionKind,
+        ctx: &StepContext<'_>,
+        budget: &mut Budget,
+    ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
+        self.flow.try_answer_inline(kind, ctx, budget)
+    }
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
         let checkpoint = &mut self.text_checkpoint;
         self.flow.step_with_text(ctx, budget, &mut |tree, node| {
@@ -1250,6 +1346,64 @@ impl SolverFrame for BlockFrame {
 }
 
 impl SolverFrame for MeasuredBlockFrame {
+    fn prepare_for_pool(&mut self) -> bool {
+        if self.held.is_some() {
+            return false;
+        }
+        self.arena = None;
+        self.extras = None;
+        self.lines = None;
+        self.paragraph = None;
+        self.children = ChildList::default();
+        true
+    }
+    fn recycle(&mut self, _node: NodeKey, kind: &QuestionKind) -> bool {
+        let mut fresh = Self::new(kind);
+        fresh.justify = self.justify;
+        fresh.shape_bands = self.shape_bands;
+        fresh.inline = self.inline;
+        fresh.follows = self.follows;
+        fresh.font_services = self.font_services.take();
+        fresh.child = self.child.take();
+        #[cfg(debug_assertions)]
+        {
+            fresh.omitted = self.omitted;
+        }
+        *self = fresh;
+        true
+    }
+    fn try_answer_inline(
+        &self,
+        kind: &QuestionKind,
+        ctx: &StepContext<'_>,
+        budget: &mut Budget,
+    ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
+        #[cfg(debug_assertions)]
+        if self.omitted.is_some() {
+            return None;
+        }
+        geometry::try_answer_empty_block(kind, ctx, budget)
+    }
+    fn allows_cold_inline_dispatch(&self) -> bool {
+        #[cfg(debug_assertions)]
+        if self.omitted.is_some() {
+            return false;
+        }
+        true
+    }
+    fn try_answer_cold_inline(
+        &self,
+        kind: &QuestionKind,
+        ctx: &StepContext<'_>,
+        cold: &mut ColdContext<'_>,
+        budget: &mut Budget,
+    ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
+        #[cfg(debug_assertions)]
+        if self.omitted.is_some() {
+            return None;
+        }
+        simple_inline::try_answer_cold_block(kind, ctx, cold, budget)
+    }
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
         self.step_with_text(ctx, budget, &mut |_, _| Some(false))
     }
@@ -1262,48 +1416,57 @@ impl MeasuredBlockFrame {
         budget: &mut Budget,
         scan: &mut ScanText<'_>,
     ) -> FrameStep {
-        if budget.remaining == 0 {
-            return FrameStep::Continue;
+        let mut steps = 0;
+        while budget.remaining > 0 && steps < 64 {
+            steps += 1;
+            let before = budget.remaining;
+            #[cfg(debug_assertions)]
+            let scroll_before = self.scroll_content().map_or(0, |s| s.visits());
+            #[cfg(debug_assertions)]
+            let aligned_before = self.aligned_records;
+            let result = self.advance(ctx, budget, scan);
+            #[cfg(debug_assertions)]
+            {
+                budget.layout_work.scroll_rectangles +=
+                    self.scroll_content().map_or(0, |s| s.visits()) - scroll_before;
+                budget.layout_work.scroll_rectangles +=
+                    core::mem::take(&mut self.unused_overflow_folds);
+                budget.layout_work.aligned_block_records += self.aligned_records - aligned_before;
+                budget.layout_work.exclusion_visits +=
+                    self.exclusion_visits - self.exclusion_reported;
+                self.exclusion_reported = self.exclusion_visits;
+                budget.layout_work.positioned_place_reads += core::mem::take(&mut self.place_reads);
+            }
+            if before == budget.remaining {
+                budget.charge(1);
+            }
+            if !matches!(result, FrameStep::Continue) {
+                return result;
+            }
         }
-        let before = budget.remaining;
-        #[cfg(debug_assertions)]
-        let scroll_before = self.scroll_content.map_or(0, ScrollContent::visits);
-        #[cfg(debug_assertions)]
-        let aligned_before = self.aligned_records;
-        let result = self.advance(ctx, budget, scan);
-        #[cfg(debug_assertions)]
-        {
-            budget.layout_work.scroll_rectangles +=
-                self.scroll_content.map_or(0, ScrollContent::visits) - scroll_before;
-            budget.layout_work.scroll_rectangles +=
-                core::mem::take(&mut self.unused_overflow_folds);
-            budget.layout_work.aligned_block_records += self.aligned_records - aligned_before;
-            budget.layout_work.exclusion_visits += self.exclusion_visits - self.exclusion_reported;
-            self.exclusion_reported = self.exclusion_visits;
-            budget.layout_work.positioned_place_reads += core::mem::take(&mut self.place_reads);
-        }
-        if before == budget.remaining {
-            budget.charge(1);
-        }
-        result
+        FrameStep::Continue
     }
 }
 impl Drop for MeasuredBlockFrame {
     fn drop(&mut self) {
         if let Some(arena) = &self.arena {
-            // A frame that ends before its release phase holds a reference for each
-            // child it placed, and its lines: the arena takes them, one a step.
-            let held = arena.clone();
-            let refs = core::mem::take(&mut self.refs).into_iter();
-            arena.retire_values(refs.map(move |id| held.release(id)));
-            if let Some(id) = self.root.take() {
-                arena.release(id)
+            if let Some(ex) = self.extras.as_deref_mut() {
+                if !ex.refs.is_empty() {
+                    // A frame that ends before its release phase holds a reference for each
+                    // child it placed, and its lines: the arena takes them, one a step.
+                    let held = arena.clone();
+                    let refs = core::mem::take(&mut ex.refs).into_iter();
+                    arena.retire_values(refs.map(move |id| held.release(id)));
+                }
+                if let Some(id) = ex.root.take() {
+                    arena.release(id)
+                }
+                if let Some(e) = ex.owned_exclusions.take() {
+                    arena.release_exclusions(e)
+                }
             }
             if let Some(lines) = &mut self.lines {
                 lines.retire(arena)
-            }
-            if let Some(e) = self.owned_exclusions.take() {
-                arena.release_exclusions(e)
             }
         }
     }

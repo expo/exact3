@@ -3520,6 +3520,8 @@ dependencies = [
  "contract-syntax",
  "contract-types",
  "cssparser 0.37.0",
+ "exact-core-engine",
+ "exact-core-plan",
  "exact-delivery",
  "exact-diag",
  "exact-engine-api",

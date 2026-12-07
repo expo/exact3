@@ -25,13 +25,14 @@ exact-game-session.workspace = true
 exact-gpu-vulkan = { path = "../../gpu/vulkan", features = ["frame-pacing"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+exact-game-hosted = { workspace = true, features = ["dev-observer"] }
+
+# Either build machine: the JVM checks, and the games' Vulkan bundles (`examples/bake_shaders.rs`).
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
 exact-game-drift.workspace = true
 exact-game-greybox = { path = "../fixtures/greybox" }
-exact-game-hosted = { workspace = true, features = ["dev-observer"] }
 exact-game-render-core.workspace = true
 exact-gpu-bake = { path = "../../gpu/bake", features = ["vulkan"] }
 exact-gpu-manifest.workspace = true
-
-[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
 jni = { version = "0.22.4", features = ["invocation"] }
 libc = "0.2"

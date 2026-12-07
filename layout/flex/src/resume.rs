@@ -56,7 +56,7 @@ pub(crate) trait Resuming {
         &mut self,
         ctx: &StepContext<'_>,
         c: &Container,
-        solve: &mut alloc::collections::VecDeque<NodeKey>,
+        solve: &mut crate::layout::SourceOrder,
     ) -> Option<bool>;
     fn place(&mut self, ctx: &StepContext<'_>, c: &Container, solved: &ChildList) -> Option<bool>;
     fn finish(
@@ -100,8 +100,8 @@ impl Resume {
         let top = c.metrics.padding.top + c.metrics.border.top;
         let cursor = ctx.first.checked_sub(1).map_or(i64::from(top.raw()), |i| {
             let p = list.get(i).unwrap();
-            let f = ctx.arena.get(p.fragment);
-            i64::from(p.offset.y.raw()) + i64::from(f.size.height.raw()) + i64::from(c.gap[1].raw())
+            let h = ctx.arena.with(p.fragment, |f| f.size.height.raw());
+            i64::from(p.offset.y.raw()) + i64::from(h) + i64::from(c.gap[1].raw())
         });
         Some(Self {
             list,
@@ -122,7 +122,7 @@ impl Resuming for Resume {
         &mut self,
         ctx: &StepContext<'_>,
         c: &Container,
-        solve: &mut alloc::collections::VecDeque<NodeKey>,
+        solve: &mut crate::layout::SourceOrder,
     ) -> Option<bool> {
         let i = self.first + self.rows.len();
         if i == self.end {
@@ -136,22 +136,21 @@ impl Resuming for Resume {
         }
         let mut kept = None;
         if let Some(fragment) = ctx.previous_child(key) {
-            let f = ctx.arena.get(fragment);
-            let free = i64::from(c.inner[0]?.raw()) - i64::from(f.size.width.raw());
-            let x = unit(
-                i64::from(c.metrics.padding.left.raw())
-                    + i64::from(c.metrics.border.left.raw())
-                    + crate::alignment::cross_offset(align(parent, s), false, free),
-            );
-            if !contained(&f, s, x, c) {
-                return None;
-            }
+            let x = ctx.arena.with(fragment, |f| {
+                let free = i64::from(c.inner[0]?.raw()) - i64::from(f.size.width.raw());
+                let x = unit(
+                    i64::from(c.metrics.padding.left.raw())
+                        + i64::from(c.metrics.border.left.raw())
+                        + crate::alignment::cross_offset(align(parent, s), false, free),
+                );
+                contained(f, s, x, c).then_some(x)
+            })?;
             kept = Some(PlacedChild {
                 offset: LayoutPoint { x, y: ZERO },
                 fragment,
             });
         } else {
-            solve.push_back(key);
+            solve.push_back(key, self.end.saturating_sub(i));
         }
         self.rows.push(kept);
         Some(false)
@@ -176,7 +175,7 @@ impl Resuming for Resume {
             self.solved_index += 1;
             p
         };
-        let f = ctx.arena.get(kept.fragment);
+        let height = ctx.arena.with(kept.fragment, |f| f.size.height.raw());
         let offset = LayoutPoint {
             y: U::from_raw(i32::try_from(self.cursor).ok()?),
             ..kept.offset
@@ -188,7 +187,7 @@ impl Resuming for Resume {
             self.list.extend([(ctx.arena, placed)]);
         }
         self.next = i + 1;
-        self.cursor += i64::from(f.size.height.raw()) + i64::from(c.gap[1].raw());
+        self.cursor += i64::from(height) + i64::from(c.gap[1].raw());
         Some(false)
     }
 
@@ -203,12 +202,15 @@ impl Resuming for Resume {
         let mut baselines = Baselines::default();
         let mut height = ZERO;
         if let Some(first) = children.get(0) {
-            let f = ctx.arena.get(first.fragment);
-            baselines.first = Some(first.offset.y + f.baselines.first.unwrap_or(f.size.height));
+            baselines.first = Some(ctx.arena.with(first.fragment, |f| {
+                first.offset.y + f.baselines.first.unwrap_or(f.size.height)
+            }));
             let last = children.get(len - 1)?;
-            let f = ctx.arena.get(last.fragment);
-            baselines.last = Some(last.offset.y + f.baselines.last.unwrap_or(f.size.height));
-            let bottom = i64::from(last.offset.y.raw()) + i64::from(f.size.height.raw());
+            let (last_baseline, last_height) = ctx.arena.with(last.fragment, |f| {
+                (f.baselines.last.unwrap_or(f.size.height), f.size.height)
+            });
+            baselines.last = Some(last.offset.y + last_baseline);
+            let bottom = i64::from(last.offset.y.raw()) + i64::from(last_height.raw());
             // At saturation, line distribution and overflow need the full sum.
             i32::try_from(bottom + i64::from(c.metrics.edges[1].raw())).ok()?;
             height = U::from_raw(i32::try_from(bottom - i64::from(top.raw())).ok()?);

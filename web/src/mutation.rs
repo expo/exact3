@@ -327,16 +327,7 @@ pub(crate) fn script(
     if crate::resource::sources::extended(plan) {
         js.push_str(&crate::resource::sources::helpers(plan));
     }
-    if routed && !plan.route_guards.is_empty() {
-        js.push_str("function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}routeGuardEnforce();}");
-        js.push_str(&crate::routes::emit_guards(plan)?);
-        js.push_str("function routeGuardEnforce(){const top=routeTop();if(!top)return;const d=routeURL(top[2]+(top[5]?'#'+top[5]:''),true),adm=routeAdmit(d);if(adm.redirected)nav=routeMove('open',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);}");
-        if !startup {
-            js.push_str("routeGuardEnforce();");
-        }
-    } else {
-        js.push_str("function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}}");
-    }
+    js.push_str("function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}}");
     if visit {
         js.push_str(&crate::routes::visit_runtime(
             &excluded,
@@ -404,6 +395,12 @@ pub(crate) fn script(
         });
     } else {
         js.push_str("];const k='';");
+    }
+    if routed && !plan.route_guards.is_empty() {
+        js.push_str(&crate::routes::emit_guards(plan, &reached)?);
+        if !startup {
+            js.push_str("routeGuardEnforce();");
+        }
     }
     plan.facts.view_each.set(false);
     plan.facts.covered_regions.set(false);
@@ -542,6 +539,42 @@ pub(crate) fn script(
     } else {
         runtime
     };
+    let has_guards = routed && !plan.route_guards.is_empty();
+    let has_settled_guards = has_guards && plan.route_hold_slot().is_some();
+    let has_split_push = routed && !plan.route_splits.is_empty();
+    let runtime = runtime
+        .replace(
+            "/*guard.enforce*/",
+            if has_guards {
+                "routeGuardEnforce();"
+            } else {
+                ""
+            },
+        )
+        .replace(
+            "/*guard.settled*/",
+            if has_settled_guards {
+                "routeSettled.add(entry.resource);"
+            } else {
+                ""
+            },
+        )
+        .replace(
+            "/*split-push.save*/",
+            if has_split_push {
+                "splitPush:routeSplitPush,"
+            } else {
+                ""
+            },
+        )
+        .replace(
+            "/*split-push.restore*/",
+            if has_split_push {
+                "routeSplitPush=saved.splitPush;"
+            } else {
+                ""
+            },
+        );
     let runtime = runtime.replace("/*route.prepare*/", "");
     let window_pins = census.mode_children && crate::window_mode::managed_pins(plan);
     let runtime = crate::window_mode::turn(plan, runtime, window_pins)?;
@@ -741,7 +774,11 @@ pub(crate) fn script(
     }
     let split = routed && census.fragment.is_none() && crate::routes::split::selected(plan);
     if routed {
-        let win_runtime = crate::route_window::runtime(plan);
+        let win_runtime = crate::route_window::runtime(
+            plan,
+            census.app_id.as_deref(),
+            census.webpage_origin.as_deref(),
+        );
         if !win_runtime.is_empty() {
             if census.split_regions {
                 head.push_str(&win_runtime);
@@ -1057,6 +1094,7 @@ pub(crate) fn script(
             !crate::route_scroll::scroll_kinds(plan).is_empty(),
             restore_controls,
             page.cold.actions(),
+            !plan.route_guards.is_empty(),
             &controls,
         );
     } else {

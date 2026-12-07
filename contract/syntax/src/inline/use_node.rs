@@ -395,7 +395,8 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             Some((routes_decl, row, route_name, entry_var))
         });
         if let Some((routes_decl, row, route_name, entry_var)) = bound_route {
-            let visits_expr = super::routes::route_visits_expr(routes_decl, &route_name, *span);
+            let visits_expr =
+                super::routes::route_visits_expr(ctx.file, routes_decl, &route_name, *span);
             let mut visit_subst: BTreeMap<String, Expr> = BTreeMap::new();
             for attr in super::routes::route_component_args_for_var(ctx.file, row, &c.name, "@rv") {
                 visit_subst.insert(attr.name, attr.value);

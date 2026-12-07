@@ -416,6 +416,8 @@ fn rich_codec_spec() -> CodecSpec {
                     name: "tab".into(),
                     ty: ParamType::Enum(vec!["all".into(), "open".into(), "closed".into()]),
                     required: false,
+                    identity: false,
+                    default_value: String::new(),
                 }],
             },
             RouteSpec {
@@ -430,11 +432,15 @@ fn rich_codec_spec() -> CodecSpec {
                         name: "id".into(),
                         ty: ParamType::SafeUint,
                         required: true,
+                        identity: false,
+                        default_value: String::new(),
                     },
                     ParamSpec {
                         name: "offset".into(),
                         ty: ParamType::SafeInt,
                         required: true,
+                        identity: false,
+                        default_value: String::new(),
                     },
                 ],
                 query_params: vec![
@@ -442,11 +448,15 @@ fn rich_codec_spec() -> CodecSpec {
                         name: "preview".into(),
                         ty: ParamType::Bool,
                         required: false,
+                        identity: false,
+                        default_value: String::new(),
                     },
                     ParamSpec {
                         name: "mode".into(),
                         ty: ParamType::Enum(vec!["read".into(), "edit".into()]),
                         required: false,
+                        identity: false,
+                        default_value: String::new(),
                     },
                 ],
             },
@@ -461,11 +471,15 @@ fn rich_codec_spec() -> CodecSpec {
                     name: "section".into(),
                     ty: ParamType::Text,
                     required: true,
+                    identity: false,
+                    default_value: String::new(),
                 }],
                 query_params: vec![ParamSpec {
                     name: "role".into(),
                     ty: ParamType::Enum(vec!["guest".into(), "staff".into()]),
                     required: false,
+                    identity: false,
+                    default_value: String::new(),
                 }],
             },
             RouteSpec {
@@ -508,6 +522,8 @@ fn rich_codec_spec() -> CodecSpec {
             redirect_to: "/login".into(),
             status: 302,
         }],
+        has_splits: false,
+        has_open_window: false,
     }
 }
 
@@ -698,8 +714,8 @@ component NotFound
     assert_eq!(spec.identity_queries, vec!["rev".to_string()]);
 
     let codec_js = emit_for_plan(&plan);
-    let guards_js = emit_guards(&plan).expect("emit_guards");
     let reached = crate::active::reached(&plan);
+    let guards_js = emit_guards(&plan, &reached).expect("emit_guards");
     let signed_in_idx = plan
         .slots
         .iter()
@@ -769,11 +785,14 @@ console.log(JSON.stringify({{
     assert_eq!(res["pureWhenSignedOut"]["route"], "note");
     assert_eq!(res["pureWhenSignedOut"]["url"], "/notes/42");
     assert_eq!(res["blocked"]["route"], "login");
-    assert_eq!(res["blocked"]["url"], "/login?next=%2Fnotes%2F42");
+    assert_eq!(res["blocked"]["url"], "/login?next=%2Fnotes%2F42%23sec");
     assert_eq!(res["blocked"]["redirected"], true);
-    assert_eq!(res["blocked"]["fragment"], "sec");
+    assert_eq!(res["blocked"]["fragment"], "");
     assert_eq!(res["blockedLocked"]["route"], "login");
-    assert_eq!(res["blockedLocked"]["url"], "/login?next=%2Fnotes%2F42");
+    assert_eq!(
+        res["blockedLocked"]["url"],
+        "/login?next=%2Fnotes%2F42%23sec"
+    );
     assert_eq!(res["blockedLocked"]["redirected"], true);
     assert_eq!(res["blockedRedir"]["route"], "login");
     assert_eq!(res["allowed"]["route"], "note");
@@ -1043,7 +1062,15 @@ console.log(JSON.stringify({{
     let res: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(res["bootUrl"], "/login");
     assert_eq!(res["genBefore"], "0");
-    assert_eq!(res["genAfter"], "1");
+    let gen_after: u64 = res["genAfter"]
+        .as_str()
+        .expect("genAfter string")
+        .parse()
+        .expect("genAfter numeric");
+    assert!(
+        gen_after > 0,
+        "expected monotonic authGen > 0, got {gen_after}"
+    );
     assert_eq!(res["savedAuthGen"], "0");
     assert_eq!(res["adoptedStaleVisit"], false);
     assert_eq!(res["globalNavUntouched"], true);

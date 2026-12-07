@@ -29,6 +29,7 @@ class GestureController(
         var scale: Float = 1f
         var rotateDeg: Float = 0f
         var opacity: Float = 1f
+        var heightOverride: Float = Float.NaN
 
         fun hasNonIdentity(): Boolean =
             abs(tx) > 0.01f ||
@@ -51,7 +52,7 @@ class GestureController(
     private val gestureIds = HashMap<Int, Int>(8)
     private val transforms = HashMap<Int, TransformState>(8)
     private val handoffBounds = HashMap<Int, FloatArray>(4)
-    private val tmp5 = DoubleArray(5)
+    private val tmp6 = DoubleArray(6)
     private val tmp2 = DoubleArray(2)
     private val startNs = SystemClock.uptimeMillis() * 1_000_000L
 
@@ -82,13 +83,14 @@ class GestureController(
             drainHaptics()
             var anyActive = false
             for (nodeId in registeredSpecs.keys) {
-                val active = Native.gestureSampleTransform(handle, nodeId.toLong(), nowS, tmp5)
+                val active = Native.gestureSampleTransform(handle, nodeId.toLong(), nowS, tmp6)
                 val tr = transforms.getOrPut(nodeId) { TransformState() }
-                tr.tx = tmp5[0].toFloat()
-                tr.ty = tmp5[1].toFloat()
-                tr.scale = tmp5[2].toFloat().coerceAtLeast(0.05f)
-                tr.rotateDeg = tmp5[3].toFloat()
-                tr.opacity = tmp5[4].toFloat().coerceIn(0f, 1f)
+                tr.tx = tmp6[0].toFloat()
+                tr.ty = tmp6[1].toFloat()
+                tr.scale = tmp6[2].toFloat().coerceAtLeast(0.05f)
+                tr.rotateDeg = tmp6[3].toFloat()
+                tr.opacity = tmp6[4].toFloat().coerceIn(0f, 1f)
+                tr.heightOverride = if (tmp6[5].isFinite() && tmp6[5] > 0.0) tmp6[5].toFloat() else Float.NaN
                 if (active) anyActive = true
             }
             hostView.invalidate()
@@ -155,6 +157,9 @@ class GestureController(
                 }
                 if ((smask and (1 shl 3)) != 0) {
                     if (Native.gestureObserveStyle(h, id.toLong(), 3, node.gestureAuthoredOpacity.toDouble(), 0.0, nowS)) wake = true
+                }
+                if ((smask and (1 shl 4)) != 0) {
+                    if (Native.gestureObserveStyle(h, id.toLong(), 4, node.gestureAuthoredHeight.toDouble(), 0.0, nowS)) wake = true
                 }
                 if (wake) ensureAnimating()
             }
@@ -426,13 +431,14 @@ class GestureController(
         val h = handle
         if (h == 0L) return
         for (nodeId in registeredSpecs.keys) {
-            Native.gestureSampleTransform(h, nodeId.toLong(), nowS, tmp5)
+            Native.gestureSampleTransform(h, nodeId.toLong(), nowS, tmp6)
             val tr = transforms.getOrPut(nodeId) { TransformState() }
-            tr.tx = tmp5[0].toFloat()
-            tr.ty = tmp5[1].toFloat()
-            tr.scale = tmp5[2].toFloat().coerceAtLeast(0.05f)
-            tr.rotateDeg = tmp5[3].toFloat()
-            tr.opacity = tmp5[4].toFloat().coerceIn(0f, 1f)
+            tr.tx = tmp6[0].toFloat()
+            tr.ty = tmp6[1].toFloat()
+            tr.scale = tmp6[2].toFloat().coerceAtLeast(0.05f)
+            tr.rotateDeg = tmp6[3].toFloat()
+            tr.opacity = tmp6[4].toFloat().coerceIn(0f, 1f)
+            tr.heightOverride = if (tmp6[5].isFinite() && tmp6[5] > 0.0) tmp6[5].toFloat() else Float.NaN
         }
         hostView.invalidate()
     }

@@ -363,32 +363,99 @@ impl Lowerer<'_> {
         let Some(routes) = &file.routes else {
             return Ok(());
         };
+        let default_pending = routes
+            .fields
+            .iter()
+            .find_map(|f| {
+                (f.name == "pending")
+                    .then(|| match &f.value {
+                        Expr::Ident(name, _) => Some(name.as_str()),
+                        _ => None,
+                    })
+                    .flatten()
+            })
+            .unwrap_or("");
+        let hold_slot = self.slots.iter().copied().find(|&id| {
+            self.b.plan().str(self.b.plan().slot(id).name)
+                == contract_syntax::inline::routes::ROUTE_HOLD_SLOT
+        });
         for (idx, row) in routes.rows.iter().enumerate() {
-            let Some(guard) = &row.guard else {
-                continue;
-            };
-            let Some(target_idx) = routes
-                .rows
+            // Propagate ancestor guards outermost -> innermost (`LLP 1212.001` D1).
+            let mut chain = Vec::new();
+            let mut cur = Some(idx);
+            while let Some(ci) = cur {
+                chain.push(ci);
+                cur = routes.rows[ci].parent;
+            }
+            chain.reverse();
+            let route_pending = row
+                .fields
                 .iter()
-                .position(|r| !r.notfound && r.name == guard.redirect_to)
-            else {
-                continue;
-            };
-            let code = self.expr_code(&guard.condition, scope, 0)?;
-            let slot_name = match &guard.condition {
-                Expr::Ident(name, _) => name.clone(),
-                Expr::Unary(contract_syntax::UnOp::Not, inner, _) => match inner.as_ref() {
-                    Expr::Ident(name, _) => format!("!{name}"),
+                .find_map(|f| {
+                    (f.name == "pending")
+                        .then(|| match &f.value {
+                            Expr::Ident(name, _) => Some(name.as_str()),
+                            _ => None,
+                        })
+                        .flatten()
+                })
+                .unwrap_or(default_pending);
+            let mut emitted: Vec<(usize, exact_plan::Code)> = Vec::new();
+            for ci in chain {
+                let Some(guard) = &routes.rows[ci].guard else {
+                    continue;
+                };
+                let Some(target_idx) = routes
+                    .rows
+                    .iter()
+                    .position(|r| !r.notfound && r.name == guard.redirect_to)
+                else {
+                    continue;
+                };
+                let code = self.expr_code(&guard.condition, scope, 0)?;
+                if emitted.iter().any(|&(t, c)| t == target_idx && c == code) {
+                    continue;
+                }
+                emitted.push((target_idx, code));
+                let slot_name = match &guard.condition {
+                    Expr::Ident(name, _) => name.clone(),
+                    Expr::Unary(contract_syntax::UnOp::Not, inner, _) => match inner.as_ref() {
+                        Expr::Ident(name, _) => format!("!{name}"),
+                        _ => String::new(),
+                    },
                     _ => String::new(),
-                },
-                _ => String::new(),
-            };
-            self.b.route_guard(
-                exact_plan::RoutesId(idx as u32),
-                code,
-                exact_plan::RoutesId(target_idx as u32),
-                &slot_name,
-            );
+                };
+                let res_names =
+                    contract_syntax::inline::routes::guard_root_resources(file, &guard.condition);
+                let mut res_indices: Vec<u32> = res_names
+                    .iter()
+                    .filter_map(|rname| {
+                        self.b
+                            .plan()
+                            .resources
+                            .iter()
+                            .position(|r| self.b.plan().str(r.name) == rname)
+                            .map(|i| i as u32)
+                    })
+                    .collect();
+                res_indices.sort_unstable();
+                res_indices.dedup();
+                let guard_hold = (!res_indices.is_empty()).then_some(hold_slot).flatten();
+                let pending = if res_indices.is_empty() {
+                    ""
+                } else {
+                    route_pending
+                };
+                self.b.route_guard_full(
+                    exact_plan::RoutesId(idx as u32),
+                    code,
+                    exact_plan::RoutesId(target_idx as u32),
+                    &slot_name,
+                    &res_indices,
+                    pending,
+                    guard_hold,
+                );
+            }
         }
         Ok(())
     }
@@ -471,7 +538,11 @@ fn route_policy(
             }
             // Checked by types (`pages=`, `width=`, `minWidth=`, `empty=`, `window=`),
             // `scroll=`, or `declare_routes` (`detents=`).
-            ("pages" | "scroll" | "detents" | "width" | "minWidth" | "empty" | "window", _) => {
+            (
+                "pages" | "scroll" | "detents" | "width" | "minWidth" | "empty" | "pending"
+                | "window",
+                _,
+            ) => {
                 continue;
             }
             ("render", _) => "`render` is a word: client, build, cached or request".to_owned(),

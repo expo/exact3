@@ -932,7 +932,7 @@ impl Columns {
         let scroll = self
             .scroll
             .finish(style, self.size, style.writing.reversed_physical_axes());
-        let overflow = scroll.map_or_else(
+        let overflow = scroll.as_deref().map_or_else(
             || self.scroll.border_overflow(self.size),
             |scroll| scroll.border_overflow(self.size),
         );

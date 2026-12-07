@@ -651,6 +651,12 @@ fn prepare_inner(
     readers.check_baked(&plan, map, &app)?;
     census.length_stops = bindings::stops::Stops::collect(&plan, map, &entry);
     plan.facts.development = options.development;
+    census.app_id = manifest["app"]["id"].as_str().map(str::to_owned);
+    plan.facts.app_id = census.app_id.clone();
+    census.webpage_origin = manifest["app"]["origin"]
+        .as_str()
+        .or_else(|| manifest["app"]["webpageOrigin"].as_str())
+        .map(str::to_owned);
     if commands::selected(&plan).scheme {
         let id = manifest["app"]["id"]
             .as_str()

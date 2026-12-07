@@ -1,0 +1,47 @@
+component App
+  state adults = 2
+  state children = 0
+  state rooms = 1
+  action setAdults(n: number)
+    adults = n
+  action setChildren(n: number)
+    children = n
+  action setRooms(n: number)
+    rooms = n
+  view
+    column gap=8 padding=16
+      Stepper(label="Adults", id="adults", value=adults, min=1, change=setAdults)
+      Stepper(label="Children", id="children", value=children, min=0, change=setChildren)
+      Stepper(label="Rooms", id="rooms", value=rooms, min=1, change=setRooms)
+      Card(title="Summary")
+        text `${adults + children} guests in ${rooms} room${rooms == 1 ? "" : "s"}` testId="summary"
+
+component Stepper
+  props
+    label: string
+    id: string
+    value: number
+    min: number
+    change: action
+  state open = false
+  action toggle
+    open = not open
+  view
+    column gap=4
+      row gap=8
+        text label
+        button "−" press=change(value - 1) testId=`${id}-less`
+        text `${value}` testId=`${id}-value`
+        button "+" press=change(value + 1) testId=`${id}-more`
+        button "?" press=toggle aria-label=`About ${label}` testId=`${id}-help`
+      if open
+        text "Tap + or − to change it." testId=`${id}-hint`
+
+component Card
+  props
+    title: string
+  slot
+  view
+    column padding=8 gap=4
+      text title testId="card-title"
+      children

@@ -1,0 +1,22 @@
+component App
+  state copied = false
+  state presses = 0
+  derive link = "https://example.com/invite/42"
+  action copy
+    copyText(link)
+    haptic("success")
+    copied = true
+    presses = presses + 1
+  action hide
+    copied = false
+  action visit
+    openURL(link)
+  task reset when copied key=presses
+    after(2000, hide)
+  view
+    column gap=8 padding=16
+      text link testId="link"
+      button "Copy link" press=copy aria-label="Copy invite link" testId="copy"
+      button "Open in browser" press=visit testId="open"
+      if copied
+        text "Copied" role="status" testId="copied"

@@ -1,0 +1,20 @@
+{
+  "invalid fields show their errors and send nothing": {
+    "calls": [],
+    "labels": {
+      "name": "Name",
+      "email": "Email"
+    }
+  },
+  "a valid form registers once": {
+    "calls": [
+      "register(\"Sample User\", \"sample@example.com\")"
+    ]
+  },
+  "a refusal keeps the form": {
+    "calls": [
+      "register(\"Member Two\", \"taken@example.com\")",
+      "register(\"Member Two\", \"member@example.com\")"
+    ]
+  }
+}

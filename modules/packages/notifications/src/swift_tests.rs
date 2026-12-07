@@ -142,6 +142,7 @@ fn run_probe(adapter: &str, tag: &str) -> Result<(), String> {
 }
 
 #[test]
+#[ignore = "hourly: compiles ExactNotifications.swift with swiftc"]
 fn ios_tap_reaches_a_session_delivered_right_after_initialization() {
     assert_eq!(run_probe(ADAPTER, "real"), Ok(()));
 

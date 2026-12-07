@@ -333,7 +333,7 @@ impl ScrollContent {
         style: &BoxStyle,
         size: LayoutSize,
         reverse: [bool; 2],
-    ) -> Option<ScrollGeometry> {
+    ) -> Option<alloc::boxed::Box<ScrollGeometry>> {
         if !style.is_scroll_container() {
             return None;
         }
@@ -368,7 +368,7 @@ impl ScrollContent {
                 height: port.height,
             }
         };
-        Some(ScrollGeometry { port, overflow })
+        Some(alloc::boxed::Box::new(ScrollGeometry { port, overflow }))
     }
 }
 

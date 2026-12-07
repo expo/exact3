@@ -89,6 +89,7 @@ grow = [
   [5, "Read the Web activation clock after the recovery is verified, persist the manifest text verified, and bound a cross-origin body by its decoded bytes, per LLP 1172.014."],
   [261, "Add closure-local navApi, cross-tab auth-fence, declarative Target/Rel, imperative openWindow, plan.route_splits foldable CSS/runtime, and embedded memory/hash history adapters (LLP 1212.000 D2-D5)."],
   [1, "Add EventKind::Detentrelease disposition arm in web/src/events.rs (LLP 1215.003)."],
+  [243, "Add post-slot multi-guard DAG fixpoint, settled guard latch, gated row.anc/row.idQ, split sibling projection, equal-depth split push/Back, RFC 3986 entity keys, BroadcastChannel reuse, hardened auth-fence, and boot router validation (LLP 1212.001 D1-D3)."],
 ]
 
 [[piece]]
@@ -121,6 +122,8 @@ grow = [
   [146, "Add no_std + alloc support for core Hello product (LLP 1190 C8)."],
   [70, "Add Entry.modal_group, FullScreen/ModalOnCompact presentations, and O(V) PresentedIndex (LLP 1212 D1/D3)."],
   [10, "Add Entry.column field and (outlet, column, selected) EntryIndex partitioning (LLP 1212.000 D2)."],
+  [27, "Project authored transform and opacity fields through Table::Gesture for native two-way sync (LLP 1215.003)."],
+  [11, "Project authored height in points through Table::Gesture for native height-drag presentation (LLP 1215.003)."],
 ]
 
 [[piece]]
@@ -187,6 +190,8 @@ grow = [
   [18, "Take the activation clock as a callback in both Apple delivery bridges, so a test can move it while the recovery is verified, per LLP 1172.014."],
   [684, "Add atomic DismissModal FFI, ExactApp/NavSnapshot/WindowIntent C ABI, and NON_APPLIER WindowHost/SplitHost wired via Links.swift (LLP 1212.000 D1-D4)."],
   [161, "Add Apple gesture commit dispatch, observeStyle two-way sync, CapturedInputs gesture receiver selection, and non-identity bounds/center framing hooks (LLP 1215.003)."],
+  [72, "Feed Table::Gesture authored transforms into ExactGestureBridge observeStyle and admit gesture-carried transform styles in UIKit selection (LLP 1215.003)."],
+  [66, "Sample and animate Property::Height in AppleGestureSession and ExactGestureBridge with anchored touch coordinates (LLP 1215.003)."],
 ]
 
 [[piece]]
@@ -290,6 +295,7 @@ grow = [
   [285, "Admit SVG viewports/shapes, vector fill/stroke paint, CSS aspect-ratio, and currentColor border sides in Core with Core-vs-Interim tests."],
   [394, "Add plan-selected gesture commit native event intake, pre-queue byte caps, finite domain validation, and CoreEngine multi-arg commit dispatch (LLP 1215.003)."],
   [1253, "Admit HTML table layout (table, caption, thead, tbody, tfoot, tr, th, td, colspan, rowspan) in Core with Core-vs-Interim tests."],
+  [582, "Add state/guards.rs two-phase boot/turn guard settlement, settled guard latch and @route_hold, whole-tab-set validation, fail-closed coercion, and land_reply/drive_due auth-fence parity (LLP 1212.001 D1-D2)."],
   [1095, "Admit NativeProps, CSS math/env(), inset-grouped list metrics, password inputs, top-layer popovers, overflow-wrap/hyphens, covered native route headers, and duo-lab/app with Core-vs-Interim tests."],
 ]
 
@@ -731,6 +737,7 @@ grow = [
     [273, "Carry each batch in the order it happened through one queue the mount takes as it has room, bridge the shell's wake to the executor's wait, report the first shown picture, reserve a mount's save number under the game's lock, keep development readings, and put the native calls in the libexact_surface.so crate (LLP 1183.014 N5, N8, N14)"],
     [275, "Latch the shell's wake as a turn's request not to wait, start a stopped mount before its batch's inputs, bound the inputs waiting for room and let a stop save past them, name a queued first picture apart from a shown one, check a loss inside the surface's detach over a device boundary, and report a development launch's frame times and named tick hashes (LLP 1183.014 N4, N6, N14)"],
     [107, "Place each input among a batch's edges on the wall clock by one reading of the shell's two clocks, latch the first picture as the earliest submission the display took, and keep named tick hashes apart from the tick ring, each with its unit checks and seeds (LLP 1183.014 N5, N14)"],
+    [45, "Write each in-tree game's Vulkan bundle for the game package from the bake the hosted checks register, and decode a packaged bundle as the host registers it (LLP 1183.014 N11)"],
 ]
 
 [[piece]]
@@ -782,7 +789,7 @@ seeded = "cargo test -p exact-collection seeded_"
 interface = "store/collection-api/src/lib.rs"
 interim = "store/collection/tests/model"
 ceiling = 6750
-grow = [[291, "Paged source ownership and per-row staging with a private checkpoint"], [15, "Derive the checkpoint digest from the staged page inputs"], [52, "Prepare flat and paged opens from a read-only store view"], [58, "Check source and origin ownership and bind paged rows to the installed declaration"], [8, "Validate paged framing, fingerprint holding and preserve collection read errors"], [11, "Distinguish malformed paged heads from declarations that require migration"], [6, "Read the paged head's framing in flat admission as in paged admission"], [9, "Refuse heads that are neither flat nor paged and report oversized paged keys as wrong keys"]]
+grow = [[291, "Paged source ownership and per-row staging with a private checkpoint"], [15, "Derive the checkpoint digest from the staged page inputs"], [52, "Prepare flat and paged opens from a read-only store view"], [58, "Check source and origin ownership and bind paged rows to the installed declaration"], [8, "Validate paged framing, fingerprint holding and preserve collection read errors"], [11, "Distinguish malformed paged heads from declarations that require migration"], [6, "Read the paged head's framing in flat admission as in paged admission"], [9, "Refuse heads that are neither flat nor paged and report oversized paged keys as wrong keys"], [480, "Stage each reload in its own load space, publish it by naming that space in a version-3 checkpoint, acknowledge repeated reload pages and late retries of staged pages from their receipts without a write, and reclaim retired spaces in bounded slices that fall back to delete-only records at a full store and, once refused as full, visit and submit only what one such record holds"]]
 
 [[piece]]
 path = "store/file-host"
@@ -847,6 +854,14 @@ grow = [
   [111, "Classify every collapsible byte in one vectorized pass, and drop emptied leading dense page chunks, each with its check."],
   [144, "Undo a reparent across parents in two steps, hold at most 64 dense page chunks and free the slots of each emptied one in its removal, and hand a finished receipt's directory to the arena, each with its check."],
   [210, "Compact SparseIndex nodes in O(1) on removal so drained demoted chunks release storage, and preserve exact_core_no_std support."],
+  [780, "Speed up space interning, cache lookup, flex single-pass layout, block frames, grid dense placement, and unchanged-sibling observation updates."],
+  [640, "Inline measured leaf evaluation, optimize dense page lookups and length resolution, shrink block and flex frames with bounded step loops, simplify grid single-track sizing, and support multi-question unchanged siblings in transactions."],
+  [1038, "Add inline-4 child chunk storage, per-work solver frame pooling, arena borrow fast paths, single-pass grid reuse, single-track sizing coalescing, O(1) natural grid-in-flex checks, empty BFC block fast path, and budgeted natural layout checks."],
+  [873, "Inline arena fragments, single-slot intrinsics, direct space interner cache, cold receipt batching, straight-line flex phase stepping with outlined cold phases, bitwise edge length resolution, and retained child-list transfer."],
+  [2535, "Memoize host leaf measurements, reuse flex natural sizes and sole flexible items, outline cold solver paths, inline small child lists with direct cold receipts, and add a synchronous cold inline flex fast path."],
+  [1507, "Pack child lists, box scroll geometry, cache natural-size predicates, reuse work frame pools and inline single-charge asks, add cold inline block and absolute flex fast paths, and preserve grid scroll measurement and single-track clamping."],
+  [-2650, "Dispatch children through their registered solvers and remove the duplicated cold block and flex implementations and their private shortcuts."],
+  [6545, "Pack AuthoredPercentage and NodeCache, widen SpaceInterner recent cache, add solver-verified cross-solver synchronous cold inline dispatch with previous-fragment child reuse, add cold inline block, flex, and simple-grid fast paths with disjoint eligibility flags and custom/unlinked solver regression tests, and keep single-track flexible grid coalescing active alongside spanning flexible items."],
   [2, "Expose LayoutJob::intern_calc_value for host-resolved CSS math calculations."],
 ]
 
@@ -974,6 +989,7 @@ grow = [
   [225, "Read the host clock inside activation on the delivery worker, beside main's gesture session, per LLP 1172.014."],
   [18, "Carry the activation clock to the Android delivery worker as a callback, so a test can move it while the recovery is verified, per LLP 1172.014."],
   [90, "Expose feature-gated gestureTakeCommits and gestureObserveStyle across android/session JNI and Java 8 ExactGestureBridge (LLP 1215.003)."],
+  [13, "Sample Property::Height in AndroidGestureSession and ExactJni.gestureSampleTransform for height-drag parity (LLP 1215.003)."],
 ]
 
 [[piece]]
@@ -988,6 +1004,8 @@ grow = [
   [574, "Project Table::Gesture into hybrid deltas and add session-scoped HybridGestureSession with Choreographer spring sampling, scroll=handoff, and haptics (LLP 1215.002)."],
   [219, "Add opt-in exact_core_product session backend on CoreEngine with direct scene table encoding and zero interim/kernel dependencies."],
   [263, "Wire Android hybrid Session::native_event gesture commit dispatch, trailing authored transform delta projection, and two-way GestureController style observation (LLP 1215.003)."],
+  [-22, "Read authored transform fields directly from Table::Gesture in Android hybrid across both Interim and exact_core_product (LLP 1215.003)."],
+  [10, "Project and sample Property::Height in Android hybrid gesture deltas, GestureController, and ExactCanvasView (LLP 1215.003)."],
 ]
 
 [[piece]]
@@ -996,7 +1014,7 @@ check = "cargo test -p exact-android-tool --lib"
 seeded = "cargo test -p exact-android-tool --lib seeded_"
 interface = "android/tool/src/lib.rs"
 ceiling = 1250
-grow = [[13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."]]
+grow = [[13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."], [568, "Package the game: ExactSurfaceActivity, libexact_surface.so linked for Android, and each game's baked Vulkan bundle as an asset, signed with a development key kept outside the tree, made owner-only and never the published package, and verified from the signed package's own entries by name, storage, the Activity's class, bundle framing and the host's decode, load alignment, exports and needed libraries, badging with target API 35, and signature, per LLP 1183.014 N11, N12, N13."]]
 
 [[piece]]
 path = "android/hello"

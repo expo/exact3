@@ -1,0 +1,12 @@
+check = "cargo test --locked -p exact-android-tool --test game -- --include-ignored --nocapture"
+builds = "Cargo bakes the games' Vulkan bundles and links libexact_surface.so for Android in the game workspace before the SDK packages them."
+exclusive = ["build:android-tool-game"]
+hourly_seconds = 900
+requires = ['''"${EXACT_SPIRV_VAL:-spirv-val}" --version | grep -q '^SPIRV-Tools v2025[.]1 '''']
+
+gate = false
+platform = "macos"
+
+paths = ["android/tool", "android/shell", "game", "gpu/bake", "gpu/device", "gpu/manifest", "gpu/vulkan", "rust-toolchain.toml"]
+
+reason = "Build the game package with the installed Android SDK, NDK and SPIRV-Tools 2025.1: bake Drift's and Grey Box's Vulkan bundles, link libexact_surface.so, and verify the signed APK's entries, bundles, alignment, manifest and signature."

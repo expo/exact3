@@ -614,7 +614,7 @@ impl PlanBuilder {
         RedirectsId(self.plan.redirects.len() as u32 - 1)
     }
 
-    /// Declare one synchronous two-state route guard (`when <pred> else redirect <target>`, `LLP 1209` D2/D4).
+    /// Declare one route guard (`when <pred> else redirect <target>`, `LLP 1212`, `LLP 1212.001`).
     pub fn route_guard(
         &mut self,
         route: RoutesId,
@@ -622,12 +622,38 @@ impl PlanBuilder {
         redirect_to: RoutesId,
         slot_name: &str,
     ) -> RouteGuardsId {
+        self.route_guard_full(route, predicate, redirect_to, slot_name, &[], "", None)
+    }
+
+    /// Declare one route guard with optional settled-guard resource dependencies,
+    /// `pending=` component name, and synthesized `@route_hold` slot (`LLP 1212.001` D2).
+    #[allow(clippy::too_many_arguments)]
+    pub fn route_guard_full(
+        &mut self,
+        route: RoutesId,
+        predicate: Code,
+        redirect_to: RoutesId,
+        slot_name: &str,
+        resource_indices: &[u32],
+        pending_component: &str,
+        hold_slot: Option<SlotsId>,
+    ) -> RouteGuardsId {
         let slot_name = self.str(slot_name);
+        let pending_component = self.str(pending_component);
+        let res_str = resource_indices
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let resources = self.str(&res_str);
         self.plan.route_guards.push(RouteGuardsRow {
             route,
             predicate,
             redirect_to,
             slot_name,
+            resources,
+            pending_component,
+            hold_slot,
         });
         RouteGuardsId(self.plan.route_guards.len() as u32 - 1)
     }

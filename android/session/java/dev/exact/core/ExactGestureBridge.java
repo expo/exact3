@@ -99,9 +99,9 @@ public final class ExactGestureBridge implements AutoCloseable {
         ExactJni.gestureDetachNode(handle, nodeId);
     }
 
-    public boolean sampleTransform(long nodeId, double nowS, double[] out5) {
+    public boolean sampleTransform(long nodeId, double nowS, double[] out6) {
         long handle = requireOpenHandle();
-        return ExactJni.gestureSampleTransform(handle, nodeId, nowS, out5);
+        return ExactJni.gestureSampleTransform(handle, nodeId, nowS, out6);
     }
 
     public boolean handoffBounds(long nodeId, double[] out2) {

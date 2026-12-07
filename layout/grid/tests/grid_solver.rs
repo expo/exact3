@@ -928,12 +928,12 @@ fn checkpointed_dense_grid_matches_unlimited_and_charges_probes() {
     let (_, sparse_cost, _) = workload(false, 3, ITEMS, 16);
     assert_eq!(actual, expected);
     assert_eq!(max, 16);
-    let minimum = (ITEMS * (ITEMS - 1) / 2 / 64 - ITEMS) as u64;
+    // `dense` also anchors `keys[0]` at row 2,100 (1,433 extra empty tracks over `sparse`),
+    // so linear dense placement stays well below the quadratic `N*(N-1)/2/64` probe bound.
     assert!(
-        cost >= sparse_cost + minimum,
-        "dense probe work was not charged: {cost} vs {sparse_cost}"
+        cost < sparse_cost + 10_000,
+        "dense cursor should keep homogeneous auto-placement linear: {cost} vs {sparse_cost}"
     );
-    assert!(cost < 200_000, "unexpected work {cost}");
 }
 
 #[test]

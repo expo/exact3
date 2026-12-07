@@ -107,9 +107,9 @@ impl AppleGestureSession {
             .map_err(|e| e.to_string())
     }
 
-    /// Advances the session's `Engine` to `now_s` and samples `[tx, ty, scale, rotate_deg, opacity]`
-    /// for `node`, returning `true` while a hold or spring animation is still active.
-    pub fn sample_transform(&mut self, node: u64, now_s: f64) -> ([f64; 5], bool) {
+    /// Advances the session's `Engine` to `now_s` and samples `[tx, ty, scale, rotate_deg, opacity, height]`
+    /// (`height` is `NaN` unless `node` runs a `Property::Height` program), returning `true` while active.
+    pub fn sample_transform(&mut self, node: u64, now_s: f64) -> ([f64; 6], bool) {
         let t = now_s.max(self.engine.now());
         let _ = self.engine.advance(t);
         let _ = self.engine.frame();
@@ -129,9 +129,16 @@ impl AppleGestureSession {
             .engine
             .value(node, Property::Opacity)
             .unwrap_or(Value::new(1.0, 0.0));
+        let h = if self.runtime.height_program_nodes().contains(&node) {
+            self.engine
+                .value(node, Property::Height)
+                .map_or(f64::NAN, |v| v.x)
+        } else {
+            f64::NAN
+        };
         let active = self.engine.settle_time().is_some()
             || Property::ALL.iter().any(|p| self.engine.is_held(node, *p));
-        ([tr.x, tr.y, sc.x, rot.x, op.x], active)
+        ([tr.x, tr.y, sc.x, rot.x, op.x, h], active)
     }
 
     /// Returns `(min_detent, max_detent)` when `node` declares a vertical `scroll=handoff` detent sheet.
@@ -219,6 +226,9 @@ impl AppleGestureSession {
         value: Value,
         now_s: f64,
     ) -> bool {
+        if property == Property::Height && !self.runtime.height_program_nodes().contains(&node) {
+            return false;
+        }
         if self.engine.is_held(node, property) {
             return false;
         }
@@ -433,24 +443,24 @@ pub unsafe extern "C" fn exact_gesture_detach_node(raw: *mut c_void, node: u64) 
     }
 }
 
-/// Advances the session's motion engine to `now_s` and writes `[tx, ty, scale, rotate_deg, opacity]`
-/// into `out5`; returns `true` while a hold or spring is still active (`CADisplayLink` needed).
+/// Advances the session's motion engine to `now_s` and writes `[tx, ty, scale, rotate_deg, opacity, height]`
+/// into `out6`; returns `true` while a hold or spring is still active (`CADisplayLink` needed).
 ///
 /// # Safety
-/// `raw` must be a live handle and `out5` valid for 5 `f64`s.
+/// `raw` must be a live handle and `out6` valid for 6 `f64`s.
 #[no_mangle]
 pub unsafe extern "C" fn exact_gesture_sample_transform(
     raw: *mut c_void,
     node: u64,
     now_s: f64,
-    out5: *mut f64,
+    out6: *mut f64,
 ) -> bool {
-    if raw.is_null() || out5.is_null() {
+    if raw.is_null() || out6.is_null() {
         return false;
     }
     let session = &mut *raw.cast::<AppleGestureSession>();
     let (vals, active) = session.sample_transform(node, now_s);
-    core::slice::from_raw_parts_mut(out5, 5).copy_from_slice(&vals);
+    core::slice::from_raw_parts_mut(out6, 6).copy_from_slice(&vals);
     active
 }
 
@@ -690,14 +700,47 @@ mod tests {
             let dsl = b"swipe(right, knee=64, scroll=block)";
             let pid = exact_gesture_register_dsl(raw, 20, dsl.as_ptr(), dsl.len());
             assert!(pid > 0);
-            let mut out = [0.0f64; 5];
+            let mut out = [0.0f64; 6];
             assert!(!exact_gesture_sample_transform(
                 raw,
                 20,
                 0.0,
                 out.as_mut_ptr()
             ));
-            assert_eq!(out, [0.0, 0.0, 1.0, 0.0, 1.0]);
+            assert_eq!(&out[..5], &[0.0, 0.0, 1.0, 0.0, 1.0]);
+            assert!(
+                out[5].is_nan(),
+                "non-height gesture must leave height slot NaN"
+            );
+            // Height-drag program observes Property::Height and springs out[5].
+            let drawer = b"height-drag(min=64, max=160, detents=64 160)";
+            let drawer_gid = exact_gesture_register_dsl(raw, 23, drawer.as_ptr(), drawer.len());
+            assert!(drawer_gid > 0);
+            assert!(exact_gesture_observe_style(raw, 23, 4, 64.0, 0.0, 0.0));
+            assert!(exact_gesture_observe_style(raw, 23, 4, 160.0, 0.0, 0.0));
+            assert!(exact_gesture_sample_transform(
+                raw,
+                23,
+                0.06,
+                out.as_mut_ptr()
+            ));
+            assert!(
+                out[5] > 64.0 && out[5] < 160.0,
+                "expected mid-spring height, got {}",
+                out[5]
+            );
+            assert!(!exact_gesture_sample_transform(
+                raw,
+                23,
+                2.0,
+                out.as_mut_ptr()
+            ));
+            assert!(
+                (out[5] - 160.0).abs() < 0.5,
+                "expected settled height 160, got {}",
+                out[5]
+            );
+            exact_gesture_detach_node(raw, 23);
             assert_eq!(
                 exact_gesture_scroll_arbitration(raw, pid, 2),
                 SCROLL_BLOCK_INTERCEPT

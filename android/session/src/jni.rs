@@ -525,13 +525,16 @@ macro_rules! __android_gesture_jni_entries {
             Ok(())
         });
         $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_gestureSampleTransform(
-            env, raw: jlong, node_id: jlong, now_s: jdouble, out5: JDoubleArray<'frame>
+            env, raw: jlong, node_id: jlong, now_s: jdouble, out6: JDoubleArray<'frame>
         ) -> jboolean {
             let shell = reported(env, unsafe { gesture_session(raw) })?;
             let mut session = reported(env, shell.open())?;
             let (vals, active) = session.sample_transform(node_id as u64, now_s);
-            if !out5.is_null() && out5.len(env)? >= 5 {
-                out5.set_region(env, 0, &vals)?;
+            if !out6.is_null() {
+                let n = out6.len(env)?.min(vals.len());
+                if n > 0 {
+                    out6.set_region(env, 0, &vals[..n])?;
+                }
             }
             Ok(active)
         });

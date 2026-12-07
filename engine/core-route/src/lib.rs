@@ -18,11 +18,11 @@ pub(crate) mod no_std_prelude {
 use alloc::collections::BTreeSet;
 use core::cell::RefCell;
 use exact_plan::{Plan, RoutePresentation, Value};
+use exact_route::Tab;
 pub use exact_route::{
-    encode_uri_component, open, top, Entry, Router, SplitSpec, StackPresentation, ViewportGeometry,
-    WidthClass,
+    encode_uri_component, open, replace_entity, reset, top, Entry, Router, SplitSpec,
+    StackPresentation, Table, ViewportGeometry, WidthClass,
 };
-use exact_route::{Tab, Table};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use no_std_prelude::*;

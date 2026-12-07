@@ -105,6 +105,7 @@ class SceneNode(var id: Int) {
     var gestureAuthoredScale: Float = 1f
     var gestureAuthoredRot: Float = 0f
     var gestureAuthoredOpacity: Float = 1f
+    var gestureAuthoredHeight: Float = 0f
 
     // Platform-owned scroll state for scrollable containers.
     var scrollY: Float = 0f
@@ -147,7 +148,7 @@ class SceneNode(var id: Int) {
         inert = false; children = EMPTY_INTS
         text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""; gestureSpec = ""
         gestureStyleMask = 0; gestureAuthoredTx = 0f; gestureAuthoredTy = 0f
-        gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredOpacity = 1f
+        gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredOpacity = 1f; gestureAuthoredHeight = 0f
         scrollY = 0f; renderDirty = true
         cachedLayout = null; cachedLayoutWidthPx = -1; singleLineState = 0; singleLineWidthPx = 0f
         cachedShader = null; cachedShaderBmp = null; cachedShaderW = -1f; cachedShaderH = -1f; cachedShaderFit = -1
@@ -520,6 +521,7 @@ class SceneState {
                 val sc = buf.float
                 val rot = buf.float
                 val op = buf.float
+                val h = buf.float
                 val node = nodes[gid]
                 if (node != null) {
                     node.gestureStyleMask = smask
@@ -528,6 +530,7 @@ class SceneState {
                     node.gestureAuthoredScale = sc
                     node.gestureAuthoredRot = rot
                     node.gestureAuthoredOpacity = op
+                    node.gestureAuthoredHeight = h
                     gesturesChanged = true
                 }
             }

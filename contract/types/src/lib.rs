@@ -1478,6 +1478,7 @@ fn check_root(
         }
     }
     let scope = types.component_scope(&expanded.root, &types.components[0]);
+    routes::check_route_guards(file, &scope, types, sink);
     let root = &file.components[0];
     uses::check_uses(&root.view, &scope, types, file, sink);
     for b in &root.provides {

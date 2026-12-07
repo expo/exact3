@@ -100,6 +100,25 @@ pub(crate) fn build_with(
         )?;
         files.push(delivery::ASSET);
     }
+    let signed = sign(&sdk, stage, &files)?;
+    let sizes = verify::verify_apk(&sdk, &signed, product, ceiling, delivery.is_some())?;
+    io(
+        fs::rename(signed, directory.join(product.apk_name())),
+        "publish verified APK",
+    )?;
+    Ok(sizes)
+}
+
+/// Stores `files` from the stage in its linked `unsigned.apk`, aligns it, and signs it with a
+/// new development key, giving the signed APK.
+pub(crate) fn sign(sdk: &Sdk, stage: &Path, files: &[&str]) -> Result<PathBuf> {
+    let key = stage.join("development.p12");
+    development_key(sdk, &key, "365")?;
+    sign_with(sdk, stage, files, &key)
+}
+
+/// Stores, aligns and signs as `sign` does, with the development key in `key`.
+pub(crate) fn sign_with(sdk: &Sdk, stage: &Path, files: &[&str], key: &Path) -> Result<PathBuf> {
     let unsigned = stage.join("unsigned.apk");
     let aligned = stage.join("aligned.apk");
     let signed = stage.join("signed.apk");
@@ -109,7 +128,7 @@ pub(crate) fn build_with(
             .args(["-q", "-0", "-X"])
             .arg(&unsigned)
             .args(files),
-        "store dex, native library, plan and delivery bootstrap in the APK",
+        "store the dex, native library and assets in the APK",
     )?;
     run(
         sdk.command(&sdk.zipalign)
@@ -118,12 +137,10 @@ pub(crate) fn build_with(
             .arg(&aligned),
         "align APK",
     )?;
-    let key = stage.join("development.p12");
-    development_key(&sdk, &key)?;
     run(
         sdk.command(&sdk.apksigner)
             .args(["sign", "--ks"])
-            .arg(&key)
+            .arg(key)
             .args([
                 "--ks-pass",
                 &format!("pass:{DEVELOPMENT_PASSWORD}"),
@@ -137,43 +154,41 @@ pub(crate) fn build_with(
             .arg(&aligned),
         "sign APK with the local development key",
     )?;
-    let sizes = verify::verify_apk(&sdk, &signed, product, ceiling, delivery.is_some())?;
-    io(
-        fs::rename(signed, directory.join(product.apk_name())),
-        "publish verified APK",
-    )?;
-    Ok(sizes)
+    Ok(signed)
 }
 
-fn output_directory(workspace: &Path, directory: &Path) -> Result<PathBuf> {
+pub(crate) fn output_directory(workspace: &Path, directory: &Path) -> Result<PathBuf> {
     if directory.as_os_str().as_encoded_bytes().starts_with(b"-") {
         return Err(format!(
             "unsupported option {:?} in the APK build directory position; use a directory path",
             directory
         ));
     }
-    let absolute = io(
-        std::path::absolute(directory),
-        "resolve APK build directory",
-    )?;
+    let resolved = resolve(directory, "resolve APK build directory")?;
+    if resolved.starts_with(workspace) && !resolved.starts_with(workspace.join("target")) {
+        return Err(format!(
+            "APK build directory {} is inside the checkout; use target/ or a directory outside the checkout",
+            resolved.display()
+        ));
+    }
+    Ok(resolved)
+}
+
+/// `path` made absolute, its `..` taken in order and each part that exists resolved through its
+/// links, so two spellings of one file, existing or not, resolve alike.
+pub(crate) fn resolve(path: &Path, step: &str) -> Result<PathBuf> {
     let mut resolved = PathBuf::new();
-    for component in absolute.components() {
+    for component in io(std::path::absolute(path), step)?.components() {
         if component == Component::ParentDir {
             resolved.pop();
             continue;
         }
         resolved.push(component);
         match resolved.symlink_metadata() {
-            Ok(_) => resolved = io(resolved.canonicalize(), "resolve APK build directory")?,
+            Ok(_) => resolved = io(resolved.canonicalize(), step)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("resolve APK build directory: {error}")),
+            Err(error) => return Err(format!("{step}: {error}")),
         }
-    }
-    if resolved.starts_with(workspace) && !resolved.starts_with(workspace.join("target")) {
-        return Err(format!(
-            "APK build directory {} is inside the checkout; use target/ or a directory outside the checkout",
-            resolved.display()
-        ));
     }
     Ok(resolved)
 }
@@ -571,7 +586,8 @@ pub(crate) fn hello_artifact(
     }
 }
 
-fn development_key(sdk: &Sdk, key: &Path) -> Result<()> {
+/// Makes a development key valid for `days` in the keystore `key`.
+pub(crate) fn development_key(sdk: &Sdk, key: &Path, days: &str) -> Result<()> {
     run(
         sdk.command(&sdk.keytool)
             .arg("-genkeypair")
@@ -585,7 +601,7 @@ fn development_key(sdk: &Sdk, key: &Path) -> Result<()> {
                 "-keyalg",
                 "RSA",
                 "-validity",
-                "365",
+                days,
                 "-dname",
                 "CN=Exact Android Development",
             ]),

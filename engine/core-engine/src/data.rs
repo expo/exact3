@@ -174,6 +174,10 @@ where
         let mut result = Verdict::Accepted;
         let mut timer_refused = false;
         let live = self.clock.is_some();
+        let mut any_routed = false;
+        let mut any_reset = false;
+        let mut due_opened = Vec::new();
+        let webpage_origin = self.webpage_origin.clone();
         let completed = self
             .session
             .as_mut()
@@ -186,6 +190,7 @@ where
                     Ok(slots) => {
                         let routed = ROUTES && self.plan.router.is_some_and(|s| slots.contains(&s));
                         if routed {
+                            any_routed = true;
                             routing::reproject::<DATA, ROUTES, SELECT>(
                                 &self.plan,
                                 session,
@@ -196,6 +201,10 @@ where
                                 &self.covered,
                             );
                         }
+                        let (did_reset, opened) =
+                            Self::collect_window_commit(session, webpage_origin.as_deref());
+                        any_reset |= did_reset;
+                        due_opened.extend(opened);
                         self.publication.changed(routed);
                         let writes = slots
                             .into_iter()
@@ -237,6 +246,7 @@ where
                 );
                 verdict == Verdict::Accepted
             });
+        self.apply_window_commit(any_routed, any_reset, due_opened);
         if !completed && result == Verdict::Accepted {
             result = Verdict::CommitRefused;
         }
@@ -453,7 +463,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 &self.covered,
             );
         }
+        let (did_reset, opened) =
+            Self::collect_window_commit(session, self.webpage_origin.as_deref());
         self.publication.changed(routed);
+        self.apply_window_commit(routed, did_reset, opened);
         let verdict = receipt
             .refused
             .map_or(Verdict::Accepted, |(action, error)| {

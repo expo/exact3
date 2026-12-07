@@ -51,35 +51,21 @@ pub(crate) struct Item {
     cross_size_suggestion: Option<U>,
     pub natural: U,
     pub baseline: U,
-    pub final_id: Option<OwnedFragment>,
-}
-
-pub(crate) struct OwnedFragment {
-    arena: FragmentArena,
-    pub id: FragmentId,
-}
-impl OwnedFragment {
-    pub fn borrow(arena: &FragmentArena, id: FragmentId) -> Self {
-        arena.retain(id);
-        Self {
-            arena: arena.clone(),
-            id,
-        }
-    }
-}
-impl Drop for OwnedFragment {
-    fn drop(&mut self) {
-        self.arena.release(self.id);
-    }
+    pub natural_cross: bool,
+    pub relative: bool,
+    pub clips_overflow: bool,
+    pub final_id: Option<FragmentId>,
 }
 
 impl Item {
+    #[inline(never)]
     pub fn new(
         node: NodeKey,
         parent: &BoxStyle,
         s: &BoxStyle,
         c: &Container,
         calc: &CalcTable,
+        empty_box: bool,
     ) -> Result<Self, UnitDiagnostic> {
         let swap = usize::from(vertical(s.writing) != vertical(c.writing));
         let axis = c.main ^ swap;
@@ -87,8 +73,13 @@ impl Item {
         let basis = c.item_basis();
         // The gutter consumes part of the item after its CSS size is assigned.
         let metrics = BoxMetrics::new(s, [basis[swap], basis[1 ^ swap]], basis[0], calc, false)?;
-        let margin = resolve_lengths(s.margin, [basis[0]; 4], calc)?.map(|v| v.unwrap_or(ZERO));
-        let auto = s.margin.map(|v| v == LengthValue::Auto);
+        let margin = resolve_signed_edges(&s.margin, basis[0], calc)?;
+        let auto = [
+            s.margin[0] == LengthValue::Auto,
+            s.margin[1] == LengthValue::Auto,
+            s.margin[2] == LengthValue::Auto,
+            s.margin[3] == LengthValue::Auto,
+        ];
         let align = align(parent, s);
         let cross_sides = c.sides(1 - c.main);
         let stretch = matches!(align, AlignItems::Stretch | AlignItems::Normal)
@@ -100,8 +91,13 @@ impl Item {
             // CSS Box Sizing 3 §3.1: the content box is floored at zero.
             BoxSizing::BorderBox => (v.max(ZERO) - metrics.edges[axis]).max(ZERO),
         };
-        let explicit = resolve_length(s.flex_basis, basis[c.main], calc)?.map(inner_base);
-        let specified = resolve_length(s.size[axis], basis[c.main], calc)?.map(inner_base);
+        let explicit = if s.flex_basis == LengthValue::Auto {
+            None
+        } else {
+            resolve_length(s.flex_basis, basis[c.main], calc)?.map(inner_base)
+        };
+        // `metrics.size[axis]` already resolved `s.size[axis]` against `basis[c.main]`.
+        let specified = metrics.size[axis].map(|v| v - metrics.edges[axis]);
         let base = explicit.or_else(|| {
             (s.flex_basis == LengthValue::Auto && s.flex_item_keywords.basis().is_none())
                 .then_some(specified)
@@ -118,15 +114,19 @@ impl Item {
         });
         let automatic = s.min_size[axis] == LengthValue::Auto
             && matches!(s.overflow[axis], Overflow::Visible | Overflow::Clip);
-        let deferred = automatic && specified.is_some() && base == specified;
+        let mut deferred = automatic && specified.is_some() && base == specified;
         let base = base.or_else(|| {
-            transfer_cross
+            let transferred = transfer_cross
                 .filter(|_| {
                     s.flex_item_keywords.basis().is_none()
                         && s.flex_item_keywords.preferred(axis).is_none()
                 })
                 .and_then(|v| metrics.ratio(s, axis, v))
-                .map(|v| (v - metrics.edges[axis]).max(ZERO))
+                .map(|v| (v - metrics.edges[axis]).max(ZERO));
+            if transferred.is_some() && automatic && empty_box {
+                deferred = true;
+            }
+            transferred
         });
         Ok(Self {
             node,
@@ -146,6 +146,10 @@ impl Item {
             cross_size_suggestion: transfer_cross,
             natural: ZERO,
             baseline: ZERO,
+            natural_cross: false,
+            relative: s.position == Position::Relative,
+            clips_overflow: s.overflow[0] != Overflow::Visible
+                || s.overflow[1] != Overflow::Visible,
             final_id: None,
         })
     }
@@ -230,6 +234,7 @@ impl Item {
         }
         space
     }
+    #[inline]
     pub fn fit_inline_question(
         &self,
         s: &BoxStyle,
@@ -250,6 +255,18 @@ impl Item {
         if preferred_ratio_cross != probe_ratio_minimum {
             return None;
         }
+        self.fit_inline_question_slow(s, c, ctx, env, probe_ratio_minimum)
+    }
+    #[cold]
+    #[inline(never)]
+    fn fit_inline_question_slow(
+        &self,
+        s: &BoxStyle,
+        c: &Container,
+        ctx: &StepContext<'_>,
+        env: EnvRevision,
+        probe_ratio_minimum: bool,
+    ) -> Option<(U, Question)> {
         let mut space = self.base_space(s, c, env);
         // A definite preferred main size supplies the final cross size
         // through the ratio, but the content probe needs its own width.
@@ -348,7 +365,7 @@ impl Item {
                 );
             }
             FrameAnswer::Layout(id) => {
-                let size = dimensions(ctx.arena.get(id).size, s.writing)[self.axis];
+                let size = dimensions(ctx.arena.with(id, |f| f.size), s.writing)[self.axis];
                 self.supply_content(s, size, size, s.leaf_sizing.is_replaced());
             }
         }
@@ -399,6 +416,7 @@ impl Item {
         Some(offer)
     }
 
+    #[inline(never)]
     pub fn layout_question(
         &self,
         s: &BoxStyle,
@@ -485,3 +503,398 @@ fn keyword_size(keyword: IntrinsicSizeKeyword, offer: U, sizes: MinMaxSizes) -> 
         IntrinsicSizeKeyword::FitContent => offer.min(sizes.max_content).max(sizes.min_content),
     }
 }
+
+fn min_h_unbounded(s: &BoxStyle, calc: &CalcTable) -> bool {
+    matches!(
+        resolve_length(s.min_size[1], None, calc),
+        Ok(None) | Ok(Some(ZERO))
+    )
+}
+
+#[inline]
+pub(crate) fn non_scrolling_overflow(s: &BoxStyle) -> bool {
+    matches!(
+        s.overflow[0],
+        Overflow::Visible | Overflow::Clip | Overflow::Hidden
+    ) && matches!(
+        s.overflow[1],
+        Overflow::Visible | Overflow::Clip | Overflow::Hidden
+    ) && s.gutter_extent(0) == ZERO
+        && s.gutter_extent(1) == ZERO
+}
+
+#[inline(never)]
+pub(crate) fn natural_height_item(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    node: NodeKey,
+    s: &BoxStyle,
+) -> bool {
+    let gen = tree.natural_gen();
+    if let Some(g) = gen {
+        if let Some(cached) = arena.natural_flag(node, g, 0) {
+            return cached;
+        }
+    }
+    let result = s.writing.mode == WritingMode::HorizontalTb
+        && s.aspect_ratio.is_none()
+        && s.size[1] == LengthValue::Auto
+        && min_h_unbounded(s, tree.calc_table())
+        && s.max_size[1] == LengthValue::Auto
+        && if tree.has_measured_leaf(node) {
+            tree.leaf_source(node)
+                .flatten()
+                .is_some_and(|src| src.natural_block_is_final())
+        } else {
+            let mut budget = 64u16;
+            natural_row(tree, arena, gen, node, s, 12, &mut budget)
+        };
+    if let Some(g) = gen {
+        arena.set_natural_flag(node, g, 0, result);
+    }
+    result
+}
+
+/// Whether a container is guaranteed to produce the exact same fragment when laid out
+/// at its natural block size (`fixed[1] = None`) as when laid out with that height fixed
+/// (`fixed[1] = Some((natural, Definite(true)))`): no block-axis percentage or calc in
+/// its subtree, horizontal block or single-line flex flow, visible overflow, no
+/// fragmentation, and every participating child is either independent of parent height,
+/// an absolute leaf/empty box contained by a relative parent, or recursively such a
+/// container.
+fn row_track_independent(track: &GridTrackSize, calc: &CalcTable) -> bool {
+    match track {
+        GridTrackSize::Auto | GridTrackSize::MinContent | GridTrackSize::MaxContent => true,
+        GridTrackSize::Length(v) | GridTrackSize::FitContent(v) => !v.reads_basis(calc),
+        GridTrackSize::MinLength([a, b]) => !a.reads_basis(calc) && !b.reads_basis(calc),
+        GridTrackSize::MinMax(pair) => {
+            row_track_independent(&pair.0, calc) && row_track_independent(&pair.1, calc)
+        }
+        GridTrackSize::Fr(_) => false,
+    }
+}
+
+fn natural_grid(tree: &dyn LayoutTree, node: NodeKey, s: &BoxStyle, calc: &CalcTable) -> bool {
+    if s.display != Display::Grid
+        || !matches!(s.position, Position::Static | Position::Relative)
+        || s.float != FloatSide::None
+        || s.writing.mode != WritingMode::HorizontalTb
+        || s.aspect_ratio.is_some()
+        || s.size[1] != LengthValue::Auto
+        || !min_h_unbounded(s, calc)
+        || s.max_size[1] != LengthValue::Auto
+        || !non_scrolling_overflow(s)
+        || s.columns.is_some()
+        || s.grid_container.auto_repeat[1].is_some()
+        || s.gap[1].reads_basis(calc)
+        || !tree.text(node).is_empty()
+        || tree.text_style(node).properties.is_some()
+    {
+        return false;
+    }
+    let deps = tree.deps(node);
+    if deps.percentage[1] != 0 || deps.calc[1] != 0 {
+        return false;
+    }
+    s.grid.rows.iter().all(|t| row_track_independent(t, calc))
+        && s.grid_container.auto_tracks[1]
+            .iter()
+            .all(|t| row_track_independent(t, calc))
+}
+
+fn natural_row(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    gen: Option<u64>,
+    node: NodeKey,
+    s: &BoxStyle,
+    depth: u8,
+    budget: &mut u16,
+) -> bool {
+    let calc = tree.calc_table();
+    if s.display == Display::Grid {
+        return natural_grid(tree, node, s, calc);
+    }
+    let is_flex = s.display == Display::Flex
+        && (s.flex_wrap == FlexWrap::Nowrap
+            || matches!(
+                s.flex_direction,
+                FlexDirection::Row | FlexDirection::RowReverse
+            ));
+    if depth == 0
+        || (s.display != Display::Block && !is_flex)
+        || !matches!(s.position, Position::Static | Position::Relative)
+        || s.float != FloatSide::None
+        || s.writing.mode != WritingMode::HorizontalTb
+        || s.aspect_ratio.is_some()
+        || s.size[1] != LengthValue::Auto
+        || !min_h_unbounded(s, calc)
+        || s.max_size[1] != LengthValue::Auto
+        || !non_scrolling_overflow(s)
+        || s.columns.is_some()
+        || !tree.text(node).is_empty()
+        || tree.text_style(node).properties.is_some()
+    {
+        return false;
+    }
+    let deps = tree.deps(node);
+    if deps.percentage[1] != 0 || deps.calc[1] != 0 {
+        return false;
+    }
+    let children = tree.children(node);
+    if children.is_empty() {
+        return true;
+    }
+    if children.len() > usize::from(*budget) {
+        return false;
+    }
+    *budget -= children.len() as u16;
+    let col_flex = is_flex
+        && matches!(
+            s.flex_direction,
+            FlexDirection::Column | FlexDirection::ColumnReverse
+        );
+    for &c in children {
+        let cs = tree.style(c);
+        if cs.display == Display::None {
+            continue;
+        }
+        if cs.float != FloatSide::None || cs.writing.mode != WritingMode::HorizontalTb {
+            return false;
+        }
+        if cs.position == Position::Absolute {
+            if s.position != Position::Relative
+                || !(tree.has_measured_leaf(c)
+                    || (tree.children(c).is_empty() && tree.text(c).is_empty()))
+            {
+                return false;
+            }
+            continue;
+        }
+        if !matches!(cs.position, Position::Static | Position::Relative) {
+            return false;
+        }
+        if col_flex && cs.flex_basis != LengthValue::Auto {
+            return false;
+        }
+        let child_ok = if tree.has_measured_leaf(c) {
+            tree.leaf_source(c).flatten().is_some_and(|src| {
+                cs.aspect_ratio.is_none()
+                    && (cs.size[1] == LengthValue::Auto
+                        || matches!(resolve_length(cs.size[1], None, calc), Ok(Some(v)) if v >= ZERO))
+                    && min_h_unbounded(cs, calc)
+                    && cs.max_size[1] == LengthValue::Auto
+                    && src.natural_block_is_final()
+            })
+        } else if tree.children(c).is_empty() && tree.text(c).is_empty() {
+            let cdeps = tree.deps(c);
+            cdeps.percentage[1] == 0
+                && cdeps.calc[1] == 0
+                && non_scrolling_overflow(cs)
+                && cs.columns.is_none()
+                && matches!(cs.display, Display::Block | Display::Flex | Display::Grid)
+                && (cs.aspect_ratio.is_none()
+                    || (col_flex
+                        && cs.size[0] != LengthValue::Auto
+                        && cs.size[1] == LengthValue::Auto
+                        && min_h_unbounded(cs, calc)))
+        } else {
+            cs.aspect_ratio.is_none()
+                && cs.size[1] == LengthValue::Auto
+                && min_h_unbounded(cs, calc)
+                && cs.max_size[1] == LengthValue::Auto
+                && match gen.and_then(|g| arena.natural_flag(c, g, 0)) {
+                    Some(true) => true,
+                    _ => {
+                        let ok = natural_row(tree, arena, gen, c, cs, depth - 1, budget);
+                        if ok {
+                            if let Some(g) = gen {
+                                arena.set_natural_flag(c, g, 0, true);
+                            }
+                        }
+                        ok
+                    }
+                }
+        };
+        if !child_ok {
+            return false;
+        }
+    }
+    true
+}
+
+#[inline]
+pub(crate) fn natural_fragment_matches(
+    arena: &FragmentArena,
+    id: FragmentId,
+    target: U,
+    style: &BoxStyle,
+) -> bool {
+    arena.with(id, |frag| {
+        target == frag.size.height
+            && frag.proof != HeightProof::Unproved
+            && frag.out_of_flow.is_empty()
+            && (frag.scroll.is_none() || non_scrolling_overflow(style))
+    })
+}
+
+#[inline]
+pub(crate) fn natural_width_fragment_matches(
+    arena: &FragmentArena,
+    id: FragmentId,
+    target: U,
+    style: &BoxStyle,
+) -> bool {
+    arena.with(id, |frag| {
+        target == frag.size.width
+            && frag.out_of_flow.is_empty()
+            && (frag.scroll.is_none() || non_scrolling_overflow(style))
+    })
+}
+
+/// Whether laying out `node` with `available[0] = MaxContent, fixed[0] = None` produces
+/// the same fragment as laying it out with `fixed[0] = Some(natural_width)` (no inline
+/// percentages/calcs, no aspect ratio, horizontal flex/leaf/empty tree).
+#[inline(never)]
+pub(crate) fn natural_width_item(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    node: NodeKey,
+    s: &BoxStyle,
+) -> bool {
+    let gen = tree.natural_gen();
+    if let Some(g) = gen {
+        if let Some(cached) = arena.natural_flag(node, g, 1) {
+            return cached;
+        }
+    }
+    let result = compute_natural_width_item(tree, arena, gen, node, s);
+    if let Some(g) = gen {
+        arena.set_natural_flag(node, g, 1, result);
+    }
+    result
+}
+
+fn compute_natural_width_item(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    gen: Option<u64>,
+    node: NodeKey,
+    s: &BoxStyle,
+) -> bool {
+    if s.writing.mode != WritingMode::HorizontalTb
+        || s.aspect_ratio.is_some()
+        || s.size[0] != LengthValue::Auto
+        || !(s.min_size[0] == LengthValue::Auto || s.min_size[0].is_zero_px())
+        || s.max_size[0] != LengthValue::Auto
+        || !non_scrolling_overflow(s)
+        || s.columns.is_some()
+        || !matches!(s.position, Position::Static | Position::Relative)
+        || s.float != FloatSide::None
+    {
+        return false;
+    }
+    if tree.has_measured_leaf(node) {
+        return !s.leaf_sizing.is_replaced()
+            && !matches!(s.leaf_sizing, LeafSizing::Block { .. })
+            && tree
+                .leaf_source(node)
+                .flatten()
+                .is_some_and(|src| src.natural_block_is_final());
+    }
+    if !tree.text(node).is_empty() || tree.text_style(node).properties.is_some() {
+        return false;
+    }
+    let deps = tree.deps(node);
+    if deps.percentage[0] != 0 || deps.calc[0] != 0 {
+        return false;
+    }
+    let children = tree.children(node);
+    if children.is_empty() {
+        return matches!(s.display, Display::Block | Display::Flex);
+    }
+    let calc = tree.calc_table();
+    if s.display != Display::Flex || s.flex_wrap != FlexWrap::Nowrap || s.gap[0].reads_basis(calc) {
+        return false;
+    }
+    let mut budget = 64u16;
+    natural_width_flex(tree, arena, gen, node, s, 12, &mut budget)
+}
+
+// Descendant eligibility allows a fixed-width flex child; the item predicate requires auto width.
+const WIDTH_DESCENDANTS: u8 = 2;
+
+fn natural_width_flex(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    gen: Option<u64>,
+    node: NodeKey,
+    s: &BoxStyle,
+    depth: u8,
+    budget: &mut u16,
+) -> bool {
+    let children = tree.children(node);
+    if depth == 0 || children.len() > usize::from(*budget) {
+        return false;
+    }
+    *budget -= children.len() as u16;
+    let calc = tree.calc_table();
+    let is_row = matches!(
+        s.flex_direction,
+        FlexDirection::Row | FlexDirection::RowReverse
+    );
+    for &c in children {
+        let cs = tree.style(c);
+        if cs.display == Display::None {
+            continue;
+        }
+        if cs.display == Display::Contents
+            || !matches!(cs.position, Position::Static | Position::Relative)
+            || cs.float != FloatSide::None
+            || cs.writing.mode != WritingMode::HorizontalTb
+            || cs.aspect_ratio.is_some()
+            || cs.flex_item_keywords != FlexItemKeywords::default()
+            || !non_scrolling_overflow(cs)
+            || cs.columns.is_some()
+            || (is_row && cs.flex_basis != LengthValue::Auto)
+        {
+            return false;
+        }
+        let ok = if tree.has_measured_leaf(c) {
+            !cs.leaf_sizing.is_replaced()
+                && !matches!(cs.leaf_sizing, LeafSizing::Block { .. })
+                && tree
+                    .leaf_source(c)
+                    .flatten()
+                    .is_some_and(|src| src.natural_block_is_final())
+        } else if tree.children(c).is_empty() && tree.text(c).is_empty() {
+            matches!(cs.display, Display::Block | Display::Flex)
+        } else {
+            cs.display == Display::Flex
+                && cs.flex_wrap == FlexWrap::Nowrap
+                && !cs.gap[0].reads_basis(calc)
+                && tree.text(c).is_empty()
+                && tree.text_style(c).properties.is_none()
+                && match gen.and_then(|g| arena.natural_flag(c, g, WIDTH_DESCENDANTS)) {
+                    Some(true) => true,
+                    _ => {
+                        let ok = natural_width_flex(tree, arena, gen, c, cs, depth - 1, budget);
+                        if ok {
+                            if let Some(g) = gen {
+                                arena.set_natural_flag(c, g, WIDTH_DESCENDANTS, true);
+                            }
+                        }
+                        ok
+                    }
+                }
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+#[path = "item_tests.rs"]
+mod tests;

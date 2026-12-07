@@ -148,10 +148,11 @@ impl BoxGeometry {
             },
         };
         let writing = space.writing;
-        let padding = sides(
-            resolve_lengths(style.padding, [space.percent_basis[0]; 4], calc)?
-                .map(|v| v.unwrap_or_default().max(LayoutUnit::ZERO)),
-        );
+        let padding = sides(resolve_nonneg_edges(
+            &style.padding,
+            space.percent_basis[0],
+            calc,
+        )?);
         let border = style.padding_edge_inset();
         let padding_sides = logical_sides(writing, padding);
         let border_sides = logical_sides(writing, border);
@@ -494,9 +495,15 @@ pub(crate) fn box_edges(
     inline: Option<LayoutUnit>,
     calc: &CalcTable,
 ) -> Result<[LayoutUnit; 2], UnitDiagnostic> {
-    let padding = resolve_lengths(style.padding, [inline; 4], calc)?
-        .map(|v| v.unwrap_or_default().max(LayoutUnit::ZERO));
-    let border = logical_sides(style.writing, style.padding_edge_inset());
+    let border = style.padding_edge_inset();
+    let padding = resolve_nonneg_edges(&style.padding, inline, calc)?;
+    if style.writing.mode == WritingMode::HorizontalTb {
+        return Ok([
+            border.left + border.right + padding[3] + padding[1],
+            border.top + border.bottom + padding[0] + padding[2],
+        ]);
+    }
+    let border = logical_sides(style.writing, border);
     let padding = logical_edges(style.writing, padding);
     Ok(core::array::from_fn(|axis| {
         border[axis][0] + border[axis][1] + padding[axis][0] + padding[axis][1]
@@ -512,13 +519,19 @@ pub(crate) fn clamp_stretch(
     calc: &CalcTable,
 ) -> Result<LayoutUnit, UnitDiagnostic> {
     let edges = box_edges(style, inline, calc)?[axis];
-    let border_box =
-        |value: LengthValue| -> Result<Option<LayoutUnit>, UnitDiagnostic> {
-            Ok(resolve_length(value, basis, calc)?
-                .map(|v| style.specified_border_size(v, axis, edges)))
-        };
-    let min = border_box(style.min_size[axis])?.unwrap_or(edges);
-    let max = border_box(style.max_size[axis])?.unwrap_or(LayoutUnit::MAX);
+    let min = if style.min_size[axis] == LengthValue::Auto || style.min_size[axis].is_zero_px() {
+        edges
+    } else {
+        resolve_length(style.min_size[axis], basis, calc)?
+            .map_or(edges, |v| style.specified_border_size(v, axis, edges))
+    };
+    let max = if style.max_size[axis] == LengthValue::Auto {
+        LayoutUnit::MAX
+    } else {
+        resolve_length(style.max_size[axis], basis, calc)?.map_or(LayoutUnit::MAX, |v| {
+            style.specified_border_size(v, axis, edges)
+        })
+    };
     Ok(size.min(max).max(min))
 }
 
@@ -526,4 +539,196 @@ pub(crate) fn row_dependent_ratio(style: &BoxStyle) -> bool {
     style.aspect_ratio.is_some()
         && style.size[0] == LengthValue::Auto
         && !style.leaf_sizing.is_replaced()
+}
+
+fn min_h_unbounded(s: &BoxStyle, calc: &CalcTable) -> bool {
+    matches!(
+        resolve_length(s.min_size[1], None, calc),
+        Ok(None) | Ok(Some(LayoutUnit::ZERO))
+    )
+}
+
+fn row_track_independent(track: &GridTrackSize, calc: &CalcTable) -> bool {
+    match track {
+        GridTrackSize::Auto | GridTrackSize::MinContent | GridTrackSize::MaxContent => true,
+        GridTrackSize::Length(v) | GridTrackSize::FitContent(v) => !v.reads_basis(calc),
+        GridTrackSize::MinLength([a, b]) => !a.reads_basis(calc) && !b.reads_basis(calc),
+        GridTrackSize::MinMax(pair) => {
+            row_track_independent(&pair.0, calc) && row_track_independent(&pair.1, calc)
+        }
+        GridTrackSize::Fr(_) => false,
+    }
+}
+
+#[inline]
+pub(crate) fn non_scrolling_overflow(s: &BoxStyle) -> bool {
+    matches!(
+        s.overflow[0],
+        Overflow::Visible | Overflow::Clip | Overflow::Hidden
+    ) && matches!(
+        s.overflow[1],
+        Overflow::Visible | Overflow::Clip | Overflow::Hidden
+    ) && s.gutter_extent(0) == LayoutUnit::ZERO
+        && s.gutter_extent(1) == LayoutUnit::ZERO
+}
+
+pub(crate) fn natural_grid_item(tree: &dyn LayoutTree, node: NodeKey, s: &BoxStyle) -> bool {
+    s.writing.mode == WritingMode::HorizontalTb
+        && s.aspect_ratio.is_none()
+        && s.size[1] == LengthValue::Auto
+        && min_h_unbounded(s, tree.calc_table())
+        && s.max_size[1] == LengthValue::Auto
+        && if tree.has_measured_leaf(node) {
+            tree.leaf_source(node)
+                .flatten()
+                .is_some_and(|src| src.natural_block_is_final())
+        } else {
+            let mut budget = 64u16;
+            natural_box(tree, node, s, 12, &mut budget)
+        }
+}
+
+fn natural_box(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    s: &BoxStyle,
+    depth: u8,
+    budget: &mut u16,
+) -> bool {
+    let calc = tree.calc_table();
+    if s.display == Display::Grid {
+        if !matches!(s.position, Position::Static | Position::Relative)
+            || s.float != FloatSide::None
+            || s.writing.mode != WritingMode::HorizontalTb
+            || s.aspect_ratio.is_some()
+            || s.size[1] != LengthValue::Auto
+            || !min_h_unbounded(s, calc)
+            || s.max_size[1] != LengthValue::Auto
+            || !non_scrolling_overflow(s)
+            || s.columns.is_some()
+            || s.grid_container.auto_repeat[1].is_some()
+            || s.gap[1].reads_basis(calc)
+            || !tree.text(node).is_empty()
+            || tree.text_style(node).properties.is_some()
+        {
+            return false;
+        }
+        let deps = tree.deps(node);
+        if deps.percentage[1] != 0 || deps.calc[1] != 0 {
+            return false;
+        }
+        return s.grid.rows.iter().all(|t| row_track_independent(t, calc))
+            && s.grid_container.auto_tracks[1]
+                .iter()
+                .all(|t| row_track_independent(t, calc));
+    }
+    let is_flex = s.display == Display::Flex
+        && (s.flex_wrap == FlexWrap::Nowrap
+            || matches!(
+                s.flex_direction,
+                FlexDirection::Row | FlexDirection::RowReverse
+            ));
+    if depth == 0
+        || (s.display != Display::Block && !is_flex)
+        || !matches!(s.position, Position::Static | Position::Relative)
+        || s.float != FloatSide::None
+        || s.writing.mode != WritingMode::HorizontalTb
+        || s.aspect_ratio.is_some()
+        || s.size[1] != LengthValue::Auto
+        || !min_h_unbounded(s, calc)
+        || s.max_size[1] != LengthValue::Auto
+        || !non_scrolling_overflow(s)
+        || s.columns.is_some()
+        || !tree.text(node).is_empty()
+        || tree.text_style(node).properties.is_some()
+    {
+        return false;
+    }
+    if s.gap[1].reads_basis(calc) {
+        return false;
+    }
+    let children = tree.children(node);
+    if children.is_empty() {
+        let deps = tree.deps(node);
+        return deps.percentage[1] == 0 && deps.calc[1] == 0;
+    }
+    if children.len() > usize::from(*budget) {
+        return false;
+    }
+    *budget -= children.len() as u16;
+    let col_flex = is_flex
+        && matches!(
+            s.flex_direction,
+            FlexDirection::Column | FlexDirection::ColumnReverse
+        );
+    for &c in children {
+        let cs = tree.style(c);
+        if cs.display == Display::None {
+            continue;
+        }
+        if cs.float != FloatSide::None || cs.writing.mode != WritingMode::HorizontalTb {
+            return false;
+        }
+        if cs.position == Position::Absolute {
+            let cdeps = tree.deps(c);
+            if s.position != Position::Relative
+                || cdeps.percentage[1] != 0
+                || cdeps.calc[1] != 0
+                || !(tree.has_measured_leaf(c)
+                    || (tree.children(c).is_empty() && tree.text(c).is_empty()))
+            {
+                return false;
+            }
+            continue;
+        }
+        if !matches!(cs.position, Position::Static | Position::Relative) {
+            return false;
+        }
+        if col_flex && cs.flex_basis != LengthValue::Auto {
+            return false;
+        }
+        let child_ok = if tree.has_measured_leaf(c) {
+            tree.leaf_source(c).flatten().is_some_and(|src| {
+                cs.aspect_ratio.is_none()
+                    && (cs.size[1] == LengthValue::Auto
+                        || matches!(resolve_length(cs.size[1], None, calc), Ok(Some(v)) if v >= LayoutUnit::ZERO))
+                    && min_h_unbounded(cs, calc)
+                    && cs.max_size[1] == LengthValue::Auto
+                    && src.natural_block_is_final()
+            })
+        } else if tree.children(c).is_empty() && tree.text(c).is_empty() {
+            let cdeps = tree.deps(c);
+            cdeps.percentage[1] == 0
+                && cdeps.calc[1] == 0
+                && cdeps.available_block == 0
+                && non_scrolling_overflow(cs)
+                && cs.columns.is_none()
+                && matches!(cs.display, Display::Block | Display::Flex | Display::Grid)
+                && (cs.aspect_ratio.is_none()
+                    || (col_flex
+                        && cs.size[0] != LengthValue::Auto
+                        && cs.size[1] == LengthValue::Auto
+                        && min_h_unbounded(cs, calc)))
+        } else if cs.aspect_ratio.is_none()
+            && matches!(resolve_length(cs.size[1], None, calc), Ok(Some(v)) if v >= LayoutUnit::ZERO)
+            && !cs.min_size[1].reads_basis(calc)
+            && !cs.max_size[1].reads_basis(calc)
+            && non_scrolling_overflow(cs)
+            && cs.columns.is_none()
+            && matches!(cs.display, Display::Block | Display::Flex | Display::Grid)
+        {
+            // Fixed non-percentage height isolates this subtree's block basis.
+            true
+        } else {
+            cs.aspect_ratio.is_none()
+                && cs.size[1] == LengthValue::Auto
+                && min_h_unbounded(cs, calc)
+                && cs.max_size[1] == LengthValue::Auto
+                && natural_box(tree, c, cs, depth - 1, budget)
+        };
+        if !child_ok {
+            return false;
+        }
+    }
+    true
 }

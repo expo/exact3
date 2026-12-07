@@ -27,6 +27,8 @@ pub(crate) struct ParamSpec {
     pub name: String,
     pub ty: ParamType,
     pub required: bool,
+    pub identity: bool,
+    pub default_value: String,
 }
 
 /// Pure synchronous guard expression evaluated identically in Rust and emitted JS.
@@ -83,6 +85,8 @@ pub(crate) struct CodecSpec {
     pub identity_queries: Vec<String>,
     pub redirects: Vec<StaticRedirect>,
     pub guards: Vec<SyncGuard>,
+    pub has_splits: bool,
+    pub has_open_window: bool,
 }
 
 impl CodecSpec {
@@ -137,6 +141,8 @@ impl CodecSpec {
                                 name: name.to_owned(),
                                 ty: declared.map_or(ParamType::Text, param_ty),
                                 required: true,
+                                identity: true,
+                                default_value: String::new(),
                             }
                         })
                         .collect()
@@ -149,6 +155,8 @@ impl CodecSpec {
                         name: plan.str(p.name).to_owned(),
                         ty: param_ty(p),
                         required: p.required,
+                        identity: p.identity,
+                        default_value: plan.str(p.default_value).to_owned(),
                     })
                     .collect();
                 RouteSpec {
@@ -208,6 +216,8 @@ impl CodecSpec {
             identity_queries,
             redirects,
             guards,
+            has_splits: !plan.route_splits.is_empty(),
+            has_open_window: crate::route_window::enabled(plan),
         }
     }
 
@@ -252,8 +262,10 @@ impl CodecSpec {
 
     pub(crate) fn needs_encoder(&self) -> bool {
         !self.all_query_names().is_empty()
+            || !self.identity_queries.is_empty()
             || !self.redirects.is_empty()
             || !self.guards.is_empty()
+            || self.has_open_window
             || self.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2
             || self
                 .routes
@@ -264,8 +276,10 @@ impl CodecSpec {
 
 pub(crate) fn plan_needs_encoder(plan: &Plan) -> bool {
     !plan.query_params.is_empty()
+        || plan.route_params.iter().any(|p| p.is_query && p.identity)
         || !plan.redirects.is_empty()
         || !plan.route_guards.is_empty()
+        || crate::route_window::enabled(plan)
         || plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2
         || plan.routes.iter().any(|route| {
             route.notfound
@@ -347,16 +361,17 @@ fn emit_type_descriptor(ty: &ParamType) -> Json {
     }
 }
 
-/// Emit standalone guard admission (`routeGuards` + `routeAdmit`) compiled from
-/// full plan predicate bytecode (`plan.route_guards[].predicate`), placed after
-/// slot declarations in `mutation.rs` so `routeURL` stays 100% pure and free of TDZ
-/// or slot-index drift (LLP 1212 D1/D4).
-pub(crate) fn emit_guards(plan: &Plan) -> Result<String, String> {
+/// Emit standalone guard admission (`routeGuards`, `routeAdmit`, `routeGuardEnforce`)
+/// compiled from full plan predicate bytecode (`plan.route_guards[].predicate`), placed
+/// after slot and `resources` declarations in `mutation.rs` so `routeURL` stays pure and
+/// free of TDZ (`LLP 1212` D1/D4, `LLP 1212.001` D1/D2/D3).
+pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String> {
     if plan.route_guards.is_empty() {
         return Ok(String::new());
     }
-    let mut js = String::from("const routeGuards={");
-    let mut first = true;
+    let mut by_route: std::collections::BTreeMap<&str, Vec<String>> =
+        std::collections::BTreeMap::new();
+    let mut has_settled = false;
     for g in &plan.route_guards {
         let Some(route) = plan.routes.get(g.route.0 as usize) else {
             continue;
@@ -369,18 +384,105 @@ pub(crate) fn emit_guards(plan: &Plan) -> Result<String, String> {
             rp.route.0 as usize == target_idx && rp.is_query && plan.str(rp.name) == "next"
         }) || plan.query_params.iter().any(|q| plan.str(q.name) == "next");
         let pred_js = crate::expr::expr(plan, g.predicate)?;
-        if !first {
-            js.push(',');
+        let res_ids = plan.route_guard_resources(g);
+        if !res_ids.is_empty() {
+            has_settled = true;
         }
-        first = false;
+        let res_js = res_ids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        by_route
+            .entry(plan.str(route.name))
+            .or_default()
+            .push(format!(
+                "[()=>({pred_js})===true,{},{},[{res_js}]]",
+                quote(plan.str(target.pattern)),
+                if accepts_next { "1" } else { "0" },
+            ));
+    }
+    let mut js = String::new();
+    if has_settled {
+        let hold_set = plan
+            .route_hold_slot()
+            .and_then(|id| reached.binary_search(&id.0).ok())
+            .map(|idx| format!("s{idx}=v;"))
+            .unwrap_or_default();
         js.push_str(&format!(
-            "{}:[()=>Boolean({pred_js}),{},{}]",
-            quote(plan.str(route.name)),
-            quote(plan.str(target.pattern)),
-            if accepts_next { "1" } else { "0" },
+            "const routeSettled=new Set();let routeHolding=false;function routeSetHold(v){{routeHolding=!!v;{hold_set}}}"
         ));
     }
-    js.push_str("};function routeAdmit(d){const g=routeGuards[d.row.name];if(!g||g[0]())return d;let t=g[1];if(g[2]&&!t.includes('next='))t+=(t.includes('?')?'&':'?')+'next='+urlEncode(d.url);const next=routeURL(t+(d.fragment&&!t.includes('#')?'#'+d.fragment:''),true);next.redirected=true;next.status=302;return next;}");
+    js.push_str("const routeGuards={");
+    for (i, (rname, rules)) in by_route.iter().enumerate() {
+        if i > 0 {
+            js.push(',');
+        }
+        js.push_str(&format!("{}:[{}]", quote(rname), rules.join(",")));
+    }
+    js.push_str("};");
+    let hold_check = if has_settled {
+        "if(g[3].length&&!g[3].every(r=>routeSettled.has(r)))return {...cur,held:true};"
+    } else {
+        ""
+    };
+    js.push_str(&format!(
+        "function routeAdmit(d){{\
+const origFull=d.url+(d.fragment?'#'+d.fragment:'');\
+let cur=d,hop=0,red=false;\
+while(hop++<routeRows.length){{\
+const gs=routeGuards[cur.row.name];if(!gs)break;\
+let moved=false;\
+for(const g of gs){{\
+{hold_check}\
+let ok=false;try{{ok=g[0]()===true;}}catch{{ok=false;}}\
+if(!ok){{\
+let t=g[1];\
+const target=routeURL(t,true);\
+if(target.row.name!==cur.row.name&&g[2]&&!t.includes('next='))t+=(t.includes('?')?'&':'?')+'next='+urlEncode(origFull);\
+cur=routeURL(t,true);red=true;moved=true;break;\
+}}\
+}}\
+if(!moved)break;\
+}}\
+if(red){{cur.redirected=true;cur.status=302;}}\
+return cur;}}"
+    ));
+    let set_hold_true = if has_settled {
+        "routeSetHold(true);"
+    } else {
+        ""
+    };
+    let set_hold_false = if has_settled {
+        "routeSetHold(false);"
+    } else {
+        ""
+    };
+    let hold_replace = if has_settled {
+        "const wasH=routeHolding;routeSetHold(false);const op=wasH&&nav.stack.length>1?'replace':'open';"
+    } else {
+        "const op='open';"
+    };
+    js.push_str(&format!(
+        "function routeGuardEnforce(){{\
+const stack=nav.stack;if(!stack.length)return;\
+for(const e of stack){{\
+const d=routeURL(e[2]+(e[5]?'#'+e[5]:''),true),adm=routeAdmit(d);\
+if(adm.held){{{set_hold_true}return;}}\
+if(adm.redirected){{{hold_replace}try{{nav=routeMove(op,nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);}}catch{{nav=routeMove('open',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);}}return;}}\
+}}\
+if(nav.tabs){{\
+for(const t of nav.tabs){{\
+if(t[0]===nav.tab)continue;\
+for(let i=0;i<t[1].length;i++){{\
+const e=t[1][i],d=routeURL(e[2]+(e[5]?'#'+e[5]:''),true),adm=routeAdmit(d);\
+if(adm.held){{{set_hold_true}return;}}\
+if(adm.redirected){{if(i>0)t[1]=t[1].slice(0,i);else{{{set_hold_false}nav=routeMove('reset',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);return;}}break;}}\
+}}\
+}}\
+}}\
+{set_hold_false}}}"
+    ));
     Ok(js)
 }
 
@@ -506,6 +608,31 @@ pub(crate) fn emit_codec(spec: &CodecSpec) -> String {
                 }
                 if !types.is_empty() {
                     row["types"] = Json::Object(types);
+                }
+            }
+            if spec.has_splits {
+                let mut anc = Vec::new();
+                let mut cur = r.parent;
+                for _ in 0..spec.routes.len() {
+                    let Some(pi) = cur else {
+                        break;
+                    };
+                    anc.push(pi);
+                    cur = spec.routes.get(pi as usize).and_then(|pr| pr.parent);
+                }
+                if !anc.is_empty() {
+                    row["anc"] = json!(anc);
+                }
+            }
+            if has_identity_queries {
+                let id_q: Vec<[&str; 2]> = r
+                    .query_params
+                    .iter()
+                    .filter(|q| q.identity)
+                    .map(|q| [q.name.as_str(), q.default_value.as_str()])
+                    .collect();
+                if !id_q.is_empty() {
+                    row["idQ"] = json!(id_q);
                 }
             }
             row

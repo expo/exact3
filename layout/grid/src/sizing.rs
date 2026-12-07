@@ -119,6 +119,15 @@ impl FindFr {
     }
 }
 
+#[inline]
+fn merge_single(dst: &mut Contribution, src: Contribution) {
+    dst.minimum = dst.minimum.max(src.minimum);
+    dst.authored_minimum = dst.authored_minimum.max(src.authored_minimum);
+    dst.explicit_minimum = dst.explicit_minimum.max(src.explicit_minimum);
+    dst.min_content = dst.min_content.max(src.min_content);
+    dst.max_content = dst.max_content.max(src.max_content);
+}
+
 pub(crate) enum Progress {
     Refused(LayoutRefusal),
     Continue,
@@ -134,14 +143,25 @@ struct TrackPrefix {
     fixed_max: i64,
 }
 
+const FLAG_MIN_AUTO: u8 = 1 << 0;
+const FLAG_MIN_MIN_CONTENT: u8 = 1 << 1;
+const FLAG_MIN_MAX_CONTENT: u8 = 1 << 2;
+const FLAG_MAX_MIN_CONTENT: u8 = 1 << 3;
+const FLAG_MAX_AUTO_FIT_MAX: u8 = 1 << 4;
+
 pub(crate) struct AxisSizing {
     phase: Phase,
     first: i64,
     count: usize,
     pub tracks: Vec<Track>,
+    track_flags: u8,
     // Resolve span bounds from their endpoints, without walking the tracks.
     counts: Vec<TrackPrefix>,
     groups: BTreeMap<GroupKey, Group>,
+    single_nonflex_slot: Vec<u32>,
+    single_flex_slot: Vec<u32>,
+    single_flex_item_slot: Vec<u32>,
+    has_spanning_flex: bool,
     baselines: BTreeMap<usize, (LayoutUnit, LayoutUnit)>,
     group_key: GroupKey,
     group_serial: usize,
@@ -195,8 +215,13 @@ impl AxisSizing {
             first: bounds.start,
             count,
             tracks: Vec::with_capacity(count),
+            track_flags: 0,
             counts: Vec::with_capacity(count + 1),
             groups: BTreeMap::new(),
+            single_nonflex_slot: Vec::new(),
+            single_flex_slot: Vec::new(),
+            single_flex_item_slot: Vec::new(),
+            has_spanning_flex: false,
             baselines: BTreeMap::new(),
             group_key: (false, 0),
             group_serial: 0,
@@ -255,9 +280,63 @@ impl AxisSizing {
                 .min(max)
                 .max(contribution.authored_minimum);
         }
+        let single = span.len() == 1;
         if flexible && !self.min_content && self.basis.is_none() {
-            self.flex_items
-                .push((span.clone(), contribution.max_content));
+            if single {
+                if self.single_flex_item_slot.is_empty() {
+                    self.single_flex_item_slot.resize(self.count, u32::MAX);
+                }
+                let slot = &mut self.single_flex_item_slot[span.start];
+                if *slot == u32::MAX {
+                    *slot = self.flex_items.len() as u32;
+                    self.flex_items
+                        .push((span.clone(), contribution.max_content));
+                } else {
+                    let entry = &mut self.flex_items[*slot as usize].1;
+                    *entry = (*entry).max(contribution.max_content);
+                }
+            } else {
+                self.flex_items
+                    .push((span.clone(), contribution.max_content));
+            }
+        }
+        if single && !flexible {
+            if self.basis.is_none() {
+                contribution.minimum = contribution
+                    .min_content
+                    .min(contribution.fixed_max.unwrap_or(LayoutUnit::MAX))
+                    .max(contribution.minimum);
+                contribution.fixed_max = Some(LayoutUnit::ZERO);
+            }
+            if self.single_nonflex_slot.is_empty() {
+                self.single_nonflex_slot.resize(self.count, u32::MAX);
+            }
+            let group = self.groups.entry((false, 1)).or_default();
+            let slot = &mut self.single_nonflex_slot[span.start];
+            if *slot == u32::MAX {
+                *slot = group.len() as u32;
+                group.push((span, contribution));
+            } else {
+                merge_single(&mut group[*slot as usize].1, contribution);
+            }
+            return;
+        }
+        if flexible {
+            if single {
+                if self.single_flex_slot.is_empty() {
+                    self.single_flex_slot.resize(self.count, u32::MAX);
+                }
+                let group = self.groups.entry((true, 0)).or_default();
+                let slot = &mut self.single_flex_slot[span.start];
+                if *slot == u32::MAX {
+                    *slot = group.len() as u32;
+                    group.push((span, contribution));
+                } else {
+                    merge_single(&mut group[*slot as usize].1, contribution);
+                }
+                return;
+            }
+            self.has_spanning_flex = true;
         }
         self.groups
             .entry((flexible, if flexible { 0 } else { span.len() }))
@@ -329,7 +408,11 @@ impl AxisSizing {
                 }
                 if self.index == self.count {
                     self.index = 0;
-                    self.phase = Phase::Collect;
+                    self.phase = if self.counts[self.count].intrinsic == 0 {
+                        Phase::Summarize
+                    } else {
+                        Phase::Collect
+                    };
                     return Progress::Continue;
                 }
                 let style = ctx.tree.style(ctx.node);
@@ -373,6 +456,19 @@ impl AxisSizing {
                 } else {
                     prefix.unfixed_max += 1;
                 }
+                match track.min {
+                    Breadth::Auto => self.track_flags |= FLAG_MIN_AUTO,
+                    Breadth::MinContent => self.track_flags |= FLAG_MIN_MIN_CONTENT,
+                    Breadth::MaxContent => self.track_flags |= FLAG_MIN_MAX_CONTENT,
+                    _ => {}
+                }
+                match track.max {
+                    Breadth::MinContent => self.track_flags |= FLAG_MAX_MIN_CONTENT,
+                    Breadth::Auto | Breadth::MaxContent | Breadth::Fit(_) => {
+                        self.track_flags |= FLAG_MAX_AUTO_FIT_MAX;
+                    }
+                    _ => {}
+                }
                 self.counts.push(prefix);
                 self.tracks.push(track);
                 self.index += 1;
@@ -410,7 +506,7 @@ impl AxisSizing {
                     self.group = group;
                     self.group_index = 0;
                     self.intrinsic_stage = IntrinsicStage::Minimum;
-                    self.phase = Phase::Intrinsic;
+                    self.advance_to_active_stage();
                 } else {
                     self.index = 0;
                     self.phase = Phase::Summarize;
@@ -429,16 +525,23 @@ impl AxisSizing {
                 } else if let Some((range, c)) = self.group.get(self.group_index) {
                     self.group_index += 1;
                     let flexible = self.group_key.0;
+                    let spanning = range.len() > 1;
                     let target = self.intrinsic_stage.value(
                         *c,
                         self.basis.is_none(),
                         self.basis.is_none() && !self.min_content,
-                        range.len() > 1,
+                        spanning,
                         flexible,
                     );
-                    if range.len() == 1 {
+                    if !spanning && !(flexible && self.has_spanning_flex) {
                         let index = range.start;
-                        if let Some(limit) = self.intrinsic_stage.single_track_limit(
+                        if self.intrinsic_stage.grows_base() {
+                            self.intrinsic_stage.apply_single_track_base(
+                                &mut self.tracks[index],
+                                target,
+                                flexible,
+                            );
+                        } else if let Some(limit) = self.intrinsic_stage.single_track_limit(
                             &self.tracks[index],
                             target,
                             flexible,
@@ -447,15 +550,16 @@ impl AxisSizing {
                             {
                                 budget.layout_work.grid_limit_tracks += 1;
                             }
-                            self.planned
-                                .entry(index)
-                                .and_modify(|old| *old = (*old).max(limit))
-                                .or_insert(limit);
-                            return Progress::Continue;
+                            self.intrinsic_stage.apply(
+                                &mut self.tracks[index],
+                                limit,
+                                self.group_serial,
+                            );
                         }
+                        return Progress::Continue;
                     }
                     if target > LayoutUnit::ZERO
-                        || (!flexible && !self.intrinsic_stage.grows_base() && range.len() > 1)
+                        || (!flexible && !self.intrinsic_stage.grows_base())
                     {
                         self.spread = Some(Spread::new(
                             range.clone(),
@@ -466,6 +570,8 @@ impl AxisSizing {
                             self.group_serial,
                         ));
                     }
+                } else if self.planned.is_empty() {
+                    self.next_intrinsic_stage();
                 } else {
                     self.phase = Phase::Commit;
                 }
@@ -477,12 +583,8 @@ impl AxisSizing {
                         increase,
                         self.group_serial,
                     );
-                } else if let Some(stage) = self.intrinsic_stage.next() {
-                    self.intrinsic_stage = stage;
-                    self.group_index = 0;
-                    self.phase = Phase::Intrinsic;
                 } else {
-                    self.phase = Phase::BeginGroup;
+                    self.next_intrinsic_stage();
                 }
             }
             Phase::Summarize => self.summarize(),
@@ -500,6 +602,55 @@ impl AxisSizing {
             Phase::Done => return Progress::Done,
         }
         Progress::Continue
+    }
+
+    fn stage_has_work(&self, stage: IntrinsicStage) -> bool {
+        let (flexible, span_len) = self.group_key;
+        let may_span = span_len > 1 || flexible;
+        let f = self.track_flags;
+        match stage {
+            IntrinsicStage::Minimum => {
+                (f & FLAG_MIN_AUTO) != 0
+                    || (may_span && (f & (FLAG_MIN_MIN_CONTENT | FLAG_MIN_MAX_CONTENT)) != 0)
+            }
+            IntrinsicStage::MinContent => (f & (FLAG_MIN_MIN_CONTENT | FLAG_MIN_MAX_CONTENT)) != 0,
+            IntrinsicStage::MaxAuto => {
+                !flexible
+                    && span_len > 1
+                    && self.basis.is_none()
+                    && !self.min_content
+                    && (f & (FLAG_MIN_AUTO | FLAG_MIN_MAX_CONTENT)) != 0
+            }
+            IntrinsicStage::MaxContent => (f & FLAG_MIN_MAX_CONTENT) != 0,
+            IntrinsicStage::MinLimit => {
+                !flexible
+                    && ((f & FLAG_MAX_MIN_CONTENT) != 0
+                        || (span_len > 1 && (f & FLAG_MAX_AUTO_FIT_MAX) != 0))
+            }
+            IntrinsicStage::MaxLimit => !flexible && (f & FLAG_MAX_AUTO_FIT_MAX) != 0,
+        }
+    }
+
+    fn advance_to_active_stage(&mut self) {
+        while !self.stage_has_work(self.intrinsic_stage) {
+            if let Some(next) = self.intrinsic_stage.next() {
+                self.intrinsic_stage = next;
+            } else {
+                self.phase = Phase::BeginGroup;
+                return;
+            }
+        }
+        self.group_index = 0;
+        self.phase = Phase::Intrinsic;
+    }
+
+    fn next_intrinsic_stage(&mut self) {
+        if let Some(stage) = self.intrinsic_stage.next() {
+            self.intrinsic_stage = stage;
+            self.advance_to_active_stage();
+        } else {
+            self.phase = Phase::BeginGroup;
+        }
     }
 
     fn summarize(&mut self) {
@@ -528,6 +679,11 @@ impl AxisSizing {
 
     fn maximize(&mut self) {
         if self.free == 0 || self.growth_count == 0 {
+            if self.counts[self.count].flexible == 0 {
+                self.index = self.count;
+                self.phase = Phase::Expand;
+                return;
+            }
             self.index = 0;
             if let Some(basis) = self.basis {
                 self.find_fr = Some(FindFr::new(
@@ -658,4 +814,114 @@ impl AxisSizing {
         self.active_index += usize::from(active);
         self.index += 1;
     }
+}
+
+/// Synchronously maximizes, solves definite `fr` tracks, and positions a slice of
+/// non-collapsed tracks using the exact arithmetic of `AxisSizing`.
+pub(crate) fn finalize_simple_tracks(
+    tracks: &mut [Track],
+    gap: LayoutUnit,
+    basis: Option<LayoutUnit>,
+    min: LayoutUnit,
+    max: LayoutUnit,
+    align: ContentAlign,
+) -> LayoutUnit {
+    let count = tracks.len();
+    let gap_sum = i64::from(gap.raw()) * count.saturating_sub(1) as i64;
+    let mut base_sum = 0i64;
+    let mut growth_count = 0usize;
+    let mut auto_count = 0usize;
+    let mut flex_count = 0usize;
+    for t in tracks.iter_mut() {
+        if basis.is_none() {
+            t.base = t.limit();
+        }
+        base_sum += i64::from(t.base.raw());
+        growth_count += usize::from(t.limit() > t.base);
+        auto_count += usize::from(t.max == Breadth::Auto);
+        flex_count += usize::from(t.weight() > 0);
+    }
+
+    // 1. Maximize tracks with room up to their growth limit.
+    if let Some(b) = basis {
+        let mut free = (i64::from(b.raw()) - (base_sum + gap_sum)).max(0);
+        while free > 0 && growth_count > 0 {
+            let mut grown = 0i64;
+            let mut prefix = 0i128;
+            let mut distributed = 0i64;
+            let mut next_growth = 0usize;
+            for t in tracks.iter_mut() {
+                let room = t.limit() - t.base;
+                if room > LayoutUnit::ZERO {
+                    prefix += 1;
+                    let end = share(free, prefix, growth_count as i128);
+                    let inc = unit(end - distributed).min(room);
+                    distributed = end;
+                    t.base = t.base + inc;
+                    base_sum += i64::from(inc.raw());
+                    grown += i64::from(inc.raw());
+                    next_growth += usize::from(t.limit() > t.base);
+                }
+            }
+            free -= grown;
+            growth_count = next_growth;
+        }
+    }
+
+    // 2. Expand flexible (`fr`) tracks against a definite basis.
+    if flex_count > 0 {
+        if let Some(b) = basis {
+            let mut find = FindFr::new(0..count, i64::from(b.raw()), gap_sum);
+            let fraction = loop {
+                if let Some(f) = find.step(tracks, true) {
+                    break f;
+                }
+            };
+            let mut rem = FrRemainder::default();
+            for t in tracks.iter_mut() {
+                let weight = t.weight();
+                if weight > 0 {
+                    let base = rem.expand(fraction.numerator, fraction.denominator, weight, t.base);
+                    base_sum += i64::from((base - t.base).raw());
+                    t.base = base;
+                }
+            }
+        }
+    }
+
+    let total = base_sum + gap_sum;
+    let used = unit(total);
+    let inner = basis.unwrap_or(used).max(min).min(max);
+    let free = i64::from(inner.raw()) - total;
+    let positive = free.max(0);
+    let mut offset = 0i64;
+    let mut prefix = 0i128;
+    let mut distributed = 0i64;
+    let count_i = count as i64;
+    for (idx, t) in tracks.iter_mut().enumerate() {
+        if idx > 0 {
+            offset += i64::from(gap.raw());
+        }
+        let i = idx as i64;
+        let spacing = match align {
+            ContentAlign::End => free,
+            ContentAlign::Center => free / 2,
+            ContentAlign::Between if count_i > 1 => i * (positive / (count_i - 1)),
+            ContentAlign::Around if count_i > 0 => {
+                positive / (2 * count_i) + i * (positive / count_i)
+            }
+            ContentAlign::Evenly => (i + 1) * (positive / (count_i + 1)),
+            _ => 0,
+        };
+        t.start = offset + spacing;
+        if align == ContentAlign::Stretch && t.max == Breadth::Auto && positive > 0 {
+            let remaining = (auto_count as i128 - prefix) as i64;
+            let inc = (positive - distributed) / remaining;
+            t.base = t.base + unit(inc);
+            distributed += inc;
+            prefix += 1;
+        }
+        offset += i64::from(t.base.raw());
+    }
+    inner
 }

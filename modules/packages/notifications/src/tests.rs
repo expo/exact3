@@ -824,8 +824,15 @@ fn e7_hostless_digests_codegen_conformance_and_declared_only_honesty_for_local_s
             .get("@exact/notifications:default:local:ios"),
         Some(SliceQualificationStatus::DeclaredOnly { .. })
     ));
+}
 
-    #[cfg(target_os = "macos")]
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "hourly: compiles ExactNotifications.swift with swiftc"]
+fn swift_adapter_typechecks_against_generated_stub() {
+    use exact_module_schema::codegen::generate_swift6;
+    let s = schema();
+    let swift_stub = generate_swift6(&s, "local", "ExactModules").unwrap();
     typecheck_swift6_against_generated_stub(
         &swift_stub.content,
         "swift/ExactNotifications.swift",

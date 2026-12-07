@@ -214,6 +214,9 @@ impl NavSnapshot {
         for g in &plan.route_guards {
             mix(&g.route.0.to_le_bytes());
             mix(&g.redirect_to.0.to_le_bytes());
+            mix(plan.str(g.resources).as_bytes());
+            mix(plan.str(g.pending_component).as_bytes());
+            mix(&g.hold_slot.map_or(u32::MAX, |s| s.0).to_le_bytes());
         }
         h
     }
@@ -516,10 +519,14 @@ where
         let session = self.session.as_ref().ok_or("session is not open")?;
         let (routes, _) = session.route().ok_or("missing session route table")?;
         exact_route::validate_restored(&routes.table, &snap.router).map_err(|e| e.to_string())?;
-        if !session.guards_allow_all_tabs(&snap.router) {
-            return Err("nav snapshot rejected by route_guards".into());
-        }
-        let verdict = self.apply_restored_router(snap.router);
+        let hold = match session.check_guards_all_tabs(&snap.router) {
+            exact_core_plan::TabGuardVerdict::Allow => false,
+            exact_core_plan::TabGuardVerdict::Hold => true,
+            exact_core_plan::TabGuardVerdict::Redirect => {
+                return Err("nav snapshot rejected by route_guards".into());
+            }
+        };
+        let verdict = self.apply_restored_router(snap.router, hold);
         if verdict != exact_engine_api::Verdict::Accepted {
             return Err(format!("failed to apply restored router: {verdict:?}"));
         }
