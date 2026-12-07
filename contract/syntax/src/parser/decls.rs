@@ -12,31 +12,36 @@ impl Parser<'_> {
     pub(super) fn mutation(&mut self) -> R<MutationDecl> {
         let span = self.expect_word("mutation")?;
         let name = self.named_ident(span)?;
-        self.expect_word("as")?;
-        let shape = if self.at_ident("remote") {
+        let shape = if self.at_ident("as") {
             self.next();
-            let pspan = self.peek().span;
-            match self.peek_kind() {
-                TokenKind::Ident(w) if w == "X3RS" => {
-                    self.next();
-                    TypeExpr::Named("string".into(), pspan)
+            if self.at_ident("remote") {
+                self.next();
+                let pspan = self.peek().span;
+                match self.peek_kind() {
+                    TokenKind::Ident(w) if w == "X3RS" => {
+                        self.next();
+                        TypeExpr::Named("string".into(), pspan)
+                    }
+                    TokenKind::Ident(w) => {
+                        let bad = w.clone();
+                        return self.err(
+                            "syntax-remote-profile",
+                            format!(
+                                "`as remote {bad}` is not allowed: a remote resource must declare `as remote X3RS`"
+                            ),
+                        );
+                    }
+                    _ => {
+                        return self
+                            .err("syntax-remote-profile", "expected `X3RS` after `as remote`");
+                    }
                 }
-                TokenKind::Ident(w) => {
-                    let bad = w.clone();
-                    return self.err(
-                        "syntax-remote-profile",
-                        format!(
-                            "`as remote {bad}` is not allowed: a remote resource must declare `as remote X3RS`"
-                        ),
-                    );
-                }
-                _ => {
-                    return self.err("syntax-remote-profile", "expected `X3RS` after `as remote`");
-                }
+            } else {
+                self.expect_word("shape")?;
+                self.type_expr()?
             }
         } else {
-            self.expect_word("shape")?;
-            self.type_expr()?
+            TypeExpr::Named("__infer__".into(), span)
         };
         let mut continued = false;
         // @ref LLP 1092 D1, LLP 1161.000 D1 — keywords only here: every
@@ -117,7 +122,7 @@ impl Parser<'_> {
         let span = self.expect_word("resource")?;
         let name = self.named_ident(span)?;
         self.expect_punct("=")?;
-        let source = self.source_ident(span)?;
+        let source = self.parse_source_target(span)?;
         self.expect_punct("(")?;
         let mut args = self.call_args()?;
         // @ref LLP 1017.000 P4c — one request for each
@@ -176,31 +181,36 @@ impl Parser<'_> {
         } else {
             None
         };
-        self.expect_word("as")?;
-        let shape = if self.at_ident("remote") {
+        let shape = if self.at_ident("as") {
             self.next();
-            let pspan = self.peek().span;
-            match self.peek_kind() {
-                TokenKind::Ident(w) if w == "X3RS" => {
-                    self.next();
-                    TypeExpr::Named("string".into(), pspan)
+            if self.at_ident("remote") {
+                self.next();
+                let pspan = self.peek().span;
+                match self.peek_kind() {
+                    TokenKind::Ident(w) if w == "X3RS" => {
+                        self.next();
+                        TypeExpr::Named("string".into(), pspan)
+                    }
+                    TokenKind::Ident(w) => {
+                        let bad = w.clone();
+                        return self.err(
+                            "syntax-remote-profile",
+                            format!(
+                                "`as remote {bad}` is not allowed: a remote resource must declare `as remote X3RS`"
+                            ),
+                        );
+                    }
+                    _ => {
+                        return self
+                            .err("syntax-remote-profile", "expected `X3RS` after `as remote`");
+                    }
                 }
-                TokenKind::Ident(w) => {
-                    let bad = w.clone();
-                    return self.err(
-                        "syntax-remote-profile",
-                        format!(
-                            "`as remote {bad}` is not allowed: a remote resource must declare `as remote X3RS`"
-                        ),
-                    );
-                }
-                _ => {
-                    return self.err("syntax-remote-profile", "expected `X3RS` after `as remote`");
-                }
+            } else {
+                self.expect_word("shape")?;
+                self.type_expr()?
             }
         } else {
-            self.expect_word("shape")?;
-            self.type_expr()?
+            TypeExpr::Named("__infer__".into(), span)
         };
         // @ref LLP 1048.003 D6 — what shows until the source answers.
         let placeholder = if self.at_ident("else") {
@@ -322,7 +332,7 @@ impl Parser<'_> {
                 let at = p.next().span;
                 Expr::Number(0.0, at)
             } else {
-                p.expr()?
+                p.parse_duration_expr()?
             };
             if kind != TaskKind::Change {
                 p.expect_punct(",")?;

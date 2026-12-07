@@ -6,6 +6,8 @@ use crate::Span;
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU32;
 
+pub mod vnext;
+pub use vnext::*;
 mod collections;
 pub(crate) use collections::CollectionSyntax;
 pub use collections::{
@@ -28,6 +30,7 @@ pub struct NameSpans {
     pub sources: BTreeMap<Span, Span>,
     pub(crate) expressions: ExpressionRanges,
     pub(crate) collections: Option<Box<CollectionSyntax>>,
+    pub(crate) vnext: Option<Box<VNextSyntax>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -58,6 +61,9 @@ impl NameSpans {
             local.declarations.extend(collections.declarations);
             local.writes.extend(collections.writes);
             local.reads.extend(collections.reads);
+        }
+        if let Some(vnext) = other.vnext {
+            self.vnext_mut().extend(*vnext);
         }
         Ok(())
     }
@@ -541,6 +547,8 @@ pub enum TypeExpr {
     List(Box<TypeExpr>, Span),
     /// `T[N]`, a list of at most `N` items.
     BoundedList(Box<TypeExpr>, std::num::NonZeroU32, Span),
+    /// A typed action reference, `action(T1, T2)` or `action()` (LLP 1218.000 D1).
+    Action(Vec<TypeExpr>, Span),
 }
 impl TypeExpr {
     /// Whether this type carries a finite string vocabulary.
@@ -548,6 +556,7 @@ impl TypeExpr {
         match self {
             Self::Enum(..) => true,
             Self::Option(t, _) | Self::List(t, _) | Self::BoundedList(t, _, _) => t.contains_enum(),
+            Self::Action(ps, _) => ps.iter().any(Self::contains_enum),
             Self::Named(..) | Self::Id(..) => false,
         }
     }
@@ -559,7 +568,8 @@ impl TypeExpr {
             | TypeExpr::Named(_, s)
             | TypeExpr::Option(_, s)
             | TypeExpr::List(_, s)
-            | TypeExpr::BoundedList(_, _, s) => *s,
+            | TypeExpr::BoundedList(_, _, s)
+            | TypeExpr::Action(_, s) => *s,
         }
     }
 }

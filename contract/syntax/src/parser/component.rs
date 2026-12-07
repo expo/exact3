@@ -44,13 +44,23 @@ impl Parser<'_> {
         // Reset with each top-level declaration.
         self.in_block = block;
         let name = self.named_ident(span)?;
+        let inline_props = if !block {
+            self.parse_component_inline_params(&name)?
+        } else {
+            Vec::new()
+        };
+        let has_inline_slots = self
+            .names
+            .vnext()
+            .and_then(|v| v.named_slots.get(&name))
+            .is_some_and(|s| !s.is_empty());
         self.newline()?;
         let mut c = Component {
             name,
-            props: Vec::new(),
+            props: inline_props,
             injects: Vec::new(),
             provides: Vec::new(),
-            slot: false,
+            slot: has_inline_slots,
             states: Vec::new(),
             persist: Vec::new(),
             derives: Vec::new(),
@@ -84,10 +94,12 @@ impl Parser<'_> {
                     self.next();
                 }
                 TokenKind::Ident(w) => {
-                    let once = matches!(
-                        w.as_str(),
-                        "props" | "inject" | "provide" | "slot" | "view" | "params" | "parts"
-                    );
+                    let named_slot = w == "slot" && matches!(self.peek2(), TokenKind::Ident(_));
+                    let once = !named_slot
+                        && matches!(
+                            w.as_str(),
+                            "props" | "inject" | "provide" | "slot" | "view" | "params" | "parts"
+                        );
                     if block && (once || w == "members") {
                         return self.err(
                             "syntax-members-section",
@@ -109,19 +121,30 @@ impl Parser<'_> {
                         "props" | "inject" => {
                             self.next();
                             self.newline()?;
+                            let comp_name = c.name.clone();
                             let list = self.block(|p| {
                                 let (name, span) = p.ident()?;
                                 p.expect_punct(":")?;
                                 let ty = p.type_expr()?;
-                                // A default such as `disabled: bool = false` must be
-                                // refused rather than silently accepted.
-                                if p.at_punct("=") {
+                                if w == "props" {
+                                    if matches!(&ty, TypeExpr::Action(ps, _) if ps.is_empty()) {
+                                        p.names
+                                            .vnext_mut()
+                                            .action_zero_arity
+                                            .insert((comp_name.clone(), name.clone()));
+                                    }
+                                    p.parse_optional_refinement(&comp_name, &name)?;
+                                    if p.eat_punct("=") {
+                                        let def = p.expr()?;
+                                        p.names
+                                            .vnext_mut()
+                                            .prop_defaults
+                                            .insert((comp_name.clone(), name.clone()), def);
+                                    }
+                                } else if p.at_punct("=") {
                                     return p.err(
                                         "syntax-expected-newline",
-                                        match w.as_str() {
-                                            "props" => format!("a prop has no default: pass `{name}=<value>` at every use, or declare `{name}: option<{ty}>`, pass `{name}=none` where it is unset, and read it as `match {name} {{ case some(v) => v, case none => <default> }}`"),
-                                            _ => format!("an inject has no default: a component above `provide`s `{name}`"),
-                                        },
+                                        format!("an inject has no default: a component above `provide`s `{name}`"),
                                     );
                                 }
                                 p.newline()?;
@@ -132,7 +155,7 @@ impl Parser<'_> {
                                 })
                             })?;
                             if w == "props" {
-                                c.props = list;
+                                c.props.extend(list);
                             } else {
                                 c.injects = list;
                             }
@@ -166,8 +189,30 @@ impl Parser<'_> {
                         }
                         "slot" => {
                             self.next();
+                            if matches!(self.peek_kind(), TokenKind::Ident(_)) {
+                                let (sname, _) = self.ident()?;
+                                self.names
+                                    .vnext_mut()
+                                    .named_slots
+                                    .entry(c.name.clone())
+                                    .or_default()
+                                    .push(sname);
+                            }
                             self.newline()?;
                             c.slot = true;
+                        }
+                        "in" | "in-out" | "event" | "out" => {
+                            self.parse_directional_member(&mut c, &w)?;
+                        }
+                        "fragment" => {
+                            self.parse_fragment_member(&c.name)?;
+                        }
+                        "chrome" => {
+                            self.parse_chrome_member(&c.name)?;
+                        }
+                        "query" => {
+                            let binding = self.parse_query_member()?;
+                            c.derives.push(binding);
                         }
                         // @ref LLP 1091.002 D1 — the loader splices the
                         // file's members in where this line stands.
@@ -189,8 +234,16 @@ impl Parser<'_> {
                         "parts" => c.anatomy.parts = self.parts_section()?,
                         "view" => {
                             self.next();
-                            self.newline()?;
-                            c.view = self.view_block()?;
+                            c.view = if self.at_punct("{") {
+                                let body = self.brace_view_block()?;
+                                if matches!(self.peek_kind(), TokenKind::Newline) {
+                                    self.next();
+                                }
+                                body
+                            } else {
+                                self.newline()?;
+                                self.view_block()?
+                            };
                             // `part=` is the anatomy's, never a node's (LLP 1139 D2).
                             c.anatomy.marks = crate::anatomy::take_marks(&mut c.view);
                         }
@@ -293,7 +346,9 @@ impl Parser<'_> {
                 let name = self.named_ident(t.span)?;
                 // @ref LLP 1116.015 D2 — `state x: T = …` declares the type.
                 let declared = if w == "state" && self.eat_punct(":") {
-                    Some(self.type_expr()?)
+                    let ty = self.type_expr()?;
+                    self.parse_optional_refinement(&c.name, &name)?;
+                    Some(ty)
                 } else {
                     self.type_annotation(w, &name, ":")?;
                     None

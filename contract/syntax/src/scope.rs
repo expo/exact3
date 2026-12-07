@@ -667,6 +667,12 @@ impl Rewriter<'_> {
             TypeExpr::Option(inner, _)
             | TypeExpr::List(inner, _)
             | TypeExpr::BoundedList(inner, _, _) => self.ty(inner),
+            TypeExpr::Action(params, _) => {
+                for p in params {
+                    self.ty(p)?;
+                }
+                Ok(())
+            }
         }
     }
 

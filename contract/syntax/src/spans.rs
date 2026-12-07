@@ -100,6 +100,70 @@ leaves!(
     &'static str
 );
 
+impl VisitSpans for VNextSyntax {
+    fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
+        for expr in self.prop_defaults.values_mut() {
+            expr.visit_spans(visit);
+        }
+        for v in self.enum_vocabs.values_mut() {
+            v.span.visit_spans(visit);
+        }
+        for r in &mut self.refinements {
+            r.span.visit_spans(visit);
+        }
+        for ps in self.param_styles.values_mut() {
+            ps.params.visit_spans(visit);
+            ps.attrs.visit_spans(visit);
+            ps.reduced_motion.visit_spans(visit);
+            ps.span.visit_spans(visit);
+        }
+        for f in self.fragments.values_mut() {
+            f.params.visit_spans(visit);
+            f.body.visit_spans(visit);
+            f.span.visit_spans(visit);
+        }
+        for c in self.chrome.values_mut() {
+            c.title.visit_spans(visit);
+            c.tab_bar.visit_spans(visit);
+            c.bar.visit_spans(visit);
+            c.span.visit_spans(visit);
+        }
+        for a in &mut self.asserts {
+            a.lhs.visit_spans(visit);
+            a.rhs.visit_spans(visit);
+            a.span.visit_spans(visit);
+        }
+        for p in &mut self.previews {
+            p.options.visit_spans(visit);
+            p.body.visit_spans(visit);
+            p.span.visit_spans(visit);
+        }
+        if let Some(app) = &mut self.app {
+            app.span.visit_spans(visit);
+            for cap in &mut app.capabilities {
+                match cap {
+                    AppCapability::Http(_, s)
+                    | AppCapability::Routes(s)
+                    | AppCapability::Timers(s)
+                    | AppCapability::Storage(s)
+                    | AppCapability::Named(_, s) => s.visit_spans(visit),
+                }
+            }
+        }
+        self.holes.visit_spans(visit);
+        for outs in self.outputs.values_mut() {
+            for o in outs {
+                o.ty.visit_spans(visit);
+                o.expr.visit_spans(visit);
+                o.span.visit_spans(visit);
+            }
+        }
+        for ty in self.source_shapes.values_mut() {
+            ty.visit_spans(visit);
+        }
+    }
+}
+
 macro_rules! structs {
     ($($ty:ident { $($field:ident),* $(,)? })*) => { $(
         impl VisitSpans for $ty {
@@ -111,7 +175,7 @@ macro_rules! structs {
     )* };
 }
 structs! {
-    NameSpans { extents, names, sources, expressions, collections }
+    NameSpans { extents, names, sources, expressions, collections, vnext }
     CollectionSyntax { declarations, writes, reads }
     CollectionDecl { name, shape, shape_span, key, key_kw_span, second_key, order, descending, order_served, order_span, span, origin_span, served, partition, key_span, field_paths }
     CollectionPartition { span }
@@ -256,6 +320,10 @@ impl VisitSpans for TypeExpr {
             | Self::List(inner, span)
             | Self::BoundedList(inner, _, span) => {
                 inner.visit_spans(visit);
+                visit(span);
+            }
+            Self::Action(params, span) => {
+                params.visit_spans(visit);
                 visit(span);
             }
         }

@@ -191,6 +191,10 @@ fn walk_use(
                 let target_t = &types.components[target];
                 for (i, p) in target_c.props.iter().enumerate() {
                     let Some(arg) = args.iter().find(|a| a.name == p.name) else {
+                        // A prop with a vNext default value may be omitted at the call site.
+                        if file.prop_default(&target_c.name, &p.name).is_some() {
+                            continue;
+                        }
                         // At a use the root expands, a missing prop is expansion's refusal.
                         if !actions {
                             continue;
@@ -388,6 +392,7 @@ pub(crate) fn prefer_call_sites(
     let call_site_fault = !sites.errors.is_empty();
     for id in [
         "syntax-call-target",
+        "type-action-signature",
         "type-action-prop-shape",
         "type-action-provide-shape",
     ] {

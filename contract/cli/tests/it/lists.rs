@@ -839,20 +839,14 @@ fn the_webs_list_idioms_are_refused_with_their_fix() {
         "call it: `.map(…)`",
     );
     // 2. Refused neighbours, as functions and as methods.
+    // Note: `.some(pred)`, `.find(pred)`, and `.every(pred)` methods are admitted by
+    // LLP 1218.000 D2/D6; free calls and `reduce`/`sort` remain refused.
     refused(
         "text (some(xs, x => x.n)).length.toString()",
         "syntax-refused-idiom",
         "compute it in the data source",
     );
-    refused(
-        "text xs.some(x => x.n).toString()",
-        "syntax-method-call",
-        "compute it in the data source",
-    );
-    for f in [
-        // `push` names `concat` (`diagnostics.rs`).
-        "reduce", "find", "every", "sort",
-    ] {
+    for f in ["reduce", "sort"] {
         refused(
             &format!("text ({f}(xs, x => x.n)).toString()"),
             "type-refused-idiom",
@@ -861,6 +855,13 @@ fn the_webs_list_idioms_are_refused_with_their_fix() {
         refused(
             &format!("text (xs.{f}(x => x.n)).toString()"),
             "syntax-method-call",
+            "in the data source",
+        );
+    }
+    for f in ["find", "every"] {
+        refused(
+            &format!("text ({f}(xs, x => x.n)).toString()"),
+            "type-refused-idiom",
             "in the data source",
         );
     }

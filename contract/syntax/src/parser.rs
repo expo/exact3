@@ -38,6 +38,8 @@ mod steps;
 mod theme;
 mod tool;
 mod view;
+mod vnext;
+mod vnext_decls;
 pub use steps::{is_launch, same_launch};
 use steps::{launch_word, LAUNCH};
 
@@ -456,7 +458,13 @@ impl Parser<'_> {
                     );
                     file.names = std::mem::take(&mut self.names);
                     if errors.is_empty() {
-                        return Ok(file);
+                        match crate::normalize_vnext::normalize_file(&mut file) {
+                            Ok(()) => return Ok(file),
+                            Err(e) => {
+                                errors.push(e);
+                                return Err(self.partial(None, errors));
+                            }
+                        }
                     }
                     errors.sort_by_key(|e| (e.span.line, e.span.col));
                     if !errors.iter().any(|e| crate::migrate::is_retired(e.id)) {
@@ -566,8 +574,23 @@ impl Parser<'_> {
                 TokenKind::Ident(w) if w == "collection" => {
                     self.collection(collections::ORDER_DIRECTIONS)?
                 }
-                TokenKind::Ident(w) if w == "enum" => file.enums.push(self.enum_decl()?),
-                TokenKind::Ident(w) if w == "style" => file.styles.push(self.style()?),
+                TokenKind::Ident(w) if w == "enum" => {
+                    if matches!(
+                        self.tokens.get(self.pos + 2).map(|t| &t.kind),
+                        Some(TokenKind::Punct("="))
+                    ) {
+                        let span = self.expect_word("enum")?;
+                        let name = self.named_ident(span)?;
+                        self.parse_enum_vocab(name, span)?;
+                    } else {
+                        file.enums.push(self.enum_decl()?);
+                    }
+                }
+                TokenKind::Ident(w) if w == "style" => self.parse_style_vnext(file)?,
+                TokenKind::Ident(w) if w == "api" => self.parse_api_decl(file)?,
+                TokenKind::Ident(w) if w == "assert" => self.parse_assert_decl()?,
+                TokenKind::Ident(w) if w == "preview" => self.parse_preview_decl()?,
+                TokenKind::Ident(w) if w == "app" => self.parse_app_decl()?,
                 TokenKind::Ident(w) if w == "decoration" => {
                     file.decorations.push(self.decoration()?)
                 }
@@ -659,27 +682,32 @@ impl Parser<'_> {
     /// or a `fn` (LLP 1004 D4).
     fn use_decl(&mut self) -> R<UseDecl> {
         let span = self.expect_word("use")?;
-        let mut names = Vec::new();
-        loop {
-            let (name, name_span) = self.ident()?;
-            if names.is_empty() {
-                self.names.names.insert(span, name_span);
+        let names = if self.at_punct("{") {
+            self.parse_grouped_use_names(span)?
+        } else {
+            let mut names = Vec::new();
+            loop {
+                let (name, name_span) = self.ident()?;
+                if names.is_empty() {
+                    self.names.names.insert(span, name_span);
+                }
+                let alias = if self.at_ident("as") {
+                    self.next();
+                    Some(self.ident()?.0)
+                } else {
+                    None
+                };
+                names.push(UseName {
+                    name,
+                    alias,
+                    span: name_span,
+                });
+                if !self.eat_punct(",") {
+                    break;
+                }
             }
-            let alias = if self.at_ident("as") {
-                self.next();
-                Some(self.ident()?.0)
-            } else {
-                None
-            };
-            names.push(UseName {
-                name,
-                alias,
-                span: name_span,
-            });
-            if !self.eat_punct(",") {
-                break;
-            }
-        }
+            names
+        };
         self.expect_word("from")?;
         let path = match self.peek_kind().clone() {
             TokenKind::Str(s) => {
@@ -744,16 +772,7 @@ impl Parser<'_> {
         {
             self.next();
             self.next();
-            let body = self.expr()?;
-            self.newline()?;
-            if !matches!(self.peek_kind(), TokenKind::Dedent) {
-                return self.err(
-                    "syntax-expected-expression",
-                    "a `fn`'s body is one expression: wrap a long one in parentheses, `(…`, with the rest of it on the lines under it",
-                );
-            }
-            self.next();
-            body
+            self.parse_indented_fn_body()?
         } else {
             self.on_its_line("fn")?;
             let body = self.expr()?;
@@ -767,28 +786,6 @@ impl Parser<'_> {
             body,
             span,
         })
-    }
-
-    /// `style Name` then lines of `attr=literal` (LLP 1017 P6).
-    fn style(&mut self) -> R<StyleDecl> {
-        let span = self.expect_word("style")?;
-        let name = self.named_ident(span)?;
-        self.newline()?;
-        // A part's block (`::placeholder`) beside the rows (parts.rs).
-        let owner = format!("style {name}");
-        let mut attrs = Vec::new();
-        self.block(|p| {
-            if p.at_part() {
-                p.part(&format!("`{owner}`"), true, &mut attrs)
-            } else if p.at_state() {
-                p.state_part(&format!("`{owner}`"), true, &mut attrs)
-            } else {
-                attrs.extend(p.literal_line(&owner)?);
-                Ok(())
-            }
-        })?;
-        unique_attrs(&attrs, &owner)?;
-        Ok(StyleDecl { name, attrs, span })
     }
 
     /// One line of `attr=literal` pairs, through its newline: a `style`'s
@@ -822,8 +819,9 @@ impl Parser<'_> {
                 }
             };
             self.next();
-            self.unquoted_percent(&aname)?;
             let value = self.attr_value()?;
+            let value = self.apply_physical_unit(value)?;
+            self.unquoted_unit(&aname, &value)?;
             // A `timeline`'s name is a constant too (LLP 1055.002 D2).
             let timeline = matches!(aname.as_str(), "animation-timeline" | "animationTimeline")
                 && matches!(value, Expr::Ident(..));
@@ -850,12 +848,18 @@ impl Parser<'_> {
         let span = self.expect_word("shape")?;
         let name = self.named_ident(span)?;
         self.newline()?;
+        let shape_name = name.clone();
         let fields = self.block(|p| {
-            let (name, span) = p.field_name()?;
+            let (fname, fspan) = p.field_name()?;
             p.expect_punct(":")?;
             let ty = p.type_expr()?;
+            p.parse_optional_refinement(&shape_name, &fname)?;
             p.newline()?;
-            Ok(Field { name, ty, span })
+            Ok(Field {
+                name: fname,
+                ty,
+                span: fspan,
+            })
         })?;
         for (index, field) in fields.iter().enumerate() {
             if let Some(first) = fields[..index]
@@ -873,7 +877,7 @@ impl Parser<'_> {
         // action reference (LLP 1004 D3: children are views over their props).
         if self.at_ident("action") {
             let span = self.next().span;
-            return Ok(TypeExpr::Named("action".into(), span));
+            return self.parse_action_type(span);
         }
         let (name, span) = self.ident()?;
         let mut ty = match name.as_str() {
@@ -949,7 +953,7 @@ impl Parser<'_> {
                 TypeExpr::BoundedList(Box::new(ty), maximum, span)
             };
         }
-        Ok(ty)
+        self.apply_optional_suffix(ty, span)
     }
 
     fn action(&mut self) -> R<Action> {
@@ -1081,7 +1085,7 @@ impl Parser<'_> {
             let span = self.expect_word("send")?;
             let target = self.named_ident(span)?;
             self.expect_punct("=")?;
-            let source = self.source_ident(span)?;
+            let source = self.parse_source_target(span)?;
             self.expect_punct("(")?;
             let args = self.call_args()?;
             self.newline()?;
@@ -1161,6 +1165,15 @@ impl Parser<'_> {
     }
 
     fn node_inner(&mut self, out: &mut Vec<Node>) -> R<()> {
+        if self.at_slashdash() {
+            return self.skip_slashdash_node(false);
+        }
+        if self.at_punct("@") {
+            return self.node_section(false, out);
+        }
+        if self.at_punct("?") {
+            return self.node_hole(out);
+        }
         if self.at_state() {
             return self.err(
                 "syntax-state",
@@ -1201,6 +1214,10 @@ impl Parser<'_> {
                          component's whole view"
                     ),
                 )
+            }
+            "empty" => self.node_empty(span, out),
+            "with" if matches!(self.peek2(), TokenKind::Ident(w) if w == "style") => {
+                self.node_with_style(false, out)
             }
             "children" => {
                 self.next();
@@ -1263,12 +1280,15 @@ impl Parser<'_> {
         continuation: bool,
         element: Option<(&str, Span)>,
     ) -> R<()> {
-        while !matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
+        while !matches!(
+            self.peek_kind(),
+            TokenKind::Newline | TokenKind::Eof | TokenKind::Punct("{")
+        ) {
             let platform = self.platform_attr_ahead();
             if let (true, _, _) | (_, TokenKind::Ident(_), TokenKind::Punct("=")) =
                 (platform, self.peek_kind().clone(), self.peek2().clone())
             {
-                let (name, aspan) = if platform {
+                let (raw_name, aspan) = if platform {
                     self.platform_attr_name()
                 } else {
                     let TokenKind::Ident(name) = self.peek_kind().clone() else {
@@ -1278,12 +1298,19 @@ impl Parser<'_> {
                     self.next();
                     (name, aspan)
                 };
-                self.unquoted_percent(&name)?;
                 let start = self.pos;
                 let value = self.attr_value().map_err(|error| {
                     self.view_write_error(error, element, start, attrs.is_empty())
                 })?;
-                self.unquoted_unit(&name, &value)?;
+                let value = self.apply_physical_unit(value)?;
+                self.unquoted_unit(&raw_name, &value)?;
+                let name = if raw_name == "style"
+                    && !matches!(value, Expr::Str(..) | Expr::Template(..))
+                {
+                    crate::ast::STYLE_LIST_ATTR.to_string()
+                } else {
+                    raw_name
+                };
                 self.record_extent(aspan);
                 if attrs.iter().any(|a: &Attr| a.name == name) {
                     return Err(SyntaxError {
@@ -1380,63 +1407,6 @@ impl Parser<'_> {
             ),
             span: Span { end_col: next.end_col, ..*at },
         })
-    }
-
-    /// `width=50%` lexes as `50` and the remainder operator, whose right
-    /// operand would be the next attribute or nothing. Said before the value
-    /// is parsed, at the number and the `%`, since the expression fails past
-    /// them. `width=a % b` has its operand and is a remainder.
-    fn unquoted_percent(&self, attr: &str) -> R<()> {
-        let at = |i: usize| &self.tokens[(self.pos + i).min(self.tokens.len() - 1)];
-        let minus = usize::from(at(0).kind == TokenKind::Punct("-"));
-        let (TokenKind::Number(n), TokenKind::Punct("%")) = (&at(minus).kind, &at(minus + 1).kind)
-        else {
-            return Ok(());
-        };
-        let operand = match (&at(minus + 2).kind, &at(minus + 3).kind) {
-            (TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent | TokenKind::Eof, _) => {
-                false
-            }
-            (TokenKind::Ident(_), TokenKind::Punct("=")) => false,
-            (TokenKind::Ident(k), TokenKind::Punct(".")) => {
-                !names::PLATFORM_KEYS.contains(&k.as_str())
-            }
-            _ => true,
-        };
-        if operand {
-            return Ok(());
-        }
-        let written = format!("{}{n}%", if minus == 1 { "-" } else { "" });
-        Err(SyntaxError {
-            id: "syntax-unquoted-length",
-            message: format!(
-                "`{attr}={written}` needs quotes: a value with a unit is a string, `{attr}=\"{written}\"` (a bare number is pixels)"
-            ),
-            span: Span {
-                end_col: at(minus + 1).span.end_col,
-                ..at(0).span
-            },
-        })
-    }
-
-    fn named_args(&mut self) -> R<Vec<Attr>> {
-        let mut out = Vec::new();
-        while !self.at_punct(")") {
-            let (name, span) = self.field_name()?;
-            self.expect_punct("=")?;
-            let value = self.expr()?;
-            out.push(Attr {
-                name,
-                value,
-                span,
-                written: true,
-            });
-            if !self.eat_punct(",") {
-                break;
-            }
-        }
-        self.expect_punct(")")?;
-        Ok(out)
     }
 
     fn call_args(&mut self) -> R<Vec<Expr>> {

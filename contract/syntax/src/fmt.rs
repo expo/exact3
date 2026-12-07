@@ -510,9 +510,36 @@ impl<'a> Layout<'a> {
             }
             TypeExpr::Option(inner, _) => {
                 let end = self.ty(inner);
-                self.type_angles.insert(self.tokens[start + 1].span);
-                self.type_angles.insert(self.tokens[end].span);
+                if matches!(&self.tokens[start].kind, TokenKind::Ident(w) if w == "option") {
+                    self.type_angles.insert(self.tokens[start + 1].span);
+                    self.type_angles.insert(self.tokens[end].span);
+                }
                 end + 1
+            }
+            TypeExpr::Action(params, _) => {
+                let mut end = start + 1;
+                if matches!(
+                    self.tokens.get(end).map(|t| &t.kind),
+                    Some(TokenKind::Punct("("))
+                ) {
+                    end += 1;
+                    for p in params {
+                        end = self.ty(p);
+                        if matches!(
+                            self.tokens.get(end).map(|t| &t.kind),
+                            Some(TokenKind::Punct(","))
+                        ) {
+                            end += 1;
+                        }
+                    }
+                    if matches!(
+                        self.tokens.get(end).map(|t| &t.kind),
+                        Some(TokenKind::Punct(")"))
+                    ) {
+                        end += 1;
+                    }
+                }
+                end
             }
         }
     }

@@ -1036,5 +1036,6 @@ fn build_zero_expr(
         TypeExpr::List(_, _) | TypeExpr::BoundedList(_, _, _) => {
             Expr::Typed(Box::new(Expr::List(Vec::new(), span)), ty.clone(), span)
         }
+        TypeExpr::Action(_, _) => Expr::None(span),
     }
 }

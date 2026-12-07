@@ -480,6 +480,7 @@ pub(crate) fn compile_file_lowered<'a>(
             fresh
         }
     };
+    vnext::eval_asserts(file)?;
     if !port {
         contract_lower::check_collection_port(file).map_err(CompileError::from)?;
     }
