@@ -331,6 +331,9 @@ pub struct CoreLayoutDriver {
     intrinsic: BTreeMap<SlotId, (f32, f32)>,
     /// Those natural sizes as the turn found them, once it first changed them.
     intrinsic_before: Option<BTreeMap<SlotId, (f32, f32)>>,
+    /// Measurement reservation strings for live `<time>` text leaves.
+    reservations: BTreeMap<SlotId, Rc<str>>,
+    reservations_before: Option<BTreeMap<SlotId, Rc<str>>>,
     /// The document root viewport, mirrored into out-of-flow modal dialog blocks.
     viewport_space: Constraints,
     viewport_space_before: Option<Constraints>,
@@ -415,6 +418,7 @@ impl CoreLayoutDriver {
         self.styled_before = None;
         self.captions_before = None;
         self.intrinsic_before = None;
+        self.reservations_before = None;
         self.viewport_space_before = None;
         self.safe_area_before = None;
         self.covered_before = None;
@@ -452,6 +456,9 @@ impl CoreLayoutDriver {
         }
         if let Some(intrinsic) = self.intrinsic_before.take() {
             self.intrinsic = intrinsic;
+        }
+        if let Some(reservations) = self.reservations_before.take() {
+            self.reservations = reservations;
         }
         if let Some(space) = self.viewport_space_before.take() {
             self.viewport_space = space;
@@ -574,6 +581,8 @@ impl CoreLayoutDriver {
             captions_before: None,
             intrinsic: BTreeMap::new(),
             intrinsic_before: None,
+            reservations: BTreeMap::new(),
+            reservations_before: None,
             viewport_space: Constraints::default(),
             viewport_space_before: None,
             safe_area: [0; 4],
@@ -628,8 +637,7 @@ impl CoreLayoutDriver {
         let key = self.job.txn_insert_shared(host, box_style.clone());
         let mut first_line = None;
         if Self::is_measured_leaf(kind) {
-            let natural = self.intrinsic.get(&id).copied();
-            let (leaf, cell) = self.make_leaf(kind, style, text, natural);
+            let (leaf, cell) = self.make_leaf(id, kind, style, text);
             self.job.txn_set_leaf(key, Some(leaf));
             first_line = Some(cell);
         }
@@ -675,7 +683,10 @@ impl CoreLayoutDriver {
                 }
             }
         }
-        if kind != LayoutKind::Button && kind != LayoutKind::Svg {
+        if !matches!(
+            kind,
+            LayoutKind::Button | LayoutKind::Svg | LayoutKind::WebView
+        ) {
             for caption in self.take_captions(slot) {
                 self.uncaption(caption, Some(key))?;
             }
@@ -882,7 +893,10 @@ impl LayoutDriver for CoreLayoutDriver {
             || parent
                 .and_then(|p| self.nodes.find(&slot_key(p)))
                 .is_some_and(|p| {
-                    p.kind == LayoutKind::Button || p.kind == LayoutKind::Svg || p.is_caption
+                    matches!(
+                        p.kind,
+                        LayoutKind::Button | LayoutKind::Svg | LayoutKind::WebView
+                    ) || p.is_caption
                 });
         let grid = !is_caption && self.keeps_line_lengths(kind);
         let core::task::Poll::Ready(text) =
@@ -1096,8 +1110,7 @@ impl LayoutDriver for CoreLayoutDriver {
             }
         }
         if let Some(text) = text_copy {
-            let natural = self.intrinsic.get(&id).copied();
-            let (leaf, cell) = self.make_leaf(kind, style, &text, natural);
+            let (leaf, cell) = self.make_leaf(id, kind, style, &text);
             self.job.txn_set_leaf(key, Some(leaf));
             self.nodes.find_mut(&slot_key(id)).unwrap().first_line = Some(cell);
             self.releafed.push(id);
@@ -1127,11 +1140,7 @@ impl LayoutDriver for CoreLayoutDriver {
         };
         let leaf = if !meta.is_caption && Self::is_measured_leaf(meta.kind) {
             let key = meta.key.ok_or(CoreFault::StaleSlot)?;
-            let natural = self.intrinsic.get(&id).copied();
-            Some((
-                key,
-                self.make_leaf(meta.kind, &meta.style, &changed, natural),
-            ))
+            Some((key, self.make_leaf(id, meta.kind, &meta.style, &changed)))
         } else {
             None
         };
@@ -1172,8 +1181,7 @@ impl LayoutDriver for CoreLayoutDriver {
         self.update_button_registration(key, kind, &box_style);
         self.job.txn_set_shared_style(key, box_style);
         let first_line = if Self::is_measured_leaf(kind) {
-            let natural = self.intrinsic.get(&id).copied();
-            let (leaf, cell) = self.make_leaf(kind, &style, &text, natural);
+            let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
             self.job.txn_set_leaf(key, Some(leaf));
             Some(cell)
         } else {
@@ -1193,6 +1201,15 @@ impl LayoutDriver for CoreLayoutDriver {
     ) -> Result<(), CoreFault> {
         unmounted!(self, "set_intrinsic_size");
         self.set_image_intrinsic(id, size)
+    }
+
+    fn set_text_reservation(
+        &mut self,
+        id: SlotId,
+        reservation: Option<&str>,
+    ) -> Result<(), CoreFault> {
+        unmounted!(self, "set_text_reservation");
+        self.set_leaf_reservation(id, reservation)
     }
 
     fn set_table_span(

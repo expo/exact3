@@ -91,7 +91,12 @@ pub const DYNAMIC: Links = Links {
         },
     )),
     clips: Some(CLIPS),
-    data: Some(&exact_core_plan::SOURCES.with_members().with_viewport()),
+    data: Some(
+        &exact_core_plan::SOURCES
+            .with_members()
+            .with_viewport()
+            .with_host_facts(),
+    ),
     fetches: Some(exact_core_fetch::listing(
         exact_core_fetch::FAILURE_RECORDS,
         |p, row, ty, body, held| {
@@ -480,10 +485,11 @@ fn emit_for(p: &Plan, terminal_surface: bool, with_images: bool) -> Result<(Stri
         let link = if !admission.used.contains_key("opcode.Send") {
             "READS"
         } else {
-            match (
-                admission.used.contains_key("send.sources"),
-                admission.used.contains_key("send.scheduled"),
-            ) {
+            let call_sends = admission.used.contains_key("send.sources")
+                || admission.used.contains_key("send.startActivity")
+                || admission.used.contains_key("send.updateActivity")
+                || admission.used.contains_key("send.endActivity");
+            match (call_sends, admission.used.contains_key("send.scheduled")) {
                 (true, true) => "SOURCES",
                 (true, false) => "CALL_SENDS",
                 (false, true) => "SCHEDULED_HTTP_SENDS",
@@ -499,6 +505,16 @@ fn emit_for(p: &Plan, terminal_surface: bool, with_images: bool) -> Result<(Stri
         }
         if terminal_surface && admission.used.contains_key("resource.exactSurface") {
             selectors.push_str(".with_terminal_surface()");
+        }
+        if admission.used.contains_key("resource.exactTime")
+            || admission.used.contains_key("resource.exactDelivery")
+            || admission.used.contains_key("resource.exactActivities")
+            || (!terminal_surface && admission.used.contains_key("resource.exactSurface"))
+            || admission.used.contains_key("send.startActivity")
+            || admission.used.contains_key("send.updateActivity")
+            || admission.used.contains_key("send.endActivity")
+        {
+            selectors.push_str(".with_host_facts()");
         }
         data = if !selectors.is_empty() {
             format!("Some(const {{ &exact_core_plan::{link}{selectors} }})")
@@ -715,6 +731,22 @@ fn style_entries(
                         (F::Corner(i), V::Em(n)) => format!("em({i}, {n})"),
                         (F::Corner(i), V::Points(n)) => format!("points({i}, {n})"),
                         (F::Corner(i), V::Percent(n)) => format!("percent({i}, {n})"),
+                        (F::Translate, V::Pair(p)) => format!("translate({p:?})"),
+                        (F::TranslatePercent, V::Pair(p)) => format!("translate_percent({p:?})"),
+                        (F::TranslateZ, V::Points(n)) => format!("translate_z({n})"),
+                        (F::Scale, V::Points(n)) => format!("scale({n})"),
+                        (F::ColorScheme, V::Fit(c)) => format!("color_scheme({c})"),
+                        (F::AccentColor, V::None) => {
+                            "accent_color(exact_core_plan::paint::AccentColor::Auto)".into()
+                        }
+                        (F::AccentColor, V::Current) => {
+                            "accent_color(exact_core_plan::paint::AccentColor::Inherit)".into()
+                        }
+                        (F::AccentColor, V::Pair(p)) => {
+                            format!(
+                                "accent_color(exact_core_plan::paint::AccentColor::Pair({p:?}))"
+                            )
+                        }
                         _ => unreachable!("a paint operand has its field's type"),
                     };
                     format!("Paint(exact_core_plan::paint::PaintOp::{constructor})")

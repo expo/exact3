@@ -529,16 +529,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         } else {
             None
         };
-        match (data, timer) {
-            (Some(a), Some(b)) => Some(if a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).is_le() {
-                a
-            } else {
-                b
-            }),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        }
+        let live_time = state
+            .live_times
+            .as_deref()
+            .and_then(|lt| lt.due())
+            .map(|at| (at, crate::Due::LiveTime));
+        [data, timer, live_time]
+            .into_iter()
+            .flatten()
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
     }
 
     /// Visit each eligible item through the cutoff. Returns `false` if the per-advance
@@ -589,6 +588,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return Ok(vec![]);
         };
         match due {
+            crate::Due::LiveTime => self.tick_live_times(),
             crate::Due::Timer(index) if const { SELECT & crate::TIMERS != 0 } => {
                 timers::step(self, index, live, cutoff)
             }

@@ -665,6 +665,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let Some(columns) = state.columns::<SELECT>() {
                 (columns.store.lines)(turn, &mut journal);
             }
+            let live_times = if let Some(lt) = state.live_times.as_deref() {
+                let (next, _) = lt.stage(turn, &mut names, state.now_ms, &lt.context)?;
+                Some(Box::new(next))
+            } else {
+                None
+            };
             let lines = once(journal);
             self.journal
                 .try_reserve(lines.len())
@@ -704,10 +710,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             };
             // Every write, reader, ticket, cancellation and writer count is staged here.
             before_settlement(turn, state)?;
-            let effects = (!commands.is_empty() || !timer_updates.is_empty()).then(|| {
+            let effects = (!commands.is_empty()
+                || !timer_updates.is_empty()
+                || live_times.is_some())
+            .then(|| {
                 Box::new(PreparedEffects {
                     commands,
                     timer_updates,
+                    live_times,
                 })
             });
             Ok((

@@ -628,6 +628,15 @@ impl CoreSession {
     }
 }
 
+/// Staged write of a live-time property or node removal within an open turn.
+#[derive(Clone, Copy, Debug)]
+pub enum TimeWrite<'a> {
+    Tag(Option<&'a str>),
+    Datetime(Option<f64>),
+    Format(Option<&'a str>),
+    Removed,
+}
+
 /// Action reads observe the committed reader for the entire callback.
 pub struct Turn<'a> {
     session: &'a mut CoreSession,
@@ -768,6 +777,54 @@ impl Turn<'_> {
         for write in &self.session.scratch.writes {
             if let Write::Property(_, scene_delta::PropertyWrite::Section(staged)) = write {
                 lines.extend(staged.refused());
+            }
+        }
+    }
+    /// Whether `id` is live and has not been removed in this open turn.
+    pub fn is_live(&self, id: SlotId) -> bool {
+        self.session.arena.contains(id) && self.session.staged_text.get(id) != Some(&REMOVED_TEXT)
+    }
+    /// Inspect staged semantic-tag, datetime, time-format, and removal writes in this turn.
+    pub fn for_each_time_write(
+        &self,
+        datetime_col: u16,
+        format_col: u16,
+        mut f: impl FnMut(SlotId, TimeWrite<'_>),
+    ) {
+        for write in &self.session.scratch.writes {
+            match write {
+                Write::Remove(id) => f(*id, TimeWrite::Removed),
+                Write::Property(
+                    id,
+                    scene_delta::PropertyWrite::String(
+                        scene_delta::StringProperty::SemanticTag,
+                        text,
+                    ),
+                ) => match text {
+                    Some(t) => t.with_str(|s| f(*id, TimeWrite::Tag(Some(s)))),
+                    None => f(*id, TimeWrite::Tag(None)),
+                },
+                Write::Property(id, scene_delta::PropertyWrite::Section(staged)) => {
+                    if let Some((col, value)) = staged.column() {
+                        if col == datetime_col {
+                            let dt = match value {
+                                Some(scene_delta::columns::Value::Float(bits)) => {
+                                    Some(f64::from_bits(*bits))
+                                }
+                                _ => None,
+                            };
+                            f(*id, TimeWrite::Datetime(dt));
+                        } else if col == format_col {
+                            match value {
+                                Some(scene_delta::columns::Value::Str(t)) => {
+                                    t.with_str(|s| f(*id, TimeWrite::Format(Some(s))));
+                                }
+                                _ => f(*id, TimeWrite::Format(None)),
+                            }
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }

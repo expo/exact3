@@ -168,6 +168,14 @@ pub trait LayoutDriver: core::any::Any {
     ) -> Result<(), CoreFault> {
         Ok(())
     }
+    /// Update or clear width/height reservation candidates (`\n`-separated) for a live text node.
+    fn set_text_reservation(
+        &mut self,
+        _id: SlotId,
+        _reservation: Option<&str>,
+    ) -> Result<(), CoreFault> {
+        Ok(())
+    }
     /// Update or clear a table cell's `colspan` (`row == false`) or `rowspan` (`row == true`).
     fn set_table_span(
         &mut self,

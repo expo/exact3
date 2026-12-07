@@ -19,6 +19,8 @@ pub(crate) struct Rows<'a, L> {
     pub(crate) viewport: bool,
     /// The terminal surface resource and completion have rows.
     pub(crate) terminal_surface: bool,
+    /// Host-owned fact resources and activity mutations have rows.
+    pub(crate) host_facts: bool,
     /// Plan declares `routes`, admitting routed commands like `openWindow` (`LLP 1212.000` D3).
     pub(crate) routed: bool,
 }
@@ -43,6 +45,29 @@ impl<L: Fn(&str) -> Option<Lower>> Rows<'_, L> {
                         && matches!(
                             key.as_str(),
                             "resource.exactSurface" | "completion.exactSurface"
+                        ))
+                    || (self.host_facts
+                        && matches!(
+                            key.as_str(),
+                            "resource.exactSurface"
+                                | "completion.exactSurface"
+                                | "resource.exactTime"
+                                | "completion.exactTime"
+                                | "resource.exactDelivery"
+                                | "completion.exactDelivery"
+                                | "resource.exactActivities"
+                                | "completion.exactActivities"
+                        ))
+                    || (self.host_facts
+                        && self.work
+                        && matches!(
+                            key.as_str(),
+                            "send.startActivity"
+                                | "completion.startActivity"
+                                | "send.updateActivity"
+                                | "completion.updateActivity"
+                                | "send.endActivity"
+                                | "completion.endActivity"
                         ))
             }
         };

@@ -160,6 +160,9 @@ pub(crate) enum PropertyWrite {
 pub(crate) trait Change {
     fn apply(&self, record: &mut Retained) -> Result<(), CoreFault>;
     fn refused(&self) -> Option<alloc::string::String>;
+    fn column(&self) -> Option<(u16, Option<&columns::Value>)> {
+        None
+    }
 }
 
 #[derive(Default)]

@@ -35,7 +35,7 @@ pub fn list_row_inset(column: Column) -> Option<f32> {
 }
 
 #[inline]
-pub(crate) fn f64_fract_is_zero(n: f64) -> bool {
+pub fn f64_fract_is_zero(n: f64) -> bool {
     #[cfg(not(exact_core_no_std))]
     {
         n.fract() == 0.0

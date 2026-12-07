@@ -288,12 +288,20 @@ fn land(
         let Some((_, due)) = session.due().filter(|(at, _)| *at <= session.now()) else {
             return Ok(());
         };
+        if matches!(due, exact_core_plan::Due::LiveTime) {
+            let from = session.core().outcomes().len();
+            session
+                .run_due()
+                .map_err(|e| refusal(e, &session.core().outcomes()[from..]))?;
+            continue;
+        }
         let (kind, name) = match due {
             exact_core_plan::Due::Then(i) => {
                 ("then", plan.action(plan.mutations[i].then.unwrap()).name)
             }
             exact_core_plan::Due::Queue(i) => ("queue", plan.mutations[i].name),
             exact_core_plan::Due::Timer(i) => ("task", plan.action(plan.timers[i].action).name),
+            exact_core_plan::Due::LiveTime => unreachable!(),
         };
         let from = session.core().outcomes().len();
         let result = session

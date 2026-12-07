@@ -650,3 +650,119 @@ pub(super) fn field(
     }
     Ok(())
 }
+
+fn extract_json_string(raw: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let after_key = raw.split_once(&needle)?.1;
+    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
+    let rest = after_colon.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                '/' => out.push('/'),
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                other => out.push(other),
+            },
+            other => out.push(other),
+        }
+    }
+    None
+}
+
+pub(super) fn record_gesture(
+    sides: &mut Sides,
+    node: u32,
+    row: &exact_core::scene_delta::TextNode,
+    style: Option<&exact_core::style_ir::ComputedStyle>,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+) {
+    let Some(columns) = row.properties.carried() else {
+        return;
+    };
+    let Some(Value::Str(raw)) = columns.get(PropId::Dataset as u16) else {
+        return;
+    };
+    let Ok(raw) = raw.try_string() else {
+        return;
+    };
+    if !raw.contains("\"exact-gesture\"") {
+        return;
+    }
+    let Some(spec) = extract_json_string(&raw, "exact-gesture") else {
+        return;
+    };
+    let mut mask = 0u32;
+    let (tx, ty) = match paint.and_then(|p| p.translate) {
+        Some([x, y]) => {
+            mask |= 1 << 0;
+            (x, y)
+        }
+        None => (0.0, 0.0),
+    };
+    let scale = match paint.and_then(|p| p.scale) {
+        Some(s) => {
+            mask |= 1 << 1;
+            s
+        }
+        None => 1.0,
+    };
+    let opacity = match paint.and_then(|p| p.opacity) {
+        Some(o) => {
+            mask |= 1 << 3;
+            o
+        }
+        None => 1.0,
+    };
+    let height = match style.map(|s| s.height) {
+        Some(exact_core::style_ir::StyleValue::Length(raw)) => {
+            mask |= 1 << 4;
+            raw as f32 / 64.0
+        }
+        Some(exact_core::style_ir::StyleValue::Points(bits)) => {
+            mask |= 1 << 4;
+            f32::from_bits(bits)
+        }
+        _ => 0.0,
+    };
+    insert(
+        sides,
+        exact_scene::Gesture::new(node, mask, tx, ty, scale, 0.0, opacity, height),
+        spec,
+    );
+}
+
+#[cfg(exact_scene_admission)]
+pub(super) fn record_colour_scope(
+    sides: &mut Sides,
+    node: u32,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+) {
+    use exact_core_plan::paint::AccentColor;
+    use exact_scene::{ColourScope, ScopeAccent, ScopeScheme};
+    let Some(paint) = paint else {
+        return;
+    };
+    let scheme = match paint.color_scheme {
+        Some(1) => ScopeScheme::Light,
+        Some(2) => ScopeScheme::Dark,
+        _ => ScopeScheme::Inherit,
+    };
+    let (accent, light, dark) = match paint.accent_color {
+        Some(AccentColor::Auto) => (ScopeAccent::Auto, 0, 0),
+        Some(AccentColor::Pair([l, d])) => (ScopeAccent::Rgba, l, d),
+        Some(AccentColor::Inherit) | None => (ScopeAccent::Inherit, 0, 0),
+    };
+    if scheme != ScopeScheme::Inherit || accent != ScopeAccent::Inherit {
+        side(
+            sides,
+            ColourScope::new(node, scheme as u32, accent as u32, light, dark),
+        );
+    }
+}

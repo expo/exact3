@@ -134,6 +134,9 @@ impl super::properties::Change for Staged {
     fn refused(&self) -> Option<String> {
         self.refused.then(|| (self.link.line)(self.column))
     }
+    fn column(&self) -> Option<(u16, Option<&Value>)> {
+        Some((self.column, self.value.as_ref()))
+    }
 }
 
 /// The entries a product with a carried column runs. A session holds no link: each write

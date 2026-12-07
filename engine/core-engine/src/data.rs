@@ -39,21 +39,21 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
         Verdict::UnknownCapability
     }
     fn issued_deadline(&self) -> Option<Deadline> {
-        if const { SELECT & exact_core_plan::TIMERS != 0 } {
+        if const { SELECT & (exact_core_plan::TIMERS | exact_core_plan::CARRIED) != 0 } {
             self.session_deadline()
         } else {
             None
         }
     }
     fn clock_due(&mut self, by_ms: Option<f64>) -> Option<Verdict> {
-        if const { SELECT & exact_core_plan::TIMERS != 0 } {
+        if const { SELECT & (exact_core_plan::TIMERS | exact_core_plan::CARRIED) != 0 } {
             self.run_clock_due(by_ms)
         } else {
             None
         }
     }
     fn live_due(&mut self, arrival_ms: f64) {
-        if const { SELECT & exact_core_plan::TIMERS != 0 } {
+        if const { SELECT & (exact_core_plan::TIMERS | exact_core_plan::CARRIED) != 0 } {
             self.run_live_due(arrival_ms);
         }
     }
@@ -226,6 +226,7 @@ where
                                 timer_refused = true;
                                 Some(self.plan.timers[i].action)
                             }
+                            exact_core_plan::Due::LiveTime => None,
                         };
                         let (reason, verdict) = refusal::Reason::delivery(action, error);
                         self.refused.push((index, reason));
@@ -480,6 +481,100 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             verdict
         };
         (verdict, writes)
+    }
+
+    /// Transactionally update host-owned facts (`exactTime`, `exactDelivery`,
+    /// `exactActivities`, `exactSurface`, and `<time datetime=...>` context) and
+    /// re-settle any observing resources or live time elements.
+    pub fn update_host_facts(
+        &mut self,
+        update: impl FnOnce(&mut exact_core_plan::host_facts::HostFacts),
+    ) -> Verdict {
+        let mut next = self
+            .host_facts
+            .as_deref()
+            .or_else(|| self.session.as_ref().and_then(|s| s.host_facts()))
+            .cloned()
+            .unwrap_or_default();
+        update(&mut next);
+        let Some(session) = self.session.as_mut() else {
+            self.host_facts = Some(Box::new(next));
+            return Verdict::Accepted;
+        };
+        match session.update_host_facts(next.clone()) {
+            Ok(changed) => {
+                self.host_facts = Some(Box::new(next));
+                if changed {
+                    self.publication.changed(false);
+                }
+                Verdict::Accepted
+            }
+            Err(_) => Verdict::CommitRefused,
+        }
+    }
+
+    /// Update or clear one `exactSurface(name)` JSON record.
+    pub fn set_surface_record(&mut self, name: &str, json: Option<&str>) -> Verdict {
+        self.update_host_facts(|facts| match json {
+            Some(text) => {
+                facts.surfaces.insert(name.into(), text.into());
+            }
+            None => {
+                facts.surfaces.remove(name);
+            }
+        })
+    }
+
+    /// Update the wall-clock origin (`exactTime`).
+    pub fn set_time(&mut self, epoch_at_zero: f64, utc_offset: f64) -> Verdict {
+        if !(epoch_at_zero.is_finite()
+            && epoch_at_zero >= 0.0
+            && utc_offset.is_finite()
+            && utc_offset.abs() <= 18.0 * 60.0)
+        {
+            return Verdict::AppRefused;
+        }
+        self.update_host_facts(|facts| {
+            facts.epoch_at_zero = epoch_at_zero;
+            facts.utc_offset = utc_offset;
+        })
+    }
+
+    /// Update locale, time zone, and launch seed (`exactTime`).
+    pub fn set_place(
+        &mut self,
+        locale: &str,
+        format_locale: &str,
+        time_zone: &str,
+        seed: f64,
+    ) -> Verdict {
+        let whole_seed = exact_core_plan::vocab::f64_fract_is_zero(seed);
+        if !(seed.is_finite() && seed >= 0.0 && whole_seed) {
+            return Verdict::AppRefused;
+        }
+        self.update_host_facts(|facts| {
+            facts.locale = locale.into();
+            facts.format_locale = format_locale.into();
+            facts.resolved_locale = locale.into();
+            facts.time_zone = time_zone.into();
+            facts.seed = seed;
+        })
+    }
+
+    /// Update delivery metadata (`exactDelivery`).
+    pub fn set_delivery(
+        &mut self,
+        delivery: exact_core_plan::host_facts::DeliveryFacts,
+    ) -> Verdict {
+        self.update_host_facts(|facts| facts.delivery = delivery)
+    }
+
+    /// Update activity linkage and live snapshot JSON (`exactActivities`).
+    pub fn set_activities(&mut self, linked: bool, json: Option<&str>) -> Verdict {
+        self.update_host_facts(|facts| {
+            facts.activities_linked = linked;
+            facts.activities_json = json.map(Into::into);
+        })
     }
 }
 

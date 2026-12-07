@@ -64,6 +64,63 @@ pub(super) fn compare_row<'a>(
                 == Some(node.style.object_fit as u32),
         );
     }
+    if reader == PaintField::Translate {
+        return Some(
+            paint([40., 20.]).and_then(|p| p.translate)
+                == node
+                    .style
+                    .mask
+                    .has(field)
+                    .then_some([node.style.translate.x, node.style.translate.y]),
+        );
+    }
+    if reader == PaintField::TranslatePercent {
+        return Some(
+            paint([40., 20.]).and_then(|p| p.translate_percent)
+                == node.style.mask.has(field).then_some([
+                    node.style.translate_percent.x,
+                    node.style.translate_percent.y,
+                ]),
+        );
+    }
+    if reader == PaintField::TranslateZ {
+        return Some(
+            paint([40., 20.]).and_then(|p| p.translate_z)
+                == node.style.mask.has(field).then_some(node.style.translate_z),
+        );
+    }
+    if reader == PaintField::Scale {
+        return Some(
+            paint([40., 20.]).and_then(|p| p.scale)
+                == node.style.mask.has(field).then_some(node.style.scale),
+        );
+    }
+    if reader == PaintField::ColorScheme {
+        return Some(
+            paint([40., 20.]).and_then(|p| p.color_scheme)
+                == node
+                    .style
+                    .mask
+                    .has(field)
+                    .then_some(node.style.color_scheme as u8),
+        );
+    }
+    if reader == PaintField::AccentColor {
+        use paint::AccentColor;
+        let present = node.style.mask.has(field);
+        let expected = match node.style.accent_color {
+            None => AccentColor::Auto,
+            Some(ColorValue::Role(id)) if exact_kernel::style::roles::is_tint_role(id) => {
+                AccentColor::Inherit
+            }
+            Some(colour) => match colour.fallback() {
+                ColorValue::Fixed(c) => AccentColor::Pair([c.0; 2]),
+                ColorValue::LightDark(l, d) => AccentColor::Pair([l.0, d.0]),
+                _ => return None,
+            },
+        };
+        return Some(paint([40., 20.]).and_then(|p| p.accent_color) == present.then_some(expected));
+    }
     if matches!(reader, PaintField::Fill | PaintField::Stroke) {
         use exact_kernel::svg::Paint as SvgPaint;
         use paint::VectorColor;

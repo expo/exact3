@@ -27,6 +27,10 @@ pub trait Book {
         &mut self,
         sample: terminal_surface::Sample,
     ) -> Option<terminal_surface::Sample>;
+    fn host_fact_rows(&self) -> &[usize];
+    fn host_facts(&self) -> Option<&host_facts::HostFacts>;
+    fn replace_host_facts(&mut self, facts: host_facts::HostFacts)
+        -> Option<host_facts::HostFacts>;
     fn due(&self) -> Option<(f64, Due)>;
     fn set_follow(&mut self, index: usize, armed: bool, now: f64);
     fn defer(&mut self, index: usize, deferred: bool) -> bool;
@@ -172,6 +176,19 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
         let surf = self.terminal_surface.as_mut()?;
         (surf.sample != sample).then(|| core::mem::replace(&mut surf.sample, sample))
     }
+    fn host_fact_rows(&self) -> &[usize] {
+        self.host_facts.as_ref().map_or(&[], |h| &h.rows)
+    }
+    fn host_facts(&self) -> Option<&host_facts::HostFacts> {
+        self.host_facts.as_ref().map(|h| &h.facts)
+    }
+    fn replace_host_facts(
+        &mut self,
+        facts: host_facts::HostFacts,
+    ) -> Option<host_facts::HostFacts> {
+        let host = self.host_facts.as_mut()?;
+        (host.facts != facts).then(|| core::mem::replace(&mut host.facts, facts))
+    }
 
     fn stand_in(&self, index: usize) -> &Value {
         &self.resources[index].placeholder
@@ -227,6 +244,12 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
                     .as_ref()
                     .filter(|s| s.rows.binary_search(&index).is_ok())
                     .and_then(|s| (s.project)(plan, self.resources[index].ty, &s.sample))
+            })
+            .or_else(|| {
+                self.host_facts
+                    .as_ref()
+                    .filter(|h| h.rows.binary_search(&index).is_ok())
+                    .and_then(|h| (h.project)(plan, &plan.resources[index], &h.facts))
             });
         self.resources[index].ask::<MEMBERS>(plan, run, scope, force, prior, sample)
     }

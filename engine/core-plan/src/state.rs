@@ -95,6 +95,7 @@ struct State {
     commands: Vec<(String, Vec<Value>)>,
     last_turn_reset: bool,
     timers: Vec<timers::TimerSlot>,
+    live_times: Option<Box<crate::live_time::LiveTimes>>,
 }
 impl State {
     fn columns<const SELECT: u32>(&self) -> Option<&'static crate::ColumnLink> {
@@ -217,10 +218,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some(&state.graph.slots[state.derives.get(id.0 as usize)?.as_ref()?.slot.0 as usize].value)
     }
     pub fn role(&self, id: SlotId) -> Option<(bool, Option<&str>)> {
-        self.mounted
+        let role = self
+            .mounted
             .names
             .role(id)
-            .or_else(|| self.core.repeated_row(id)?.text_role())
+            .or_else(|| self.core.repeated_row(id)?.text_role());
+        let has_live_time = self
+            .state
+            .as_ref()
+            .and_then(|s| s.live_times.as_deref())
+            .is_some_and(|lt| lt.has_text(id));
+        match role {
+            Some((shown, name)) => Some((shown || has_live_time, name)),
+            None if has_live_time => Some((true, None)),
+            None => None,
+        }
     }
     pub fn journal(&self) -> &[String] {
         &self.journal
@@ -687,6 +699,7 @@ impl MountedRegion {
 struct PreparedEffects {
     commands: Vec<(String, Vec<Value>)>,
     timer_updates: Vec<timers::TimerUpdate>,
+    live_times: Option<Box<crate::live_time::LiveTimes>>,
 }
 struct Prepared {
     candidate: Candidate<Value>,
@@ -722,9 +735,9 @@ fn install<const DATA: bool, const SELECT: u32>(
     }
     sites.names = prepared.names;
     journal.extend(prepared.lines);
-    let (commands, timer_updates) = match prepared.effects {
-        Some(effects) => (effects.commands, effects.timer_updates),
-        None => (Vec::new(), Vec::new()),
+    let (commands, timer_updates, live_times) = match prepared.effects {
+        Some(effects) => (effects.commands, effects.timer_updates, effects.live_times),
+        None => (Vec::new(), Vec::new(), None),
     };
     for (name, args) in commands {
         if name == "showModal" {
@@ -776,6 +789,9 @@ fn install<const DATA: bool, const SELECT: u32>(
             .as_mut()
             .expect("mounted region")
             .install_region(change);
+    }
+    if let Some(live_times) = live_times {
+        state.live_times = Some(live_times);
     }
 }
 
@@ -1122,6 +1138,19 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         location: &str,
         now_ms: f64,
     ) -> Result<Session<DATA, SELECT>, String> {
+        self.boot_with_facts(id, space, location, now_ms, None)
+    }
+
+    /// Boot the admitted plan with initial host-owned facts (`exactTime`, `exactDelivery`,
+    /// `exactActivities`, `exactSurface`, and `<time datetime=...>` wall-clock context).
+    pub fn boot_with_facts(
+        &self,
+        id: impl Into<exact_core::layout_seam::SessionInputs>,
+        space: Constraints,
+        location: &str,
+        now_ms: f64,
+        host_facts: Option<exact_core_data::host_facts::HostFacts>,
+    ) -> Result<Session<DATA, SELECT>, String> {
         let (p, links, used) = (&*self.plan, self.links, &self.used);
         launchable(now_ms, links)?;
         let inputs = id.into();
@@ -1193,7 +1222,7 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
             return Ok(session);
         }
         mount::stateful(
-            session, used, &order, marker, &layout, location, points, links,
+            session, used, &order, marker, &layout, location, points, links, host_facts,
         )
     }
 }

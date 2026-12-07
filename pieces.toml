@@ -297,6 +297,7 @@ grow = [
   [1253, "Admit HTML table layout (table, caption, thead, tbody, tfoot, tr, th, td, colspan, rowspan) in Core with Core-vs-Interim tests."],
   [582, "Add state/guards.rs two-phase boot/turn guard settlement, settled guard latch and @route_hold, whole-tab-set validation, fail-closed coercion, and land_reply/drive_due auth-fence parity (LLP 1212.001 D1-D2)."],
   [1095, "Admit NativeProps, CSS math/env(), inset-grouped list metrics, password inputs, top-layer popovers, overflow-wrap/hyphens, covered native route headers, and duo-lab/app with Core-vs-Interim tests."],
+  [1840, "Admit Canvas/WebView boxes, synchronous host-owned facts (exactTime/exactDelivery/exactActivities/exactSurface), activity mutations, gesture transforms, ColourScope, and live time elements with width reservation in Core, closing all remaining workspace admission gaps."],
 ]
 
 [[piece]]

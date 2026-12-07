@@ -193,8 +193,9 @@ pub(crate) fn open_style_supported(p: exact_core::style_ir::StylePropId) -> bool
         )
 }
 
-/// A changed border can leave the frame unchanged. Its selected scalar also belongs
-/// to the immutable host row used to decide whether to publish paint.
+/// A changed border (or gesture-target height) can leave the frame unchanged. Its
+/// selected scalar also belongs to the immutable host row used to decide whether to
+/// publish side rows.
 pub fn bind_painted_style(
     p: &Plan,
     b: &BindingsRow,
@@ -204,11 +205,16 @@ pub fn bind_painted_style(
     let property = crate::support::lookup(&key)
         .or_else(|| crate::terminal_style(&key))?
         .style()?;
-    let border = (property.border_width_side().is_some() || property.border_style_side().is_some())
-        .then_some(b.id);
+    let is_border =
+        property.border_width_side().is_some() || property.border_style_side().is_some();
+    let is_gesture_height = property == exact_core::style_ir::StylePropId::HEIGHT
+        && p.bindings.iter().any(|x| {
+            x.kind == exact_plan::BindingKind::Prop && x.id == crate::vocab::PropId::Dataset as u16
+        });
+    let tracked = (is_border || is_gesture_height).then_some((b.id, is_gesture_height));
     if let Some(table) = alternatives::<{ crate::GUARD_CALLS }>(p, b, parse) {
-        return Some(match border {
-            Some(id) => Box::new(BorderBinding(id, table)),
+        return Some(match tracked {
+            Some((id, height)) => Box::new(BorderBinding(id, height, table)),
             None => Box::new(table),
         });
     }
@@ -217,15 +223,30 @@ pub fn bind_painted_style(
         Box::new(DynamicStyle {
             binding: *b,
             parse,
-            border,
+            tracked,
         }) as Box<dyn BoundStyle>
     })
+}
+
+fn choice_scalar(d: &Declaration, height: bool) -> Result<u32, CoreFault> {
+    if height {
+        return Ok(match d {
+            Declaration::Set(StyleValue::Length(raw)) => *raw as u32,
+            Declaration::Set(StyleValue::Points(bits)) => *bits,
+            _ => u32::MAX,
+        });
+    }
+    match d {
+        Declaration::Set(v) => v.edge_scalar().ok_or(CoreFault::InvalidPlan),
+        Declaration::Clear | Declaration::Invalid(_) => Ok(u32::MAX),
+        _ => Err(CoreFault::InvalidPlan),
+    }
 }
 
 struct DynamicStyle {
     binding: BindingsRow,
     parse: StyleLink,
-    border: Option<u16>,
+    tracked: Option<(u16, bool)>,
 }
 
 impl BoundStyle for DynamicStyle {
@@ -245,12 +266,8 @@ impl BoundStyle for DynamicStyle {
         } else {
             (self.parse)(plan, &self.binding, value).ok_or(CoreFault::InvalidPlan)?
         };
-        if let Some(id) = self.border {
-            let scalar = match &d {
-                Declaration::Set(v) => v.edge_scalar().ok_or(CoreFault::InvalidPlan)?,
-                Declaration::Clear | Declaration::Invalid(_) => u32::MAX,
-                _ => return Err(CoreFault::InvalidPlan),
-            };
+        if let Some((id, height)) = self.tracked {
+            let scalar = choice_scalar(&d, height)?;
             d.publish(turn, site, field, journal, view)?;
             return turn.set_style_choice(site, id, scalar);
         }
@@ -263,6 +280,7 @@ impl BoundStyle for DynamicStyle {
 pub fn bind_border(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Box<dyn BoundStyle>> {
     Some(Box::new(BorderBinding(
         b.id,
+        false,
         alternatives::<0>(p, b, parse)?,
     )))
 }
@@ -275,11 +293,12 @@ pub fn bind_guarded_border(
 ) -> Option<Box<dyn BoundStyle>> {
     Some(Box::new(BorderBinding(
         b.id,
+        false,
         alternatives::<{ crate::GUARD_CALLS }>(p, b, parse)?,
     )))
 }
 
-struct BorderBinding(u16, Alternatives);
+struct BorderBinding(u16, bool, Alternatives);
 
 impl Alternatives {
     fn get(&self, value: &Value) -> Result<&Declaration, CoreFault> {
@@ -304,12 +323,8 @@ impl BoundStyle for BorderBinding {
         journal: &mut Vec<String>,
         view: u32,
     ) -> Result<(), CoreFault> {
-        let d = self.1.get(value)?;
-        let scalar = match d {
-            Declaration::Set(v) => v.edge_scalar().ok_or(CoreFault::InvalidPlan)?,
-            Declaration::Clear | Declaration::Invalid(_) => u32::MAX,
-            _ => return Err(CoreFault::InvalidPlan),
-        };
+        let d = self.2.get(value)?;
+        let scalar = choice_scalar(d, self.1)?;
         d.publish(turn, site, field, journal, view)?;
         turn.set_style_choice(site, self.0, scalar)
     }

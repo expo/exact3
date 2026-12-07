@@ -128,6 +128,7 @@ pub struct CoreEngine<
     is_primary_window: bool,
     viewport_points: Option<[f32; 2]>,
     insets: [i32; 4],
+    host_facts: Option<Box<exact_core_plan::host_facts::HostFacts>>,
     /// The host's body font, which the session's roots are styled at.
     body: BodyFont,
     links: Links,
@@ -381,6 +382,7 @@ where
             #[cfg(not(exact_core_no_std))]
             is_primary_window: true,
             insets: [0; 4],
+            host_facts: None,
             body: sample.1,
             links,
             measure: viewport::measure_points(host.platform),
@@ -837,7 +839,13 @@ where
         inputs.body = self.body;
         inputs.viewport_points = self.viewport_points;
         inputs.insets = self.insets;
-        let opened = self.admitted.boot(inputs, self.viewport, &canonical, 0.);
+        let opened = self.admitted.boot_with_facts(
+            inputs,
+            self.viewport,
+            &canonical,
+            0.,
+            self.host_facts.as_deref().cloned(),
+        );
         let mut session = opened.map_err(|detail| {
             let cause = Cause::Open(canonical.clone());
             self.record(cause, Verdict::CommitRefused, Vec::new());

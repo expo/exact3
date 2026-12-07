@@ -43,6 +43,13 @@ pub enum VectorColor {
     Role(u8),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccentColor {
+    Auto,
+    Inherit,
+    Pair([u32; 2]),
+}
+
 #[derive(Default)]
 pub struct PaintInputs<'a> {
     pub shadows: &'a [ShadowLayer],
@@ -60,6 +67,12 @@ pub struct PaintInputs<'a> {
     pub opacity: Option<f32>,
     pub fill: Option<VectorColor>,
     pub stroke: Option<VectorColor>,
+    pub translate: Option<[f32; 2]>,
+    pub translate_percent: Option<[f32; 2]>,
+    pub translate_z: Option<f32>,
+    pub scale: Option<f32>,
+    pub color_scheme: Option<u8>,
+    pub accent_color: Option<AccentColor>,
 }
 
 #[derive(Clone, Copy)]
@@ -246,6 +259,63 @@ impl PaintOp {
             apply: corner_percent,
         }
     }
+    pub fn translate(pair: [u32; 2]) -> Self {
+        Self {
+            field: PaintField::Translate,
+            value: PaintValue::Pair(pair),
+            apply: |out, pair, _, _| {
+                out.translate = Some([f32::from_bits(pair[0]), f32::from_bits(pair[1])]);
+            },
+        }
+    }
+    pub fn translate_percent(pair: [u32; 2]) -> Self {
+        Self {
+            field: PaintField::TranslatePercent,
+            value: PaintValue::Pair(pair),
+            apply: |out, pair, _, _| {
+                out.translate_percent = Some([f32::from_bits(pair[0]), f32::from_bits(pair[1])]);
+            },
+        }
+    }
+    pub fn translate_z(bits: u32) -> Self {
+        Self {
+            field: PaintField::TranslateZ,
+            value: PaintValue::Points(bits),
+            apply: |out, [bits, _], _, _| out.translate_z = Some(f32::from_bits(bits)),
+        }
+    }
+    pub fn scale(bits: u32) -> Self {
+        Self {
+            field: PaintField::Scale,
+            value: PaintValue::Points(bits),
+            apply: |out, [bits, _], _, _| out.scale = Some(f32::from_bits(bits)),
+        }
+    }
+    pub fn color_scheme(code: u32) -> Self {
+        Self {
+            field: PaintField::ColorScheme,
+            value: PaintValue::Fit(code),
+            apply: |out, [code, _], _, _| out.color_scheme = Some(code as u8),
+        }
+    }
+    pub fn accent_color(accent: AccentColor) -> Self {
+        let (value, apply): (PaintValue, Apply) = match accent {
+            AccentColor::Auto => (PaintValue::None, |p, _, _, _| {
+                p.accent_color = Some(AccentColor::Auto);
+            }),
+            AccentColor::Inherit => (PaintValue::Current, |p, _, _, _| {
+                p.accent_color = Some(AccentColor::Inherit);
+            }),
+            AccentColor::Pair(pair) => (PaintValue::Pair(pair), |p, pair, _, _| {
+                p.accent_color = Some(AccentColor::Pair(pair));
+            }),
+        };
+        Self {
+            field: PaintField::AccentColor,
+            value,
+            apply,
+        }
+    }
 }
 
 enum Op {
@@ -283,7 +353,13 @@ impl Op {
                     | PaintField::ZIndex
                     | PaintField::Opacity
                     | PaintField::Fill
-                    | PaintField::Stroke => 0,
+                    | PaintField::Stroke
+                    | PaintField::Translate
+                    | PaintField::TranslatePercent
+                    | PaintField::TranslateZ
+                    | PaintField::Scale
+                    | PaintField::ColorScheme
+                    | PaintField::AccentColor => 0,
                     PaintField::Border(i) | PaintField::Corner(i) if i < 4 => i,
                     _ => return None,
                 };
@@ -739,7 +815,7 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
             } else if BOUND {
                 choices::<ROWS>(p, &b, parse)
                     .map(|(choices, ops)| {
-                        if node.arm.is_some() {
+                        if node.arm.is_some() || !p.regions.is_empty() {
                             regional
                                 .get_or_insert_with(Default::default)
                                 .add(i as u32, b.id, choices, ops)

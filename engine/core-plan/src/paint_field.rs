@@ -11,6 +11,12 @@ pub enum PaintField {
     Opacity,
     Fill,
     Stroke,
+    Translate,
+    TranslatePercent,
+    TranslateZ,
+    Scale,
+    ColorScheme,
+    AccentColor,
     Border(usize),
     Corner(usize),
 }
@@ -35,6 +41,18 @@ pub fn field(name: &str) -> Option<PaintField> {
         Some(PaintField::Fill)
     } else if name == "stroke" {
         Some(PaintField::Stroke)
+    } else if name == "translate" {
+        Some(PaintField::Translate)
+    } else if name == "translate_percent" {
+        Some(PaintField::TranslatePercent)
+    } else if name == "translate_z" {
+        Some(PaintField::TranslateZ)
+    } else if name == "scale" {
+        Some(PaintField::Scale)
+    } else if name == "color_scheme" {
+        Some(PaintField::ColorScheme)
+    } else if name == "accent_color" {
+        Some(PaintField::AccentColor)
     } else if let Some(side) = name.strip_prefix("border_color_") {
         SIDES
             .iter()

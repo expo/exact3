@@ -30,6 +30,7 @@ use no_std_prelude::*;
 use std::collections::HashMap;
 
 mod book;
+pub mod host_facts;
 mod members;
 mod mutations;
 pub mod terminal_surface;
@@ -80,6 +81,7 @@ pub type DataLink = fn(
     &[usize],
     Option<(viewport::Project, [f32; 2])>,
     Option<terminal_surface::Project>,
+    Option<host_facts::Project>,
 ) -> Result<Box<dyn Book>, String>;
 pub const SOURCES: DataLink = lower::<true, true, false>;
 pub const MEMBER_SOURCES: DataLink = lower::<true, true, true>;
@@ -235,11 +237,14 @@ impl Resource {
             .map(|(i, arg)| run(arg, plan, scope).map_err(|t| t.asking(QuestionSite::Argument(i))))
             .collect::<Result<Vec<_>, _>>()?;
         arguments(&args, None)?;
+        if let Some(value) = sample {
+            if !force && held.asked.is_some() {
+                return Ok(None);
+            }
+            return Ok(Some(Question::Sample(value)));
+        }
         if !force && held.asked.as_ref() == Some(&args) {
             return Ok(None);
-        }
-        if let Some(value) = sample {
-            return Ok(Some(Question::Sample(value)));
         }
         let work = if let Some((row, fetch)) = &self.fetch {
             let request = match (fetch.request)(plan, row, &args) {
@@ -346,6 +351,7 @@ struct Data<const SENDS: bool = true, const CALLS: bool = true, const MEMBERS: b
     pub resources: Vec<Resource>,
     viewport: Option<Box<viewport::Samples>>,
     terminal_surface: Option<Box<terminal_surface::Samples>>,
+    host_facts: Option<Box<host_facts::Samples>>,
     local_slots: usize,
     failure_readers: Vec<usize>,
     mutation_by_slot: BTreeMap<exact_plan::SlotsId, usize>,
@@ -718,6 +724,7 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
     dependent_joins: &[usize],
     viewport: Option<(viewport::Project, [f32; 2])>,
     terminal_surface: Option<terminal_surface::Project>,
+    host_facts: Option<host_facts::Project>,
 ) -> Result<Box<dyn Book>, String> {
     let fetches: BTreeMap<_, _> = plan
         .fetches
@@ -726,6 +733,7 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
         .collect();
     let mut samples = None;
     let mut term_samples = None;
+    let mut host_samples = None;
     let mut resources = Vec::with_capacity(plan.resources.len());
     for (index, row) in plan.resources.iter().enumerate() {
         let name = plan.str(row.name);
@@ -751,7 +759,9 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
         };
         let sampled_viewport = source == "exactViewport";
         let sampled_surface = source == "exactSurface" && terminal_surface.is_some();
-        let sampled = sampled_viewport || sampled_surface;
+        let sampled_host =
+            !sampled_surface && host_facts.is_some() && host_facts::is_host_resource(source);
+        let sampled = sampled_viewport || sampled_surface || sampled_host;
         if sampled_viewport {
             let (project, points) = viewport.ok_or("link viewport sampling")?;
             if row.args.len != 0 || each.is_some() || project(plan, ty, points).is_none() {
@@ -780,6 +790,22 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
                     Box::new(terminal_surface::Samples {
                         rows: Vec::new(),
                         sample: initial,
+                        project,
+                    })
+                })
+                .rows
+                .push(resources.len());
+        } else if sampled_host {
+            let project = host_facts.ok_or("link host facts sampling")?;
+            let initial = host_facts::HostFacts::default();
+            if each.is_some() || project(plan, row, &initial).is_none() {
+                return Err(format!("declare the host fact fields observed by {name}"));
+            }
+            host_samples
+                .get_or_insert_with(|| {
+                    Box::new(host_facts::Samples {
+                        rows: Vec::new(),
+                        facts: initial,
                         project,
                     })
                 })
@@ -833,6 +859,7 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
     Ok(Box::new(Data::<SENDS, CALLS, MEMBERS> {
         viewport: samples,
         terminal_surface: term_samples,
+        host_facts: host_samples,
         resources,
         local_slots: plan.slots.len(),
         failure_readers,

@@ -157,6 +157,119 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         result.map(|_| true)
     }
+
+    /// Current host-owned facts held by the session's data book, when linked.
+    pub fn host_facts(&self) -> Option<&exact_core_data::host_facts::HostFacts> {
+        if DATA {
+            self.state
+                .as_ref()
+                .and_then(|s| s.data.as_ref())
+                .and_then(|d| d.host_facts())
+        } else {
+            None
+        }
+    }
+
+    /// Transactionally replace host-owned facts (`exactTime`, `exactDelivery`,
+    /// `exactActivities`, `exactSurface`) and re-settle their dependent resources
+    /// and any mounted `<time datetime=...>` elements.
+    pub fn update_host_facts(
+        &mut self,
+        next: exact_core_data::host_facts::HostFacts,
+    ) -> Result<bool, super::ActionError> {
+        let next_ctx = crate::live_time::TimeContext::from_host_facts(&next);
+        let previous = if DATA {
+            self.state
+                .as_mut()
+                .and_then(|s| s.data.as_mut())
+                .and_then(|d| d.replace_host_facts(next))
+        } else {
+            None
+        };
+        let Some(previous) = previous else {
+            return self.set_time_context(next_ctx);
+        };
+        let prev_ctx = self
+            .state
+            .as_mut()
+            .and_then(|s| s.live_times.as_mut())
+            .map(|lt| core::mem::replace(&mut lt.context, next_ctx));
+        let result = self.settle(
+            &Default::default(),
+            |_, state| {
+                Ok(super::ActionIntents {
+                    refresh: state
+                        .data
+                        .as_ref()
+                        .expect("host facts source")
+                        .host_fact_rows()
+                        .iter()
+                        .copied()
+                        .collect(),
+                    ..Default::default()
+                })
+            },
+            |_, _| Ok(()),
+        );
+        if result.is_err() {
+            if let Some(state) = self.state.as_mut() {
+                if let Some(data) = state.data.as_mut() {
+                    data.replace_host_facts(previous);
+                }
+                if let (Some(lt), Some(prev_ctx)) = (state.live_times.as_mut(), prev_ctx) {
+                    lt.context = prev_ctx;
+                }
+            }
+        }
+        result.map(|_| true)
+    }
+
+    /// Update `<time datetime=...>` wall-clock and locale context in a presentation turn.
+    pub fn set_time_context(
+        &mut self,
+        next_ctx: crate::live_time::TimeContext,
+    ) -> Result<bool, super::ActionError> {
+        let Some(state) = self.state.as_mut() else {
+            return Ok(false);
+        };
+        let Some(lt) = state.live_times.as_deref() else {
+            return Ok(false);
+        };
+        if lt.context == next_ctx {
+            return Ok(false);
+        }
+        let mut names = self.mounted.names.clone();
+        let now_ms = self.now_ms;
+        let (next_lt, mutated) = self
+            .core
+            .turn(|turn| lt.stage(turn, &mut names, now_ms, &next_ctx))
+            .map_err(super::ActionError::Core)?;
+        self.mounted.names = names;
+        state.live_times = Some(Box::new(next_lt));
+        Ok(mutated)
+    }
+
+    /// Presentation-only tick for due `<time datetime=...>` nodes.
+    pub(super) fn tick_live_times(
+        &mut self,
+    ) -> Result<Vec<exact_plan::SlotsId>, super::ActionError> {
+        let Some(state) = self.state.as_mut() else {
+            return Ok(Vec::new());
+        };
+        let Some(lt) = state.live_times.as_deref() else {
+            return Ok(Vec::new());
+        };
+        let mut names = self.mounted.names.clone();
+        let now_ms = self.now_ms;
+        let ctx = lt.context.clone();
+        let (next_lt, _) = self
+            .core
+            .turn(|turn| lt.stage(turn, &mut names, now_ms, &ctx))
+            .map_err(super::ActionError::Core)?;
+        self.mounted.names = names;
+        state.live_times = Some(Box::new(next_lt));
+        Ok(Vec::new())
+    }
     /// Freeze the reader for a host revision just taken.
     pub fn taken(
         &mut self,

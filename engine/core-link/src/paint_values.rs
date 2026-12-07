@@ -67,6 +67,42 @@ pub(super) fn parse(
             PaintOp::stroke(vc)
         });
     }
+    if f == PaintField::ColorScheme {
+        return Some(PaintOp::color_scheme(patch.color_scheme as u32));
+    }
+    if f == PaintField::AccentColor {
+        use super::super::paint::AccentColor;
+        let accent = match patch.accent_color {
+            None => AccentColor::Auto,
+            Some(ColorValue::Role(id)) if exact_kernel::style::roles::is_tint_role(id) => {
+                AccentColor::Inherit
+            }
+            Some(colour) => match colour.fallback() {
+                ColorValue::Fixed(c) => AccentColor::Pair([c.0; 2]),
+                ColorValue::LightDark(l, d) => AccentColor::Pair([l.0, d.0]),
+                _ => return None,
+            },
+        };
+        return Some(PaintOp::accent_color(accent));
+    }
+    if f == PaintField::Translate {
+        return Some(PaintOp::translate([
+            patch.translate.x.to_bits(),
+            patch.translate.y.to_bits(),
+        ]));
+    }
+    if f == PaintField::TranslatePercent {
+        return Some(PaintOp::translate_percent([
+            patch.translate_percent.x.to_bits(),
+            patch.translate_percent.y.to_bits(),
+        ]));
+    }
+    if f == PaintField::TranslateZ {
+        return Some(PaintOp::translate_z(patch.translate_z.to_bits()));
+    }
+    if f == PaintField::Scale {
+        return Some(PaintOp::scale(patch.scale.to_bits()));
+    }
     match (f, patch.get(k)) {
         (PaintField::ZIndex, _) => Some(PaintOp::z_index(patch.z_index)),
         (PaintField::Opacity, _) => Some(PaintOp::opacity(patch.opacity.clamp(0., 1.).to_bits())),

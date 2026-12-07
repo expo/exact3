@@ -33,6 +33,7 @@ pub use exact_core_data::{
 };
 pub use exact_core_eval::{untyped, ReadSite, Trap};
 mod field;
+pub mod live_time;
 mod panels;
 pub use panels::{native_bar, tabs};
 mod regions;
@@ -97,6 +98,7 @@ impl IntoPlan for &Plan {
 pub struct SourceLinks {
     viewport: Option<exact_core_data::viewport::Project>,
     terminal_surface: Option<exact_core_data::terminal_surface::Project>,
+    host_facts: Option<exact_core_data::host_facts::Project>,
     members: bool,
     lower: exact_core_data::DataLink,
     sends: bool,
@@ -122,6 +124,15 @@ impl SourceLinks {
         }
     }
 
+    /// Select synchronous host-owned fact resources (`exactTime`, `exactDelivery`,
+    /// `exactActivities`, `exactSurface`) and activity mutations.
+    pub const fn with_host_facts(&self) -> Self {
+        Self {
+            host_facts: Some(exact_core_data::host_facts::project),
+            ..*self
+        }
+    }
+
     /// Select member reconciliation only for a product that declares a family.
     pub const fn with_members(&self) -> Self {
         Self {
@@ -142,6 +153,7 @@ impl SourceLinks {
 pub const READS: &SourceLinks = &SourceLinks {
     viewport: None,
     terminal_surface: None,
+    host_facts: None,
     members: false,
     lower: exact_core_data::READS,
     sends: false,
@@ -151,6 +163,7 @@ pub const READS: &SourceLinks = &SourceLinks {
 pub const CALL_SENDS: &SourceLinks = &SourceLinks {
     viewport: None,
     terminal_surface: None,
+    host_facts: None,
     members: false,
     lower: exact_core_data::SOURCES,
     sends: true,
@@ -160,6 +173,7 @@ pub const CALL_SENDS: &SourceLinks = &SourceLinks {
 pub const HTTP_SENDS: &SourceLinks = &SourceLinks {
     viewport: None,
     terminal_surface: None,
+    host_facts: None,
     members: false,
     lower: exact_core_data::HTTP_SENDS,
     sends: true,
@@ -233,6 +247,7 @@ pub type Repeated<'a> = dyn Fn(
     + 'a;
 use columns::rule_of;
 pub use columns::{carried_kind, needs_columns, ColumnLink, COLUMNS};
+pub use exact_core_data::host_facts;
 pub use exact_core_data::terminal_surface;
 /// A theme's fixed colour entry by name; a product whose plan has no theme names none.
 #[derive(Clone, Copy)]
@@ -680,6 +695,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     let sources = DATA.then(|| Sources::new(p));
     let viewport = links.data.and_then(|data| data.viewport);
     let terminal_surface = links.data.and_then(|data| data.terminal_surface);
+    let host_facts = links.data.and_then(|data| data.host_facts);
     let mut rows = Rows {
         admission: &mut a,
         lookup: &lookup,
@@ -687,6 +703,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         work: DATA,
         viewport: DATA && viewport.is_some(),
         terminal_surface: DATA && terminal_surface.is_some(),
+        host_facts: DATA && host_facts.is_some(),
         routed: p.router.is_some(),
     };
     let mut mapped = |key: String, n| rows.count(key, n);
@@ -723,7 +740,10 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             };
             let sampled_viewport = viewport.is_some() && p.str(r.source) == "exactViewport";
             let sampled_surface = terminal_surface.is_some() && p.str(r.source) == "exactSurface";
-            let sampled = sampled_viewport || sampled_surface;
+            let sampled_host = !sampled_surface
+                && host_facts.is_some()
+                && exact_core_data::host_facts::is_host_resource(p.str(r.source));
+            let sampled = sampled_viewport || sampled_surface || sampled_host;
             if sampled_viewport
                 && (r.args.len != 0
                     || r.each.len != 0
@@ -735,6 +755,15 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             }
             if sampled_surface && !terminal::surface_fields_ok(p, r, terminal_surface) {
                 mapped("resources.terminal-surface-fields".into(), 1);
+            }
+            if sampled_host
+                && host_facts
+                    .and_then(|project| {
+                        project(p, r, &exact_core_data::host_facts::HostFacts::default())
+                    })
+                    .is_none()
+            {
+                mapped("resources.host-fact-fields".into(), 1);
             }
             if signature
                 .is_some_and(|s| (!sampled && Some(s.ty) != answer) || s.params.len != r.args.len)
@@ -1190,8 +1219,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     && match rule.and_then(Lower::style) {
                         Some(P::COLOR) => !style_selection::plain_button_colour(p, i as u32, &n),
                         Some(
-                            P::FONT_SIZE
-                            | P::WEIGHT
+                            P::WEIGHT
                             | P::TEXT_ALIGN
                             | P::DIRECTION
                             | P::LINE_HEIGHT

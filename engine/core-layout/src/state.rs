@@ -41,6 +41,8 @@ impl CoreLayoutDriver {
             captions_before,
             intrinsic,
             intrinsic_before,
+            reservations,
+            reservations_before,
             viewport_space,
             viewport_space_before,
             safe_area: _,
@@ -117,9 +119,10 @@ impl CoreLayoutDriver {
         );
         let _ = writeln!(
             out,
-            "captions {captions:?} kept {} intrinsic {intrinsic:?} kept {} viewport {viewport_space:?} kept {} tables {tables:?} kept {} styles kept {}",
+            "captions {captions:?} kept {} intrinsic {intrinsic:?} kept {} reservations {reservations:?} kept {} viewport {viewport_space:?} kept {} tables {tables:?} kept {} styles kept {}",
             captions_before.is_some(),
             intrinsic_before.is_some(),
+            reservations_before.is_some(),
             viewport_space_before.is_some(),
             tables_before.is_some(),
             styled_before.is_some()

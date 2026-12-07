@@ -308,10 +308,12 @@ pub enum LayoutKind {
     TableCell,
     /// A top-layer popover laid out out-of-flow in its own viewport containing block (`fit-content`).
     Popover,
+    WebView,
+    Canvas,
 }
 impl LayoutKind {
     /// Every kind a plan or a wire can mount, in wire order.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 25] = [
         Self::Container,
         Self::Text,
         Self::Field,
@@ -335,6 +337,8 @@ impl LayoutKind {
         Self::TableRow,
         Self::TableCell,
         Self::Popover,
+        Self::WebView,
+        Self::Canvas,
     ];
     pub fn is_top_layer(self) -> bool {
         matches!(self, Self::Dialog | Self::Popover)
@@ -360,7 +364,11 @@ impl LayoutKind {
     }
     /// Whether boxes of this kind cannot hold layout children.
     pub fn is_leaf(self) -> bool {
-        self.is_text() || matches!(self, Self::Progress | Self::ProgressBar | Self::Image)
+        self.is_text()
+            || matches!(
+                self,
+                Self::Progress | Self::ProgressBar | Self::Image | Self::WebView
+            )
     }
     pub(crate) fn wire(n: u32) -> Option<Self> {
         Self::ALL.get(n as usize).copied()
@@ -978,7 +986,11 @@ impl LayoutSeam {
         if let Some(d) = driver.as_mut() {
             let mut next = before;
             while let Some(b) = next {
-                if self.rows.get(b).is_some_and(|r| r.kind.is_top_layer()) {
+                if self
+                    .rows
+                    .get(b)
+                    .is_some_and(|r| r.kind.is_top_layer() || r.kind == LayoutKind::Metadata)
+                {
                     next = self.rows.get(b).and_then(|r| r.next);
                 } else {
                     break;

@@ -235,6 +235,26 @@ impl Turn<'_> {
             Ok(())
         })
     }
+    /// Update or clear `\n`-separated measurement reservation candidates on a text node.
+    pub fn set_text_reservation(
+        &mut self,
+        id: SlotId,
+        reservation: Option<&str>,
+    ) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let Some(row) = s.layout.rows.get(id) else {
+                return Ok(());
+            };
+            if !matches!(row.kind, LayoutKind::Text | LayoutKind::AbsentText) {
+                return Ok(());
+            }
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_text_reservation(id, reservation)?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
     /// Set an SVG node's viewBox natural ratio when `id` is an `Svg` box; no-op on other kinds.
     pub fn set_svg_view_box(
         &mut self,

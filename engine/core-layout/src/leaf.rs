@@ -19,6 +19,7 @@ use exact_layout::*;
 pub(crate) struct CoreLeaf {
     kind: LayoutKind,
     text: DriverText,
+    reservation: Option<Rc<str>>,
     font: FontSize,
     natural: Option<(f32, f32)>,
     measurer: Rc<RefCell<TextSource>>,
@@ -39,12 +40,13 @@ impl CoreLeaf {
         measurer: Rc<RefCell<TextSource>>,
         asked: Rc<Cell<u64>>,
     ) -> Self {
-        Self::with_natural(kind, text, font, None, measurer, asked)
+        Self::with_natural(kind, text, None, font, None, measurer, asked)
     }
 
     pub(crate) fn with_natural(
         kind: LayoutKind,
         text: DriverText,
+        reservation: Option<Rc<str>>,
         font: FontSize,
         natural: Option<(f32, f32)>,
         measurer: Rc<RefCell<TextSource>>,
@@ -53,6 +55,7 @@ impl CoreLeaf {
         Self {
             kind,
             text,
+            reservation,
             font,
             natural,
             measurer,
@@ -61,6 +64,36 @@ impl CoreLeaf {
             intrinsic: Cell::new(None),
             first_line: Rc::default(),
         }
+    }
+
+    fn reservation_bounds(
+        &self,
+        measurer: &TextSource,
+        font: MeasureFont<'_>,
+    ) -> Result<Option<(i32, i32)>, LeafFailure> {
+        let Some(res) = self.reservation.as_deref() else {
+            return Ok(None);
+        };
+        let mut max_w = 0i32;
+        let mut max_h = 0i32;
+        for line in res.lines() {
+            let (mut cand, pts) = measurer
+                .unwrapped(line, font, i32::MAX)
+                .map_err(|_| LeafFailure::InvalidReply)?;
+            if let Some(p) = pts {
+                if p[0] >= 0. {
+                    if let Ok(u) = LayoutUnit::from_f64(f64::from(p[0]), Rounding::Ceil) {
+                        cand.width = cand.width.max(u.raw());
+                    }
+                }
+            }
+            if cand.width < 0 || cand.height < 0 {
+                return Err(LeafFailure::InvalidReply);
+            }
+            max_w = max_w.max(cand.width);
+            max_h = max_h.max(cand.height);
+        }
+        Ok(Some((max_w, max_h)))
     }
 
     fn measure_with(
@@ -122,7 +155,7 @@ impl CoreLeaf {
                 };
                 return Ok(m);
             }
-            LayoutKind::Svg => {
+            LayoutKind::Svg | LayoutKind::WebView => {
                 let iw = u(300 * 64);
                 let ih = u(150 * 64);
                 let mut m = LeafMetrics::fixed([known[0].unwrap_or(iw), known[1].unwrap_or(ih)]);
@@ -242,11 +275,14 @@ impl CoreLeaf {
                 // and that allowance, and the box keeps the offered width.
                 // The hostless grid answers from the text's retained summary.
                 let offer = w.raw().saturating_add(1);
-                let m = self
+                let mut m = self
                     .text
                     .measure(&measurer, font, offer)
                     .unwrap_or_else(|| measurer.receipt(&self.text, font, offer).map(|r| r.0))
                     .map_err(|_| LeafFailure::InvalidReply)?;
+                if let Some((_, res_h)) = self.reservation_bounds(&measurer, font)? {
+                    m.height = m.height.max(res_h);
+                }
                 if m.width < 0 || m.height < 0 || m.baseline < 0 || m.baseline > m.height {
                     return Err(LeafFailure::InvalidReply);
                 }
@@ -288,9 +324,15 @@ impl CoreLeaf {
                     }
                 }
             }
-            let min = summary(0)
+            let mut min = summary(0)
                 .unwrap_or_else(|| measurer.min_content(&self.text, font))
                 .map_err(|_| LeafFailure::InvalidReply)?;
+            if let Some((res_w, res_h)) = self.reservation_bounds(&measurer, font)? {
+                nat.width = nat.width.max(res_w);
+                nat.height = nat.height.max(res_h);
+                min.width = min.width.max(res_w);
+                min.height = min.height.max(res_h);
+            }
             if nat.width < 0
                 || nat.height < 0
                 || nat.baseline < 0
@@ -322,7 +364,10 @@ impl CoreLeaf {
 
 impl MeasureLeaf for CoreLeaf {
     fn natural_block_is_final(&self) -> bool {
-        !matches!(self.kind, LayoutKind::Image | LayoutKind::Svg)
+        !matches!(
+            self.kind,
+            LayoutKind::Image | LayoutKind::Svg | LayoutKind::WebView
+        )
     }
 
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
@@ -345,19 +390,23 @@ impl super::CoreLayoutDriver {
                     | LayoutKind::ProgressBar
                     | LayoutKind::Image
                     | LayoutKind::Svg
+                    | LayoutKind::WebView
             )
     }
 
     pub(crate) fn make_leaf(
         &self,
+        id: SlotId,
         kind: LayoutKind,
         style: &ComputedStyle,
         text: &DriverText,
-        natural: Option<(f32, f32)>,
     ) -> (Rc<dyn MeasureLeaf>, Rc<Cell<i32>>) {
+        let natural = self.intrinsic.get(&id).copied();
+        let reservation = self.reservations.get(&id).cloned();
         let leaf = CoreLeaf::with_natural(
             kind,
             text.clone(),
+            reservation,
             font_size(kind, style),
             natural,
             self.measurer.clone(),
@@ -378,6 +427,59 @@ impl super::CoreLayoutDriver {
             }
             self.intrinsic.remove(&id);
         }
+    }
+
+    pub(crate) fn clear_reservation(&mut self, id: SlotId) {
+        if self.reservations.contains_key(&id) {
+            if self.txn_active && self.reservations_before.is_none() {
+                self.reservations_before = Some(self.reservations.clone());
+            }
+            self.reservations.remove(&id);
+        }
+    }
+
+    pub(crate) fn set_leaf_reservation(
+        &mut self,
+        id: SlotId,
+        reservation: Option<&str>,
+    ) -> Result<(), CoreFault> {
+        let Some(meta) = self.nodes.find(&super::slot_key(id)) else {
+            return Ok(());
+        };
+        let kind = meta.kind;
+        if !matches!(kind, LayoutKind::Text | LayoutKind::AbsentText) {
+            return Ok(());
+        }
+        if self.reservations.get(&id).map(|s| s.as_ref()) == reservation {
+            return Ok(());
+        }
+        let rebuild = if !meta.is_caption {
+            let key = meta.key.ok_or(CoreFault::StaleSlot)?;
+            Some((key, meta.style.clone(), meta.text.clone()))
+        } else {
+            None
+        };
+        if self.txn_active && self.reservations_before.is_none() {
+            self.reservations_before = Some(self.reservations.clone());
+        }
+        match reservation {
+            Some(text) => {
+                self.reservations.insert(id, Rc::from(text));
+            }
+            None => {
+                self.reservations.remove(&id);
+            }
+        }
+        if let Some((key, style, text)) = rebuild {
+            let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
+            self.job.txn_set_leaf(key, Some(leaf));
+            self.nodes
+                .find_mut(&super::slot_key(id))
+                .unwrap()
+                .first_line = Some(cell);
+            self.releafed.push(id);
+        }
+        Ok(())
     }
 
     pub(crate) fn set_image_intrinsic(
@@ -418,7 +520,7 @@ impl super::CoreLayoutDriver {
             }
         }
         if let Some((key, style, text)) = rebuild {
-            let (leaf, cell) = self.make_leaf(kind, &style, &text, size);
+            let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
             self.job.txn_set_leaf(key, Some(leaf));
             self.nodes
                 .find_mut(&super::slot_key(id))

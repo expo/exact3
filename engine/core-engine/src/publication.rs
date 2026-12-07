@@ -784,10 +784,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
         }
-        if let Some(style) = (SELECT & exact_core_plan::STYLED != 0)
+        let computed_style = (SELECT & exact_core_plan::STYLED != 0)
             .then(|| core.computed_style(row.id))
-            .flatten()
-        {
+            .flatten();
+        if let Some(style) = computed_style.as_ref() {
             let symbol = cfg!(exact_canvas_images)
                 && row
                     .properties
@@ -802,7 +802,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 sides,
                 node,
                 extended.map_or_else(Default::default, |e| e.border),
-                &style,
+                style,
                 paint.as_ref(),
                 matches!(kind, Kind::Text | Kind::Field),
                 symbol,
@@ -810,6 +810,18 @@ impl<const SELECT: u32> Sites<SELECT> {
                 side(sides, paint);
             }
         }
+        #[cfg(exact_native)]
+        if SELECT & exact_core_plan::CARRIED != 0 {
+            crate::native::record_gesture(
+                sides,
+                node,
+                row,
+                computed_style.as_deref(),
+                paint.as_ref(),
+            );
+        }
+        #[cfg(all(exact_native, exact_scene_admission))]
+        crate::native::record_colour_scope(sides, node, paint.as_ref());
         #[cfg(exact_canvas_images)]
         let tinted = kind == Kind::Image && paint.as_ref().is_some_and(|p| p.tint.is_some());
         #[cfg(not(exact_canvas_images))]
@@ -819,7 +831,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             && site.node_type == NodeType::Control as u8
             && crate::carried::button_policy(&row.properties);
         if let Some((positioned, policy)) = row.paint_position_for(
-            tinted || button,
+            tinted || button || kind == Kind::Canvas,
             SELECT & exact_core_plan::PROPERTY_WORDS != 0,
         ) {
             let rank = i64::from(positioned || policy);

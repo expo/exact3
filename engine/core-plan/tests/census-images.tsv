@@ -4,25 +4,25 @@ fixtures	16
 plan	apple-alerts	app	0	0
 plan	apple-appearance	app	0	0
 plan	apple-fields	app	0	0
-plan	apple-gestures	app	8	12	handlers.event.detentrelease=1 handlers.event.swipeleft=2 handlers.event.swiperight=1 handlers.event.transformrelease=1 style.scale=1 style.translate=2 style.translate_percent=2 style.translate_z=2
+plan	apple-gestures	app	0	0
 plan	apple-images	app	0	0
 plan	apple-list	app	0	0
 plan	apple-navigation	app	0	0
 plan	apple-tabs	app	0	0
 plan	apple-text	app	0	0
 plan	apple-vectors	app	0	0
-plan	caltrain	app	23	81	completion.endActivity=2 completion.exactActivities=1 completion.exactDelivery=1 completion.exactTime=1 completion.startActivity=2 completion.updateActivity=1 node.Canvas=7 node.Head=1 node.WebView=2 nodes.surface=7 regions.arm-shape=1 resource.exactActivities=1 resource.exactDelivery=1 resource.exactTime=1 send.endActivity=2 send.startActivity=2 send.updateActivity=1 style-binding.control-inheritance=1 style.accent_color=1 style.color_scheme=3 surfaces.mode.positional=7 table.surface_args=28 table.surfaces=7
-plan	caltrain	departure	3	12	header.snapshot_entry=1 table.activity_slots=8 value.prop.datetime=3
-plan	caltrain	next-trains	3	5	header.snapshot_entry=1 header.snapshot_refresh=1 value.prop.datetime=3
-plan	caltrain	service-alert	3	11	header.snapshot_entry=1 table.activity_slots=8 value.prop.datetime=2
-plan	caltrain	watch	3	4	completion.exactTime=1 resource.exactTime=1 value.prop.datetime=2
-plan	chronobounce	app	7	7	completion.exactSurface=1 node.Canvas=1 nodes.surface=1 regions.container=1 resource.exactSurface=1 surfaces.mode.named=1 table.surfaces=1
+plan	caltrain	app	1	1	node.Head=1
+plan	caltrain	departure	0	0
+plan	caltrain	next-trains	0	0
+plan	caltrain	service-alert	0	0
+plan	caltrain	watch	0	0
+plan	chronobounce	app	0	0
 plan	duo-lab	app	0	0
 plan	forma-starter	app	0	0
 plan	hello	app	0	0
 plan	navigation-forms	app	0	0
 plan	notes	app	0	0
-plan	plant-life	app	7	7	completion.exactSurface=1 node.Canvas=1 nodes.surface=1 regions.container=1 resource.exactSurface=1 surfaces.mode.named=1 table.surfaces=1
+plan	plant-life	app	0	0
 plan	product-tabs	app	0	0
 plan	shop	app	0	0
 plan	studio	app	0	0
@@ -97,7 +97,7 @@ plan	web-fixture/wprops	nested.contract	0	0
 plan	web-fixture/wprops	state.contract	0	0
 plan	web-fixture/wprops	symbols-live.contract	0	0
 plan	web-fixture/wprops	tint.contract	0	0
-app	caltrain	27	113	completion.endActivity=2 completion.exactActivities=1 completion.exactDelivery=1 completion.exactTime=2 completion.startActivity=2 completion.updateActivity=1 header.snapshot_entry=3 header.snapshot_refresh=1 node.Canvas=7 node.Head=1 node.WebView=2 nodes.surface=7 regions.arm-shape=1 resource.exactActivities=1 resource.exactDelivery=1 resource.exactTime=2 send.endActivity=2 send.startActivity=2 send.updateActivity=1 style-binding.control-inheritance=1 style.accent_color=1 style.color_scheme=3 surfaces.mode.positional=7 table.activity_slots=16 table.surface_args=28 table.surfaces=7 value.prop.datetime=10
+app	caltrain	1	1	node.Head=1
 app	studio	0	0
 app	web-fixture/events	0	0
 app	web-fixture/nodes	0	0
@@ -310,8 +310,7 @@ used	prop.value	60
 used	prop.viewBox	23
 used	prop.viewportFit	5
 used	prop.virtualized	10
-used	regions.arm-shape	2
-used	regions.container	2
+used	regions.arm-shape	1
 used	regions.kind.each	179
 used	regions.kind.match	29
 used	regions.kind.when	390
@@ -390,7 +389,6 @@ used	stdlib.toString	818
 used	stdlib.toUpperCase	1
 used	stdlib.top	75
 used	stdlib.trim	8
-used	style-binding.control-inheritance	1
 used	style-binding.implied	4200
 used	style.accent_color	1
 used	style.align_items	190
@@ -536,46 +534,8 @@ used	types.kind.number	75
 used	types.kind.option	48
 used	types.kind.record	370
 used	types.kind.string	86
-used	value.prop.datetime	10
 used	value.prop.href	1
-missing	node.Canvas	3	9
-missing	nodes.surface	3	9
-missing	table.surfaces	3	9
 missing	node.Head	2	9
-missing	completion.exactSurface	2	2
-missing	regions.arm-shape	2	2
-missing	regions.container	2	2
-missing	resource.exactSurface	2	2
-missing	surfaces.mode.named	2	2
-missing	table.surface_args	1	28
-missing	table.activity_slots	1	16
-missing	value.prop.datetime	1	10
 missing	prop.headTitle	1	8
-missing	surfaces.mode.positional	1	7
-missing	header.snapshot_entry	1	3
-missing	style.color_scheme	1	3
-missing	completion.endActivity	1	2
-missing	completion.exactTime	1	2
-missing	completion.startActivity	1	2
-missing	handlers.event.swipeleft	1	2
-missing	node.WebView	1	2
-missing	resource.exactTime	1	2
-missing	send.endActivity	1	2
-missing	send.startActivity	1	2
-missing	style.translate	1	2
-missing	style.translate_percent	1	2
-missing	style.translate_z	1	2
-missing	completion.exactActivities	1	1
-missing	completion.exactDelivery	1	1
-missing	completion.updateActivity	1	1
-missing	handlers.event.detentrelease	1	1
-missing	handlers.event.swiperight	1	1
-missing	handlers.event.transformrelease	1	1
-missing	header.snapshot_refresh	1	1
-missing	resource.exactActivities	1	1
-missing	resource.exactDelivery	1	1
-missing	send.updateActivity	1	1
-missing	style-binding.control-inheritance	1	1
-missing	style.accent_color	1	1
-missing	style.scale	1	1
+missing	regions.arm-shape	1	1
 missing	value.prop.href	1	1

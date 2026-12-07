@@ -5,6 +5,7 @@ use super::*;
 use crate::vocab::no_std_prelude::*;
 
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     mut session: Session<DATA, SELECT>,
     used: &crate::Counts,
@@ -14,6 +15,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     location: &str,
     points: [f32; 2],
     links: crate::Links,
+    host_facts: Option<exact_core_data::host_facts::HostFacts>,
 ) -> Result<Session<DATA, SELECT>, String> {
     let plan = session.plan.clone();
     let p = &*plan;
@@ -77,10 +79,21 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
                 &dependent_joins,
                 links.data.and_then(|d| d.viewport).map(|p| (p, points)),
                 links.data.and_then(|d| d.terminal_surface),
+                links.data.and_then(|d| d.host_facts),
             )?)
         },
+        live_times: used.contains_key("prop.datetime").then(|| {
+            let mut lt = crate::live_time::LiveTimes::default();
+            if let Some(ref facts) = host_facts {
+                lt.context = crate::live_time::TimeContext::from_host_facts(facts);
+            }
+            Box::new(lt)
+        }),
         ..State::default()
     };
+    if let (true, Some(facts), Some(data)) = (DATA, host_facts, state.data.as_mut()) {
+        data.replace_host_facts(facts);
+    }
     let changes = BTreeMap::new();
     for (i, row) in p.derives.iter().enumerate().filter(|(_, r)| r.unsettled) {
         state
@@ -626,7 +639,13 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
         if let Some(columns) = links.selected_columns::<SELECT>() {
             (columns.store.lines)(turn, &mut journal);
         }
-        if DATA {
+        let live_times = if let Some(lt) = state.live_times.as_deref() {
+            let (next, _) = lt.stage(turn, &mut mounted.names, state.now_ms, &lt.context)?;
+            Some(Box::new(next))
+        } else {
+            None
+        };
+        let work = if DATA {
             state
                 .data
                 .as_mut()
@@ -635,17 +654,21 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
                         data::root_reads(&state.graph, None, i)
                     })
                 })
-                .transpose()
+                .transpose()?
         } else {
-            Ok(None)
-        }
+            None
+        };
+        Ok((work, live_times))
     };
     let baked = session.styles.as_ref().and_then(|s| s.values());
-    let work = core
+    let (work, live_times) = core
         .turn(|turn| turn.with_baked_styles(baked, publish))
         .map_err(|verdict| {
             boot_trap.map_or_else(|| crate::boot_refused(verdict), |trap| trap.message(p))
         })?;
+    if let Some(live_times) = live_times {
+        state.live_times = Some(live_times);
+    }
     if let (true, Some(work)) = (DATA, work) {
         state
             .data

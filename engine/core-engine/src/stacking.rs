@@ -29,6 +29,8 @@ pub(super) fn can_change(plan: &exact_plan::Plan, site: Site) -> bool {
                     S::ZIndex,
                     S::Opacity,
                     S::TintColor,
+                    S::Translate,
+                    S::Scale,
                 ]
                 .iter()
                 .any(|&p| p as u16 == b.id),
@@ -83,8 +85,13 @@ impl Inputs {
             || paint
                 .as_ref()
                 .and_then(|p| p.opacity)
-                .is_some_and(|v| v < 1.);
-        let host_policy = button || kind == Some(NodeType::Image) && (tint || symbol);
+                .is_some_and(|v| v < 1.)
+            || paint
+                .as_ref()
+                .is_some_and(|p| p.translate.is_some() || p.scale.is_some());
+        let host_policy = button
+            || kind == Some(NodeType::Canvas)
+            || kind == Some(NodeType::Image) && (tint || symbol);
         let outside = kind.is_some_and(|kind| kind.is_metadata() || kind.is_svg_element())
             || row
                 .properties

@@ -98,6 +98,8 @@ fn terminal_kind(kind: LayoutKind) -> LayoutKind {
         | LayoutKind::Image
         | LayoutKind::Dialog
         | LayoutKind::Popover
+        | LayoutKind::WebView
+        | LayoutKind::Canvas
         | LayoutKind::Svg => LayoutKind::Container,
         other => other,
     }
@@ -190,6 +192,13 @@ impl LayoutDriver for TerminalLayoutDriver {
         span: Option<u32>,
     ) -> Result<(), CoreFault> {
         self.0.set_table_span(id, row, span)
+    }
+    fn set_text_reservation(
+        &mut self,
+        id: SlotId,
+        reservation: Option<&str>,
+    ) -> Result<(), CoreFault> {
+        self.0.set_text_reservation(id, reservation)
     }
     fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault> {
         self.0.constrain_root(id, space)

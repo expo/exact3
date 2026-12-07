@@ -42,6 +42,7 @@ pub enum Due {
     Then(usize),
     Queue(usize),
     Timer(usize),
+    LiveTime,
 }
 
 /// Only the host-send root includes the call encoder in a product.

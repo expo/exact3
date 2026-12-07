@@ -49,9 +49,6 @@ pub(super) fn inspect(p: &Plan, n: &NodesRow, missing: &mut impl FnMut(String, u
                     .map(|id| p.binding(id))
                     .find(|b| b.kind == BindingKind::Prop && b.id == id as u16)
             };
-            if word == "time" && prop(PropId::Datetime).is_some() {
-                missing("value.prop.datetime".into(), 1);
-            }
             if word == "textarea" && n.node_type == NodeType::TextInput as u8 {
                 if let Some(rows) = prop(PropId::Rows) {
                     let ordinary = |v: exact_plan::Value| !matches!(v, exact_plan::Value::Number(n) if crate::vocab::f64_fract_is_zero(n) && n > 0. && n != 2.);

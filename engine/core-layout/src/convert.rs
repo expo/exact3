@@ -89,7 +89,7 @@ impl CoreLayoutDriver {
             mode: WritingMode::HorizontalTb,
         };
         let (ar_auto, ar_pair) = style.aspect_ratio();
-        let aspect_ratio = ar_pair.and_then(|[w, h]| {
+        let mut aspect_ratio = ar_pair.and_then(|[w, h]| {
             let r = w / h;
             (w > 0. && h > 0. && r.is_finite() && r > 0.).then(|| AspectRatio::new(w, h))
         });
@@ -98,11 +98,24 @@ impl CoreLayoutDriver {
             LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::ProgressBar => {
                 LeafSizing::BlockText
             }
-            LayoutKind::Image | LayoutKind::Svg => LeafSizing::Replaced {
+            LayoutKind::Image | LayoutKind::Svg | LayoutKind::WebView => LeafSizing::Replaced {
                 ratio_from_host: ar_auto || aspect_ratio.is_none(),
             },
             _ => LeafSizing::Intrinsic,
         };
+        let mut size = [
+            self.box_length(style.width, false, LengthValue::Auto)?,
+            self.box_length(style.height, false, LengthValue::Auto)?,
+        ];
+        if kind == LayoutKind::Canvas {
+            let auto_w = matches!(size[0], LengthValue::Auto);
+            let auto_h = matches!(size[1], LengthValue::Auto);
+            if auto_w && auto_h {
+                size = [LengthValue::Px(300.0), LengthValue::Px(150.0)];
+            } else if (auto_w || auto_h) && aspect_ratio.is_none() {
+                aspect_ratio = Some(AspectRatio::new(2.0, 1.0));
+            }
+        }
         let mut out = BoxStyle {
             display,
             position,
@@ -116,10 +129,7 @@ impl CoreLayoutDriver {
                     self.box_length(style.insets[3], true, LengthValue::Auto)?,
                 ]
             },
-            size: [
-                self.box_length(style.width, false, LengthValue::Auto)?,
-                self.box_length(style.height, false, LengthValue::Auto)?,
-            ],
+            size,
             min_size: [
                 self.box_length(style.limits[0][0], false, LengthValue::Auto)?,
                 self.box_length(style.limits[0][1], false, LengthValue::Auto)?,
