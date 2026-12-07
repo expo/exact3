@@ -509,6 +509,7 @@ dependencies = [
  "exact-game-hosted",
  "exact-game-input",
  "exact-game-mount",
+ "exact-game-plant-life",
  "exact-game-render-core",
  "exact-game-session",
  "exact-gpu-bake",

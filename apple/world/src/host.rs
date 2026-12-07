@@ -15,10 +15,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub const SURFACE: SurfaceId = SurfaceId(1);
 
 /// Capabilities requested of `MetalDevice` and `MetalFrameExecutor`:
-/// `exact-game-render-core` draws instanced runs from a nonzero first instance
-/// (LLP 1221.000 D4.2).
+/// physical Apple GPUs (macOS and iOS 16+ devices) grant `BASE_INSTANCE` for
+/// `exact-game-render-core` instanced runs; Xcode's iOS Simulator GPU exposes
+/// Apple1/Apple2 only and refuses `BASE_INSTANCE` (LLP 1221.000 D4.2).
+#[cfg(not(target_abi = "sim"))]
 pub const CAPABILITIES: exact_gpu_device::Capabilities =
     exact_gpu_device::Capabilities::BASE_INSTANCE;
+#[cfg(target_abi = "sim")]
+pub const CAPABILITIES: exact_gpu_device::Capabilities = exact_gpu_device::Capabilities(0);
 
 /// Window token handed from the host thread to `exact-game-mount` on the frame thread.
 pub enum AppleWindow {
