@@ -21,8 +21,7 @@ impl Layout {
         }
     }
 
-    #[cold]
-    #[inline(never)]
+    #[inline]
     pub(super) fn ask_place(
         &mut self,
         ctx: &StepContext<'_>,
@@ -41,13 +40,21 @@ impl Layout {
             && item.axis == 0
             && measured_auto
             && item.stretched(&self.c, line_cross) == item.natural;
+        let stretch = (item.stretch && !unchanged_ratio_size).then_some((
+            line_cross,
+            if measured_auto {
+                true
+            } else {
+                self.c.definite[b]
+            },
+        ));
         self.phase = Phase::PlaceAnswer;
         FrameStep::Ask(item.layout_question(
             style,
             &self.c,
             self.space.env,
             self.targets[self.i].size,
-            (!unchanged_ratio_size).then_some((line_cross, true)),
+            stretch,
             false,
             ratio_content_floor,
         ))

@@ -119,6 +119,13 @@ impl LayoutTree for SimpleTree {
         &self.node(k).deps
     }
     #[inline]
+    fn hints(&self, k: NodeKey) -> SubtreeHints {
+        if k.is_anonymous_text() {
+            return SubtreeHints::UNPROVEN;
+        }
+        self.node(k).hints
+    }
+    #[inline]
     fn calc_table(&self) -> &CalcTable {
         &self.calc
     }
@@ -130,6 +137,7 @@ impl LayoutTree for SimpleTree {
                 style: Self::anonymous_node_style(n),
                 children: &[],
                 deps: &self.anonymous_deps,
+                hints: SubtreeHints::UNPROVEN,
                 epoch: n.epoch,
                 has_text: n.text.is_some(),
                 has_leaf: false,
@@ -139,6 +147,7 @@ impl LayoutTree for SimpleTree {
                 style: &n.style,
                 children: &n.children,
                 deps: &n.deps,
+                hints: n.hints,
                 epoch: n.epoch,
                 has_text: n.text.is_some(),
                 has_leaf: n.has_leaf,

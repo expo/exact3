@@ -114,7 +114,12 @@ impl Item {
         });
         let automatic = s.min_size[axis] == LengthValue::Auto
             && matches!(s.overflow[axis], Overflow::Visible | Overflow::Clip);
-        let mut deferred = automatic && specified.is_some() && base == specified;
+        let no_ratio = s.aspect_ratio.is_none() && !s.leaf_sizing.is_replaced();
+        let mut deferred = automatic
+            && base.is_some_and(|b| {
+                specified.is_some_and(|sp| sp == b || (no_ratio && sp <= b))
+                    || (no_ratio && metrics.max[axis].is_some_and(|m| m - metrics.edges[axis] <= b))
+            });
         let base = base.or_else(|| {
             let transferred = transfer_cross
                 .filter(|_| {
@@ -531,6 +536,9 @@ pub(crate) fn natural_height_item(
     s: &BoxStyle,
 ) -> bool {
     let gen = tree.natural_gen();
+    if s.size[1] == LengthValue::Auto && tree.hints(node).unproven_natural_height == 0 {
+        return true;
+    }
     if let Some(g) = gen {
         if let Some(cached) = arena.natural_flag(node, g, 0) {
             return cached;

@@ -408,6 +408,66 @@ struct SpreadEntry {
     preferred: bool,
 }
 
+#[derive(Default)]
+pub(crate) struct PlannedTracks {
+    vals: Vec<i64>,
+    stamp: Vec<u32>,
+    dirty: Vec<usize>,
+    gen: u32,
+}
+
+impl PlannedTracks {
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.dirty.is_empty()
+    }
+
+    #[inline]
+    pub fn ensure_len(&mut self, len: usize) {
+        if self.vals.len() < len {
+            self.vals.resize(len, 0);
+            self.stamp.resize(len, 0);
+        }
+        if self.gen == 0 {
+            self.gen = 1;
+        }
+    }
+
+    #[inline]
+    pub fn or_insert(&mut self, index: usize, value: i64) {
+        if self.stamp[index] != self.gen {
+            self.stamp[index] = self.gen;
+            self.vals[index] = value;
+            self.dirty.push(index);
+        }
+    }
+
+    #[inline]
+    pub fn max_insert(&mut self, index: usize, value: i64) {
+        if self.stamp[index] != self.gen {
+            self.stamp[index] = self.gen;
+            self.vals[index] = value;
+            self.dirty.push(index);
+        } else if value > self.vals[index] {
+            self.vals[index] = value;
+        }
+    }
+
+    #[inline]
+    pub fn pop(&mut self) -> Option<(usize, i64)> {
+        let index = self.dirty.pop()?;
+        let value = self.vals[index];
+        if self.dirty.is_empty() {
+            self.gen = self.gen.wrapping_add(1);
+            if self.gen == 0 {
+                self.stamp.fill(0);
+                self.gen = 1;
+            }
+        }
+        Some((index, value))
+    }
+}
+
 pub(crate) struct Spread {
     first: usize,
     end: usize,
@@ -471,7 +531,7 @@ impl Spread {
     pub fn step(
         &mut self,
         tracks: &[Track],
-        planned: &mut alloc::collections::BTreeMap<usize, i64>,
+        planned: &mut PlannedTracks,
         #[cfg(debug_assertions)] budget: &mut Budget,
     ) -> bool {
         if self.space <= 0 && (self.stage.grows_base() || !matches!(self.phase, SpreadPhase::Scan))
@@ -494,7 +554,7 @@ impl Spread {
                         budget.layout_work.grid_limit_tracks += 1;
                     }
                     if self.entries[self.cursor].affected && track.limit.is_none() {
-                        planned.entry(index).or_insert(i64::from(track.base.raw()));
+                        planned.or_insert(index, i64::from(track.base.raw()));
                     }
                 }
             }
@@ -570,7 +630,7 @@ impl Spread {
         }
     }
 
-    fn distribute(&mut self, planned: &mut alloc::collections::BTreeMap<usize, i64>) {
+    fn distribute(&mut self, planned: &mut PlannedTracks) {
         let weight = self.weight_for(self.cursor);
         let entry = &mut self.entries[self.cursor];
         if entry.room == 0 || weight == 0 {
@@ -588,10 +648,7 @@ impl Spread {
         }
         if increase > 0 {
             let proposed = i64::from(entry.size.raw()) + entry.increase;
-            planned
-                .entry(self.first + self.cursor)
-                .and_modify(|value| *value = (*value).max(proposed))
-                .or_insert(proposed);
+            planned.max_insert(self.first + self.cursor, proposed);
         }
     }
 

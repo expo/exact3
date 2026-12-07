@@ -352,9 +352,38 @@ impl Child {
         let style = ctx.tree.style(self.node);
         let has_rects = !f.rects().is_empty();
         if self.bfc && frag_size.height > self.probe_height && has_rects {
+            let origin = f.origin();
+            let y = origin.y + self.y - if self.float { self.m.top } else { Z };
+            let outer_height = if self.float {
+                frag_size.height + self.m.top + self.m.bottom
+            } else {
+                frag_size.height
+            };
+            let bottom = y + outer_height.max(U::from_raw(1));
+            #[cfg(debug_assertions)]
+            {
+                f.exclusion_visits += 1;
+            }
+            let bands = &f.extras.as_deref().unwrap().exclusion_bands;
+            let [bl, br] = bands.edges(y, bottom);
+            let mut new_l = f.metrics.start.x;
+            let mut new_r = new_l + f.metrics.inner(0).unwrap_or(U::MAX);
+            if let Some(l) = bl {
+                new_l = new_l.max(l - origin.x);
+            }
+            if let Some(r) = br {
+                new_r = new_r.min(r - origin.x);
+            }
             self.probe_height = frag_size.height;
-            self.reset_band(f);
-            return FrameStep::Continue;
+            if new_l != self.l || new_r != self.r {
+                self.reset_band(f);
+                return FrameStep::Continue;
+            }
+            if bl.is_some() || br.is_some() {
+                self.next = bands
+                    .next_bottom(y)
+                    .map(|end| end - origin.y + if self.float { self.m.top } else { Z });
+            }
         }
         // CSS 2 §9.5: an independent formatting context's used border box
         // fits beside the floats or moves below them; a leaf may answer
@@ -465,6 +494,13 @@ impl Child {
             ex.float_top = Some(rect.y - origin.y);
             ex.dirty_exclusions = true;
         } else {
+            if f.independent {
+                let inner_w = f.metrics.inner(0).unwrap_or(Z);
+                let left_edge = f.metrics.start.x;
+                f.independent = ctx.arena.with(id, |frag| {
+                    super::resume::child_placed_ok(frag, style, self.m, x, inner_w, left_edge)
+                });
+            }
             f.measured &= frag_proof != HeightProof::Unproved;
             let last = super::alignment_baseline(style.display, frag_baselines);
             f.baseline(frag_baselines.first, last, visual.y);
@@ -541,21 +577,24 @@ impl Child {
                     return f.ask_box(ctx, self.node, self.space.clone());
                 }
                 if s.clear != ClearSide::None {
-                    if let Some(e) = f.rects().get(self.scan) {
-                        self.scan += 1;
-                        if clears(
-                            s.clear,
-                            left(e.side, s.writing.direction),
-                            s.writing.direction,
-                        ) {
-                            self.clears = true;
-                            let bottom = e.rect.y + e.rect.height - origin.y;
-                            if bottom > self.y {
-                                self.clearance =
-                                    Some(self.clearance.map_or(bottom, |v| v.max(bottom)))
+                    if let Some(ex) = f.extras.as_deref() {
+                        let clear_left = clears(s.clear, true, s.writing.direction);
+                        let clear_right = clears(s.clear, false, s.writing.direction);
+                        for (want, max_bottom) in [
+                            (clear_left, ex.clear_bottom[0]),
+                            (clear_right, ex.clear_bottom[1]),
+                        ] {
+                            if want {
+                                if let Some(abs_bottom) = max_bottom {
+                                    self.clears = true;
+                                    let bottom = abs_bottom - origin.y;
+                                    if bottom > self.y {
+                                        self.clearance =
+                                            Some(self.clearance.map_or(bottom, |v| v.max(bottom)));
+                                    }
+                                }
                             }
                         }
-                        return FrameStep::Continue;
                     }
                 }
                 if let Some(clear) = self.clearance {

@@ -267,6 +267,9 @@ impl LayoutTree for AdmissionView<'_> {
     fn deps(&self, n: NodeKey) -> &SubtreeDeps {
         self.tree.deps(n)
     }
+    fn hints(&self, n: NodeKey) -> SubtreeHints {
+        self.tree.hints(n)
+    }
     fn calc_table(&self) -> &CalcTable {
         self.tree.calc_table()
     }

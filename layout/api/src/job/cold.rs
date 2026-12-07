@@ -7,6 +7,8 @@ use super::*;
 pub struct ColdContext<'a> {
     pub leaf_memos: &'a mut Pages<LeafMemo>,
     pub prev: Option<FragmentId>,
+    cold_declined: &'a mut NodeMarks,
+    transient_decline: bool,
     pool: &'a mut [Vec<Box<dyn SolverFrame>>; 3],
     builtin: &'a mut [u8; 3],
     registry: &'a SolverRegistry,
@@ -17,6 +19,7 @@ impl<'a> ColdContext<'a> {
     pub(crate) fn new(
         leaf_memos: &'a mut Pages<LeafMemo>,
         prev: Option<FragmentId>,
+        cold_declined: &'a mut NodeMarks,
         pool: &'a mut [Vec<Box<dyn SolverFrame>>; 3],
         builtin: &'a mut [u8; 3],
         registry: &'a SolverRegistry,
@@ -24,10 +27,36 @@ impl<'a> ColdContext<'a> {
         Self {
             leaf_memos,
             prev,
+            cold_declined,
+            transient_decline: false,
             pool,
             builtin,
             registry,
         }
+    }
+
+    /// True if `node` already dynamically declined cold-inline during this layout run.
+    #[inline]
+    pub fn is_declined(&self, node: NodeKey) -> bool {
+        self.cold_declined.contains(&node)
+    }
+
+    /// Record that `node` dynamically declined cold-inline during this layout run.
+    #[inline]
+    pub fn mark_declined(&mut self, node: NodeKey) {
+        self.cold_declined.insert(node);
+    }
+
+    /// Signal that the current cold decline was transient (budget or recursion depth),
+    /// so the caller should not mark this node declined for the rest of the run.
+    #[inline]
+    pub fn mark_transient_decline(&mut self) {
+        self.transient_decline = true;
+    }
+
+    #[inline]
+    pub fn take_transient_decline(&mut self) -> bool {
+        core::mem::replace(&mut self.transient_decline, false)
     }
 
     /// True iff `solver` is registered with a built-in frame that permits
@@ -94,7 +123,10 @@ impl<'a> ColdContext<'a> {
         prev: Option<FragmentId>,
         budget: &mut Budget,
     ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
-        if ctx.provisional.is_some() || !self.has_builtin(solver) {
+        if ctx.provisional.is_some()
+            || !self.has_builtin(solver)
+            || self.cold_declined.contains(&ctx.node)
+        {
             return None;
         }
         let slot = Work::pool_slot(solver)?;
@@ -114,13 +146,28 @@ impl<'a> ColdContext<'a> {
             }
         };
         let saved_prev = core::mem::replace(&mut self.prev, prev);
+        let saved_transient = core::mem::replace(&mut self.transient_decline, false);
         let res = frame.try_answer_cold_inline(kind, ctx, self, budget);
+        let transient = core::mem::replace(&mut self.transient_decline, saved_transient);
         self.prev = saved_prev;
+        if res.is_none() && !transient && can_memo_decline(kind) {
+            self.cold_declined.insert(ctx.node);
+        }
         if self.pool[slot].len() < MAX_POOLED_FRAMES {
             self.pool[slot].push(frame);
         }
         res
     }
+}
+
+#[inline]
+fn can_memo_decline(kind: &QuestionKind) -> bool {
+    matches!(
+        kind,
+        QuestionKind::Layout(sp) | QuestionKind::Measure(sp)
+            if sp.available[0] != Available::MinContent
+                && sp.available[1] != Available::MinContent
+    )
 }
 
 pub(crate) enum InlineOutcome {
@@ -142,47 +189,16 @@ impl<T: LayoutTree> LayoutJob<T> {
             return state == 2;
         }
         let mut dummy = Pages::default();
+        let mut dummy_marks = NodeMarks::default();
         let mut cold = ColdContext::new(
             &mut dummy,
             None,
+            &mut dummy_marks,
             &mut work.frame_pool,
             &mut work.builtin_solvers,
             &self.registry,
         );
         cold.has_builtin(solver)
-    }
-
-    /// Normalizes away a definite inline `available[0]` at the layout root when
-    /// the root's own `width` is a fixed finite non-negative pixel length, so
-    /// viewport resizes reuse the root fragment directly.
-    #[inline]
-    pub(crate) fn normalize_root_space(
-        &self,
-        node: NodeKey,
-        solver: Solver,
-        norm: &mut ConstraintSpace,
-    ) {
-        if !matches!(solver, Solver::Block | Solver::Flex | Solver::Grid)
-            || !matches!(norm.available[0], Available::Definite(_))
-            || norm.fixed[0].is_some()
-            || norm.ignore_own_size[0]
-            || norm.writing.mode != WritingMode::HorizontalTb
-            || norm.fragmentainer.is_some()
-            || norm.exclusions.is_some()
-            || self.tree.has_measured_leaf(node)
-        {
-            return;
-        }
-        let st = self.tree.style(node);
-        if matches!(st.display, Display::Block | Display::Flex | Display::Grid)
-            && matches!(st.size[0], LengthValue::Px(v) if v.is_finite() && v >= 0.0)
-            && st.writing.mode == WritingMode::HorizontalTb
-            && !st.establishes_columns()
-            && st.flex_item_keywords == FlexItemKeywords::default()
-            && st.aspect_ratio.is_none()
-        {
-            norm.available[0] = Available::MaxContent;
-        }
     }
 
     #[inline]
@@ -208,8 +224,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                 .find(|(n, _)| *n == q.node)
                 .map(|(_, id)| *id)
         };
-        let allow_cold =
-            !work.record_observations && (!work.warm_same_space || prev_for_node.is_some());
+        let allow_cold = !work.record_observations && !work.cold_declined.contains(&q.node);
         let ctx = StepContext {
             prior: None,
             tree: &self.tree,
@@ -226,20 +241,24 @@ impl<T: LayoutTree> LayoutJob<T> {
             let mut cold = ColdContext::new(
                 &mut self.state.leaf_memos,
                 prev_for_node,
+                &mut work.cold_declined,
                 &mut work.frame_pool,
                 &mut work.builtin_solvers,
                 &self.registry,
             );
             let mut used_cold = false;
             let inline_res = frame.try_answer_inline(&q.kind, &ctx, budget).or_else(|| {
-                allow_cold
-                    .then(|| frame.try_answer_cold_inline(&q.kind, &ctx, &mut cold, budget))
-                    .flatten()
-                    .inspect(|res| {
-                        if res.is_ok() {
-                            used_cold = true;
-                        }
-                    })
+                if !allow_cold {
+                    return None;
+                }
+                let res = frame.try_answer_cold_inline(&q.kind, &ctx, &mut cold, budget);
+                let transient = cold.take_transient_decline();
+                match &res {
+                    Some(Ok(_)) => used_cold = true,
+                    None if !transient && can_memo_decline(&q.kind) => cold.mark_declined(q.node),
+                    _ => {}
+                }
+                res
             });
             work.frame_pool[slot].push(frame);
             if used_cold {
@@ -255,20 +274,24 @@ impl<T: LayoutTree> LayoutJob<T> {
         let mut cold = ColdContext::new(
             &mut self.state.leaf_memos,
             prev_for_node,
+            &mut work.cold_declined,
             &mut work.frame_pool,
             &mut work.builtin_solvers,
             &self.registry,
         );
         let mut used_cold = false;
         let inline_res = frame.try_answer_inline(&q.kind, &ctx, budget).or_else(|| {
-            allow_cold
-                .then(|| frame.try_answer_cold_inline(&q.kind, &ctx, &mut cold, budget))
-                .flatten()
-                .inspect(|res| {
-                    if res.is_ok() {
-                        used_cold = true;
-                    }
-                })
+            if !allow_cold {
+                return None;
+            }
+            let res = frame.try_answer_cold_inline(&q.kind, &ctx, &mut cold, budget);
+            let transient = cold.take_transient_decline();
+            match &res {
+                Some(Ok(_)) => used_cold = true,
+                None if !transient && can_memo_decline(&q.kind) => cold.mark_declined(q.node),
+                _ => {}
+            }
+            res
         });
         if let Some(res) = inline_res {
             if used_cold {
@@ -384,6 +407,7 @@ impl<T: LayoutTree> LayoutJob<T> {
         let mut cold = ColdContext::new(
             &mut self.state.leaf_memos,
             prev_root,
+            &mut w.cold_declined,
             &mut w.frame_pool,
             &mut w.builtin_solvers,
             &self.registry,
@@ -412,6 +436,9 @@ impl<T: LayoutTree> LayoutJob<T> {
                 Some(Err(e))
             }
             None => {
+                if budget.remaining > 1 {
+                    w.cold_declined.insert(top.node);
+                }
                 if let Some(prev) = prev_root {
                     let (prev_space, prev_epoch) =
                         self.state.arena.with(prev, |f| (f.key.0, f.key.1));

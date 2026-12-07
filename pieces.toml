@@ -934,6 +934,7 @@ grow = [
   [-2650, "Dispatch children through their registered solvers and remove the duplicated cold block and flex implementations and their private shortcuts."],
   [6545, "Pack AuthoredPercentage and NodeCache, widen SpaceInterner recent cache, add solver-verified cross-solver synchronous cold inline dispatch with previous-fragment child reuse, add cold inline block, flex, and simple-grid fast paths with disjoint eligibility flags and custom/unlinked solver regression tests, and keep single-track flexible grid coalescing active alongside spanning flexible items."],
   [4, "Expose LayoutJob::intern_calc_value for host-resolved CSS math calculations."],
+  [1881, "Add SubtreeHints O(1) natural-height and resize-firewall normalization, per-run cold_declined marks, normalized multi-slot IntrinsicCache, flex/grid intrinsic skips and flat grid track sizing, block bookmark resume and chunk-shared patch with 4-condition margin-strut early stop, placement-only style diffing, O(1) float clearance and zero-relayout BFC expansion, single-pass inline intrinsics, and distilled multi-browser and Wave 8 regression suites (LLP 1186.000, LLP 1186.001)."],
 ]
 
 [[piece]]
@@ -946,6 +947,7 @@ grow = [
   [35, "Separate synchronous shaping from host polling, bound fallback and range storage, and defer incoming item retirement."],
   [94, "Keep no_std alloc compatibility with bounded shaping, fallback, and deferred item retirement after merging main."],
   [4, "Retire inline piece buffers in PaintJob::drop alongside abandoned paint slots (LLP 1186)."],
+  [187, "Add bounded single-pass intrinsic break re-filtering and pure-LTR bidi fast path with UAX #9 differential test (LLP 1186.001)."],
 ]
 
 [[piece]]

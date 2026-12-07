@@ -12,7 +12,7 @@ use abs::{place_simple_abs_children, solve_abs_only_flex};
 use exact_layout::*;
 use support::{
     all_zero_edges, baseline_unclamped, block_has_only_abs_children, child_layout_space,
-    prebuilt_info, ratio_transfer, resolve_border_axis, resolve_line_flex,
+    prebuilt_info, ratio_transfer, reads_incoming_percent, resolve_border_axis, resolve_line_flex,
     root_container_is_simple, simple_max_content_width, validate_flex_children, ContainerMetrics,
     OptU, PrebuiltGuard, SimpleItem, SimpleLine, SmallLines, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF,
     MAX_INLINE_DEPTH, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
@@ -33,6 +33,9 @@ pub(self) fn solve_child_container(
     validated: bool,
 ) -> Option<FragmentId> {
     if display == Display::Flex {
+        if cold.is_declined(child) {
+            return None;
+        }
         let saved = core::mem::replace(&mut cold.prev, child_prev);
         let res = solve_simple_flex(
             child,
@@ -46,6 +49,18 @@ pub(self) fn solve_child_container(
             validated,
         );
         cold.prev = saved;
+        let transient = cold.take_transient_decline();
+        if res.is_none()
+            && !transient
+            && depth > 1
+            && child_space.available[0] != Available::MinContent
+            && child_space.available[1] != Available::MinContent
+        {
+            cold.mark_declined(child);
+        }
+        if transient {
+            cold.mark_transient_decline();
+        }
         res
     } else {
         let solver = match display {
@@ -83,7 +98,7 @@ pub(crate) fn try_answer_simple_flex(
     if budget.flex_paths.is_some() {
         return None;
     }
-    if ctx.provisional.is_some() || !cold.has_builtin(Solver::Flex) {
+    if ctx.provisional.is_some() || !cold.has_builtin(Solver::Flex) || cold.is_declined(ctx.node) {
         return None;
     }
     let (QuestionKind::Layout(space) | QuestionKind::Measure(space)) = kind else {
@@ -131,6 +146,7 @@ fn solve_simple_flex(
     }
     let needed = (kids.len() as u32).saturating_mul(3).saturating_add(4);
     if budget.remaining < needed {
+        cold.mark_transient_decline();
         return None;
     }
     let a = usize::from(s.flex_direction == FlexDirection::Column);
@@ -560,7 +576,11 @@ fn solve_simple_flex_items(
             })
         });
         it.cross_known = OptU::from_opt(cross_known);
-        let mut opt_base = explicit.or(specified);
+        let mut opt_base = explicit.or_else(|| {
+            (cs.flex_basis == LengthValue::Auto)
+                .then_some(specified)
+                .flatten()
+        });
         if opt_base.is_none() {
             if let (Some(r), Some(tc)) = (pref_ratio, cross_known) {
                 opt_base = Some((ratio_transfer(r, cs, edges, a, tc) - edges[a]).max(ZERO));
@@ -654,8 +674,15 @@ fn solve_simple_flex_items(
                         Available::Definite(unit(i64::from(v.raw()) - it.margin_sum(b)));
                 }
                 let child_id = if let Some(reused) = prev.and_then(|pf| {
-                    ctx.arena
-                        .reuse_child_if_matches(pf, n, ch, cinfo.epoch, &probe_space, cdeps)
+                    ctx.arena.reuse_child_if_matches(
+                        pf,
+                        n,
+                        ch,
+                        cinfo.epoch,
+                        &probe_space,
+                        cdeps,
+                        cinfo.hints,
+                    )
                 }) {
                     reused
                 } else {
@@ -910,6 +937,7 @@ fn solve_simple_flex_items(
                             tree.epoch(it.node),
                             &child_space,
                             tree.deps(it.node),
+                            tree.hints(it.node),
                         )
                     }) {
                         reused
@@ -1114,7 +1142,11 @@ fn solve_simple_flex_items(
                 b,
                 unit(i64::from(final_line_cross.raw()) - it.margin_sum(b)),
             );
-            if final_cross == it.prebuilt_size[b] {
+            let cdeps = tree.deps(it.node);
+            let became_definite = !it.cross_known.is_some()
+                && (cdeps.percentage[b] != 0 || cdeps.calc[b] != 0)
+                && reads_incoming_percent(tree, it.node, b, 8);
+            if final_cross == it.prebuilt_size[b] && !became_definite {
                 continue;
             }
             let main_border = it.target + it.edges[a];
@@ -1137,6 +1169,7 @@ fn solve_simple_flex_items(
                     tree.epoch(it.node),
                     &child_space,
                     tree.deps(it.node),
+                    tree.hints(it.node),
                 )
             }) {
                 reused
@@ -1322,12 +1355,14 @@ fn solve_simple_flex_items(
                             tree.epoch(it.node),
                             &child_space,
                             tree.deps(it.node),
+                            tree.hints(it.node),
                         )
                     })
                     .unwrap_or_else(|| {
                         ctx.arena.insert_leaf_in_space(
                             &child_space,
                             tree.deps(it.node),
+                            tree.hints(it.node),
                             tree.epoch(it.node),
                             it.node,
                             LayoutSize {
@@ -1432,7 +1467,7 @@ fn solve_simple_flex_items(
         ctx.arena.insert(frag)
     } else {
         ctx.arena
-            .insert_in_space(space, info.deps, info.epoch, frag)
+            .insert_in_space(space, info.deps, info.hints, info.epoch, frag)
     };
     Some(id)
 }

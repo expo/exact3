@@ -82,6 +82,9 @@ impl Prepared {
     /// intrinsic opportunity using the same line cursor.
     async fn intrinsic_breaks(&mut self, offer: Available) {
         let minimum = offer == Available::MinContent;
+        if !minimum {
+            self.raw_breaks = Some(self.breaks.clone());
+        }
         self.settings.width = if minimum {
             LayoutUnit::ZERO
         } else {
@@ -109,6 +112,50 @@ impl Prepared {
             }
         }
         self.breaks.truncate(kept);
+    }
+
+    /// Re-filter a `MaxContent`-prepared paragraph's saved break list for the
+    /// `MinContent` pass without re-running whitespace collapse, bidi,
+    /// itemization, font fallback, or shaping. Returns `true` when finished.
+    pub fn switch_to_min_intrinsic_step(
+        &mut self,
+        cursor: &mut usize,
+        kept: &mut usize,
+        budget: &mut Budget,
+    ) -> bool {
+        if *cursor == 0 {
+            if let Some(raw) = self.raw_breaks.take() {
+                self.breaks = raw;
+            }
+            self.settings.width = LayoutUnit::ZERO;
+        }
+        let len = self.breaks.len();
+        while *cursor < len {
+            if !budget.charge(1) {
+                return false;
+            }
+            let end = (*cursor + 64).min(len);
+            while *cursor < end {
+                let mut b = self.breaks[*cursor];
+                let keep = match b.kind {
+                    BreakKind::End | BreakKind::Forced | BreakKind::Soft => true,
+                    BreakKind::Emergency => {
+                        let style =
+                            &self.styles[self.flow.cells[self.flow.index(b.byte) - 1].style];
+                        b.kind = BreakKind::Soft;
+                        style.overflow_wrap == OverflowWrap::Anywhere
+                            || style.word_break == WordBreak::BreakWord
+                    }
+                };
+                if keep {
+                    self.breaks[*kept] = b;
+                    *kept += 1;
+                }
+                *cursor += 1;
+            }
+        }
+        self.breaks.truncate(*kept);
+        true
     }
     pub(crate) fn prepare(
         items: &Items,
@@ -566,6 +613,7 @@ impl Prepared {
             styles: owned_styles,
             bidi: merged,
             breaks,
+            raw_breaks: None,
             itemization,
             runs,
             settings,

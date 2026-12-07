@@ -405,6 +405,8 @@ pub(crate) struct Work {
     pub(crate) used_cold: bool,
     pub(crate) builtin_solvers: [u8; 3],
     pub(crate) dirty_prev: Vec<(NodeKey, FragmentId)>,
+    /// Nodes whose cold-inline path declined dynamically during this layout run.
+    pub(crate) cold_declined: NodeMarks,
     /// What the box of the frame on top saved, while it is read: that frame waits. Only
     /// a solver that resumes knows its type.
     pub(crate) resuming: core::cell::Cell<Option<Box<dyn core::any::Any>>>,
@@ -809,13 +811,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                     } else {
                         deps
                     };
-                let mut norm = space.normalize(deps);
-                if work.stack.is_empty()
-                    && !work.record_observations
-                    && self.tree.parent(q.node).is_none()
-                {
-                    self.normalize_root_space(q.node, q.solver, &mut norm);
-                }
+                let norm = space.normalize_for(deps, self.tree.hints(q.node));
                 let hash = crate::space::fast_hash(&norm);
                 if let Some(cache) = self.state.caches.get(&q.node) {
                     if let Some(id) = self.state.arena.lookup_space_hashed(&norm, hash) {
@@ -861,6 +857,13 @@ impl<T: LayoutTree> LayoutJob<T> {
             }
             QuestionKind::Intrinsic(i) => {
                 i.epoch = epoch;
+                *i = i.normalize_for(
+                    q.solver,
+                    self.tree.deps(q.node),
+                    self.tree.hints(q.node),
+                    self.tree.style(q.node),
+                    self.tree.has_measured_leaf(q.node),
+                );
                 if let Some(sizes) = self
                     .state
                     .caches
@@ -1396,6 +1399,7 @@ impl JobState {
         work.warm_same_space = false;
         work.used_cold = false;
         work.dirty_prev.clear();
+        work.cold_declined.reclaim(&self.arena);
         work.next_run = 0;
         work.requested = 0;
         work.received = 0;

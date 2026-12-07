@@ -228,6 +228,7 @@ pub(super) fn place_simple_abs_children(
                     cinfo.epoch,
                     &child_space,
                     cinfo.deps,
+                    cinfo.hints,
                 )
             }) {
                 reused
@@ -437,6 +438,7 @@ pub(super) fn place_simple_abs_children(
         let cid = ctx.arena.insert_leaf_in_space(
             &child_space,
             cinfo.deps,
+            cinfo.hints,
             cinfo.epoch,
             ch,
             child_size,
@@ -540,8 +542,13 @@ pub(super) fn solve_abs_only_flex(
     let id = if key.is_some() {
         ctx.arena.insert(frag)
     } else {
-        ctx.arena
-            .insert_in_space(space, tree.deps(node), tree.epoch(node), frag)
+        ctx.arena.insert_in_space(
+            space,
+            tree.deps(node),
+            tree.hints(node),
+            tree.epoch(node),
+            frag,
+        )
     };
     Some(id)
 }

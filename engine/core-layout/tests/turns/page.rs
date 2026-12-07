@@ -236,6 +236,8 @@ impl Page {
             fraction: 0.5,
             ..Default::default()
         });
+        self.job
+            .intern_calc_value(exact_layout::CalcValue::Linear(CalcExpression::default()));
     }
 
     /// Removes a box, as the driver does: to its end.

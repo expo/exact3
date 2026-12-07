@@ -374,7 +374,6 @@ impl<T: LayoutTree> LayoutJob<T> {
                 let style = tree.style(node);
                 if parent_solver == Solver::Columns
                     || matches!(style.display, Display::Inline | Display::Contents)
-                    || obs.questions.len() >= 6
                 {
                     obs.ineligible = true;
                 }
@@ -426,6 +425,11 @@ impl<T: LayoutTree> LayoutJob<T> {
                                 _ => false,
                             }
                     });
+                    if already.is_none() && obs.questions.len() >= 6 {
+                        obs.ineligible = true;
+                        obs.lost |= stands;
+                        return;
+                    }
                     entry.retain(arena);
                     let at = already.unwrap_or(obs.questions.len());
                     if let Some(idx) = already {

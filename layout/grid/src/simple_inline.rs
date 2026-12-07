@@ -25,7 +25,7 @@ pub(crate) fn try_answer_cold_grid(
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
-    if ctx.provisional.is_some() || !cold.has_builtin(Solver::Grid) {
+    if ctx.provisional.is_some() || !cold.has_builtin(Solver::Grid) || cold.is_declined(ctx.node) {
         return None;
     }
     let (QuestionKind::Layout(sp) | QuestionKind::Measure(sp)) = kind else {
@@ -66,6 +66,7 @@ pub(crate) fn try_answer_cold_grid(
     }
     let needed = (kids.len() as u32).saturating_mul(3).saturating_add(4);
     if budget.remaining < needed {
+        cold.mark_transient_decline();
         return None;
     }
 
@@ -418,6 +419,7 @@ pub(crate) fn try_answer_cold_grid(
                         cinfo.epoch,
                         &mgeo.space,
                         cinfo.deps,
+                        cinfo.hints,
                     )
                 }) {
                     reused
@@ -603,6 +605,7 @@ pub(crate) fn try_answer_cold_grid(
                         cinfo.epoch,
                         &fgeo.space,
                         cinfo.deps,
+                        cinfo.hints,
                     )
                 }) {
                     reused
@@ -711,12 +714,14 @@ pub(crate) fn try_answer_cold_grid(
                         cinfo.epoch,
                         &fgeo.space,
                         cinfo.deps,
+                        cinfo.hints,
                     )
                 })
                 .unwrap_or_else(|| {
                     ctx.arena.insert_leaf_in_space(
                         &fgeo.space,
                         cinfo.deps,
+                        cinfo.hints,
                         cinfo.epoch,
                         it.node,
                         sz,
@@ -753,12 +758,14 @@ pub(crate) fn try_answer_cold_grid(
                         cinfo.epoch,
                         &fgeo.space,
                         cinfo.deps,
+                        cinfo.hints,
                     )
                 })
                 .unwrap_or_else(|| {
                     ctx.arena.insert_leaf_in_space(
                         &fgeo.space,
                         cinfo.deps,
+                        cinfo.hints,
                         cinfo.epoch,
                         it.node,
                         sz,
@@ -881,7 +888,8 @@ pub(crate) fn try_answer_cold_grid(
     let id = if ctx.key.is_some() {
         ctx.arena.insert(frag)
     } else {
-        ctx.arena.insert_in_space(sp, info.deps, info.epoch, frag)
+        ctx.arena
+            .insert_in_space(sp, info.deps, info.hints, info.epoch, frag)
     };
     Some(Ok(FrameAnswer::Layout(id)))
 }

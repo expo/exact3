@@ -646,8 +646,10 @@ impl LayoutJob {
             });
         }
         let mut crossed = Vec::new();
-        self.tree.set_shared_style(key, style, &mut crossed);
-        self.state.txn.mark_dirty(key);
+        let placement_only = self.tree.set_shared_style(key, style, &mut crossed);
+        if !placement_only {
+            self.state.txn.mark_dirty(key);
+        }
         if let Some(p) = self.tree.parent(key) {
             self.state.txn.mark_dirty(p);
         }

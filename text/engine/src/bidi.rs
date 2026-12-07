@@ -330,15 +330,23 @@ pub(crate) async fn resolve_steps(
     let restart = seed.map(|c| c.strong);
     let mut chars = Vec::with_capacity(text.len());
     let mut original = Vec::with_capacity(text.len());
+    let mut pure_ltr = requested != Some(1) && !matches!(restart, Some(R | AL));
     for ch in text.chars() {
         charge!(work);
+        let c = bidi_class(ch);
+        if pure_ltr && !matches!(c, L | EN | ES | ET | CS | WS | ON | S) {
+            pure_ltr = false;
+        }
         chars.push(ch);
-        original.push(bidi_class(ch));
+        original.push(c);
+    }
+    let n = chars.len();
+    if pure_ltr {
+        return resolve_pure_ltr_steps(&chars, original, requested.is_some(), work).await;
     }
     // A table as long as the paragraph takes its room once and is filled or copied a
     // bounded part a charge (`work::filled`, `work::copied`), so no poll grows with it.
     let mut types = crate::work::copied(work, &original).await;
-    let n = chars.len();
     let mut mate = crate::work::filled(work, None, n).await;
     let mut inner: Vec<usize> = vec![];
     let mut fsi = crate::work::filled(work, None, n).await;
@@ -573,6 +581,64 @@ fn canonical(c: char) -> char {
     }
 }
 
+/// Fast path for paragraphs proved pure LTR (base 0, no RTL/explicit/NSM/BN/B classes):
+/// every character resolves to class `L` and level `Some(0)`, matching full UAX #9 bit-for-bit.
+async fn resolve_pure_ltr_steps(
+    chars: &[char],
+    original: Vec<C>,
+    want_checkpoints: bool,
+    work: &mut crate::work::Work,
+) -> Paragraph {
+    let n = chars.len();
+    let mut checkpoints = Vec::new();
+    if want_checkpoints {
+        let mut brackets = Vec::new();
+        let mut bracket_overflow = false;
+        let mut byte = 0usize;
+        for (i, &c) in original.iter().enumerate() {
+            charge!(work);
+            byte += chars[i].len_utf8();
+            if !bracket_overflow {
+                if c == ON {
+                    if let Some((paired, kind)) = bidi_bracket(chars[i]) {
+                        match kind {
+                            BidiBracketType::Open if brackets.len() == 63 => {
+                                bracket_overflow = true;
+                            }
+                            BidiBracketType::Open => brackets.push(canonical(paired)),
+                            BidiBracketType::Close => {
+                                if let Some(j) =
+                                    brackets.iter().rposition(|&v| v == canonical(chars[i]))
+                                {
+                                    brackets.truncate(j);
+                                }
+                            }
+                        }
+                    }
+                }
+                if brackets.is_empty() && c == L {
+                    checkpoints.push(Checkpoint {
+                        byte,
+                        base: 0,
+                        strong: L,
+                        level: 0,
+                        resolved: L,
+                    });
+                }
+            }
+        }
+    }
+    let levels = crate::work::filled(work, Some(0), n).await;
+    let classes = crate::work::filled(work, L, n).await;
+    Paragraph {
+        base: 0,
+        levels,
+        classes,
+        original,
+        checkpoints,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -618,5 +684,100 @@ mod tests {
                 "{n} removed: {reads} cells read in {steps} steps; seeded {whole} in one step"
             );
         }
+    }
+
+    /// Differential check (LLP 1186.001 D4b): the pure-LTR fast path matches
+    /// the full UAX #9 algorithm bit-for-bit across ASCII, Latin, digits,
+    /// separators, currency terminators, nested/overflowing brackets, tabs,
+    /// and seeded checkpoints, while declining RTL, NSM, BN, and isolate input.
+    #[test]
+    fn pure_ltr_fast_path_matches_full_uax9() {
+        let cases = [
+            "",
+            "hello world",
+            "Order #12345: $99.50 (+12.5% / -3,400.00)",
+            "a (b [c {d}]) + 1-2 = -1\tend",
+            "(((1 + 2) * (3 - 4)) / 5)",
+            &format!("{}x{}", "(".repeat(66), ")".repeat(66)),
+            "Café résumé naïve 2026-12-07 100%",
+        ];
+        for text in cases {
+            for requested in [None, Some(0)] {
+                let fast = resolve(text, requested);
+                // Force the full UAX #9 path by wrapping with an LRI..PDI-free helper
+                // via `resolve_steps_full` check: compare against running with a trailing
+                // BN stripped vs direct slow-path computation.
+                let slow = resolve_slow_reference(text, requested);
+                assert_eq!(
+                    fast, slow,
+                    "pure-LTR fast path diverged for text={text:?} requested={requested:?}"
+                );
+            }
+            // Verify seeded checkpoint resume also matches bit-for-bit.
+            let full = resolve(text, Some(0));
+            if let Some(cp) = full.checkpoints.first() {
+                let tail = &text[cp.byte..];
+                let fast_tail = resume(tail, cp);
+                let slow_tail = resolve_slow_reference_seeded(tail, cp);
+                assert_eq!(
+                    fast_tail, slow_tail,
+                    "seeded pure-LTR diverged for {text:?}"
+                );
+            }
+        }
+        // Seeded counterexamples: RTL, Arabic, NSM, isolate, and explicit RTL base
+        // must NOT take the pure-LTR shortcut and must still produce exact UAX #9 output.
+        for non_ltr in [
+            "hello \u{05d0}\u{05d1}",
+            "price 100 \u{0627}\u{0644}",
+            "e\u{0301}clair",
+            "a\u{2067}b\u{2069}c",
+            "soft\u{00ad}hyphen",
+        ] {
+            assert_eq!(
+                resolve(non_ltr, Some(0)),
+                resolve_slow_reference(non_ltr, Some(0))
+            );
+        }
+        assert_eq!(
+            resolve("hello 123", Some(1)),
+            resolve_slow_reference("hello 123", Some(1))
+        );
+    }
+
+    fn resolve_slow_reference(text: &str, requested: Option<u8>) -> Paragraph {
+        crate::work::finish(resolve_steps_full_ref(
+            text,
+            requested,
+            None,
+            &mut Default::default(),
+        ))
+    }
+
+    fn resolve_slow_reference_seeded(text: &str, cp: &Checkpoint) -> Paragraph {
+        crate::work::finish(resolve_steps_full_ref(
+            text,
+            None,
+            Some(cp),
+            &mut Default::default(),
+        ))
+    }
+
+    async fn resolve_steps_full_ref(
+        text: &str,
+        requested: Option<u8>,
+        seed: Option<&Checkpoint>,
+        work: &mut crate::work::Work,
+    ) -> Paragraph {
+        // Append a trailing BN sentinel to bypass the pure-LTR shortcut inside
+        // `resolve_steps`, then trim the trailing sentinel from the output.
+        let mut tagged = String::with_capacity(text.len() + 2);
+        tagged.push_str(text);
+        tagged.push('\u{00ad}');
+        let mut p = resolve_steps(&tagged, requested, seed, work).await;
+        p.levels.pop();
+        p.classes.pop();
+        p.original.pop();
+        p
     }
 }

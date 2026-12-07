@@ -344,7 +344,7 @@ impl GridFrame {
         self.axes[axis] = Some(sizing);
         if axis == 0 {
             self.inline_cursor = 0;
-        } else if !self.row_measured.is_empty() {
+        } else if retry.is_none() && !self.row_measured.is_empty() {
             if let Some(arena) = &self.refs.arena {
                 let held = arena.clone();
                 let ids: Vec<FragmentId> = core::mem::take(&mut self.row_measured)
@@ -491,12 +491,22 @@ impl GridFrame {
     ) -> Result<Option<FrameStep>, UnitDiagnostic> {
         let item = self.item(index);
         let range = self.range(item, axis);
-        let sizing = self.axes[axis].as_mut().unwrap();
-        if !sizing.needs_contribution(&range) {
+        let need = self.axes[axis].as_ref().unwrap().contribution_need(&range);
+        if need == sizing::ContributionNeed::None {
             return Ok(None);
         }
         if axis == 1 {
             let geometry = self.item_geometry(ctx, item, true)?;
+            if let Some(saved) = self.row_measured.get(index).and_then(Option::as_ref) {
+                if self.try_reuse_row_measured(ctx, saved, &geometry) {
+                    let id = saved.id;
+                    self.record_contribution(ctx, 1, index, FrameAnswer::Layout(id), None)?;
+                    return Ok(None);
+                }
+                if let Some(old) = self.row_measured[index].take() {
+                    ctx.arena.release(old.id);
+                }
+            }
             return Ok(Some(self.ask_in_flow(ctx, index, geometry, true, None)));
         }
         let parent = self.geometry.as_ref().unwrap();
@@ -517,9 +527,32 @@ impl GridFrame {
                     }
                     _ => contribution.initial,
                 };
-                sizing.contribution(range, part);
+                self.axes[axis].as_mut().unwrap().contribution(range, part);
                 return Ok(None);
             }
+        }
+        let calc = ctx.tree.calc_table();
+        let specified = resolve_length(child.size[0], None, calc)?;
+        let authored_min = resolve_length(child.min_size[0], None, calc)?;
+        let can_skip_intrinsic = child.writing == parent.writing
+            && child.aspect_ratio.is_none()
+            && child.leaf_sizing == LeafSizing::Intrinsic
+            && !ctx.tree.has_measured_leaf(item.node)
+            && ctx.tree.hints(item.node).intrinsic_depends_on_block == 0
+            && child.flex_item_keywords == FlexItemKeywords::default()
+            && (specified.is_some()
+                || (need == sizing::ContributionNeed::MinOnly
+                    && (authored_min.is_some()
+                        || !matches!(child.overflow[0], Overflow::Visible | Overflow::Clip))));
+        if can_skip_intrinsic {
+            self.record_contribution(
+                ctx,
+                0,
+                index,
+                FrameAnswer::Intrinsic(MinMaxSizes::default()),
+                None,
+            )?;
+            return Ok(None);
         }
         let kind = QuestionKind::Intrinsic(IntrinsicInput {
             writing: child.writing,

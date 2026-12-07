@@ -460,7 +460,7 @@ impl LayoutJob {
     }
 
     pub(crate) fn child_changed(&mut self, child: NodeKey) {
-        if self.state.bookmarks.is_empty() {
+        if self.state.bookmarks.is_empty() || !self.tree.contains(child) {
             return;
         }
         if let Some(parent) = self.tree.parent(child) {

@@ -1,0 +1,559 @@
+//! Regression and seeded verification tests for LLP 1186.001 (Wave 8A, 8B, 8D):
+//! fixed-width resize firewall, block bookmark resume + 4-condition margin-strut
+//! early stop + `simple_inline` chunk-shared patch, placement-only style diffing +
+//! rollback, O(1) float clearance + zero-relayout BFC expansion, normalized
+//! `IntrinsicInput` caching, flex single-line definite-cross skip, and single-pass
+//! non-destructive inline min/max intrinsics.
+#![forbid(unsafe_code)]
+mod common;
+use common::{block, finish, px as u_px, registry, run, space};
+use exact_layout::*;
+use std::rc::Rc;
+
+fn lpx(v: f32) -> LengthValue {
+    LengthValue::Px(v)
+}
+fn lpct(v: f32) -> LengthValue {
+    LengthValue::Percent(v)
+}
+fn u(v: i32) -> LayoutUnit {
+    u_px(v)
+}
+
+struct FixedTextLeaf {
+    chars: usize,
+    line_h: i32,
+}
+impl MeasureLeaf for FixedTextLeaf {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        let char_w = 8;
+        let max_w = (self.chars as i32) * char_w;
+        let min_w = char_w * 4;
+        let used_w = known[0]
+            .map_or(max_w, |w| (w.raw() / 64).max(min_w))
+            .max(min_w);
+        let lines = ((max_w + used_w - 1) / used_w).max(1);
+        let h = lines * self.line_h;
+        let nat_h = known[1].unwrap_or_else(|| u(h));
+        let used_u = known[0].unwrap_or_else(|| u(max_w));
+        Ok(LeafMetrics {
+            size: [used_u, nat_h],
+            has_natural_size: true,
+            contributions: [
+                MinMaxSizes {
+                    min_content: u(min_w),
+                    max_content: u(max_w),
+                },
+                MinMaxSizes {
+                    min_content: nat_h,
+                    max_content: nat_h,
+                },
+            ],
+            ratio: None,
+            baseline: Some(u(self.line_h - 4)),
+        })
+    }
+}
+
+fn assert_same_geometry(a: &FragmentArena, aid: FragmentId, b: &FragmentArena, bid: FragmentId) {
+    let fa = a.get(aid);
+    let fb = b.get(bid);
+    assert_eq!(fa.node, fb.node);
+    assert_eq!(fa.size, fb.size, "size mismatch on {:?}", fa.node);
+    assert_eq!(
+        fa.overflow, fb.overflow,
+        "overflow mismatch on {:?}",
+        fa.node
+    );
+    assert_eq!(
+        fa.baselines, fb.baselines,
+        "baselines mismatch on {:?}",
+        fa.node
+    );
+    assert_eq!(fa.padding, fb.padding);
+    assert_eq!(fa.border, fb.border);
+    assert_eq!(fa.bfc_block_offset, fb.bfc_block_offset);
+    assert_eq!(fa.self_collapsing, fb.self_collapsing);
+    assert_eq!(fa.end_margin_strut, fb.end_margin_strut);
+    assert_eq!(fa.proof, fb.proof);
+    assert_eq!(fa.children.len(), fb.children.len());
+    for i in 0..fa.children.len() {
+        let ca = fa.children.get(i).unwrap();
+        let cb = fb.children.get(i).unwrap();
+        assert_eq!(ca.offset, cb.offset, "child {i} offset mismatch");
+        assert_same_geometry(a, ca.fragment, b, cb.fragment);
+    }
+}
+
+fn new_session(t: SimpleTree) -> LayoutSession {
+    let mut r = registry();
+    r.register_measured_leaves();
+    LayoutReleases::default().into_job(1, 1, t, r)
+}
+
+fn run_solver(job: &mut LayoutJob, root: NodeKey, w: i32, solver: Solver) -> (FragmentId, u64) {
+    let mut spent = 0u64;
+    job.start(root, space(w), solver).unwrap();
+    loop {
+        let mut budget = Budget::new(u32::MAX);
+        let poll = job.step(&mut budget);
+        spent += u64::from(budget.spent);
+        match poll {
+            Poll::Done(a) => return (a.root, spent),
+            Poll::Refused(e) => panic!("unexpected refusal: {e:?}"),
+            Poll::Yielded => {}
+            Poll::NeedsShaping(batch) => {
+                for (ticket, input) in batch.requests {
+                    let shaped = DeterministicShaper::default().shape(&input.request());
+                    job.deliver_shaping(ticket, Ok(shaped)).unwrap();
+                }
+            }
+        }
+    }
+}
+
+fn txn_run(job: &mut LayoutJob, root: NodeKey, w: i32, solver: Solver) -> (FragmentId, u64) {
+    let slices = LayoutCheckpoints::default();
+    let roots = [(root, space(w), solver)];
+    let mut spent = 0u64;
+    {
+        let mut fut = job.txn_revalidate_roots(&roots, &slices);
+        loop {
+            let mut budget = Budget::new(u32::MAX);
+            let p = slices.poll(fut.as_mut(), &mut budget);
+            spent += u64::from(budget.spent);
+            if let std::task::Poll::Ready(res) = p {
+                res.unwrap();
+                break;
+            }
+        }
+    }
+    let id = job.accepted_root().expect("accepted root");
+    (id, spent)
+}
+
+/// Wave 8A: Fixed-width resize firewall preserves the exact `FragmentId` of a
+/// `width: 240px` sidebar containing percentage children across viewport resizes.
+#[test]
+fn fixed_width_resize_firewall_reuses_sidebar_across_viewports() {
+    let mut t = SimpleTree::default();
+    let root = t.insert(
+        None,
+        BoxStyle {
+            display: Display::Flex,
+            ..Default::default()
+        },
+    );
+    let sidebar = t.insert(
+        Some(root),
+        BoxStyle {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Column,
+            size: [lpx(240.0), LengthValue::Auto],
+            flex_shrink: 0.0,
+            ..Default::default()
+        },
+    );
+    for _ in 0..8 {
+        t.insert(
+            Some(sidebar),
+            BoxStyle {
+                display: Display::Block,
+                size: [lpct(50.0), lpx(24.0)],
+                ..Default::default()
+            },
+        );
+    }
+    let main = t.insert(
+        Some(root),
+        BoxStyle {
+            display: Display::Block,
+            flex_grow: 1.0,
+            ..Default::default()
+        },
+    );
+    t.insert(
+        Some(main),
+        BoxStyle {
+            display: Display::Block,
+            size: [lpct(100.0), lpx(120.0)],
+            ..Default::default()
+        },
+    );
+
+    let mut job = new_session(t);
+    let (r1, _) = run_solver(&mut job, root, 1200, Solver::Flex);
+    let s1 = job
+        .arena()
+        .with(r1, |f| f.children.get(0).unwrap().fragment);
+    assert_eq!(job.arena().with(s1, |f| f.node), sidebar);
+
+    let (r2, _) = run_solver(&mut job, root, 900, Solver::Flex);
+    let s2 = job
+        .arena()
+        .with(r2, |f| f.children.get(0).unwrap().fragment);
+    assert_eq!(
+        s1, s2,
+        "fixed-width sidebar fragment must be reused across viewport resize"
+    );
+
+    let (r3, _) = run_solver(&mut job, root, 720, Solver::Flex);
+    let s3 = job
+        .arena()
+        .with(r3, |f| f.children.get(0).unwrap().fragment);
+    assert_eq!(s1, s3);
+}
+
+/// Wave 8D (D1): Block bookmark resume + 4-condition margin-strut early stop +
+/// `simple_inline` chunk-shared patch match fresh cold layout canonically on
+/// same-height edit, height-growing edit, and margin-changing edit.
+#[test]
+fn block_resume_and_simple_patch_match_fresh_and_bound_work() {
+    let build = |chars_mid: usize, margin_mid: f32| {
+        let mut t = SimpleTree::default();
+        let root = t.insert(
+            None,
+            BoxStyle {
+                display: Display::Block,
+                padding: [lpx(16.0); 4],
+                ..Default::default()
+            },
+        );
+        let mut mid_wrap = NodeKey::default();
+        let mut mid_leaf = NodeKey::default();
+        for i in 0..80 {
+            let mb = if i == 40 { margin_mid } else { 10.0 };
+            let wrap = t.insert(
+                Some(root),
+                BoxStyle {
+                    display: Display::Block,
+                    padding: [lpx(8.0); 4],
+                    margin: [lpx(6.0), lpx(0.0), lpx(mb), lpx(0.0)],
+                    ..Default::default()
+                },
+            );
+            let leaf = t.insert(
+                Some(wrap),
+                BoxStyle {
+                    display: Display::Block,
+                    leaf_sizing: LeafSizing::BlockText,
+                    ..Default::default()
+                },
+            );
+            let c = if i == 40 { chars_mid } else { 24 };
+            let ep = t.epoch(leaf);
+            t.set_measured_leaf(
+                leaf,
+                ep,
+                Some(Rc::new(FixedTextLeaf {
+                    chars: c,
+                    line_h: 20,
+                })),
+            )
+            .unwrap();
+            if i == 40 {
+                mid_wrap = wrap;
+                mid_leaf = leaf;
+            }
+        }
+        (new_session(t), root, mid_wrap, mid_leaf)
+    };
+
+    // 1. Transactional (Bookmark / Resume) path:
+    let (mut tx, root, mid_wrap, mid_leaf) = build(24, 10.0);
+    let (_, cold_charges) = txn_run(&mut tx, root, 600, Solver::Block);
+
+    // 1a. Same-height edit -> early stop with O(1) work vs cold!
+    tx.begin_txn();
+    tx.txn_set_leaf(
+        mid_leaf,
+        Some(Rc::new(FixedTextLeaf {
+            chars: 20,
+            line_h: 20,
+        })),
+    );
+    let (same_id, same_charges) = txn_run(&mut tx, root, 600, Solver::Block);
+    while !tx.commit_txn(&mut Budget::new(u32::MAX)) {}
+    let (mut fresh_same, fr, _, _) = build(20, 10.0);
+    let (fresh_same_id, _) = run_solver(&mut fresh_same, fr, 600, Solver::Block);
+    assert_same_geometry(tx.arena(), same_id, fresh_same.arena(), fresh_same_id);
+    assert!(
+        same_charges * 4 < cold_charges,
+        "expected O(1) early stop on same-height block edit: same={same_charges} cold={cold_charges}"
+    );
+
+    // 1b. Height-growing edit -> slides tail without re-laying out tail children!
+    tx.begin_txn();
+    tx.txn_set_leaf(
+        mid_leaf,
+        Some(Rc::new(FixedTextLeaf {
+            chars: 240,
+            line_h: 20,
+        })),
+    );
+    let (grow_id, _) = txn_run(&mut tx, root, 600, Solver::Block);
+    while !tx.commit_txn(&mut Budget::new(u32::MAX)) {}
+    let (mut fresh_grow, fr2, _, _) = build(240, 10.0);
+    let (fresh_grow_id, _) = run_solver(&mut fresh_grow, fr2, 600, Solver::Block);
+    assert_same_geometry(tx.arena(), grow_id, fresh_grow.arena(), fresh_grow_id);
+
+    // 1c. Margin-changing edit (changes collapsed margin into non-BFC child #41!) -> exact match!
+    tx.begin_txn();
+    let mut new_wrap = tx.tree().style(mid_wrap).clone();
+    new_wrap.margin[2] = lpx(28.0);
+    tx.txn_set_style(mid_wrap, new_wrap);
+    let (margin_id, _) = txn_run(&mut tx, root, 600, Solver::Block);
+    while !tx.commit_txn(&mut Budget::new(u32::MAX)) {}
+    let (mut fresh_m, fr3, _, _) = build(240, 28.0);
+    let (fresh_m_id, _) = run_solver(&mut fresh_m, fr3, 600, Solver::Block);
+    assert_same_geometry(tx.arena(), margin_id, fresh_m.arena(), fresh_m_id);
+
+    // 2. Non-transactional (`EX` / `simple_inline` `try_patch_prev_block`) path:
+    let (mut ex, eroot, _, eleaf) = build(24, 10.0);
+    let _ = run_solver(&mut ex, eroot, 600, Solver::Block);
+    let _ = ex.write(move |t| {
+        let ep = t.epoch(eleaf);
+        t.set_measured_leaf(
+            eleaf,
+            ep,
+            Some(Rc::new(FixedTextLeaf {
+                chars: 240,
+                line_h: 20,
+            })),
+        )
+        .unwrap();
+    });
+    let (ex_grow_id, _) = run_solver(&mut ex, eroot, 600, Solver::Block);
+    assert_same_geometry(ex.arena(), ex_grow_id, fresh_grow.arena(), fresh_grow_id);
+}
+
+/// Wave 8D (D2): Placement-only inset edits on `position: relative` and
+/// fixed-size `position: absolute` children keep the child's epoch unchanged,
+/// reuse the child's cached `FragmentId` directly, match a fresh solve, and
+/// roll back cleanly.
+#[test]
+fn placement_only_inset_edit_reuses_child_fragment_and_rolls_back() {
+    let mut t = SimpleTree::default();
+    let root = t.insert(
+        None,
+        BoxStyle {
+            display: Display::Block,
+            position: Position::Relative,
+            size: [lpx(400.0), lpx(300.0)],
+            ..Default::default()
+        },
+    );
+    let rel_box = t.insert(
+        Some(root),
+        BoxStyle {
+            display: Display::Flex,
+            position: Position::Relative,
+            inset: [lpx(10.0), LengthValue::Auto, LengthValue::Auto, lpx(12.0)],
+            size: [lpx(160.0), lpx(60.0)],
+            ..Default::default()
+        },
+    );
+    for _ in 0..6 {
+        t.insert(
+            Some(rel_box),
+            BoxStyle {
+                display: Display::Block,
+                size: [lpx(20.0), lpx(20.0)],
+                ..Default::default()
+            },
+        );
+    }
+    let abs_box = t.insert(
+        Some(root),
+        BoxStyle {
+            display: Display::Block,
+            position: Position::Absolute,
+            inset: [lpx(20.0), LengthValue::Auto, LengthValue::Auto, lpx(30.0)],
+            size: [lpx(120.0), lpx(50.0)],
+            ..Default::default()
+        },
+    );
+    t.insert(
+        Some(abs_box),
+        BoxStyle {
+            display: Display::Block,
+            size: [lpx(40.0), lpx(20.0)],
+            ..Default::default()
+        },
+    );
+
+    let mut job = new_session(t);
+    let (r0, _) = txn_run(&mut job, root, 400, Solver::Block);
+    let rel_ep0 = job.tree().epoch(rel_box);
+    let abs_ep0 = job.tree().epoch(abs_box);
+    let rel_f0 = job
+        .arena()
+        .with(r0, |f| f.children.get(0).unwrap().fragment);
+    let abs_f0 = job
+        .arena()
+        .with(r0, |f| f.children.get(1).unwrap().fragment);
+
+    // Move both boxes via inset-only edits inside a transaction.
+    job.begin_txn();
+    let mut rel_s = job.tree().style(rel_box).clone();
+    rel_s.inset = [lpx(25.0), LengthValue::Auto, LengthValue::Auto, lpx(40.0)];
+    job.txn_set_style(rel_box, rel_s);
+    let mut abs_s = job.tree().style(abs_box).clone();
+    abs_s.inset = [lpx(80.0), LengthValue::Auto, LengthValue::Auto, lpx(90.0)];
+    job.txn_set_style(abs_box, abs_s);
+
+    assert_eq!(
+        job.tree().epoch(rel_box),
+        rel_ep0,
+        "relative inset-only edit must not bump child epoch"
+    );
+    assert_eq!(
+        job.tree().epoch(abs_box),
+        abs_ep0,
+        "fixed-size abspos inset-only edit must not bump child epoch"
+    );
+
+    let (r1, _) = txn_run(&mut job, root, 400, Solver::Block);
+    let (rel_f1, rel_off1) = job.arena().with(r1, |f| {
+        let p = f.children.get(0).unwrap();
+        (p.fragment, p.offset)
+    });
+    let (abs_f1, abs_off1) = job.arena().with(r1, |f| {
+        let p = f.children.get(1).unwrap();
+        (p.fragment, p.offset)
+    });
+    assert_eq!(
+        rel_f0, rel_f1,
+        "relative box fragment must be reused verbatim"
+    );
+    assert_eq!(
+        abs_f0, abs_f1,
+        "fixed-size abspos box fragment must be reused verbatim"
+    );
+    assert_eq!(rel_off1, LayoutPoint { x: u(40), y: u(25) });
+    assert_eq!(abs_off1, LayoutPoint { x: u(90), y: u(80) });
+
+    // Roll back and confirm exact style restoration.
+    let mut rb = Budget::new(u32::MAX);
+    while job.rollback_txn(&mut rb).is_none() {}
+    assert_eq!(job.tree().style(rel_box).inset[0], lpx(10.0));
+    assert_eq!(job.tree().style(abs_box).inset[0], lpx(20.0));
+
+    // Seeded counterexample: changing size alongside inset MUST bump child epoch!
+    job.begin_txn();
+    let mut abs_resized = job.tree().style(abs_box).clone();
+    abs_resized.inset[0] = lpx(50.0);
+    abs_resized.size[0] = lpx(150.0);
+    job.txn_set_style(abs_box, abs_resized);
+    assert_ne!(
+        job.tree().epoch(abs_box),
+        abs_ep0,
+        "size change must invalidate child epoch"
+    );
+    let mut rb2 = Budget::new(u32::MAX);
+    while job.rollback_txn(&mut rb2).is_none() {}
+}
+
+/// Wave 8D (D3): O(1) float clearance and zero-relayout BFC expansion beside floats
+/// produce identical geometry under Budget::new(1) and unbounded budgets.
+#[test]
+fn float_clear_and_bfc_expansion_match_across_budgets() {
+    let build = || {
+        let mut t = SimpleTree::default();
+        let root = t.insert(None, block());
+        for i in 0..16 {
+            t.insert(
+                Some(root),
+                BoxStyle {
+                    display: Display::Block,
+                    float: if i % 2 == 0 {
+                        FloatSide::Left
+                    } else {
+                        FloatSide::Right
+                    },
+                    size: [lpx(60.0), lpx(20.0 + (i as f32) * 4.0)],
+                    ..Default::default()
+                },
+            );
+        }
+        let bfc = t.insert(
+            Some(root),
+            BoxStyle {
+                display: Display::Block,
+                overflow: [Overflow::Hidden; 2],
+                ..Default::default()
+            },
+        );
+        t.insert(
+            Some(bfc),
+            BoxStyle {
+                display: Display::Block,
+                size: [LengthValue::Auto, lpx(90.0)],
+                ..Default::default()
+            },
+        );
+        t.insert(
+            Some(root),
+            BoxStyle {
+                display: Display::Block,
+                clear: ClearSide::Both,
+                size: [LengthValue::Auto, lpx(30.0)],
+                ..Default::default()
+            },
+        );
+        (new_session(t), root)
+    };
+
+    let (mut j1, r1) = build();
+    let a1 = run(&mut j1, r1, 400, u32::MAX);
+    let (mut j2, r2) = build();
+    let a2 = run(&mut j2, r2, 400, 1);
+    assert_eq!(
+        canonicalize_fragment_tree(j1.arena(), a1.root),
+        canonicalize_fragment_tree(j2.arena(), a2.root),
+    );
+}
+
+/// Wave 8D (D4a): Single-pass non-destructive inline min/max intrinsics produce
+/// exact results under Budget::new(1) for both pure text and mixed inline-block text.
+#[test]
+fn single_pass_inline_intrinsics_match_under_step_budget() {
+    let build = |with_varying_atomic: bool| {
+        let mut t = SimpleTree::default();
+        let root = t.insert(
+            None,
+            BoxStyle {
+                display: Display::Flex,
+                ..Default::default()
+            },
+        );
+        let item = t.insert(Some(root), block());
+        t.set_text(item, "hello world from single pass intrinsic".into());
+        if with_varying_atomic {
+            let ib = t.insert(
+                Some(item),
+                BoxStyle {
+                    display: Display::InlineBlock,
+                    ..Default::default()
+                },
+            );
+            t.set_text(ib, "two words".into());
+        }
+        (new_session(t), root)
+    };
+    for varying in [false, true] {
+        let (mut j1, r1) = build(varying);
+        j1.start(r1, space(300), Solver::Flex).unwrap();
+        let a1 = finish(&mut j1, u32::MAX);
+        let (mut j2, r2) = build(varying);
+        j2.start(r2, space(300), Solver::Flex).unwrap();
+        let a2 = finish(&mut j2, 1);
+        assert_eq!(
+            canonicalize_fragment_tree(j1.arena(), a1.root),
+            canonicalize_fragment_tree(j2.arena(), a2.root),
+        );
+    }
+}

@@ -35,6 +35,8 @@ pub(crate) struct Paragraph {
     )>,
     job: LineJob,
     min_pass: bool,
+    has_varying_atomic: bool,
+    min_filter: Option<(usize, usize)>,
     intrinsic_width: U,
     shaper: BatchShaper,
     waiting: bool,
@@ -162,6 +164,8 @@ impl Paragraph {
             preparing: None,
             job: LineJob::default(),
             min_pass: false,
+            has_varying_atomic: false,
+            min_filter: None,
             intrinsic_width: Z,
             shaper: BatchShaper::default(),
             waiting: false,
@@ -359,6 +363,9 @@ impl Paragraph {
             };
             self.items
                 .push(kind(w), self.source..self.source + 1, style);
+            if min != w {
+                self.has_varying_atomic = true;
+            }
             if let Some(m) = &mut self.minimum_items {
                 m.push(kind(min), self.source..self.source + 1, style)
             }
@@ -620,6 +627,15 @@ impl Paragraph {
             }
             self.waiting = false;
         }
+        if let Some((mut cursor, mut kept)) = self.min_filter.take() {
+            let p = self.prepared.as_mut().unwrap();
+            if p.switch_to_min_intrinsic_step(&mut cursor, &mut kept, budget) {
+                self.job = p.job();
+            } else {
+                self.min_filter = Some((cursor, kept));
+            }
+            return InlineStep::Work(FrameStep::Continue);
+        }
         if self.prepared.is_none() {
             if self.preparing.is_none() {
                 if (f.has_content || f.preceding_block)
@@ -839,9 +855,13 @@ impl Paragraph {
             self.min_pass = true;
             self.intrinsic_width = Z;
             self.committed = 0;
-            self.prepared = None;
             self.shifts = None;
-            self.job = LineJob::default();
+            if self.has_varying_atomic {
+                self.prepared = None;
+                self.job = LineJob::default();
+            } else {
+                self.min_filter = Some((0, 0));
+            }
             InlineStep::Work(FrameStep::Continue)
         } else {
             if f.intrinsic() {

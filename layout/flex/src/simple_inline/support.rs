@@ -1046,3 +1046,42 @@ pub(super) fn child_layout_space(
     }
     child_space
 }
+
+/// Whether making `node`'s cross axis `axis` definite can be observed by any unshielded
+/// descendant percentage/calc length on `axis`.
+pub(super) fn reads_incoming_percent(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    axis: usize,
+    depth: u8,
+) -> bool {
+    let calc = tree.calc_table();
+    for &ch in tree.children(node) {
+        let d = tree.deps(ch);
+        if d.percentage[axis] == 0 && d.calc[axis] == 0 {
+            continue;
+        }
+        let cs = tree.style(ch);
+        if cs.display == Display::None {
+            continue;
+        }
+        let own = cs.dependencies(calc);
+        if own.percentage[axis] != 0 || own.calc[axis] != 0 {
+            return true;
+        }
+        if matches!(cs.display, Display::Block | Display::Flex | Display::Grid)
+            && cs.writing.mode == WritingMode::HorizontalTb
+            && cs.aspect_ratio.is_none()
+            && cs.size[axis].is_nonneg_finite_px()
+            && !matches!(cs.min_size[axis], LengthValue::Keyword(_))
+            && !matches!(cs.max_size[axis], LengthValue::Keyword(_))
+            && cs.flex_item_keywords == FlexItemKeywords::default()
+        {
+            continue;
+        }
+        if depth == 0 || reads_incoming_percent(tree, ch, axis, depth - 1) {
+            return true;
+        }
+    }
+    false
+}

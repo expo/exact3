@@ -573,6 +573,9 @@ pub(crate) fn non_scrolling_overflow(s: &BoxStyle) -> bool {
 }
 
 pub(crate) fn natural_grid_item(tree: &dyn LayoutTree, node: NodeKey, s: &BoxStyle) -> bool {
+    if s.size[1] == LengthValue::Auto && tree.hints(node).unproven_natural_height == 0 {
+        return true;
+    }
     s.writing.mode == WritingMode::HorizontalTb
         && s.aspect_ratio.is_none()
         && s.size[1] == LengthValue::Auto

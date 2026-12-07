@@ -127,6 +127,17 @@ impl Intrinsic {
                             Ok(item) => item,
                             Err(error) => return error.into(),
                         };
+                    let can_skip = item.metrics.size[0].is_some()
+                        && s.flex_item_keywords == FlexItemKeywords::default()
+                        && s.aspect_ratio.is_none()
+                        && s.leaf_sizing == LeafSizing::Intrinsic
+                        && !ctx.tree.has_measured_leaf(node)
+                        && ctx.tree.hints(node).intrinsic_depends_on_block == 0
+                        && (self.c.main == 1 || (item.base.is_some() && item.minimum.is_some()));
+                    if can_skip {
+                        self.accumulate(item, s, parent, MinMaxSizes::default(), false);
+                        return FrameStep::Continue;
+                    }
                     let question = if self.c.main == 0 && item.minimum.is_none() {
                         item.content_question(s, &self.c, ctx, self.input.env, None)
                     } else {

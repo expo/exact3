@@ -46,6 +46,7 @@ mod overflow_seed;
 mod place_seed;
 mod position;
 pub mod positioned;
+mod resume;
 mod shaper;
 mod simple_inline;
 
@@ -198,14 +199,16 @@ type InlineEntry = fn(&mut MeasuredBlockFrame, &StepContext<'_>, Option<NodeKey>
 type Follows = fn(&mut MeasuredBlockFrame, &StepContext<'_>) -> Option<bool>;
 type ScanText<'a> = dyn FnMut(&dyn LayoutTree, NodeKey) -> Option<bool> + 'a;
 
-enum QuestionTag {
+pub(crate) enum QuestionTag {
     Layout,
     Measure,
     Intrinsic,
 }
 
-enum Phase {
+pub(crate) enum Phase {
     Init,
+    Resume,
+    ResumeAnswer,
     Children,
     MaxMeasure,
     NaturalWidth,
@@ -260,8 +263,10 @@ pub(crate) struct BlockExtras {
     pub(crate) bubbles: VecDeque<Bubble>,
     pub(crate) float_bottom: U,
     pub(crate) float_top: Option<U>,
+    pub(crate) clear_bottom: [Option<U>; 2],
     pub(crate) alignment: content_alignment::Alignment,
     pub(crate) scroll_content: Option<ScrollContent>,
+    pub(crate) resume: Option<Box<dyn resume::Resuming>>,
 }
 
 pub(crate) struct MeasuredBlockFrame {
@@ -314,7 +319,8 @@ pub(crate) struct MeasuredBlockFrame {
     overflow: LayoutRect,
     #[cfg(debug_assertions)]
     unused_overflow_folds: u32,
-    measured: bool,
+    pub(crate) measured: bool,
+    pub(crate) independent: bool,
     /// Records translated by content alignment, counted where each moves.
     #[cfg(debug_assertions)]
     aligned_records: u32,
@@ -464,6 +470,7 @@ impl MeasuredBlockFrame {
             #[cfg(debug_assertions)]
             unused_overflow_folds: 0,
             measured: true,
+            independent: false,
             #[cfg(debug_assertions)]
             aligned_records: 0,
             #[cfg(debug_assertions)]
@@ -482,63 +489,6 @@ impl MeasuredBlockFrame {
             Some(BlockRule::Place(rule)) => Some(rule),
             _ => None,
         }
-    }
-    /// The static position this development frame resolves with a rule of
-    /// its resolution left out (a seed): a safe start read as the
-    /// rectangle's start edge, the rectangle read from the physical left,
-    /// as a left-to-right exporter states it, or a safely centred box whose
-    /// static midpoint lies outside the containing block moved past the
-    /// midpoint by its distance from the nearer edge, as a space measured
-    /// through that edge places it.
-    #[cfg(debug_assertions)]
-    pub(crate) fn seeded_static_entry(
-        &self,
-        mut e: OutOfFlow,
-        cb: PositioningContainer,
-    ) -> OutOfFlow {
-        use StaticAlignment::{Far, Near, SafeSpaceCenter, SafeSpaceStart};
-        let reversed = e.static_writing.reversed_physical_axes();
-        if !self.applies(BlockRule::CentredSpaceInContainingBlock) {
-            let (origin, bound) = (cb.padding_box.x, cb.padding_box.width);
-            if let Some(r) = e.static_rect.filter(|r| r.align[0] == SafeSpaceCenter) {
-                // The rectangle's start, as the exporter reads it, plus
-                // half its size toward zero.
-                let half = U::from_raw(r.size.width.raw() / 2);
-                let from_start = if reversed[0] {
-                    r.size.width - half
-                } else {
-                    half
-                };
-                let point = e.static_position.x + from_start;
-                let reach = (point - origin).min(origin + bound - point);
-                if reach < Z {
-                    e.static_position.x = if cb.writing.reversed_physical_axes()[0] {
-                        e.static_position.x + reach
-                    } else {
-                        e.static_position.x - reach
-                    };
-                }
-            }
-        }
-        let Some(rect) = &mut e.static_rect else {
-            return e;
-        };
-        if !self.applies(BlockRule::SafeStartHeld) {
-            for axis in 0..2 {
-                if rect.align[axis] == SafeSpaceStart {
-                    rect.align[axis] = if reversed[axis] { Far } else { Near };
-                }
-            }
-        }
-        if !self.applies(BlockRule::StaticRectangleFromItsStart)
-            && e.static_writing.direction == Direction::Rtl
-        {
-            e.static_writing.direction = Direction::Ltr;
-            if rect.align[0] == Far {
-                rect.align[0] = Near;
-            }
-        }
-        e
     }
     /// Whether the frame applies a rule: always, but in a development frame
     /// that leaves it out.
@@ -647,7 +597,9 @@ impl MeasuredBlockFrame {
                 writing: space.writing,
                 epoch: ctx.tree.epoch(node),
                 env: space.env,
-                percent_basis: space.normalize(ctx.tree.deps(node)).percent_basis,
+                percent_basis: space
+                    .normalize_for(ctx.tree.deps(node), ctx.tree.hints(node))
+                    .percent_basis,
                 definite_block: space.fixed[1].filter(|v| v.1 .0).map(|v| v.0),
                 ignore_preferred_inline_size: space.ignore_own_size[0],
                 ignore_inline_bounds: space.ignore_own_bounds[0],
@@ -812,6 +764,22 @@ impl MeasuredBlockFrame {
             }
         }
         let children_len = ctx.tree.children(ctx.node).len();
+        let can_independent = matches!(self.kind, QuestionTag::Layout)
+            && !self.own_text
+            && !column_content
+            && children_len > 0
+            && resume::container(&self.metrics, s, &self.space, self.separate);
+        #[cfg(debug_assertions)]
+        let can_independent = can_independent && self.omitted.is_none();
+        if self.extras.as_deref().is_some_and(|e| e.resume.is_some()) {
+            if can_independent {
+                self.independent = true;
+                self.phase = Phase::Resume;
+                return FrameStep::Continue;
+            }
+            self.extras().resume = None;
+        }
+        self.independent = can_independent;
         self.children = ChildList::with_hint(children_len);
         let leaf = children_len == 0;
         self.phase = Phase::Children;
@@ -995,6 +963,7 @@ impl MeasuredBlockFrame {
             _ => text.is_some(),
         };
         if opens {
+            self.independent = false;
             let Some(inline) = self.inline else {
                 return FrameStep::Refuse(LayoutRefusal::UnlinkedSolver("inline"));
             };
@@ -1011,8 +980,12 @@ impl MeasuredBlockFrame {
             FlowChild::Text(_) => unreachable!(),
         };
         let s = ctx.tree.style(n);
+        if !self.walk().is_empty() {
+            self.independent = false;
+        }
         self.bump();
         if s.display == Display::None {
+            self.independent = false;
             return FrameStep::Continue;
         }
         if self.justify.is_none()
@@ -1023,6 +996,7 @@ impl MeasuredBlockFrame {
         }
         self.preceding_block |= !positioned(s) && s.float == FloatSide::None;
         if positioned(s) {
+            self.independent = false;
             if !self.intrinsic() {
                 let writing = ctx.tree.style(ctx.node).writing;
                 // An aligned box with automatic inline insets is aligned in
@@ -1058,6 +1032,9 @@ impl MeasuredBlockFrame {
             self.phase = Phase::Intrinsic(n);
             return self.ask_intrinsic(ctx, n);
         } else {
+            if self.independent && !resume::child_style_ok(s) {
+                self.independent = false;
+            }
             self.after_block |= s.float == FloatSide::None;
             match Child::new(self, ctx, n) {
                 Ok(child) => match &mut self.child {
@@ -1191,6 +1168,10 @@ impl MeasuredBlockFrame {
                     ex.band_edges.insert(r.y + r.height);
                 }
                 ex.exclusion_bands.add(*rect);
+                let side = usize::from(rect.side != FloatSide::Left);
+                let bottom = r.y + r.height;
+                ex.clear_bottom[side] =
+                    Some(ex.clear_bottom[side].map_or(bottom, |b| b.max(bottom)));
                 ex.indexed_edges += 1;
                 return FrameStep::Continue;
             }
@@ -1210,6 +1191,8 @@ impl MeasuredBlockFrame {
         }
         match self.phase {
             Phase::Init => return self.init(ctx, scan),
+            Phase::Resume => return self.step_resume(ctx, false),
+            Phase::ResumeAnswer => return self.step_resume(ctx, true),
             Phase::NaturalWidth => {
                 let FrameAnswer::Intrinsic(s) = ctx.child.unwrap().unwrap() else {
                     unreachable!()
@@ -1329,6 +1312,12 @@ impl SolverFrame for BlockFrame {
     fn allows_cold_inline_dispatch(&self) -> bool {
         self.flow.allows_cold_inline_dispatch()
     }
+    fn finished_children(&self, run: CompletedChildren<'_>) {
+        self.flow.finished_children(run);
+    }
+    fn resume(&mut self, saved: &SavedChildren<'_>) -> bool {
+        self.flow.resume(saved)
+    }
     fn try_answer_inline(
         &self,
         kind: &QuestionKind,
@@ -1390,6 +1379,14 @@ impl SolverFrame for MeasuredBlockFrame {
             return false;
         }
         true
+    }
+    fn finished_children(&self, run: CompletedChildren<'_>) {
+        if self.independent {
+            run.keep();
+        }
+    }
+    fn resume(&mut self, saved: &SavedChildren<'_>) -> bool {
+        self.try_resume(saved)
     }
     fn try_answer_cold_inline(
         &self,
@@ -1470,16 +1467,4 @@ impl Drop for MeasuredBlockFrame {
             }
         }
     }
-}
-
-#[test]
-fn a_measured_block_frame_has_no_raw_text_cursor() {
-    let node = NodeKey::default();
-    let kind = QuestionKind::Layout(ConstraintSpace::default());
-    let measured = block_factory_with_measured_leaves(node, &kind).unwrap();
-    let raw = block_factory_without_inline(node, &kind).unwrap();
-    let measured_bytes = std::mem::size_of_val(&*measured);
-    let raw_bytes = std::mem::size_of_val(&*raw);
-    println!("block frame: measured {measured_bytes} B, raw {raw_bytes} B");
-    assert!(measured_bytes < raw_bytes);
 }

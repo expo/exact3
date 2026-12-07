@@ -228,6 +228,7 @@ pub struct Prepared {
     pub styles: alloc::rc::Rc<Vec<TextStyle>>,
     pub bidi: bidi::Paragraph,
     pub breaks: Vec<CssBreak>,
+    pub(crate) raw_breaks: Option<Vec<CssBreak>>,
     pub word_segmentations: Vec<Segmentation>,
     pub itemization: Itemization,
     pub runs: CachedRuns,
