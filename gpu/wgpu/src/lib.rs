@@ -21,6 +21,23 @@ use upload::UploadBelt;
 #[cfg(not(target_arch = "wasm32"))]
 pub use window::{Presented, WindowColor, WindowSurface, Windows, find_adapter};
 
+#[derive(Clone)]
+pub(crate) struct ReplySender {
+    tx: mpsc::Sender<Reply>,
+    unread: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl ReplySender {
+    pub(crate) fn send(&self, reply: Reply) {
+        self.unread
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+        if self.tx.send(reply).is_err() {
+            self.unread
+                .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        }
+    }
+}
+
 type ErrorFuture = Pin<Box<dyn Future<Output = Option<wgpu::Error>>>>;
 #[derive(Default)]
 struct Resources {
@@ -57,8 +74,9 @@ pub struct WgpuDevice {
     shader_sources: Option<BTreeMap<ShaderKey, String>>,
     resources: Resources,
     replies: Vec<Reply>,
-    tx: mpsc::Sender<Reply>,
+    tx: ReplySender,
     rx: mpsc::Receiver<Reply>,
+    unread: Arc<std::sync::atomic::AtomicUsize>,
     errors: Vec<(SubmissionId, u32, ErrorFuture)>,
     staged: Option<submit::Staged>,
     waiting: VecDeque<(SubmissionId, Frame)>,
@@ -103,6 +121,8 @@ pub struct WgpuDevice {
     parallel_pipeline_batches: u64,
     #[cfg(debug_assertions)]
     seed_unbatched_passes: bool,
+    #[cfg(debug_assertions)]
+    seed_drop_timestamps: bool,
     #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
     seed_serial_pipelines: bool,
 }
@@ -155,7 +175,12 @@ impl WgpuDevice {
             })
             .await
             .map_err(|e| format!("device request refused; fix: lower requirements: {e}"))?;
-        let (tx, rx) = mpsc::channel();
+        let (raw_tx, rx) = mpsc::channel();
+        let unread = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let tx = ReplySender {
+            tx: raw_tx,
+            unread: unread.clone(),
+        };
         let mut out = Self {
             instance,
             #[cfg(not(target_arch = "wasm32"))]
@@ -170,6 +195,7 @@ impl WgpuDevice {
             replies: vec![],
             tx,
             rx,
+            unread,
             errors: vec![],
             staged: None,
             waiting: VecDeque::new(),
@@ -213,6 +239,8 @@ impl WgpuDevice {
             parallel_pipeline_batches: 0,
             #[cfg(debug_assertions)]
             seed_unbatched_passes: false,
+            #[cfg(debug_assertions)]
+            seed_drop_timestamps: false,
             #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
             seed_serial_pipelines: false,
         };
@@ -239,7 +267,7 @@ impl WgpuDevice {
         let signal = self.loss_signal.clone();
         self.raw.set_device_lost_callback(move |_, _| {
             signal.store(true, std::sync::atomic::Ordering::Relaxed);
-            let _ = tx.send(Reply {
+            tx.send(Reply {
                 submission: SubmissionId(0),
                 generation,
                 body: ReplyBody::DeviceLost { generation },
@@ -247,7 +275,7 @@ impl WgpuDevice {
         });
         let tx = self.tx.clone();
         self.raw.on_uncaptured_error(Arc::new(move |error| {
-            let _ = tx.send(Reply {
+            tx.send(Reply {
                 submission: SubmissionId(0),
                 generation,
                 body: ReplyBody::Fault {
@@ -336,7 +364,8 @@ impl WgpuDevice {
             || !self.waiting.is_empty()
             || !self.errors.is_empty()
             || self.uploads.pending()
-            || self.readbacks.load(std::sync::atomic::Ordering::Relaxed) != 0
+            || self.readbacks.load(std::sync::atomic::Ordering::Acquire) != 0
+            || self.unread.load(std::sync::atomic::Ordering::Acquire) != 0
     }
     #[cfg(debug_assertions)]
     pub fn seed_excess_upload(&mut self, enabled: bool) {
@@ -369,6 +398,10 @@ impl WgpuDevice {
     #[cfg(debug_assertions)]
     pub fn seed_unbatched_passes(&mut self, enabled: bool) {
         self.seed_unbatched_passes = enabled;
+    }
+    #[cfg(debug_assertions)]
+    pub fn seed_drop_timestamps(&mut self, enabled: bool) {
+        self.seed_drop_timestamps = enabled;
     }
     #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
     pub fn seed_serial_pipelines(&mut self, enabled: bool) {
@@ -536,6 +569,8 @@ impl Device for WgpuDevice {
         }
         self.uploads.reclaim();
         for reply in self.rx.try_iter().collect::<Vec<_>>() {
+            self.unread
+                .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
             if reply.generation != self.generation() || self.lost {
                 continue;
             }

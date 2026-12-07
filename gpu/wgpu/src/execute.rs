@@ -1,7 +1,165 @@
 use crate::{WgpuDevice, convert as cv};
 use exact_gpu_device::*;
 use std::num::NonZeroU64;
+pub(crate) const MAX_TIMESTAMP_PASSES: usize = (wgpu::QUERY_SET_MAX_QUERIES / 2) as usize;
+
+/// Per-frame GPU timestamp query set and staging readback buffers.
+pub(crate) struct FrameTimestamps {
+    pub(crate) set: wgpu::QuerySet,
+    resolve_buf: wgpu::Buffer,
+    read_buf: wgpu::Buffer,
+    capacity: u32,
+    passes: Vec<u32>,
+    overflow: Vec<u32>,
+}
+
+impl FrameTimestamps {
+    pub(crate) fn new(raw: &wgpu::Device, pass_count: u32) -> Self {
+        let count = pass_count.min(MAX_TIMESTAMP_PASSES as u32);
+        let bytes = u64::from(count) * 16;
+        let set = raw.create_query_set(&wgpu::QuerySetDescriptor {
+            label: None,
+            ty: wgpu::QueryType::Timestamp,
+            count: count * 2,
+        });
+        let resolve_buf = raw.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: bytes,
+            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let read_buf = raw.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: bytes,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        Self {
+            set,
+            resolve_buf,
+            read_buf,
+            capacity: count,
+            passes: Vec::with_capacity(count as usize),
+            overflow: Vec::new(),
+        }
+    }
+
+    pub(crate) fn alloc(&mut self, pass: u32) -> Option<u32> {
+        let slot = self.passes.len() as u32;
+        if slot >= self.capacity {
+            self.overflow.push(pass);
+            return None;
+        }
+        self.passes.push(pass);
+        Some(slot)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.passes.is_empty()
+    }
+
+    pub(crate) fn encode_resolve(&self, encoder: &mut wgpu::CommandEncoder) {
+        let query_count = (self.passes.len() as u32) * 2;
+        if query_count == 0 {
+            return;
+        }
+        encoder.resolve_query_set(&self.set, 0..query_count, &self.resolve_buf, 0);
+        encoder.copy_buffer_to_buffer(
+            &self.resolve_buf,
+            0,
+            &self.read_buf,
+            0,
+            u64::from(query_count) * 8,
+        );
+    }
+}
+
+/// Converts a pair of hardware timestamp counter ticks `(start, end)` and the queue's
+/// `period_ns` (nanoseconds per tick) into an elapsed pass duration in nanoseconds.
+pub(crate) fn ticks_to_nanos(start: u64, end: u64, period_ns: f32) -> Option<u64> {
+    if !period_ns.is_finite() || period_ns <= 0.0 {
+        return None;
+    }
+    let delta = end.checked_sub(start)?;
+    if period_ns == 1.0 {
+        return Some(delta);
+    }
+    let nanos = (delta as f64) * f64::from(period_ns);
+    if !nanos.is_finite() || nanos < 0.0 {
+        return None;
+    }
+    let rounded = nanos.round();
+    if rounded >= 18_446_744_073_709_551_616.0 {
+        return None;
+    }
+    Some(rounded as u64)
+}
+
 impl WgpuDevice {
+    pub(crate) fn map_timestamps(&self, ts: FrameTimestamps) {
+        if ts.passes.is_empty() {
+            return;
+        }
+        let tx = self.tx.clone();
+        let generation = self.generation();
+        let submission = self.current;
+        let period_ns = self.queue.get_timestamp_period();
+        let passes = ts.passes;
+        let overflow = ts.overflow;
+        let mapped = ts.read_buf.clone();
+        let pending = self.readbacks.clone();
+        pending.fetch_add(1, std::sync::atomic::Ordering::Release);
+        ts.read_buf.map_async(wgpu::MapMode::Read, .., move |result| {
+            match result {
+                Ok(()) => {
+                    let data = mapped
+                        .get_mapped_range(..)
+                        .expect("completed mapping owns the whole timestamp buffer");
+                    for (slot, pass) in passes.into_iter().enumerate() {
+                        let base = slot * 16;
+                        let start = u64::from_le_bytes(
+                            data[base..base + 8].try_into().expect("start tick bytes"),
+                        );
+                        let end = u64::from_le_bytes(
+                            data[base + 8..base + 16]
+                                .try_into()
+                                .expect("end tick bytes"),
+                        );
+                        tx.send(Reply {
+                            submission,
+                            generation,
+                            body: ReplyBody::PassTime {
+                                pass,
+                                nanos: ticks_to_nanos(start, end, period_ns),
+                            },
+                        });
+                    }
+                    drop(data);
+                    mapped.unmap();
+                    for pass in overflow {
+                        tx.send(Reply {
+                            submission,
+                            generation,
+                            body: ReplyBody::PassTime { pass, nanos: None },
+                        });
+                    }
+                }
+                Err(e) => {
+                    tx.send(Reply {
+                        submission,
+                        generation,
+                        body: ReplyBody::Fault {
+                            command_index: None,
+                            reason: format!(
+                                "timestamp readback mapping: {e}; fix: resubmit after device recovery"
+                            ),
+                        },
+                    });
+                }
+            }
+            pending.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        });
+    }
     pub(crate) fn command(&mut self, frame: &Frame, index: usize) -> Option<Presentation> {
         use Command::*;
         match &frame.commands[index] {
@@ -322,6 +480,8 @@ impl WgpuDevice {
         encoder: &mut wgpu::CommandEncoder,
         d: &PassDesc,
         commands: &[Command],
+        timestamp: Option<(&wgpu::QuerySet, u32)>,
+        deferred_pass_time: bool,
     ) {
         let colors: Vec<_> = d
             .colors
@@ -346,6 +506,11 @@ impl WgpuDevice {
                 })
             })
             .collect();
+        let timestamp_writes = timestamp.map(|(query_set, slot)| wgpu::RenderPassTimestampWrites {
+            query_set,
+            beginning_of_pass_write_index: Some(slot * 2),
+            end_of_pass_write_index: Some(slot * 2 + 1),
+        });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &colors,
@@ -362,6 +527,7 @@ impl WgpuDevice {
                         stencil_ops: None,
                     }
                 }),
+                timestamp_writes,
                 ..Default::default()
             });
             for command in commands {
@@ -409,10 +575,12 @@ impl WgpuDevice {
                 }
             }
         }
-        self.reply(ReplyBody::PassTime {
-            pass: d.pass,
-            nanos: None,
-        });
+        if !deferred_pass_time {
+            self.reply(ReplyBody::PassTime {
+                pass: d.pass,
+                nanos: None,
+            });
+        }
     }
     /// Copies `texture`, as `d` describes it, to a buffer and replies its bytes as `id`.
     pub(crate) fn copy_out(
@@ -465,9 +633,8 @@ impl WgpuDevice {
         let desc = d.clone();
         let mapped = buffer.clone();
         let pending = self.readbacks.clone();
-        pending.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        pending.fetch_add(1, std::sync::atomic::Ordering::Release);
         buffer.map_async(wgpu::MapMode::Read, .., move |result| {
-            pending.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
             let reply = match result {
                 Ok(()) => {
                     let data = mapped
@@ -492,15 +659,30 @@ impl WgpuDevice {
                     reason: format!("readback mapping: {e}; fix: resubmit after device recovery"),
                 },
             };
-            let _ = tx.send(Reply {
+            tx.send(Reply {
                 submission,
                 generation,
                 body: reply,
             });
+            pending.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
         });
     }
-    pub(crate) fn compute(&mut self, encoder: &mut wgpu::CommandEncoder, commands: &[Command]) {
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+    pub(crate) fn compute(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        commands: &[Command],
+        timestamp: Option<(&wgpu::QuerySet, u32)>,
+    ) {
+        let timestamp_writes =
+            timestamp.map(|(query_set, slot)| wgpu::ComputePassTimestampWrites {
+                query_set,
+                beginning_of_pass_write_index: Some(slot * 2),
+                end_of_pass_write_index: Some(slot * 2 + 1),
+            });
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: None,
+            timestamp_writes,
+        });
         for c in commands {
             match c {
                 Command::SetComputePipeline(h) => {
@@ -542,9 +724,8 @@ impl WgpuDevice {
         let submission = self.current;
         let mapped = staging.clone();
         let pending = self.readbacks.clone();
-        pending.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        pending.fetch_add(1, std::sync::atomic::Ordering::Release);
         staging.map_async(wgpu::MapMode::Read, .., move |result| {
-            pending.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
             let reply = match result {
                 Ok(()) => {
                     let data = mapped
@@ -562,11 +743,12 @@ impl WgpuDevice {
                     ),
                 },
             };
-            let _ = tx.send(Reply {
+            tx.send(Reply {
                 submission,
                 generation,
                 body: reply,
             });
+            pending.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
         });
     }
 }
