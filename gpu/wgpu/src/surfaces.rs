@@ -36,6 +36,7 @@ impl WgpuDevice {
         {
             self.windows.remove(&surface);
             self.window_colors.remove(&surface);
+            self.window_latencies.remove(&surface);
         }
         self.surfaces.remove(&surface);
         self.table.detach(surface);
