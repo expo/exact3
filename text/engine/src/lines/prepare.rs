@@ -203,72 +203,105 @@ impl Prepared {
                 }
             }
         }
-        let mut merged = bidi::resolve("", Some(u8::from(settings.direction == Direction::Rtl)));
-        // Each of these has a place for every cell from the start, so a part of the
-        // paragraph added moves none before it.
+        let default_base = u8::from(settings.direction == Direction::Rtl);
         let cells = flow.cells.len();
-        let mut bases = Vec::with_capacity(cells);
-        for table in [&mut merged.original, &mut merged.classes] {
-            table.reserve(cells);
-        }
-        merged.levels.reserve(cells);
-        merged.checkpoints.reserve(cells);
         let mut start = 0;
         let mut parts = Vec::new();
-        for (i, ch) in flow.text.char_indices() {
-            charge!(work);
-            if crate::linebreak::mandatory(line_break_class(ch))
-                || exact_text_tables::bidi_class(ch) == exact_text_tables::BidiClass::B
-            {
-                parts.push(i + ch.len_utf8());
+        if flow.text.is_ascii() {
+            let mut offset = 0usize;
+            for chunk in flow.text.as_bytes().chunks(256) {
+                if work.due_chunk(chunk.len()) {
+                    crate::work::checkpoint().await;
+                }
+                for (k, &b) in chunk.iter().enumerate() {
+                    if b < 0x20 && matches!(b, b'\n' | b'\r' | 0x0B | 0x0C | 0x1C..=0x1E) {
+                        parts.push(offset + k + 1);
+                    }
+                }
+                offset += chunk.len();
+            }
+        } else {
+            for (i, ch) in flow.text.char_indices() {
+                charge!(work);
+                let is_break = if ch.is_ascii() {
+                    matches!(ch, '\n' | '\r' | '\x0B' | '\x0C' | '\x1C'..='\x1E')
+                } else {
+                    crate::linebreak::mandatory(line_break_class(ch))
+                        || exact_text_tables::bidi_class(ch) == exact_text_tables::BidiClass::B
+                };
+                if is_break {
+                    parts.push(i + ch.len_utf8());
+                }
             }
         }
         if start < flow.text.len() && parts.last() != Some(&flow.text.len()) {
             parts.push(flow.text.len());
         }
-        for end in parts {
-            let part = &flow.text[start..end];
-            start = end;
-            let offset = flow.byte(bases.len());
-            let style = &styles[0];
-            let base = (style.unicode_bidi != UnicodeBidi::Plaintext).then_some(merged.base);
-            let (open, close) = if matches!(
-                style.unicode_bidi,
-                UnicodeBidi::BidiOverride | UnicodeBidi::IsolateOverride
-            ) {
-                bidi::controls(UnicodeBidi::BidiOverride, settings.direction)
-            } else {
-                ("", "")
-            };
-            let wrapped = if open.is_empty() {
-                String::new()
-            } else {
-                format!("{open}{part}{close}")
-            };
-            let p = if let Some((checkpoint, _)) = seed.filter(|_| offset == 0) {
+        let style0 = &styles[0];
+        let (open0, close0) = if matches!(
+            style0.unicode_bidi,
+            UnicodeBidi::BidiOverride | UnicodeBidi::IsolateOverride
+        ) {
+            bidi::controls(UnicodeBidi::BidiOverride, settings.direction)
+        } else {
+            ("", "")
+        };
+        let (mut merged, bases) = if parts.len() == 1 && open0.is_empty() {
+            let part = &flow.text[..parts[0]];
+            let base = (style0.unicode_bidi != UnicodeBidi::Plaintext).then_some(default_base);
+            let p = if let Some((checkpoint, _)) = seed {
                 bidi::resolve_steps(part, None, Some(checkpoint), work).await
             } else {
-                bidi::resolve_steps(
-                    if open.is_empty() { part } else { &wrapped },
-                    base,
-                    None,
-                    work,
-                )
-                .await
+                bidi::resolve_steps(part, base, None, work).await
             };
-            let skip = usize::from(!open.is_empty());
-            let r = skip..p.levels.len() - skip;
-            let whole = bases.len() + r.len();
-            crate::work::grow(work, &mut bases, p.base, whole).await;
-            crate::work::extend(work, &mut merged.levels, &p.levels[r.clone()]).await;
-            crate::work::extend(work, &mut merged.original, &p.original[r.clone()]).await;
-            crate::work::extend(work, &mut merged.classes, &p.classes[r]).await;
-            for mut checkpoint in p.checkpoints {
-                charge!(work);
-                checkpoint.byte += offset;
-                merged.checkpoints.push(checkpoint);
+            let bases = crate::work::filled(work, p.base, p.levels.len()).await;
+            (p, bases)
+        } else {
+            let mut merged = bidi::resolve("", Some(default_base));
+            // Each of these has a place for every cell from the start, so a part of the
+            // paragraph added moves none before it.
+            let mut bases = Vec::with_capacity(cells);
+            for table in [&mut merged.original, &mut merged.classes] {
+                table.reserve(cells);
             }
-        }
+            merged.levels.reserve(cells);
+            merged.checkpoints.reserve(cells);
+            for end in parts {
+                let part = &flow.text[start..end];
+                start = end;
+                let offset = flow.byte(bases.len());
+                let base = (style0.unicode_bidi != UnicodeBidi::Plaintext).then_some(merged.base);
+                let wrapped = if open0.is_empty() {
+                    String::new()
+                } else {
+                    format!("{open0}{part}{close0}")
+                };
+                let p = if let Some((checkpoint, _)) = seed.filter(|_| offset == 0) {
+                    bidi::resolve_steps(part, None, Some(checkpoint), work).await
+                } else {
+                    bidi::resolve_steps(
+                        if open0.is_empty() { part } else { &wrapped },
+                        base,
+                        None,
+                        work,
+                    )
+                    .await
+                };
+                let skip = usize::from(!open0.is_empty());
+                let r = skip..p.levels.len() - skip;
+                let whole = bases.len() + r.len();
+                crate::work::grow(work, &mut bases, p.base, whole).await;
+                crate::work::extend(work, &mut merged.levels, &p.levels[r.clone()]).await;
+                crate::work::extend(work, &mut merged.original, &p.original[r.clone()]).await;
+                crate::work::extend(work, &mut merged.classes, &p.classes[r]).await;
+                for mut checkpoint in p.checkpoints {
+                    charge!(work);
+                    checkpoint.byte += offset;
+                    merged.checkpoints.push(checkpoint);
+                }
+            }
+            (merged, bases)
+        };
         merged.base = bases.first().copied().unwrap_or(merged.base);
         let cluster_starts = crate::grapheme::boundary_steps(&flow.text, cells, work).await;
         let mut itemization =

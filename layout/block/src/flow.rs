@@ -364,7 +364,13 @@ impl Child {
             {
                 f.exclusion_visits += 1;
             }
-            let bands = &f.extras.as_deref().unwrap().exclusion_bands;
+            let ex = f.extras.as_deref_mut().unwrap();
+            while ex.indexed_edges < ex.rects.len() {
+                let rect = ex.rects[ex.indexed_edges];
+                ex.exclusion_bands.add(rect);
+                ex.indexed_edges += 1;
+            }
+            let bands = &ex.exclusion_bands;
             let [bl, br] = bands.edges(y, bottom);
             let mut new_l = f.metrics.start.x;
             let mut new_r = new_l + f.metrics.inner(0).unwrap_or(U::MAX);
@@ -417,20 +423,29 @@ impl Child {
             }
         }
         if !self.bfc && has_rects {
-            let produced = (origin.y + offset, frag_exclusions_out, frag_self_collapsing);
-            if self.assumed != Some(produced) {
-                self.attempts += 1;
-                let bands = f.extras.as_deref().map_or(0, |e| e.band_edges.len()) + 1;
-                let limit = bands + 2;
-                debug_assert!(self.attempts < limit, "float layout did not converge");
-                if self.attempts < limit {
-                    if self.adjoins && self.assumed.is_none() {
-                        f.resolved_leading = lead
+            let empty_leaf = ctx.tree.children(self.node).is_empty()
+                && ctx.tree.text(self.node).is_empty()
+                && !ctx.tree.has_measured_leaf(self.node);
+            if !empty_leaf {
+                let produced = (origin.y + offset, frag_exclusions_out, frag_self_collapsing);
+                if self.assumed != Some(produced) {
+                    self.attempts += 1;
+                    let bands = f
+                        .extras
+                        .as_deref()
+                        .map_or(0, |e| e.rects.len().saturating_mul(2))
+                        + 1;
+                    let limit = bands + 2;
+                    debug_assert!(self.attempts < limit, "float layout did not converge");
+                    if self.attempts < limit {
+                        if self.adjoins && self.assumed.is_none() {
+                            f.resolved_leading = lead
+                        }
+                        self.assumed = Some(produced);
+                        self.space.bfc_offset = Some(point(origin.x + self.x, produced.0));
+                        self.stage = Stage::Layout;
+                        return FrameStep::Continue;
                     }
-                    self.assumed = Some(produced);
-                    self.space.bfc_offset = Some(point(origin.x + self.x, produced.0));
-                    self.stage = Stage::Layout;
-                    return FrameStep::Continue;
                 }
             }
         }
@@ -482,14 +497,16 @@ impl Child {
                 height: (frag_size.height + self.m.top + self.m.bottom).max(Z),
             };
             let ex = f.extras();
-            ex.rects.push(ExclusionRect {
-                rect,
-                side: if left(style.float, style.writing.direction) {
-                    FloatSide::Left
-                } else {
-                    FloatSide::Right
-                },
-            });
+            let side = if left(style.float, style.writing.direction) {
+                FloatSide::Left
+            } else {
+                FloatSide::Right
+            };
+            let side_idx = usize::from(side != FloatSide::Left);
+            let bottom = rect.y + rect.height;
+            ex.clear_bottom[side_idx] =
+                Some(ex.clear_bottom[side_idx].map_or(bottom, |b| b.max(bottom)));
+            ex.rects.push(ExclusionRect { rect, side });
             ex.float_bottom = ex.float_bottom.max(rect.y + rect.height - origin.y);
             ex.float_top = Some(rect.y - origin.y);
             ex.dirty_exclusions = true;
@@ -642,7 +659,18 @@ impl Child {
                     {
                         f.exclusion_visits += 1;
                     }
-                    let bands = &f.extras.as_deref().unwrap().exclusion_bands;
+                    let ex = f.extras.as_deref_mut().unwrap();
+                    if ex.indexed_edges < ex.rects.len() {
+                        let end = (ex.indexed_edges + 16).min(ex.rects.len());
+                        for i in ex.indexed_edges..end {
+                            ex.exclusion_bands.add(ex.rects[i]);
+                        }
+                        ex.indexed_edges = end;
+                        if ex.indexed_edges < ex.rects.len() {
+                            return FrameStep::Continue;
+                        }
+                    }
+                    let bands = &ex.exclusion_bands;
                     let [l, r] = bands.edges(y, bottom);
                     if let Some(l) = l {
                         self.l = self.l.max(l - origin.x);
@@ -692,7 +720,15 @@ impl Child {
                     self.l + self.m.left
                 };
                 if !self.bfc {
-                    self.space.exclusions = f.exclusion_id(ctx);
+                    let empty_leaf = !f.rects().is_empty()
+                        && ctx.tree.children(self.node).is_empty()
+                        && ctx.tree.text(self.node).is_empty()
+                        && !ctx.tree.has_measured_leaf(self.node);
+                    self.space.exclusions = if empty_leaf {
+                        None
+                    } else {
+                        f.exclusion_id(ctx)
+                    };
                     self.space.clearance_floor = if let Some(clearance) = self.clearance {
                         Some((origin.y + clearance).max(f.space.clearance_floor.unwrap_or(U::MIN)))
                     } else {
@@ -722,6 +758,10 @@ impl Child {
                     let ex = f.extras();
                     ex.float_bottom = ex.float_bottom.max(e.rect.y + e.rect.height - origin.y);
                     ex.float_top = Some(ex.float_top.unwrap_or(U::MIN).max(e.rect.y - origin.y));
+                    let side_idx = usize::from(e.side != FloatSide::Left);
+                    let bottom = e.rect.y + e.rect.height;
+                    ex.clear_bottom[side_idx] =
+                        Some(ex.clear_bottom[side_idx].map_or(bottom, |b| b.max(bottom)));
                     ex.rects.push(e);
                     ex.dirty_exclusions = true;
                 } else {

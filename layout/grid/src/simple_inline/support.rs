@@ -37,6 +37,8 @@ pub(super) struct PlacedGridItem {
     pub(super) probe_fixed_x: Option<(LayoutUnit, Definite)>,
     pub(super) probe_percent_x: Option<LayoutUnit>,
     pub(super) probe_fit_inline: bool,
+    pub(super) obs_serial: u64,
+    pub(super) obs_reused_prev: bool,
 }
 
 /// Releases any speculatively built child container fragments if the fast path bails out.

@@ -381,11 +381,19 @@ impl Prepared {
     /// its two rounded advances in that run for its minimum contribution.
     #[inline(always)]
     pub fn minimum_line_width(&self, line: &Line) -> LayoutUnit {
+        self.minimum_segment_width(
+            self.flow.index(line.bytes.start),
+            self.flow.index(line.bytes.end),
+            line.used,
+        )
+    }
+    #[inline(always)]
+    fn minimum_segment_width(&self, start: usize, end: usize, used_unit: LayoutUnit) -> LayoutUnit {
         let [run] = self.runs.as_slice() else {
-            return line.used;
+            return used_unit;
         };
-        let first = self.trim_start[self.flow.index(line.bytes.start)];
-        let end = self.trim_end[self.flow.index(line.bytes.end)];
+        let first = self.trim_start[start];
+        let end = self.trim_end[end];
         if first >= end
             || self.flow.byte(first) < run.run.bytes.start
             || self.flow.byte(end) > run.run.bytes.end
@@ -393,7 +401,7 @@ impl Prepared {
             || !self.edge_prefix.is_empty()
             || run.run.level.0 & 1 != 0
         {
-            return line.used;
+            return used_unit;
         }
         let scale = f64::from(LayoutUnit::SCALE);
         let run_start = self.prefix[self.flow.index(run.run.bytes.start)];
@@ -401,18 +409,168 @@ impl Prepared {
         let end = (self.prefix[end] - run_start) * scale;
         // Rounding the two ends can save one unit. A reshaped segment
         // or a line with another contribution keeps its measured width.
-        let measured = f64::from(line.used.raw());
+        let measured = f64::from(used_unit.raw());
         #[cfg(not(exact_core_no_std))]
         let ceil = |v: f64| v.ceil();
         #[cfg(exact_core_no_std)]
         let ceil = libm::ceil;
         if ceil(end - start) == measured && ceil(end) - ceil(start) < measured {
-            line.used - LayoutUnit::from_raw(1)
+            used_unit - LayoutUnit::from_raw(1)
         } else {
-            line.used
+            used_unit
         }
     }
+    fn try_intrinsic_segment(
+        &self,
+        start: usize,
+        end: usize,
+        b: CssBreak,
+        indent: f64,
+        caps: exact_layout::ShaperCapabilities,
+    ) -> Option<f64> {
+        if b.byte < self.flow.text.len() && end > start && self.flow.cells[end - 1].ch == '\u{ad}' {
+            return None;
+        }
+        let first = self.trim_start[start].min(end);
+        let fit_end = self.trim_end[end].max(first);
+        if first >= fit_end {
+            return Some(0.);
+        }
+        let mut ink_end = end;
+        while ink_end > fit_end {
+            let c = &self.flow.cells[ink_end - 1];
+            if c.kind == ItemKind::ForcedBreak
+                || whitespace::phase_two(self.styles[c.style].white_space)
+                    != whitespace::Trailing::Hang
+            {
+                ink_end -= 1;
+            } else {
+                break;
+            }
+        }
+        let first_byte = self.flow.byte(first);
+        let last_byte = self.flow.byte(ink_end);
+        let fit_end_byte = self.flow.byte(fit_end);
+        let mut r = self.runs.partition_point(|r| r.run.bytes.end <= first_byte);
+        let mut x = indent;
+        while let Some(cache) = self.runs.get(r).filter(|c| c.run.bytes.start < last_byte) {
+            r += 1;
+            let range = cache.run.bytes.start.max(first_byte)..cache.run.bytes.end.min(last_byte);
+            if range.is_empty() {
+                continue;
+            }
+            let run_start = self.flow.index(range.start);
+            let run_end = self.flow.index(range.end);
+            let alone = run_end == run_start + 1;
+            match self.flow.cells[run_start].kind {
+                ItemKind::AtomicInline { width, .. } if alone => {
+                    if run_start < fit_end {
+                        x += width.to_f64();
+                    }
+                    continue;
+                }
+                ItemKind::ForcedBreak => continue,
+                ItemKind::EmptyInline { .. } if alone => continue,
+                ItemKind::Tab => return None,
+                _ => {}
+            }
+            let joining = shaping::joining_run(&cache.run);
+            let joined = |at: usize| {
+                cache.run.bytes.contains(&at)
+                    && at > cache.run.bytes.start
+                    && !self.flow.text[..at]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_whitespace() || c == '\u{ad}')
+                    && !self.flow.text[at..].starts_with(char::is_whitespace)
+            };
+            let edges = shaping::Edges {
+                join_start: joining && joined(range.start),
+                join_end: joining && joined(range.end),
+                hyphen: false,
+            };
+            let shaping::LineSource::Cached(indices) = cache.line_source(
+                &self.styles[cache.run.style],
+                range,
+                self.settings.joining,
+                edges,
+                caps,
+            ) else {
+                return None;
+            };
+            let seg_end = run_end.min(fit_end);
+            if run_start >= seg_end {
+                continue;
+            }
+            let glyphs = &cache.shaped.glyphs[indices];
+            let style = &self.styles[cache.run.style];
+            let has_spacing =
+                style.letter_spacing != LayoutUnit::ZERO || style.word_spacing != LayoutUnit::ZERO;
+            let ltr = cache.run.level.0 & 1 == 0;
+            if ltr {
+                let mut g_idx = 0usize;
+                for i in run_start..seg_end {
+                    let cell = &self.flow.cells[i];
+                    let mut adv = 0.;
+                    while let Some(g) = glyphs.get(g_idx) {
+                        if g.cluster as usize == cell.byte {
+                            adv += f64::from(g.advance);
+                            g_idx += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if has_spacing && cell.kind == ItemKind::Text {
+                        adv += style.letter_spacing.to_f64();
+                        if cell.ch == ' ' {
+                            adv += style.word_spacing.to_f64();
+                        }
+                    }
+                    x += adv;
+                }
+                if glyphs
+                    .get(g_idx)
+                    .is_some_and(|g| (g.cluster as usize) < fit_end_byte)
+                {
+                    return None;
+                }
+            } else {
+                let mut g_idx = glyphs.len();
+                for i in run_start..seg_end {
+                    let cell = &self.flow.cells[i];
+                    let mut adv = 0.;
+                    while g_idx > 0 {
+                        let g = &glyphs[g_idx - 1];
+                        if g.cluster as usize == cell.byte {
+                            adv += f64::from(g.advance);
+                            g_idx -= 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if has_spacing && cell.kind == ItemKind::Text {
+                        adv += style.letter_spacing.to_f64();
+                        if cell.ch == ' ' {
+                            adv += style.word_spacing.to_f64();
+                        }
+                    }
+                    x += adv;
+                }
+                if g_idx > 0 && (glyphs[g_idx - 1].cluster as usize) < fit_end_byte {
+                    return None;
+                }
+            }
+        }
+        Some(x - indent)
+    }
     fn intrinsic(&self, min: bool, shaper: &mut dyn Shaper) -> LayoutUnit {
+        let fast_ok = self.tabs.is_empty()
+            && self.edge_prefix.is_empty()
+            && self.spaced_hyphens.is_empty()
+            && !self.flow.has_place
+            && !self.flow.has_paint_positions
+            && self.itemization.boxes.is_empty();
+        let caps = shaper.capabilities();
         let mut width: f64 = 0.;
         let mut start = 0;
         for &b in &self.breaks {
@@ -431,11 +589,32 @@ impl Prepared {
             } else {
                 0.
             };
-            let (line, used) = self.paint(start, b, LayoutUnit::ZERO, indent, 0., shaper);
-            let contribution = if min && unit(used, Rounding::Ceil) == line.used {
-                self.minimum_line_width(&line).to_f64()
+            let contribution = if fast_ok {
+                if let Some(used) = self.try_intrinsic_segment(start, end, b, indent, caps) {
+                    let mut typed = unit(used, Rounding::Ceil);
+                    if fits(used, 0.) {
+                        typed = typed.min(LayoutUnit::ZERO);
+                    }
+                    if min && unit(used, Rounding::Ceil) == typed {
+                        self.minimum_segment_width(start, end, typed).to_f64()
+                    } else {
+                        used
+                    }
+                } else {
+                    let (line, used) = self.paint(start, b, LayoutUnit::ZERO, indent, 0., shaper);
+                    if min && unit(used, Rounding::Ceil) == line.used {
+                        self.minimum_line_width(&line).to_f64()
+                    } else {
+                        used
+                    }
+                }
             } else {
-                used
+                let (line, used) = self.paint(start, b, LayoutUnit::ZERO, indent, 0., shaper);
+                if min && unit(used, Rounding::Ceil) == line.used {
+                    self.minimum_line_width(&line).to_f64()
+                } else {
+                    used
+                }
             };
             width = width.max(indent + contribution);
             start = end;

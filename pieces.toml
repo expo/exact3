@@ -383,6 +383,7 @@ grow = [
   [101, "Add command.scrollIntoView list seek admission/dispatch, static prop.imageSource lookup, and prop.inert publication/input gating in engine/core-plan and engine/core-engine (Wave 5E-3c, LLP 1190 C10)."],
   [-19238, "Retire and delete engine/interim, engine/calls, and engine/images (Wave 5F, LLP 1190 C10)."],
   [41, "Inline style-binding parser in engine/core-link to decouple core-engine, Apple, Android, and terminal hosts from legacy exact-runner (P9)."],
+  [16, "Add LayoutDriver::flush_sync, guarded ButtonFrame registry dispatch, custom measurer flag, and inline CoreLayoutDriver box_length and styled lookup."],
 ]
 
 [[piece]]
@@ -935,6 +936,7 @@ grow = [
   [6545, "Pack AuthoredPercentage and NodeCache, widen SpaceInterner recent cache, add solver-verified cross-solver synchronous cold inline dispatch with previous-fragment child reuse, add cold inline block, flex, and simple-grid fast paths with disjoint eligibility flags and custom/unlinked solver regression tests, and keep single-track flexible grid coalescing active alongside spanning flexible items."],
   [4, "Expose LayoutJob::intern_calc_value for host-resolved CSS math calculations."],
   [1881, "Add SubtreeHints O(1) natural-height and resize-firewall normalization, per-run cold_declined marks, normalized multi-slot IntrinsicCache, flex/grid intrinsic skips and flat grid track sizing, block bookmark resume and chunk-shared patch with 4-condition margin-strut early stop, placement-only style diffing, O(1) float clearance and zero-relayout BFC expansion, single-pass inline intrinsics, and distilled multi-browser and Wave 8 regression suites (LLP 1186.000, LLP 1186.001)."],
+  [2678, "Add transaction observation-aware cold-inline dispatch, wrapped and column flex incremental patching, block relative inset and bookmark support, flat float exclusion bands with small-vec fast path, and parity tests."],
 ]
 
 [[piece]]
@@ -948,6 +950,7 @@ grow = [
   [94, "Keep no_std alloc compatibility with bounded shaping, fallback, and deferred item retirement after merging main."],
   [4, "Retire inline piece buffers in PaintJob::drop alongside abandoned paint slots (LLP 1186)."],
   [187, "Add bounded single-pass intrinsic break re-filtering and pure-LTR bidi fast path with UAX #9 differential test (LLP 1186.001)."],
+  [881, "Add cached-glyph intrinsic width fast path, direct single-run LTR line paint emitter, ASCII bidi/grapheme/line-break tables, zero-alloc script itemization, single-part bidi move, and parity tests."],
 ]
 
 [[piece]]

@@ -2,6 +2,7 @@
 //! be shared by all instances of a row template.
 const INHERITS_INSET_VISIBILITY: u16 = 1 << 12;
 
+mod compute;
 mod tokens;
 mod typography;
 mod wire;
@@ -646,155 +647,11 @@ impl StyleSite {
         };
         self.update(state, input, value)
     }
+    pub(crate) fn ptr_key(&self) -> usize {
+        self.0.as_ref().map_or(0, |ir| Rc::as_ptr(ir) as usize)
+    }
     pub(crate) fn last(&self, state: &mut SelectorState, last: bool) -> Result<bool, CoreFault> {
         self.update(state, Input::Last, last.then_some(1))
-    }
-    pub(crate) fn compute(
-        &self,
-        state: &SelectorState,
-        inline: &InlineStyle,
-        parent: Option<&ComputedStyle>,
-        column: named::FontColumn,
-        kind: crate::layout_seam::LayoutKind,
-        body: BodyFont,
-        work: &TokenWork,
-        safe_area: Option<[i32; 4]>,
-    ) -> Result<ComputedStyle, CoreFault> {
-        let mut style = ComputedStyle::default();
-        style.font_size = body.0.units;
-        style.text.precise_size = body.0.precise;
-        if let Some(p) = parent {
-            style.text = p.text;
-            style.text.presence &= !8;
-            style.color = p.color;
-            style.dark = p.dark;
-            style.direction = p.direction;
-            style.font_size = p.font_size;
-        }
-        let rules = self.0.as_ref().map_or(&[][..], |ir| ir.rules.as_slice());
-        let mut winners = [None; StylePropId::LAST.0 as usize];
-        let mut custom = Vec::new();
-        let cascade = rules
-            .iter()
-            .filter(|r| state.matches(r.selector))
-            .map(|r| (r.property.0, r.operand))
-            .chain(inline.0.iter().copied());
-        for (property, operand) in cascade {
-            if property < 0x8000 {
-                winners[usize::from(property) - 1] = Some(operand);
-            } else {
-                custom.try_reserve(1)?;
-                custom.push(tokens::declaration(
-                    property & 0x7fff,
-                    custom.len(),
-                    operand,
-                ));
-            }
-        }
-        style.tokens = tokens::resolve_tokens(custom, parent, work)?;
-        let metadata = kind == crate::layout_seam::LayoutKind::Metadata;
-        let resolve = |style: &ComputedStyle, op| match op {
-            StyleOperand::Value(v) | StyleOperand::Implied(v) => Some(v),
-            StyleOperand::Var { token, fallback } => style.token(token).or(fallback),
-        };
-        if safe_area.is_some() {
-            let display =
-                winners[usize::from(StylePropId::DISPLAY.0 - 1)].and_then(|op| resolve(&style, op));
-            let hidden_here = metadata || display == Some(StyleValue::Display(Display::None));
-            if !hidden_here {
-                style.inherits |= INHERITS_INSET_VISIBILITY;
-            }
-            style.inset_hidden = hidden_here || parent.is_some_and(|p| p.inset_hidden);
-        }
-        let mut named = None;
-        let mut shorthand = false;
-        let mut implied = 0u64;
-        let mut relative = Vec::new();
-        let mut insets_read = 0u16;
-        let parent_font = parent.map_or(body.points(), |s| s.text.size(s.font_size));
-        for (i, operand) in winners.into_iter().enumerate() {
-            let Some(op) = operand else { continue };
-            let prop = StylePropId(i as u16 + 1);
-            let value = resolve(&style, op);
-            if let Some(v) = value.filter(|&v| prop.accepts(v)) {
-                if i < 64 {
-                    if matches!(op, StyleOperand::Implied(_)) {
-                        implied |= 1 << i;
-                    } else {
-                        style.written |= 1 << i;
-                    }
-                }
-                if let StyleValue::Em(bits) = v {
-                    relative.try_reserve(1)?;
-                    relative.push((prop, bits));
-                    continue;
-                }
-                let v = if let StyleValue::Inset(inset) = v {
-                    if style.inset_hidden {
-                        continue;
-                    }
-                    let sample = safe_area.ok_or(MalformedStyle)?;
-                    insets_read |= 1 << inset.edge;
-                    let units = sample[usize::from(inset.edge)]
-                        .checked_add(inset.adjustment)
-                        .ok_or(CoreFault::IntegerOverflow)?;
-                    let signed = prop.margin_side().is_some()
-                        || matches!(
-                            prop,
-                            StylePropId::TOP
-                                | StylePropId::RIGHT
-                                | StylePropId::BOTTOM
-                                | StylePropId::LEFT
-                        );
-                    StyleValue::Length(if signed { units } else { units.max(0) })
-                } else {
-                    v
-                };
-                match (prop, v) {
-                    (StylePropId::FONT_SIZE, StyleValue::NamedFont(id)) => named = Some(id),
-                    (StylePropId::FONT_SIZE, StyleValue::Factor(bits)) => {
-                        style.set_font_points(parent_font * f32::from_bits(bits))?;
-                    }
-                    (StylePropId::SHORTHAND, StyleValue::Keyword(on)) => shorthand = on == 1,
-                    (StylePropId::WEIGHT, StyleValue::HeadingWeight) => {
-                        if column.heading() != 0 {
-                            style.apply(prop, StyleValue::Keyword(column.heading()), 0.)?;
-                        }
-                    }
-                    _ => style.apply(prop, v, parent_font)?,
-                }
-            }
-        }
-        if let Some(id) = named {
-            let own_leading =
-                (style.written | implied) & (1 << (StylePropId::LINE_HEIGHT.0 - 1)) != 0;
-            column.start(&mut style, id, shorthand, own_leading, body)?;
-            style.named = true;
-        }
-        for (p, multiple) in relative {
-            let size = style.text.size(style.font_size);
-            let resolved = range::em_length(size, f32::from_bits(multiple))?;
-            style.apply(p, StyleValue::Points(resolved.to_bits()), 0.)?;
-        }
-        if metadata {
-            style.display = Display::None;
-        }
-        if insets_read != 0 {
-            style.set_extension(INSETS_READ, StyleValue::Keyword(insets_read))?;
-        }
-        if style.grid_columns().is_some() {
-            style.set_extension(GRID_REM, StyleValue::Points(body.points().to_bits()))?;
-        }
-        style.finish_typography(parent)?;
-        if style.interactive().is_none()
-            && parent.and_then(ComputedStyle::interactive) == Some(false)
-        {
-            style.set_extension(StylePropId::POINTER_EVENTS, StyleValue::Keyword(0))?;
-        }
-        style
-            .text
-            .author(implied, style.written, kind, style.appearance);
-        Ok(style)
     }
 }
 /// The session's body font in binary32 points (LLP 1069.000 D3): a root's size, the base of its
@@ -1214,6 +1071,11 @@ impl ComputedStyle {
             && self.wrap == other.wrap
             && self.align == other.align
     }
+    #[inline]
+    pub(crate) fn has_tokens(&self) -> bool {
+        !self.tokens.is_empty()
+    }
+
     fn custom_tokens(&self) -> &[(u16, Option<StyleValue>)] {
         &self.tokens[..self.tokens.partition_point(|(id, _)| *id < 0x8000)]
     }

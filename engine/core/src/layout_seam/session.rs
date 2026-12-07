@@ -16,6 +16,11 @@ impl TextSource {
     pub fn uses_default_grid(&self) -> bool {
         self.0.is_none()
     }
+
+    /// The session uses a custom host `TextMeasurer` rather than the built-in grid or platform host.
+    pub fn uses_custom_measurer(&self) -> bool {
+        matches!(self.0.as_deref(), Some(HostText::Custom(_)))
+    }
 }
 
 impl core::ops::Deref for TextSource {

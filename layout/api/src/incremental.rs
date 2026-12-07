@@ -927,6 +927,19 @@ impl LayoutJob {
                     self.state.retire(w);
                     return Err(e);
                 }
+                let (cold_q, cold_leaf) = w.cold_obs.take_counts();
+                if cold_q != 0 {
+                    counts.child_questions = counts.child_questions.saturating_add(cold_q);
+                    #[cfg(debug_assertions)]
+                    {
+                        budget.layout_work.child_questions =
+                            budget.layout_work.child_questions.saturating_add(cold_q);
+                        counts.measured_leaf_questions =
+                            counts.measured_leaf_questions.saturating_add(cold_leaf);
+                    }
+                    #[cfg(not(debug_assertions))]
+                    let _ = cold_leaf;
+                }
                 if w.stack.is_empty() {
                     let ans = w.answer.take().expect("isolated question answered")?;
                     self.state.recycle_work(w);
@@ -970,6 +983,19 @@ impl LayoutJob {
                     if let Err(e) = self.ask(&mut w, q, Some(budget)) {
                         self.state.retire(w);
                         return Err(e);
+                    }
+                    let (cold_q, cold_leaf) = w.cold_obs.take_counts();
+                    if cold_q != 0 {
+                        counts.child_questions = counts.child_questions.saturating_add(cold_q);
+                        #[cfg(debug_assertions)]
+                        {
+                            budget.layout_work.child_questions =
+                                budget.layout_work.child_questions.saturating_add(cold_q);
+                            counts.measured_leaf_questions =
+                                counts.measured_leaf_questions.saturating_add(cold_leaf);
+                        }
+                        #[cfg(not(debug_assertions))]
+                        let _ = cold_leaf;
                     }
                     self.state.current = Some(w);
                 }

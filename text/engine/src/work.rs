@@ -31,6 +31,13 @@ impl Work {
         self.steps = self.steps.wrapping_add(1);
         self.steps == 0
     }
+
+    #[inline]
+    pub(crate) fn due_chunk(&mut self, n: usize) -> bool {
+        let sum = usize::from(self.steps) + n;
+        self.steps = (sum & 0xFF) as u8;
+        sum >= 256
+    }
 }
 
 pub(crate) async fn checkpoint() {

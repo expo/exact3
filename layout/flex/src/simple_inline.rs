@@ -1,6 +1,7 @@
 //! Synchronous stack-local fast-path for simple flex containers whose subtrees are
 //! empty boxes, `natural_block_is_final()` measured leaves, or nested simple containers.
 mod abs;
+mod patch;
 mod support;
 use crate::alignment::{cross_offset, share_prefix, Packing};
 use crate::distribution::{factor, PhaseShares};
@@ -10,8 +11,11 @@ use crate::geometry::*;
 use crate::no_std_prelude::*;
 use abs::{place_simple_abs_children, solve_abs_only_flex};
 use exact_layout::*;
+use patch::{
+    flex_prev_keep_serial, record_flex_child_obs, resolve_flex_child_container, try_patch_prev_flex,
+};
 use support::{
-    all_zero_edges, baseline_unclamped, block_has_only_abs_children, child_layout_space,
+    all_zero_edges, block_has_only_abs_children, child_layout_space, measure_leaf_cross,
     prebuilt_info, ratio_transfer, reads_incoming_percent, resolve_border_axis, resolve_line_flex,
     root_container_is_simple, simple_max_content_width, validate_flex_children, ContainerMetrics,
     OptU, PrebuiltGuard, SimpleItem, SimpleLine, SmallLines, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF,
@@ -37,6 +41,7 @@ pub(self) fn solve_child_container(
             return None;
         }
         let saved = core::mem::replace(&mut cold.prev, child_prev);
+        let obs_mark = cold.obs_mark();
         let res = solve_simple_flex(
             child,
             child_space,
@@ -49,6 +54,9 @@ pub(self) fn solve_child_container(
             validated,
         );
         cold.prev = saved;
+        if res.is_none() {
+            cold.truncate_obs(obs_mark);
+        }
         let transient = cold.take_transient_decline();
         if res.is_none()
             && !transient
@@ -144,6 +152,26 @@ fn solve_simple_flex(
     if kids.is_empty() || kids.len() > MAX_VEC_INLINE_ITEMS {
         return None;
     }
+    if let Some(pf) = cold.prev {
+        if kids.len() >= 16 && s.aspect_ratio.is_none() {
+            if let Some(id) = try_patch_prev_flex(
+                node,
+                s,
+                space,
+                key,
+                &info,
+                kids,
+                pf,
+                provisional,
+                ctx,
+                cold,
+                budget,
+                depth,
+            ) {
+                return Some(id);
+            }
+        }
+    }
     let needed = (kids.len() as u32).saturating_mul(3).saturating_add(4);
     if budget.remaining < needed {
         cold.mark_transient_decline();
@@ -166,7 +194,8 @@ fn solve_simple_flex(
     )?;
     if visible_kids == 0 {
         if abs_count > 0 && s.position != Position::Static {
-            return solve_abs_only_flex(
+            let obs_mark = cold.obs_mark();
+            let res = solve_abs_only_flex(
                 node,
                 s,
                 space,
@@ -179,6 +208,10 @@ fn solve_simple_flex(
                 budget,
                 depth,
             );
+            if res.is_none() {
+                cold.truncate_obs(obs_mark);
+            }
+            return res;
         }
         return None;
     }
@@ -320,51 +353,27 @@ fn solve_simple_flex(
         sole_flex,
         abs_count,
     };
-    match visible_kids {
-        1..=2 => solve_simple_flex_buf::<2>(
-            node,
-            space,
-            key,
-            provisional,
-            ctx,
-            cold,
-            budget,
-            depth,
-            &metrics,
-        ),
-        3..=4 => solve_simple_flex_buf::<4>(
-            node,
-            space,
-            key,
-            provisional,
-            ctx,
-            cold,
-            budget,
-            depth,
-            &metrics,
-        ),
-        5..=8 => solve_simple_flex_buf::<8>(
-            node,
-            space,
-            key,
-            provisional,
-            ctx,
-            cold,
-            budget,
-            depth,
-            &metrics,
-        ),
-        9..=MAX_INLINE_ITEMS => solve_simple_flex_buf::<MAX_INLINE_ITEMS>(
-            node,
-            space,
-            key,
-            provisional,
-            ctx,
-            cold,
-            budget,
-            depth,
-            &metrics,
-        ),
+    let obs_mark = cold.obs_mark();
+    macro_rules! run_buf {
+        ($n:expr) => {
+            solve_simple_flex_buf::<$n>(
+                node,
+                space,
+                key,
+                provisional,
+                ctx,
+                cold,
+                budget,
+                depth,
+                &metrics,
+            )
+        };
+    }
+    let res = match visible_kids {
+        1..=2 => run_buf!(2),
+        3..=4 => run_buf!(4),
+        5..=8 => run_buf!(8),
+        9..=MAX_INLINE_ITEMS => run_buf!(MAX_INLINE_ITEMS),
         _ => {
             let mut items = vec![SimpleItem::EMPTY; visible_kids];
             let mut ids = vec![None; visible_kids];
@@ -382,7 +391,11 @@ fn solve_simple_flex(
                 &mut ids,
             )
         }
+    };
+    if res.is_none() {
+        cold.truncate_obs(obs_mark);
     }
+    res
 }
 
 #[inline(never)]
@@ -546,8 +559,14 @@ fn solve_simple_flex_items(
         it.max = [OptU::from_opt(max[0]), OptU::from_opt(max[1])];
         it.size = [OptU::from_opt(size[0]), OptU::from_opt(size[1])];
         it.align = item_align;
-        it.child_display = cs.display;
+        it.child_display = if cs.display == Display::Inline {
+            Display::Block
+        } else {
+            cs.display
+        };
         it.flags = 0;
+        it.obs_flags = 0;
+        it.obs_serial = 0;
         it.auto_margin = auto_margin;
         it.set_stretch(stretch);
         it.set_is_leaf(leaf_src.is_some());
@@ -629,10 +648,30 @@ fn solve_simple_flex_items(
             && cs.flex_shrink >= 1.;
 
         let base = if let Some(base) = opt_base {
+            if automatic_min
+                && (has_kids || leaf_src.is_some())
+                && !size[a].is_some_and(|sz| base >= (sz - edges[a]).max(ZERO))
+            {
+                min_content_main = patch::auto_min_for_opt_base(
+                    a,
+                    base,
+                    ch,
+                    edges,
+                    size,
+                    max,
+                    cross_known,
+                    leaf_src.as_deref().map(|v| &**v),
+                    tree,
+                    space.env,
+                    cold.leaf_memos,
+                    depth,
+                )?;
+            }
             base
         } else if is_sole_flex {
             min_content_main
         } else if has_kids {
+            it.set_obs_content_main(true);
             if a == 0
                 && cs.display == Display::Block
                 && block_has_only_abs_children(tree, cinfo.children)
@@ -673,35 +712,17 @@ fn solve_simple_flex_items(
                     probe_space.available[b] =
                         Available::Definite(unit(i64::from(v.raw()) - it.margin_sum(b)));
                 }
-                let child_id = if let Some(reused) = prev.and_then(|pf| {
-                    ctx.arena.reuse_child_if_matches(
-                        pf,
-                        n,
-                        ch,
-                        cinfo.epoch,
-                        &probe_space,
-                        cdeps,
-                        cinfo.hints,
-                    )
-                }) {
-                    reused
-                } else {
-                    let child_prev = prev
-                        .and_then(|pf| ctx.arena.prev_child_at(pf, n, ch))
-                        .map(|(id, _)| id);
-                    solve_child_container(
-                        ch,
-                        cs.display,
-                        &probe_space,
-                        provisional,
-                        ctx,
-                        cold,
-                        child_prev,
-                        budget,
-                        depth,
-                        prev.is_none(),
-                    )?
-                };
+                let child_id = resolve_flex_child_container(
+                    it,
+                    n,
+                    &probe_space,
+                    provisional,
+                    prev,
+                    ctx,
+                    cold,
+                    budget,
+                    depth,
+                )?;
                 let (sz, ov, bl, pr, oof_empty) = prebuilt_info(ctx.arena, child_id, cs);
                 if !oof_empty || (a == 1 && pr == HeightProof::Unproved) {
                     ctx.arena.release(child_id);
@@ -715,6 +736,7 @@ fn solve_simple_flex_items(
                 (sz[a] - edges[a]).max(ZERO)
             }
         } else if let Some(src) = leaf_src {
+            it.set_obs_content_main(true);
             if a == 0 {
                 let known_b = cross_known.map(|v| (v - edges[1]).max(ZERO));
                 let (min_w, max_w, nat_h, bl) = measure_leaf_cached(
@@ -726,6 +748,7 @@ fn solve_simple_flex_items(
                     cold.leaf_memos,
                 )?;
                 it.set_measured_unconstrained(true);
+                it.nat_min_w = min_w;
                 it.nat_w = max_w;
                 it.nat_h = nat_h;
                 it.nat_baseline = bl;
@@ -918,6 +941,9 @@ fn solve_simple_flex_items(
                 if reuse {
                     it.cross_used = it.prebuilt_size[b];
                 } else {
+                    if b == 0 && !it.cross_known.is_some() {
+                        return None;
+                    }
                     let child_space = child_layout_space(
                         space.env,
                         item_basis,
@@ -929,35 +955,17 @@ fn solve_simple_flex_items(
                         main_border,
                         None,
                     );
-                    let child_id = if let Some(reused) = prev.and_then(|pf| {
-                        ctx.arena.reuse_child_if_matches(
-                            pf,
-                            idx,
-                            it.node,
-                            tree.epoch(it.node),
-                            &child_space,
-                            tree.deps(it.node),
-                            tree.hints(it.node),
-                        )
-                    }) {
-                        reused
-                    } else {
-                        let child_prev = prev
-                            .and_then(|pf| ctx.arena.prev_child_at(pf, idx, it.node))
-                            .map(|(id, _)| id);
-                        solve_child_container(
-                            it.node,
-                            it.child_display,
-                            &child_space,
-                            provisional,
-                            ctx,
-                            cold,
-                            child_prev,
-                            budget,
-                            depth,
-                            prev.is_none(),
-                        )?
-                    };
+                    let child_id = resolve_flex_child_container(
+                        it,
+                        idx,
+                        &child_space,
+                        provisional,
+                        prev,
+                        ctx,
+                        cold,
+                        budget,
+                        depth,
+                    )?;
                     let (sz, ov, bl, pr, oof_empty) =
                         prebuilt_info(ctx.arena, child_id, tree.style(it.node));
                     if !oof_empty {
@@ -986,83 +994,8 @@ fn solve_simple_flex_items(
                 };
                 it.cross_used = cross;
                 it.baseline = None;
-            } else if a == 0 {
-                let w_content = it.target;
-                let h_fixed = it.cross_known.get().map(|v| (v - it.edges[1]).max(ZERO));
-                let min_h_c = (it.min[1] - it.edges[1]).max(ZERO);
-                let max_h_c = it.max[1]
-                    .get()
-                    .map_or(U::MAX, |v| (v - it.edges[1]).max(ZERO));
-                let hit = it.measured_unconstrained()
-                    && (w_content >= it.nat_w || h_fixed.is_some())
-                    && baseline_unclamped(it.nat_baseline, it.nat_block_cap, h_fixed);
-                let (h_c, bl) = if hit {
-                    let h_c = h_fixed.unwrap_or(it.nat_h).min(max_h_c).max(min_h_c);
-                    (h_c, it.nat_baseline.map(|bl| bl.min(h_c)))
-                } else {
-                    let src = tree.leaf_source(it.node).flatten()?;
-                    let (_, _, nat_h, bl) = measure_leaf_cached(
-                        tree,
-                        it.node,
-                        src.as_ref(),
-                        space.env,
-                        [Some(w_content), h_fixed],
-                        cold.leaf_memos,
-                    )?;
-                    let h_c = h_fixed.unwrap_or(nat_h).min(max_h_c).max(min_h_c);
-                    (h_c, bl.map(|bl| bl.min(h_c)))
-                };
-                it.cross_used = h_c + it.edges[1];
-                it.baseline = bl.map(|bl| bl + it.padding.top + it.border.top);
             } else {
-                let h_content = it.target;
-                if let Some(w_border) = it.cross_known.get() {
-                    let w_content = (w_border - it.edges[0]).max(ZERO);
-                    let bl = if it.measured_constrained()
-                        && baseline_unclamped(it.nat_baseline, it.nat_block_cap, Some(h_content))
-                    {
-                        it.nat_baseline.map(|bl| bl.min(h_content))
-                    } else {
-                        let src = tree.leaf_source(it.node).flatten()?;
-                        let (_, _, _, bl) = measure_leaf_cached(
-                            tree,
-                            it.node,
-                            src.as_ref(),
-                            space.env,
-                            [Some(w_content), Some(h_content)],
-                            cold.leaf_memos,
-                        )?;
-                        bl.map(|bl| bl.min(h_content))
-                    };
-                    it.cross_used = w_border;
-                    it.baseline = bl.map(|bl| bl + it.padding.top + it.border.top);
-                } else if col_max_content {
-                    let (w_c, bl) = if it.measured_unconstrained()
-                        && baseline_unclamped(it.nat_baseline, it.nat_block_cap, Some(h_content))
-                    {
-                        (it.nat_w, it.nat_baseline.map(|bl| bl.min(h_content)))
-                    } else {
-                        let src = tree.leaf_source(it.node).flatten()?;
-                        let (_, max_w, nat_h, bl) = measure_leaf_cached(
-                            tree,
-                            it.node,
-                            src.as_ref(),
-                            space.env,
-                            [None, Some(h_content)],
-                            cold.leaf_memos,
-                        )?;
-                        it.set_measured_unconstrained(true);
-                        it.nat_w = max_w;
-                        it.nat_h = nat_h;
-                        it.nat_baseline = bl;
-                        it.nat_block_cap = OptU::some(h_content);
-                        (it.nat_w, bl.map(|bl| bl.min(h_content)))
-                    };
-                    it.cross_used = it.clamp(0, w_c + it.edges[0]);
-                    it.baseline = bl.map(|bl| bl + it.padding.top + it.border.top);
-                } else {
-                    return None;
-                }
+                measure_leaf_cross(a, col_max_content, it, tree, space.env, cold.leaf_memos)?;
             }
             let outer_cross = unit(i64::from(it.cross_used.raw()) + it.margin_sum(b));
             line_cross = line_cross.max(outer_cross);
@@ -1161,35 +1094,17 @@ fn solve_simple_flex_items(
                 main_border,
                 Some(final_cross),
             );
-            let child_id = if let Some(reused) = prev.and_then(|pf| {
-                ctx.arena.reuse_child_if_matches(
-                    pf,
-                    idx,
-                    it.node,
-                    tree.epoch(it.node),
-                    &child_space,
-                    tree.deps(it.node),
-                    tree.hints(it.node),
-                )
-            }) {
-                reused
-            } else {
-                let child_prev = prev
-                    .and_then(|pf| ctx.arena.prev_child_at(pf, idx, it.node))
-                    .map(|(id, _)| id);
-                solve_child_container(
-                    it.node,
-                    it.child_display,
-                    &child_space,
-                    provisional,
-                    ctx,
-                    cold,
-                    child_prev,
-                    budget,
-                    depth,
-                    prev.is_none(),
-                )?
-            };
+            let child_id = resolve_flex_child_container(
+                it,
+                idx,
+                &child_space,
+                provisional,
+                prev,
+                ctx,
+                cold,
+                budget,
+                depth,
+            )?;
             let (sz, ov, bl, pr, oof_empty) =
                 prebuilt_info(ctx.arena, child_id, tree.style(it.node));
             if !oof_empty {
@@ -1213,12 +1128,20 @@ fn solve_simple_flex_items(
     };
     let scrolling = s.is_scroll_container();
     let scroll_port = scrolling.then(|| s.scrollport(size));
+    let prev_keep_serial =
+        flex_prev_keep_serial(node, space, &info, n + m.abs_count, provisional, ctx, cold);
+    let my_serial = if cold.recording_obs() {
+        prev_keep_serial.unwrap_or_else(|| cold.alloc_serial())
+    } else {
+        0
+    };
     let mut placed = ChildList::with_hint(n + m.abs_count);
     let mut bounds = ScrollContent::default();
     let mut baselines = Baselines::default();
     let mut first_aligned = false;
     let mut last_aligned = false;
     let mut proved = true;
+    let mut can_bookmark = cold.recording_obs() && patch::can_bookmark_flex_column(s, m, inner[1]);
     let [m_before, m_after] = if a == 0 { [3, 1] } else { [0, 2] };
     let [c_before, c_after] = if b == 0 { [3, 1] } else { [0, 2] };
 
@@ -1230,7 +1153,7 @@ fn solve_simple_flex_items(
         let mut main_cursor = 0i64;
         let mut auto_idx = 0usize;
         for idx in line.start..line.end {
-            let it = &items[idx];
+            let it = &mut items[idx];
             let final_cross = if it.stretch() {
                 it.clamp(
                     b,
@@ -1346,8 +1269,10 @@ fn solve_simple_flex_items(
                     first: child_baseline,
                     last: child_baseline,
                 };
-                let cid = prev
-                    .and_then(|pf| {
+                let reused = if cold.has_patched(it.node) {
+                    None
+                } else {
+                    prev.and_then(|pf| {
                         ctx.arena.reuse_child_if_matches(
                             pf,
                             idx,
@@ -1358,27 +1283,66 @@ fn solve_simple_flex_items(
                             tree.hints(it.node),
                         )
                     })
-                    .unwrap_or_else(|| {
-                        ctx.arena.insert_leaf_in_space(
-                            &child_space,
-                            tree.deps(it.node),
-                            tree.hints(it.node),
-                            tree.epoch(it.node),
-                            it.node,
-                            LayoutSize {
-                                width: w,
-                                height: h,
-                            },
-                            it.padding,
-                            it.border,
-                            bls,
-                            (!it.is_leaf() && it.child_display == Display::Block).then_some(ZERO),
-                            cproof,
-                        )
-                    });
+                };
+                let cid = if let Some(id) = reused {
+                    it.set_obs_reused_prev(true);
+                    it.obs_serial = 0;
+                    id
+                } else {
+                    it.set_obs_reused_prev(false);
+                    it.obs_serial = if cold.recording_obs() {
+                        cold.alloc_serial()
+                    } else {
+                        0
+                    };
+                    ctx.arena.insert_leaf_in_space(
+                        &child_space,
+                        tree.deps(it.node),
+                        tree.hints(it.node),
+                        tree.epoch(it.node),
+                        it.node,
+                        LayoutSize {
+                            width: w,
+                            height: h,
+                        },
+                        it.padding,
+                        it.border,
+                        bls,
+                        (!it.is_leaf() && it.child_display == Display::Block).then_some(ZERO),
+                        cproof,
+                    )
+                };
                 (cid, cov, bls, cproof)
             };
+            if cold.recording_obs() {
+                record_flex_child_obs(
+                    node,
+                    my_serial,
+                    prev_keep_serial,
+                    a,
+                    b,
+                    single_line,
+                    c_inner,
+                    c_definite,
+                    it,
+                    child_id,
+                    ctx,
+                    cold,
+                );
+            }
             proved &= child_proof != HeightProof::Unproved;
+            if can_bookmark {
+                can_bookmark = patch::flex_item_bookmark_ok(
+                    s,
+                    tree.style(it.node),
+                    child_overflow,
+                    offset,
+                    h,
+                    c_pad[3] + c_border.left,
+                    inner[0],
+                    child_proof,
+                );
+            }
             placed.push_retained(
                 ctx.arena,
                 PlacedChild {
@@ -1415,6 +1379,8 @@ fn solve_simple_flex_items(
 
     if m.abs_count > 0 {
         place_simple_abs_children(
+            node,
+            my_serial,
             s,
             space.env,
             size,
@@ -1469,5 +1435,11 @@ fn solve_simple_flex_items(
         ctx.arena
             .insert_in_space(space, info.deps, info.hints, info.epoch, frag)
     };
+    if cold.recording_obs() {
+        cold.set_last_serial(my_serial);
+        if can_bookmark && proved && total_children == kids.len() {
+            cold.record_bookmark(node, id, my_serial);
+        }
+    }
     Some(id)
 }

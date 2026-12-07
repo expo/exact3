@@ -64,10 +64,7 @@ pub mod lines {
         cut_lines, cut_lines_with_baselines, line_boxes, line_inline_extents,
     };
 }
-use alloc::{
-    collections::{BTreeSet, VecDeque},
-    rc::Rc,
-};
+use alloc::{collections::VecDeque, rc::Rc};
 use inline::InlineStep;
 use positioned::{PositionedBox, PositionedStep};
 
@@ -253,9 +250,8 @@ pub(crate) struct BlockExtras {
     pub(crate) owned_exclusions: Option<ExclusionSpaceId>,
     pub(crate) dirty_exclusions: bool,
     pub(crate) rects: Vec<ExclusionRect>,
-    pub(crate) band_edges: BTreeSet<U>,
     pub(crate) indexed_edges: usize,
-    /// The exclusions indexed by block interval, for independent boxes.
+    /// The exclusions indexed by block interval, for independent boxes (built lazily).
     pub(crate) exclusion_bands: bands::Bands,
     pub(crate) pending_oof: VecDeque<OutOfFlow>,
     pub(crate) exported: Vec<OutOfFlow>,
@@ -742,9 +738,18 @@ impl MeasuredBlockFrame {
             || self.space.new_formatting_context
             || column_content
             || separate(s);
-        if !self.separate {
+        let children_len = ctx.tree.children(ctx.node).len();
+        let leaf = children_len == 0;
+        if !self.separate && (!leaf || self.own_text) {
             if let Some(id) = self.space.exclusions {
-                self.extras().rects = ctx.arena.exclusions(id).rects.into_vec();
+                let ex = self.extras();
+                ex.rects = ctx.arena.exclusions(id).rects.into_vec();
+                for rect in &ex.rects {
+                    let side = usize::from(rect.side != FloatSide::Left);
+                    let bottom = rect.rect.y + rect.rect.height;
+                    ex.clear_bottom[side] =
+                        Some(ex.clear_bottom[side].map_or(bottom, |b| b.max(bottom)));
+                }
             }
         }
         self.leading = self.space.margin_strut;
@@ -763,7 +768,6 @@ impl MeasuredBlockFrame {
                 self.extras().alignment = alignment;
             }
         }
-        let children_len = ctx.tree.children(ctx.node).len();
         let can_independent = matches!(self.kind, QuestionTag::Layout)
             && !self.own_text
             && !column_content
@@ -781,7 +785,6 @@ impl MeasuredBlockFrame {
         }
         self.independent = can_independent;
         self.children = ChildList::with_hint(children_len);
-        let leaf = children_len == 0;
         self.phase = Phase::Children;
         if leaf && !self.own_text {
             self.complete_flow();
@@ -1161,20 +1164,6 @@ impl MeasuredBlockFrame {
         scan: &mut ScanText<'_>,
     ) -> FrameStep {
         if let Some(ex) = self.extras.as_deref_mut() {
-            if let Some(rect) = ex.rects.get(ex.indexed_edges) {
-                let r = rect.rect;
-                if r.height > Z {
-                    ex.band_edges.insert(r.y);
-                    ex.band_edges.insert(r.y + r.height);
-                }
-                ex.exclusion_bands.add(*rect);
-                let side = usize::from(rect.side != FloatSide::Left);
-                let bottom = r.y + r.height;
-                ex.clear_bottom[side] =
-                    Some(ex.clear_bottom[side].map_or(bottom, |b| b.max(bottom)));
-                ex.indexed_edges += 1;
-                return FrameStep::Continue;
-            }
             if let Some(b) = ex.bubbles.front_mut() {
                 ex.pending_oof
                     .push_back(b.fragment.out_of_flow[b.index].forwarded(
@@ -1325,6 +1314,15 @@ impl SolverFrame for BlockFrame {
         budget: &mut Budget,
     ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
         self.flow.try_answer_inline(kind, ctx, budget)
+    }
+    fn try_answer_cold_inline(
+        &self,
+        kind: &QuestionKind,
+        ctx: &StepContext<'_>,
+        cold: &mut ColdContext<'_>,
+        budget: &mut Budget,
+    ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
+        self.flow.try_answer_cold_inline(kind, ctx, cold, budget)
     }
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
         let checkpoint = &mut self.text_checkpoint;

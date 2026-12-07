@@ -11,8 +11,8 @@ use alloc::{
     collections::{BTreeMap, LinkedList, VecDeque},
     rc::Rc,
 };
-pub use cold::ColdContext;
 use cold::InlineOutcome;
+pub use cold::{ColdContext, ColdObs};
 use core::cell::RefCell;
 pub(crate) use shaping::ShapeStore;
 
@@ -202,11 +202,13 @@ pub struct SolverRegistry {
     pub shapes: SolverFactory,
     pub balance: SolverFactory,
     configured: Option<Box<ConfiguredFactory>>,
+    configured_active: Option<Box<dyn Fn() -> bool>>,
     leaf: Option<&'static LeafFactory>,
 }
 impl SolverRegistry {
+    #[inline]
     pub(crate) fn is_default(&self) -> bool {
-        self.configured.is_none()
+        self.configured.is_none() || self.configured_active.as_ref().is_some_and(|a| !a())
     }
     #[inline]
     pub(crate) fn has_leaf_factory(&self) -> bool {
@@ -223,6 +225,7 @@ impl SolverRegistry {
             shapes: |_, _| Err(LayoutRefusal::UnlinkedSolver("shapes")),
             balance: |_, _| Err(LayoutRefusal::UnlinkedSolver("balance")),
             configured: None,
+            configured_active: None,
             leaf: None,
         }
     }
@@ -407,6 +410,7 @@ pub(crate) struct Work {
     pub(crate) dirty_prev: Vec<(NodeKey, FragmentId)>,
     /// Nodes whose cold-inline path declined dynamically during this layout run.
     pub(crate) cold_declined: NodeMarks,
+    pub(crate) cold_obs: cold::ColdObsSink,
     /// What the box of the frame on top saved, while it is read: that frame waits. Only
     /// a solver that resumes knows its type.
     pub(crate) resuming: core::cell::Cell<Option<Box<dyn core::any::Any>>>,
@@ -714,12 +718,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                     !self.state.txn.active && !work.record_observations,
                 );
                 if work.record_observations {
-                    let serial = if kind == CacheKind::Layout {
-                        self.state.pass_serial = self.state.pass_serial.wrapping_add(1).max(1);
-                        self.state.pass_serial
-                    } else {
-                        0
-                    };
+                    let serial = self.drain_cold_observations(work, kind);
                     if work.stack.is_empty() {
                         self.state.last_root_run_serial = serial;
                     } else {
@@ -817,7 +816,6 @@ impl<T: LayoutTree> LayoutJob<T> {
                     if let Some(id) = self.state.arena.lookup_space_hashed(&norm, hash) {
                         let flex_measure_hit = kind == CacheKind::Measure
                             && q.solver == Solver::Flex
-                            && !work.record_observations
                             && self.has_builtin_solver(work, Solver::Flex);
                         let hit = cache.lookup(q.solver, kind, (id, epoch)).or_else(|| {
                             flex_measure_hit
@@ -1400,6 +1398,7 @@ impl JobState {
         work.used_cold = false;
         work.dirty_prev.clear();
         work.cold_declined.reclaim(&self.arena);
+        work.cold_obs.clear();
         work.next_run = 0;
         work.requested = 0;
         work.received = 0;

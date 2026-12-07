@@ -134,10 +134,24 @@ const PLACES: &[(&str, Place, &[&str])] = &[
     ("LinesHash", Outside, &["of"]),
     ("LayoutCheckpoints", Operation, &["poll"]),
     ("LayoutCheckpoints", Within, &["charge"]),
+    ("LayoutCheckpoints", Outside, &["run_to_completion"]),
     ("Budget", Operation, &["new"]),
     ("Budget", Within, &["charge"]),
     ("ReceiptDiffJob", Within, &["new", "step"]),
-    ("ColdContext", Read, &["has_builtin_leaf", "is_declined"]),
+    (
+        "ColdContext",
+        Read,
+        &[
+            "has_builtin_leaf",
+            "is_declined",
+            "has_patched",
+            "recording_obs",
+            "obs_mark",
+            "last_serial",
+            "prev_serial",
+            "lookup_cached",
+        ],
+    ),
     (
         "ColdContext",
         Within,
@@ -147,6 +161,11 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "mark_declined",
             "mark_transient_decline",
             "take_transient_decline",
+            "truncate_obs",
+            "alloc_serial",
+            "set_last_serial",
+            "record_obs",
+            "record_bookmark",
         ],
     ),
     (
@@ -190,7 +209,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
     (
         "LayoutDriver",
         Outside,
-        &["flush", "commit", "rollback", "retire"],
+        &["flush", "flush_sync", "commit", "rollback", "retire"],
     ),
 ];
 

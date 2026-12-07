@@ -158,7 +158,7 @@ start | refusal | layout/api/src/style/admission.rs:182
 LayoutCheckpoints::poll | refusal | layout/api/src/style/admission.rs:182
 txn_remove_begin | depth refusal:u | layout/api/src/style/undo.rs:108
 txn_remove_step | depth refusal:u | layout/api/src/incremental.rs:849
-txn_reparent | depth refusal:u | layout/api/src/style.rs:1219
+txn_reparent | depth refusal:u | layout/api/src/style.rs:1254
 txn_remove_begin | * | layout/api/src/style/order.rs:90
 txn_reparent | * | layout/api/src/style/order.rs:90
 rollback_txn | grid-t | layout/api/src/style.rs:502
@@ -207,7 +207,7 @@ core driver: place_before | * | layout/api/src/style/order.rs:90
 core driver: set_text | held | engine/core-layout/src/lib.rs:673
 core driver: set_text | chars lines | engine/core-layout/src/lib.rs:1095
 core driver: set_kind | * | engine/core-layout/src/lib.rs:1144
-core driver: mount | chars lines | engine/core-layout/src/lib.rs:889
+core driver: mount | chars lines | engine/core-layout/src/lib.rs:895
 core driver: drop of a flush | held | engine/core-layout/src/lib.rs:1270
 core driver: poll of a flush | chars lines shaping | engine/core/src/layout_seam.rs:244
 core driver: mount | depth | layout/api/src/incremental/children.rs:451
@@ -594,7 +594,7 @@ fn every_site_names_a_call() {
     );
     assert_eq!(
         site(Call::Reparent, "depth"),
-        "layout/api/src/style.rs:1219"
+        "layout/api/src/style.rs:1254"
     );
     assert_eq!(
         site(Call::Reparent, "children:first"),

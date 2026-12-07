@@ -203,6 +203,23 @@ pub trait LayoutDriver: core::any::Any {
         text: &'a TextSource,
         emit: &'a mut dyn FnMut(LayoutDelta) -> Result<(), CoreFault>,
     ) -> LayoutFlush<'a>;
+
+    /// Synchronous flush for non-resumable turns (`CoreSession::turn`).
+    /// Drivers that support full-budget revalidation may override this to avoid
+    /// per-unit async yields; the default polls [`Self::flush`] to completion.
+    fn flush_sync(
+        &mut self,
+        text: &TextSource,
+        emit: &mut dyn FnMut(LayoutDelta) -> Result<(), CoreFault>,
+    ) -> Result<DriverStats, CoreFault> {
+        let mut work = self.flush(text, emit);
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        loop {
+            if let core::task::Poll::Ready(result) = work.as_mut().poll(&mut cx) {
+                break result;
+            }
+        }
+    }
 }
 
 /// Link-selectable constructor for a session's layout driver.

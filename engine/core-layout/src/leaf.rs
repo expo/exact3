@@ -367,7 +367,7 @@ impl MeasureLeaf for CoreLeaf {
         !matches!(
             self.kind,
             LayoutKind::Image | LayoutKind::Svg | LayoutKind::WebView
-        )
+        ) && !self.measurer.borrow().uses_custom_measurer()
     }
 
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {

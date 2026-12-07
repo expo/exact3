@@ -25,6 +25,21 @@ pub(crate) fn try_answer_cold_grid(
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
+    let obs_mark = cold.obs_mark();
+    let res = try_answer_cold_grid_inner(kind, ctx, cold, budget);
+    if !matches!(res, Some(Ok(_))) {
+        cold.truncate_obs(obs_mark);
+    }
+    res
+}
+
+#[inline(never)]
+fn try_answer_cold_grid_inner(
+    kind: &QuestionKind,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+) -> Option<Result<FrameAnswer, LayoutRefusal>> {
     if ctx.provisional.is_some() || !cold.has_builtin(Solver::Grid) || cold.is_declined(ctx.node) {
         return None;
     }
@@ -318,6 +333,8 @@ pub(crate) fn try_answer_cold_grid(
             probe_fixed_x: None,
             probe_percent_x: None,
             probe_fit_inline: false,
+            obs_serial: 0,
+            obs_reused_prev: false,
         });
     }
     if items.is_empty() {
@@ -411,27 +428,47 @@ pub(crate) fn try_answer_cold_grid(
                 return None;
             }
             if needs_row_height {
-                let cid = if let Some(reused) = prev.and_then(|pf| {
-                    ctx.arena.reuse_child_if_matches(
-                        pf,
-                        idx,
-                        it.node,
-                        cinfo.epoch,
-                        &mgeo.space,
-                        cinfo.deps,
-                        cinfo.hints,
-                    )
-                }) {
-                    reused
+                let solver = match it.display {
+                    Display::Flex => Solver::Flex,
+                    Display::Grid => Solver::Grid,
+                    _ => Solver::Block,
+                };
+                let reused_prev = if cold.has_patched(it.node) {
+                    None
                 } else {
+                    prev.and_then(|pf| {
+                        ctx.arena.reuse_child_if_matches(
+                            pf,
+                            idx,
+                            it.node,
+                            cinfo.epoch,
+                            &mgeo.space,
+                            cinfo.deps,
+                            cinfo.hints,
+                        )
+                    })
+                };
+                let cid = if let Some(reused) = reused_prev {
+                    it.obs_reused_prev = true;
+                    it.obs_serial = 0;
+                    reused
+                } else if let Some(cached) = cold.lookup_cached(
+                    ctx.arena,
+                    it.node,
+                    solver,
+                    &mgeo.space,
+                    cinfo.deps,
+                    cinfo.hints,
+                    cinfo.epoch,
+                ) {
+                    it.obs_reused_prev = false;
+                    it.obs_serial = 0;
+                    cached
+                } else {
+                    it.obs_reused_prev = false;
                     let child_prev = prev
                         .and_then(|pf| ctx.arena.prev_child_at(pf, idx, it.node))
                         .map(|(id, _)| id);
-                    let solver = match it.display {
-                        Display::Flex => Solver::Flex,
-                        Display::Grid => Solver::Grid,
-                        _ => Solver::Block,
-                    };
                     let child_ctx = StepContext {
                         prior: None,
                         tree,
@@ -444,10 +481,16 @@ pub(crate) fn try_answer_cold_grid(
                         shaping: &[],
                     };
                     let qk = QuestionKind::Layout(mgeo.space);
-                    match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget)? {
+                    let id = match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget)? {
                         Ok(FrameAnswer::Layout(id)) => id,
                         _ => return None,
-                    }
+                    };
+                    it.obs_serial = if cold.recording_obs() {
+                        cold.last_serial()
+                    } else {
+                        0
+                    };
+                    id
                 };
                 let (sz, ov, bl, pr, oof_empty) = ctx.arena.with(cid, |f| {
                     (
@@ -551,6 +594,27 @@ pub(crate) fn try_answer_cold_grid(
     };
 
     // 6. Pass 4: Finalize (re-layout only stretched/dependent containers) and place children.
+    let rec_obs = cold.recording_obs();
+    let prev_keep_serial = if rec_obs {
+        prev.and_then(|pf| {
+            let norm = sp.normalize_for(info.deps, info.hints);
+            let ok = ctx.arena.with(pf, |f| {
+                f.node == node
+                    && f.children.len() == items.len()
+                    && f.out_of_flow.is_empty()
+                    && f.provisional == ctx.provisional
+                    && ctx.arena.space(f.key.0) == norm
+            });
+            ok.then(|| cold.prev_serial(node)).flatten()
+        })
+    } else {
+        None
+    };
+    let my_serial = if rec_obs {
+        prev_keep_serial.unwrap_or_else(|| cold.alloc_serial())
+    } else {
+        0
+    };
     let mut placed = ChildList::with_hint(items.len());
     let mut overflow = border_box(total_size);
     let mut scroll_content = s.is_scroll_container().then(ScrollContent::default);
@@ -558,7 +622,7 @@ pub(crate) fn try_answer_cold_grid(
     let mut last_bl: Option<((usize, usize), LayoutUnit)> = None;
     let mut proved = true;
 
-    for (idx, it) in items.iter().enumerate() {
+    for (idx, it) in items.iter_mut().enumerate() {
         let cinfo = tree.node_info(it.node);
         let cs = cinfo.style;
         let col_x = cols[it.col_start].start;
@@ -597,27 +661,47 @@ pub(crate) fn try_answer_cold_grid(
                     it.nat_proof,
                 )
             } else {
-                let cid = if let Some(reused) = prev.and_then(|pf| {
-                    ctx.arena.reuse_child_if_matches(
-                        pf,
-                        idx,
-                        it.node,
-                        cinfo.epoch,
-                        &fgeo.space,
-                        cinfo.deps,
-                        cinfo.hints,
-                    )
-                }) {
-                    reused
+                let solver = match it.display {
+                    Display::Flex => Solver::Flex,
+                    Display::Grid => Solver::Grid,
+                    _ => Solver::Block,
+                };
+                let reused_prev = if cold.has_patched(it.node) {
+                    None
                 } else {
+                    prev.and_then(|pf| {
+                        ctx.arena.reuse_child_if_matches(
+                            pf,
+                            idx,
+                            it.node,
+                            cinfo.epoch,
+                            &fgeo.space,
+                            cinfo.deps,
+                            cinfo.hints,
+                        )
+                    })
+                };
+                let cid = if let Some(reused) = reused_prev {
+                    it.obs_reused_prev = true;
+                    it.obs_serial = 0;
+                    reused
+                } else if let Some(cached) = cold.lookup_cached(
+                    ctx.arena,
+                    it.node,
+                    solver,
+                    &fgeo.space,
+                    cinfo.deps,
+                    cinfo.hints,
+                    cinfo.epoch,
+                ) {
+                    it.obs_reused_prev = false;
+                    it.obs_serial = 0;
+                    cached
+                } else {
+                    it.obs_reused_prev = false;
                     let child_prev = prev
                         .and_then(|pf| ctx.arena.prev_child_at(pf, idx, it.node))
                         .map(|(id, _)| id);
-                    let solver = match it.display {
-                        Display::Flex => Solver::Flex,
-                        Display::Grid => Solver::Grid,
-                        _ => Solver::Block,
-                    };
                     let child_ctx = StepContext {
                         prior: None,
                         tree,
@@ -630,10 +714,12 @@ pub(crate) fn try_answer_cold_grid(
                         shaping: &[],
                     };
                     let qk = QuestionKind::Layout(fgeo.space);
-                    match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget)? {
+                    let id = match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget)? {
                         Ok(FrameAnswer::Layout(id)) => id,
                         _ => return None,
-                    }
+                    };
+                    it.obs_serial = if rec_obs { cold.last_serial() } else { 0 };
+                    id
                 };
                 let (sz, ov, bl, pr, oof_empty) = ctx.arena.with(cid, |f| {
                     (
@@ -705,8 +791,10 @@ pub(crate) fn try_answer_cold_grid(
                 width: w,
                 height: h,
             };
-            let cid = prev
-                .and_then(|pf| {
+            let reused_prev = if cold.has_patched(it.node) {
+                None
+            } else {
+                prev.and_then(|pf| {
                     ctx.arena.reuse_child_if_matches(
                         pf,
                         idx,
@@ -717,21 +805,28 @@ pub(crate) fn try_answer_cold_grid(
                         cinfo.hints,
                     )
                 })
-                .unwrap_or_else(|| {
-                    ctx.arena.insert_leaf_in_space(
-                        &fgeo.space,
-                        cinfo.deps,
-                        cinfo.hints,
-                        cinfo.epoch,
-                        it.node,
-                        sz,
-                        pad,
-                        it.nat_border,
-                        bls,
-                        None,
-                        pr,
-                    )
-                });
+            };
+            let cid = if let Some(reused) = reused_prev {
+                it.obs_reused_prev = true;
+                it.obs_serial = 0;
+                reused
+            } else {
+                it.obs_reused_prev = false;
+                it.obs_serial = if rec_obs { cold.alloc_serial() } else { 0 };
+                ctx.arena.insert_leaf_in_space(
+                    &fgeo.space,
+                    cinfo.deps,
+                    cinfo.hints,
+                    cinfo.epoch,
+                    it.node,
+                    sz,
+                    pad,
+                    it.nat_border,
+                    bls,
+                    None,
+                    pr,
+                )
+            };
             (
                 cid,
                 sz,
@@ -749,8 +844,10 @@ pub(crate) fn try_answer_cold_grid(
                 width: w,
                 height: h,
             };
-            let cid = prev
-                .and_then(|pf| {
+            let reused_prev = if cold.has_patched(it.node) {
+                None
+            } else {
+                prev.and_then(|pf| {
                     ctx.arena.reuse_child_if_matches(
                         pf,
                         idx,
@@ -761,21 +858,28 @@ pub(crate) fn try_answer_cold_grid(
                         cinfo.hints,
                     )
                 })
-                .unwrap_or_else(|| {
-                    ctx.arena.insert_leaf_in_space(
-                        &fgeo.space,
-                        cinfo.deps,
-                        cinfo.hints,
-                        cinfo.epoch,
-                        it.node,
-                        sz,
-                        pad,
-                        it.nat_border,
-                        Baselines::default(),
-                        (it.display == Display::Block).then_some(LayoutUnit::ZERO),
-                        pr,
-                    )
-                });
+            };
+            let cid = if let Some(reused) = reused_prev {
+                it.obs_reused_prev = true;
+                it.obs_serial = 0;
+                reused
+            } else {
+                it.obs_reused_prev = false;
+                it.obs_serial = if rec_obs { cold.alloc_serial() } else { 0 };
+                ctx.arena.insert_leaf_in_space(
+                    &fgeo.space,
+                    cinfo.deps,
+                    cinfo.hints,
+                    cinfo.epoch,
+                    it.node,
+                    sz,
+                    pad,
+                    it.nat_border,
+                    Baselines::default(),
+                    (it.display == Display::Block).then_some(LayoutUnit::ZERO),
+                    pr,
+                )
+            };
             (
                 cid,
                 sz,
@@ -818,6 +922,33 @@ pub(crate) fn try_answer_cold_grid(
             scroll.include_in_flow(f_ov, offset, s.scrollport(total_size), [false, false]);
         } else {
             overflow = union(overflow, f_ov, offset);
+        }
+        if rec_obs && (prev_keep_serial.is_none() || !it.obs_reused_prev) {
+            let sp_id = ctx.arena.with(cid, |f| f.key.0);
+            let final_sp = ctx.arena.space(sp_id);
+            let col_auto = (it.col_start..it.col_end)
+                .any(|c| cols[c].min == Breadth::Auto || cols[c].max == Breadth::Auto);
+            let row_auto = rows[it.row].min == Breadth::Auto || rows[it.row].max == Breadth::Auto;
+            let ineligible = (col_auto && final_sp.fixed[0].is_some())
+                || (row_auto && final_sp.fixed[1].is_some());
+            let csolver = match it.display {
+                Display::Flex => Solver::Flex,
+                Display::Grid => Solver::Grid,
+                _ => Solver::Block,
+            };
+            cold.record_obs(ColdObs {
+                parent: node,
+                parent_solver: Solver::Grid,
+                parent_run: my_serial,
+                child: it.node,
+                child_solver: csolver,
+                child_run: (it.obs_serial != 0).then_some(it.obs_serial),
+                fragment: cid,
+                space: sp_id,
+                ineligible,
+                measure_unconstrained_block: false,
+                intrinsic_sizes: None,
+            });
         }
         placed.push_retained(
             ctx.arena,
@@ -891,5 +1022,8 @@ pub(crate) fn try_answer_cold_grid(
         ctx.arena
             .insert_in_space(sp, info.deps, info.hints, info.epoch, frag)
     };
+    if rec_obs {
+        cold.set_last_serial(my_serial);
+    }
     Some(Ok(FrameAnswer::Layout(id)))
 }

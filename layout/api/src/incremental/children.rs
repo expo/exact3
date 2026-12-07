@@ -89,6 +89,15 @@ impl Bookmarks {
         self.0.as_mut()?.get_mut(node)
     }
     /// Only a solver that keeps a layout reaches this: it makes the table.
+    pub(crate) fn keep(
+        &mut self,
+        arena: &FragmentArena,
+        node: NodeKey,
+        fragment: FragmentId,
+        serial: u64,
+    ) {
+        self.insert(arena, node, Bookmark::new(fragment, serial));
+    }
     fn insert(&mut self, arena: &FragmentArena, node: NodeKey, mark: Bookmark) {
         if let Some(old) = self
             .0

@@ -13,12 +13,26 @@ struct Token {
     ch: char,
     zwj_end: bool,
 }
+const ASCII_LINE_BREAK: [C; 128] = [
+    CM, CM, CM, CM, CM, CM, CM, CM, CM, BA, LF, BK, BK, CR, CM, CM, // 0x00..=0x0F
+    CM, CM, CM, CM, CM, CM, CM, CM, CM, CM, CM, CM, CM, CM, CM, CM, // 0x10..=0x1F
+    SP, EX, QU, AL, PR, PO, AL, QU, OP, CP, AL, PR, IS, HY, IS, SY, // 0x20..=0x2F
+    NU, NU, NU, NU, NU, NU, NU, NU, NU, NU, IS, IS, AL, AL, AL, EX, // 0x30..=0x3F
+    AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, // 0x40..=0x4F
+    AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, OP, PR, CP, AL, AL, // 0x50..=0x5F
+    AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, // 0x60..=0x6F
+    AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, OP, BA, CL, AL, CM, // 0x70..=0x7F
+];
+
 impl Token {
+    #[inline]
     fn east(self) -> bool {
-        matches!(east_asian_width(self.ch), Width::W | Width::F | Width::H)
+        !self.ch.is_ascii() && matches!(east_asian_width(self.ch), Width::W | Width::F | Width::H)
     }
+    #[inline]
     fn initial_quote(self) -> bool {
-        is_pi_or_pf(self.ch)
+        !self.ch.is_ascii()
+            && is_pi_or_pf(self.ch)
             && matches!(
                 self.ch,
                 '«' | '‘'
@@ -34,9 +48,11 @@ impl Token {
                     | '\u{2e20}'
             )
     }
+    #[inline]
     fn final_quote(self) -> bool {
-        is_pi_or_pf(self.ch) && !self.initial_quote()
+        !self.ch.is_ascii() && is_pi_or_pf(self.ch) && !self.initial_quote()
     }
+    #[inline]
     fn aksara(self) -> bool {
         matches!(self.class, AK | AS) || self.ch == '◌'
     }
@@ -52,7 +68,11 @@ async fn tokens(
     let mut out = crate::work::Parts::<(usize, Token)>::default();
     for (offset, mut ch) in text.char_indices() {
         charge!(work);
-        let raw = line_break_class(ch);
+        let raw = if ch.is_ascii() {
+            ASCII_LINE_BREAK[ch as usize]
+        } else {
+            line_break_class(ch)
+        };
         let class = match raw {
             AI | SG | XX => AL,
             SA if is_mn_or_mc(ch) => CM,
@@ -274,3 +294,25 @@ pub fn boundaries(text: &str) -> Vec<usize> {
 
 mod css;
 pub use css::*;
+
+#[cfg(test)]
+mod ascii_tests {
+    use super::*;
+
+    #[test]
+    fn ascii_line_break_table_matches_unicode_table() {
+        for b in 0u8..128 {
+            let ch = b as char;
+            assert_eq!(
+                ASCII_LINE_BREAK[b as usize],
+                line_break_class(ch),
+                "byte {b:#x}"
+            );
+            assert!(
+                !matches!(east_asian_width(ch), Width::W | Width::F | Width::H),
+                "eaw byte {b:#x}"
+            );
+            assert!(!is_pi_or_pf(ch), "pi/pf byte {b:#x}");
+        }
+    }
+}

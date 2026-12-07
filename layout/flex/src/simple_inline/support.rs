@@ -79,6 +79,8 @@ const FLAG_MEASURED_UNCONSTRAINED: u8 = 1 << 4;
 const FLAG_MEASURED_CONSTRAINED: u8 = 1 << 5;
 const FLAG_HAS_RATIO: u8 = 1 << 6;
 const FLAG_NEEDS_AUTO_MIN: u8 = 1 << 7;
+const OBS_CONTENT_MAIN: u8 = 1 << 0;
+const OBS_REUSED_PREV: u8 = 1 << 1;
 
 #[derive(Clone, Copy)]
 pub(super) struct SimpleItem {
@@ -97,6 +99,8 @@ pub(super) struct SimpleItem {
     pub(super) auto_margin: u8,
     pub(super) viol_sign: i8,
     pub(super) frozen: bool,
+    pub(super) obs_flags: u8,
+    pub(super) obs_serial: u64,
     pub(super) grow: f32,
     pub(super) shrink: f32,
     pub(super) through: f64,
@@ -109,6 +113,7 @@ pub(super) struct SimpleItem {
     pub(super) prebuilt_size: [U; 2],
     pub(super) prebuilt_overflow: LayoutRect,
     pub(super) prebuilt_baselines: Baselines,
+    pub(super) nat_min_w: U,
     pub(super) nat_w: U,
     pub(super) nat_h: U,
     pub(super) nat_block_cap: OptU,
@@ -146,6 +151,8 @@ impl SimpleItem {
         auto_margin: 0,
         viol_sign: 0,
         frozen: false,
+        obs_flags: 0,
+        obs_serial: 0,
         grow: 0.,
         shrink: 1.,
         through: 0.,
@@ -166,6 +173,7 @@ impl SimpleItem {
             first: None,
             last: None,
         },
+        nat_min_w: ZERO,
         nat_w: ZERO,
         nat_h: ZERO,
         nat_block_cap: OptU::NONE,
@@ -245,6 +253,30 @@ impl SimpleItem {
     #[inline(always)]
     pub(super) fn set_needs_auto_min(&mut self, on: bool) {
         self.set_flag(FLAG_NEEDS_AUTO_MIN, on);
+    }
+    #[inline(always)]
+    pub(super) fn obs_content_main(&self) -> bool {
+        (self.obs_flags & OBS_CONTENT_MAIN) != 0
+    }
+    #[inline(always)]
+    pub(super) fn set_obs_content_main(&mut self, on: bool) {
+        if on {
+            self.obs_flags |= OBS_CONTENT_MAIN;
+        } else {
+            self.obs_flags &= !OBS_CONTENT_MAIN;
+        }
+    }
+    #[inline(always)]
+    pub(super) fn obs_reused_prev(&self) -> bool {
+        (self.obs_flags & OBS_REUSED_PREV) != 0
+    }
+    #[inline(always)]
+    pub(super) fn set_obs_reused_prev(&mut self, on: bool) {
+        if on {
+            self.obs_flags |= OBS_REUSED_PREV;
+        } else {
+            self.obs_flags &= !OBS_REUSED_PREV;
+        }
     }
 
     #[inline(always)]
@@ -617,7 +649,10 @@ pub(super) fn child_is_simple_inner(
         || (cs.position == Position::Relative && cs.inset == [LengthValue::Auto; 4]);
     let has_kids = !cinfo.children.is_empty();
     let is_grid = cs.display == Display::Grid;
-    if (!matches!(cs.display, Display::Block | Display::Flex) && !(is_grid && has_kids))
+    let blockified_inline = cs.display == Display::Inline && !has_kids;
+    if (!matches!(cs.display, Display::Block | Display::Flex)
+        && !blockified_inline
+        && !(is_grid && has_kids))
         || !simple_pos
         || cs.order != 0
         || cs.float != FloatSide::None
@@ -703,7 +738,8 @@ pub(super) fn child_is_simple_inner(
         } else {
             SubtreeCheck::No
         }
-    } else if (cs.display != Display::Block || (allowed & ALLOW_BLOCK) != 0)
+    } else if (!matches!(cs.display, Display::Block | Display::Inline)
+        || (allowed & ALLOW_BLOCK) != 0)
         && !cs.is_scroll_container()
         && matches!(cs.overflow[0], Overflow::Visible | Overflow::Clip)
         && matches!(cs.overflow[1], Overflow::Visible | Overflow::Clip)
@@ -1084,4 +1120,96 @@ pub(super) fn reads_incoming_percent(
         }
     }
     false
+}
+
+/// Measure or reuse a `natural_block_is_final()` leaf item's cross size and baseline
+/// after main-axis flex distribution.
+#[inline]
+pub(super) fn measure_leaf_cross(
+    a: usize,
+    col_max_content: bool,
+    it: &mut SimpleItem,
+    tree: &dyn LayoutTree,
+    env: EnvRevision,
+    leaf_memos: &mut Pages<LeafMemo>,
+) -> Option<()> {
+    if a == 0 {
+        let w_content = it.target;
+        let h_fixed = it.cross_known.get().map(|v| (v - it.edges[1]).max(ZERO));
+        let min_h_c = (it.min[1] - it.edges[1]).max(ZERO);
+        let max_h_c = it.max[1]
+            .get()
+            .map_or(U::MAX, |v| (v - it.edges[1]).max(ZERO));
+        let hit = it.measured_unconstrained()
+            && w_content >= it.nat_w
+            && baseline_unclamped(it.nat_baseline, it.nat_block_cap, h_fixed);
+        let (nat_h, bl) = if hit {
+            (it.nat_h, it.nat_baseline)
+        } else {
+            let src = tree.leaf_source(it.node).flatten()?;
+            let (_, _, nh, b) = measure_leaf_cached(
+                tree,
+                it.node,
+                src.as_ref(),
+                env,
+                [Some(w_content), h_fixed],
+                leaf_memos,
+            )?;
+            (nh, b)
+        };
+        let h_c = h_fixed.unwrap_or(nat_h).min(max_h_c).max(min_h_c);
+        let bl = bl.map(|bl| bl.min(h_c));
+        it.cross_used = h_c + it.edges[1];
+        it.baseline = bl.map(|bl| bl + it.padding.top + it.border.top);
+    } else {
+        let h_content = it.target;
+        if let Some(w_border) = it.cross_known.get() {
+            let w_content = (w_border - it.edges[0]).max(ZERO);
+            let bl = if it.measured_constrained()
+                && baseline_unclamped(it.nat_baseline, it.nat_block_cap, Some(h_content))
+            {
+                it.nat_baseline.map(|bl| bl.min(h_content))
+            } else {
+                let src = tree.leaf_source(it.node).flatten()?;
+                let (_, _, _, bl) = measure_leaf_cached(
+                    tree,
+                    it.node,
+                    src.as_ref(),
+                    env,
+                    [Some(w_content), Some(h_content)],
+                    leaf_memos,
+                )?;
+                bl.map(|bl| bl.min(h_content))
+            };
+            it.cross_used = w_border;
+            it.baseline = bl.map(|bl| bl + it.padding.top + it.border.top);
+        } else if col_max_content {
+            let (w_c, bl) = if it.measured_unconstrained()
+                && baseline_unclamped(it.nat_baseline, it.nat_block_cap, Some(h_content))
+            {
+                (it.nat_w, it.nat_baseline.map(|bl| bl.min(h_content)))
+            } else {
+                let src = tree.leaf_source(it.node).flatten()?;
+                let (_, max_w, nat_h, bl) = measure_leaf_cached(
+                    tree,
+                    it.node,
+                    src.as_ref(),
+                    env,
+                    [None, Some(h_content)],
+                    leaf_memos,
+                )?;
+                it.set_measured_unconstrained(true);
+                it.nat_w = max_w;
+                it.nat_h = nat_h;
+                it.nat_baseline = bl;
+                it.nat_block_cap = OptU::some(h_content);
+                (it.nat_w, bl.map(|bl| bl.min(h_content)))
+            };
+            it.cross_used = it.clamp(0, w_c + it.edges[0]);
+            it.baseline = bl.map(|bl| bl + it.padding.top + it.border.top);
+        } else {
+            return None;
+        }
+    }
+    Some(())
 }

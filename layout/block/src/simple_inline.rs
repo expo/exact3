@@ -1,12 +1,14 @@
 //! Synchronous cold inline fast path for plain horizontal block containers whose
 //! children are static empty blocks, `natural_block_is_final()` measured leaves,
 //! nested simple blocks, or cold-inline flex/grid containers (up to bounded depth).
+mod patch;
 use super::content_alignment;
 use super::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use exact_layout::*;
+use patch::try_patch_prev_block;
 
 const MAX_BLOCK_INLINE_DEPTH: u8 = 12;
 
@@ -20,8 +22,30 @@ fn plain_align(a: GridAlignment) -> bool {
 
 #[inline]
 fn simple_pos(s: &BoxStyle) -> bool {
-    s.position == Position::Static
-        || (s.position == Position::Relative && s.inset == [LengthValue::Auto; 4])
+    s.position == Position::Static || s.position == Position::Relative
+}
+
+#[inline]
+fn child_solver_for(cs: &BoxStyle) -> Solver {
+    match cs.display {
+        Display::Flex | Display::InlineFlex => Solver::Flex,
+        Display::Grid | Display::InlineGrid => Solver::Grid,
+        _ => Solver::Block,
+    }
+}
+
+#[inline]
+fn reusable_child_style_ok(cs: &BoxStyle, info: &NodeInfo<'_>) -> bool {
+    simple_pos(cs)
+        && cs.float == FloatSide::None
+        && cs.clear == ClearSide::None
+        && cs.writing == Writing::default()
+        && cs.columns.is_none()
+        && plain_align(cs.grid_item.justify_self)
+        && !info.has_text
+        && cs.margin.iter().all(|m| *m != LengthValue::Auto)
+        && info.deps.nan_lengths == 0
+        && matches!(cs.display, Display::Block | Display::Flex | Display::Grid)
 }
 
 #[inline]
@@ -152,7 +176,9 @@ fn try_answer_cold_block_inner(
     let tree = ctx.tree;
     let info = tree.node_info(node);
     let s = info.style;
-    if s.display != Display::Block
+    if !(s.display == Display::Block
+        || (s.display == Display::Inline
+            && matches!(s.position, Position::Absolute | Position::Fixed)))
         || s.writing != Writing::default()
         || s.aspect_ratio.is_some()
         || s.columns.is_some()
@@ -190,6 +216,7 @@ fn try_answer_cold_block_inner(
         cold.mark_transient_decline();
         return None;
     }
+    let prev = cold.prev;
     let mut visible_kids = 0usize;
     let mut abs_kids = 0usize;
     for &ch in kids {
@@ -202,7 +229,9 @@ fn try_answer_cold_block_inner(
             abs_kids += 1;
             continue;
         }
-        if !simple_child_ok(tree, ch, &cinfo, depth, allow_flex, allow_grid, allow_leaf) {
+        if !simple_child_ok(tree, ch, &cinfo, depth, allow_flex, allow_grid, allow_leaf)
+            && !(prev.is_some() && reusable_child_style_ok(cs, &cinfo))
+        {
             return None;
         }
         visible_kids += 1;
@@ -224,6 +253,29 @@ fn try_answer_cold_block_inner(
     let inner_h = metrics.inner(1).filter(|_| metrics.definite[1]);
     let basis = [Some(inner_w), inner_h];
     let separate = tree.parent(node).is_none() || sp.new_formatting_context || super::separate(s);
+    let rec_obs = cold.recording_obs();
+    let obs_mark = cold.obs_mark();
+    let prev_keep_serial = if rec_obs {
+        prev.and_then(|pf| {
+            let norm = sp.normalize_for(info.deps, info.hints);
+            let ok = ctx.arena.with(pf, |f| {
+                f.node == node
+                    && f.children.len() == visible_kids
+                    && f.out_of_flow.is_empty()
+                    && f.provisional == ctx.provisional
+                    && ctx.arena.space(f.key.0) == norm
+            });
+            ok.then(|| cold.prev_serial(node)).flatten()
+        })
+    } else {
+        None
+    };
+    let my_serial = if rec_obs {
+        prev_keep_serial.unwrap_or_else(|| cold.alloc_serial())
+    } else {
+        0
+    };
+    let mut can_bookmark = rec_obs && super::resume::container(&metrics, s, sp, separate);
 
     let mut leading = sp.margin_strut;
     let mut resolved_leading = sum(leading);
@@ -237,8 +289,18 @@ fn try_answer_cold_block_inner(
     let mut has_content = false;
     let mut baselines = Baselines::default();
     let mut overflow = LayoutRect::default();
-    let mut placed = ChildList::with_hint(visible_kids);
-    let prev = cold.prev;
+    let mut placed_shared = prev.and_then(|pf| {
+        ctx.arena.with(pf, |f| {
+            (f.node == node && f.children.len() == visible_kids).then(|| f.children.clone())
+        })
+    });
+    let mut placed = if let Some(list) = placed_shared.take() {
+        placed_shared = Some(ChildList::default()); // sentinel: patching in-place
+        list
+    } else {
+        ChildList::with_hint(visible_kids)
+    };
+    let patching_list = placed_shared.is_some();
     let mut vis_idx = 0usize;
 
     for &ch in kids {
@@ -278,15 +340,31 @@ fn try_answer_cold_block_inner(
             }
         }
 
-        let reused_id = prev.and_then(|pf| {
-            ctx.arena.reuse_child_if_matches(
-                pf,
-                child_idx,
+        let reused_prev = if cold.has_patched(ch) {
+            None
+        } else {
+            prev.and_then(|pf| {
+                ctx.arena.reuse_child_if_matches(
+                    pf,
+                    child_idx,
+                    ch,
+                    cinfo.epoch,
+                    &child_space,
+                    cinfo.deps,
+                    cinfo.hints,
+                )
+            })
+        };
+        let csolver = child_solver_for(cs);
+        let reused_id = reused_prev.or_else(|| {
+            cold.lookup_cached(
+                ctx.arena,
                 ch,
-                cinfo.epoch,
+                csolver,
                 &child_space,
                 cinfo.deps,
                 cinfo.hints,
+                cinfo.epoch,
             )
         });
         let (
@@ -297,6 +375,7 @@ fn try_answer_cold_block_inner(
             child_self_collapsing,
             child_end_strut,
             child_bfc_off,
+            child_run,
         ) = if let Some(cid) = reused_id {
             let (sz, ov, bl, sc, es, bo, oof_empty) = ctx.arena.with(cid, |f| {
                 (
@@ -311,14 +390,21 @@ fn try_answer_cold_block_inner(
             });
             if !oof_empty {
                 ctx.arena.release(cid);
+                cold.truncate_obs(obs_mark);
                 return None;
             }
-            (cid, sz, ov, bl, sc, es, bo)
+            (cid, sz, ov, bl, sc, es, bo, None)
         } else {
+            if prev.is_some()
+                && !simple_child_ok(tree, ch, &cinfo, depth, allow_flex, allow_grid, allow_leaf)
+            {
+                cold.truncate_obs(obs_mark);
+                return None;
+            }
             let child_prev = prev
                 .and_then(|pf| ctx.arena.prev_child_at(pf, child_idx, ch))
                 .map(|(cid, _)| cid);
-            solve_simple_child(
+            let Some((cid, sz, ov, bl, sc, es, bo, crun)) = solve_simple_child(
                 ch,
                 &cinfo,
                 &child_space,
@@ -329,7 +415,11 @@ fn try_answer_cold_block_inner(
                 cold,
                 budget,
                 depth,
-            )?
+            ) else {
+                cold.truncate_obs(obs_mark);
+                return None;
+            };
+            (cid, sz, ov, bl, sc, es, bo, crun)
         };
 
         let mut lead = sum(strut);
@@ -347,19 +437,63 @@ fn try_answer_cold_block_inner(
         } else {
             base + lead
         };
-        let offset = point(metrics.start.x + m.left, offset_y);
-        placed.push_retained(
-            ctx.arena,
-            PlacedChild {
+        let flow_offset = point(metrics.start.x + m.left, offset_y);
+        let offset = if cs.position == Position::Relative && cs.inset != [LengthValue::Auto; 4] {
+            let Ok(shift) = relative_offset(cs.inset, basis, Writing::default(), calc) else {
+                ctx.arena.release(child_id);
+                cold.truncate_obs(obs_mark);
+                return None;
+            };
+            translate(flow_offset, shift)
+        } else {
+            flow_offset
+        };
+        if can_bookmark {
+            can_bookmark = super::resume::child_style_ok(cs)
+                && ctx.arena.with(child_id, |f| {
+                    super::resume::child_placed_ok(
+                        f,
+                        cs,
+                        m,
+                        flow_offset.x,
+                        inner_w,
+                        metrics.start.x,
+                    )
+                });
+        }
+        if rec_obs && (prev_keep_serial.is_none() || reused_prev.is_none()) {
+            let child_space_id = ctx.arena.with(child_id, |f| f.key.0);
+            cold.record_obs(ColdObs {
+                parent: node,
+                parent_solver: Solver::Block,
+                parent_run: my_serial,
+                child: ch,
+                child_solver: csolver,
+                child_run,
                 fragment: child_id,
-                offset,
-            },
-        );
+                space: child_space_id,
+                ineligible: false,
+                measure_unconstrained_block: false,
+                intrinsic_sizes: None,
+            });
+        }
+        let item = PlacedChild {
+            fragment: child_id,
+            offset,
+        };
+        if patching_list {
+            if placed.get(child_idx) != Some(&item) {
+                placed.replace(ctx.arena, child_idx, item);
+            }
+            ctx.arena.release(child_id);
+        } else {
+            placed.push_retained(ctx.arena, item);
+        }
         include_overflow(&mut overflow, child_ov, offset);
         if baselines.first.is_none() {
             baselines.first = child_bl.first.map(|n| offset.y + n);
         }
-        if let Some(n) = child_bl.last {
+        if let Some(n) = super::alignment_baseline(cs.display, child_bl) {
             baselines.last = Some(offset.y + n);
         }
         if child_self_collapsing {
@@ -442,6 +576,12 @@ fn try_answer_cold_block_inner(
             .arena
             .insert_in_space(sp, info.deps, info.hints, info.epoch, frag),
     };
+    if rec_obs {
+        cold.set_last_serial(my_serial);
+        if can_bookmark {
+            cold.record_bookmark(node, id, my_serial);
+        }
+    }
     Some(id)
 }
 
@@ -499,7 +639,39 @@ fn solve_abs_only_block(
         Some(cb.width),
     ];
     let prev = cold.prev;
-    let mut placed = ChildList::with_hint(abs_kids);
+    let rec_obs = cold.recording_obs();
+    let obs_mark = cold.obs_mark();
+    let prev_keep_serial = if rec_obs {
+        prev.and_then(|pf| {
+            let norm = sp.normalize_for(deps, hints);
+            let ok = ctx.arena.with(pf, |f| {
+                f.node == node
+                    && f.children.len() == abs_kids
+                    && f.out_of_flow.is_empty()
+                    && f.provisional == ctx.provisional
+                    && ctx.arena.space(f.key.0) == norm
+            });
+            ok.then(|| cold.prev_serial(node)).flatten()
+        })
+    } else {
+        None
+    };
+    let my_serial = if rec_obs {
+        prev_keep_serial.unwrap_or_else(|| cold.alloc_serial())
+    } else {
+        0
+    };
+    let mut patching_list = false;
+    let mut placed = if let Some(list) = prev.and_then(|pf| {
+        ctx.arena.with(pf, |f| {
+            (f.node == node && f.children.len() == abs_kids).then(|| f.children.clone())
+        })
+    }) {
+        patching_list = true;
+        list
+    } else {
+        ChildList::with_hint(abs_kids)
+    };
     let mut overflow = LayoutRect {
         x: Z,
         y: Z,
@@ -523,7 +695,10 @@ fn solve_abs_only_block(
             || cs.columns.is_some()
             || cs.margin.iter().any(|m| *m == LengthValue::Auto)
             || cinfo.deps.nan_lengths != 0
-            || !matches!(cs.display, Display::Block | Display::Flex | Display::Grid)
+            || !matches!(
+                cs.display,
+                Display::Block | Display::Flex | Display::Grid | Display::Inline
+            )
             || !matches!(
                 cs.overflow[0],
                 Overflow::Visible | Overflow::Clip | Overflow::Hidden
@@ -535,18 +710,32 @@ fn solve_abs_only_block(
             || cs.gutter_extent(0) != Z
             || cs.gutter_extent(1) != Z
         {
+            cold.truncate_obs(obs_mark);
             return None;
         }
         let slot = abs_idx;
         abs_idx += 1;
-        let insets = resolve_lengths(cs.inset, inset_basis, calc).ok()?;
+        let insets = match resolve_lengths(cs.inset, inset_basis, calc) {
+            Ok(v) => v,
+            Err(_) => {
+                cold.truncate_obs(obs_mark);
+                return None;
+            }
+        };
         if (insets[3].is_none() && insets[1].is_none())
             || (insets[0].is_none() && insets[2].is_none())
         {
+            cold.truncate_obs(obs_mark);
             return None;
         }
-        let margin = sides(cs.margin, basis[0], calc).ok()?;
-        let pad = sides(cs.padding, basis[0], calc).ok()?;
+        let Ok(margin) = sides(cs.margin, basis[0], calc) else {
+            cold.truncate_obs(obs_mark);
+            return None;
+        };
+        let Ok(pad) = sides(cs.padding, basis[0], calc) else {
+            cold.truncate_obs(obs_mark);
+            return None;
+        };
         let edges = [
             pad.left + pad.right + cs.border.left + cs.border.right,
             pad.top + pad.bottom + cs.border.top + cs.border.bottom,
@@ -565,51 +754,72 @@ fn solve_abs_only_block(
         let mut has_w = cs.size[0] != LengthValue::Auto;
         if let (LengthValue::Auto, Some(lo), Some(hi)) = (cs.size[0], insets[3], insets[1]) {
             let fill = (cb.width - lo - hi - margin.left - margin.right).max(Z);
-            let min = resolve_length(cs.min_size[0], basis[0], calc)
-                .ok()?
-                .map_or(edges[0], |v| cs.specified_border_size(v, 0, edges[0]));
-            let max = resolve_length(cs.max_size[0], basis[0], calc)
-                .ok()?
-                .map_or(U::MAX, |v| cs.specified_border_size(v, 0, edges[0]));
+            let Ok(min_opt) = resolve_length(cs.min_size[0], basis[0], calc) else {
+                cold.truncate_obs(obs_mark);
+                return None;
+            };
+            let Ok(max_opt) = resolve_length(cs.max_size[0], basis[0], calc) else {
+                cold.truncate_obs(obs_mark);
+                return None;
+            };
+            let min = min_opt.map_or(edges[0], |v| cs.specified_border_size(v, 0, edges[0]));
+            let max = max_opt.map_or(U::MAX, |v| cs.specified_border_size(v, 0, edges[0]));
             child_space.available[0] = Available::Definite(fill);
             child_space.fixed[0] = Some((fill.min(max).max(min), Definite(true)));
             has_w = true;
         }
         if !has_w {
+            cold.truncate_obs(obs_mark);
             return None;
         }
         if let (LengthValue::Auto, Some(lo), Some(hi)) = (cs.size[1], insets[0], insets[2]) {
             let fill = (cb.height - lo - hi - margin.top - margin.bottom).max(Z);
-            let min = resolve_length(cs.min_size[1], basis[1], calc)
-                .ok()?
-                .map_or(edges[1], |v| cs.specified_border_size(v, 1, edges[1]));
-            let max = resolve_length(cs.max_size[1], basis[1], calc)
-                .ok()?
-                .map_or(U::MAX, |v| cs.specified_border_size(v, 1, edges[1]));
+            let Ok(min_opt) = resolve_length(cs.min_size[1], basis[1], calc) else {
+                cold.truncate_obs(obs_mark);
+                return None;
+            };
+            let Ok(max_opt) = resolve_length(cs.max_size[1], basis[1], calc) else {
+                cold.truncate_obs(obs_mark);
+                return None;
+            };
+            let min = min_opt.map_or(edges[1], |v| cs.specified_border_size(v, 1, edges[1]));
+            let max = max_opt.map_or(U::MAX, |v| cs.specified_border_size(v, 1, edges[1]));
             child_space.available[1] = Available::Definite(fill);
             child_space.fixed[1] = Some((fill.min(max).max(min), Definite(true)));
         }
-        let cid = if let Some(reused) = prev.and_then(|pf| {
-            ctx.arena.reuse_child_if_matches(
-                pf,
-                slot,
+        let solver = child_solver_for(cs);
+        let reused_prev = if cold.has_patched(ch) {
+            None
+        } else {
+            prev.and_then(|pf| {
+                ctx.arena.reuse_child_if_matches(
+                    pf,
+                    slot,
+                    ch,
+                    cinfo.epoch,
+                    &child_space,
+                    cinfo.deps,
+                    cinfo.hints,
+                )
+            })
+        };
+        let reused = reused_prev.or_else(|| {
+            cold.lookup_cached(
+                ctx.arena,
                 ch,
-                cinfo.epoch,
+                solver,
                 &child_space,
                 cinfo.deps,
                 cinfo.hints,
+                cinfo.epoch,
             )
-        }) {
-            reused
+        });
+        let (cid, child_run) = if let Some(id) = reused {
+            (id, None)
         } else {
             let child_prev = prev
                 .and_then(|pf| ctx.arena.prev_child_at(pf, slot, ch))
                 .map(|(id, _)| id);
-            let solver = match cs.display {
-                Display::Flex => Solver::Flex,
-                Display::Grid => Solver::Grid,
-                _ => Solver::Block,
-            };
             let child_ctx = StepContext {
                 prior: None,
                 tree,
@@ -622,16 +832,27 @@ fn solve_abs_only_block(
                 shaping: &[],
             };
             let qk = QuestionKind::Layout(child_space);
-            match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget)? {
-                Ok(FrameAnswer::Layout(id)) => id,
-                _ => return None,
+            match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget) {
+                Some(Ok(FrameAnswer::Layout(id))) => {
+                    (id, rec_obs.then(|| cold.last_serial()).filter(|&s| s != 0))
+                }
+                _ => {
+                    cold.truncate_obs(obs_mark);
+                    return None;
+                }
             }
         };
-        let (f_size, f_ov, oof_empty) = ctx.arena.with(cid, |f| {
-            (f.size, f.overflow_for_parent(cs), f.out_of_flow.is_empty())
+        let (f_size, f_ov, oof_empty, child_space_id) = ctx.arena.with(cid, |f| {
+            (
+                f.size,
+                f.overflow_for_parent(cs),
+                f.out_of_flow.is_empty(),
+                f.key.0,
+            )
         });
         if !oof_empty {
             ctx.arena.release(cid);
+            cold.truncate_obs(obs_mark);
             return None;
         }
         let x = match (insets[3], insets[1]) {
@@ -639,6 +860,7 @@ fn solve_abs_only_block(
             (None, Some(hi)) => cb.x + cb.width - hi - f_size.width - margin.right,
             (None, None) => {
                 ctx.arena.release(cid);
+                cold.truncate_obs(obs_mark);
                 return None;
             }
         };
@@ -647,18 +869,39 @@ fn solve_abs_only_block(
             (None, Some(hi)) => cb.y + cb.height - hi - f_size.height - margin.bottom,
             (None, None) => {
                 ctx.arena.release(cid);
+                cold.truncate_obs(obs_mark);
                 return None;
             }
         };
         let offset = LayoutPoint { x, y };
-        include_overflow(&mut overflow, f_ov, offset);
-        placed.push_retained(
-            ctx.arena,
-            PlacedChild {
-                offset,
+        if rec_obs && (prev_keep_serial.is_none() || reused_prev.is_none()) {
+            cold.record_obs(ColdObs {
+                parent: node,
+                parent_solver: Solver::Block,
+                parent_run: my_serial,
+                child: ch,
+                child_solver: solver,
+                child_run,
                 fragment: cid,
-            },
-        );
+                space: child_space_id,
+                ineligible: false,
+                measure_unconstrained_block: false,
+                intrinsic_sizes: None,
+            });
+        }
+        include_overflow(&mut overflow, f_ov, offset);
+        let item = PlacedChild {
+            offset,
+            fragment: cid,
+        };
+        if patching_list {
+            if placed.get(slot) != Some(&item) {
+                placed.replace(ctx.arena, slot, item);
+            }
+            ctx.arena.release(cid);
+        } else {
+            placed.push_retained(ctx.arena, item);
+        }
     }
 
     budget.charge((abs_kids as u32).saturating_mul(3).saturating_add(3));
@@ -688,6 +931,9 @@ fn solve_abs_only_block(
         Some(_) => ctx.arena.insert(frag),
         None => ctx.arena.insert_in_space(sp, deps, hints, epoch, frag),
     };
+    if rec_obs {
+        cold.set_last_serial(my_serial);
+    }
     Some(id)
 }
 
@@ -711,6 +957,7 @@ fn solve_simple_child(
     bool,
     MarginStrut,
     Option<U>,
+    Option<u64>,
 )> {
     let tree = ctx.tree;
     let calc = tree.calc_table();
@@ -788,7 +1035,11 @@ fn solve_simple_child(
             ctx.arena.release(cid);
             return None;
         }
-        Some((cid, sz, ov, bl, sc, es, bo))
+        let crun = cold
+            .recording_obs()
+            .then(|| cold.last_serial())
+            .filter(|&s| s != 0);
+        Some((cid, sz, ov, bl, sc, es, bo, crun))
     } else if is_leaf {
         let cpad = sides(cs.padding, basis[0], calc).ok()?;
         let cborder = cs.padding_edge_inset();
@@ -935,7 +1186,17 @@ fn solve_simple_child(
             height: size.height,
             ..Default::default()
         };
-        Some((cid, size, ov, bls, false, MarginStrut::default(), None))
+        let crun = cold.recording_obs().then(|| cold.alloc_serial());
+        Some((
+            cid,
+            size,
+            ov,
+            bls,
+            false,
+            MarginStrut::default(),
+            None,
+            crun,
+        ))
     } else {
         let cm = Metrics::new(cs, child_space, calc).ok()?;
         let cw = cm.used(0, Z);
@@ -950,7 +1211,11 @@ fn solve_simple_child(
             HeightProof::Measured
         };
         let self_collapsing = !child_bfc && cm.empty();
-        let bfc_off = Some(sum(child_space.margin_strut));
+        let bfc_off = Some(
+            child_space
+                .bfc_offset
+                .map_or(sum(child_space.margin_strut), |p| p.y),
+        );
         let end_strut = if self_collapsing {
             child_space.margin_strut
         } else {
@@ -981,6 +1246,7 @@ fn solve_simple_child(
                 ..Default::default()
             },
         );
+        let crun = cold.recording_obs().then(|| cold.alloc_serial());
         Some((
             cid,
             size,
@@ -989,306 +1255,7 @@ fn solve_simple_child(
             self_collapsing,
             end_strut,
             bfc_off,
+            crun,
         ))
     }
-}
-
-/// Chunk-shared single-range incremental patch for a plain horizontal block container
-/// in cold-inline (`EX`) mode, with the 4-condition margin-strut early stop.
-#[allow(clippy::too_many_arguments)]
-fn try_patch_prev_block(
-    node: NodeKey,
-    s: &BoxStyle,
-    sp: &ConstraintSpace,
-    key: Option<(SpaceId, Epoch)>,
-    info: &NodeInfo<'_>,
-    kids: &[NodeKey],
-    pf: FragmentId,
-    ctx: &StepContext<'_>,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-    depth: u8,
-    allow_flex: bool,
-    allow_grid: bool,
-    allow_leaf: bool,
-) -> Option<FragmentId> {
-    let tree = ctx.tree;
-    let calc = tree.calc_table();
-    let metrics = Metrics::new(s, sp, calc).ok()?;
-    let separate = tree.parent(node).is_none() || sp.new_formatting_context || super::separate(s);
-    if !super::resume::container(&metrics, s, sp, separate) {
-        return None;
-    }
-    let inner_w = metrics.inner(0)?;
-    let target_w = metrics.used(0, Z);
-    let norm = sp.normalize_for(info.deps, info.hints);
-    let (prev_ok, mut list) = ctx.arena.with(pf, |f| {
-        let ok = f.node == node
-            && f.children.len() == kids.len()
-            && f.padding == metrics.padding
-            && f.border == s.border
-            && f.size.width == target_w
-            && f.proof == HeightProof::Measured
-            && f.provisional == ctx.provisional
-            && f.out_of_flow.is_empty()
-            && f.overflow
-                == LayoutRect {
-                    width: f.size.width,
-                    height: f.size.height,
-                    ..Default::default()
-                };
-        (
-            ok.then_some(f.key.0),
-            if ok {
-                f.children.clone()
-            } else {
-                ChildList::default()
-            },
-        )
-    });
-    let prev_space_id = prev_ok?;
-    if ctx.arena.space(prev_space_id) != norm {
-        return None;
-    }
-    let mut first_dirty: Option<usize> = None;
-    let mut last_dirty = 0usize;
-    for (i, &ch) in kids.iter().enumerate() {
-        let p = list.get(i)?;
-        let clean = ctx
-            .arena
-            .with(p.fragment, |f| f.node == ch && f.key.1 == tree.epoch(ch));
-        if !clean {
-            if first_dirty.is_none() {
-                first_dirty = Some(i);
-            }
-            last_dirty = i;
-            if last_dirty - first_dirty.unwrap() >= 16 {
-                return None;
-            }
-        }
-    }
-    let first = first_dirty?;
-    let needed = ((kids.len() - first).min(32) as u32)
-        .saturating_mul(3)
-        .saturating_add(4);
-    if budget.remaining < needed {
-        return None;
-    }
-    let (mut cursor, mut pending) = if let Some(prev_i) = first.checked_sub(1) {
-        let p = list.get(prev_i)?;
-        let prev_key = kids[prev_i];
-        let prev_style = tree.style(prev_key);
-        if !super::resume::child_style_ok(prev_style) {
-            return None;
-        }
-        let prev_m = sides(prev_style.margin, Some(inner_w), calc).ok()?;
-        if prev_m.top < Z || prev_m.bottom < Z {
-            return None;
-        }
-        let (prev_h, prev_end, prev_sc) = ctx.arena.with(p.fragment, |f| {
-            (f.size.height, f.end_margin_strut, f.self_collapsing)
-        });
-        if prev_sc {
-            return None;
-        }
-        (
-            LayoutSum::ZERO.add_unit(p.offset.y).add_unit(prev_h),
-            margin(prev_end, prev_m.bottom),
-        )
-    } else {
-        (
-            LayoutSum::ZERO.add_unit(metrics.start.y),
-            MarginStrut::default(),
-        )
-    };
-    let basis = [Some(inner_w), None];
-    let mut touched = 0u32;
-    for i in first..=last_dirty {
-        let ch = kids[i];
-        let cinfo = tree.node_info(ch);
-        let cs = cinfo.style;
-        if !simple_child_ok(tree, ch, &cinfo, depth, allow_flex, allow_grid, allow_leaf)
-            || !super::resume::child_style_ok(cs)
-        {
-            return None;
-        }
-        let m = sides(cs.margin, basis[0], calc).ok()?;
-        if m.top < Z || m.bottom < Z {
-            return None;
-        }
-        let strut = margin(pending, m.top);
-        let base = cursor.saturate_to_unit();
-        let avail_w = (inner_w - m.left - m.right).max(Z);
-        let is_leaf = cinfo.has_leaf;
-        let has_kids = !cinfo.children.is_empty();
-        let child_bfc = super::separate(cs) || is_leaf;
-        let mut child_space = ConstraintSpace {
-            available: [Available::Definite(avail_w), Available::MaxContent],
-            percent_basis: basis,
-            new_formatting_context: child_bfc,
-            writing: Writing::default(),
-            env: sp.env,
-            ..Default::default()
-        };
-        if !child_bfc {
-            child_space.margin_strut = strut;
-        }
-        if !has_kids && is_leaf && cs.leaf_sizing == LeafSizing::BlockText {
-            if resolve_length(cs.size[0], basis[0], calc).ok()?.is_none() {
-                child_space.fixed[0] = Some((avail_w, Definite(true)));
-            }
-        }
-        let child_prev = list.get(i).and_then(|p| {
-            ctx.arena
-                .with(p.fragment, |f| (f.node == ch).then_some(p.fragment))
-        });
-        let (child_id, child_size, _, _, child_sc, child_end, child_bfc_off) = solve_simple_child(
-            ch,
-            &cinfo,
-            &child_space,
-            basis,
-            child_bfc,
-            child_prev,
-            ctx,
-            cold,
-            budget,
-            depth,
-        )?;
-        let x = metrics.start.x + m.left;
-        let placed_ok = ctx.arena.with(child_id, |f| {
-            super::resume::child_placed_ok(f, cs, m, x, inner_w, metrics.start.x)
-        });
-        if child_sc || !placed_ok {
-            ctx.arena.release(child_id);
-            return None;
-        }
-        let lead = if child_bfc {
-            sum(strut)
-        } else {
-            child_bfc_off.unwrap_or_else(|| sum(strut))
-        };
-        let offset_y = base + lead;
-        list.replace(
-            ctx.arena,
-            i,
-            PlacedChild {
-                fragment: child_id,
-                offset: point(x, offset_y),
-            },
-        );
-        ctx.arena.release(child_id);
-        cursor = cursor.add_unit(offset_y - base).add_unit(child_size.height);
-        pending = margin(child_end, m.bottom);
-        touched += 1;
-    }
-    for i in (last_dirty + 1)..kids.len() {
-        let ch = kids[i];
-        let cs = tree.style(ch);
-        if !super::resume::child_style_ok(cs) {
-            return None;
-        }
-        let m = sides(cs.margin, basis[0], calc).ok()?;
-        if m.top < Z || m.bottom < Z {
-            return None;
-        }
-        let old = *list.get(i)?;
-        let (old_space_id, old_h, old_end, old_sc, old_bfc_off, old_ok) =
-            ctx.arena.with(old.fragment, |f| {
-                (
-                    f.key.0,
-                    f.size.height,
-                    f.end_margin_strut,
-                    f.self_collapsing,
-                    f.bfc_block_offset,
-                    super::resume::child_placed_ok(
-                        f,
-                        cs,
-                        m,
-                        old.offset.x,
-                        inner_w,
-                        metrics.start.x,
-                    ),
-                )
-            });
-        if old_sc || !old_ok {
-            return None;
-        }
-        let child_bfc = super::separate(cs) || tree.has_measured_leaf(ch);
-        let strut = margin(pending, m.top);
-        if !child_bfc && ctx.arena.space(old_space_id).margin_strut != strut {
-            return None;
-        }
-        let base = cursor.saturate_to_unit();
-        let lead = if child_bfc {
-            sum(strut)
-        } else {
-            old_bfc_off.unwrap_or_else(|| sum(strut))
-        };
-        let offset_y = base + lead;
-        if i > 0 && offset_y == old.offset.y {
-            break;
-        }
-        if budget.remaining < 3 {
-            return None;
-        }
-        list.replace(
-            ctx.arena,
-            i,
-            PlacedChild {
-                fragment: old.fragment,
-                offset: point(metrics.start.x + m.left, offset_y),
-            },
-        );
-        cursor = cursor.add_unit(offset_y - base).add_unit(old_h);
-        pending = margin(old_end, m.bottom);
-        touched += 1;
-    }
-    let last = *list.get(kids.len() - 1)?;
-    let last_style = tree.style(kids[kids.len() - 1]);
-    let last_m = sides(last_style.margin, basis[0], calc).ok()?;
-    let (last_h, last_end, last_sc) = ctx.arena.with(last.fragment, |f| {
-        (f.size.height, f.end_margin_strut, f.self_collapsing)
-    });
-    if last_sc {
-        return None;
-    }
-    let end_cursor = LayoutSum::ZERO
-        .add_unit(last.offset.y)
-        .add_unit(last_h)
-        .add_unit(sum(margin(last_end, last_m.bottom)));
-    let height = metrics.used(1, end_cursor.sub_unit(metrics.start.y).saturate_to_unit());
-    let baselines = super::resume::compute_baselines(ctx.arena, tree, kids, &list)?;
-    let size = LayoutSize {
-        width: target_w,
-        height,
-    };
-    let overflow = LayoutRect {
-        width: size.width,
-        height: size.height,
-        ..Default::default()
-    };
-    budget.charge(touched.saturating_mul(3).saturating_add(3));
-    let frag = Fragment {
-        node,
-        key: key.unwrap_or((SpaceId::default(), Epoch::default())),
-        size,
-        children: list,
-        padding: metrics.padding,
-        border: s.border,
-        baselines,
-        overflow,
-        bfc_block_offset: Some(sp.bfc_offset.map_or(sum(sp.margin_strut), |p| p.y)),
-        self_collapsing: false,
-        end_margin_strut: MarginStrut::default(),
-        proof: HeightProof::Measured,
-        provisional: ctx.provisional,
-        ..Default::default()
-    };
-    let id = match key {
-        Some(_) => ctx.arena.insert(frag),
-        None => ctx
-            .arena
-            .insert_in_space(sp, info.deps, info.hints, info.epoch, frag),
-    };
-    Some(id)
 }

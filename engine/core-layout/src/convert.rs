@@ -14,7 +14,7 @@ use exact_core::{
 use exact_layout::*;
 
 impl CoreLayoutDriver {
-    #[inline(never)]
+    #[inline(always)]
     fn box_length(
         &mut self,
         value: StyleValue,

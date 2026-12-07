@@ -1,0 +1,295 @@
+use super::{
+    named, range, tokens, BodyFont, ComputedStyle, CoreFault, Display, InlineStyle, MalformedStyle,
+    SelectorState, StyleOperand, StylePropId, StyleSite, StyleValue, TokenWork, GRID_REM,
+    INHERITS_INSET_VISIBILITY, INSETS_READ,
+};
+use alloc::vec::Vec;
+
+impl StyleSite {
+    pub(crate) fn compute(
+        &self,
+        state: &SelectorState,
+        inline: &InlineStyle,
+        parent: Option<&ComputedStyle>,
+        column: named::FontColumn,
+        kind: crate::layout_seam::LayoutKind,
+        body: BodyFont,
+        work: &TokenWork,
+        safe_area: Option<[i32; 4]>,
+    ) -> Result<ComputedStyle, CoreFault> {
+        let mut style = ComputedStyle::default();
+        style.font_size = body.0.units;
+        style.text.precise_size = body.0.precise;
+        if let Some(p) = parent {
+            style.text = p.text;
+            style.text.presence &= !8;
+            style.color = p.color;
+            style.dark = p.dark;
+            style.direction = p.direction;
+            style.font_size = p.font_size;
+        }
+        let rules = self.0.as_ref().map_or(&[][..], |ir| ir.rules.as_slice());
+        let metadata = kind == crate::layout_seam::LayoutKind::Metadata;
+        let mut implied = 0u64;
+        if rules.is_empty() && inline.0.is_empty() {
+            if let Some(p) = parent.filter(|p| !p.tokens.is_empty()) {
+                style.tokens = tokens::resolve_tokens(Vec::new(), Some(p), work)?;
+            }
+            if safe_area.is_some() {
+                if !metadata {
+                    style.inherits |= INHERITS_INSET_VISIBILITY;
+                }
+                style.inset_hidden = metadata || parent.is_some_and(|p| p.inset_hidden);
+            }
+        } else {
+            const _: () = assert!((StylePropId::LAST.0 as usize) <= 128);
+            let mut winners = [None; StylePropId::LAST.0 as usize];
+            let mut written_mask = 0u128;
+            let mut custom = Vec::new();
+            let cascade = rules
+                .iter()
+                .filter(|r| state.matches(r.selector))
+                .map(|r| (r.property.0, r.operand))
+                .chain(inline.0.iter().copied());
+            for (property, operand) in cascade {
+                if property < 0x8000 {
+                    let idx = usize::from(property) - 1;
+                    winners[idx] = Some(operand);
+                    written_mask |= 1u128 << idx;
+                } else {
+                    custom.try_reserve(1)?;
+                    custom.push(tokens::declaration(
+                        property & 0x7fff,
+                        custom.len(),
+                        operand,
+                    ));
+                }
+            }
+            if !custom.is_empty() || parent.is_some_and(|p| !p.tokens.is_empty()) {
+                style.tokens = tokens::resolve_tokens(custom, parent, work)?;
+            }
+            let resolve = |style: &ComputedStyle, op| match op {
+                StyleOperand::Value(v) | StyleOperand::Implied(v) => Some(v),
+                StyleOperand::Var { token, fallback } => style.token(token).or(fallback),
+            };
+            if safe_area.is_some() {
+                let display = winners[usize::from(StylePropId::DISPLAY.0 - 1)]
+                    .and_then(|op| resolve(&style, op));
+                let hidden_here = metadata || display == Some(StyleValue::Display(Display::None));
+                if !hidden_here {
+                    style.inherits |= INHERITS_INSET_VISIBILITY;
+                }
+                style.inset_hidden = hidden_here || parent.is_some_and(|p| p.inset_hidden);
+            }
+            let mut named = None;
+            let mut shorthand = false;
+            let mut relative = Vec::new();
+            let mut insets_read = 0u16;
+            let parent_font = parent.map_or(body.points(), |s| s.text.size(s.font_size));
+            let mut mask = written_mask;
+            while mask != 0 {
+                let i = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                let Some(op) = winners[i] else { continue };
+                let prop = StylePropId(i as u16 + 1);
+                let value = resolve(&style, op);
+                if let Some(v) = value.filter(|&v| prop.accepts(v)) {
+                    if i < 64 {
+                        if matches!(op, StyleOperand::Implied(_)) {
+                            implied |= 1 << i;
+                        } else {
+                            style.written |= 1 << i;
+                        }
+                    }
+                    if let StyleValue::Em(bits) = v {
+                        relative.try_reserve(1)?;
+                        relative.push((prop, bits));
+                        continue;
+                    }
+                    let v = if let StyleValue::Inset(inset) = v {
+                        if style.inset_hidden {
+                            continue;
+                        }
+                        let sample = safe_area.ok_or(MalformedStyle)?;
+                        insets_read |= 1 << inset.edge;
+                        let units = sample[usize::from(inset.edge)]
+                            .checked_add(inset.adjustment)
+                            .ok_or(CoreFault::IntegerOverflow)?;
+                        let signed = prop.margin_side().is_some()
+                            || matches!(
+                                prop,
+                                StylePropId::TOP
+                                    | StylePropId::RIGHT
+                                    | StylePropId::BOTTOM
+                                    | StylePropId::LEFT
+                            );
+                        StyleValue::Length(if signed { units } else { units.max(0) })
+                    } else {
+                        v
+                    };
+                    match (prop, v) {
+                        (StylePropId::FONT_SIZE, StyleValue::NamedFont(id)) => named = Some(id),
+                        (StylePropId::FONT_SIZE, StyleValue::Factor(bits)) => {
+                            style.set_font_points(parent_font * f32::from_bits(bits))?;
+                        }
+                        (StylePropId::SHORTHAND, StyleValue::Keyword(on)) => shorthand = on == 1,
+                        (StylePropId::WEIGHT, StyleValue::HeadingWeight) => {
+                            if column.heading() != 0 {
+                                style.apply(prop, StyleValue::Keyword(column.heading()), 0.)?;
+                            }
+                        }
+                        _ => style.apply(prop, v, parent_font)?,
+                    }
+                }
+            }
+            if let Some(id) = named {
+                let own_leading =
+                    (style.written | implied) & (1 << (StylePropId::LINE_HEIGHT.0 - 1)) != 0;
+                column.start(&mut style, id, shorthand, own_leading, body)?;
+                style.named = true;
+            }
+            for (p, multiple) in relative {
+                let size = style.text.size(style.font_size);
+                let resolved = range::em_length(size, f32::from_bits(multiple))?;
+                style.apply(p, StyleValue::Points(resolved.to_bits()), 0.)?;
+            }
+            if insets_read != 0 {
+                style.set_extension(INSETS_READ, StyleValue::Keyword(insets_read))?;
+            }
+            if !style.tokens.is_empty() && style.grid_columns().is_some() {
+                style.set_extension(GRID_REM, StyleValue::Points(body.points().to_bits()))?;
+            }
+        }
+        if metadata {
+            style.display = Display::None;
+        }
+        style.finish_typography(parent)?;
+        if parent.is_some_and(|p| !p.tokens.is_empty())
+            && style.interactive().is_none()
+            && parent.and_then(ComputedStyle::interactive) == Some(false)
+        {
+            style.set_extension(StylePropId::POINTER_EVENTS, StyleValue::Keyword(0))?;
+        }
+        style
+            .text
+            .author(implied, style.written, kind, style.appearance);
+        Ok(style)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::*;
+    use crate::{layout_seam::Constraints, CoreSession};
+
+    fn rule(p: StylePropId, v: StyleValue) -> StyleRule {
+        StyleRule {
+            selector: Selector::default(),
+            specificity: 0,
+            order: 0,
+            property: p,
+            operand: StyleOperand::Value(v),
+        }
+    }
+
+    #[test]
+    fn bitmask_cascade_and_mount_memo_match_fresh_styles_and_invalidate() {
+        let card = StyleSite::new(
+            StyleIr::compile(&[
+                rule(StylePropId::DISPLAY, StyleValue::Display(Display::Flex)),
+                rule(
+                    StylePropId::FLEX_DIRECTION,
+                    StyleValue::FlexDirection(FlexDirection::Column),
+                ),
+                rule(StylePropId::PAD_TOP, StyleValue::Length(8 * 64)),
+                rule(StylePropId::COLOR, StyleValue::Color(0x1122_33ff)),
+                StyleRule {
+                    selector: Selector {
+                        last_child: true,
+                        ..Selector::default()
+                    },
+                    specificity: 1,
+                    order: 1,
+                    property: StylePropId::PAD_BOTTOM,
+                    operand: StyleOperand::Value(StyleValue::Length(16 * 64)),
+                },
+            ])
+            .unwrap(),
+        );
+        let empty = StyleSite::default();
+        let space = Constraints::new(400 * 64, 800 * 64);
+        let mut s = CoreSession::new(1);
+        s.set_layout_driver(Some(alloc::boxed::Box::new(
+            crate::layout_seam::tests::MockDriver::default(),
+        )));
+        let (root, c0, c1, leaf0, leaf1) = s
+            .turn(|t| {
+                let root = t.layout_node(
+                    "",
+                    None,
+                    crate::layout_seam::LayoutKind::Container,
+                    space,
+                    empty.clone(),
+                )?;
+                let c0 = t.layout_node(
+                    "",
+                    Some(root),
+                    crate::layout_seam::LayoutKind::Container,
+                    Constraints::default(),
+                    card.clone(),
+                )?;
+                let l0 = t.layout_node(
+                    "a",
+                    Some(c0),
+                    crate::layout_seam::LayoutKind::Text,
+                    Constraints::default(),
+                    empty.clone(),
+                )?;
+                let c1 = t.layout_node(
+                    "",
+                    Some(root),
+                    crate::layout_seam::LayoutKind::Container,
+                    Constraints::default(),
+                    card.clone(),
+                )?;
+                let l1 = t.layout_node(
+                    "b",
+                    Some(c1),
+                    crate::layout_seam::LayoutKind::Text,
+                    Constraints::default(),
+                    empty.clone(),
+                )?;
+                Ok((root, c0, c1, l0, l1))
+            })
+            .unwrap();
+        // c0 lost :last-child when c1 mounted; c1 kept :last-child; leaf0 & leaf1 inherit color.
+        assert_eq!(
+            s.computed_style(c0).unwrap().padding[2],
+            StyleValue::Length(0)
+        );
+        assert_eq!(
+            s.computed_style(c1).unwrap().padding[2],
+            StyleValue::Length(16 * 64)
+        );
+        assert_eq!(s.computed_style(leaf0).unwrap().color, 0x1122_33ff);
+        assert_eq!(
+            *s.computed_style(leaf0).unwrap(),
+            *s.computed_style(leaf1).unwrap()
+        );
+        // Changing body font invalidates the mount memo and propagates cleanly.
+        let body20 = BodyFont::at(20.).unwrap().unwrap();
+        s.turn(|t| t.set_body_font(&[root], body20)).unwrap();
+        let c2 = s
+            .turn(|t| {
+                t.layout_node(
+                    "",
+                    Some(root),
+                    crate::layout_seam::LayoutKind::Container,
+                    Constraints::default(),
+                    card.clone(),
+                )
+            })
+            .unwrap();
+        assert_eq!(s.computed_style(c2).unwrap().font_size, 20 * 64);
+    }
+}

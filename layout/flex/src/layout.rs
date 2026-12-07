@@ -438,6 +438,11 @@ impl Layout {
                 && (!item.stretch
                     || self.c.definite[1]
                     || natural_height_item(ctx.tree, ctx.arena, item.node, style))
+                && !ctx
+                    .tree
+                    .leaf_source(item.node)
+                    .flatten()
+                    .is_some_and(|s| !s.natural_block_is_final())
                 && natural_width_item(ctx.tree, ctx.arena, item.node, style);
             let q = if natural_row {
                 let space = item.base_space(style, &self.c, self.space.env);

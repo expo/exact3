@@ -175,20 +175,24 @@ fn with_buttons(
     }
     let flex_factory = reg.flex;
     let grid_factory = reg.grid;
-    reg = reg.with_configured_factory(move |q| {
-        let &(fits, inner) = buttons.borrow().get(&q.node)?;
-        let node = q.node;
-        let factory: SolverFactory = match inner {
-            Solver::Flex => flex_factory,
-            Solver::Grid => grid_factory,
-            _ => block,
-        };
-        Some(Ok(Box::new(exact_layout_block::ButtonFrame::new(
-            &q.kind,
-            fits,
-            move |k| factory(node, k),
-        ))))
-    });
+    let buttons_active = buttons.clone();
+    reg = reg.with_guarded_configured_factory(
+        move || !buttons_active.borrow().is_empty(),
+        move |q| {
+            let &(fits, inner) = buttons.borrow().get(&q.node)?;
+            let node = q.node;
+            let factory: SolverFactory = match inner {
+                Solver::Flex => flex_factory,
+                Solver::Grid => grid_factory,
+                _ => block,
+            };
+            Some(Ok(Box::new(exact_layout_block::ButtonFrame::new(
+                &q.kind,
+                fits,
+                move |k| factory(node, k),
+            ))))
+        },
+    );
     reg.register_measured_leaves();
     reg
 }
@@ -754,7 +758,7 @@ impl CoreLayoutDriver {
         kind: LayoutKind,
         style: &ComputedStyle,
     ) -> Result<(Rc<ComputedStyle>, Rc<BoxStyle>), CoreFault> {
-        if kind.is_top_layer() || math::has_math(style) {
+        if kind.is_top_layer() || (self.math.is_some() && math::has_math(style)) {
             let mut solved = self.box_style(kind, style)?;
             solved.overflow = Overflow::computed_pair(solved.overflow);
             return Ok((Rc::new(style.clone()), Rc::new(solved)));
@@ -766,9 +770,11 @@ impl CoreLayoutDriver {
         if self.txn_active && self.styled_before.is_none() {
             self.styled_before = Some(self.styled.clone());
         }
-        if let Some(at) = self.styled.iter().position(same) {
-            let found = self.styled.remove(at);
-            self.styled.push(found);
+        if let Some(at) = self.styled.iter().rposition(same) {
+            if at + 1 != self.styled.len() {
+                let found = self.styled.remove(at);
+                self.styled.push(found);
+            }
         } else {
             let mut solved = self.box_style(kind, style)?;
             solved.overflow = Overflow::computed_pair(solved.overflow);
@@ -1272,6 +1278,16 @@ impl LayoutDriver for CoreLayoutDriver {
             })
             .await
         })
+    }
+
+    fn flush_sync(
+        &mut self,
+        text: &TextSource,
+        emit: &mut dyn FnMut(LayoutDelta) -> Result<(), CoreFault>,
+    ) -> Result<DriverStats, CoreFault> {
+        let slices = LayoutCheckpoints::default();
+        let mut work = core::pin::pin!(self.flush_at(text, emit, &slices));
+        slices.run_to_completion(work.as_mut(), &mut Budget::new(u32::MAX))
     }
 }
 

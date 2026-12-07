@@ -137,18 +137,20 @@ pub(crate) async fn collapsed(
                 // Empty paint positions and directional controls have no
                 // character in the segment-break transformation. The captured
                 // wide-letter pairs, like Latin letters, retain one space.
-                let character = |v: &&Cell| {
-                    !(places && v.kind.place()
-                        || matches!(
-                            v.kind,
-                            ItemKind::EmptyInline { .. } | ItemKind::BidiControl(_)
-                        ))
-                };
-                let prev = flow.cells.iter().rev().find(character).map(|v| v.ch);
-                let next = raw[i..].iter().find(character).map(|v| v.ch);
-                emit = !(segment && (prev == Some('\u{200b}') || next == Some('\u{200b}'))
-                    || mode == WhiteSpace::PreLine
-                        && (prev == Some('\n') || matches!(next, Some('\n' | '\r'))));
+                if segment || mode == WhiteSpace::PreLine {
+                    let character = |v: &&Cell| {
+                        !(places && v.kind.place()
+                            || matches!(
+                                v.kind,
+                                ItemKind::EmptyInline { .. } | ItemKind::BidiControl(_)
+                            ))
+                    };
+                    let prev = flow.cells.iter().rev().find(character).map(|v| v.ch);
+                    let next = raw[i..].iter().find(character).map(|v| v.ch);
+                    emit = !(segment && (prev == Some('\u{200b}') || next == Some('\u{200b}'))
+                        || mode == WhiteSpace::PreLine
+                            && (prev == Some('\n') || matches!(next, Some('\n' | '\r'))));
+                }
                 c.ch = ' ';
                 c.kind = ItemKind::Text;
                 // A collapsible space after a collapsible space is removed

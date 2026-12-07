@@ -148,6 +148,21 @@ impl<T: LayoutTree> LayoutJob<T> {
         answer: FrameAnswer,
         node_run: Option<u64>,
     ) {
+        self.record_observation_inner(caller, node, solver, kind, answer, node_run, false);
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_observation_inner(
+        &mut self,
+        caller: Option<(NodeKey, Solver, Epoch, u64)>,
+        node: NodeKey,
+        solver: Solver,
+        kind: CacheInput,
+        answer: FrameAnswer,
+        node_run: Option<u64>,
+        force_ineligible: bool,
+    ) {
         if node.is_anonymous_text() {
             return;
         }
@@ -156,18 +171,21 @@ impl<T: LayoutTree> LayoutJob<T> {
                 return;
             }
         }
+        let style_ineligible = |ps: Solver, s: &BoxStyle| {
+            s.display == Display::Contents
+                || (s.display == Display::Inline
+                    && !matches!(s.position, Position::Absolute | Position::Fixed)
+                    && !matches!(ps, Solver::Flex | Solver::Grid))
+        };
         // Fast path for unchanged single- or multi-question siblings during a parent re-run:
         // match questions in order against `obs.questions` and only advance
         // `(parent_epoch, parent_run)` via `TxnUndo::ObservedHeader` once all match,
         // avoiding `ObservedNode` cloning, arena refcount churn, and Vec reallocations.
-        if node_run.is_none() {
+        if node_run.is_none() && !force_ineligible {
             if let Some((parent, parent_solver, parent_epoch, parent_run)) = caller {
                 if parent_run != 0
                     && parent_solver != Solver::Columns
-                    && !matches!(
-                        self.tree.style(node).display,
-                        Display::Inline | Display::Contents
-                    )
+                    && !style_ineligible(parent_solver, self.tree.style(node))
                 {
                     let serial_unchanged = match (kind, answer) {
                         (CacheInput::Box(CacheKind::Layout, _, _), FrameAnswer::Layout(frag)) => {
@@ -372,8 +390,9 @@ impl<T: LayoutTree> LayoutJob<T> {
                     obs.ineligible = obs.lost;
                 }
                 let style = tree.style(node);
-                if parent_solver == Solver::Columns
-                    || matches!(style.display, Display::Inline | Display::Contents)
+                if force_ineligible
+                    || parent_solver == Solver::Columns
+                    || style_ineligible(parent_solver, style)
                 {
                     obs.ineligible = true;
                 }

@@ -7,6 +7,7 @@ use crate::shaping::{Edges, IsolatedShape, LineSource};
 use core::ops::Range;
 mod alignment;
 mod ends;
+mod fast;
 use alignment::{Alignment, Attachment, Extent};
 use ends::Ends;
 
@@ -260,7 +261,7 @@ impl PaintJob {
                 .partition_point(|r| r.run.bytes.end <= p.flow.byte(first)),
             run_start: 0,
             cluster_end: 0,
-            slots: Vec::with_capacity(end - start),
+            slots: Vec::new(),
             releases: p.runs.releases.clone(),
             alignment: None,
             needs_alignment: !p.itemization.boxes.is_empty(),
@@ -293,7 +294,7 @@ impl PaintJob {
             has_line_content: false,
             hanging: None,
             fit_excess: 0.,
-            glyphs: Vec::with_capacity(end - start),
+            glyphs: Vec::new(),
             text_ranges: Vec::new(),
             range_count: 0,
             pen_gap: 0.,
@@ -329,6 +330,11 @@ impl PaintJob {
         shaper: &mut dyn Shaper,
         budget: &mut Budget,
     ) -> Poll<(Line, f64)> {
+        if matches!(self.phase, Phase::Trim) && self.ends.is_some() {
+            if let Some(done) = self.try_paint_simple_ltr(p, shaper, budget) {
+                return done;
+            }
+        }
         while budget.charge(1) {
             for _ in 0..STEPS_PER_CHARGE {
                 #[cfg(test)]
@@ -375,6 +381,8 @@ impl PaintJob {
                         return Poll::Ready(false);
                     }
                 }
+                self.slots.reserve_exact(self.end - self.start);
+                self.glyphs.reserve(self.end - self.start);
                 self.phase = Phase::Slots;
             }
             Phase::Slots if self.slots.len() < self.end - self.start => {

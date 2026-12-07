@@ -1123,8 +1123,43 @@ impl SimpleTree {
     pub fn set_style(&mut self, k: NodeKey, style: BoxStyle) {
         let style = computed(style);
         let old = self.style(k).dependencies(&self.calc);
-        let old_h = Self::style_hints(self.style(k), &self.calc, &old);
         let new = style.dependencies(&self.calc);
+        if old == new {
+            if let Some(p) = self.parent(k) {
+                let old_s = self.style(k);
+                let ps = self.style(p);
+                let placement_only = !self.has_measured_leaf(k)
+                    && old_s.leaf_sizing != crate::LeafSizing::Button
+                    && matches!(
+                        old_s.display,
+                        Display::Block | Display::Flex | Display::Grid
+                    )
+                    && old_s.position == style.position
+                    && matches!(ps.display, Display::Block | Display::Flex | Display::Grid)
+                    && match old_s.position {
+                        Position::Relative => true,
+                        Position::Absolute => {
+                            ps.position != Position::Static
+                                && old_s.aspect_ratio.is_none()
+                                && old_s.size[0].is_nonneg_finite_px()
+                                && old_s.size[1].is_nonneg_finite_px()
+                        }
+                        _ => false,
+                    }
+                    && {
+                        let mut probe = old_s.clone();
+                        probe.inset = style.inset;
+                        probe == *style
+                    };
+                if placement_only {
+                    self.node_mut(k).style = style;
+                    self.touch(p);
+                    self.bump_natural_gen();
+                    return;
+                }
+            }
+        }
+        let old_h = Self::style_hints(self.style(k), &self.calc, &old);
         let new_h = Self::style_hints(&style, &self.calc, &new);
         let visible = self.unsupported_boxes(k);
         let keywords = self.node(k).keyword_uses();

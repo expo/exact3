@@ -95,24 +95,98 @@ impl Open {
         };
     }
 }
+enum ScriptSet {
+    Empty,
+    One(Script),
+    Many(Vec<Script>),
+}
+
+impl ScriptSet {
+    #[inline]
+    fn first(&self) -> Option<Script> {
+        match self {
+            Self::Empty => None,
+            Self::One(s) => Some(*s),
+            Self::Many(v) => v.first().copied(),
+        }
+    }
+
+    #[inline]
+    fn apply_one(&mut self, s: Script, out: &mut [Script], start: &mut usize, i: usize) {
+        match self {
+            Self::Empty => *self = Self::One(s),
+            Self::One(cur) if *cur == s => {}
+            Self::One(cur) => {
+                out[*start..i].fill(*cur);
+                *start = i;
+                *self = Self::One(s);
+            }
+            Self::Many(v) => {
+                if v.contains(&s) {
+                    *self = Self::One(s);
+                } else {
+                    out[*start..i].fill(v[0]);
+                    *start = i;
+                    *self = Self::One(s);
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+fn ascii_bracket(ch: char) -> Option<(char, BidiBracketType)> {
+    match ch {
+        '(' => Some((')', BidiBracketType::Open)),
+        ')' => Some(('(', BidiBracketType::Close)),
+        '[' => Some((']', BidiBracketType::Open)),
+        ']' => Some(('[', BidiBracketType::Close)),
+        '{' => Some(('}', BidiBracketType::Open)),
+        '}' => Some(('{', BidiBracketType::Close)),
+        _ => None,
+    }
+}
+
 async fn scripts(flow: &Flow, work: &mut crate::work::Work) -> (Vec<Script>, usize) {
     let mut out = crate::work::filled(work, Script::Common, flow.cells.len()).await;
     let mut open = Open::default();
-    let mut choices: Vec<Script> = vec![];
+    let mut choices = ScriptSet::Empty;
     let mut start = 0;
     let mut committed = 0;
     for (i, c) in flow.cells.iter().enumerate() {
         charge!(work);
-        let mut allowed = script_extensions(c.ch)
-            .iter()
-            .copied()
-            .filter(|s| specific(*s))
-            .collect::<Vec<_>>();
-        if let Some((partner, kind)) = bidi_bracket(c.ch) {
+        let ch = c.ch;
+        if ch.is_ascii() {
+            if ch.is_ascii_alphabetic() {
+                choices.apply_one(Script::Latin, &mut out, &mut start, i);
+                committed = flow.byte(i + 1);
+                continue;
+            }
+            if let Some((partner, kind)) = ascii_bracket(ch) {
+                match kind {
+                    BidiBracketType::Open => open.push(partner, i),
+                    BidiBracketType::Close => {
+                        if let Some((j, k)) = open.closed_by(ch) {
+                            open.pop();
+                            while open.stack.len() > j {
+                                charge!(work);
+                                open.pop();
+                            }
+                            if k < start && specific(out[k]) {
+                                choices.apply_one(out[k], &mut out, &mut start, i);
+                            }
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        let mut override_script = None;
+        if let Some((partner, kind)) = bidi_bracket(ch) {
             match kind {
                 BidiBracketType::Open => open.push(partner, i),
                 BidiBracketType::Close => {
-                    if let Some((j, k)) = open.closed_by(c.ch) {
+                    if let Some((j, k)) = open.closed_by(ch) {
                         // It goes, and then each bracket left open inside it, one a
                         // charge: closing the innermost takes no charge of its own.
                         open.pop();
@@ -121,37 +195,72 @@ async fn scripts(flow: &Flow, work: &mut crate::work::Work) -> (Vec<Script>, usi
                             open.pop();
                         }
                         if k < start && specific(out[k]) {
-                            allowed = vec![out[k]]
+                            override_script = Some(out[k]);
                         }
                     }
                 }
             }
         }
-        if allowed.is_empty() {
+        if let Some(s) = override_script {
+            choices.apply_one(s, &mut out, &mut start, i);
+            if specific(script(ch)) {
+                committed = flow.byte(i + 1);
+            }
             continue;
         }
-        if choices.is_empty() {
-            choices = allowed
-        } else {
-            let joint: Vec<_> = choices
-                .iter()
-                .copied()
-                .filter(|s| allowed.contains(s))
-                .collect();
-            if joint.is_empty() {
-                out[start..i].fill(choices[0]);
-                start = i;
-                choices = allowed
-            } else {
-                choices = joint
+        let exts = script_extensions(ch);
+        let mut first_spec = None;
+        let mut multi = false;
+        for &s in exts {
+            if specific(s) {
+                if first_spec.is_none() {
+                    first_spec = Some(s);
+                } else {
+                    multi = true;
+                    break;
+                }
             }
         }
-        if specific(script(c.ch)) {
-            committed = flow.byte(i + 1)
+        let Some(one) = first_spec else {
+            continue;
+        };
+        if !multi {
+            choices.apply_one(one, &mut out, &mut start, i);
+        } else {
+            let allowed: Vec<_> = exts.iter().copied().filter(|s| specific(*s)).collect();
+            match &mut choices {
+                ScriptSet::Empty => choices = ScriptSet::Many(allowed),
+                ScriptSet::One(cur) => {
+                    if !allowed.contains(cur) {
+                        out[start..i].fill(*cur);
+                        start = i;
+                        choices = ScriptSet::Many(allowed);
+                    }
+                }
+                ScriptSet::Many(cur) => {
+                    let joint: Vec<_> = cur
+                        .iter()
+                        .copied()
+                        .filter(|s| allowed.contains(s))
+                        .collect();
+                    if joint.is_empty() {
+                        out[start..i].fill(cur[0]);
+                        start = i;
+                        choices = ScriptSet::Many(allowed);
+                    } else if joint.len() == 1 {
+                        choices = ScriptSet::One(joint[0]);
+                    } else {
+                        *cur = joint;
+                    }
+                }
+            }
+        }
+        if specific(script(ch)) {
+            committed = flow.byte(i + 1);
         }
     }
     open.stack.discard(work).await;
-    out[start..].fill(choices.first().copied().unwrap_or(Script::Common));
+    out[start..].fill(choices.first().unwrap_or(Script::Common));
     (out, committed)
 }
 fn same_metrics(a: &TextStyle, b: &TextStyle) -> bool {

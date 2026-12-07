@@ -539,3 +539,135 @@ fn nan_padding_refuses_in_fast_path_diagnostic() {
         Err(UnitDiagnostic::NanInput)
     );
 }
+
+#[test]
+fn tx_cold_inline_wrapped_and_column_flex_patches_match_fresh_and_rollback() {
+    use core::pin::pin;
+    let make_registry = || {
+        let mut r = SolverRegistry::new(exact_layout_block::block_factory_without_inline);
+        r.flex = flex_factory;
+        r.register_measured_leaves();
+        r
+    };
+    let build_tree = |wrap: FlexWrap, dir: FlexDirection, override_h: Option<f32>| {
+        let mut tree = SimpleTree::default();
+        let mut root_s = container();
+        root_s.flex_direction = dir;
+        root_s.flex_wrap = wrap;
+        root_s.size = [LengthValue::Px(460.), LengthValue::Auto];
+        root_s.gap = [LengthValue::Px(8.), LengthValue::Px(8.)];
+        let root = tree.insert(None, root_s);
+        let mut cards = Vec::new();
+        for i in 0..30 {
+            let mut cs = container();
+            cs.flex_direction = FlexDirection::Column;
+            cs.flex_basis = if wrap == FlexWrap::Wrap {
+                LengthValue::Px(140.)
+            } else {
+                LengthValue::Auto
+            };
+            let h = if i == 12 {
+                override_h.unwrap_or(40. + (i % 3) as f32 * 10.)
+            } else {
+                40. + (i % 3) as f32 * 10.
+            };
+            cs.size = [LengthValue::Auto, LengthValue::Px(h)];
+            let card = tree.insert(Some(root), cs);
+            let mut inner = BoxStyle::default();
+            inner.display = Display::Block;
+            inner.size = [LengthValue::Px(100.), LengthValue::Px(20.)];
+            tree.insert(Some(card), inner);
+            cards.push(card);
+        }
+        (tree, root, cards)
+    };
+    let strip_epochs = |mut c: CanonicalTree| {
+        for f in &mut c.fragments {
+            f.key.1 = Epoch(0);
+        }
+        c
+    };
+    let solve_fresh = |wrap: FlexWrap, dir: FlexDirection, override_h: Option<f32>, sp| {
+        let (tree, root, _) = build_tree(wrap, dir, override_h);
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, make_registry());
+        let slices = LayoutCheckpoints::default();
+        job.begin_txn();
+        let roots = [(root, sp, Solver::Flex)];
+        {
+            let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+            slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+        }
+        .unwrap();
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        strip_epochs(canonicalize_fragment_tree(
+            job.arena(),
+            job.accepted_fragment(root).unwrap(),
+        ))
+    };
+    for (wrap, dir) in [
+        (FlexWrap::Wrap, FlexDirection::Row),
+        (FlexWrap::Nowrap, FlexDirection::Column),
+    ] {
+        let (tree, root, cards) = build_tree(wrap, dir, None);
+        let sp = ConstraintSpace {
+            available: [Available::Definite(px(460.)), Available::Definite(px(800.))],
+            percent_basis: [Some(px(460.)), Some(px(800.))],
+            ..Default::default()
+        };
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, make_registry());
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, sp, Solver::Flex)];
+        job.begin_txn();
+        {
+            let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+            slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+        }
+        .unwrap();
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        assert_eq!(
+            strip_epochs(canonicalize_fragment_tree(
+                job.arena(),
+                job.accepted_fragment(root).unwrap()
+            )),
+            solve_fresh(wrap, dir, None, sp)
+        );
+        let target = cards[12];
+        // Grow edit -> commit -> shrink edit -> commit -> rolled-back edit.
+        for (h, commit) in [(110., true), (45., true), (150., false)] {
+            let before = strip_epochs(canonicalize_fragment_tree(
+                job.arena(),
+                job.accepted_fragment(root).unwrap(),
+            ));
+            let mut st = job.tree().style(target).clone();
+            st.size[1] = LengthValue::Px(h);
+            job.begin_txn();
+            job.txn_set_style(target, st);
+            {
+                let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+                slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+            }
+            .unwrap();
+            if commit {
+                while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+                assert_eq!(
+                    strip_epochs(canonicalize_fragment_tree(
+                        job.arena(),
+                        job.accepted_fragment(root).unwrap()
+                    )),
+                    solve_fresh(wrap, dir, Some(h), sp),
+                    "{dir:?} {wrap:?} h={h}"
+                );
+            } else {
+                while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+                assert_eq!(
+                    strip_epochs(canonicalize_fragment_tree(
+                        job.arena(),
+                        job.accepted_fragment(root).unwrap()
+                    )),
+                    before,
+                    "rollback {dir:?} {wrap:?}"
+                );
+            }
+        }
+    }
+}
