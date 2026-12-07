@@ -94,6 +94,11 @@ extern "C" {
     pub fn CFDictionaryGetValue(dictionary: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
     pub fn CFNumberCreate(alloc: CFTypeRef, kind: CFIndex, value: *const c_void) -> CFTypeRef;
     pub fn CFLocaleCreate(alloc: CFTypeRef, identifier: CFTypeRef) -> CFTypeRef;
+    pub fn CFAttributedStringCreate(
+        alloc: CFTypeRef,
+        string: CFTypeRef,
+        attributes: CFTypeRef,
+    ) -> CFTypeRef;
     pub fn CFAttributedStringCreateMutable(alloc: CFTypeRef, max_length: CFIndex) -> CFTypeRef;
     pub fn CFAttributedStringGetLength(string: CFTypeRef) -> CFIndex;
     pub fn CFAttributedStringReplaceString(string: CFTypeRef, range: CFRange, with: CFTypeRef);
@@ -110,6 +115,7 @@ extern "C" {
         options: usize,
         locale: CFTypeRef,
     ) -> CFTypeRef;
+    pub fn CFStringTokenizerSetString(tokenizer: CFTypeRef, string: CFTypeRef, range: CFRange);
     pub fn CFStringTokenizerAdvanceToNextToken(tokenizer: CFTypeRef) -> usize;
     pub fn CFStringTokenizerGetCurrentTokenRange(tokenizer: CFTypeRef) -> CFRange;
 }

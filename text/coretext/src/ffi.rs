@@ -290,12 +290,78 @@ impl CfDictionary {
         }
         .expect("a dictionary")
     }
+    /// A Core Text attributes dictionary holding `font` and optional BCP 47 `lang`.
+    pub fn text_attributes(font: &CtFont, lang: Option<&CfString>) -> Self {
+        // SAFETY: the framework's attribute-name constants are live for the
+        // process, `font` and `lang` are live handles of the types each key
+        // takes, and the stack arrays hold `n` entries.
+        unsafe {
+            let mut keys = [kCTFontAttributeName, std::ptr::null()];
+            let mut values = [font.0.as_ptr().cast_const(), std::ptr::null()];
+            let mut n: CFIndex = 1;
+            if let Some(tag) = lang {
+                keys[1] = kCTLanguageAttributeName;
+                values[1] = tag.0.as_ptr().cast_const();
+                n = 2;
+            }
+            Self::own(CFDictionaryCreate(
+                std::ptr::null(),
+                keys.as_ptr(),
+                values.as_ptr(),
+                n,
+                &raw const kCFTypeDictionaryKeyCallBacks,
+                &raw const kCFTypeDictionaryValueCallBacks,
+            ))
+        }
+        .expect("an attributes dictionary")
+    }
 }
 
 impl CfLocale {
     pub fn new(tag: &CfString) -> Option<Self> {
         // SAFETY: the identifier is a live string.
         unsafe { Self::own(CFLocaleCreate(std::ptr::null(), tag.0.as_ptr())) }
+    }
+}
+
+impl CfTokenizer {
+    /// Creates a reusable word-boundary tokenizer bound to `locale` and initially
+    /// attached to `empty`.
+    pub fn new(empty: &CfString, locale: Option<&CfLocale>) -> Option<Self> {
+        let locale = match locale {
+            Some(locale) => locale.0.as_ptr().cast_const(),
+            None => std::ptr::null(),
+        };
+        // SAFETY: `empty` is live, the zero range lies inside it, and `locale`
+        // is live or null.
+        unsafe {
+            Self::own(CFStringTokenizerCreate(
+                std::ptr::null(),
+                empty.0.as_ptr(),
+                CFRange::default(),
+                kCFStringTokenizerUnitWordBoundary,
+                locale,
+            ))
+        }
+    }
+    /// Tokenizes `string` into word-boundary ranges, then rebinds the tokenizer
+    /// to `empty` so `string` is not retained past this call.
+    pub fn words(&mut self, string: &CfString, empty: &CfString) -> Vec<CFRange> {
+        let all = CFRange {
+            location: 0,
+            length: string.units(),
+        };
+        let mut out = vec![];
+        // SAFETY: the tokenizer, `string`, and `empty` are live; `all` spans
+        // `string`; resetting to `empty` releases `string` before returning.
+        unsafe {
+            CFStringTokenizerSetString(self.0.as_ptr(), string.0.as_ptr(), all);
+            while CFStringTokenizerAdvanceToNextToken(self.0.as_ptr()) != 0 {
+                out.push(CFStringTokenizerGetCurrentTokenRange(self.0.as_ptr()));
+            }
+            CFStringTokenizerSetString(self.0.as_ptr(), empty.0.as_ptr(), CFRange::default());
+        }
+        out
     }
 }
 
@@ -409,6 +475,18 @@ impl CfMutableAttributedString {
 }
 
 impl CfAttributedString {
+    /// An immutable attributed string carrying `attributes` over all of `string`.
+    pub fn new(string: &CfString, attributes: &CfDictionary) -> Self {
+        // SAFETY: `string` and `attributes` are live handles of the expected types.
+        unsafe {
+            Self::own(CFAttributedStringCreate(
+                std::ptr::null(),
+                string.0.as_ptr(),
+                attributes.0.as_ptr(),
+            ))
+        }
+        .expect("an attributed string")
+    }
     /// The string's length in UTF-16 units.
     pub fn units(&self) -> CFIndex {
         // SAFETY: the handle is a live attributed string.
@@ -595,9 +673,8 @@ impl CtParagraphStyle {
 pub struct CtTypesetter(CtTypesetterObject, CFIndex);
 
 impl CtTypesetter {
-    /// The typesetter of `string`, with its embedding level forced when one
-    /// is given.
-    pub fn new(string: &CfAttributedString, level: Option<u8>) -> Self {
+    /// Builds the reusable Core Text typesetter options dictionary for `level`.
+    pub fn options(level: Option<u8>) -> CfDictionary {
         let level = level.map(|level| CfNumber::i8(level as i8));
         // SAFETY: the frameworks' constant objects are set before any code
         // of the process runs, and live as long as it does.
@@ -612,7 +689,11 @@ impl CtTypesetter {
         if let Some(level) = &level {
             options.push((forced, level.object()));
         }
-        let options = CfDictionary::new(&options);
+        CfDictionary::new(&options)
+    }
+    /// The typesetter of `string`, using a prebuilt options dictionary from
+    /// [`Self::options`].
+    pub fn with_options(string: &CfAttributedString, options: &CfDictionary) -> Self {
         // SAFETY: the string and the options are live, and each option's
         // value is of the type its key documents: a boolean and a number.
         let typesetter = unsafe {
@@ -623,6 +704,11 @@ impl CtTypesetter {
         }
         .expect("a typesetter");
         Self(typesetter, string.units())
+    }
+    /// The typesetter of `string`, with its embedding level forced when one
+    /// is given.
+    pub fn new(string: &CfAttributedString, level: Option<u8>) -> Self {
+        Self::with_options(string, &Self::options(level))
     }
     /// The length of the typesetter's string in UTF-16 units.
     pub fn units(&self) -> CFIndex {
@@ -761,13 +847,34 @@ impl CtRun {
     /// the typesetter's string.
     #[allow(clippy::type_complexity)]
     pub fn glyphs(&self) -> (Vec<CGGlyph>, Vec<CGPoint>, Vec<CGSize>, Vec<CFIndex>) {
+        let (mut glyphs, mut positions, mut advances, mut indices) =
+            (vec![], vec![], vec![], vec![]);
+        self.copy_into(&mut glyphs, &mut positions, &mut advances, &mut indices);
+        (glyphs, positions, advances, indices)
+    }
+    /// Copies the run's glyphs, positions, advances, and string indices into
+    /// caller-owned reusable buffers.
+    pub fn copy_into(
+        &self,
+        glyphs: &mut Vec<CGGlyph>,
+        positions: &mut Vec<CGPoint>,
+        advances: &mut Vec<CGSize>,
+        indices: &mut Vec<CFIndex>,
+    ) {
         let (run, all) = (self.0.as_ptr().cast_const(), CFRange::default());
         // SAFETY: the handle is a live run.
         let n = unsafe { CTRunGetGlyphCount(run) }.max(0) as usize;
-        let mut glyphs = vec![0; n];
-        let mut positions = vec![CGPoint::default(); n];
-        let mut advances = vec![CGSize::default(); n];
-        let mut indices = vec![0; n];
+        glyphs.clear();
+        positions.clear();
+        advances.clear();
+        indices.clear();
+        glyphs.resize(n, 0);
+        positions.resize(n, CGPoint::default());
+        advances.resize(n, CGSize::default());
+        indices.resize(n, 0);
+        if n == 0 {
+            return;
+        }
         // SAFETY: a range of no length asks for every glyph of the run, and
         // each buffer holds the run's glyph count.
         unsafe {
@@ -776,7 +883,6 @@ impl CtRun {
             CTRunGetAdvances(run, all, advances.as_mut_ptr());
             CTRunGetStringIndices(run, all, indices.as_mut_ptr());
         }
-        (glyphs, positions, advances, indices)
     }
 }
 impl<'a> Borrowed<'a, CtRun> {
@@ -797,30 +903,55 @@ impl<'a> Borrowed<'a, CtRun> {
 }
 
 /// A paragraph's UTF-16 text with the byte offset of each unit, and of the end.
+/// When `bytes` is empty, the text is pure ASCII and UTF-16 offsets equal byte offsets.
+#[derive(Default)]
 pub struct Utf16 {
     pub units: Vec<u16>,
     pub bytes: Vec<u32>,
 }
 impl Utf16 {
     pub fn new(s: &str) -> Self {
-        let mut units = Vec::with_capacity(s.len());
-        let mut bytes = Vec::with_capacity(s.len() + 1);
+        let mut out = Self::default();
+        out.fill(s);
+        out
+    }
+    /// Refills reusable buffers with the UTF-16 encoding of `s`.
+    pub fn fill(&mut self, s: &str) {
+        self.units.clear();
+        self.bytes.clear();
+        if s.is_ascii() {
+            self.units.reserve(s.len());
+            self.units.extend(s.bytes().map(u16::from));
+            return;
+        }
+        self.units.reserve(s.len());
+        self.bytes.reserve(s.len() + 1);
         for (byte, ch) in s.char_indices() {
             let mut pair = [0; 2];
             for &unit in ch.encode_utf16(&mut pair).iter() {
-                units.push(unit);
-                bytes.push(byte as u32);
+                self.units.push(unit);
+                self.bytes.push(byte as u32);
             }
         }
-        bytes.push(s.len() as u32);
-        Self { units, bytes }
+        self.bytes.push(s.len() as u32);
     }
     /// The byte offset of the scalar holding UTF-16 unit `index`.
+    #[inline]
     pub fn byte(&self, index: CFIndex) -> usize {
-        self.bytes[(index.max(0) as usize).min(self.units.len())] as usize
+        let idx = (index.max(0) as usize).min(self.units.len());
+        if self.bytes.is_empty() {
+            idx
+        } else {
+            self.bytes[idx] as usize
+        }
     }
     /// The UTF-16 offset of the scalar starting at `byte`.
+    #[inline]
     pub fn unit(&self, byte: usize) -> CFIndex {
-        self.bytes.partition_point(|&b| (b as usize) < byte) as CFIndex
+        if self.bytes.is_empty() {
+            byte.min(self.units.len()) as CFIndex
+        } else {
+            self.bytes.partition_point(|&b| (b as usize) < byte) as CFIndex
+        }
     }
 }

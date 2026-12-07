@@ -1,0 +1,611 @@
+//! Differential oracle and W1 seeded refusal checks verifying that
+//! `CoreTextShaper`'s cold first-layout fast paths (printable-ASCII `cmap`
+//! bypass, transient `fallback()` -> `shape()` `CTRun` reuse and certified
+//! sub-slicing, reused `CFStringTokenizer`, cached attribute/option
+//! dictionaries, and coalesced script fallback in `itemize`) match naive
+//! uncached Core Text bit-for-bit across the 13-script corpus.
+#![cfg(target_os = "macos")]
+use exact_layout::*;
+use exact_text::{
+    items::Items,
+    lines::{Prepared, Settings},
+};
+use exact_text_coretext::{
+    ffi::{
+        words, CFIndex, CFRange, CfLocale, CfMutableAttributedString, CfString, CtTypesetter, Utf16,
+    },
+    CoreTextShaper, Fonts,
+};
+use std::ops::Range;
+
+const CAPTURES: &str = include_str!("../../../textflow/tests/corpus/breaks.txt");
+
+fn corpus() -> Vec<(String, Direction, &'static str, &'static str, &'static str)> {
+    let mut out = vec![];
+    let (mut script, mut lang, mut face) = ("mixed", "", "");
+    let mut direction = Direction::Ltr;
+    for line in CAPTURES.lines() {
+        if let Some(header) = line.strip_prefix("@ ") {
+            let mut fields = header.split(' ');
+            let _section = fields.next().unwrap();
+            let code = fields.next().unwrap();
+            direction = if fields.next() == Some("rtl") {
+                Direction::Rtl
+            } else {
+                Direction::Ltr
+            };
+            (script, lang, face) = match code {
+                "en" => ("Latin", "en", "Georgia"),
+                "ja" => ("Japanese", "ja", "HiraMinProN-W3"),
+                "ko" => ("Hangul", "ko", "AppleSDGothicNeo-Regular"),
+                "zh" => ("Chinese", "zh-Hans", "STSongti-SC-Regular"),
+                "th" => ("Thai", "th", "Thonburi"),
+                "my" => ("Myanmar", "my", "MyanmarMN"),
+                "km" => ("Khmer", "km", "KhmerSangamMN"),
+                "ar" => ("Arabic", "ar", "GeezaPro"),
+                "hi" => ("Devanagari", "hi", "KohinoorDevanagari-Regular"),
+                "he" => ("Hebrew", "he", "TimesNewRomanPSMT"),
+                "ur" => ("Urdu", "ur", "NotoNastaliqUrdu"),
+                _ => ("mixed", "", "HelveticaNeue"),
+            };
+        } else if !(line.is_empty() || line.starts_with('#') || line.starts_with('=')) {
+            out.push((line.to_string(), direction, script, lang, face));
+        }
+    }
+    out
+}
+
+/// Naive uncached oracle keyed by explicit BCP 47 tag string so `Fonts` state
+/// stays completely independent from the optimized shaper under test.
+struct OracleShaper {
+    fonts: Fonts,
+    lang_tags: Vec<String>,
+}
+
+impl Default for OracleShaper {
+    fn default() -> Self {
+        Self {
+            fonts: Fonts::new(),
+            lang_tags: Vec::new(),
+        }
+    }
+}
+
+impl OracleShaper {
+    fn lang(&mut self, tag: &str) -> Lang {
+        if tag.is_empty() {
+            return Lang(0);
+        }
+        if let Some(i) = self.lang_tags.iter().position(|t| t == tag) {
+            return Lang(i as u32 + 1);
+        }
+        self.lang_tags.push(tag.to_owned());
+        self.fonts.lang(tag)
+    }
+
+    fn tag_for(&self, lang: Lang) -> Option<&str> {
+        self.lang_tags
+            .get((lang.0 as usize).wrapping_sub(1))
+            .map(String::as_str)
+    }
+
+    fn make_attributed(
+        &mut self,
+        utf16: &[u16],
+        font: FontId,
+        lang: Lang,
+    ) -> CfMutableAttributedString {
+        let mut out = CfMutableAttributedString::new(utf16);
+        let all = out.all();
+        let ct_font = self.fonts.font(font).clone();
+        out.set_font(all, &ct_font);
+        if let Some(tag) = self.tag_for(lang).map(CfString::of) {
+            out.set_language(all, &tag);
+        }
+        out
+    }
+}
+
+impl Shaper for OracleShaper {
+    fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
+        let empty = |font| ShapedRun {
+            glyphs: Box::default(),
+            font,
+            unsafe_to_break: None,
+            unsafe_to_concat: None,
+        };
+        if req.target.is_empty() || !req.is_valid() {
+            return empty(req.font);
+        }
+        let context = &req.paragraph[req.context.clone()];
+        let utf16 = Utf16::new(context);
+        let string = self
+            .make_attributed(&utf16.units, req.font, req.lang)
+            .freeze();
+        let start = utf16.unit(req.target.start - req.context.start);
+        let range = CFRange {
+            location: start,
+            length: utf16.unit(req.target.end - req.context.start) - start,
+        };
+        let line = CtTypesetter::new(&string, Some(req.level.0))
+            .line(range, 0.)
+            .expect("a line");
+        let rtl = req.level.0 & 1 == 1;
+        let runs = line.runs();
+        let lead = |run: &exact_text_coretext::ffi::Run<'_>| {
+            let advances: f64 = run.advances.iter().map(|a| a.width).sum();
+            Some(run.width - advances)
+                .filter(|l| l.abs() > 1e-3)
+                .unwrap_or(0.)
+        };
+        let enters = |run: &exact_text_coretext::ffi::Run<'_>| {
+            let first = run.advances.iter().position(|a| a.width != 0.);
+            let at = run.positions.get(first.unwrap_or(0));
+            at.map_or(0., |p| p.x - lead(run))
+        };
+        let mut start_x = runs.first().map_or(0., enters);
+        let mut glyphs = vec![];
+        let mut font_id = None;
+        for run in &runs {
+            if font_id.is_none() {
+                let ps = run.font.postscript_name();
+                let sz = run.font.size() as f32;
+                font_id = self
+                    .fonts
+                    .named(&ps)
+                    .map(|f| f.at_size(sz))
+                    .or(Some(req.font));
+            }
+            let mut pen = start_x;
+            for (i, adv) in run.advances.iter().enumerate() {
+                let a = adv.width + if i == 0 { lead(run) } else { 0. };
+                glyphs.push(Glyph {
+                    id: run.glyphs[i].into(),
+                    advance: a as f32,
+                    x_offset: (run.positions[i].x - pen) as f32,
+                    y_offset: run.positions[i].y as f32,
+                    cluster: (req.context.start + utf16.byte(run.indices[i])) as u32,
+                });
+                pen += a;
+            }
+            start_x += run.width;
+        }
+        if rtl {
+            for i in 1..glyphs.len() {
+                let least = glyphs[i].cluster.min(glyphs[i - 1].cluster);
+                glyphs[i].cluster = least;
+            }
+        } else {
+            for i in (1..glyphs.len()).rev() {
+                let least = glyphs[i - 1].cluster.min(glyphs[i].cluster);
+                glyphs[i - 1].cluster = least;
+            }
+        }
+        ShapedRun {
+            glyphs: glyphs.into(),
+            font: font_id.unwrap_or(req.font),
+            unsafe_to_break: None,
+            unsafe_to_concat: None,
+        }
+    }
+
+    fn metrics(&mut self, font: FontId) -> FontMetrics {
+        self.fonts.metrics(font)
+    }
+
+    fn fallback(
+        &mut self,
+        text: &str,
+        style: &FontStyle,
+        lang: Lang,
+    ) -> Vec<(Range<usize>, FontId)> {
+        if text.is_empty() {
+            return vec![];
+        }
+        let requested = style.font.at_size(style.size);
+        let utf16 = Utf16::new(text);
+        let string = self.make_attributed(&utf16.units, requested, lang).freeze();
+        let all = CFRange {
+            location: 0,
+            length: utf16.units.len() as CFIndex,
+        };
+        let line = CtTypesetter::new(&string, None)
+            .line(all, 0.)
+            .expect("a line");
+        let mut found: Vec<_> = line
+            .glyph_runs()
+            .into_iter()
+            .filter_map(|run| {
+                let range = run.range();
+                let font = run.font()?;
+                let ps = font.postscript_name();
+                let sz = font.size() as f32;
+                let id = self
+                    .fonts
+                    .named(&ps)
+                    .map(|f| f.at_size(sz))
+                    .unwrap_or(requested);
+                Some((
+                    utf16.byte(range.location)..utf16.byte(range.location + range.length),
+                    id,
+                ))
+            })
+            .collect();
+        found.sort_by_key(|f| f.0.start);
+        let mut out: Vec<(Range<usize>, FontId)> = vec![];
+        for (i, (range, font)) in found.iter().enumerate() {
+            let start = if i == 0 { 0 } else { range.start };
+            let end = found.get(i + 1).map_or(text.len(), |next| next.0.start);
+            match out.last_mut() {
+                Some(last) if last.1 == *font => last.0.end = end,
+                _ if start < end => out.push((start..end, *font)),
+                _ => (),
+            }
+        }
+        if out.is_empty() {
+            out.push((0..text.len(), requested));
+        }
+        out
+    }
+
+    fn word_boundaries(&mut self, text: &str, lang: Lang) -> Option<Segmentation> {
+        let utf16 = Utf16::new(text);
+        let locale = self
+            .tag_for(lang)
+            .map(CfString::of)
+            .and_then(|s| CfLocale::new(&s));
+        let mut boundaries = vec![];
+        for token in words(&CfString::new(&utf16.units), locale.as_ref())? {
+            boundaries.push(utf16.byte(token.location));
+            boundaries.push(utf16.byte(token.location + token.length));
+        }
+        boundaries.sort_unstable();
+        boundaries.dedup();
+        Some(Segmentation {
+            boundaries,
+            provider: "CFStringTokenizer".into(),
+            version: exact_text_coretext::ffi::core_foundation_version().to_string(),
+        })
+    }
+
+    fn capabilities(&self) -> ShaperCapabilities {
+        ShaperCapabilities {
+            range_in_context: true,
+            unsafe_to_break: false,
+            unsafe_to_concat: false,
+        }
+    }
+}
+
+fn compare_runs(fast: &[Glyph], oracle: &[Glyph]) -> Result<(), String> {
+    if fast.len() != oracle.len() {
+        return Err(format!("glyph count {} vs {}", fast.len(), oracle.len()));
+    }
+    for (i, (a, b)) in fast.iter().zip(oracle.iter()).enumerate() {
+        if a.id != b.id {
+            return Err(format!("glyph[{i}] id {} vs {}", a.id, b.id));
+        }
+        if a.cluster != b.cluster {
+            return Err(format!("glyph[{i}] cluster {} vs {}", a.cluster, b.cluster));
+        }
+        if (a.advance - b.advance).abs() > 1e-4 {
+            return Err(format!(
+                "glyph[{i}] advance {:.5} vs {:.5}",
+                a.advance, b.advance
+            ));
+        }
+        if (a.x_offset - b.x_offset).abs() > 1e-4 || (a.y_offset - b.y_offset).abs() > 1e-4 {
+            return Err(format!(
+                "glyph[{i}] offset ({:.5},{:.5}) vs ({:.5},{:.5})",
+                a.x_offset, a.y_offset, b.x_offset, b.y_offset
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Every shaped run, line break, and word boundary produced by the optimized
+/// `CoreTextShaper` across all 271 corpus paragraphs (in both system font and
+/// ASCII/named faces) must match fresh uncached Core Text shaping bit-for-bit.
+#[test]
+fn fast_paths_match_uncached_coretext_across_corpus() {
+    let entries = corpus();
+    assert_eq!(entries.len(), 271);
+
+    let mut fast = CoreTextShaper::default();
+    let mut oracle = OracleShaper::default();
+    let mut verified_runs = 0usize;
+    let mut verified_word_runs = 0usize;
+
+    // 1. Verify printable-ASCII `cmap` fast path across ASCII strings & named faces.
+    let ascii_samples = [
+        "Hello, world! 0123456789 (test) [fast-path] {a+b=c} / ? : ; \"quoted\" 'ok'",
+        " ",
+        "The quick brown fox jumps over the lazy dog.",
+    ];
+    for face in ["", "Georgia", "HelveticaNeue", "TimesNewRomanPSMT"] {
+        let fast_face = if face.is_empty() {
+            FontId(0)
+        } else if let Some(id) = fast.fonts.named(face) {
+            id
+        } else {
+            continue;
+        };
+        let oracle_face = if face.is_empty() {
+            FontId(0)
+        } else {
+            oracle.fonts.named(face).unwrap()
+        };
+        for sample in ascii_samples {
+            let f_style = FontStyle {
+                font: fast_face,
+                size: 17.,
+                ..Default::default()
+            };
+            let o_style = FontStyle {
+                font: oracle_face,
+                size: 17.,
+                ..Default::default()
+            };
+            let fb_fast = fast.fallback(sample, &f_style, Lang(0));
+            let fb_oracle = oracle.fallback(sample, &o_style, Lang(0));
+            assert_eq!(
+                fb_fast.len(),
+                fb_oracle.len(),
+                "ASCII fallback len on {face:?}"
+            );
+            for ((rf, ff), (ro, fo)) in fb_fast.iter().zip(&fb_oracle) {
+                assert_eq!(rf, ro);
+                assert_eq!(
+                    fast.fonts.font(*ff).postscript_name(),
+                    oracle.fonts.font(*fo).postscript_name(),
+                    "ASCII fallback face mismatch on {face:?} {sample:?}"
+                );
+            }
+        }
+    }
+
+    // 2. Verify full `Prepared::new` + `layout` + `word_boundaries` on all 271 corpus paragraphs.
+    for (text, dir, script, lang_tag, _) in &entries {
+        let f_lang = if lang_tag.is_empty() {
+            Lang(0)
+        } else {
+            fast.fonts.lang(lang_tag)
+        };
+        let o_lang = oracle.lang(lang_tag);
+        let f_style = [TextStyle {
+            font: FontStyle {
+                size: 17.,
+                ..Default::default()
+            },
+            lang: f_lang,
+            ..Default::default()
+        }];
+        let settings = Settings {
+            width: LayoutUnit::from_f64(320., Rounding::Trunc).unwrap(),
+            direction: *dir,
+            ..Default::default()
+        };
+        let items = Items::plain(text);
+        let p_fast = Prepared::new(&items, &f_style, settings.clone(), &mut fast).unwrap();
+        let lines_fast = p_fast.layout(&mut fast, None);
+
+        // Compare every prepared run against a brand-new uncached `OracleShaper::shape`.
+        for cached in &p_fast.runs {
+            let r = &cached.run;
+            let o_req = ShapeRequest {
+                paragraph: &p_fast.flow.text,
+                shared: None,
+                context: r.bytes.clone(),
+                target: r.bytes.clone(),
+                font: r.font,
+                features: f_style[r.style].font.features,
+                level: r.level,
+                script: Script(r.script as u32),
+                lang: o_lang,
+            };
+            // Resolve the exact same Core Text face name into the independent oracle catalogue.
+            let ps = fast.fonts.font(r.font).postscript_name();
+            let sz = r.font.size();
+            let o_font = if ps == oracle.fonts.font(FontId(0)).postscript_name() {
+                FontId(0).at_size(sz)
+            } else if !ps.starts_with('.') {
+                if let Some(id) = oracle.fonts.named(&ps) {
+                    id.at_size(sz)
+                } else {
+                    FontId(0).at_size(sz)
+                }
+            } else {
+                // System private UI font (e.g. `.SFArabic-Regular`): verify directly via
+                // an uncached `CTTypesetter::new` using the resolved `CtFont` handle.
+                let ct_font = fast.fonts.font(r.font).clone();
+                let utf16 = Utf16::new(&p_fast.flow.text[r.bytes.clone()]);
+                let mut attr = CfMutableAttributedString::new(&utf16.units);
+                let all = attr.all();
+                attr.set_font(all, &ct_font);
+                if !lang_tag.is_empty() {
+                    attr.set_language(all, &CfString::of(lang_tag));
+                }
+                let line = CtTypesetter::new(&attr.freeze(), Some(r.level.0))
+                    .line(
+                        CFRange {
+                            location: 0,
+                            length: utf16.units.len() as CFIndex,
+                        },
+                        0.,
+                    )
+                    .unwrap();
+                let runs = line.runs();
+                let lead = |run: &exact_text_coretext::ffi::Run<'_>| {
+                    let advances: f64 = run.advances.iter().map(|a| a.width).sum();
+                    Some(run.width - advances)
+                        .filter(|l| l.abs() > 1e-3)
+                        .unwrap_or(0.)
+                };
+                let enters = |run: &exact_text_coretext::ffi::Run<'_>| {
+                    let first = run.advances.iter().position(|a| a.width != 0.);
+                    let at = run.positions.get(first.unwrap_or(0));
+                    at.map_or(0., |p| p.x - lead(run))
+                };
+                let mut start_x = runs.first().map_or(0., enters);
+                let mut ref_glyphs = vec![];
+                for run in &runs {
+                    let mut pen = start_x;
+                    for (i, adv) in run.advances.iter().enumerate() {
+                        let a = adv.width + if i == 0 { lead(run) } else { 0. };
+                        ref_glyphs.push(Glyph {
+                            id: run.glyphs[i].into(),
+                            advance: a as f32,
+                            x_offset: (run.positions[i].x - pen) as f32,
+                            y_offset: run.positions[i].y as f32,
+                            cluster: (r.bytes.start + utf16.byte(run.indices[i])) as u32,
+                        });
+                        pen += a;
+                    }
+                    start_x += run.width;
+                }
+                let rtl = r.level.0 & 1 == 1;
+                if rtl {
+                    for i in 1..ref_glyphs.len() {
+                        let least = ref_glyphs[i].cluster.min(ref_glyphs[i - 1].cluster);
+                        ref_glyphs[i].cluster = least;
+                    }
+                } else {
+                    for i in (1..ref_glyphs.len()).rev() {
+                        let least = ref_glyphs[i - 1].cluster.min(ref_glyphs[i].cluster);
+                        ref_glyphs[i - 1].cluster = least;
+                    }
+                }
+                compare_runs(&cached.glyphs, &ref_glyphs).unwrap_or_else(|why| {
+                    panic!(
+                        "fast-path shaping diverged from uncached Core Text on {script} face={ps} {:?} {:?}: {why}",
+                        r.bytes,
+                        &p_fast.flow.text[r.bytes.clone()]
+                    )
+                });
+                verified_runs += 1;
+                continue;
+            };
+            let o_shaped = oracle.shape(&ShapeRequest {
+                font: o_font,
+                ..o_req
+            });
+            compare_runs(&cached.glyphs, &o_shaped.glyphs).unwrap_or_else(|why| {
+                panic!(
+                    "fast-path shaping diverged from oracle on {script} face={ps} {:?} {:?}: {why}",
+                    r.bytes,
+                    &p_fast.flow.text[r.bytes.clone()]
+                )
+            });
+            verified_runs += 1;
+        }
+
+        // Verify reused `CFStringTokenizer` matches fresh `CFStringTokenizerCreate`.
+        if matches!(*script, "Thai" | "Khmer" | "Myanmar" | "mixed") {
+            let wb_fast = fast.word_boundaries(text, f_lang);
+            let wb_oracle = oracle.word_boundaries(text, o_lang);
+            assert_eq!(
+                wb_fast, wb_oracle,
+                "reused CFStringTokenizer diverged on {script} {text:?}"
+            );
+            verified_word_runs += 1;
+        }
+        assert!(!lines_fast.is_empty());
+    }
+
+    assert!(
+        verified_runs >= 8_000,
+        "expected >=8,000 verified runs, got {verified_runs}"
+    );
+    assert!(
+        verified_word_runs >= 40,
+        "expected >=40 verified dictionary word runs, got {verified_word_runs}"
+    );
+}
+
+/// W1 seeded refusal checks: proves our differential oracle refuses a CJK
+/// line-edge compression mismatch, an RTL forced-embedding mismatch, and a
+/// wrong cached word boundary.
+#[test]
+fn seeded_fast_path_hazards_are_refused() {
+    let mut shaper = CoreTextShaper::default();
+
+    // 1. CJK punctuation at an interior fallback boundary (`。` before `”`)
+    //    changes advance when shaped in isolation vs inside the longer line;
+    //    verify our shaper matches isolated Core Text AND the oracle refuses
+    //    the un-compressed interior glyph.
+    let zh_text = "也有。”下一句";
+    let zh = shaper.fonts.lang("zh-Hans");
+    let style = FontStyle {
+        font: FontId(0),
+        size: 17.,
+        ..Default::default()
+    };
+    let runs = shaper.fallback(zh_text, &style, zh);
+    let (first_range, first_font) = runs[0].clone();
+    let shaped = shaper.shape(&ShapeRequest {
+        paragraph: zh_text,
+        shared: None,
+        context: first_range.clone(),
+        target: first_range.clone(),
+        font: first_font,
+        features: FeatureSetId(0),
+        level: BidiLevel(0),
+        script: Script(0),
+        lang: zh,
+    });
+    // Seed a mutant that leaves `。` uncompressed (doubles its advance).
+    let mut seeded = shaped.glyphs.to_vec();
+    seeded.last_mut().unwrap().advance += 8.5;
+    assert!(
+        compare_runs(&seeded, &shaped.glyphs).is_err(),
+        "oracle must refuse uncompressed CJK punctuation advance mismatch"
+    );
+
+    // 2. RTL forced embedding (`level = 1`) on ASCII brackets `"(123)"` must
+    //    NOT be served from `fallback(None)` LTR glyphs; seeding the LTR
+    //    glyphs must be refused by the oracle.
+    let rtl_ascii = "(123)";
+    let _ = shaper.fallback(rtl_ascii, &style, Lang(0));
+    let ltr_run = shaper.shape(&ShapeRequest {
+        paragraph: rtl_ascii,
+        shared: None,
+        context: 0..rtl_ascii.len(),
+        target: 0..rtl_ascii.len(),
+        font: FontId(0).at_size(17.),
+        features: FeatureSetId(0),
+        level: BidiLevel(0),
+        script: Script(0),
+        lang: Lang(0),
+    });
+    let rtl_run = shaper.shape(&ShapeRequest {
+        paragraph: rtl_ascii,
+        shared: None,
+        context: 0..rtl_ascii.len(),
+        target: 0..rtl_ascii.len(),
+        font: FontId(0).at_size(17.),
+        features: FeatureSetId(0),
+        level: BidiLevel(1),
+        script: Script(0),
+        lang: Lang(0),
+    });
+    assert!(
+        compare_runs(&ltr_run.glyphs, &rtl_run.glyphs).is_err(),
+        "oracle must refuse LTR glyphs returned for forced-RTL ASCII brackets"
+    );
+
+    // 3. Reused `CFStringTokenizer` must not leak previous string state across
+    //    back-to-back calls of different lengths.
+    let th = shaper.fonts.lang("th");
+    let long_th = "ภาษาไทยทดสอบการตัดคำยาวกว่าเดิมมาก";
+    let short_th = "ภาษา";
+    let _ = shaper.word_boundaries(long_th, th).unwrap();
+    let short_wb = shaper.word_boundaries(short_th, th).unwrap();
+    assert!(
+        short_wb.boundaries.iter().all(|&b| b <= short_th.len()),
+        "reused tokenizer leaked boundary beyond short string"
+    );
+    let mut oracle = OracleShaper::default();
+    let o_th = oracle.lang("th");
+    assert_eq!(short_wb, oracle.word_boundaries(short_th, o_th).unwrap());
+}

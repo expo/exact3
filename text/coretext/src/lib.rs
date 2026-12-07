@@ -4,9 +4,10 @@
 //! platform that is not Apple's.
 #![cfg(target_vendor = "apple")]
 #![deny(unsafe_code)]
-mod certify;
 #[allow(unsafe_code)]
 pub mod ffi;
+
+mod certify;
 mod fonts;
 mod shaper;
 mod typesetter;

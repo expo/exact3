@@ -5,7 +5,6 @@
 //! Any opaque AAT table (`morx`, `mort`, `kerx`), unknown lookup type, class-0
 //! active rule, or truncated table fails closed to `FaceSafety::Unsafe`.
 use crate::ffi::{CGGlyph, CtFont};
-use std::collections::HashMap;
 
 /// Compact glyph-ID bitset recording every glyph referenced by any multi-glyph
 /// shaping lookup in `kern`, `GPOS`, or `GSUB`.
@@ -28,12 +27,27 @@ impl GlyphSet {
         if start > end {
             return;
         }
-        let max_idx = (end as usize) >> 6;
-        if max_idx >= self.words.len() {
-            self.words.resize(max_idx + 1, 0);
+        let s_word = (start as usize) >> 6;
+        let e_word = (end as usize) >> 6;
+        if e_word >= self.words.len() {
+            self.words.resize(e_word + 1, 0);
         }
-        for gid in start..=end {
-            self.words[(gid as usize) >> 6] |= 1u64 << ((gid as usize) & 63);
+        let s_bit = (start as usize) & 63;
+        let e_bit = (end as usize) & 63;
+        let low_mask = !0u64 << s_bit;
+        let high_mask = if e_bit == 63 {
+            !0u64
+        } else {
+            (1u64 << (e_bit + 1)) - 1
+        };
+        if s_word == e_word {
+            self.words[s_word] |= low_mask & high_mask;
+        } else {
+            self.words[s_word] |= low_mask;
+            for w in &mut self.words[s_word + 1..e_word] {
+                *w = !0u64;
+            }
+            self.words[e_word] |= high_mask;
         }
     }
 
@@ -72,9 +86,10 @@ pub(crate) enum FaceSafety {
 /// Per-face certification and glyph left-sidebearing overhang cache.
 pub(crate) struct FaceCert {
     pub(crate) safety: FaceSafety,
-    /// `true` when glyph's horizontal bounding rect has `origin.x < -1e-3`,
-    /// meaning starting a line with it can introduce a non-zero leading shift.
-    left_overhang: HashMap<CGGlyph, bool>,
+    /// Per-glyph overhang state indexed by `CGGlyph`:
+    /// `0` = unqueried, `1` = zero left overhang (`origin.x >= -1e-3`),
+    /// `2` = negative left overhang (`origin.x < -1e-3`).
+    left_overhang: Vec<u8>,
 }
 
 impl FaceCert {
@@ -82,7 +97,7 @@ impl FaceCert {
         let safety = analyze_face_tables(font);
         Self {
             safety,
-            left_overhang: HashMap::new(),
+            left_overhang: Vec::new(),
         }
     }
 
@@ -129,13 +144,40 @@ impl FaceCert {
         }
     }
 
+    /// Returns `true` when `gid` is already cached with zero left overhang,
+    /// `false` when cached with negative left overhang, or `None` if unqueried.
+    #[inline]
+    pub(crate) fn cached_zero_left_overhang(&self, gid: CGGlyph) -> Option<bool> {
+        match self.left_overhang.get(gid as usize).copied().unwrap_or(0) {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Queries left-sidebearing overhang for all uncached `gids` in one batched
+    /// `CTFontGetBoundingRectsForGlyphs` call.
+    pub(crate) fn ensure_left_overhangs(&mut self, font: &CtFont, missing: &[CGGlyph]) {
+        if missing.is_empty() {
+            return;
+        }
+        let max_gid = missing.iter().copied().max().unwrap_or(0) as usize;
+        if max_gid >= self.left_overhang.len() {
+            self.left_overhang.resize(max_gid + 1, 0);
+        }
+        let rects = font.bounding_rects(missing);
+        for (&gid, rect) in missing.iter().zip(&rects) {
+            self.left_overhang[gid as usize] = if rect.origin.x < -1e-3 { 2 } else { 1 };
+        }
+    }
+
     /// Returns `true` when `gid` has no negative left-sidebearing overhang.
     pub(crate) fn has_zero_left_overhang(&mut self, font: &CtFont, gid: CGGlyph) -> bool {
-        let overhang = *self.left_overhang.entry(gid).or_insert_with(|| {
-            let rects = font.bounding_rects(&[gid]);
-            rects.first().is_none_or(|r| r.origin.x < -1e-3)
-        });
-        !overhang
+        if let Some(zero) = self.cached_zero_left_overhang(gid) {
+            return zero;
+        }
+        self.ensure_left_overhangs(font, &[gid]);
+        self.cached_zero_left_overhang(gid).unwrap_or(false)
     }
 }
 
@@ -286,6 +328,87 @@ fn cmap_space_gid(data: &[u8]) -> Option<CGGlyph> {
     None
 }
 
+/// Builds a 128-bit coverage mask of printable ASCII bytes (`0x20..=0x7E`)
+/// mapped to a non-zero glyph ID in a Unicode `cmap` format 4 or format 12 table.
+pub(crate) fn cmap_ascii_mask(data: &[u8]) -> Option<[u64; 2]> {
+    let num_tables = u16_be(data, 2)? as usize;
+    for i in 0..num_tables {
+        let rec = 4 + i * 8;
+        let platform = u16_be(data, rec)?;
+        let encoding = u16_be(data, rec + 2)?;
+        let is_unicode = platform == 0 || (platform == 3 && (encoding == 1 || encoding == 10));
+        if !is_unicode {
+            continue;
+        }
+        let off = u32_be(data, rec + 4)? as usize;
+        let fmt = u16_be(data, off)?;
+        let mut mask = [0u64; 2];
+        if fmt == 4 {
+            let seg_count = (u16_be(data, off + 6)? / 2) as usize;
+            let end_codes = off + 14;
+            let start_codes = end_codes + seg_count * 2 + 2;
+            let id_deltas = start_codes + seg_count * 2;
+            let id_range_offsets = id_deltas + seg_count * 2;
+            for s in 0..seg_count {
+                let end = u16_be(data, end_codes + s * 2)?;
+                if end < 0x20 {
+                    continue;
+                }
+                let start = u16_be(data, start_codes + s * 2)?;
+                if start > 0x7E {
+                    break;
+                }
+                let range_off = u16_be(data, id_range_offsets + s * 2)? as usize;
+                let delta = u16_be(data, id_deltas + s * 2)?;
+                let lo = start.max(0x20);
+                let hi = end.min(0x7E);
+                for code in lo..=hi {
+                    let gid = if range_off == 0 {
+                        code.wrapping_add(delta)
+                    } else {
+                        let addr =
+                            id_range_offsets + s * 2 + range_off + (code - start) as usize * 2;
+                        let g = u16_be(data, addr)?;
+                        if g == 0 {
+                            0
+                        } else {
+                            g.wrapping_add(delta)
+                        }
+                    };
+                    if gid != 0 {
+                        mask[(code as usize) >> 6] |= 1u64 << ((code as usize) & 63);
+                    }
+                }
+            }
+            return Some(mask);
+        } else if fmt == 12 {
+            let num_groups = u32_be(data, off + 12)? as usize;
+            for g in 0..num_groups {
+                let base = off + 16 + g * 12;
+                let start = u32_be(data, base)?;
+                let end = u32_be(data, base + 4)?;
+                if end < 0x20 {
+                    continue;
+                }
+                if start > 0x7E {
+                    break;
+                }
+                let start_gid = u32_be(data, base + 8)?;
+                let lo = start.max(0x20);
+                let hi = end.min(0x7E);
+                for code in lo..=hi {
+                    let gid = start_gid + (code - start);
+                    if CGGlyph::try_from(gid).is_ok_and(|v| v != 0) {
+                        mask[(code as usize) >> 6] |= 1u64 << ((code as usize) & 63);
+                    }
+                }
+            }
+            return Some(mask);
+        }
+    }
+    None
+}
+
 /// Whether `ch` is a Han ideograph or Hangul syllable (excluding all kana,
 /// punctuation, symbols, marks, and controls).
 #[inline]
@@ -293,6 +416,22 @@ pub(crate) fn is_safe_ideograph_or_hangul(ch: char) -> bool {
     matches!(
         ch as u32,
         0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7A3
+    )
+}
+
+/// Whether `ch` is a non-punctuation CJK/kana base scalar safe for slicing an
+/// already-shaped LTR OpenType `CTRun` when `FaceCert` proves both glyphs are
+/// untouched by `kern`/`GPOS`/`GSUB` and the right glyph has zero left overhang.
+#[inline]
+pub(crate) fn is_safe_cjk_or_kana_slice(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x3041..=0x3096
+            | 0x30A1..=0x30FA
+            | 0x30FC
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7A3
     )
 }
 
@@ -649,6 +788,7 @@ fn parse_gpos_subtable(
                         return false;
                     }
                     let rec_size = 2 + sz1 + sz2;
+                    let sp = pairs.space_gid;
                     for i in 0..set_count as usize {
                         let first = first_gids[i];
                         let Some(set_rel) = u16_be(data, off + 10 + i * 2) else {
@@ -658,14 +798,32 @@ fn parse_gpos_subtable(
                         let Some(pair_count) = u16_be(data, set_off) else {
                             return false;
                         };
-                        for j in 0..pair_count as usize {
-                            let rec = set_off + 2 + j * rec_size;
-                            let Some(second) = u16_be(data, rec) else {
-                                return false;
-                            };
-                            if value_record_nonzero(data, rec + 2, sz1 + sz2).unwrap_or(true) {
-                                pairs.record(first, second, touched);
+                        let pair_count = pair_count as usize;
+                        let table_start = set_off + 2;
+                        let Some(table_end) = table_start.checked_add(pair_count * rec_size) else {
+                            return false;
+                        };
+                        if table_end > data.len() {
+                            return false;
+                        }
+                        if pair_count == 0 {
+                            continue;
+                        }
+                        let first_is_space = sp == Some(first);
+                        if !first_is_space {
+                            touched.insert(first);
+                        }
+                        let mut rec = table_start;
+                        for _ in 0..pair_count {
+                            let second = u16::from_be_bytes([data[rec], data[rec + 1]]);
+                            if first_is_space || sp == Some(second) {
+                                if data[rec + 2..rec + rec_size].iter().any(|&b| b != 0) {
+                                    pairs.record(first, second, touched);
+                                }
+                            } else {
+                                touched.insert(second);
                             }
+                            rec += rec_size;
                         }
                     }
                     true

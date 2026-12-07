@@ -454,7 +454,6 @@ pub(crate) async fn itemize_steps(
             let next = &flow.cells[i];
             if special(c)
                 || special(next)
-                || scripts[start] != scripts[i]
                 || levels[i] != level.0
                 || !same_metrics(style, &styles[flow.style(i)])
                 || splits.binary_search(&next.byte()).is_ok()
@@ -465,9 +464,10 @@ pub(crate) async fn itemize_steps(
         }
         let bytes = c.byte()..flow.byte(i);
         fallback_runs(
-            &flow.text,
+            flow,
+            &scripts,
+            start..i,
             bounds,
-            i - start,
             Run {
                 bytes,
                 level,
@@ -493,17 +493,23 @@ pub(crate) async fn itemize_steps(
 
 /// Own the fallback cursor in the preparation task. A reply is read before
 /// the next target is posted, so only one window's reply is retained here.
+/// Coalesces font fallback across consecutive same-(style, level) script runs
+/// and splits each returned `(range, font)` back into uniform-script `Run`s.
+#[allow(clippy::too_many_arguments)]
 async fn fallback_runs(
-    paragraph: &str,
+    flow: &Flow,
+    scripts: &[Script],
+    cells: Range<usize>,
     paragraph_bounds: &[usize],
-    scalars: usize,
     run: Run,
     style: &TextStyle,
     shaper: &mut dyn Shaper,
     runs: &mut crate::work::Parts<Run>,
     work: &mut crate::work::Work,
 ) -> Result<(), exact_layout::LayoutRefusal> {
+    let paragraph = &flow.text;
     let text = &paragraph[run.bytes.clone()];
+    let scalars = cells.len();
     let limit = shaper
         .fallback_window_limit()
         .min(exact_layout::FALLBACK_BYTES_PER_POLL);
@@ -511,6 +517,7 @@ async fn fallback_runs(
     if text.len() > limit {
         bounds = Some(run_boundaries(paragraph_bounds, run.bytes.start, text, scalars, work).await);
     }
+    let mut cell_cursor = cells.start;
     let mut at = 0;
     while at < text.len() {
         let (target_end, next) = if text.len() - at > limit {
@@ -562,18 +569,72 @@ async fn fallback_runs(
             );
             consumed = range.end;
             let end = if end == target_end { next } else { end };
-            let end = run.bytes.start + end;
-            if at != 0 && range.start == 0 {
-                if let Some(previous) = runs.last_mut().filter(|previous| previous.font == font) {
-                    previous.bytes.end = end;
-                    continue;
-                }
+            let abs_start = run.bytes.start + start;
+            let abs_end = run.bytes.start + end;
+            let stitch_first = at != 0 && range.start == 0;
+            // Advance cell cursor to `abs_start` and split `abs_start..abs_end`
+            // by `scripts` so each emitted `Run` keeps a single script.
+            while cell_cursor < cells.end && flow.cells[cell_cursor].byte() < abs_start {
+                charge!(work);
+                cell_cursor += 1;
             }
-            runs.push(Run {
-                bytes: run.bytes.start + start..end,
-                font,
-                ..run
-            });
+            let mut seg_start = abs_start;
+            let mut seg_script = if cell_cursor < cells.end {
+                scripts[cell_cursor]
+            } else {
+                run.script
+            };
+            let mut first_piece = true;
+            while cell_cursor < cells.end && flow.cells[cell_cursor].byte() < abs_end {
+                charge!(work);
+                let c_byte = flow.cells[cell_cursor].byte();
+                let c_script = scripts[cell_cursor];
+                if c_script != seg_script && c_byte > seg_start {
+                    let seg_end = c_byte;
+                    if first_piece && stitch_first {
+                        if let Some(previous) = runs
+                            .last_mut()
+                            .filter(|p| p.font == font && p.script == seg_script)
+                        {
+                            previous.bytes.end = seg_end;
+                            first_piece = false;
+                            seg_start = seg_end;
+                            seg_script = c_script;
+                            cell_cursor += 1;
+                            continue;
+                        }
+                    }
+                    runs.push(Run {
+                        bytes: seg_start..seg_end,
+                        font,
+                        script: seg_script,
+                        ..run
+                    });
+                    first_piece = false;
+                    seg_start = seg_end;
+                    seg_script = c_script;
+                } else if c_byte == seg_start {
+                    seg_script = c_script;
+                }
+                cell_cursor += 1;
+            }
+            if seg_start < abs_end {
+                if first_piece && stitch_first {
+                    if let Some(previous) = runs
+                        .last_mut()
+                        .filter(|p| p.font == font && p.script == seg_script)
+                    {
+                        previous.bytes.end = abs_end;
+                        continue;
+                    }
+                }
+                runs.push(Run {
+                    bytes: seg_start..abs_end,
+                    font,
+                    script: seg_script,
+                    ..run
+                });
+            }
         }
         assert_eq!(
             at + consumed,
