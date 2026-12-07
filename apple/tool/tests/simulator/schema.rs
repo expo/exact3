@@ -137,6 +137,9 @@ pub fn operations() -> Vec<Operation> {
         headings: _,
         typography: _,
         colour_roles: _,
+        row_templates: _,
+        runtime_vectors: _,
+        vector_hit_targets: _,
     } = Sides::default();
     let Item {
         node: _,

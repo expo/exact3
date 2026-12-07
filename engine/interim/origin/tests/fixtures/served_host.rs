@@ -58,6 +58,7 @@ fn origin() -> Origin {
 }
 
 /// Answer every collection item the engine releases until it releases none.
+#[allow(dead_code)]
 fn serve(engine: &mut Collecting, port: &mut ServedPort) {
     loop {
         let work = engine.take_collection_work();
@@ -76,6 +77,7 @@ fn serve(engine: &mut Collecting, port: &mut ServedPort) {
 }
 
 /// The source's reply: two rows in descending key order, the title and a mapped name apart.
+#[allow(dead_code)]
 const BODY: &[u8] =
     br#"[{"id":2,"title":"second","name":"two"},{"id":1,"title":"first","name":"one"}]"#;
 
@@ -83,6 +85,7 @@ const BODY: &[u8] =
 /// `body`, and print the titles it
 /// shows (each row's field `title` by place): they must be `shown`'s, in its order, and the
 /// node of each row's test id presented.
+#[allow(dead_code)]
 fn run(
     engine: Result<Collecting, String>,
     envelope: &[u8],

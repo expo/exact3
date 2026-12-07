@@ -27,6 +27,7 @@ pub(crate) fn piece(event: EventKind) -> Option<&'static str> {
         EventKind::Swiperight => Some("onSwipe"),
         EventKind::Swipeleft => Some("onSwipeLeft"),
         EventKind::Detentrelease => Some("onDetentRelease"),
+        EventKind::Longpress => Some("onLongPress"),
         EventKind::Pan => Some("onPan"),
         EventKind::Panrelease => Some("onPanRelease"),
         EventKind::Select => Some("onSelect"),

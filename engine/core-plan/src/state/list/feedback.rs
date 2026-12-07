@@ -165,7 +165,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut next = old.clone();
         let mut measure = || -> Result<(), IndexError> {
             let mut index = geometry.borrow_mut();
-            let anchor = index.capture_anchor(offset, old.port.map_or(height, |s| s.0), false)?;
+            let anchor = index.capture_anchor(
+                offset,
+                old.port.map_or(height, |s| s.0),
+                old.options.follow_end,
+            )?;
             // Two invalidations. At another width the mounted rows were laid out for the
             // old one, and their heights are discarded with the rest. At another body
             // they are laid out at the new body already: every height the list holds

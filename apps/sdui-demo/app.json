@@ -1,0 +1,32 @@
+{
+  "name": "Exact SDUI Showcase",
+  "short_name": "SDUI Demo",
+  "lang": "en",
+  "id": "com.exact.sduidemo",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#ffffff",
+  "background_color": "#ffffff",
+  "app": {
+    "id": "com.exact.sduidemo",
+    "name": "Exact SDUI Showcase"
+  },
+  "host": {
+    "ios": {
+      "minimumOS": "17.0",
+      "deviceFamily": [
+        "iphone",
+        "ipad"
+      ]
+    },
+    "macos": {
+      "minimumOS": "14.0",
+      "window": {
+        "width": 980,
+        "height": 760,
+        "minWidth": 360,
+        "minHeight": 480
+      }
+    }
+  }
+}

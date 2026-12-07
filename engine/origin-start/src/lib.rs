@@ -80,6 +80,25 @@ pub trait Collection {
     fn unstored_replies(&self) -> usize;
     /// Served replaces refused before now whose failure no turn that stood has shown.
     fn unshown_refusals(&self) -> usize;
+
+    /// The partition's worker for a plan that loads page by page: an engine that pages
+    /// answers `Some(Worker::start_paged(..))`, and only it links the paged writer. The
+    /// default answers none, and the start of a paged plan is then refused by name.
+    fn paged_worker<D, F>(
+        launch: Start<F>,
+        reply: impl Fn(Report<Self::Capability>) -> Result<(), Report<Self::Capability>>
+            + Send
+            + Sync
+            + 'static,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Option<Result<Worker<Self::Capability>, Refused>>
+    where
+        D: StoreDirectory,
+        F: FnOnce() -> D + Send + 'static,
+    {
+        drop((launch, reply, wake));
+        None
+    }
 }
 
 /// Where a started collection's work goes: the partition's writer, or a host's wrapper of it.
@@ -216,6 +235,9 @@ impl<C: Send + 'static> Drop for Writer<C> {
 /// The flat start uses [`CollectionPlan::decode_flat`] and no projected writer
 /// entries. The opener receives the checked collection selection.
 /// [`start_reading`] takes the product's reader for other envelope forms.
+///
+/// A plan that loads page by page starts the engine's paged worker
+/// ([`Collection::paged_worker`]); every other plan, the flat writer's.
 #[allow(clippy::too_many_arguments)]
 pub fn start<D, F, E, S: SelectCollection>(
     collection: S,
@@ -311,6 +333,7 @@ where
         return Err(refused(&name, Why::Relative));
     }
     let projected = plan.projected_order().is_some();
+    let pages = plan.paging().is_some();
     let account = plan.account_partition();
     let ProductLinks {
         collection,
@@ -343,7 +366,11 @@ where
     // A report the owner no longer receives goes back to the worker, which drops it
     // outside its inbox's lock.
     let reply = move |report| send.send(report).map_err(|error| error.0);
-    let worker = Worker::start_reporting(launch, reply, wake);
+    let worker = match pages {
+        true => E::paged_worker(launch, reply, wake)
+            .ok_or_else(|| refused(&name, Why::product_links(&name)))?,
+        false => Worker::start_reporting(launch, reply, wake),
+    };
     let worker = worker.map_err(|why| refused(&name, Why::Store(why)))?;
     Ok(Starting {
         phase: Some(Phase::Launching(Box::new(move |launched| {
@@ -695,6 +722,9 @@ impl<E: Collection, D: Door<E::Capability>> Started<E, D> {
             CollectionOp::Replace { .. } => {
                 CollectionReply::Replaced(Err(ReplaceRefusal::Port(recover)))
             }
+            CollectionOp::CommitPage(_) => CollectionReply::Paged(Box::new(Err(
+                exact_collection_door::PageRefused::Replace(ReplaceRefusal::Port(recover)),
+            ))),
             CollectionOp::Read { .. } => {
                 CollectionReply::Read(Err(OriginRefusal::Store(StoreWhy::RetryWhenAvailable)))
             }
@@ -710,16 +740,20 @@ impl<E: Collection, D: Door<E::Capability>> Started<E, D> {
         self.hand(&work.capability, reply);
     }
 
-    /// Deliver `reply` to the engine. An edit's refusal, and a served replace's, is counted
-    /// unless the engine refused the answer before spending its capability (another
-    /// session's or construction's, unknown, spent, owned elsewhere, or a reply that does
-    /// not fit), whatever the verdict of the turn that shows the rollback.
+    /// Deliver `reply` to the engine. An edit's refusal, and a served replace's or page's,
+    /// is counted unless the engine refused the answer before spending its capability
+    /// (another session's or construction's, unknown, spent, owned elsewhere, or a reply
+    /// that does not fit), whatever the verdict of the turn that shows the rollback.
     pub fn hand(&mut self, capability: &E::Capability, reply: CollectionReply) {
         let refusal = matches!(
             reply,
             CollectionReply::Edited(EditDelivery::Answer(EditReply::Refused { .. }))
         );
-        let reply_refused = matches!(reply, CollectionReply::Replaced(Err(_)));
+        let reply_refused = match &reply {
+            CollectionReply::Replaced(result) => result.is_err(),
+            CollectionReply::Paged(result) => result.is_err(),
+            _ => false,
+        };
         let verdict = self.engine.deliver_collection(capability, reply);
         let untaken = matches!(
             verdict,
@@ -812,3 +846,8 @@ impl<E: Collection, D: Door<E::Capability>> Started<E, D> {
         }
     }
 }
+
+// Declared last, so that nothing above moves: a product with no account partition links
+// the same start, byte for byte, as before the account entry existed.
+mod account;
+pub use account::{start_account, AccountDirectory};

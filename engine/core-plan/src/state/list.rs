@@ -21,6 +21,7 @@ mod feedback;
 pub(in crate::state) mod forest;
 pub(crate) use forest::Windows;
 mod generations;
+mod invalidation;
 pub use feedback::WindowFeedback;
 mod nodes;
 
@@ -78,6 +79,8 @@ pub(crate) struct List {
     /// the list holds may be stale until a report measures it.
     remeasure: bool,
     mounts: generations::Mounts,
+    #[cfg(test)]
+    whole_invalidations: u64,
 }
 /// Measurements keep their body's readers after scrolling offscreen. Each row
 /// contributes only while its measurement is valid, in the current key order.
@@ -549,6 +552,8 @@ impl List {
             edge_armed: true,
             remeasure: false,
             mounts: Default::default(),
+            #[cfg(test)]
+            whole_invalidations: 0,
         };
         list.replace(program, p, scope, false)?;
         list.fold();
@@ -667,8 +672,15 @@ impl List {
             next.replace(program, p, scope, body_changed)?
         } else {
             if body_changed {
-                next.invalidate(&mut self.index.borrow_mut())
-                    .map_err(corrupt)?;
+                if enclosing_changed
+                    || (!writes.is_empty() && next.enclosing_reads(self.body_cells(), writes))
+                {
+                    next.invalidate(&mut self.index.borrow_mut())
+                        .map_err(corrupt)?;
+                } else {
+                    next.invalidate_for_changes(self, &mut self.index.borrow_mut(), changed)
+                        .map_err(corrupt)?;
+                }
             }
             (0, 0)
         };
@@ -812,7 +824,7 @@ impl List {
         let mut index = geometry.borrow_mut();
         let anchor = self
             .port
-            .map(|(port, ..)| index.capture_anchor(self.offset, port, false))
+            .map(|(port, ..)| index.capture_anchor(self.offset, port, self.options.follow_end))
             .transpose()
             .map_err(corrupt)?;
         let old_len = self.len();
@@ -983,7 +995,46 @@ impl List {
         {
             self.edge_armed = true;
         }
-        self.invalidate(&mut index).map_err(corrupt)?;
+        if body_changed {
+            self.invalidate(&mut index).map_err(corrupt)?;
+        } else {
+            let prefix_same = items.len() >= self.items.len()
+                && self
+                    .items
+                    .iter()
+                    .zip(items.iter())
+                    .all(|(a, b)| a.identity == b.identity);
+            if prefix_same {
+                for (old_row, new_row) in self.items.iter().zip(items.iter()) {
+                    if !exact_core_eval::equivalent(&old_row.item, &new_row.item) {
+                        if self.zeroes.borrow().contains(&new_row.identity) {
+                            self.zeroes.borrow_mut().remove(&new_row.identity);
+                            self.revive(&mut index, &new_row.identity)
+                                .map_err(corrupt)?;
+                        }
+                        index.invalidate_row(&new_row.identity).map_err(corrupt)?;
+                    }
+                }
+            } else {
+                let prev: std::collections::HashMap<&str, &Value> = self
+                    .items
+                    .iter()
+                    .map(|r| (r.identity.as_str(), &r.item))
+                    .collect();
+                for new_row in &items {
+                    if let Some(old_item) = prev.get(new_row.identity.as_str()) {
+                        if !exact_core_eval::equivalent(old_item, &new_row.item) {
+                            if self.zeroes.borrow().contains(&new_row.identity) {
+                                self.zeroes.borrow_mut().remove(&new_row.identity);
+                                self.revive(&mut index, &new_row.identity)
+                                    .map_err(corrupt)?;
+                            }
+                            index.invalidate_row(&new_row.identity).map_err(corrupt)?;
+                        }
+                    }
+                }
+            }
+        }
         if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
             self.offset = index.restore_anchor(&anchor, port).map_err(corrupt)?;
         }
@@ -1009,6 +1060,10 @@ impl List {
     }
     fn invalidate(&mut self, index: &mut SizeIndex) -> Result<(), IndexError> {
         self.measured_reads = MeasuredReads::cleared();
+        #[cfg(test)]
+        {
+            self.whole_invalidations += 1;
+        }
         let keys = self.zeroes.borrow_mut().take();
         for key in &keys {
             self.revive(index, key)?;

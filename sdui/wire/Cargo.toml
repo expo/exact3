@@ -1,0 +1,10 @@
+[package]
+name = "exact-sdui-wire"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+exact-core = { path = "../../engine/core" }
+exact-engine-wire = { path = "../../engine/wire" }
+libm = "=0.2.16"

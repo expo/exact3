@@ -165,7 +165,9 @@ impl Part {
                 };
                 CollectionReply::Replaced(Err(ReplaceRefusal::Port(why)))
             }
-            CollectionOp::Edit(_) => unreachable!("a served partition answers an edit at once"),
+            CollectionOp::Edit(_) | CollectionOp::CommitPage(_) => {
+                unreachable!("a served partition answers an edit at once and takes no page")
+            }
         }
     }
 

@@ -7,7 +7,7 @@ use url::Url;
 const BODY_LIMIT: u64 = 32 * 1024;
 
 /// Opaque token endpoint reply. Account projections and diagnostics never carry it.
-pub struct TokenResponse(pub(crate) TokenFields);
+pub struct TokenResponse(pub(crate) TokenFields, pub(crate) Option<Duration>);
 
 #[derive(Deserialize)]
 pub(crate) struct TokenFields {
@@ -50,7 +50,13 @@ impl TokenResponse {
         if response.expires_in == Some(0) {
             return Err(AuthError::ExpiredToken);
         }
-        Ok(Self(response))
+        Ok(Self(response, None))
+    }
+
+    /// This reply, whose answer arrived at `at` (since the Unix epoch) on the host's thread:
+    /// the token's lifetime counts from then, not from when the controller reads it.
+    pub fn received_at(self, at: Option<Duration>) -> Self {
+        Self(self.0, at)
     }
 }
 

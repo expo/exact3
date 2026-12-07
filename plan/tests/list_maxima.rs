@@ -56,26 +56,26 @@ fn v6_matches(bytes: &[u8], expected: &str) -> bool {
     format!("{:x}", Sha256::digest(bytes)) == expected
 }
 
-const BASE_BYTES: &str = "b8c6d99e5b22c167a032810c64a180e76a78b9892441ff80880b5cb531ae045c";
-const MAXIMA_BYTES: &str = "8fe3e9af92af4aab04862e1de70c17e58d385a79a3ed6d67453c55653522706e";
+const BASE_BYTES: &str = "b7369e0bbc6d09b1a3fe8f95587d6c47d7e2fb2417050bb4ae027e527ba590aa";
+const MAXIMA_BYTES: &str = "c0b99d86ee52cca12b854ded0361f464b3f7e1fc29294e36898f31ff322ce4c5";
 
 #[test]
 fn old_encodings_and_digests_are_untouched() {
-    assert_eq!(FORMAT_DIGEST, 0x826d128eadb3f7ec);
-    assert_eq!(EXTENDED_FORMAT_DIGEST, 0xa49a31d2155311b5);
+    assert_eq!(FORMAT_DIGEST, 0xfbb721f953ff9d87);
+    assert_eq!(EXTENDED_FORMAT_DIGEST, 0xdbf1d7dfd9c8a22f);
     let (base, maxima, ..) = list_plans();
     for (encoding, structure, bytes_digest, structure_digest) in [
         (
             base.encode(),
             base.structure(),
             BASE_BYTES,
-            "1eaa268628f2b7b932dc8ac43594714f945d97d11c803f3e26a11c036857a8bb",
+            "4ccdf2acbd3493b6d322cfa86f4edd6a35c019b1d8e9ac559196efee7d68841f",
         ),
         (
             maxima.encode(),
             maxima.structure(),
             MAXIMA_BYTES,
-            "6bc61dfe05f7154e85cfe8debc58543ad56cdb41f52ff97933eb51ac8260cbec",
+            "585baa8e07ba0ba3c2064af4906ab125794ec152f230a1e1d6d3e273abf4084c",
         ),
     ] {
         assert_eq!(

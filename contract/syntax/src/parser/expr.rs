@@ -74,18 +74,28 @@ impl Parser<'_> {
 
     pub(super) fn ternary(&mut self) -> R<Expr> {
         let start = self.pos;
-        let cond = self.binary(0)?;
-        if self.eat_punct("?") {
-            // `x ?? d`, `x?.f`: TypeScript's absence, which Contract spells as an option.
-            let (mark, next) = (self.tokens[self.pos - 1].span, self.peek().span);
-            let touching = next.line == mark.line && next.col == mark.end_col;
-            if touching && (self.at_punct("?") || self.at_punct(".")) {
-                let form = if self.at_punct("?") { "??" } else { "?." };
-                return self.err(
-                    "syntax-refused-idiom",
-                    format!("Contract has no `{form}`: absence is an option, so `x ?? d` is `match x {{ case some(v) => v, case none => d }}` and `x?.f` is `match x {{ case some(v) => some(v.f), case none => none }}`"),
-                );
+        let mut cond = self.binary(0)?;
+        // vNext: `x ?? d` nullish coalescing over `option<T>` (`LLP 1218.000` D2).
+        while self.at_punct("?") {
+            let mark = self.peek().span;
+            let is_coalesce = self.tokens.get(self.pos + 1).is_some_and(|t| {
+                t.kind == TokenKind::Punct("?")
+                    && t.span.line == mark.line
+                    && t.span.col == mark.end_col
+            });
+            if !is_coalesce {
+                break;
             }
+            self.next();
+            self.next();
+            let below = self.last;
+            let rhs = self.binary(0)?;
+            let span = cond.span();
+            self.built(below.max(self.last), span)?;
+            cond = self.build_nullish_coalesce(cond, rhs, span);
+            self.record_expression(start, &mut cond);
+        }
+        if self.eat_punct("?") {
             let below = self.last;
             let a = self.expr()?;
             let below = below.max(self.last);
@@ -120,6 +130,23 @@ impl Parser<'_> {
         let mut left = self.unary()?;
         let mut depth = self.last;
         loop {
+            if 3 >= min_prec
+                && self.at_ident("is")
+                && matches!(
+                    self.peek2(),
+                    TokenKind::Ident(w) if matches!(w.as_str(), "Ok" | "Failed" | "Pending" | "Idle")
+                )
+            {
+                if let Some(is_expr) = self.try_outcome_is(left)? {
+                    let span = is_expr.span();
+                    self.built(depth, span)?;
+                    depth = self.last;
+                    left = is_expr;
+                    self.record_expression(start, &mut left);
+                    continue;
+                }
+                unreachable!();
+            }
             let (op, prec) = match self.peek_kind() {
                 TokenKind::Punct("||") => (BinOp::Or, 1),
                 TokenKind::Ident(w) if w == "or" => (BinOp::Or, 1),
@@ -139,6 +166,12 @@ impl Parser<'_> {
                 _ => break,
             };
             if prec < min_prec {
+                break;
+            }
+            if op == BinOp::Div && self.at_slashdash() {
+                break;
+            }
+            if op == BinOp::Rem && self.at_percent_unit(&left) {
                 break;
             }
             self.next();
@@ -199,6 +232,23 @@ impl Parser<'_> {
                     "Contract has no `xs[i]`: write `xs.at(i)`, an option (`none` past the end; a negative index counts from the end, unlike `xs[i]`), read as `match xs.at(i) { case some(x) => x, case none => 0 }` with what `none` shows; for text, `s.slice(i, i + 1)`",
                 );
             }
+            if self.at_punct("?") {
+                let mark = self.peek().span;
+                let is_opt_dot = self.tokens.get(self.pos + 1).is_some_and(|t| {
+                    t.kind == TokenKind::Punct(".")
+                        && t.span.line == mark.line
+                        && t.span.col == mark.end_col
+                });
+                if is_opt_dot {
+                    self.next();
+                    self.next();
+                    let (field, span) = self.field_name()?;
+                    self.built(self.last, span)?;
+                    e = self.build_optional_member(e, field, span);
+                    self.record_expression(start, &mut e);
+                    continue;
+                }
+            }
             if !self.at_punct(".") {
                 break;
             }
@@ -244,6 +294,16 @@ impl Parser<'_> {
                 && next.line == span.line
                 && next.col == span.col + field.chars().count() as u32
             {
+                if matches!(field.as_str(), "find" | "some" | "every") {
+                    let below = self.last;
+                    if let Some(lowered) = self.try_vnext_collection_method(e, &field, span)? {
+                        self.built(below.max(self.last), span)?;
+                        e = lowered;
+                        self.record_expression(start, &mut e);
+                        continue;
+                    }
+                    unreachable!();
+                }
                 // @ref LLP 1116.015 D2 — a roster function whose first argument is
                 // its subject is called on it: `s.trim()` is `trim(s)`.
                 if crate::idioms::is_method(&field) {
@@ -319,6 +379,7 @@ impl Parser<'_> {
                 Ok(e)
             }
             TokenKind::Punct("[") => self.list_expression(span),
+            TokenKind::Punct("?") => Ok(self.parse_typed_hole(span)),
             TokenKind::Ident(w) => self.primary_ident(w, span),
             other => Err(expected_expression(&other, span)),
         }
@@ -330,7 +391,7 @@ impl Parser<'_> {
     fn list_expression(&mut self, span: Span) -> R<Expr> {
         let (mut items, mut deepest) = (Vec::new(), 0);
         while !self.at_punct("]") {
-            if self.at_punct(".") {
+            if self.at_punct(".") || self.at_punct("..") {
                 return self.err(
                     "syntax-refused-idiom",
                     "Contract has no spread: write `xs.concat([x])` for `[...xs, x]`",

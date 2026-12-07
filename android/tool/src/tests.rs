@@ -243,9 +243,9 @@ fn android_piece_ceilings_are_independent() {
     let table: toml::Value = toml::from_str(include_str!("../../../pieces.toml")).unwrap();
     let pieces = table["piece"].as_array().unwrap();
     for (path, bound, un_grown) in [
-        // Opt-in delivery and gesture commits grow android (LLP 1172.014, LLP 1215.003); module
+        // Opt-in delivery, gesture commits, and runtime vector bounds grow android (LLP 1172.014, LLP 1215.003, LLP 1210.000); module
         // manifests and the game package grow the tool's (LLP 1183.014 N13).
-        ("android", 2649, false),
+        ("android", 2759, false),
         ("android/tool", 2150, false),
         ("android/hello", 85, true),
         ("android/shell", 3496, true),

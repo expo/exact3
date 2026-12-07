@@ -1143,3 +1143,21 @@ pub(crate) fn test_identifiers(plan: &exact_plan::Plan) -> bool {
             && binding.id == exact_kernel::PropId::TestId as u16
     })
 }
+
+/// Opt-in SDUI host bridge selection (`LLP 1210.000`, `P9`: 0 B on apps without SDUI surfaces).
+pub(crate) fn sdui(plan: &exact_plan::Plan) -> bool {
+    let has_x3rs_fetch = plan.fetches.iter().any(|fetch| {
+        plan.fetch_parts(fetch.headers).any(|(name, value)| {
+            name.eq_ignore_ascii_case("Accept") && value == "application/vnd.exact.x3rs+bin"
+        })
+    });
+    if has_x3rs_fetch {
+        return true;
+    }
+    let surfaces = ["remote-surface".into(), "widget-surface".into()];
+    plan.bindings.iter().any(|binding| {
+        binding.kind == exact_plan::BindingKind::Prop
+            && binding.id == exact_kernel::PropId::SemanticTag as u16
+            && names_role(plan, binding.expr, &surfaces)
+    })
+}

@@ -88,6 +88,89 @@ impl Parser<'_> {
         })
     }
 
+    fn parse_route_query_params(&mut self, query_params: &mut Vec<RouteQueryParamDecl>) -> R<()> {
+        if self.peek_kind() != &TokenKind::Punct("?") {
+            return Ok(());
+        }
+        self.next();
+        loop {
+            let qspan = self.peek().span;
+            let qname = self.named_ident(qspan)?;
+            let kind = if self.peek_kind() == &TokenKind::Punct(":") {
+                self.next();
+                let ty_word = self.named_ident(qspan)?;
+                parse_param_kind(&ty_word)
+            } else {
+                RouteParamKindAst::Text
+            };
+            let mut identity = false;
+            if self.at_ident("identity") {
+                self.next();
+                identity = true;
+            }
+            let default_value = if self.peek_kind() == &TokenKind::Punct("=") {
+                self.next();
+                Some(self.parse_query_default(qspan)?)
+            } else {
+                None
+            };
+            if !identity && self.at_ident("identity") {
+                self.next();
+                identity = true;
+            }
+            query_params.push(RouteQueryParamDecl {
+                name: qname,
+                kind,
+                default_value,
+                identity,
+                span: qspan,
+            });
+            if self.peek_kind() == &TokenKind::Punct("&") {
+                self.next();
+            } else {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn parse_route_guard_line(&mut self, row: &mut RouteDecl) -> R<()> {
+        let span = self.peek().span;
+        self.next();
+        let condition = self.expr()?;
+        if !self.at_ident("else") {
+            return Err(syntax_err(
+                "syntax-route-guard",
+                "expected `else redirect <targetRoute>` after `when <condition>`",
+                self.peek().span,
+            ));
+        }
+        self.next();
+        if !self.at_ident("redirect") {
+            return Err(syntax_err(
+                "syntax-route-guard",
+                "expected `redirect <targetRoute>` after `else` in route guard",
+                self.peek().span,
+            ));
+        }
+        self.next();
+        let redirect_to = self.named_ident(span)?;
+        self.newline()?;
+        if row.guard.is_some() {
+            return Err(syntax_err(
+                "syntax-route-guard",
+                "a route may declare at most one `when ... else redirect` guard",
+                span,
+            ));
+        }
+        row.guard = Some(RouteGuardDecl {
+            condition,
+            redirect_to,
+            span,
+        });
+        Ok(())
+    }
+
     fn route_or_redirect_line(
         &mut self,
         parent: Option<usize>,
@@ -142,45 +225,6 @@ impl Parser<'_> {
             return Ok(());
         }
 
-        if let Some(parent_idx) = parent {
-            if self.at_ident("when") {
-                let span = self.peek().span;
-                self.next();
-                let condition = self.expr()?;
-                if !self.at_ident("else") {
-                    return Err(syntax_err(
-                        "syntax-route-guard",
-                        "expected `else redirect <targetRoute>` after `when <condition>`",
-                        self.peek().span,
-                    ));
-                }
-                self.next();
-                if !self.at_ident("redirect") {
-                    return Err(syntax_err(
-                        "syntax-route-guard",
-                        "expected `redirect <targetRoute>` after `else` in route guard",
-                        self.peek().span,
-                    ));
-                }
-                self.next();
-                let redirect_to = self.named_ident(span)?;
-                self.newline()?;
-                if rows[parent_idx].guard.is_some() {
-                    return Err(syntax_err(
-                        "syntax-route-guard",
-                        "a route may declare at most one `when ... else redirect` guard",
-                        span,
-                    ));
-                }
-                rows[parent_idx].guard = Some(RouteGuardDecl {
-                    condition,
-                    redirect_to,
-                    span,
-                });
-                return Ok(());
-            }
-        }
-
         let span = self.peek().span;
         let tab = self.at_ident("tab");
         if tab {
@@ -196,55 +240,23 @@ impl Parser<'_> {
         };
         // Optional route-scoped typed query params: `?edit: bool = false & sort: string = "relevance"`
         let mut query_params = Vec::new();
-        if self.peek_kind() == &TokenKind::Punct("?") {
-            self.next();
-            loop {
-                let qspan = self.peek().span;
-                let qname = self.named_ident(qspan)?;
-                let kind = if self.peek_kind() == &TokenKind::Punct(":") {
-                    self.next();
-                    let ty_word = self.named_ident(qspan)?;
-                    parse_param_kind(&ty_word)
-                } else {
-                    RouteParamKindAst::Text
-                };
-                let mut identity = false;
-                if self.at_ident("identity") {
-                    self.next();
-                    identity = true;
-                }
-                let default_value = if self.peek_kind() == &TokenKind::Punct("=") {
-                    self.next();
-                    Some(self.parse_query_default(qspan)?)
-                } else {
-                    None
-                };
-                if !identity && self.at_ident("identity") {
-                    self.next();
-                    identity = true;
-                }
-                query_params.push(RouteQueryParamDecl {
-                    name: qname,
-                    kind,
-                    default_value,
-                    identity,
-                    span: qspan,
-                });
-                if self.peek_kind() == &TokenKind::Punct("&") {
-                    self.next();
-                } else {
-                    break;
-                }
-            }
-        }
+        self.parse_route_query_params(&mut query_params)?;
         // Optional presentation / split modifiers (`split`, `modal`, `fullscreen`,
-        // `modal-on-compact`, or `modalOnCompact`) parsed in a loop so invalid
-        // combinations like `split modal` reach type-checking cleanly (`LLP 1212.000` D2).
+        // `modal-on-compact`, or `modalOnCompact`). Reject duplicate `split` or duplicate
+        // presentation modifiers in syntax while letting `split modal` reach type-checking
+        // (`route-split-modal`, `LLP 1212.000` D2, `LLP 1212.002` D1).
         let mut split = false;
         let mut presentation: Option<String> = None;
         loop {
             match (self.peek_kind(), self.peek2()) {
                 (TokenKind::Ident(w), k2) if w == "split" && k2 != &TokenKind::Punct("=") => {
+                    if split {
+                        return Err(syntax_err(
+                            "syntax-route-presentation",
+                            format!("duplicate `split` modifier on route `{name}`"),
+                            self.peek().span,
+                        ));
+                    }
                     split = true;
                     self.next();
                 }
@@ -259,6 +271,15 @@ impl Parser<'_> {
                     } else {
                         w.clone()
                     };
+                    if let Some(prev) = &presentation {
+                        return Err(syntax_err(
+                            "syntax-route-presentation",
+                            format!(
+                                "route `{name}` cannot combine presentation `{prev}` with `{word}`"
+                            ),
+                            self.peek().span,
+                        ));
+                    }
                     presentation = Some(word);
                     self.next();
                 }
@@ -295,7 +316,65 @@ impl Parser<'_> {
             fields,
             span,
         });
-        self.block(|p| p.route_or_redirect_line(Some(index), rows, redirects))?;
+        // Optional leading indented clauses (`?query`, `name=value`, `when ... else redirect`)
+        // strictly before any child routes or `redirect` rows (`LLP 1212.002` D1).
+        let mut saw_child = false;
+        self.block(|p| {
+            let line_span = p.peek().span;
+            if p.peek_kind() == &TokenKind::Punct("?") {
+                if saw_child {
+                    return Err(syntax_err(
+                        "syntax-route-clause-order",
+                        "indented `?query` clauses must appear before child routes",
+                        line_span,
+                    ));
+                }
+                p.parse_route_query_params(&mut rows[index].query_params)?;
+                p.newline()?;
+                return Ok(());
+            }
+            if matches!(
+                (p.peek_kind(), p.peek2()),
+                (TokenKind::Ident(_), TokenKind::Punct("="))
+            ) {
+                if saw_child {
+                    return Err(syntax_err(
+                        "syntax-route-clause-order",
+                        "indented `field=value` route clauses must appear before child routes",
+                        line_span,
+                    ));
+                }
+                let mut extra = Vec::new();
+                p.attr_line(&mut Vec::new(), &mut extra, true, None)?;
+                p.newline()?;
+                for a in extra {
+                    if rows[index].fields.iter().any(|prev| prev.name == a.name) {
+                        return Err(syntax_err(
+                            "syntax-duplicate-attr",
+                            format!(
+                                "duplicate `{}=` attribute on route `{}`",
+                                a.name, rows[index].name
+                            ),
+                            a.span,
+                        ));
+                    }
+                    rows[index].fields.push(a);
+                }
+                return Ok(());
+            }
+            if p.at_ident("when") {
+                if saw_child {
+                    return Err(syntax_err(
+                        "syntax-route-clause-order",
+                        "route `when` guards must appear before child routes",
+                        line_span,
+                    ));
+                }
+                return p.parse_route_guard_line(&mut rows[index]);
+            }
+            saw_child = true;
+            p.route_or_redirect_line(Some(index), rows, redirects)
+        })?;
         Ok(())
     }
 

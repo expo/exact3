@@ -108,7 +108,7 @@ component A
 == syntax-unquoted-length
 component A
   view
-    column width=10px
+    column width=10foo
       text "a"
 ---
 == syntax-missing-prop

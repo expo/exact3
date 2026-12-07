@@ -35,7 +35,7 @@ final class Observe: XCTestCase {
       "Sibling row should remain mounted after deleting Row A (\(flavor))"
     )
 
-    // 3. Photo transform -> pan commits transformrelease, then Reset Photo springs back to origin!
+    // 3. Photo transform -> pan commits transformrelease, then double-tap (tap(taps=2)) resets to origin!
     let photo = app.descendants(matching: .any).matching(identifier: "photo-card").firstMatch
     XCTAssertTrue(photo.waitForExistence(timeout: 5), "photo-card missing (\(flavor))")
     let initialPhotoMinX = photo.frame.minX
@@ -46,17 +46,26 @@ final class Observe: XCTestCase {
       app.staticTexts["Photo commits: 1"].waitForExistence(timeout: 5),
       "transformrelease commit action did not fire (\(flavor))"
     )
-    let resetPhotoBtn = app.buttons["Reset Photo"]
-    XCTAssertTrue(resetPhotoBtn.waitForExistence(timeout: 5), "Reset Photo missing (\(flavor))")
-    resetPhotoBtn.tap()
+    photo.doubleTap()
     Thread.sleep(forTimeInterval: 0.7)
     XCTAssertLessThan(
       abs(photo.frame.minX - initialPhotoMinX),
       16,
-      "Reset Photo did not spring photo-card back to origin (\(flavor))"
+      "Double-tap did not spring photo-card back to origin (\(flavor))"
     )
 
-    // 4. Height drawer -> drag up commits heightrelease(124), Toggle Drawer springs back to 64!
+    // 4. Hold + Drag (sequence(long-press, pan)) -> 0.55s hold commits longpress, drag commits panrelease!
+    let holdCard = app.descendants(matching: .any).matching(identifier: "hold-drag-card").firstMatch
+    XCTAssertTrue(holdCard.waitForExistence(timeout: 5), "hold-drag-card missing (\(flavor))")
+    let holdStart = holdCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+    let holdEnd = holdCard.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
+    holdStart.press(forDuration: 0.55, thenDragTo: holdEnd)
+    XCTAssertTrue(
+      app.staticTexts["Holds: 1 · Drops: 1"].waitForExistence(timeout: 5),
+      "sequence(long-press, pan) did not commit longpress + panrelease (\(flavor))"
+    )
+
+    // 5. Height drawer -> drag up commits heightrelease(124), Toggle Drawer springs back to 64!
     let drawer = app.descendants(matching: .any).matching(identifier: "height-drawer").firstMatch
     XCTAssertTrue(drawer.waitForExistence(timeout: 5), "height-drawer missing (\(flavor))")
     let drawerGrab = drawer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -86,7 +95,7 @@ final class Observe: XCTestCase {
       "Toggle Drawer did not spring height-drawer back to 64px (got \(drawer.frame.height), \(flavor))"
     )
 
-    // 5. Drag detent sheet upward -> commits detentrelease(-220), Close Sheet springs back!
+    // 6. Drag detent sheet upward -> commits detentrelease(-220), Close Sheet springs back!
     let sheet = app.descendants(matching: .any).matching(identifier: "detent-sheet").firstMatch
     XCTAssertTrue(sheet.waitForExistence(timeout: 5), "detent-sheet missing (\(flavor))")
     let initialSheetMinY = sheet.frame.minY

@@ -106,6 +106,7 @@ paths = [
     "apps/tui-log/Cargo.toml",
     "apps/tui-monitor/Cargo.toml",
     "apps/vim/Cargo.toml",
+    "auth/door/Cargo.toml",
     "auth/oauth/Cargo.toml",
     "auth/test-idp/Cargo.toml",
     "canvas-painter/Cargo.toml",

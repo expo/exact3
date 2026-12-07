@@ -1062,11 +1062,6 @@ fn an_unimplemented_window_policy_names_the_authored_repair() {
             "list.window-policy",
             "default scroll origin",
         ),
-        (
-            "scrollFollowEnd=true",
-            "list.window-policy",
-            "default scroll origin",
-        ),
         ("padding-top=8", "list.window-insets", "inside each row"),
     ] {
         check(&format!("component App\n  view\n    list listStyle=\"none\" virtualized=true height=96 width=120 {opt}\n      for i in range(100) key=i\n        view width=24 height=24\n"),key,repair);

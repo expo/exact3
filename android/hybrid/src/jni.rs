@@ -744,6 +744,19 @@ pub unsafe extern "C" fn Java_exact_android_Native_gestureAdvance(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureNextDeadline(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) -> JDouble {
+    if handle == 0 {
+        return -1.0;
+    }
+    let session = &*(handle as *const HybridGestureSession);
+    session.next_deadline()
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_Native_gestureDetachNode(
     _env: JNIEnv,
     _class: JClass,

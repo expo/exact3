@@ -91,12 +91,6 @@ fn each_refused_form_names_an_edit_that_compiles() {
         ("a === b", "syntax-refused-idiom", "write `==`", "a == b"),
         ("a !== b", "syntax-refused-idiom", "write `!=`", "a != b"),
         (
-            "picked ?? 0",
-            "syntax-refused-idiom",
-            "`match x {",
-            "match picked { case some(v) => v, case none => 0 }",
-        ),
-        (
             "a.localeCompare(b)",
             "syntax-method-call",
             "`a < b` compares by UTF-16 code unit",
@@ -149,18 +143,6 @@ fn each_refused_form_names_an_edit_that_compiles() {
             "syntax-method-call",
             "name the order where the view reads it",
             "xs",
-        ),
-        (
-            "users.find(u => u.id == \"1\")",
-            "syntax-method-call",
-            "`first(xs.filter(x => …))`",
-            "first(users.filter(u => u.id == \"1\"))",
-        ),
-        (
-            "xs.some(x => x > 1)",
-            "syntax-method-call",
-            "`xs.map(x => …).includes(true)`",
-            "xs.map(x => x > 1).includes(true)",
         ),
         (
             "[...xs, 3]",

@@ -559,7 +559,7 @@ configuration = ["exact_native", "exact_typography+exact_native", "exact_native+
 id = "e-native-gesture-commit"
 family = "E"
 kind = "input"
-protocol = ["exact_scene::NativeEvent::SwipeRight", "exact_scene::NativeEvent::SwipeLeft", "exact_scene::NativeEvent::DetentRelease", "exact_scene::NativeEvent::HeightRelease", "exact_scene::NativeEvent::TransformRelease"]
+protocol = ["exact_scene::NativeEvent::SwipeRight", "exact_scene::NativeEvent::SwipeLeft", "exact_scene::NativeEvent::DetentRelease", "exact_scene::NativeEvent::HeightRelease", "exact_scene::NativeEvent::TransformRelease", "exact_scene::NativeEvent::DoubleTap", "exact_scene::NativeEvent::LongPress", "exact_scene::NativeEvent::PanRelease"]
 via = ["exact_engine_api::Event::Native", "exact_engine_api::ShownInputs::post_shown"]
 compares = { session = true, generation = true, owner = true }
 in_turn = "queued"

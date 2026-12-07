@@ -660,10 +660,24 @@ impl PlanBuilder {
 
     /// Declare an adaptive split column on a parent route (`LLP 1212.000` D2).
     pub fn route_split(&mut self, route: RoutesId, width: u32, min_width: u32) -> RouteSplitsId {
+        self.route_split_bounds(route, width, min_width, 0, 0)
+    }
+
+    /// Declare an adaptive split column with optional user-resizable pane bounds (`LLP 1212.002` D2).
+    pub fn route_split_bounds(
+        &mut self,
+        route: RoutesId,
+        width: u32,
+        min_width: u32,
+        min_pane: u32,
+        max_pane: u32,
+    ) -> RouteSplitsId {
         self.plan.route_splits.push(RouteSplitsRow {
             route,
             width,
             min_width,
+            min_pane,
+            max_pane,
         });
         RouteSplitsId(self.plan.route_splits.len() as u32 - 1)
     }

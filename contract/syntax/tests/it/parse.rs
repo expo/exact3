@@ -416,7 +416,7 @@ fn a_leading_byte_order_mark_keeps_source_byte_columns() {
 
 #[test]
 fn an_unexpected_character_is_named_whole_and_spans_its_bytes() {
-    for (c, len) in [("@", 1), ("é", 2), ("—", 3), ("🙂", 4)] {
+    for (c, len) in [("~", 1), ("é", 2), ("—", 3), ("🙂", 4)] {
         let src = format!("component A\n  view\n    text {c} x\n");
         let errors = Lexer::tokenize_all(&src, Span::point(1, 1)).unwrap_err();
         assert_eq!(errors.len(), 1, "{c}: {errors:?}");
@@ -755,8 +755,20 @@ fn a_negative_number_after_an_attributes_equals_is_a_number_literal() {
             "{written}"
         );
     }
-    // A unit written against it is still the unquoted length it was, negative or not.
-    for written in ["margin-top=-8px", "margin-top=8px", "min=2em"] {
+    // Known physical units parse directly as CSS length strings (LLP 1218.000 D3),
+    // while unknown unit suffixes are still refused as `syntax-unquoted-length`.
+    for (written, name, want) in [
+        ("margin-top=-8px", "margin-top", "-8px"),
+        ("margin-top=8px", "margin-top", "8px"),
+        ("min=2em", "min", "2em"),
+    ] {
+        assert!(
+            matches!(value(written, name), Expr::Str(s, _) if s == want),
+            "{written}: {:?}",
+            value(written, name)
+        );
+    }
+    for written in ["margin-top=-8foo", "margin-top=8foo", "min=2bar"] {
         let e = parse(&format!("component A\n  view\n    input {written}\n")).unwrap_err();
         assert_eq!(e.id, "syntax-unquoted-length", "{written}");
     }
@@ -773,44 +785,35 @@ fn a_negative_number_after_an_attributes_equals_is_a_number_literal() {
     assert!(e.message.contains("1.8e308"), "{}", e.message);
 }
 
-/// `width=50%` is refused as the unquoted length it is, at the number and the
-/// `%`, whatever follows on its line; a remainder with its operand is not.
+/// Physical `%` units parse directly as CSS percentage strings (LLP 1218.000 D3),
+/// while a remainder with its operand (`a % b`, `10 % b`) stays a remainder.
 #[test]
 fn an_unquoted_percentage_is_refused_at_itself() {
-    let message = "`width=50%` needs quotes: a value with a unit is a string, `width=\"50%\"` (a bare number is pixels)";
-    for (src, at) in [
-        (
-            "component A\n  view\n    column width=50% testId=\"c\"\n      text \"a\"\n",
-            (3, 18, 21),
-        ),
-        (
-            "component A\n  view\n    column width=50%\n      text \"a\"\n",
-            (3, 18, 21),
-        ),
-        (
-            "component A\n  view\n    column width=50% apple.width=10\n",
-            (3, 18, 21),
-        ),
-        (
-            "component A\n  view\n    column\n      width=50%\n",
-            (4, 13, 16),
-        ),
-        (
-            "style Wide\n  width=50%\ncomponent A\n  view\n    text \"a\" class=\"Wide\"\n",
-            (2, 9, 12),
-        ),
-        (
-            "keyframes Grow\n  to width=50%\ncomponent A\n  view\n    text \"a\"\n",
-            (2, 12, 15),
-        ),
+    for src in [
+        "component A\n  view\n    column width=50% testId=\"c\"\n      text \"a\"\n",
+        "component A\n  view\n    column width=50%\n      text \"a\"\n",
+        "component A\n  view\n    column width=50% apple.width=10\n",
+        "component A\n  view\n    column\n      width=50%\n",
+        "style Wide\n  width=50%\ncomponent A\n  view\n    text \"a\" class=\"Wide\"\n",
+        "keyframes Grow\n  to width=50%\ncomponent A\n  view\n    text \"a\"\n",
     ] {
-        let e = parse(src).unwrap_err();
-        assert_eq!(e.id, "syntax-unquoted-length", "{src}\n{e:?}");
-        assert_eq!(e.message, message, "{src}");
-        assert_eq!((e.span.line, e.span.col, e.span.end_col), at, "{src}");
+        let file = parse(src).unwrap_or_else(|e| panic!("{src}\n{e:?}"));
+        let has_50pct = if let Some(s) = file.styles.first() {
+            matches!(&s.attrs[0].value, Expr::Str(v, _) if v == "50%")
+        } else if let Some(k) = file.keyframes.first() {
+            matches!(&k.frames[0].attrs[0].value, Expr::Str(v, _) if v == "50%")
+        } else if let Node::Element { attrs, .. } = &file.components[0].view[0] {
+            matches!(&attrs[0].value, Expr::Str(v, _) if v == "50%")
+        } else {
+            false
+        };
+        assert!(has_50pct, "{src}");
     }
-    let e = parse("component A\n  view\n    column margin-top=-5%\n").unwrap_err();
-    assert!(e.message.contains("`margin-top=\"-5%\"`"), "{e:?}");
+    let file = parse("component A\n  view\n    column margin-top=-5%\n").unwrap();
+    let Node::Element { attrs, .. } = &file.components[0].view[0] else {
+        panic!()
+    };
+    assert!(matches!(&attrs[0].value, Expr::Str(v, _) if v == "-5%"));
     // A remainder that has its operand stays one.
     let src = "component A\n  state a = 1\n  state b = 2\n  view\n    column width=a % b height=10 % b testId=\"c\"\n";
     parse(src).unwrap();

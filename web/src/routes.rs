@@ -842,11 +842,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     let mut js = format!(
         "{}const r=document.currentScript.parentElement;{}",
         crate::expr::SCRIPT_START,
-        prelude(
-            plan,
-            page.covered,
-            census.fragment.is_none() && split::selected(plan),
-        )
+        prelude(plan, page.covered, split::active(plan, census),)
     );
     js.push_str("let nav;const routeTop=()=>nav;try{const d=routeURL(location.pathname+location.search,true);let depth=0,row=d.row;while(row.parent!==null){depth++;row=routeRows[row.parent];}nav=[d.row.notfound?1:depth,d.row.name,d.url,routeRows.find(r=>!r.notfound&&r.parent===null).name,paramNames.map(n=>d.params[n]),location.hash.slice(1)];if(location.pathname+location.search!==d.url)history.replaceState(history.state,'',d.url+location.hash);}catch(refusal){r.textContent=JSON.stringify(refusal);return;}const k='';");
     if expanded(plan) {
@@ -877,6 +873,13 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     crate::list_maximum::route_helpers(plan, &mut js);
     if plan.facts.route_href.get() {
         js.push_str(&href_helper(plan)?);
+    }
+    if crate::route_window::enabled(plan) {
+        js.push_str(&crate::route_window::runtime(
+            plan,
+            census.app_id.as_deref(),
+            census.webpage_origin.as_deref(),
+        ));
     }
     js.push_str("const view=()=>");
     js.push_str(&view);
@@ -1119,7 +1122,7 @@ pub(crate) fn session(
         source = checked_route_hooks(source, &[(HEADING_CHILD, recurse)])?;
     }
     let continuation = crate::regions::eligible(plan);
-    let source = select_template(&source, "embed", false);
+    let source = select_template(&source, "embed", plan.facts.embed_non_doc.get());
     let source = select_template(&source, "cold-continuation", continuation);
     let source = select_template(&source, "continuation", has_continuation);
     let source = select_template(&source, "startup", startup);

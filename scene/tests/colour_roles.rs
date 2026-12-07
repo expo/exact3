@@ -183,5 +183,14 @@ fn literal_colour_keeps_its_pair_and_omits_the_extension() {
     assert_eq!(Array::Removals as u32, Array::Children as u32 + 1);
     assert_eq!(Array::Utf8 as u32, Array::Children as u32 + 2);
     assert_eq!(Array::ColourRoles as u32, Array::Children as u32 + 3);
-    assert_eq!(Array::Replaces as u32, Array::Children as u32 + 4);
+    assert_eq!(Array::RowTemplates as u32, Array::Children as u32 + 4);
+    assert_eq!(Array::RuntimeVectors as u32, Array::Children as u32 + 5);
+    assert_eq!(Array::VectorHitTargets as u32, Array::Children as u32 + 6);
+    assert_eq!(Array::Replaces as u32, Array::Children as u32 + 7);
+    assert!(revision.row_templates.is_empty());
+    assert!(revision.runtime_vectors.is_empty());
+    assert!(revision.vector_hit_targets.is_empty());
+    assert!(!encoded.contains("\"row_templates\""), "{encoded}");
+    assert!(!encoded.contains("\"runtime_vectors\""), "{encoded}");
+    assert!(!encoded.contains("\"vector_hit_targets\""), "{encoded}");
 }

@@ -4,6 +4,8 @@
 use exact_plan::Plan;
 mod boot;
 mod ranges;
+#[cfg(any(not(target_os = "android"), feature = "runtime-vector"))]
+pub mod runtime_vector;
 pub use ranges::{BorrowedRange, RevisionView};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

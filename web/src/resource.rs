@@ -156,7 +156,7 @@ pub(crate) fn view(
     scope.flat = plan.facts.flat_view.get();
     scope.instances = scope.flat && instances;
     scope.qualified_keys = repeat_keys_qualified(plan, instances);
-    let split = census.fragment.is_none() && crate::routes::split::selected(plan);
+    let split = crate::routes::split::active(plan, census);
     nested(plan, parent, arm, census, &scope, split)
 }
 // A container made solely of visit rows shares their collective inertness.
@@ -368,6 +368,7 @@ fn nested(
         if node.node_type == NodeType::Head as u8 {
             attrs.push("'data-head':true".into());
         }
+        crate::sdui::publish::push_surface_attr(plan, node_site, &mut attrs);
         let demand = &ink_reach[id];
         let has_color = mode::style(plan, &node, StyleId::TextColor)
             .is_some_and(|b| crate::projection::nodes::keep_style(tag, b.id, b.written));

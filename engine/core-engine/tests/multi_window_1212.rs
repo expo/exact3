@@ -626,3 +626,106 @@ component NotFound
     );
     assert_eq!(denied.url(), "/login");
 }
+
+#[test]
+fn link_window_and_target_blank_emit_window_intent_on_native_navigate_1212_002() {
+    let src = r#"
+routes nav
+  home "/" Home
+    note "/notes/:id: uint" Note window=reuse
+  notfound NotFound
+
+component App
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      outlet
+
+component Home
+  view
+    column
+      link href="/notes/42" window="reuse" testId="lnk-reuse"
+        text "Reuse"
+      link href="/notes/42" window="auto" testId="lnk-auto"
+        text "Auto"
+      link href="/notes/42" window="new" testId="lnk-new"
+        text "New"
+      link href="https://example.com/docs" target="_blank" testId="lnk-blank"
+        text "Blank"
+
+component Note
+  props
+    id: number
+  view
+    text `Note ${id}`
+
+component NotFound
+  props
+    url: string
+  view
+    text url
+"#;
+    let plan = contract::compile(src).expect("link window app compiles");
+    let app = ExactApp::new(plan);
+    let mut engine = CoreEngine::new(app.plan(), 1, host(800.0)).expect("engine");
+    engine.attach_app(app.clone(), true, || {});
+    assert_eq!(engine.open("/").unwrap(), "/");
+    let rev = take_and_ack(&mut engine);
+    let mut live = exact_scene::Snapshot::default();
+    apply_entries(&mut live, &rev);
+
+    let send_nav =
+        |engine: &mut CoreEngine, _live: &exact_scene::Snapshot, test_id: &str, _url: &str| {
+            let node_id = find_node(engine, test_id);
+            assert_eq!(engine.post(Event::Press { node: node_id }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            engine.take_window_intents()
+        };
+
+    let reuse = send_nav(&mut engine, &live, "lnk-reuse", "/notes/42");
+    assert_eq!(reuse.len(), 1);
+    assert!(matches!(
+        &reuse[0],
+        WindowIntent::Open {
+            url,
+            target_id: Some(k),
+            reuse: true,
+            ..
+        } if url == "/notes/42" && k.contains("/notes/42")
+    ));
+
+    let auto = send_nav(&mut engine, &live, "lnk-auto", "/notes/42");
+    assert_eq!(auto.len(), 1);
+    assert!(matches!(
+        &auto[0],
+        WindowIntent::Open {
+            url,
+            target_id: Some(_),
+            reuse: true,
+            ..
+        } if url == "/notes/42"
+    ));
+
+    let fresh = send_nav(&mut engine, &live, "lnk-new", "/notes/42");
+    assert_eq!(fresh.len(), 1);
+    assert!(matches!(
+        &fresh[0],
+        WindowIntent::Open {
+            url,
+            target_id: None,
+            reuse: false,
+            ..
+        } if url == "/notes/42"
+    ));
+
+    let blank = send_nav(&mut engine, &live, "lnk-blank", "https://example.com/docs");
+    assert_eq!(blank.len(), 1);
+    assert!(matches!(
+        &blank[0],
+        WindowIntent::Open {
+            url,
+            target_id: None,
+            reuse: false,
+            ..
+        } if url == "https://example.com/docs"
+    ));
+}

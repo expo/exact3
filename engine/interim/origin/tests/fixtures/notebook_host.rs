@@ -69,7 +69,10 @@ fn serve(engine: &mut Collecting, port: &mut OriginInterim<'static>) {
                 CollectionOp::Read { from, limit } => {
                     CollectionReply::Read(port.read(&from, false, limit))
                 }
-                CollectionOp::Replace { .. } => panic!("an origin collection replaces nothing"),
+                // An origin collection commits no page either.
+                CollectionOp::Replace { .. } | CollectionOp::CommitPage(_) => {
+                    panic!("an origin collection replaces nothing")
+                }
             };
             let delivered = engine.deliver_collection(&capability, reply);
             assert_eq!(delivered, Verdict::Accepted);

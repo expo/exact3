@@ -404,6 +404,12 @@ impl<'a, D: StoreDirectory, C> Door<'a, D, C> {
                 capability,
                 CollectionReply::Replaced(Err(ReplaceRefusal::NotServed)),
             )),
+            CollectionOp::CommitPage(_) => Some(collection_answer(
+                capability,
+                CollectionReply::Paged(Box::new(Err(exact_collection_door::PageRefused::Replace(
+                    ReplaceRefusal::NotServed,
+                )))),
+            )),
         }
     }
 
@@ -519,6 +525,11 @@ impl<'a, D: StoreDirectory, C> Door<'a, D, C> {
                 CollectionOp::Replace { .. } => {
                     let why = ReplaceRefusal::Port(why);
                     collection_answer(capability, CollectionReply::Replaced(Err(why)))
+                }
+                CollectionOp::CommitPage(_) => {
+                    let why =
+                        exact_collection_door::PageRefused::Replace(ReplaceRefusal::Port(why));
+                    collection_answer(capability, CollectionReply::Paged(Box::new(Err(why))))
                 }
             },
             Queued::Install(_) => Stepped::Installed(Installed::Unavailable(self.availability())),

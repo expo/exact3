@@ -42,10 +42,90 @@ use contract_types::Checked;
 use exact_route::Table;
 use std::collections::BTreeSet;
 
-/// The router's warnings: [`root_replace`]'s, then [`select_after_push`]'s.
+/// The router's warnings: [`root_replace`]'s, [`select_after_push`]'s, and
+/// `warn-open-window-activation` (`LLP 1212.002` D3).
 pub(super) fn router(checked: &Checked<'_>) -> Vec<LowerError> {
     let mut out = root_replace(checked);
     out.extend(select_after_push(checked));
+    out.extend(open_window_activation(checked));
+    out
+}
+
+/// `warn-open-window-activation`: `openWindow(...)` reached from a `task` timer
+/// or `mutation ... then` completion action runs outside user activation, where
+/// browsers block popups (`LLP 1212.002` D3).
+fn open_window_activation(checked: &Checked<'_>) -> Vec<LowerError> {
+    if checked.file.routes.is_none() {
+        return Vec::new();
+    }
+    let root = &checked.expanded.root;
+    let mut actions = std::collections::HashMap::new();
+    for a in &root.actions {
+        actions.entry(a.name.as_str()).or_insert(a);
+    }
+    fn walk_stmts<'a>(
+        stmts: &'a [Stmt],
+        actions: &std::collections::HashMap<&'a str, &'a contract_syntax::Action>,
+        visited: &mut BTreeSet<&'a str>,
+        found: &mut Vec<Span>,
+    ) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Command { name, span, .. } if name == "openWindow" => {
+                    found.push(*span);
+                }
+                Stmt::Call { action, body, .. } => {
+                    walk_stmts(body, actions, visited, found);
+                    if visited.insert(action.as_str()) {
+                        if let Some(callee) = actions.get(action.as_str()) {
+                            walk_stmts(&callee.body, actions, visited, found);
+                        }
+                    }
+                }
+                Stmt::If {
+                    then, otherwise, ..
+                } => {
+                    walk_stmts(then, actions, visited, found);
+                    walk_stmts(otherwise, actions, visited, found);
+                }
+                Stmt::Match { some, none, .. } => {
+                    walk_stmts(&some.1, actions, visited, found);
+                    walk_stmts(none, actions, visited, found);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    let roots = root
+        .tasks
+        .iter()
+        .map(|t| (t.timer.1.as_str(), "a timer task"))
+        .chain(root.mutations.iter().filter_map(|m| {
+            m.then
+                .as_ref()
+                .map(|(a, _)| (a.as_str(), "a `mutation ... then` completion"))
+        }));
+    for (action_name, kind_label) in roots {
+        let Some(action) = actions.get(action_name) else {
+            continue;
+        };
+        let mut visited = BTreeSet::from([action_name]);
+        let mut found = Vec::new();
+        walk_stmts(&action.body, &actions, &mut visited, &mut found);
+        for span in found {
+            if seen.insert((span.source_id, span.line, span.col)) {
+                out.push(LowerError {
+                    id: "warn-open-window-activation",
+                    message: format!(
+                        "`openWindow(...)` is called from {kind_label} (`{action_name}`), outside direct user activation; browsers block popups opened asynchronously"
+                    ),
+                    span,
+                });
+            }
+        }
+    }
     out
 }
 

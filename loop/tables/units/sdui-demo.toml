@@ -1,0 +1,17 @@
+check = "cargo test -p exact-sdui-server --test sdui_demo_e2e"
+measured_ms = 2727
+budget_ms = 4000
+readings_ms = [2613, 2635, 2727, 2721, 2708]
+
+gate = true
+
+package = "exact-sdui-server"
+
+paths = [
+    "apps/sdui-demo",
+    "sdui/server/src/demo.rs",
+    "sdui/server/examples/sdui_demo_server.rs",
+    "sdui/server/tests/sdui_demo_e2e.rs",
+]
+
+reason = "Cross-platform SDUI showcase app builds cleanly via exact-static-web, exercises native C-ABI bridges, and runs all three routes live in headless Chromium with zero host CSP errors."

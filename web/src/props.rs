@@ -308,6 +308,8 @@ pub(crate) const ACTIVE_SITE_WORD: &str = "x";
 const DATA_MARKERS: &[&str] = &[
     "control-blank",
     "control-press",
+    "exact-app",
+    "exact-inst",
     "gesture-slot",
     "head",
     "k",
@@ -320,7 +322,11 @@ const DATA_MARKERS: &[&str] = &[
     "route-pane",
     "route-split-empty",
     "route-split-fold-hide",
+    "route-split-host",
+    "route-split-rail",
+    "route-split-sep",
     "route-top",
+    "route-window",
     "selection",
     "submit",
     "window-item",
@@ -756,6 +762,31 @@ pub(crate) fn literal(plan: &Plan, site: usize, id: PropId) -> Option<String> {
         .and_then(|v| serde_json::from_str(&v).ok())
 }
 
+/// Maps internal `link window=` target sentinels lowered onto `PropId::Target`
+/// (`LLP 1212.002` D3) to their public `data-route-window` attribute value.
+pub(crate) fn exact_link_window(target: &str) -> Option<&'static str> {
+    match target {
+        "_exact_auto" => Some("auto"),
+        "_exact_reuse" => Some("reuse"),
+        "_exact_new" => Some("new"),
+        _ => None,
+    }
+}
+
+/// Ensures `noopener` is present in an anchor `rel` token list without duplicating
+/// or clobbering authored tokens (`LLP 1212.002` D3).
+pub(crate) fn merge_noopener(rel: Option<&str>) -> String {
+    let mut tokens: Vec<&str> = rel
+        .unwrap_or("")
+        .split_ascii_whitespace()
+        .filter(|t| !t.is_empty())
+        .collect();
+    if !tokens.iter().any(|t| t.eq_ignore_ascii_case("noopener")) {
+        tokens.push("noopener");
+    }
+    tokens.join(" ")
+}
+
 pub(crate) fn has_prop(plan: &Plan, site: usize, id: PropId) -> bool {
     binding(plan, site, id).is_some()
 }
@@ -781,6 +812,50 @@ pub(crate) fn expression_scoped(
     }
     if id == PropId::Destructive && tag == "button" && !destructive::uses_ink(plan, site) {
         return Ok("...{}".into());
+    }
+    if tag == "a" && ns == super::nodes::HTML {
+        let target_lit = binding(plan, site, PropId::Target)
+            .and_then(|b| crate::routes::split::literal_value(plan, b.expr));
+        let has_rel = has_prop(plan, site, PropId::Rel);
+        if id == PropId::Target {
+            if let Some(mode) = target_lit.and_then(exact_link_window) {
+                return Ok(if has_rel {
+                    format!("target:'_blank','data-route-window':'{mode}'")
+                } else {
+                    format!("target:'_blank',rel:'noopener','data-route-window':'{mode}'")
+                });
+            }
+            if target_lit.is_some_and(|t| t.eq_ignore_ascii_case("_blank")) {
+                return Ok(if has_rel {
+                    "target:'_blank'".into()
+                } else {
+                    "target:'_blank',rel:'noopener'".into()
+                });
+            }
+            if !has_rel && target_lit.is_none() {
+                let v = retained()?;
+                return Ok(format!(
+                    "...((t=>String(t).toLowerCase()==='_blank'?{{target:t,rel:'noopener'}}:{{target:t}})({v}))"
+                ));
+            }
+        }
+        if id == PropId::Rel
+            && target_lit
+                .is_some_and(|t| t.eq_ignore_ascii_case("_blank") || exact_link_window(t).is_some())
+        {
+            return match serde_json::from_str::<String>(value) {
+                Ok(raw) => Ok(format!(
+                    "rel:{}",
+                    crate::resource::quote(&merge_noopener(Some(&raw)))
+                )),
+                Err(_) => {
+                    let v = retained()?;
+                    Ok(format!(
+                        "rel:((v)=>/\\bnoopener\\b/i.test(v)?v:(v?v+' ':'')+'noopener')(String({v}??''))"
+                    ))
+                }
+            };
+        }
     }
     if id == PropId::Type
         && plan.router.is_some()

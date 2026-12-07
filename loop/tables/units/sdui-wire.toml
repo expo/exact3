@@ -1,0 +1,12 @@
+check = "cargo test -p exact-sdui-wire"
+measured_ms = 178
+budget_ms = 400
+readings_ms = [159, 178, 178, 155, 167]
+
+gate = true
+
+package = "exact-sdui-wire"
+
+paths = ["sdui/wire"]
+
+reason = "The SDUI wire codec, cell graph, formula evaluator, and math box layout tests run offline with seeded decoder and bounds refusals."

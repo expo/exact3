@@ -47,7 +47,7 @@ pub(crate) fn region(
     } else {
         "row.inert===true"
     };
-    let top = if census.fragment.is_none() && crate::routes::split::selected(plan) {
+    let top = if crate::routes::split::active(plan, census) {
         format!(",top:children.some(row=>{TOP})")
     } else {
         String::new()

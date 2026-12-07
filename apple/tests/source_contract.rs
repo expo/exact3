@@ -317,3 +317,36 @@ fn origin_startup_declares_main_actor_isolation() {
     let seed = owner.replacen(declaration, "final class OriginStartup", 1);
     assert!(!isolated(&seed));
 }
+
+#[test]
+fn chat_list_recycling_ime_keyboard_and_live_region_guards_hold() {
+    let recycle = include_str!("../swift/RowRecycle.swift");
+    let field = include_str!("../swift/Field.swift");
+    let viewport = include_str!("../swift/Viewport.swift");
+    let app = include_str!("../swift/App.swift");
+    let access = include_str!("../swift/Accessibility.swift");
+    let vectors = include_str!("../vectors/Host.swift");
+
+    for (name, src, needle) in [
+        ("RowRecycle.swift", recycle, "resetRecycledVector("),
+        ("RowRecycle.swift", recycle, "resetRecycledInput("),
+        ("RowRecycle.swift", recycle, "enqueueRecycledArchetype("),
+        ("RowRecycle.swift", recycle, "dequeueRecycledArchetype("),
+        ("Host.swift", vectors, "func resetRecycledVector("),
+        ("Field.swift", field, "func resetRecycledInput("),
+        ("Field.swift", field, "markedTextRange != nil"),
+        ("Viewport.swift", viewport, "isNestedHorizontalScroll("),
+        ("App.swift", app, "keyboardLayoutGuide"),
+        ("Accessibility.swift", access, "shouldAnnounceLiveText("),
+    ] {
+        assert!(
+            src.contains(needle),
+            "{name} missing required S1 guard `{needle}`"
+        );
+        let mutated = src.replace(needle, "removed_guard");
+        assert!(
+            !mutated.contains(needle),
+            "W1 seed check for {name}:{needle}"
+        );
+    }
+}

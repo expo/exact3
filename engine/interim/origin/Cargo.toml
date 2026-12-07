@@ -21,6 +21,9 @@ exact-style-api = { path = "../../style/api" }
 contract = { path = "../../../contract/cli" }
 exact-engine-calls = { path = "../../calls" }
 exact-core-link = { path = "../../core-link" }
+exact-partition-writer = { path = "../../partition-writer" }
+exact-store-api = { path = "../../../store/api" }
+exact-store-memory = { path = "../../../store/memory" }
 tempfile = "3"
 serde_json = "1"
 toml = "0.8"
@@ -72,6 +75,10 @@ path = "tests/fixtures/flat_served_host.rs"
 [[example]]
 name = "mapped-served-host"
 path = "tests/fixtures/mapped_served_host.rs"
+
+[[example]]
+name = "paged-served-host"
+path = "tests/fixtures/paged_served_host.rs"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_app_calls)'] }

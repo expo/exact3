@@ -93,6 +93,7 @@ pub mod forma_uses;
 pub mod snapshot;
 pub mod terminal;
 mod typescript;
+mod vnext;
 pub mod watch;
 pub use contract_lower::vocab::collection_edge_refusal;
 pub use contract_types::strings::Strings;
@@ -122,6 +123,7 @@ pub use sources::{
 };
 pub use symbols::{editor_symbols_json, symbols_json, PartialSymbols};
 pub use typescript::{design_exports, typescript, typescript_exporting};
+pub use vnext::{previews_json, why_json};
 /// The app's strings tables (LLP 1060 D1), `None` for an app without a
 /// `strings` directory, every refusal in one message: the bake reads grant
 /// purposes from them (LLP 1069.008 D1).

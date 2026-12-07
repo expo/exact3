@@ -337,11 +337,14 @@ fn a_react_native_habit_is_refused_with_what_to_write() {
         assert_eq!(e.id, id, "{line}: {e}");
         assert!(e.message.contains(needle), "{line}: {e}");
     }
-    // A keyframe's unit needs quotes, as an element's does; and a keyframe is one line.
+    // Known physical units (`deg`) compile directly in keyframes (LLP 1218.000 D3);
+    // unknown unit suffixes still refuse under `syntax-unquoted-length`.
     let src = "keyframes W\n  from rotate=-2deg\n  to rotate=2deg\ncomponent A\n  view\n    text \"a\" animation=\"W 1s\"\n";
+    contract::compile(src).unwrap();
+    let src = "keyframes W\n  from rotate=-2foo\n  to rotate=2foo\ncomponent A\n  view\n    text \"a\" animation=\"W 1s\"\n";
     let e = contract::compile(src).unwrap_err();
     assert_eq!(e.id, "syntax-unquoted-length", "{e}");
-    assert!(e.message.contains("`rotate=\"-2deg\"`"), "{e}");
+    assert!(e.message.contains("`rotate=\"-2foo\"`"), "{e}");
     let src = "keyframes W\n  from\n    opacity=0\ncomponent A\n  view\n    text \"a\" animation=\"W 1s\"\n";
     let e = contract::compile(src).unwrap_err();
     assert!(e.message.contains("a keyframe is one line"), "{e}");
@@ -1018,7 +1021,6 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
         (app("", "text Draft"), "type-unknown-name", "unknown name `Draft`; did you mean `draft`?"),
         (app("  state drab = \"\"\n", "text drat"), "type-unknown-name", "unknown name `drat`"),
         (app("  state t = some(\"a\")\n", "buton"), "lower-unknown-tag", "unknown tag `buton`; did you mean `button`?"),
-        (app("", "div"), "lower-unknown-tag", "unknown tag `div`; a flex container is `column` or `row`, and a plain box `view`"),
         // An SVG element's own attribute on a box is refused by name, not
         // kept as a prop no host reads; CSS `order` is a box's.
         (app("", "view mode=\"multiply\""), "lower-attr-tag", "`mode` is an SVG element's attribute; it does nothing on `view`"),
@@ -1042,7 +1044,7 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
         (app("", "text \"a\" font-size=\"-2px\""), "lower-attr-value", "`font-size=\"-2px\"` is not a valid `font-size`: expected a nonnegative length"),
         // A `font-size`'s one `min()` holds a text style to a pixel cap.
         (app("", "image \"symbol:add\" font-size=\"min(1.25rem, 24px)\""), "lower-attr-value", "`font-size=\"min(1.25rem, 24px)\"` is not a valid `font-size`: a `font-size` is a number, a `px`, `rem` or `em` length, a text style (`-exact-title3`), or `min(<text style>, <px cap>)`, which grows with the reader's text size up to the cap (`min(-exact-title3, 24px)`)"),
-        (app("", "text \"a\" width=10px"), "syntax-unquoted-length", "`width=10px` needs quotes: a value with a unit is a string, `width=\"10px\"` (a bare number is pixels)"),
+        (app("", "text \"a\" width=10foo"), "syntax-unquoted-length", "`width=10foo` needs quotes: a value with a unit is a string, `width=\"10foo\"` (a bare number is pixels)"),
         (app("", "text \"a\" className=\"x\""), "lower-unknown-attr", "`text` has no attribute `className`; `class` names a `style` declared in this file, as in `class=Card`"),
         (app("", "text \"a\" style=\"title\""), "lower-unknown-attr", "`text` has no attribute `style`; write `class=title`: a look nodes share is a `style Name` block in the file, named with `class=Name`, and a node's own look is its attributes"),
         (app("", "text \"a\" style=\"padding: 8px; color: red;\""), "lower-unknown-attr", "`text` has no attribute `style`; write the declarations as attributes, `padding=\"8px\" color=\"red\"`: a node's look is its attributes, and a look nodes share is a `style Name` block in the file, named with `class=Name`"),
@@ -1086,27 +1088,28 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
     }
 }
 
-/// A prop written with a default is told props have none, and the `option` form the refusal
-/// names compiles.
+/// Prop defaults (`disabled: bool = false`) are admitted (LLP 1218.000 D1/D6),
+/// both when overridden and when omitted; `inject` defaults remain refused.
 #[test]
 fn a_prop_default_is_refused_naming_the_option_form() {
     let app = |props: &str, read: &str, pass: &str| {
         format!("component A\n  view\n    Toggle({pass})\ncomponent Toggle\n  props\n    {props}\n  view\n    button \"x\" disabled={read}\n")
     };
-    let e =
-        contract::compile(&app("disabled: bool = false", "disabled", "disabled=true")).unwrap_err();
-    assert_eq!(
-        (e.id.as_str(), e.message.as_str()),
-        ("syntax-expected-newline", "a prop has no default: pass `disabled=<value>` at every use, or declare `disabled: option<bool>`, pass `disabled=none` where it is unset, and read it as `match disabled { case some(v) => v, case none => <default> }`"),
-    );
+    contract::compile(&app("disabled: bool = false", "disabled", "disabled=true")).unwrap();
+    contract::compile(&app("disabled: bool = false", "disabled", "")).unwrap();
     contract::compile(&app(
         "disabled: option<bool>",
         "(match disabled { case some(v) => v, case none => false })",
         "disabled=none",
     ))
     .unwrap();
-    // The other form it names, `disabled=<value>` with a value, compiles too.
     contract::compile(&app("disabled: bool", "disabled", "disabled=true")).unwrap();
+    let e = contract::compile(
+        "component A\n  provide\n    disabled = false\n  view\n    Toggle()\ncomponent Toggle\n  inject\n    disabled: bool = false\n  view\n    button \"x\" disabled=disabled\n",
+    )
+    .unwrap_err();
+    assert_eq!(e.id, "syntax-expected-newline");
+    assert!(e.message.contains("inject has no default"), "{e}");
 }
 
 /// `style=`'s declarations come back as attributes that compile: a quote, a

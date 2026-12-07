@@ -142,6 +142,9 @@ impl<D: DataSource> Host<D> {
         let event = match commit.kind {
             GestureCommitKind::SwipeRight => Event::Swiperight,
             GestureCommitKind::SwipeLeft => Event::Swipeleft,
+            GestureCommitKind::DoubleTap => Event::Dblclick,
+            GestureCommitKind::LongPress => Event::LongPress,
+            GestureCommitKind::PanRelease { vx, vy } => Event::PanRelease(vx, vy),
             GestureCommitKind::DetentRelease { target, velocity } => {
                 Event::DetentRelease { target, velocity }
             }

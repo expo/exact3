@@ -6,8 +6,10 @@ use exact_js_value::Shape;
 
 mod select;
 use exact_plan::{FetchesRow, Plan, TypesId, Value};
-#[cfg(test)]
-pub use select::paged::{decode_bound_paged, DecodedPage, PageFailure, PageReply};
+pub use select::paged::{
+    decode_bound_paged, decode_bound_paged_spelled, normalized_request_url, DecodedPage,
+    PageFailure, PageReply,
+};
 pub use select::Counts;
 use serde_json::Value as Json;
 use std::fmt::Write;
@@ -302,8 +304,6 @@ fn with_selection<T>(
         held,
         #[cfg(test)]
         repeat: false,
-        #[cfg(test)]
-        cursor: None,
     };
     f(&selection)
 }

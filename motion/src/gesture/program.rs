@@ -766,3 +766,104 @@ pub enum GestureProgramEvent {
     /// Committed gesture action emitted on clean `Up` release (`LLP 1215.003` D2).
     Commit(GestureCommit),
 }
+
+pub(crate) fn eval_scalar_bounds(
+    caught: f64,
+    origin: f64,
+    delta: f64,
+    bounds: TransferBounds,
+    property: Property,
+    dyn_clamp_min: &mut f64,
+    dyn_clamp_max: &mut f64,
+) -> f64 {
+    if delta == 0.0 {
+        return caught;
+    }
+    let mut out = match bounds {
+        TransferBounds::Unbounded => caught + delta,
+        TransferBounds::Clamp { min, max } => {
+            let raw = caught + delta;
+            let clamped = raw.clamp(*dyn_clamp_min, *dyn_clamp_max);
+            if *dyn_clamp_min < min && clamped > *dyn_clamp_min {
+                *dyn_clamp_min = clamped.min(min);
+            }
+            if *dyn_clamp_max > max && clamped < *dyn_clamp_max {
+                *dyn_clamp_max = clamped.max(max);
+            }
+            clamped
+        }
+        TransferBounds::RubberBand {
+            resistance,
+            hard_min,
+            hard_max,
+            ..
+        } => {
+            let mut v = rubber_band(origin + delta, *dyn_clamp_min, *dyn_clamp_max, resistance);
+            if let Some(lo) = hard_min {
+                v = v.max(lo);
+            }
+            if let Some(hi) = hard_max {
+                v = v.min(hi);
+            }
+            v
+        }
+    };
+    let (dmin, dmax) = domain_floors(property);
+    if let Some(lo) = dmin {
+        out = out.max(lo);
+    }
+    if let Some(hi) = dmax {
+        out = out.min(hi);
+    }
+    out
+}
+
+pub(crate) fn clamp_velocity(v: Value) -> Value {
+    let f = |c: f64| {
+        if c.is_finite() {
+            c.clamp(
+                -crate::gesture::types::MAX_RELEASE_VELOCITY,
+                crate::gesture::types::MAX_RELEASE_VELOCITY,
+            )
+        } else {
+            0.0
+        }
+    };
+    Value::four(f(v.x), f(v.y), 0.0, 0.0)
+}
+
+pub(crate) fn mask_and_clamp_velocity(
+    property: Property,
+    channel: InputChannel,
+    v: Value,
+) -> Value {
+    let v = clamp_velocity(v);
+    match (property, channel) {
+        (Property::Translate, InputChannel::PanX) => Value::four(v.x, 0.0, 0.0, 0.0),
+        (Property::Translate, InputChannel::PanY) => Value::four(0.0, v.y, 0.0, 0.0),
+        (Property::Translate, InputChannel::PanXY) => Value::four(v.x, v.y, 0.0, 0.0),
+        _ => Value::scalar(v.x),
+    }
+}
+
+pub(crate) fn select_detent(current: f64, velocity: f64, tau_s: f64, detents: &[f64]) -> f64 {
+    let projected = current + velocity * tau_s;
+    if !projected.is_finite() {
+        return if projected.is_sign_negative() {
+            detents[0]
+        } else {
+            *detents.last().unwrap()
+        };
+    }
+    let mut best = detents[0];
+    let mut best_dist = (projected - best).abs();
+    for &d in &detents[1..] {
+        let dist = (projected - d).abs();
+        let tie_prefer_higher = (dist - best_dist).abs() <= 1e-9 && velocity > 0.0;
+        if dist < best_dist - 1e-9 || tie_prefer_higher {
+            best = d;
+            best_dist = dist;
+        }
+    }
+    best
+}

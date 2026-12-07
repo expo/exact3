@@ -1,4 +1,4 @@
-use crate::{plan::Plan, projection::props};
+use crate::{census::Census, plan::Plan, projection::props};
 use exact_kernel::{NodeRef, PropId};
 use exact_plan::{Opcode, StrId};
 use exact_runner::{Runner, Value};
@@ -55,6 +55,17 @@ pub(crate) fn selected(plan: &Plan) -> bool {
         && (!plan.route_splits.is_empty()
             || has_declaration(plan)
                 && (0..plan.nodes.len()).any(|site| width(plan, site).is_some()))
+}
+
+/// Unified split-activation predicate (`LLP 1212.002` D4): active on standalone
+/// and `--embed` builds, suppressed only for light-DOM `--fragment` snippets.
+pub(crate) fn active(plan: &Plan, census: &Census) -> bool {
+    census.fragment.is_none() && selected(plan)
+}
+
+/// True when any declarative split pane opts into user resizing (`minPane`/`maxPane`).
+pub(crate) fn has_resizable(plan: &Plan) -> bool {
+    plan.route_splits.iter().any(|s| s.max_pane > s.min_pane)
 }
 
 fn has_declaration(plan: &Plan) -> bool {
@@ -122,13 +133,35 @@ fn min_query(plan: &Plan) -> String {
     format!("(min-width:{min_px}px)")
 }
 
-pub(crate) fn style(plan: &Plan) -> String {
+fn is_ancestor_route(plan: &Plan, anc: usize, mut cur: usize) -> bool {
+    while let Some(parent) = plan.routes.get(cur).and_then(|r| r.parent) {
+        let p = parent.0 as usize;
+        if p == anc {
+            return true;
+        }
+        cur = p;
+    }
+    false
+}
+
+pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
     if !selected(plan) {
         return String::new();
     }
-    let mut style = String::from("[data-route-top=false]{visibility:hidden}");
     if !plan.route_splits.is_empty() {
-        style.push_str("[data-route-split-empty]{display:none}");
+        let mut style = String::from(
+            "[data-route-top=false]{visibility:hidden;pointer-events:none}\
+[data-route-split-empty]{display:none}\
+[data-route-split-host],:has(>[data-route-top]){container:exact-split/inline-size;min-inline-size:0}",
+        );
+        let resizable = has_resizable(plan);
+        if resizable {
+            style.push_str(
+                "[data-route-split-rail]{position:absolute;inset:0;pointer-events:none;z-index:2}\
+[data-route-split-sep]{position:absolute;top:0;bottom:0;inline-size:8px;margin-inline-start:-4px;cursor:col-resize;pointer-events:auto;touch-action:none;user-select:none}\
+[data-route-split-sep]:focus-visible{outline:2px solid currentColor;outline-offset:-2px}",
+            );
+        }
         let mut by_min: std::collections::BTreeMap<u32, Vec<u32>> =
             std::collections::BTreeMap::new();
         for s in &plan.route_splits {
@@ -137,33 +170,82 @@ pub(crate) fn style(plan: &Plan) -> String {
                 widths.push(s.width);
             }
         }
+        // Collect nested (col 0 -> col 1) split pairs for zero-CLS 3-pane cold SSR fallback.
+        let mut nested_by_min: std::collections::BTreeMap<u32, Vec<(u32, u32, u32, u32)>> =
+            std::collections::BTreeMap::new();
+        for parent in &plan.route_splits {
+            for child in &plan.route_splits {
+                if parent.route != child.route
+                    && is_ancestor_route(plan, parent.route.0 as usize, child.route.0 as usize)
+                {
+                    let entry = nested_by_min.entry(child.min_width).or_default();
+                    let tuple = (parent.width, parent.min_width, child.width, child.min_width);
+                    if !entry.contains(&tuple) {
+                        entry.push(tuple);
+                    }
+                }
+            }
+        }
         for (min_w, widths) in by_min {
-            style.push_str(&format!("@media (min-width:{min_w}px){{"));
+            style.push_str(&format!("@container exact-split (min-width:{min_w}px){{"));
             for w in widths {
                 let list = format!(
                     "[data-route-list=\"{w}\"][data-route-min=\"{min_w}\"][data-route-top=false]"
                 );
+                let list_empty = format!(
+                    "[data-route-list=\"{w}\"][data-route-min=\"{min_w}\"][data-route-top=true]:has(~[data-route-split-empty])"
+                );
                 let detail = format!("{list}~[data-route-top=true]:not([data-route-modal])");
-                let empty = format!("[data-route-list=\"{w}\"][data-route-min=\"{min_w}\"][data-route-top=true]~[data-route-split-empty]");
+                let empty = format!(
+                    "[data-route-list=\"{w}\"][data-route-min=\"{min_w}\"][data-route-top=true]~[data-route-split-empty]"
+                );
                 style.push_str(&format!(
-                    "{list},{detail},{empty}{{position:absolute!important;box-sizing:border-box!important;min-inline-size:0!important;max-inline-size:none!important}}\
-{list}{{visibility:visible;inset-inline-start:var(--exact-col-offset,0px)!important;inset-inline-end:auto!important;inline-size:var(--exact-col-width,{w}px)!important}}\
+                    "{list},{list_empty},{detail},{empty}{{position:absolute!important;box-sizing:border-box!important;min-inline-size:0!important;max-inline-size:none!important}}\
+{list},{list_empty}{{visibility:visible;pointer-events:auto;inset-inline-start:var(--exact-col-offset,0px)!important;inset-inline-end:auto!important;inline-size:var(--exact-col-width,{w}px)!important}}\
 {detail}{{inset-inline-start:var(--exact-detail-offset,{w}px)!important;inset-inline-end:0!important;inline-size:auto!important}}\
-{empty}{{display:block!important;inset-inline-start:{w}px!important;inset-inline-end:0!important;inline-size:auto!important}}"
+{empty}{{display:block!important;inset-inline-start:var(--exact-detail-offset,{w}px)!important;inset-inline-end:0!important;inline-size:auto!important}}"
                 ));
+            }
+            if let Some(pairs) = nested_by_min.get(&min_w) {
+                for &(pw, pmin, cw, cmin) in pairs {
+                    let p_sel = format!(
+                        "[data-route-list=\"{pw}\"][data-route-min=\"{pmin}\"][data-route-col=\"0\"][data-route-top=false]"
+                    );
+                    let c_sel = format!(
+                        "[data-route-list=\"{cw}\"][data-route-min=\"{cmin}\"][data-route-col=\"1\"][data-route-top=false]"
+                    );
+                    let c_top = format!(
+                        "[data-route-list=\"{cw}\"][data-route-min=\"{cmin}\"][data-route-col=\"1\"][data-route-top=true]"
+                    );
+                    let sum = pw + cw;
+                    style.push_str(&format!(
+                        "{p_sel}~{c_sel},{p_sel}~{c_top}:has(~[data-route-split-empty]){{inset-inline-start:var(--exact-col-offset,{pw}px)!important;inline-size:var(--exact-col-width,{cw}px)!important;visibility:visible;pointer-events:auto}}\
+{p_sel}~{c_sel}~[data-route-top=true]:not([data-route-modal]),{p_sel}~{c_top}~[data-route-split-empty]{{inset-inline-start:var(--exact-detail-offset,{sum}px)!important}}"
+                    ));
+                }
             }
             style.push('}');
         }
-        style.push_str(
-            "@media (horizontal-viewport-segments:2){\
-[data-route-list][data-route-top=false]{position:absolute!important;box-sizing:border-box!important;visibility:visible;inset-inline:auto!important;left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}\
-[data-route-list][data-route-top=false]~[data-route-top=true]:not([data-route-modal]),[data-route-list][data-route-top=true]~[data-route-split-empty]{display:block!important;position:absolute!important;box-sizing:border-box!important;inset-inline:auto!important;left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}\
-:dir(rtl) [data-route-list][data-route-top=false]{left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}\
-:dir(rtl) [data-route-list][data-route-top=false]~[data-route-top=true]:not([data-route-modal]),:dir(rtl) [data-route-list][data-route-top=true]~[data-route-split-empty]{left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}\
-[data-route-col=\"0\"][data-route-split-fold-hide]{visibility:hidden!important}}",
-        );
+        // Standalone builds only: dual-screen foldable viewport segments (`LLP 1212.002` D2).
+        if !embed {
+            let hide_rail = if resizable {
+                "[data-route-split-rail]{display:none!important}"
+            } else {
+                ""
+            };
+            style.push_str(&format!(
+                "@media (horizontal-viewport-segments:2){{\
+[data-route-list][data-route-top=false],[data-route-list][data-route-top=true]:has(~[data-route-split-empty]){{position:absolute!important;box-sizing:border-box!important;visibility:visible;pointer-events:auto;inset-inline:auto!important;left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
+[data-route-list][data-route-top=false]~[data-route-top=true]:not([data-route-modal]),[data-route-list][data-route-top=true]~[data-route-split-empty]{{display:block!important;position:absolute!important;box-sizing:border-box!important;inset-inline:auto!important;left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
+:dir(rtl) [data-route-list][data-route-top=false],:dir(rtl) [data-route-list][data-route-top=true]:has(~[data-route-split-empty]){{left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
+:dir(rtl) [data-route-list][data-route-top=false]~[data-route-top=true]:not([data-route-modal]),:dir(rtl) [data-route-list][data-route-top=true]~[data-route-split-empty]{{left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
+[data-route-col=\"0\"][data-route-split-fold-hide]{{visibility:hidden!important;pointer-events:none!important}}{hide_rail}}}"
+            ));
+        }
         return style;
     }
+    // Legacy `PropId::NavigationSplit` path kept byte-identical (`declared-split-bytes.json`).
+    let mut style = String::from("[data-route-top=false]{visibility:hidden}");
     let mut widths: Vec<_> = (0..plan.nodes.len())
         .filter_map(|site| width(plan, site))
         .collect();
@@ -220,6 +302,70 @@ fn visit_key(value: &Value) -> Option<String> {
     Some(id.to_string())
 }
 
+fn visit_route_name(value: &Value) -> Option<&str> {
+    let Value::Record(visit) = value else {
+        return None;
+    };
+    visit.get(1)?.as_str()
+}
+
+/// Cold SSR column assignment for declarative `plan.route_splits` (`LLP 1212.002` D2).
+/// Returns `(Some((width, min_width)) if this visit is a split list column, col_index)`.
+pub(crate) fn cold_decl_split_info(
+    plan: &Plan,
+    runner: &Runner<()>,
+    key: &str,
+) -> Option<(Option<(u32, u32)>, usize)> {
+    if plan.route_splits.is_empty() {
+        return None;
+    }
+    let stack = selected_stack(plan, runner)?;
+    let split_for = |r_idx: usize| {
+        plan.route_splits
+            .iter()
+            .find(|s| s.route.0 as usize == r_idx)
+    };
+    let route_idx = |name: &str| plan.routes.iter().position(|r| plan.str(r.name) == name);
+    let mut cols = vec![0usize; stack.len()];
+    let mut col = 0usize;
+    let mut prev_base: Option<usize> = None;
+    let mut col_owner: [Option<usize>; 3] = [None; 3];
+    for (i, entry) in stack.iter().enumerate() {
+        let Some(r_idx) = visit_route_name(entry).and_then(route_idx) else {
+            continue;
+        };
+        if i > 0 && col < 2 {
+            if let Some(prev) = prev_base {
+                if split_for(prev).is_some()
+                    && is_ancestor_route(plan, prev, r_idx)
+                    && col_owner[col] == Some(prev)
+                {
+                    col += 1;
+                }
+            }
+        }
+        cols[i] = col;
+        if col_owner[col].is_none() {
+            col_owner[col] = Some(r_idx);
+        }
+        prev_base = Some(r_idx);
+    }
+    let max_col = cols.iter().copied().max().unwrap_or(0);
+    for (i, entry) in stack.iter().enumerate() {
+        if visit_key(entry).as_deref() == Some(key) {
+            let is_top = i + 1 == stack.len();
+            let c = cols[i];
+            let spec = visit_route_name(entry)
+                .and_then(route_idx)
+                .and_then(split_for)
+                .filter(|_| is_top || c < max_col)
+                .map(|s| (s.width, s.min_width));
+            return Some((spec, c));
+        }
+    }
+    None
+}
+
 pub(crate) fn cold_root(plan: &Plan, runner: &Runner<()>) -> Option<String> {
     visit_key(selected_stack(plan, runner)?.first()?)
 }
@@ -251,26 +397,69 @@ pub(crate) fn stack_root(node: &NodeRef<'_>, runner: &Runner<()>) -> bool {
         })
 }
 
-pub(crate) fn runtime(plan: &Plan, development: bool, controls: bool) -> String {
+fn fnv1a64_hex(seed: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in seed.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{h:016x}")
+}
+
+fn pane_app_hash(plan: &Plan, app_id: Option<&str>) -> String {
+    if let Some(id) = app_id.filter(|s| !s.is_empty()) {
+        return fnv1a64_hex(id);
+    }
+    let mut sig = String::new();
+    for r in &plan.routes {
+        sig.push_str(plan.str(r.name));
+        sig.push(':');
+        sig.push_str(plan.str(r.pattern));
+        sig.push(';');
+    }
+    fnv1a64_hex(&sig)
+}
+
+pub(crate) fn runtime_for(
+    plan: &Plan,
+    development: bool,
+    controls: bool,
+    embed: bool,
+    app_id: Option<&str>,
+) -> String {
     if !selected(plan) {
         return String::new();
     }
     let decl_split = !plan.route_splits.is_empty();
+    let resizable = decl_split && has_resizable(plan);
+    let fold_enabled = decl_split && !embed;
     let mut js = format!("const routeSplitMedia=matchMedia('{}');", min_query(plan));
     if decl_split {
         let mut splits = serde_json::Map::new();
         for s in &plan.route_splits {
             if let Some(row) = plan.routes.get(s.route.0 as usize) {
-                splits.insert(
-                    plan.str(row.name).to_owned(),
-                    serde_json::json!([s.width, s.min_width]),
-                );
+                let entry = if resizable {
+                    serde_json::json!([s.width, s.min_width, s.min_pane, s.max_pane])
+                } else {
+                    serde_json::json!([s.width, s.min_width])
+                };
+                splits.insert(plan.str(row.name).to_owned(), entry);
             }
         }
         js.push_str(&format!(
-            "const routeSplits={},routeFoldMedia=matchMedia('(horizontal-viewport-segments:2)');",
+            "const routeSplits={}",
             serde_json::Value::Object(splits)
         ));
+        if fold_enabled {
+            js.push_str(",routeFoldMedia=matchMedia('(horizontal-viewport-segments:2)')");
+        }
+        if resizable {
+            js.push_str(&format!(
+                ",routeSplitKeyPrefix='exact:pane:{}:'",
+                pane_app_hash(plan, app_id)
+            ));
+        }
+        js.push(';');
     }
     let has_modal = (0..plan.nodes.len()).any(|site| modal(plan, site))
         || plan
@@ -278,7 +467,10 @@ pub(crate) fn runtime(plan: &Plan, development: bool, controls: bool) -> String 
             .iter()
             .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
     let mut source = include_str!("route-split.js").to_owned();
+    // Inner markers (`split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
     for (choice, selected) in [
+        ("split-fold", fold_enabled),
+        ("split-resize", resizable),
         ("split-decl", decl_split),
         ("split-modal", has_modal),
         ("split-scopes", crate::bindings::scoped(plan)),

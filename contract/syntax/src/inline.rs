@@ -319,7 +319,7 @@ fn untyped_leaf(e: &Expr) -> bool {
 
 /// `action`: a prop that names an action, never a value.
 pub(crate) fn is_action(ty: &TypeExpr) -> bool {
-    matches!(ty, TypeExpr::Named(name, _) if name == "action")
+    matches!(ty, TypeExpr::Action(..)) || matches!(ty, TypeExpr::Named(name, _) if name == "action")
 }
 
 /// The stand-in for a value a refused use could not supply.
@@ -567,6 +567,7 @@ struct Ctx<'a> {
 /// owned by the arm around `children`, not the arm around the use.
 struct Fill {
     nodes: Vec<Node>,
+    named: BTreeMap<String, Vec<Node>>,
     subst: BTreeMap<String, Expr>,
     value_only: BTreeSet<String>,
     provides: Vec<(String, Expr)>,
@@ -605,6 +606,125 @@ impl Ctx<'_> {
             span,
         });
     }
+}
+
+/// Inline a default `children` or named `@slot` fill in its own stack frame so
+/// `inline_nodes` stays well within the 2 MiB debug stack budget.
+#[inline(never)]
+fn inline_fill(
+    slot_name: Option<&str>,
+    span: crate::Span,
+    ctx: &mut Ctx<'_>,
+    out: &mut Vec<Node>,
+) -> Result<(), SyntaxError> {
+    match ctx.fill.clone() {
+        Some(fill) => {
+            let slot_nodes = match slot_name {
+                None => Some(fill.nodes.as_slice()),
+                Some(name) => fill.named.get(name).map(Vec::as_slice),
+            };
+            if let Some(slot_nodes) = slot_nodes {
+                let provides = std::mem::replace(&mut ctx.provides, fill.provides.clone());
+                let outer_fill = std::mem::replace(&mut ctx.fill, fill.outer.clone());
+                let outer_instance = std::mem::replace(&mut ctx.instance, fill.instance);
+                let outer_path = std::mem::replace(&mut ctx.path, fill.path.clone());
+                let mut site =
+                    Subst::new(&fill.subst, ctx.records).with_value_only(&fill.value_only);
+                let nodes = inline_nodes(slot_nodes, &mut site, ctx);
+                ctx.provides = provides;
+                ctx.fill = outer_fill;
+                ctx.instance = outer_instance;
+                ctx.path = outer_path;
+                out.extend(nodes?);
+            }
+        }
+        None => {
+            let msg = match slot_name {
+                None => "`children` belongs in a component that declares `slot`".to_string(),
+                Some(name) => {
+                    format!("`@{name}` belongs in a component that declares `slot {name}`")
+                }
+            };
+            ctx.refuse("syntax-children-without-slot", msg, span);
+        }
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn inline_when(
+    cond: &Expr,
+    then: &[Node],
+    otherwise: &[Node],
+    span: crate::Span,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'_>,
+    out: &mut Vec<Node>,
+) -> Result<(), SyntaxError> {
+    let tag = ctx.tag();
+    let prev_route = routes::route_arm_match(cond).map(|m| ctx.route_entry.replace(m));
+    let then = ctx.in_arm(tag, 0, |ctx| inline_nodes(then, subst, ctx));
+    if let Some(prev) = prev_route {
+        ctx.route_entry = prev;
+    }
+    let otherwise = ctx.in_arm(tag, 1, |ctx| inline_nodes(otherwise, subst, ctx));
+    out.push(Node::When {
+        tag,
+        cond: subst_expr(cond, subst),
+        then: then?,
+        otherwise: otherwise?,
+        span,
+    });
+    Ok(())
+}
+
+#[inline(never)]
+fn inline_each(
+    var: &str,
+    index: Option<&String>,
+    list: &Expr,
+    key: &Expr,
+    body: &[Node],
+    span: crate::Span,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'_>,
+    out: &mut Vec<Node>,
+) -> Result<(), SyntaxError> {
+    let tag = ctx.tag();
+    let body = ctx.in_arm(tag, 0, |ctx| inline_nodes(body, subst, ctx));
+    out.push(Node::Each {
+        tag,
+        var: var.to_string(),
+        index: index.cloned(),
+        list: subst_expr(list, subst),
+        key: subst_expr(key, subst),
+        body: body?,
+        span,
+    });
+    Ok(())
+}
+
+#[inline(never)]
+fn inline_match(
+    subject: &Expr,
+    some: &(String, Vec<Node>),
+    none: &[Node],
+    span: crate::Span,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'_>,
+    out: &mut Vec<Node>,
+) -> Result<(), SyntaxError> {
+    let tag = ctx.tag();
+    let body = ctx.in_arm(tag, 0, |ctx| inline_nodes(&some.1, subst, ctx));
+    let none = ctx.in_arm(tag, 1, |ctx| inline_nodes(none, subst, ctx));
+    out.push(Node::Match {
+        tag,
+        subject: subst_expr(subject, subst),
+        some: (some.0.clone(), body?),
+        none: none?,
+        span,
+    });
+    Ok(())
 }
 
 fn inline_nodes(
@@ -653,29 +773,7 @@ fn inline_nodes(
                 });
             }
             Node::Use { .. } => out.extend(use_node::inline_use(n, subst, ctx)?),
-            Node::Children { span } => match ctx.fill.clone() {
-                Some(fill) => {
-                    // The use site's scope, providers, fill and instance;
-                    // the region arms (and depth) are this node's.
-                    let provides = std::mem::replace(&mut ctx.provides, fill.provides.clone());
-                    let outer_fill = std::mem::replace(&mut ctx.fill, fill.outer.clone());
-                    let outer_instance = std::mem::replace(&mut ctx.instance, fill.instance);
-                    let outer_path = std::mem::replace(&mut ctx.path, fill.path.clone());
-                    let mut site =
-                        Subst::new(&fill.subst, ctx.records).with_value_only(&fill.value_only);
-                    let nodes = inline_nodes(&fill.nodes, &mut site, ctx);
-                    ctx.provides = provides;
-                    ctx.fill = outer_fill;
-                    ctx.instance = outer_instance;
-                    ctx.path = outer_path;
-                    out.extend(nodes?);
-                }
-                None => ctx.refuse(
-                    "syntax-children-without-slot",
-                    "`children` belongs in a component that declares `slot`",
-                    *span,
-                ),
-            },
+            Node::Children { span } => inline_fill(None, *span, ctx, &mut out)?,
             Node::Element {
                 tag,
                 positional,
@@ -684,72 +782,75 @@ fn inline_nodes(
                 span,
                 ..
             } => {
-                let attrs: Vec<Attr> = attrs
-                    .iter()
-                    .map(|a| Attr {
-                        name: a.name.clone(),
-                        value: map_attr_value(a, |e| subst_expr(e, subst)),
-                        span: a.span,
-                        written: a.written,
-                    })
-                    .collect();
-                let has = |name: &str| attrs.iter().any(|a| a.name == name);
-                // A literal through the type ascriptions typed expansion
-                // puts on a prop's argument (`expand_typed`), so both
-                // expansions make the same arm.
-                fn literal(mut e: &Expr) -> &Expr {
-                    while let Expr::Typed(inner, _, _) = e {
-                        e = inner;
-                    }
-                    e
-                }
-                // A virtualized list that is a panel waits whole
-                // (`exact_runner::instance::panel_sites`); its one `for`
-                // already owns its rows' state, and must stay its one child.
-                let panel = ctx.tabs
-                    && !children.is_empty()
-                    && attrs.iter().any(|a| {
-                        a.name == "role"
-                            && matches!(literal(&a.value), Expr::Str(r, _) if r == "tabpanel")
-                    })
-                    && attrs.iter().all(|a| {
-                        a.name != "virtualized" || matches!(literal(&a.value), Expr::Bool(false, _))
-                    });
-                let tabs = ctx.tabs;
-                if has("navigationKey") {
-                    ctx.tabs = has("navigationBack");
-                }
-                // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
-                // when its tab is first selected: they are one arm, which
-                // owns the state of the children used in it, as an `if`'s
-                // arm does, so that state starts when the tab is built.
-                let children = if panel {
-                    let tag = ctx.tag();
-                    let then = ctx.in_arm(tag, 0, |ctx| inline_nodes(children, subst, ctx));
-                    then.map(|then| {
-                        vec![Node::When {
-                            tag,
-                            cond: Expr::Bool(true, *span),
-                            then,
-                            otherwise: Vec::new(),
-                            span: *span,
-                        }]
-                    })
+                if let Some(slot_name) = tag.strip_prefix(crate::ast::SLOT_PLACEHOLDER_PREFIX) {
+                    inline_fill(Some(slot_name), *span, ctx, &mut out)?;
                 } else {
-                    inline_nodes(children, subst, ctx)
-                };
-                ctx.tabs = tabs;
-                out.push(Node::Element {
-                    tag: tag.clone(),
-                    positional: positional
+                    let attrs: Vec<Attr> = attrs
                         .iter()
-                        .map(|e| map_positional(tag, e, |e| subst_expr(e, subst)))
-                        .collect(),
-                    attrs,
-                    children: children?,
-                    span: *span,
-                    instance: ctx.instance,
-                })
+                        .map(|a| Attr {
+                            name: a.name.clone(),
+                            value: map_attr_value(a, |e| subst_expr(e, subst)),
+                            span: a.span,
+                            written: a.written,
+                        })
+                        .collect();
+                    let has = |name: &str| attrs.iter().any(|a| a.name == name);
+                    // A literal through the type ascriptions typed expansion
+                    // puts on a prop's argument (`expand_typed`), so both
+                    // expansions make the same arm.
+                    fn literal(mut e: &Expr) -> &Expr {
+                        while let Expr::Typed(inner, _, _) = e {
+                            e = inner;
+                        }
+                        e
+                    }
+                    // A virtualized list that is a panel waits whole
+                    // (`exact_runner::instance::panel_sites`); its one `for`
+                    // already owns its rows' state, and must stay its one child.
+                    let panel =
+                        ctx.tabs && !children.is_empty() && attrs.iter().any(|a| {
+                            a.name == "role"
+                                && matches!(literal(&a.value), Expr::Str(r, _) if r == "tabpanel")
+                        }) && attrs.iter().all(|a| {
+                            a.name != "virtualized"
+                                || matches!(literal(&a.value), Expr::Bool(false, _))
+                        });
+                    let tabs = ctx.tabs;
+                    if has("navigationKey") {
+                        ctx.tabs = has("navigationBack");
+                    }
+                    // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
+                    // when its tab is first selected: they are one arm, which
+                    // owns the state of the children used in it, as an `if`'s
+                    // arm does, so that state starts when the tab is built.
+                    let children = if panel {
+                        let tag = ctx.tag();
+                        let then = ctx.in_arm(tag, 0, |ctx| inline_nodes(children, subst, ctx));
+                        then.map(|then| {
+                            vec![Node::When {
+                                tag,
+                                cond: Expr::Bool(true, *span),
+                                then,
+                                otherwise: Vec::new(),
+                                span: *span,
+                            }]
+                        })
+                    } else {
+                        inline_nodes(children, subst, ctx)
+                    };
+                    ctx.tabs = tabs;
+                    out.push(Node::Element {
+                        tag: tag.clone(),
+                        positional: positional
+                            .iter()
+                            .map(|e| map_positional(tag, e, |e| subst_expr(e, subst)))
+                            .collect(),
+                        attrs,
+                        children: children?,
+                        span: *span,
+                        instance: ctx.instance,
+                    })
+                }
             }
             Node::When {
                 cond,
@@ -757,22 +858,7 @@ fn inline_nodes(
                 otherwise,
                 span,
                 ..
-            } => {
-                let tag = ctx.tag();
-                let prev_route = routes::route_arm_match(cond).map(|m| ctx.route_entry.replace(m));
-                let then = ctx.in_arm(tag, 0, |ctx| inline_nodes(then, subst, ctx));
-                if let Some(prev) = prev_route {
-                    ctx.route_entry = prev;
-                }
-                let otherwise = ctx.in_arm(tag, 1, |ctx| inline_nodes(otherwise, subst, ctx));
-                out.push(Node::When {
-                    tag,
-                    cond: subst_expr(cond, subst),
-                    then: then?,
-                    otherwise: otherwise?,
-                    span: *span,
-                })
-            }
+            } => inline_when(cond, then, otherwise, *span, subst, ctx, &mut out)?,
             Node::Each {
                 var,
                 index,
@@ -781,37 +867,24 @@ fn inline_nodes(
                 body,
                 span,
                 ..
-            } => {
-                let tag = ctx.tag();
-                let body = ctx.in_arm(tag, 0, |ctx| inline_nodes(body, subst, ctx));
-                out.push(Node::Each {
-                    tag,
-                    var: var.clone(),
-                    index: index.clone(),
-                    list: subst_expr(list, subst),
-                    key: subst_expr(key, subst),
-                    body: body?,
-                    span: *span,
-                })
-            }
+            } => inline_each(
+                var,
+                index.as_ref(),
+                list,
+                key,
+                body,
+                *span,
+                subst,
+                ctx,
+                &mut out,
+            )?,
             Node::Match {
                 subject,
                 some,
                 none,
                 span,
                 ..
-            } => {
-                let tag = ctx.tag();
-                let body = ctx.in_arm(tag, 0, |ctx| inline_nodes(&some.1, subst, ctx));
-                let none = ctx.in_arm(tag, 1, |ctx| inline_nodes(none, subst, ctx));
-                out.push(Node::Match {
-                    tag,
-                    subject: subst_expr(subject, subst),
-                    some: (some.0.clone(), body?),
-                    none: none?,
-                    span: *span,
-                })
-            }
+            } => inline_match(subject, some, none, *span, subst, ctx, &mut out)?,
         }
         ctx.site_depth -= usize::from(is_site);
     }

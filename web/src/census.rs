@@ -110,6 +110,7 @@ pub(crate) struct Census {
     pub ink_order: &'static str,
     pub mode_children: bool,
     pub fragment: Option<String>,
+    pub embed: Option<crate::route_embed::EmbedBuild>,
     pub edit_mode_css: BTreeMap<String, String>,
     pub edit_sheets: BTreeMap<String, String>,
     pub paired_documents: BTreeSet<String>,

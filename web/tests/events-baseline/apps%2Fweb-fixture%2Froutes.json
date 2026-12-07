@@ -1,10 +1,10 @@
 {
   "apps/web-fixture/routes": {
     "404.html": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265",
-    "about/index.html": "294ac7e4791e92819d48262d5421a51e3c68445c8be265dfd5572c6a13c84940",
-    "index.html": "3dd5f0dfdf5f65387a2f73b62c2cafde50bc4178c616224d1a14dd517b1e1f62",
+    "about/index.html": "22af0d7004c81b8f4a56491b05250f9eff1387bfb2237d597cda71ff82277dc8",
+    "index.html": "3b542fecd254702cfca70f819c4be134b0c682b8bd90e601fd04a5b6b45a4e66",
     "routes.json": "9d68374dcd343ec9e500c5158797cc832c9cdaf87246f729ff20d045bb173420",
-    "routes/2.html": "f7d45738123d710e1189defacecdd7e104d6b9ba5d29a1c398e22522f74e6daa",
-    "routes/3.html": "dc2721435c7bdf0e4ae087759deb44eb6a19f5230d0fba063edb2743191cdf45"
+    "routes/2.html": "60c68ec4e6e5aff76be229d7cc7d04861dd311eb911e4bef4839cc727620e58a",
+    "routes/3.html": "c546b98704e3229ca73fff44d2acdd4811fad860f98f4ac63796afd7c587a586"
   }
 }

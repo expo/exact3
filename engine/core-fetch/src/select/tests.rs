@@ -47,7 +47,6 @@ fn a_reply_is_read_converted_and_projected_once() {
                 shape: &shape,
                 errors: false,
                 held: None,
-                cursor: None,
                 repeat,
             };
             let start = std::time::Instant::now();
@@ -91,7 +90,6 @@ fn a_reply_decoded_against_the_held_list_builds_only_what_changed() {
             shape: &shape,
             errors: false,
             held,
-            cursor: None,
             repeat: false,
         };
         select::<Converted>(bytes, &selection)
@@ -149,7 +147,6 @@ fn an_equal_reply_copies_nothing() {
                 shape: &shape,
                 errors: false,
                 held,
-                cursor: None,
                 repeat: false,
             };
             select::<Converted>(&bytes, &selection)
@@ -173,7 +170,6 @@ fn an_empty_record_or_list_is_built_against_a_held_value_of_another_shape() {
             shape,
             errors: false,
             held,
-            cursor: None,
             repeat: false,
         };
         select::<Converted>(bytes, &selection).0

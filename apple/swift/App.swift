@@ -128,9 +128,18 @@ final class ScreenController: LaunchScreen {
     view = UIView()
     view.backgroundColor = .systemBackground
   }
+  private func keyboardAdjustedArea(_ base: CGRect) -> CGRect {
+    if #available(iOS 15.0, *) {
+      let kb = view.keyboardLayoutGuide.layoutFrame
+      if kb.height > 0 && kb.minY < base.maxY && kb.minY > base.minY {
+        return CGRect(x: base.minX, y: base.minY, width: base.width, height: kb.minY - base.minY)
+      }
+    }
+    return base
+  }
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
-    let area = view.safeAreaLayoutGuide.layoutFrame
+    let area = keyboardAdjustedArea(view.safeAreaLayoutGuide.layoutFrame)
     guard area.width > 0 && area.height > 0 else { return }
     // Every later layout carries the platform's size, safe area and text size to the sessions.
     guard sessions.isEmpty else {
@@ -188,7 +197,8 @@ final class ScreenController: LaunchScreen {
   }
   #if VIEWPORT
     func fitViewport(_ session: SessionView, cover: Bool) {
-      let area = cover ? view.bounds : view.safeAreaLayoutGuide.layoutFrame
+      let raw = cover ? view.bounds : view.safeAreaLayoutGuide.layoutFrame
+      let area = cover ? raw : keyboardAdjustedArea(raw)
       _ = session.resize(slot(Int(session.identity) - 1, of: area))
     }
   #endif

@@ -62,20 +62,23 @@ pub(crate) struct Served {
     /// The collection's name, for the journal and refusals.
     name: String,
     /// The source's name, its `fetches` row and the list type it is declared to answer.
-    source: String,
-    row: FetchesId,
-    ty: TypesId,
+    pub(crate) source: String,
+    pub(crate) row: FetchesId,
+    pub(crate) ty: TypesId,
     /// The app's plan, for source projection.
-    decoding: Plan,
+    pub(crate) decoding: Plan,
     key: usize,
     second_key: Option<usize>,
     /// Per-field RFC 6901 JSON Pointers, empty when all fields use their declared names.
-    field_pointers: Vec<String>,
+    pub(crate) field_pointers: Vec<String>,
     decode_mapped: Option<DecodeMapped>,
     pub(super) convert: source::Plan,
-    convert_ranked: Option<ConvertRows>,
-    /// The request, formed at admission and sent once, when the app opens.
-    request: Option<exact_runner::Request>,
+    pub(crate) convert_ranked: Option<ConvertRows>,
+    /// The request, formed at admission and sent once, when the app opens; for a paged
+    /// collection, each next page's, staged after its predecessor's commit.
+    pub(crate) request: Option<exact_runner::Request>,
+    /// A paged collection's load; none for a flat one, which pays a pointer.
+    pub(crate) paging: Option<crate::paged::PageSlot>,
     /// Its work, until the carrier takes it.
     work: Option<Work<SourceCapability>>,
     /// The request's ticket and where it stands, once asked.
@@ -180,6 +183,10 @@ impl Served {
         let key = (declaration.key.0 - start) as usize;
         let second_key = served_part.second_key.map(|id| (id.0 - start) as usize);
         let field_pointers = served_part.field_pointers.clone();
+        // The links were checked against the plan: they page exactly when it carries paging.
+        let paging = (links.paging)
+            .zip(plan.paging())
+            .map(|(links, paging)| (links.open)(paging, &request, links));
         Ok(Self {
             name,
             source,
@@ -193,6 +200,7 @@ impl Served {
             convert,
             convert_ranked: links.ranked.map(|ranked| ranked.convert),
             request: Some(request),
+            paging,
             work: None,
             asked: None,
             cancelled: Vec::new(),
@@ -241,7 +249,7 @@ impl Served {
         (value, counts)
     }
 
-    fn field_refusal(&self, why: MappedFieldFailure, reason: &str) -> PortRefusal {
+    pub(crate) fn field_refusal(&self, why: MappedFieldFailure, reason: &str) -> PortRefusal {
         let at = self.location(Some(why.row), why.slot);
         let message = if why.actual == "missing" && reason.is_empty() {
             format!(
@@ -384,7 +392,7 @@ impl Served {
     }
 
     /// A converter's refusal as `failure(x)` reads it.
-    pub(super) fn convert_refusal(&self, why: source::Refusal) -> PortRefusal {
+    pub(crate) fn convert_refusal(&self, why: source::Refusal) -> PortRefusal {
         let slot = why
             .field
             .and_then(|number| number.checked_sub(1))
@@ -448,7 +456,7 @@ fn list_len(value: &Value) -> usize {
 /// shape's declared order (the order `decode_bound` builds them in, whatever order the
 /// reply's members have), each number the text of its lexeme.
 #[derive(Clone, Copy)]
-pub(super) struct Decoded<'a>(pub(super) &'a Value, #[cfg(test)] pub(super) Seed);
+pub(crate) struct Decoded<'a>(pub(crate) &'a Value, #[cfg(test)] pub(crate) Seed);
 
 impl<'a> View<'a> for Decoded<'a> {
     fn list(self) -> Option<impl Iterator<Item = Self>> {
@@ -550,6 +558,12 @@ impl<A: Application> Collecting<A> {
         }
         if let Some(served) = self.served.as_mut() {
             served.work = None;
+            // A paged load's page not yet released, and its next page, are dropped.
+            if let Some(page) = served.paging.as_mut() {
+                (page.links.close)(page);
+                served.rows = None;
+                served.request = None;
+            }
         }
     }
 
@@ -564,6 +578,29 @@ impl<A: Application> Collecting<A> {
     pub(crate) fn replace_answered(&mut self) {
         if let Some(served) = self.served.as_mut() {
             served.out -= 1;
+        }
+    }
+
+    /// A paged collection's page answered and accepted: the loop settles it, and a next
+    /// page it staged is asked.
+    pub(crate) fn page_answered(&mut self) {
+        let Some(served) = self.served.as_mut() else {
+            return;
+        };
+        let Some(settle) = served.paging.as_ref().map(|page| page.links.settle) else {
+            return;
+        };
+        settle(served);
+        self.ask_next_page();
+    }
+
+    /// Ask a paged collection's next page when its loop staged one after the first.
+    pub(crate) fn ask_next_page(&mut self) {
+        let staged = self.served.as_ref().is_some_and(|served| {
+            served.paging.is_some() && served.request.is_some() && served.asked.is_some()
+        });
+        if staged {
+            self.ask_served();
         }
     }
 
@@ -585,11 +622,13 @@ impl<A: Application> Collecting<A> {
         });
         let mut out = Vec::with_capacity(batches.len());
         for rows in batches {
-            let capability = self.mint(CollectionKind::Replace, None, 0);
-            out.push(CollectionWork {
-                capability,
-                op: CollectionOp::Replace { rows },
-            });
+            let served = self.served.as_mut().expect("rows of a served reply");
+            let (kind, op) = match served.paging.as_ref().map(|page| page.links.release) {
+                Some(release) => (CollectionKind::Page, release(served, rows)),
+                None => (CollectionKind::Replace, CollectionOp::Replace { rows }),
+            };
+            let capability = self.mint(kind, None, 0);
+            out.push(CollectionWork { capability, op });
         }
         out
     }
@@ -646,7 +685,10 @@ impl<A: Application> Collecting<A> {
                 let message = format!("{}: an answer that is not an HTTP reply", served.source);
                 OriginAnswer::Served(Err(refusal(FailureCode::Error.name(), &message, "")))
             }
-            true => match served.rows(reply) {
+            true => match match served.paging.as_ref().map(|page| page.links.reply) {
+                Some(page_rows) => page_rows(served, reply),
+                None => served.rows(reply),
+            } {
                 Ok(rows) => {
                     served.rows = Some(rows);
                     OriginAnswer::Sourced

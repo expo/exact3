@@ -1406,3 +1406,50 @@ fn a_reader_is_spoken_as_its_pieces_draw_it() {
         "see Image attachment and Why ok"
     );
 }
+
+#[test]
+fn streamed_widget_and_fence_segments_split_mid_stream_and_on_close() {
+    // Partial (unclosed) widget fence streams cleanly alongside preceding prose.
+    let partial = "Here is a calculator:\n\n```x3wd\n{\"op\":\"init\",\"id\":\"w1\"}\n{\"op\":\"cell\",\"id\":\"loan\",\"value\":400000}";
+    assert_eq!(
+        segments(partial, 0),
+        [
+            Segment::Text("Here is a calculator:"),
+            Segment::Widget {
+                kind: "x3wd",
+                body: "{\"op\":\"init\",\"id\":\"w1\"}\n{\"op\":\"cell\",\"id\":\"loan\",\"value\":400000}",
+                closed: false,
+            }
+        ]
+    );
+
+    // Closed widget fence followed by trailing prose splits cleanly into 3 segments.
+    let complete = format!("{partial}\n```\n\nAdjust the slider above.");
+    assert_eq!(
+        segments(&complete, 0),
+        [
+            Segment::Text("Here is a calculator:"),
+            Segment::Widget {
+                kind: "x3wd",
+                body: "{\"op\":\"init\",\"id\":\"w1\"}\n{\"op\":\"cell\",\"id\":\"loan\",\"value\":400000}",
+                closed: true,
+            },
+            Segment::Text("Adjust the slider above."),
+        ]
+    );
+
+    // Generic code fences stay Text in `segments()` and split in `segments_with_fences()`.
+    let with_code = "Intro\n\n```rust\nlet x = 1;\n```\n\nDone";
+    assert_eq!(
+        exact_markdown::segments_with_fences(with_code, 0),
+        [
+            Segment::Text("Intro"),
+            Segment::Fence {
+                lang: "rust",
+                body: "let x = 1;",
+                closed: true,
+            },
+            Segment::Text("Done"),
+        ]
+    );
+}

@@ -1087,3 +1087,140 @@ fn typecheck_swift6_against_generated_stub(stub_src: &str, adapter_rels: &[&str]
         String::from_utf8_lossy(&check.stderr)
     );
 }
+
+#[test]
+fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_webviews() {
+    use crate::artifact_jail::*;
+
+    // 1. Web dedicated sandbox origin jail: refuse same-origin, blob:, about:blank, and unsafe tokens.
+    assert_eq!(
+        WebIframeJailConfig::hardened("https://app.example", "https://app.example"),
+        Err(ArtifactJailError::SameOriginRefused)
+    );
+    assert_eq!(
+        WebIframeJailConfig::hardened("https://app.example", "blob:https://sandbox.app.example/1"),
+        Err(ArtifactJailError::InvalidSandboxOrigin)
+    );
+    let mut web_jail =
+        WebIframeJailConfig::hardened("https://app.example", "https://sandbox.app.example")
+            .unwrap();
+    assert!(!web_jail.csp.contains("svg+xml"));
+    assert_eq!(
+        web_jail.verify_post_message(false),
+        Err(ArtifactJailError::SpoofedMessageSource)
+    );
+    assert!(web_jail.verify_post_message(true).is_ok());
+    web_jail.sandbox_attr = "allow-scripts allow-same-origin".into();
+    assert!(matches!(
+        web_jail.validate(),
+        Err(ArtifactJailError::ForbiddenSandboxToken(_))
+    ));
+
+    // 2. iOS WKWebView jail: nonPersistent + null baseURL + block-all rule list + about:blank only +
+    //    isMainFrame + crash quarantine.
+    let mut ios = IosWkWebViewJail::hardened();
+    assert!(ios.non_persistent_data_store && ios.base_url_is_nil && !ios.js_can_open_windows);
+    assert!(!ios.allows_link_preview && !ios.inline_media_enabled);
+    assert!(ios.content_rule_list_json.contains("\".*\""));
+    assert!(ios.decide_policy_for_navigation("about:blank").is_ok());
+    assert!(ios
+        .decide_policy_for_navigation("https://evil.example/steal")
+        .is_err());
+    assert!(ios
+        .decide_policy_for_navigation("myapp://internal")
+        .is_err());
+    assert!(ios
+        .allow_subresource("https://evil.example/pixel.png")
+        .is_err());
+    assert!(ios
+        .allow_subresource("data:image/svg+xml;base64,PHN2Zz4=")
+        .is_err());
+    assert!(ios
+        .allow_subresource("data:image/png;base64,iVBORw0K")
+        .is_ok());
+    assert_eq!(
+        ios.verify_script_message(false),
+        Err(ArtifactJailError::NonMainFrameRefused)
+    );
+    assert!(ios.verify_script_message(true).is_ok());
+    ios.on_web_content_process_terminated();
+    assert_eq!(
+        ios.decide_policy_for_navigation("about:blank"),
+        Err(ArtifactJailError::QuarantinedAfterCrash)
+    );
+
+    // 3. Android WebView jail: synthetic origin + 403 interceptor + zero @JavascriptInterface +
+    //    disabled file/content/DOM-storage/DB/geo/multi-window + scoped WebMessageListener.
+    let mut android = AndroidWebViewJail::hardened("nonce-9a8b").unwrap();
+    assert!(android.validate_settings().is_ok());
+    assert_eq!(android.should_intercept_request(&android.document_url), 200);
+    assert_eq!(
+        android.should_intercept_request("https://evil.example/x"),
+        403
+    );
+    assert_eq!(android.should_intercept_request("file:///etc/passwd"), 403);
+    assert_eq!(
+        android.should_intercept_request("content://contacts/1"),
+        403
+    );
+    assert!(android.should_override_url_loading("https://evil.example/x"));
+    assert_eq!(
+        android.verify_web_message_origin("about:blank"),
+        Err(ArtifactJailError::SpoofedMessageSource)
+    );
+    assert_eq!(
+        android.verify_web_message_origin("https://evil.example"),
+        Err(ArtifactJailError::SpoofedMessageSource)
+    );
+    assert!(android
+        .verify_web_message_origin(&android.synthetic_origin)
+        .is_ok());
+    android.dom_storage_enabled = true;
+    assert_eq!(
+        android.validate_settings(),
+        Err(ArtifactJailError::AndroidUnsafeApiEnabled(
+            "domStorageEnabled"
+        ))
+    );
+    android.dom_storage_enabled = false;
+    android.on_render_process_gone();
+    assert_eq!(android.should_intercept_request(&android.document_url), 403);
+
+    // 4. Mobile presentation & shared bridge: 0 live WebViews during chat list fling,
+    //    preview card -> detent sheet, Forma CSS var guard, resize clamp/debounce, gesture/4 KiB/rate limit.
+    let mut ctl = ArtifactSessionController::new(1000.0, ["export_result".to_string()]);
+    assert_eq!(ctl.live_in_row_webviews(), 0);
+    assert_eq!(
+        ctl.attempt_mount_in_chat_row(),
+        Err(ArtifactJailError::InlineRowWebViewForbidden)
+    );
+    ctl.open_detent_sheet("sim-1", SheetDetent::Medium);
+    assert_eq!(ctl.active_detent, Some(SheetDetent::Medium));
+    assert!(ctl
+        .inject_forma_css_var("--forma-accent", "#2563eb")
+        .is_ok());
+    assert!(ctl
+        .inject_forma_css_var("--forma-bg", "url(https://evil.example/x)")
+        .is_err());
+    assert!(ctl.inject_forma_css_var("--other-var", "#fff").is_err());
+    assert_eq!(ctl.handle_resize_request(5000.0, 1000), Ok(600.0));
+    assert_eq!(
+        ctl.handle_resize_request(300.0, 1020),
+        Err(ArtifactJailError::ResizeLoopSuppressed)
+    );
+    assert_eq!(ctl.handle_resize_request(300.0, 1150), Ok(300.0));
+    assert_eq!(
+        ctl.receive_widget_event("export_result", "{}", false),
+        Err(ArtifactJailError::MissingUserGesture)
+    );
+    let oversized = "a".repeat(MAX_ARTIFACT_EVENT_BYTES + 1);
+    assert_eq!(
+        ctl.receive_widget_event("export_result", &oversized, true),
+        Err(ArtifactJailError::PayloadTooLarge)
+    );
+    assert!(ctl
+        .receive_widget_event("export_result", "{\"ok\":1}", true)
+        .is_ok());
+    ctl.dismiss_sheet();
+    assert!(ctl.active_sheet_artifact_id.is_none());
+}

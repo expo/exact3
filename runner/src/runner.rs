@@ -1461,8 +1461,9 @@ mod txn_refusal;
 pub(crate) use origin::ProjectionReads;
 pub use origin::{
     notebook_write_stamps, CaptureEntry, DrawRefusal, Draws, Field, Head, Op, OriginAnswer,
-    OriginCounts, OriginHooks, OriginState, OriginWork, Point, PortRefusal, ProjectedOrderLinks,
-    RecordedDraw, ReplyStatus, WindowLinks, MAX_POINTS, MAX_WINDOW, RECOVERY, WINDOW_LEAD,
+    OriginCounts, OriginHooks, OriginState, OriginWork, PageLinks, PageWindow, Point, PortRefusal,
+    ProjectedOrderLinks, RecordedDraw, ReplyStatus, WindowLinks, MAX_POINTS, MAX_WINDOW, RECOVERY,
+    WINDOW_LEAD,
 };
 
 pub(crate) mod kept_declared;

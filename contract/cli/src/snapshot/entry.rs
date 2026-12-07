@@ -1006,6 +1006,9 @@ fn same_type(a: &TypeExpr, b: &TypeExpr) -> bool {
         (TypeExpr::BoundedList(a, a_max, _), TypeExpr::BoundedList(b, b_max, _)) => {
             a_max == b_max && same_type(a, b)
         }
+        (TypeExpr::Action(a, _), TypeExpr::Action(b, _)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_type(x, y))
+        }
         _ => false,
     }
 }
@@ -1076,6 +1079,7 @@ fn preview(v: &Value, ty: &TypeExpr, file: &File, depth: usize) -> Result<Expr, 
                 .into(),
             span,
         ),
+        TypeExpr::Action(..) => return Err("action props cannot be previewed from JSON".into()),
         TypeExpr::List(inner, _) | TypeExpr::BoundedList(inner, _, _) => {
             let values = v.as_array().ok_or_else(bad)?;
             if let TypeExpr::BoundedList(_, maximum, _) = ty {

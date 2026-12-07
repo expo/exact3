@@ -204,6 +204,8 @@ impl NavSnapshot {
             mix(&s.route.0.to_le_bytes());
             mix(&s.width.to_le_bytes());
             mix(&s.min_width.to_le_bytes());
+            mix(&s.min_pane.to_le_bytes());
+            mix(&s.max_pane.to_le_bytes());
         }
         mix(&(plan.route_windows.len() as u32).to_le_bytes());
         for w in &plan.route_windows {

@@ -591,7 +591,9 @@ impl Session {
                     self.read = Some((self.reads, *limit, work));
                 }
                 CollectionOp::Open { .. } => panic!("{}: no second open", self.at()),
-                CollectionOp::Replace { .. } => panic!("{}: an origin replaces nothing", self.at()),
+                CollectionOp::Replace { .. } | CollectionOp::CommitPage(_) => {
+                    panic!("{}: an origin replaces nothing", self.at())
+                }
             }
         }
         if self.posted.is_none() && self.reply.is_none() {

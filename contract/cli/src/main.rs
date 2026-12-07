@@ -82,6 +82,8 @@ fn usage() -> String {
   contract lean <file.contract> [--components] [--name <ident>] [-o <file.lean>]
   {verify}
   contract vocab [--json] [--all] [<name> …]
+  contract previews <file.contract>
+  contract why <file.contract> <name>
   contract gallery <app> -o <dir>  (<app>: a directory or app.contract; <dir>: a build cache, never the app's tree)
   contract forma check <app> | eval <app> [--mode <axis>=<value>] | ir <app> [-o <forma.json>] | fmt <app> [--check]  (<app>: a directory, app.contract or file.forma; a flag before or after it)")
 }
@@ -125,6 +127,8 @@ fn run() -> ExitCode {
         Some("lean") => lean(&args[1..]),
         Some("verify") => verify::run(&args[1..]),
         Some("vocab") => vocab::run(&args[1..]),
+        Some("previews") => previews_cmd(&args[1..]),
+        Some("why") => why_cmd(&args[1..]),
         Some("gallery") => gallery(&args[1..]),
         Some("forma") => forma::run(&args[1..]),
         // The union of tokens a binding may name follows the design's `exports` (LLP 1121 D7).
@@ -141,6 +145,74 @@ fn run() -> ExitCode {
         }),
         _ => {
             eprintln!("{}", usage());
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// `contract previews <file.contract>`: structured JSON of `preview` declarations.
+fn previews_cmd(args: &[String]) -> ExitCode {
+    const USAGE: &str = "usage: contract previews <file.contract>";
+    match args {
+        [flag] if matches!(flag.as_str(), "--help" | "-h") => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        [path] => match std::fs::read_to_string(path) {
+            Ok(src) => match contract_syntax::parse(&src) {
+                Ok(file) => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&contract::previews_json(&file)).unwrap()
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("contract previews: {path}: {e}");
+                    ExitCode::from(1)
+                }
+            },
+            Err(e) => {
+                eprintln!("contract previews: {path}: {e}");
+                ExitCode::from(1)
+            }
+        },
+        _ => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// `contract why <file.contract> <name>`: structured JSON dependency provenance.
+fn why_cmd(args: &[String]) -> ExitCode {
+    const USAGE: &str = "usage: contract why <file.contract> <name>";
+    match args {
+        [flag] if matches!(flag.as_str(), "--help" | "-h") => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        [path, query] => match std::fs::read_to_string(path) {
+            Ok(src) => match contract_syntax::parse(&src) {
+                Ok(file) => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&contract::why_json(&file, query)).unwrap()
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("contract why: {path}: {e}");
+                    ExitCode::from(1)
+                }
+            },
+            Err(e) => {
+                eprintln!("contract why: {path}: {e}");
+                ExitCode::from(1)
+            }
+        },
+        _ => {
+            eprintln!("{USAGE}");
             ExitCode::from(2)
         }
     }

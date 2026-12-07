@@ -460,6 +460,18 @@ impl Lowering<'_> {
             // A shape with no area renders nothing (SVG 2 §10), as in a browser.
             return;
         }
+        if let Some(ref geom) = geometry {
+            if paint.width > 0.0 && paint.stroke != Paint::None {
+                if let Err(msg) = crate::record::check_dash_budget(geom, &paint.dashes) {
+                    self.refuse(
+                        site,
+                        msg.to_string(),
+                        "Use a larger dash period or fewer dashes (at most 1,000 computed dashes)",
+                    );
+                    return;
+                }
+            }
+        }
         let Some(index) = u16::try_from(self.record.nodes.len()).ok().filter(|&i| i < u16::MAX) else {
             if !self.node_limit_refused {
                 self.node_limit_refused = true;

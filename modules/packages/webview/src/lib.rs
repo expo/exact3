@@ -9,6 +9,8 @@
 //! LLP 1185.003 E1.
 #![forbid(unsafe_code)]
 
+pub mod artifact_jail;
+
 #[cfg(test)]
 mod adapter_tests;
 pub mod native;

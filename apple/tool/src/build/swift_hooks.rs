@@ -56,6 +56,9 @@ pub(super) fn plan_uses_gesture_commits(plan: &exact_plan::Plan) -> bool {
                 | EventKind::Detentrelease
                 | EventKind::Heightrelease
                 | EventKind::Transformrelease
+                | EventKind::Longpress
+                | EventKind::Dblclick
+                | EventKind::Panrelease
         )
     })
 }
@@ -230,6 +233,7 @@ pub(super) struct SwiftHooks {
     pub captured_clock: bool,
     pub canvas: bool,
     pub worlds: bool,
+    pub sdui: bool,
     pub canvas_field_events: bool,
     pub resident: bool,
     pub development: bool,
@@ -390,6 +394,15 @@ impl SwiftHooks {
         if !self.row_recycle {
             out.push_str("typealias RowRecyclePlan = Void\ntypealias RecycledViews = Void\n");
         }
+        if self.sdui {
+            out.push_str("typealias ExactSduiHostRef = ExactSduiSessionBridge\n");
+            out.push_str("@inline(__always) func makeExactSduiBridge(_ sessionId: UInt64, _ envelopeDigest: UInt64, _ viewportHeight: CGFloat) -> ExactSduiSessionBridge {\n");
+            out.push_str("  ExactSduiSessionBridge(sessionId: sessionId, envelopeDigest: envelopeDigest, viewportHeight: viewportHeight)\n");
+            out.push_str("}\n");
+        } else {
+            out.push_str("typealias ExactSduiHostRef = Void\n");
+            out.push_str("@inline(__always) func makeExactSduiBridge(_ sessionId: UInt64, _ envelopeDigest: UInt64, _ viewportHeight: CGFloat) -> ExactSduiHostRef {}\n");
+        }
         out.push_str("extension SessionView {\n");
         let _ = writeln!(
             out,
@@ -442,8 +455,8 @@ impl SwiftHooks {
                 out.push_str("    guard let target = snapshot?.nativeTarget(UInt32(nodeId)), let kind = SceneNativeEvent(rawValue: wire) else { return }\n");
                 out.push_str("    let payload: String\n");
                 out.push_str("    switch wire {\n");
-                out.push_str("    case 9, 10: payload = \"\"\n");
-                out.push_str("    case 11, 12: payload = \"\\(vals[0]),\\(vals[1])\"\n");
+                out.push_str("    case 9, 10, 14, 15: payload = \"\"\n");
+                out.push_str("    case 11, 12, 16: payload = \"\\(vals[0]),\\(vals[1])\"\n");
                 out.push_str("    case 13: payload = \"\\(vals[0]),\\(vals[1]),\\(vals[2]),\\(vals[3]),\\(vals[4]),\\(vals[5])\"\n");
                 out.push_str("    default: return\n");
                 out.push_str("    }\n");
@@ -579,6 +592,18 @@ impl SwiftHooks {
             } else {
                 out.push_str("  @inline(__always) func deliverFieldInput(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ delivered: String, _ capture: FieldCapture) {}\n");
             }
+        }
+        let sdui = self.sdui;
+        let _ = writeln!(
+            out,
+            "  @inline(__always) func hasSduiBridge() -> Bool {{ {sdui} }}"
+        );
+        if self.sdui {
+            out.push_str("  @inline(__always) func attachSduiBridgeIfSelected(_ sessionId: UInt64, _ envelopeDigest: UInt64) -> ExactSduiHostRef {\n");
+            out.push_str("    ExactSduiSessionBridge(sessionId: sessionId, envelopeDigest: envelopeDigest, viewportHeight: bounds.height)\n");
+            out.push_str("  }\n");
+        } else {
+            out.push_str("  @inline(__always) func attachSduiBridgeIfSelected(_ sessionId: UInt64, _ envelopeDigest: UInt64) -> ExactSduiHostRef {}\n");
         }
     }
 
@@ -1043,6 +1068,16 @@ impl SwiftHooks {
         if !self.button {
             out.push_str("  @inline(__always) func resetRecycledButton(_ view: UIView) {}\n");
         }
+        if !self.vectors {
+            out.push_str(
+                "  @inline(__always) func resetRecycledVector(_ id: UInt32, _ view: UIView) {}\n",
+            );
+        }
+        if !self.field {
+            out.push_str(
+                "  @inline(__always) func resetRecycledInput(_ id: UInt32, _ view: UIView) {}\n",
+            );
+        }
     }
 }
 
@@ -1298,5 +1333,26 @@ mod tests {
             super::scene_catalogue(true, false, true, true, true),
             "rust-vectors-native-images"
         );
+    }
+
+    #[test]
+    fn sdui_hooks_are_void_without_surfaces_and_bind_session_bridge_when_selected() {
+        let mut plain = String::new();
+        SwiftHooks::default().emit(&mut plain);
+        assert!(plain.contains("typealias ExactSduiHostRef = Void"));
+        assert!(plain.contains("func hasSduiBridge() -> Bool { false }"));
+        assert!(plain.contains("func attachSduiBridgeIfSelected("));
+        assert!(!plain.contains("ExactSduiSessionBridge"));
+
+        let mut enabled = String::new();
+        SwiftHooks {
+            sdui: true,
+            ..SwiftHooks::default()
+        }
+        .emit(&mut enabled);
+        assert!(enabled.contains("typealias ExactSduiHostRef = ExactSduiSessionBridge"));
+        assert!(enabled.contains("ExactSduiSessionBridge(sessionId: sessionId"));
+        assert!(enabled.contains("viewportHeight: bounds.height"));
+        assert!(enabled.contains("func hasSduiBridge() -> Bool { true }"));
     }
 }

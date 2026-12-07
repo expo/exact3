@@ -160,7 +160,7 @@ impl<D: DataSource> RunnerSelection<D> {
         // Construction boots next, and the boot refuses a plan its request
         // link cannot classify.
         let required = self::origin_or_ordinary!(D, plan);
-        if let Some(source) = required.account {
+        if let Some(source) = required.account.filter(|_| !D::answers_accounts()) {
             let name = plan.str(source);
             return Err(format!(
                 "this host cannot answer `{name}`; select a host with account support"

@@ -14,8 +14,8 @@ mod tests;
 
 pub use closure::{close_templates, session_names};
 pub use policy::{
-    build_document_csp, build_document_csp_with_connect, digest, inline_digest, ChunkCapabilities,
-    CspError,
+    build_document_csp, build_document_csp_v2, build_document_csp_with_connect, digest,
+    inline_digest, ChunkCapabilities, CspError, DocumentCspPolicy,
 };
 pub(crate) use policy::{policies, ImportMap};
 

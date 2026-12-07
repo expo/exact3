@@ -388,6 +388,7 @@ impl<'a, D: StoreDirectory, C> Writer<'a, D, C> {
                 let behind = behind && self.seed != tests::Seed::AheadOfTheOpen;
                 self.replace = Some((work, self.opened || behind))
             }
+            CollectionOp::CommitPage(_) => unreachable!("refused at admission"),
             CollectionOp::Edit(edit) => {
                 self.edit = Some(Pending {
                     capability: work.capability,
@@ -652,7 +653,7 @@ impl<'a, D: StoreDirectory, C> Writer<'a, D, C> {
                     served::Unit::Tended => served::Unit::Tended,
                 }
             }
-            CollectionOp::Edit(_) => unreachable!("answered above"),
+            CollectionOp::Edit(_) | CollectionOp::CommitPage(_) => unreachable!("answered above"),
         }
     }
 
@@ -857,6 +858,9 @@ fn fenced(op: CollectionOp) -> CollectionReply {
         }
         CollectionOp::Read { .. } => CollectionReply::Read(Err(why)),
         CollectionOp::Replace { .. } => CollectionReply::Replaced(Err(ReplaceRefusal::Port(why))),
+        CollectionOp::CommitPage(_) => CollectionReply::Paged(Box::new(Err(
+            exact_collection_door::PageRefused::Replace(ReplaceRefusal::Port(why)),
+        ))),
     }
 }
 

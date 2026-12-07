@@ -157,8 +157,8 @@ pub(crate) fn conforms_spelled(plan: &Plan, ty: TypesId, v: &Value) -> bool {
 }
 
 mod fields;
-pub(crate) use fields::select_mapped;
 pub use fields::MappedFieldFailure;
+pub(crate) use fields::{select_mapped, select_mapped_by};
 
 #[cfg(all(test, debug_assertions))]
 mod tests;

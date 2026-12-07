@@ -555,3 +555,446 @@ component BadPending
         );
     }
 }
+
+#[test]
+fn multiline_route_clauses_detents_and_resizable_split_bounds_1212_002() {
+    let ok_src = r#"
+routes nav
+  folders "/" split FoldersList
+    width=240
+    minWidth=600
+    minPane=180
+    maxPane=420
+    empty=NoFolder
+    folder "/folders/:fid: uint" split NotesList
+      ?edit: bool = false
+      width=300
+      minWidth=960
+      minPane=220
+      maxPane=480
+      empty=NoNote
+      note "/folders/:fid: uint/notes/:id: uint" NoteDetail
+        ?tab: string = "body"
+        when ready else redirect folders
+        window=reuse
+    compose "/compose" modal Compose
+      detents="medium large"
+      window=new
+  notfound NotFound
+
+component App
+  state ready = true
+  view
+    main navigationKey=`${top(nav).id}`
+      outlet
+
+component FoldersList
+  view
+    text "Folders"
+
+component NotesList
+  props
+    fid: number
+    edit: bool
+  view
+    text `Folder ${fid}`
+
+component NoteDetail
+  props
+    fid: number
+    id: number
+    tab: string
+  view
+    text `Note ${fid}/${id}/${tab}`
+
+component Compose
+  view
+    text "Compose"
+
+component NoFolder
+  view
+    text "Select a folder"
+
+component NoNote
+  view
+    text "Select a note"
+
+component NotFound
+  props
+    url: string
+  view
+    text url
+"#;
+    let plan =
+        contract::compile(ok_src).expect("multiline route clauses + minPane/maxPane compile");
+    let decoded = exact_plan::Plan::decode(&plan.encode()).expect("plan wire round-trip");
+    assert_eq!(decoded.route_splits.len(), 2);
+    assert_eq!(
+        (
+            decoded.route_splits[0].width,
+            decoded.route_splits[0].min_width,
+            decoded.route_splits[0].min_pane,
+            decoded.route_splits[0].max_pane
+        ),
+        (240, 600, 180, 420)
+    );
+    assert_eq!(
+        (
+            decoded.route_splits[1].width,
+            decoded.route_splits[1].min_width,
+            decoded.route_splits[1].min_pane,
+            decoded.route_splits[1].max_pane
+        ),
+        (300, 960, 220, 480)
+    );
+
+    let bad_cases: &[(&str, &str)] = &[
+        (
+            "syntax-route-clause-order",
+            r#"
+routes nav
+  folders "/" split FoldersList
+    note "/notes/:id" Note
+    width=240
+component App
+  view
+    outlet
+component FoldersList
+  view
+    text "Folders"
+component Note
+  props
+    id: string
+  view
+    text id
+"#,
+        ),
+        (
+            "syntax-route-clause-order",
+            r#"
+routes nav
+  folders "/" FoldersList
+    note "/notes/:id" Note
+    ?edit: bool = false
+component App
+  view
+    outlet
+component FoldersList
+  view
+    text "Folders"
+component Note
+  props
+    id: string
+  view
+    text id
+"#,
+        ),
+        (
+            "syntax-route-presentation",
+            r#"
+routes nav
+  home "/" Home
+    sheet "/s" modal fullscreen Sheet
+component App
+  view
+    outlet
+component Home
+  view
+    text "Home"
+component Sheet
+  view
+    text "Sheet"
+"#,
+        ),
+        (
+            "route-detents",
+            r#"
+routes nav
+  home "/" Home detents="medium"
+component App
+  view
+    outlet
+component Home
+  view
+    text "Home"
+"#,
+        ),
+        (
+            "route-detents",
+            r#"
+routes nav
+  home "/" Home
+    sheet "/s" modal Sheet detents="bogus"
+component App
+  view
+    outlet
+component Home
+  view
+    text "Home"
+component Sheet
+  view
+    text "Sheet"
+"#,
+        ),
+        (
+            "route-split-field",
+            r#"
+routes nav
+  home "/" split Home minPane=180
+    child "/c" Child
+component App
+  view
+    outlet
+component Home
+  view
+    text "Home"
+component Child
+  view
+    text "Child"
+"#,
+        ),
+        (
+            "route-split-width",
+            r#"
+routes nav
+  home "/" split Home width=240 minPane=300 maxPane=250
+    child "/c" Child
+component App
+  view
+    outlet
+component Home
+  view
+    text "Home"
+component Child
+  view
+    text "Child"
+"#,
+        ),
+        (
+            "route-split-width",
+            r#"
+routes nav
+  home "/" split Home width=160 minPane=180 maxPane=400
+    child "/c" Child
+component App
+  view
+    outlet
+component Home
+  view
+    text "Home"
+component Child
+  view
+    text "Child"
+"#,
+        ),
+        (
+            "route-split-width",
+            r#"
+routes nav
+  folders "/" split Folders width=240 minWidth=600 minPane=200 maxPane=400
+    folder "/f/:id" split Folder width=300 minWidth=450 minPane=250 maxPane=400
+      note "/f/:id/n/:nid" Note
+component App
+  view
+    outlet
+component Folders
+  view
+    text "Folders"
+component Folder
+  props
+    id: string
+  view
+    text id
+component Note
+  props
+    id: string
+    nid: string
+  view
+    text nid
+"#,
+        ),
+    ];
+
+    for (expected_id, src) in bad_cases {
+        let err = contract::compile(src).expect_err(&format!("expected refusal {expected_id}"));
+        let text = format!("{err:?}");
+        assert!(
+            text.contains(expected_id),
+            "expected error `{expected_id}`, got: {text}"
+        );
+    }
+}
+
+#[test]
+fn link_href_validation_link_window_lowering_and_open_window_activation_warning_1212_002() {
+    // Valid: routes, static redirect, external URL template, fragment template, and `link window=`.
+    let ok_src = r#"
+routes nav
+  home "/" Home
+    note "/notes/:id: uint" Note window=reuse
+  redirect "/old" -> home status=301
+  notfound NotFound
+
+component App
+  state id = 7
+  state draft = "sec"
+  view
+    main navigationKey=`${top(nav).id}`
+      outlet
+
+component Home
+  state id = 7
+  state draft = "sec"
+  view
+    column
+      link href="/notes/7" window="reuse"
+        text "Reuse Note"
+      link href="/notes/7" window="auto"
+        text "Auto Note"
+      link href="/notes/7" window="new"
+        text "New Note"
+      link href="/old"
+        text "Old Redirect"
+      link href=`https://example.com/${id}` target="_blank"
+        text "External"
+      link href=`/notes/7#${draft}`
+        text "Fragment"
+
+component Note
+  props
+    id: number
+  view
+    text `Note ${id}`
+
+component NotFound
+  props
+    url: string
+  view
+    text url
+"#;
+    let plan = contract::compile(ok_src).expect("valid links and link window= compile cleanly");
+    let targets: Vec<&str> = plan
+        .bindings
+        .iter()
+        .filter(|b| {
+            b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel::PropId::Target as u16
+        })
+        .filter_map(|b| {
+            let mut ops = exact_runner::vm::instructions(plan.code(b.expr));
+            let first = ops.next()?.ok()?;
+            (first.op == exact_plan::Opcode::Str)
+                .then(|| plan.str(exact_plan::StrId(first.args[0] as u32)))
+        })
+        .collect();
+    assert!(targets.contains(&"_exact_reuse"), "got {targets:?}");
+    assert!(targets.contains(&"_exact_auto"), "got {targets:?}");
+    assert!(targets.contains(&"_exact_new"), "got {targets:?}");
+    assert!(targets.contains(&"_blank"), "got {targets:?}");
+
+    // Refusals (W1):
+    let bad_cases: &[(&str, &str)] = &[
+        (
+            "type-link-href",
+            r#"
+routes nav
+  home "/" Home
+component App
+  view
+    link href="/missing"
+      text "Bad"
+component Home
+  view
+    text "Home"
+"#,
+        ),
+        (
+            "route-template",
+            r#"
+routes nav
+  home "/" Home
+    note "/notes/:id" Note
+component App
+  state id = "7"
+  view
+    link href=`/notes/${id}`
+      text "Bad template"
+component Home
+  view
+    text "Home"
+component Note
+  props
+    id: string
+  view
+    text id
+"#,
+        ),
+        (
+            "type-link-window",
+            r#"
+routes nav
+  home "/" Home
+component App
+  view
+    link href="/" target="_blank" window="reuse"
+      text "Conflict"
+component Home
+  view
+    text "Home"
+"#,
+        ),
+        (
+            "lower-attr-value",
+            r#"
+routes nav
+  home "/" Home
+component App
+  view
+    link href="/" target="_exact_reuse"
+      text "Reserved target"
+component Home
+  view
+    text "Home"
+"#,
+        ),
+    ];
+    for (expected_id, src) in bad_cases {
+        let err = contract::compile(src).expect_err(&format!("expected refusal {expected_id}"));
+        let text = format!("{err:?}");
+        assert!(
+            text.contains(expected_id),
+            "expected error `{expected_id}`, got: {text}"
+        );
+    }
+
+    // Warning (W1): `openWindow` inside a timer task emits `warn-open-window-activation`.
+    let timer_src = r#"
+routes nav
+  home "/" Home
+  other "/other" Other
+
+component App
+  task pop mount
+    after(500, doPop)
+  action doPop
+    openWindow(path("other"))
+  view
+    outlet
+
+component Home
+  view
+    text "Home"
+
+component Other
+  view
+    text "Other"
+"#;
+    let parsed = contract_syntax::parse(timer_src).expect("parse timer app");
+    let checked = contract_types::check(&parsed, |_| false).expect("typecheck timer app");
+    let warnings = contract_lower::warnings(&checked);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.id == "warn-open-window-activation"),
+        "expected warn-open-window-activation, got: {warnings:?}"
+    );
+}

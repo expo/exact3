@@ -56,6 +56,8 @@ impl SlotKind {
     /// Validate a collection operation and identify its slot.
     pub fn collection(op: &CollectionOp) -> Result<Self, Refused> {
         match op {
+            // A paged collection's pages go to its paged writer, never a flat one.
+            CollectionOp::CommitPage(_) => Err(Refused::MigrationRequired),
             CollectionOp::Read { limit, .. } if *limit > crate::READ_LIMIT => {
                 Err(Refused::ReadLimit(*limit))
             }
@@ -68,7 +70,7 @@ impl From<CollectionKind> for SlotKind {
     fn from(kind: CollectionKind) -> Self {
         match kind {
             CollectionKind::Open => Self::Open,
-            CollectionKind::Edit | CollectionKind::Replace => Self::Edit,
+            CollectionKind::Edit | CollectionKind::Replace | CollectionKind::Page => Self::Edit,
             CollectionKind::Read => Self::Read,
         }
     }
@@ -205,6 +207,9 @@ pub struct Worker<C, W = Posted<C>> {
     inbox: Arc<Inbox<W>>,
     thread: Option<JoinHandle<()>>,
     poster: Box<Poster<W>>,
+    /// Validates work and names its slot: [`ServedWork::kind`], or the paged writer's,
+    /// which also takes a page.
+    pub(crate) admit: fn(&W) -> Result<SlotKind, Refused>,
     marker: PhantomData<fn(C)>,
 }
 
@@ -403,18 +408,25 @@ impl<C: Send + 'static> Worker<C> {
                 };
                 run.serve(Writer::launch(directory(), path, partition));
             },
-            move |report| {
-                reply(match report {
-                    ServedReport::Launched(outcome) => Report::Launched(outcome),
-                    ServedReport::Answered(answer) => Report::Answered(answer),
-                })
-                .map_err(|report| match report {
-                    Report::Launched(outcome) => ServedReport::Launched(outcome),
-                    Report::Answered(answer) => ServedReport::Answered(answer),
-                })
-            },
+            reporting(reply),
             wake,
         )
+    }
+}
+
+/// The device reply closure as the served worker calls it.
+pub(crate) fn reporting<C: Send + 'static>(
+    reply: impl Fn(Report<C>) -> Result<(), Report<C>> + Send + Sync + 'static,
+) -> impl Fn(Message<Posted<C>>) -> Result<(), Message<Posted<C>>> + Send + Sync + 'static {
+    move |report| {
+        reply(match report {
+            ServedReport::Launched(outcome) => Report::Launched(outcome),
+            ServedReport::Answered(answer) => Report::Answered(answer),
+        })
+        .map_err(|report| match report {
+            Report::Launched(outcome) => ServedReport::Launched(outcome),
+            Report::Answered(answer) => ServedReport::Answered(answer),
+        })
     }
 }
 
@@ -481,6 +493,7 @@ impl<C, W: ServedWork> Worker<C, W> {
             poster: Box::new(move |inbox, state, read: W| {
                 inbox.report(state, ServedReport::Answered(read.replace_read()), &owner);
             }),
+            admit: W::kind,
             marker: PhantomData,
         })
     }
@@ -489,7 +502,7 @@ impl<C, W: ServedWork> Worker<C, W> {
     /// back with the reason if it is invalid, admission is closed or its slot is full.
     pub fn post(&self, work: W) -> Result<(), PostRefused<W>> {
         let mut state = self.inbox.lock();
-        let why = match work.kind() {
+        let why = match (self.admit)(&work) {
             Err(why) => why,
             Ok(_) if !state.admitting => Refused::Ended,
             Ok(kind) => match (kind, state.slot(kind)) {

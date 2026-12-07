@@ -1157,6 +1157,24 @@ impl<'a> Lowerer<'a> {
             "atoms" => return self.bind_atoms(a, scope, locals, bindings),
             "atomFaces" => return self.bind_atom_faces(a, scope, locals, bindings),
             "keep-mounted" => return self.bind_keep_mounted(a, scope, locals, bindings),
+            "window" if tag == "link" => {
+                let sentinel = match &a.value {
+                    Expr::Str(s, _) if s == "auto" => "_exact_auto",
+                    Expr::Str(s, _) if s == "reuse" => "_exact_reuse",
+                    Expr::Str(s, _) if s == "new" => "_exact_new",
+                    _ => {
+                        return err(
+                            "lower-attr-value",
+                            "`window` on `link` accepts \"auto\", \"reuse\", or \"new\"",
+                            a.span,
+                        );
+                    }
+                };
+                let (code, _) =
+                    self.typed_code(&Expr::Str(sentinel.into(), a.span), scope, locals)?;
+                bindings.push(prop_row(exact_kernel::PropId::Target, code, a.written));
+                return Ok(());
+            }
             _ => {}
         }
         let Some(mut target) = tags::attr_valued(&a.name, &a.value) else {

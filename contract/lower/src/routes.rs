@@ -242,7 +242,26 @@ impl Lowerer<'_> {
                         _ => None,
                     })
                     .unwrap_or(600);
-                self.b.route_split(id, width, min_width);
+                let min_pane = row
+                    .fields
+                    .iter()
+                    .find(|f| f.name == "minPane")
+                    .and_then(|f| match f.value {
+                        Expr::Number(n, _) => Some(n as u32),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                let max_pane = row
+                    .fields
+                    .iter()
+                    .find(|f| f.name == "maxPane")
+                    .and_then(|f| match f.value {
+                        Expr::Number(n, _) => Some(n as u32),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                self.b
+                    .route_split_bounds(id, width, min_width, min_pane, max_pane);
             }
             if let Some(policy) = row
                 .fields
@@ -536,11 +555,11 @@ fn route_policy(
                 paint = PaintPolicy::Boot;
                 continue;
             }
-            // Checked by types (`pages=`, `width=`, `minWidth=`, `empty=`, `window=`),
-            // `scroll=`, or `declare_routes` (`detents=`).
+            // Checked by types (`pages=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`,
+            // `empty=`, `pending=`, `window=`, `detents=`) or `scroll=`.
             (
-                "pages" | "scroll" | "detents" | "width" | "minWidth" | "empty" | "pending"
-                | "window",
+                "pages" | "scroll" | "detents" | "width" | "minWidth" | "minPane" | "maxPane"
+                | "empty" | "pending" | "window",
                 _,
             ) => {
                 continue;
@@ -549,7 +568,7 @@ fn route_policy(
             ("activate", _) => "`activate` is a word: idle, never or interaction".to_owned(),
             ("paint", _) => "`paint` is a word: settled or boot".to_owned(),
             (other, _) => format!(
-                "a route has no field `{other}`: it takes `render=`, `activate=`, `paint=` and `pages=`"
+                "a route has no field `{other}`: it takes `render=`, `activate=`, `paint=`, `pages=`, `scroll=`, `detents=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`, `empty=`, `pending=`, or `window=`"
             ),
         };
         return err(

@@ -31,6 +31,14 @@ impl<A: Application> DataSource for OriginSource<A> {
         A::numbered_subscriptions()
     }
 
+    fn answers_accounts() -> bool {
+        A::answers_accounts()
+    }
+
+    fn header_secret(&self, store: &Store, name: &str) -> Option<String> {
+        self.application.header_secret(store, name)
+    }
+
     forward_application! {
         fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError>;
         fn prepare_snapshot(

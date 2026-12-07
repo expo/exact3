@@ -4,6 +4,7 @@ use std::{env, fs, path::PathBuf};
 mod selection_cases;
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_sdui)");
     let source = "../../apps/hello/app.contract";
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
     println!("cargo:rerun-if-changed={source}");
@@ -152,6 +153,7 @@ fn sides_visit() -> String {
             Some("native") => "#[cfg(exact_native)] ".into(),
             Some("admission") => "#[cfg(exact_scene_admission)] ".into(),
             Some("vectors") => "#[cfg(exact_vectors)] ".into(),
+            Some("sdui") => "#[cfg(any(not(target_os = \"android\"), exact_sdui))] ".into(),
             Some(other) => panic!("map the scene feature {other} to its selection"),
         };
         fields += &format!("{cfg}{rows},\n");

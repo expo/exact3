@@ -22,6 +22,8 @@ pub enum CollectionKind {
     Edit,
     Read,
     Replace,
+    /// One page of a paged served collection's load.
+    Page,
 }
 
 /// One operation on the origin port.
@@ -41,6 +43,48 @@ pub enum CollectionOp {
     Replace {
         rows: Vec<exact_collection_api::Row>,
     },
+    /// Commit one page of a paged served collection's load in one strict commit, with
+    /// its continuation; boxed so the other operations stay their size.
+    CommitPage(Box<PageCommit>),
+}
+
+/// One page of a load: page 1 names no load until the store answers its load ID, and a
+/// page that is not the last carries the opaque token of the next.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageCommit {
+    pub load_id: Option<u64>,
+    pub page: u32,
+    pub final_page: bool,
+    pub rows: Vec<exact_collection_api::Row>,
+    pub next_token: Option<String>,
+}
+
+/// A committed page: the source's head after its commit and the load it belongs to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageAck {
+    pub head: OriginHead,
+    pub load_id: u64,
+    pub page: u32,
+    pub final_page: bool,
+}
+
+/// Why a page was refused. Nothing of it was committed, and every row the collection held
+/// before it, of an earlier page or an earlier load, is as it was.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PageRefused {
+    /// The port or the store refused, as for a replace.
+    Replace(ReplaceRefusal),
+    /// A retry of a committed page carried other rows.
+    DifferentRows,
+}
+
+impl std::fmt::Display for PageRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Replace(why) => why.fmt(f),
+            Self::DifferentRows => f.write_str("retry with the committed page rows"),
+        }
+    }
 }
 
 impl CollectionOp {
@@ -51,6 +95,7 @@ impl CollectionOp {
             Self::Edit(_) => CollectionKind::Edit,
             Self::Read { .. } => CollectionKind::Read,
             Self::Replace { .. } => CollectionKind::Replace,
+            Self::CommitPage(_) => CollectionKind::Page,
         }
     }
 }
@@ -93,6 +138,8 @@ pub enum CollectionReply {
     Read(Result<OriginWindow, OriginRefusal>),
     /// The source's head after the replace commit; it names no operation.
     Replaced(Result<OriginHead, ReplaceRefusal>),
+    /// A page's commit, or why it was refused; boxed so the other answers stay their size.
+    Paged(Box<Result<PageAck, PageRefused>>),
 }
 
 impl CollectionReply {
@@ -103,6 +150,7 @@ impl CollectionReply {
             Self::Edited(_) => CollectionKind::Edit,
             Self::Read(_) => CollectionKind::Read,
             Self::Replaced(_) => CollectionKind::Replace,
+            Self::Paged(_) => CollectionKind::Page,
         }
     }
 }

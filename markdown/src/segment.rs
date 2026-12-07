@@ -90,6 +90,25 @@ pub enum Segment<'a> {
         /// The rows; the first is the header.
         rows: Vec<Vec<&'a str>>,
     },
+    /// A fenced code block split out by [`segments_with_fences`].
+    Fence {
+        /// The fence info string (language tag).
+        lang: &'a str,
+        /// The fenced body text.
+        body: &'a str,
+        /// Whether a matching closing fence has arrived in the stream.
+        closed: bool,
+    },
+    /// An embedded streamed widget fence (`widget`, `x3wd`, `exact-widget`, `exact-chart`,
+    /// `exact-math`, or `exact-diagram`), split mid-stream from surrounding prose.
+    Widget {
+        /// The widget fence tag (`x3wd`, `exact-widget`, `exact-chart`, etc.).
+        kind: &'a str,
+        /// The streamed widget body (partial JSONL or descriptor lines when `closed == false`).
+        body: &'a str,
+        /// Whether the closing fence has arrived.
+        closed: bool,
+    },
 }
 
 /// What a paragraph that is one figure says: (caption, target, image syntax).
@@ -286,10 +305,27 @@ fn cells(line: &str) -> Vec<&str> {
     out
 }
 
-/// Cuts `source` at block boundaries. Images, embeds and tables are their own
-/// segments; text between them is one segment, or several of at most `limit`
+fn is_widget_fence_lang(lang: &str) -> bool {
+    let token = lang.split_whitespace().next().unwrap_or("");
+    matches!(
+        token.to_ascii_lowercase().as_str(),
+        "widget" | "x3wd" | "exact-widget" | "exact-chart" | "exact-math" | "exact-diagram"
+    )
+}
+
+/// Cuts `source` at block boundaries. Images, embeds, tables, and streamed widget fences
+/// are their own segments; text between them is one segment, or several of at most `limit`
 /// bytes where a block boundary allows it (zero is no limit).
 pub fn segments<'a>(source: &'a str, limit: usize) -> Vec<Segment<'a>> {
+    segments_inner(source, limit, false)
+}
+
+/// Like [`segments`], and also splits non-widget fenced code blocks into [`Segment::Fence`].
+pub fn segments_with_fences<'a>(source: &'a str, limit: usize) -> Vec<Segment<'a>> {
+    segments_inner(source, limit, true)
+}
+
+fn segments_inner<'a>(source: &'a str, limit: usize, split_fences: bool) -> Vec<Segment<'a>> {
     let analysis = analyze(source, None);
     let mut out = Vec::new();
     let mut text: Option<std::ops::Range<usize>> = None;
@@ -298,7 +334,48 @@ pub fn segments<'a>(source: &'a str, limit: usize) -> Vec<Segment<'a>> {
             out.push(Segment::Text(&source[range]));
         }
     };
-    for block in &analysis.blocks {
+    let blocks = &analysis.blocks;
+    let mut idx = 0usize;
+    while idx < blocks.len() {
+        let block = &blocks[idx];
+        // Handle fenced widget blocks (always) and generic fenced blocks (when `split_fences`).
+        if block.kind == BlockKind::Fence && block.group.start == block.range.start {
+            let open_line = &source[block.range.clone()];
+            let info = open_line
+                .trim_start_matches(' ')
+                .trim_start_matches(['`', '~'])
+                .trim();
+            let widget = is_widget_fence_lang(info);
+            if widget || split_fences {
+                flush(&mut text, &mut out);
+                let mut body: &'a str = "";
+                let mut closed = false;
+                let mut j = idx + 1;
+                while j < blocks.len() && blocks[j].group == block.group {
+                    match blocks[j].kind {
+                        BlockKind::Code => body = &source[blocks[j].range.clone()],
+                        BlockKind::Fence => closed = true,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if widget {
+                    out.push(Segment::Widget {
+                        kind: info.split_whitespace().next().unwrap_or(info),
+                        body,
+                        closed,
+                    });
+                } else {
+                    out.push(Segment::Fence {
+                        lang: info,
+                        body,
+                        closed,
+                    });
+                }
+                idx = j;
+                continue;
+            }
+        }
         let line = block.content.first().map(|r| source[r.clone()].trim());
         let alone = match (&block.kind, line) {
             (BlockKind::Embed, Some(line)) => figure(line).and_then(|(caption, target, _)| {
@@ -324,6 +401,7 @@ pub fn segments<'a>(source: &'a str, limit: usize) -> Vec<Segment<'a>> {
         if let Some(segment) = alone {
             flush(&mut text, &mut out);
             out.push(segment);
+            idx += 1;
             continue;
         }
         // A fenced block is never cut: only its opening fence may start a segment.
@@ -338,6 +416,7 @@ pub fn segments<'a>(source: &'a str, limit: usize) -> Vec<Segment<'a>> {
                 text = Some(block.range.clone());
             }
         }
+        idx += 1;
     }
     flush(&mut text, &mut out);
     out

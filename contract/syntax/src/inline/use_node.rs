@@ -127,6 +127,55 @@ pub(super) fn inline_use(
     Ok(body)
 }
 
+#[cold]
+#[inline(never)]
+fn refuse_missing_props(c: &Component, args: &[Attr], span: crate::Span, ctx: &mut Ctx<'_>) {
+    let effective: Vec<Attr> = args
+        .iter()
+        .cloned()
+        .chain(c.props.iter().filter_map(|p| {
+            if args.iter().any(|a| a.name == p.name) {
+                return None;
+            }
+            ctx.file.prop_default(&c.name, &p.name).map(|def| Attr {
+                name: p.name.clone(),
+                value: def.clone(),
+                span: p.span,
+                written: false,
+            })
+        }))
+        .collect();
+    ctx.refuse(
+        "syntax-missing-prop",
+        c.missing_props_message(&effective),
+        span,
+    );
+}
+
+#[inline(never)]
+fn split_slot_children(children: &[Node]) -> (Vec<Node>, BTreeMap<String, Vec<Node>>) {
+    let mut default_nodes = Vec::new();
+    let mut named: BTreeMap<String, Vec<Node>> = BTreeMap::new();
+    for ch in children {
+        if let Node::Element {
+            tag,
+            children: sec_children,
+            ..
+        } = ch
+        {
+            if let Some(slot_name) = tag.strip_prefix(crate::ast::SECTION_TAG_PREFIX) {
+                named
+                    .entry(slot_name.to_string())
+                    .or_default()
+                    .extend(sec_children.iter().cloned());
+                continue;
+            }
+        }
+        default_nodes.push(ch.clone());
+    }
+    (default_nodes, named)
+}
+
 /// Check a use, lift the callee's declarations into the root, and rename
 /// its view apart: `None` when the use is refused.
 #[inline(never)]
@@ -170,19 +219,21 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         return None;
     }
     let mut child_subst: BTreeMap<String, Expr> = BTreeMap::new();
-    if c.props
-        .iter()
-        .any(|p| !args.iter().any(|a| a.name == p.name))
-    {
-        ctx.refuse("syntax-missing-prop", c.missing_props_message(args), *span);
+    if c.props.iter().any(|p| {
+        !args.iter().any(|a| a.name == p.name) && ctx.file.prop_default(&c.name, &p.name).is_none()
+    }) {
+        refuse_missing_props(c, args, *span, ctx);
     }
     for p in &c.props {
-        let Some(a) = args.iter().find(|a| a.name == p.name) else {
+        let value = if let Some(a) = args.iter().find(|a| a.name == p.name) {
+            // The argument is an expression in the parent's scope: substitute the parent's own substitutions first.
+            subst_expr(&a.value, subst)
+        } else if let Some(def) = ctx.file.prop_default(&c.name, &p.name) {
+            def.clone()
+        } else {
             child_subst.insert(p.name.clone(), absent(*span));
             continue;
         };
-        // The argument is an expression in the parent's scope: substitute the parent's own substitutions first.
-        let value = subst_expr(&a.value, subst);
         // A `none` or `[]` in it is typed by the prop's declaration,
         // not left `?` for the child's reads to trip on.
         let value = match &p.ty {
@@ -634,10 +685,12 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         );
     }
     // The fill is the use site's: inlined in this scope, at each
-    // `children` node of the child's view that renders it.
+    // `children` node (or named `@slot` placeholder) of the child's view.
     let fill = (c.slot && !ctx.discarded_slots.contains(name)).then(|| {
+        let (default_nodes, named) = split_slot_children(children);
         Rc::new(Fill {
-            nodes: children.clone(),
+            nodes: default_nodes,
+            named,
             subst: subst.map().clone(),
             value_only: subst.value_only.clone(),
             provides: ctx.provides.clone(),
@@ -846,6 +899,9 @@ fn renders_fill(nodes: &[Node], rendered: &BTreeSet<String>) -> bool {
     while let Some(node) = pending.pop() {
         match node {
             Node::Children { .. } => return true,
+            Node::Element { tag, .. } if tag.starts_with(crate::ast::SLOT_PLACEHOLDER_PREFIX) => {
+                return true;
+            }
             Node::Element { children, .. } => pending.extend(children),
             Node::When {
                 then, otherwise, ..

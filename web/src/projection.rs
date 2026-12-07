@@ -351,9 +351,9 @@ pub(crate) fn project_plan<'p>(
         && !census.defer_cover
         && plan.router.is_some()
         && crate::routes::joined(plan);
-    let split = census.fragment.is_none() && crate::routes::split::selected(plan);
+    let split = crate::routes::split::active(plan, census);
     if split {
-        page.split_style = crate::routes::split::style(plan);
+        page.split_style = crate::routes::split::style_for(plan, census.embed.is_some());
         page.covered = true;
     }
     let row_markup = census.row_markup.clone();
@@ -994,14 +994,29 @@ fn emit_checked(
                     } else {
                         None
                     };
+                    let decl_info = if *split && !plan.route_splits.is_empty() {
+                        value.as_str().and_then(|k| {
+                            crate::routes::split::cold_decl_split_info(plan, runner, k)
+                        })
+                    } else {
+                        None
+                    };
+                    let decl_list = decl_info.and_then(|(spec, _)| spec);
                     if *split && crate::routes::split::pane(plan, site.0 as usize) {
                         attrs.push_str(if covered {
                             " data-route-top=\"false\""
                         } else {
                             " data-route-top=\"true\""
                         });
-                        if let Some(width) = list {
+                        if let Some((w, min_w)) = decl_list {
+                            attrs.push_str(&format!(
+                                " data-route-list=\"{w}\" data-route-min=\"{min_w}\""
+                            ));
+                        } else if let Some(width) = list {
                             attrs.push_str(&format!(" data-route-list=\"{width}\""));
+                        }
+                        if let Some((_, col)) = decl_info {
+                            attrs.push_str(&format!(" data-route-col=\"{col}\""));
                         }
                         if crate::routes::split::modal(plan, site.0 as usize) {
                             attrs.push_str(" data-route-modal");
@@ -1010,7 +1025,9 @@ fn emit_checked(
                     if covered {
                         page.covered = true;
                         collect_links = false;
-                        if list.is_none() || crate::routes::split::cold_modal(plan, &node, runner) {
+                        if (list.is_none() && decl_list.is_none())
+                            || crate::routes::split::cold_modal(plan, &node, runner)
+                        {
                             if !*split && list.is_none() {
                                 attrs.push_str(" data-route-pane");
                             }
@@ -1039,7 +1056,13 @@ fn emit_checked(
                     attrs.push_str(" data-route-split-empty=\"\"");
                 }
                 id if *split && crate::routes::split::owns_property(plan, site.0 as usize, id) => {}
-                PropId::SemanticTag => {}
+                PropId::SemanticTag => {
+                    if value.as_str() == Some("remote-surface") {
+                        attrs.push_str(" data-exact-surface=\"remote\"");
+                    } else if value.as_str() == Some("widget-surface") {
+                        attrs.push_str(" data-exact-surface=\"widget\"");
+                    }
+                }
                 PropId::NavigationBack if value.as_str() == Some("") => {}
                 PropId::Href if namespace == nodes::HTML => {
                     if tag != "a" {
@@ -1071,6 +1094,54 @@ fn emit_checked(
                     }
                     if collect_links {
                         region_link = Some(href);
+                    }
+                }
+                PropId::Target if tag == "a" && namespace == nodes::HTML => {
+                    let raw = value.as_str().unwrap_or("");
+                    let win_mode = props::exact_link_window(raw);
+                    let needs_noopener = win_mode.is_some() || raw.eq_ignore_ascii_case("_blank");
+                    if let Some(mode) = win_mode {
+                        attrs.push_str(&format!(" target=\"_blank\" data-route-window=\"{mode}\""));
+                    } else {
+                        let attr = props::attribute_at(
+                            plan,
+                            runner,
+                            node,
+                            id,
+                            value,
+                            (tag, namespace),
+                            ids,
+                        )
+                        .map_err(|e| {
+                            unsupported(format!("Node {} needs {e}", site.0)).range(range.clone())
+                        })?;
+                        attrs.push_str(&attr);
+                    }
+                    if needs_noopener && node.props.str(PropId::Rel).is_none() {
+                        attrs.push_str(" rel=\"noopener\"");
+                    }
+                }
+                PropId::Rel if tag == "a" && namespace == nodes::HTML => {
+                    let needs_noopener = node.props.str(PropId::Target).is_some_and(|t| {
+                        t.eq_ignore_ascii_case("_blank") || props::exact_link_window(t).is_some()
+                    });
+                    if needs_noopener {
+                        let merged = props::merge_noopener(value.as_str());
+                        attrs.push_str(&format!(" rel=\"{}\"", escape(&merged)));
+                    } else {
+                        let attr = props::attribute_at(
+                            plan,
+                            runner,
+                            node,
+                            id,
+                            value,
+                            (tag, namespace),
+                            ids,
+                        )
+                        .map_err(|e| {
+                            unsupported(format!("Node {} needs {e}", site.0)).range(range.clone())
+                        })?;
+                        attrs.push_str(&attr);
                     }
                 }
                 PropId::AccessibilityRole

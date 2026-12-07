@@ -14,7 +14,13 @@ pub fn main() {
                             toolchain: &revision,
                             previous: options.previous.as_deref(),
                         };
-                        if options.agent_manifest {
+                        if let Some(embed) = &options.embed {
+                            exact_static_web::build_recorded_embed(
+                                &options.build,
+                                embed,
+                                Some(&recording),
+                            )
+                        } else if options.agent_manifest {
                             exact_static_web::build_recorded_with_agent_manifest(
                                 &options.build,
                                 Some(&recording),
@@ -56,6 +62,7 @@ pub(super) struct Options {
     build: exact_static_web::Build,
     previous: Option<PathBuf>,
     agent_manifest: bool,
+    embed: Option<exact_static_web::EmbedBuild>,
 }
 
 pub(super) fn parse(args: &[String]) -> Result<Options, String> {
@@ -72,13 +79,17 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
     let mut development = false;
     let mut json = false;
     let mut agent_manifest = false;
+    let mut embed_flag = false;
+    let mut history: Option<String> = None;
+    let mut element: Option<String> = None;
     let mut i = 2;
     while i < args.len() {
         match args[i].as_str() {
             "--dev" if !development => development = true,
             "--json" if !json => json = true,
             "--agent-manifest" if !agent_manifest => agent_manifest = true,
-            flag @ ("--out" | "--fragment" | "--previous") => {
+            "--embed" if !embed_flag => embed_flag = true,
+            flag @ ("--out" | "--fragment" | "--previous" | "--history" | "--element") => {
                 i += 1;
                 let value = args
                     .get(i)
@@ -87,7 +98,9 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
                 let slot = match flag {
                     "--out" => &mut out,
                     "--fragment" => &mut fragment,
-                    _ => &mut previous,
+                    "--previous" => &mut previous,
+                    "--history" => &mut history,
+                    _ => &mut element,
                 };
                 if slot.replace(value.clone()).is_some() {
                     return Err(format!("{flag} is repeated"));
@@ -100,6 +113,46 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
     if agent_manifest && fragment.is_some() {
         return Err("--agent-manifest cannot be combined with --fragment".into());
     }
+    if embed_flag && fragment.is_some() {
+        return Err("--embed cannot be combined with --fragment".into());
+    }
+    if embed_flag && agent_manifest {
+        return Err("--embed cannot be combined with --agent-manifest".into());
+    }
+    if element.is_some() && !embed_flag {
+        return Err("--element requires --embed".into());
+    }
+    let history_mode = match history.as_deref() {
+        None => {
+            if embed_flag {
+                exact_static_web::route_embed::HistoryMode::Memory
+            } else {
+                exact_static_web::route_embed::HistoryMode::Document
+            }
+        }
+        Some("document") => exact_static_web::route_embed::HistoryMode::Document,
+        Some("memory") => {
+            if !embed_flag {
+                return Err("--history memory requires --embed".into());
+            }
+            exact_static_web::route_embed::HistoryMode::Memory
+        }
+        Some("hash") => {
+            if !embed_flag {
+                return Err("--history hash requires --embed".into());
+            }
+            exact_static_web::route_embed::HistoryMode::Hash
+        }
+        Some(other) => {
+            return Err(format!(
+                "Unknown --history mode {other:?}; expected document, memory, or hash"
+            ));
+        }
+    };
+    let embed = embed_flag.then_some(exact_static_web::EmbedBuild {
+        history: history_mode,
+        custom_element: element,
+    });
     Ok(Options {
         build: exact_static_web::Build {
             app: PathBuf::from(app),
@@ -109,5 +162,85 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
         },
         previous: previous.map(PathBuf::from),
         agent_manifest,
+        embed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(args: &[&str]) -> Vec<String> {
+        args.iter().map(|v| (*v).to_owned()).collect()
+    }
+
+    #[test]
+    fn embed_history_and_element_cli_flags_validate_cleanly_1212_002() {
+        let mem = parse(&s(&["build", "app", "--out", "dist", "--embed"])).unwrap();
+        assert_eq!(
+            mem.embed,
+            Some(exact_static_web::EmbedBuild {
+                history: exact_static_web::route_embed::HistoryMode::Memory,
+                custom_element: None,
+            })
+        );
+        let hash = parse(&s(&[
+            "build",
+            "app",
+            "--out",
+            "dist",
+            "--embed",
+            "--history",
+            "hash",
+            "--element",
+            "x-notes",
+        ]))
+        .unwrap();
+        assert_eq!(
+            hash.embed,
+            Some(exact_static_web::EmbedBuild {
+                history: exact_static_web::route_embed::HistoryMode::Hash,
+                custom_element: Some("x-notes".into()),
+            })
+        );
+        // W1: --history memory without --embed is refused!
+        assert!(parse(&s(&[
+            "build",
+            "app",
+            "--out",
+            "dist",
+            "--history",
+            "memory"
+        ]))
+        .is_err());
+        // Mutual exclusions:
+        assert!(parse(&s(&[
+            "build",
+            "app",
+            "--out",
+            "dist",
+            "--embed",
+            "--fragment",
+            "root"
+        ]))
+        .is_err());
+        assert!(parse(&s(&[
+            "build",
+            "app",
+            "--out",
+            "dist",
+            "--embed",
+            "--agent-manifest"
+        ]))
+        .is_err());
+        assert!(parse(&s(&[
+            "build",
+            "app",
+            "--out",
+            "dist",
+            "--element",
+            "x-notes"
+        ]))
+        .is_err());
+    }
 }

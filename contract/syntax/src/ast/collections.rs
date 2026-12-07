@@ -50,6 +50,16 @@ collection_forms! {
     AccountPartition = "partition" ["account", "keep-sealed"], "collection items: Item key id origin\n  order (id)\n  partition account keep-sealed\n";
 }
 
+/// Wire profile for a declared `source` or `resource` (`LLP 1162.001`, `LLP 1210.000` D4.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SourceProfile {
+    /// Ordinary typed `as shape T` HTTP/JSON data source.
+    #[default]
+    Shape,
+    /// `as remote X3RS` first-party reactive-document screen stream.
+    RemoteX3rs,
+}
+
 /// One argument of a source line.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SourceWord {

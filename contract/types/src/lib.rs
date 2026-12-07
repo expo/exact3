@@ -66,6 +66,7 @@ pub mod strings;
 /// Cross-host URL-scheme admission table (LLP 1191 D2.4).
 pub mod url;
 mod uses;
+mod vnext;
 
 use checks::check_shape_cycles;
 use contract_syntax::{
@@ -326,6 +327,7 @@ impl Shapes {
             TypeExpr::BoundedList(inner, maximum, _) => {
                 Ty::BoundedList(Box::new(self.resolve_unbounded(inner)?), maximum.get())
             }
+            TypeExpr::Action(ps, _) => self.resolve_action_ty(ps)?,
         })
     }
 
@@ -802,6 +804,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                 *span,
             )
         }
+        Expr::Ident(name, _) if name == contract_syntax::TYPED_HOLE_IDENT => Ty::Unknown,
         Expr::Ident(name, span) => match scope.lookup(name) {
             Some(_) if shapes.collections.as_ref().is_some_and(|c| c.reads.contains(span)) => {
                 return err(
@@ -1346,9 +1349,10 @@ fn check_with_sites(
         }
     }
     sink.surfaces = capture_sites.then(BTreeMap::new);
-    let independent = check_root(file, &mut types, &expanded, &mut sink);
+    let independent = vnext::check_root(file, &mut types, &expanded, &mut sink);
     types.components[0].surfaces = sink.surfaces.take().unwrap_or_default();
     persist::check(file, &types, &expanded, &mut sink);
+    vnext::check_file(file, &types, &expanded, &mut sink);
     // What lowering lowers: each caller's names renamed apart from what its
     // callees read, after the checks spoke in the author's (LLP 1089 D7).
     contract_syntax::hygiene(&mut expanded, file);
@@ -1455,43 +1459,6 @@ fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
         let ct = component::check_component(c, types, None, sink);
         types.components.push(ct);
     }
-}
-
-/// Check child uses before the expanded root; return the boundary between
-/// independent errors and errors substitution may have caused.
-fn check_root(
-    file: &File,
-    types: &mut Types,
-    expanded: &contract_syntax::Expanded,
-    sink: &mut Sink,
-) -> usize {
-    for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
-        uses::check_uses(&c.view, &types.component_scope(c, ct), types, file, sink);
-    }
-    let independent = sink.errors.len();
-    types.components[0] =
-        component::check_component(&expanded.root, types, Some(&expanded.owners), sink);
-    // @ref LLP 1048.000 D2 — each route's `pages=` source, in the root's seam.
-    for row in file.routes.iter().flat_map(|r| &r.rows) {
-        for field in row.fields.iter().filter(|f| f.name == "pages") {
-            sink.keep_unit(routes::pages_source(row, field, &mut types.components[0]));
-        }
-    }
-    let scope = types.component_scope(&expanded.root, &types.components[0]);
-    routes::check_route_guards(file, &scope, types, sink);
-    let root = &file.components[0];
-    uses::check_uses(&root.view, &scope, types, file, sink);
-    for b in &root.provides {
-        sink.keep(infer(&b.expr, &scope, &types.shapes));
-    }
-    sink.keep_unit(check_injects(
-        &root.view,
-        &root.provides,
-        &scope,
-        types,
-        file,
-    ));
-    independent
 }
 
 #[cfg(test)]

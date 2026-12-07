@@ -75,6 +75,9 @@ struct State {
     schedule: bool,
     mutation_start: usize,
     region: Option<MountedRegion>,
+    /// Opt-in multi-region anchor map (`parent SlotId -> SubArenaId`) for inline `<widget>`
+    /// and `<remote>` regions (`LLP 1210.000` D2.1). Empty when unused (`P9`).
+    anchored_sub_arenas: BTreeMap<SlotId, u32>,
     routes: Option<exact_core_eval::routes::Routes>,
     /// The route link, for its checks of a written router value; present with `routes`.
     router: Option<crate::RouteLinks>,
@@ -200,6 +203,26 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     #[doc(hidden)]
     pub fn keeps_rows(&self) -> Option<bool> {
         Some(self.state.as_ref()?.region.as_ref()?.rows.is_some())
+    }
+    /// Anchor a `SubArenaId` (for `<widget>` or `<remote>`) to a parent `SlotId` (`LLP 1210.000` D2.1).
+    pub fn anchor_sub_arena(&mut self, parent: SlotId, sub_arena_id: u32) -> bool {
+        let Some(state) = self.state.as_mut() else {
+            return false;
+        };
+        state.anchored_sub_arenas.insert(parent, sub_arena_id);
+        true
+    }
+    /// Look up the `SubArenaId` anchored at `parent`, if any.
+    pub fn anchored_sub_arena(&self, parent: SlotId) -> Option<u32> {
+        self.state
+            .as_ref()?
+            .anchored_sub_arenas
+            .get(&parent)
+            .copied()
+    }
+    /// Detach a `SubArenaId` anchored at `parent` (e.g. on chat-list eviction).
+    pub fn unanchor_sub_arena(&mut self, parent: SlotId) -> Option<u32> {
+        self.state.as_mut()?.anchored_sub_arenas.remove(&parent)
     }
     /// The fields the mounted region caches for a row, as its last render evaluated them.
     #[doc(hidden)]

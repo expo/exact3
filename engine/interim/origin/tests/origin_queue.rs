@@ -125,7 +125,9 @@ fn released(world: &mut World) -> (Option<Held>, Vec<Held>) {
             }
             CollectionOp::Read { .. } => reads.push(work),
             CollectionOp::Open { .. } => panic!("no open"),
-            CollectionOp::Replace { .. } => panic!("an origin collection replaces nothing"),
+            CollectionOp::Replace { .. } | CollectionOp::CommitPage(_) => {
+                panic!("an origin collection replaces nothing")
+            }
         }
     }
     (edit, reads)

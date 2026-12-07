@@ -22,6 +22,7 @@ mod declared;
 mod given_back;
 mod manifest;
 mod native;
+mod paged;
 mod served;
 mod shape;
 

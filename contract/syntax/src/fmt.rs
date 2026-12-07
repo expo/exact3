@@ -88,7 +88,14 @@ fn operators(tokens: &[Token]) -> (BTreeSet<Span>, BTreeSet<Span>) {
                     open.pop();
                 }
             }
-            TokenKind::Punct("?") => open.push(depth),
+            TokenKind::Punct("?")
+                if depth > 0
+                    || previous.is_some_and(|p| {
+                        p.span.line == t.span.line && !matches!(p.kind, TokenKind::Str(_))
+                    }) =>
+            {
+                open.push(depth);
+            }
             TokenKind::Punct(":") if open.last() == Some(&depth) => {
                 open.pop();
                 colons.insert(t.span);
@@ -274,8 +281,57 @@ impl<'a> Layout<'a> {
                 self.attributes.insert(ordinary[at].span);
             }
         }
-        for route in file.routes.iter().flat_map(|r| &r.rows) {
-            self.attributes.extend(route.fields.iter().map(|a| a.span));
+        if let Some(routes) = &file.routes {
+            self.attributes.extend(routes.fields.iter().map(|a| a.span));
+            for route in &routes.rows {
+                self.attributes.extend(route.fields.iter().map(|a| a.span));
+                // Route query params `?edit: bool = false` are not ternary expressions
+                // (`LLP 1212.002` D1): keep `?` attached to its param name and remove the
+                // param's type `:` from `ternary_colons`.
+                for qp in &route.query_params {
+                    if let Some(pos) = self.position(qp.span) {
+                        if let Some(prev) = self.tokens[..pos].iter().rfind(|t| self::ordinary(t)) {
+                            if prev.kind == TokenKind::Punct("?") && prev.span.line == qp.span.line
+                            {
+                                self.attached.insert(qp.span);
+                            }
+                        }
+                        if let Some(next) =
+                            self.tokens[pos + 1..].iter().find(|t| self::ordinary(t))
+                        {
+                            if next.kind == TokenKind::Punct(":") && next.span.line == qp.span.line
+                            {
+                                self.ternary_colons.remove(&next.span);
+                            }
+                        }
+                    }
+                }
+                // Break-only wrapping of long single-line route headers (> WIDTH):
+                // break trailing `field=value` attributes on the route header line onto
+                // indented continuation lines without reordering any tokens (`LLP 1212.002` D1).
+                let header_line = route.span.line;
+                let header_fields: Vec<&Attr> = route
+                    .fields
+                    .iter()
+                    .filter(|f| f.span.line == header_line)
+                    .collect();
+                if !header_fields.is_empty() {
+                    let line_idx = header_line as usize - 1;
+                    let indent = self.indents[line_idx];
+                    let mut one = String::new();
+                    let mut previous = None;
+                    for &i in &self.by_line[line_idx] {
+                        let t = &self.tokens[i];
+                        self.append(&mut one, previous, t);
+                        previous = Some(t);
+                    }
+                    if indent * 2 + one.chars().count() > WIDTH {
+                        for field in header_fields {
+                            self.breaks.insert(field.span, indent + 1);
+                        }
+                    }
+                }
+            }
         }
         for field in file.shapes.iter().flat_map(|s| &s.fields) {
             self.ty(&field.ty);
@@ -454,9 +510,36 @@ impl<'a> Layout<'a> {
             }
             TypeExpr::Option(inner, _) => {
                 let end = self.ty(inner);
-                self.type_angles.insert(self.tokens[start + 1].span);
-                self.type_angles.insert(self.tokens[end].span);
+                if matches!(&self.tokens[start].kind, TokenKind::Ident(w) if w == "option") {
+                    self.type_angles.insert(self.tokens[start + 1].span);
+                    self.type_angles.insert(self.tokens[end].span);
+                }
                 end + 1
+            }
+            TypeExpr::Action(params, _) => {
+                let mut end = start + 1;
+                if matches!(
+                    self.tokens.get(end).map(|t| &t.kind),
+                    Some(TokenKind::Punct("("))
+                ) {
+                    end += 1;
+                    for p in params {
+                        end = self.ty(p);
+                        if matches!(
+                            self.tokens.get(end).map(|t| &t.kind),
+                            Some(TokenKind::Punct(","))
+                        ) {
+                            end += 1;
+                        }
+                    }
+                    if matches!(
+                        self.tokens.get(end).map(|t| &t.kind),
+                        Some(TokenKind::Punct(")"))
+                    ) {
+                        end += 1;
+                    }
+                }
+                end
             }
         }
     }

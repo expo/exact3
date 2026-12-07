@@ -61,7 +61,9 @@ impl ServedPort {
                 };
                 CollectionReply::Read(Ok(window))
             }
-            CollectionOp::Edit(_) => panic!("a served collection takes no edit"),
+            CollectionOp::Edit(_) | CollectionOp::CommitPage(_) => {
+                panic!("a served collection takes no edit, and a flat one no page")
+            }
         }
     }
 }

@@ -728,6 +728,12 @@ pub fn markdown_to_blocks(md: &str) -> Vec<Block> {
                     }
                 }
             }
+            Segment::Fence { lang, body, .. } => {
+                push("code", lang, body.trim_end_matches('\n'));
+            }
+            Segment::Widget { kind, body, .. } => {
+                push("code", kind, body.trim_end_matches('\n'));
+            }
         }
     }
     drop(push);

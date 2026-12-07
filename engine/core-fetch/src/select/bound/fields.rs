@@ -1,7 +1,5 @@
 //! Single-pass per-field JSON Pointer extraction for bound collection replies.
-use super::super::{
-    array_index, json_kind, scalar_kind, select_with, Counts, Got, Reader, Selection,
-};
+use super::super::{array_index, json_kind, scalar_kind, Counts, Got, Reader, Selection};
 use super::{spelled_number, Checked, Numbers};
 use exact_core::CoreFault::{self, MalformedRecord as Bad};
 use exact_js_value::Shape;
@@ -181,6 +179,15 @@ pub(crate) fn select_mapped(
     selection: &Selection<'_>,
     field_pointers: &[String],
 ) -> (Option<Result<Value, MappedFieldFailure>>, Counts) {
+    select_mapped_by(body, selection, field_pointers, super::super::Whole)
+}
+
+pub(crate) fn select_mapped_by(
+    body: &[u8],
+    selection: &Selection<'_>,
+    field_pointers: &[String],
+    doc: impl super::super::Document,
+) -> (Option<Result<Value, MappedFieldFailure>>, Counts) {
     let refused = (None, Counts::default());
     let Shape::List(inner) = selection.shape else {
         return refused;
@@ -216,7 +223,7 @@ pub(crate) fn select_mapped(
         return refused;
     }
     let failure = Cell::new(None);
-    let (value, counts) = select_with(
+    let (value, counts) = super::super::select_with_by(
         body,
         selection,
         Mapped {
@@ -224,6 +231,7 @@ pub(crate) fn select_mapped(
             paths: &paths,
             failure: &failure,
         },
+        doc,
     );
     let value = match value {
         Some(Value::Unit) => failure.get().map(Err),

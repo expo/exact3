@@ -33,10 +33,17 @@ pub enum PageFailure {
     InvalidRequestUrl,
 }
 
+/// `url` as a next page's `Link` resolves to it: the place a load that pages by `Link`
+/// has followed when it asks `url`. None for a URL the `Link` reader refuses.
+pub fn normalized_request_url(url: &str) -> Option<String> {
+    link::request_url(url).map(String::from)
+}
+
 type Cursor = Result<Option<String>, &'static str>;
 pub(crate) type CursorSelection<'a> = (&'a [String], &'a Cell<Cursor>);
 
-/// Decode one reply before its rows or continuation are handed to the caller.
+/// Decode one reply before its rows or continuation are handed to the caller; a row's
+/// fields at their pointers when `field_pointers` names them.
 pub fn decode_bound_paged(
     plan: &Plan,
     row: &FetchesRow,
@@ -44,6 +51,40 @@ pub fn decode_bound_paged(
     field_pointers: &[String],
     paging: &Paging,
     reply: PageReply<'_>,
+) -> (Result<DecodedPage, PageFailure>, Counts) {
+    if field_pointers.is_empty() {
+        return decode_bound_paged_spelled(plan, row, ty, paging, reply);
+    }
+    decode(plan, row, ty, paging, reply, |body, selection, doc| {
+        super::bound::select_mapped_by(body, selection, field_pointers, doc)
+    })
+}
+
+/// [`decode_bound_paged`] of a shape whose fields are read by their names: it reaches no
+/// mapped-field reader.
+pub fn decode_bound_paged_spelled(
+    plan: &Plan,
+    row: &FetchesRow,
+    ty: TypesId,
+    paging: &Paging,
+    reply: PageReply<'_>,
+) -> (Result<DecodedPage, PageFailure>, Counts) {
+    decode(plan, row, ty, paging, reply, |body, selection, doc| {
+        let mut failure = None;
+        let (rows, counts) = super::select_spelled_by(body, selection, &mut failure, doc);
+        (rows.map(Ok).or_else(|| failure.map(Err)), counts)
+    })
+}
+
+type Rows = Option<Result<Value, super::MappedFieldFailure>>;
+
+fn decode(
+    plan: &Plan,
+    row: &FetchesRow,
+    ty: TypesId,
+    paging: &Paging,
+    reply: PageReply<'_>,
+    select: impl FnOnce(&[u8], &Selection<'_>, Cursored<'_>) -> (Rows, Counts),
 ) -> (Result<DecodedPage, PageFailure>, Counts) {
     let cursor = Cell::new(Ok(None));
     let fields = paging.body_cursor();
@@ -53,16 +94,8 @@ pub fn decode_bound_paged(
         return (Err(why), Counts::default());
     }
     let (value, mut counts) = crate::with_selection(plan, row, ty, None, |selection| {
-        let selection = Selection {
-            cursor: path.as_deref().map(|path| (path, &cursor)),
-            ..*selection
-        };
-        if !field_pointers.is_empty() {
-            return super::select_mapped(reply.body, &selection, field_pointers);
-        }
-        let mut failure = None;
-        let (rows, counts) = super::select_spelled(reply.body, &selection, &mut failure);
-        (rows.map(Ok).or_else(|| failure.map(Err)), counts)
+        let doc = Cursored(path.as_deref().map(|path| (path, &cursor)));
+        select(reply.body, selection, doc)
     });
     let page = (|| {
         let rows = value
@@ -85,6 +118,26 @@ pub fn decode_bound_paged(
         Ok((rows, next))
     })();
     (page, counts)
+}
+
+/// A paged reply's traversal: with a body cursor, the rows and the cursor in one pass.
+#[derive(Clone, Copy)]
+struct Cursored<'a>(Option<CursorSelection<'a>>);
+
+impl super::Document for Cursored<'_> {
+    fn read<P: Numbers>(
+        self,
+        reader: &mut Reader<'_, P>,
+        selection: &Selection<'_>,
+    ) -> Result<Option<Value>, CoreFault> {
+        let Some((path, cursor)) = self.0 else {
+            return reader.document(selection);
+        };
+        let (rows, token) = walk(reader, selection, path, 0, true, true)?;
+        reader.end()?;
+        cursor.set(token);
+        Ok(rows)
+    }
 }
 
 fn cursor_request(base: &str, name: &str, token: String) -> NextRequest {

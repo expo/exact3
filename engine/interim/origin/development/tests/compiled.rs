@@ -158,3 +158,51 @@ fn an_inner_engine_on_another_session_is_refused() {
     assert_eq!(open(7), Ok(()));
     println!("refused: {refused:?}");
 }
+
+/// A served collection paged by a body cursor, as `tests/fixtures/paged_served.contract` of
+/// the origin engine declares it.
+const PAGED: &str = r#"shape Product
+  id: number
+  title: string
+source products() as shape Product[]
+  url "https://products.example/items"
+  pointer "/items"
+  next from "/next" query "cursor"
+  max-pages 4
+collection items: Product key id from products()
+  order (id)
+component Products
+  view
+    column
+      list virtualized=true height=384 estimated-item-height=48 testId="items"
+        for item in items
+          row height=48 testId=`row-${item.id}`
+            text item.title
+"#;
+
+/// A paged app opens through `Development::compiled` and `Collecting::opened` alike with its
+/// page loop: the envelope's paging reaches the selection, and page 1's request is its
+/// source's URL.
+#[test]
+fn a_paged_app_opens_with_its_page_loop_on_each_development_path() {
+    let source = PAGED;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
+    let app = contract::compile_path_collection_mapped(&dir.path().join("app.contract")).unwrap();
+    let compiled = Collecting::compiled(&app, 7, origin()).unwrap();
+    let inner = |plan, _: &exact_plan::collection::CollectionPlan| {
+        let directory = app.directory.clone();
+        let compiled = exact_engine_interim::Compiled::mapped(plan, &app.map, directory)?;
+        exact_engine_interim::Calling::compiled(&compiled, 7)
+    };
+    let viewport = exact_engine_interim::DEFAULT_VIEWPORT;
+    let opened = Collecting::opened(&app.envelope, 7, viewport, origin(), inner).unwrap();
+    for mut engine in [compiled, opened] {
+        let counts = engine.page_counts().expect("the page loop");
+        assert_eq!((counts.requests, counts.commits), (1, 0));
+        engine.open("/").unwrap();
+        let work = engine.take_work();
+        assert_eq!(work.len(), 1, "page 1's request");
+        assert_eq!(work[0].url, "https://products.example/items");
+    }
+}

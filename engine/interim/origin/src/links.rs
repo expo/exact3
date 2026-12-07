@@ -59,6 +59,17 @@ impl ClockEntries {
     }
 }
 
+/// A development host's reader of any admitted envelope: a paged one with its paging in
+/// the plan, an account one, or an extended one.
+pub fn development_plan(
+    bytes: &[u8],
+    admission: Admission,
+) -> Result<CollectionPlan, exact_plan::collection::Error> {
+    CollectionPlan::decode_with_paging(bytes, admission, |bytes, admission| {
+        CollectionPlan::decode_with_account(bytes, admission, CollectionPlan::decode_extended)
+    })
+}
+
 pub(super) type CheckWindow =
     fn(&records::source::Plan, records::CollectionId, &[records::Presented]) -> bool;
 pub(super) type ReadPlan =
@@ -89,6 +100,7 @@ pub struct CollectionLinks {
     pub(super) window: Option<&'static WindowLinks>,
     pub(super) ranked: Option<&'static Ranked>,
     pub(super) projected: Option<&'static Projected>,
+    pub(super) paging: Option<&'static crate::paged::PagingLinks>,
 }
 
 /// An admitted collection plan paired with the entries checked against its declaration.
@@ -101,6 +113,12 @@ impl SelectedCollection {
     /// The plan used to build the catalog and open the engine.
     pub fn plan(&self) -> &CollectionPlan {
         &self.plan
+    }
+
+    /// The next-page settings of a paged collection, read from its envelope with the plan;
+    /// the selection's links page exactly when these are present.
+    pub fn paging(&self) -> Option<&exact_plan::collection::Paging> {
+        self.plan.paging()
     }
 }
 
@@ -126,6 +144,7 @@ impl CollectionLinks {
         window: None,
         ranked: None,
         projected: None,
+        paging: None,
     };
 
     /// The generated collection entry for Notebook's increasing write stamps.
@@ -140,10 +159,13 @@ impl CollectionLinks {
         links
     };
 
-    /// Resolve the links from the admitted plan for a build or development host.
+    /// Resolve the links from the admitted plan for a build or development host: a plan
+    /// read from a paged envelope carries its paging, and selects the page loop.
     pub fn for_admitted_plan(opened: &CollectionPlan) -> Self {
         if notebook_write_stamps(opened) {
             Self::NOTEBOOK
+        } else if opened.paging().is_some() {
+            Self::for_plan(opened.declaration()).with_paging()
         } else {
             Self::for_plan(opened.declaration())
         }
@@ -153,6 +175,17 @@ impl CollectionLinks {
     pub const fn with_mapped_fields(mut self) -> Self {
         self.read_plan = CollectionPlan::decode_served_extended;
         self.decode_mapped = Some(served::Served::decode_mapped);
+        self
+    }
+
+    /// Select the page loop of a paged served collection: its envelope's reader, the
+    /// single-flight loop over its pages and the window applied a page at a time.
+    /// After [`Self::with_mapped_fields`], the pages' decoder reads the mapped fields.
+    pub const fn with_paging(mut self) -> Self {
+        self.paging = Some(match self.decode_mapped.is_some() {
+            true => &crate::paged::PagingLinks::PAGED_MAPPED,
+            false => &crate::paged::PagingLinks::PAGED,
+        });
         self
     }
 
@@ -202,19 +235,28 @@ impl CollectionLinks {
         self.projected.map(|links| links.interim)
     }
 
-    /// Decode the collection envelope with this product's reader.
+    /// Decode the collection envelope with this product's reader. A paged product's reader
+    /// keeps the envelope's paging in the plan, so [`Self::select`] pairs the two.
     pub fn decode(
         self,
         envelope: &[u8],
         admission: Admission,
     ) -> Result<CollectionPlan, exact_plan::collection::Error> {
-        (self.read_plan)(envelope, admission)
+        match self.paging {
+            Some(paging) => (paging.read)(envelope, admission).map(|(plan, _)| plan),
+            None => (self.read_plan)(envelope, admission),
+        }
     }
 
     /// Pair an admitted plan with its product links, refusing a mismatched selection.
     pub fn select(self, plan: CollectionPlan) -> Result<SelectedCollection, String> {
         self.check(&plan)?;
         Ok(SelectedCollection { plan, links: self })
+    }
+
+    /// Whether these links decode a reply's mapped fields.
+    pub(crate) const fn has_mapped_decoder(self) -> bool {
+        self.decode_mapped.is_some()
     }
 
     /// Whether a host should select its store's projected-order entries.
@@ -248,6 +290,11 @@ impl CollectionLinks {
             || self.window.is_some() != (declaration.has_composite_key() || served_order)
             || self.ranked.is_some() != served_order
             || self.has_projected_order() != declaration.has_projected_order()
+            || match (self.paging, plan.paging()) {
+                (None, None) => false,
+                (Some(paging), Some(_)) => (paging.mismatched)(self, plan),
+                _ => true,
+            }
             || self
                 .projected
                 .is_some_and(|links| links.stamped.is_some() != (links.check_stamps)(plan))

@@ -74,9 +74,20 @@ impl OAuthFileStore {
         &self,
         lock_file: impl FnOnce(&File, Instant) -> Result<(), SecretError>,
         open_root: impl FnOnce(&Path) -> io::Result<Directory>,
-        mut sync: impl FnMut(&File) -> io::Result<()>,
+        sync: impl FnMut(&File) -> io::Result<()>,
     ) -> Result<FileLease<'_>, SecretError> {
         let deadline = Instant::now() + LEASE_WAIT;
+        self.lease_until(deadline, lock_file, open_root, sync)
+    }
+
+    /// The lease, waiting for another holder's until `deadline`.
+    fn lease_until(
+        &self,
+        deadline: Instant,
+        lock_file: impl FnOnce(&File, Instant) -> Result<(), SecretError>,
+        open_root: impl FnOnce(&Path) -> io::Result<Directory>,
+        mut sync: impl FnMut(&File) -> io::Result<()>,
+    ) -> Result<FileLease<'_>, SecretError> {
         let mut pin = lock_store(&self.pin, deadline)?;
         let root = &self.backend.dir;
         let path = root.join(OAUTH_DIR);
@@ -222,6 +233,10 @@ impl TypedBackend for OAuthFileStore {
 impl LeasedBackend for OAuthFileStore {
     fn lease(&self) -> Result<impl CredentialLease + '_, SecretError> {
         self.lease_with(lock_file, Directory::open, File::sync_all)
+    }
+
+    fn try_lease(&self) -> Result<impl CredentialLease + '_, SecretError> {
+        self.lease_until(Instant::now(), lock_file, Directory::open, File::sync_all)
     }
 }
 

@@ -645,5 +645,13 @@ path = "auth/test-idp"
 owner = "auths1"
 
 [[owner]]
+path = "auth/door"
+owner = "auths4"
+
+[[owner]]
 path = "auth/oauth"
 owner = "auths1"
+
+[[owner]]
+path = "sdui"
+owner = "engine"

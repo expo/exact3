@@ -229,7 +229,8 @@ pub(crate) fn admit(
     });
     let requirements = [
         (
-            (snapshot || census.fragment.is_some()) && crate::commands::selected(plan).scheme,
+            (snapshot || census.fragment.is_some() || census.embed.is_some())
+                && crate::commands::selected(plan).scheme,
             "setScheme on a live standalone document",
             None,
         ),

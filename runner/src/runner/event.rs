@@ -382,6 +382,8 @@ pub enum Event {
         /// Finite signed logical pixels per second.
         velocity: f64,
     },
+    /// A declarative `long-press` gesture recognized (`LLP 1215.003`).
+    LongPress,
     /// An authored sheet handle released: logical height and signed pixels/second.
     HeightRelease {
         /// Finite logical pixels in [0, f32::MAX].
@@ -1089,6 +1091,7 @@ impl<D: DataSource> Runner<D> {
             Event::Pan(_, _) => "pan",
             Event::PanRelease(_, _) => "panrelease",
             Event::DetentRelease { .. } => "detentrelease",
+            Event::LongPress => "longpress",
             Event::Media(kind, _) | Event::Clipboard(kind, ..) => kind.name(),
             Event::SelectionChange { .. } | Event::FieldSelectionChange(..) => "selectionchange",
             Event::BeforeInput(..) => "beforeinput",
@@ -1303,6 +1306,7 @@ impl<D: DataSource> Runner<D> {
             Event::Pan(_, _) => (EventKind::Pan, None, "pan"),
             Event::PanRelease(_, _) => (EventKind::Panrelease, None, "panrelease"),
             Event::DetentRelease { .. } => (EventKind::Detentrelease, None, "detentrelease"),
+            Event::LongPress => (EventKind::Longpress, None, "longpress"),
             Event::HeightRelease { .. } => (EventKind::Heightrelease, None, "heightrelease"),
             Event::TransformGeometry { .. } => {
                 (EventKind::Transformgeometry, None, "transformgeometry")

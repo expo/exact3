@@ -1,7 +1,10 @@
 //! @ref LLP 1038 D2/D3 — one checked table, four positional shapes, encoded paths.
 
 use super::*;
-use std::collections::BTreeSet;
+
+#[path = "routes_guards.rs"]
+mod guards;
+pub(super) use guards::check_route_guards;
 
 /// The router's table of the routes the author declared, unchecked: what a
 /// location is matched against at run time (`Table::matches`), so what a
@@ -168,8 +171,10 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
         Ok(())
     };
     shapes.route_slot = Some(routes.slot.clone());
-    // Track effective minWidth per split route for nested monotonicity validation (`LLP 1212.000` D2).
+    // Track effective minWidth and minPane per split route for nested monotonicity
+    // validation (`LLP 1212.000` D2, `LLP 1212.002` D2).
     let mut split_min_widths: Vec<Option<u32>> = vec![None; routes.rows.len()];
+    let mut split_min_panes: Vec<Option<u32>> = vec![None; routes.rows.len()];
     for (row_idx, row) in routes.rows.iter().enumerate() {
         if let Some(comp) = &row.component {
             shapes.route_components.insert(comp.clone());
@@ -203,12 +208,14 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             }
             let mut split_ancestors = 0usize;
             let mut parent_min_width: Option<u32> = None;
+            let mut parent_min_pane: Option<u32> = None;
             let mut cur = row.parent;
             while let Some(p) = cur {
                 if routes.rows[p].split {
                     split_ancestors += 1;
                     if parent_min_width.is_none() {
                         parent_min_width = split_min_widths[p];
+                        parent_min_pane = split_min_panes[p];
                     }
                 }
                 cur = routes.rows[p].parent;
@@ -225,54 +232,38 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             }
             let mut width: u32 = 320;
             let mut min_width: u32 = 600;
+            let mut min_pane: Option<(u32, Span)> = None;
+            let mut max_pane: Option<(u32, Span)> = None;
+            let parse_pos_u32 =
+                |field_name: &str, f: &contract_syntax::Attr| -> Result<u32, TypeError> {
+                    let Expr::Number(n, _) = f.value else {
+                        return err(
+                            "route-split-width",
+                            format!(
+                                "`{field_name}=` on split route `{}` must be a positive integer",
+                                row.name
+                            ),
+                            f.span,
+                        );
+                    };
+                    if !n.is_finite() || n <= 0.0 || n.fract() != 0.0 || n > u32::MAX as f64 {
+                        return err(
+                            "route-split-width",
+                            format!(
+                                "`{field_name}=` on split route `{}` must be a positive integer",
+                                row.name
+                            ),
+                            f.span,
+                        );
+                    }
+                    Ok(n as u32)
+                };
             for field in &row.fields {
                 match field.name.as_str() {
-                    "width" => {
-                        let Expr::Number(n, _) = field.value else {
-                            return err(
-                                "route-split-width",
-                                format!(
-                                    "`width=` on split route `{}` must be a positive number",
-                                    row.name
-                                ),
-                                field.span,
-                            );
-                        };
-                        if !n.is_finite() || n <= 0.0 || n.fract() != 0.0 || n > u32::MAX as f64 {
-                            return err(
-                                "route-split-width",
-                                format!(
-                                    "`width=` on split route `{}` must be a positive integer",
-                                    row.name
-                                ),
-                                field.span,
-                            );
-                        }
-                        width = n as u32;
-                    }
-                    "minWidth" => {
-                        let Expr::Number(n, _) = field.value else {
-                            return err(
-                                "route-split-width",
-                                format!(
-                                    "`minWidth=` on split route `{}` must be a positive number",
-                                    row.name
-                                ),
-                                field.span,
-                            );
-                        };
-                        if !n.is_finite() || n <= 0.0 || n.fract() != 0.0 || n > u32::MAX as f64 {
-                            return err(
-                                "route-split-width",
-                                format!(
-                                    "`minWidth=` on split route `{}` must be a positive integer",
-                                    row.name
-                                ),
-                                field.span,
-                            );
-                        }
-                        min_width = n as u32;
-                    }
+                    "width" => width = parse_pos_u32("width", field)?,
+                    "minWidth" => min_width = parse_pos_u32("minWidth", field)?,
+                    "minPane" => min_pane = Some((parse_pos_u32("minPane", field)?, field.span)),
+                    "maxPane" => max_pane = Some((parse_pos_u32("maxPane", field)?, field.span)),
                     "empty" => {
                         check_pure_component(
                             "empty",
@@ -283,6 +274,51 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                     }
                     _ => {}
                 }
+            }
+            match (min_pane, max_pane) {
+                (Some((lo, lo_span)), Some((hi, _))) => {
+                    if lo >= hi {
+                        return err(
+                            "route-split-width",
+                            format!(
+                                "`minPane={lo}` on split route `{}` must be strictly less than `maxPane={hi}`",
+                                row.name
+                            ),
+                            lo_span,
+                        );
+                    }
+                    if width < lo || width > hi {
+                        return err(
+                            "route-split-width",
+                            format!(
+                                "`width={width}` on split route `{}` must lie within `minPane={lo}`..=`maxPane={hi}`",
+                                row.name
+                            ),
+                            row.span,
+                        );
+                    }
+                }
+                (Some((_, sp)), None) => {
+                    return err(
+                        "route-split-field",
+                        format!(
+                            "`minPane=` on split route `{}` requires a paired `maxPane=`",
+                            row.name
+                        ),
+                        sp,
+                    );
+                }
+                (None, Some((_, sp))) => {
+                    return err(
+                        "route-split-field",
+                        format!(
+                            "`maxPane=` on split route `{}` requires a paired `minPane=`",
+                            row.name
+                        ),
+                        sp,
+                    );
+                }
+                (None, None) => {}
             }
             if min_width <= width {
                 return err(
@@ -306,10 +342,27 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                     );
                 }
             }
+            let eff_min_pane = min_pane.map_or(width, |(lo, _)| lo);
+            if let Some(p_min_pane) = parent_min_pane {
+                if min_pane.is_some() && p_min_pane.saturating_add(eff_min_pane) >= min_width {
+                    return err(
+                        "route-split-width",
+                        format!(
+                            "nested split route `{}` requires `parent.minPane ({p_min_pane}) + minPane ({eff_min_pane}) < minWidth ({min_width})`",
+                            row.name
+                        ),
+                        row.span,
+                    );
+                }
+            }
             split_min_widths[row_idx] = Some(min_width);
+            split_min_panes[row_idx] = Some(eff_min_pane);
         } else {
             for field in &row.fields {
-                if matches!(field.name.as_str(), "width" | "minWidth" | "empty") {
+                if matches!(
+                    field.name.as_str(),
+                    "width" | "minWidth" | "minPane" | "maxPane" | "empty"
+                ) {
                     return err(
                         "route-split-field",
                         format!(
@@ -322,6 +375,54 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             }
         }
         for field in &row.fields {
+            if field.name == "detents" {
+                let is_modal = matches!(
+                    row.presentation.as_deref(),
+                    Some("modal" | "modal-on-compact")
+                );
+                if row.notfound || row.split || !is_modal {
+                    return err(
+                        "route-detents",
+                        format!(
+                            "`detents=` belongs only on a `modal` or `modal-on-compact` route (route `{}`)",
+                            row.name
+                        ),
+                        field.span,
+                    );
+                }
+                let Expr::Str(raw, _) = &field.value else {
+                    return err(
+                        "route-detents",
+                        format!(
+                            "`detents=` on route `{}` must be a string literal (e.g. \"medium,large\")",
+                            row.name
+                        ),
+                        field.span,
+                    );
+                };
+                let words: Vec<&str> = raw
+                    .split(|c: char| c == ',' || c.is_ascii_whitespace())
+                    .filter(|w| !w.is_empty())
+                    .collect();
+                let valid_detent = |w: &str| {
+                    matches!(w, "large" | "medium" | "fit-content")
+                        || w.parse::<f64>().is_ok_and(|h| h.is_finite() && h > 0.0)
+                        || w.strip_suffix('%').is_some_and(|p| {
+                            p.parse::<f64>()
+                                .is_ok_and(|p| p.is_finite() && p > 0.0 && p <= 100.0)
+                        })
+                };
+                if words.is_empty() || !words.iter().all(|w| valid_detent(w)) {
+                    return err(
+                        "route-detents",
+                        format!(
+                            "invalid `detents=\"{raw}\"` on route `{}`: use `medium`, `large`, `fit-content`, a positive height, or a percentage (1%..=100%)",
+                            row.name
+                        ),
+                        field.span,
+                    );
+                }
+            }
             if field.name == "pending" {
                 check_pure_component(
                     "pending",
@@ -1268,92 +1369,6 @@ pub fn query_calls(file: &File) -> Vec<&Expr> {
         .flat_map(Expr::walk)
         .filter(|e| matches!(e, Expr::Call(name, _, _) if name == "searchParam"))
         .collect()
-}
-
-/// Type-check every route guard expression in the root-only environment and
-/// enforce `route-guard-resource-shape` (`LLP 1212.001` D1/D2).
-pub(super) fn check_route_guards(file: &File, scope: &Scope, types: &Types, sink: &mut Sink) {
-    let Some(routes) = &file.routes else {
-        return;
-    };
-    let Some(root) = file.components.first() else {
-        return;
-    };
-    let mut root_allowed: BTreeSet<&str> = BTreeSet::new();
-    root_allowed.insert(routes.slot.as_str());
-    for s in &root.states {
-        root_allowed.insert(s.name.as_str());
-    }
-    for d in &root.derives {
-        root_allowed.insert(d.name.as_str());
-    }
-    for r in &root.resources {
-        root_allowed.insert(r.name.as_str());
-    }
-    for s in &file.shapes {
-        root_allowed.insert(s.name.as_str());
-    }
-    for e in &file.enums {
-        root_allowed.insert(e.name.as_str());
-    }
-    for row in &routes.rows {
-        let Some(guard) = &row.guard else {
-            continue;
-        };
-        let mut bound = BTreeSet::new();
-        let mut idents = BTreeSet::new();
-        contract_syntax::inline::routes::collect_expr_idents(
-            &guard.condition,
-            &mut bound,
-            &mut idents,
-        );
-        let mut scope_err = false;
-        for name in &idents {
-            if !root_allowed.contains(name.as_str()) {
-                sink.errors.push(TypeError {
-                    id: "type-route-guard-scope",
-                    message: format!(
-                        "guard on route `{}` references `{name}`, which is not a root state, derive, or resource",
-                        row.name
-                    ),
-                    span: guard.span,
-                });
-                scope_err = true;
-            }
-        }
-        if !scope_err {
-            match infer(&guard.condition, scope, &types.shapes) {
-                Ok(Ty::Bool) => {}
-                Ok(other) => {
-                    sink.errors.push(TypeError {
-                        id: "type-route-guard-bool",
-                        message: format!(
-                            "guard condition on route `{}` must have type `bool`, got `{other:?}`",
-                            row.name
-                        ),
-                        span: guard.span,
-                    });
-                }
-                Err(e) => sink.errors.push(e),
-            }
-        }
-        let guard_res =
-            contract_syntax::inline::routes::guard_root_resources(file, &guard.condition);
-        for rname in guard_res {
-            if let Some(res) = root.resources.iter().find(|r| r.name == rname) {
-                if res.gate.is_some() || res.each.is_some() || !res.args.is_empty() {
-                    sink.errors.push(TypeError {
-                        id: "route-guard-resource-shape",
-                        message: format!(
-                            "guard on route `{}` reads resource `{rname}`, which must be an ungated, non-`each`, zero-argument root resource",
-                            row.name
-                        ),
-                        span: guard.span,
-                    });
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]

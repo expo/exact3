@@ -174,15 +174,17 @@ pub fn encode_program_events(events: &[GestureProgramEvent], out: &mut Vec<f64>)
             }
             GestureProgramEvent::Commit(commit) => {
                 let (v0, v1, v2, v3, v4, v5) = match commit.kind {
-                    GestureCommitKind::SwipeRight | GestureCommitKind::SwipeLeft => {
-                        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-                    }
+                    GestureCommitKind::SwipeRight
+                    | GestureCommitKind::SwipeLeft
+                    | GestureCommitKind::DoubleTap
+                    | GestureCommitKind::LongPress => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
                     GestureCommitKind::DetentRelease { target, velocity } => {
                         (target, velocity, 0.0, 0.0, 0.0, 0.0)
                     }
                     GestureCommitKind::HeightRelease { height, velocity } => {
                         (height, velocity, 0.0, 0.0, 0.0, 0.0)
                     }
+                    GestureCommitKind::PanRelease { vx, vy } => (vx, vy, 0.0, 0.0, 0.0, 0.0),
                     GestureCommitKind::TransformRelease {
                         x,
                         y,

@@ -9,6 +9,7 @@ mod transport;
 
 pub use config::AuthConfig;
 pub use error::{AuthError, AuthOutcome};
+pub use session::committed_revision;
 pub use session::{AccountSnapshot, AccountState, AuthSessionController, PendingAuthRequest};
 pub use transport::{HttpsTokenTransport, LoopbackHttpTransport, TokenResponse, TokenTransport};
 

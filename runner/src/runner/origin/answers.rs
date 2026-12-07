@@ -59,6 +59,10 @@ impl OriginState {
             OriginAnswer::Served(Ok(head)) if self.head.is_none_or(|h| head.seq < h.seq) => {
                 Err("a source's commit follows the head the collection opened at")
             }
+            OriginAnswer::Paged { head, .. } => match self.page_links {
+                Some(links) => links.fits(self, *head),
+                None => Err("the collection is not paged"),
+            },
             OriginAnswer::Opened(_) if self.phase != Phase::Opening => {
                 Err("the collection is already open")
             }
@@ -267,7 +271,7 @@ impl OriginState {
 // A served key has one or two text or exact integer fields. Using the integer
 // value also gives negative zero the identity of zero.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum KeyPart<'a> {
+pub(super) enum KeyPart<'a> {
     Text(&'a str),
     Number(i64),
 }
@@ -281,7 +285,7 @@ impl WindowLinks {
 }
 
 impl OriginState {
-    fn window_key(
+    pub(super) fn window_key(
         &self,
     ) -> impl for<'a> Fn(&'a Value) -> Option<(KeyPart<'a>, Option<KeyPart<'a>>)> {
         let first = self.key_index;
@@ -431,11 +435,14 @@ impl<D: DataSource> Runner<D> {
         let retakes = served && !state.no_retake;
         #[cfg(not(test))]
         let retakes = served;
+        let paged = matches!(answer, OriginAnswer::Paged { .. })
+            || matches!(answer, OriginAnswer::Sourced) && state.page_links.is_some();
         let succeeded = matches!(
             answer,
             OriginAnswer::Opened(Ok(_))
                 | OriginAnswer::Committed { .. }
                 | OriginAnswer::Served(Ok(_))
+                | OriginAnswer::Paged { .. }
         );
         let what = match answer {
             OriginAnswer::Opened(Ok(head)) => {
@@ -531,18 +538,38 @@ impl<D: DataSource> Runner<D> {
                 // answer says so.
                 state.ask = Ask::Replacing;
                 state.fence = state.reads;
+                // A page released over the store's window keeps `current`: its answer
+                // applies the page to that window, or clears `current` until a read.
+                let exact = state.page_links.is_some_and(|links| links.exact(state));
+                let kept = kept || exact;
                 if !kept {
                     writes.push((current, Value::Bool(false)));
                 }
                 "collection source answered"
             }
             OriginAnswer::Served(Ok(head)) => {
-                // The source's rows are committed: the window at that head shows them.
+                // The source's rows are committed: the window at that head shows them. A
+                // paged load's release kept `current` over the window shown, which this
+                // head is past: it is cleared until the read shows the store's window.
+                #[cfg(test)]
+                let keeps = state.page_seed == super::PageSeed::KeepsCurrent;
+                #[cfg(not(test))]
+                let keeps = false;
+                if state.page_links.is_some() && !keeps {
+                    writes.push((current, Value::Bool(false)));
+                }
                 state.head = Some(head);
                 state.ask = Ask::Landed(head.seq);
                 state.fence = state.reads;
                 read = true;
                 "collection served"
+            }
+            OriginAnswer::Paged { head, more, rows } => {
+                let links = state.page_links.expect("fits");
+                let page = (head, more, &rows[..]);
+                let (owed, what) = links.answer(state, page, shown_current, &mut writes);
+                read = owed;
+                what
             }
             OriginAnswer::Served(Err(why)) => {
                 // The rows stay as they are; the failure names why the reply was refused, and
@@ -555,6 +582,11 @@ impl<D: DataSource> Runner<D> {
                 let unstored = released && why.code != RECOVERY;
                 read = unstored;
                 state.unshown_refusal = unstored;
+                // A page's release may have kept `current`: the store's rows are unknown
+                // until the read, or the retake, shows them.
+                if released && state.page_links.is_some() {
+                    writes.push((current, Value::Bool(false)));
+                }
                 state.ask = Ask::None;
                 if released {
                     state.fence = state.reads;
@@ -574,6 +606,7 @@ impl<D: DataSource> Runner<D> {
                 // Every edit whose stamped head the window is past is in its base: it
                 // leaves the fold, and one that has its reply leaves the queue. A site
                 // stays pending until its own reply.
+                let asked = state.reading.map_or(state.limit, |(_, asked)| asked);
                 state.reading = None;
                 if served && state.head.is_none_or(|h| head.seq > h.seq) {
                     state.head = Some(head);
@@ -585,6 +618,9 @@ impl<D: DataSource> Runner<D> {
                     .admitted
                     .retain(|edit| !(edit.covered && edit.committed));
                 state.base = based.expect("a window");
+                if let Some(links) = state.page_links {
+                    links.index(state, head, asked);
+                }
                 writes.push(state.refold());
                 // An origin is no longer pending at its first window; a served collection
                 // at the window that holds its source's rows.
@@ -624,9 +660,16 @@ impl<D: DataSource> Runner<D> {
             }
         };
         debug_assert!(state.fold_holds(), "an answer keeps fold(base, edits)");
+        let retaken = succeeded && state.retake == Retake::Owed;
+        #[cfg(test)]
+        let paged = paged && state.page_seed != super::PageSeed::Publishes;
+        // A page's answer that changes nothing shown, with nothing owed, publishes nothing
+        // (LLP 1172.026.005 §5: off-window arrivals make zero publication attempts).
+        if paged && writes.is_empty() && state.owed.is_empty() && !read && !retaken {
+            return Ok(CommitReceipt::default());
+        }
         state.settled |= asked && state.ask == Ask::None;
         state.owe(writes);
-        let retaken = succeeded && state.retake == Retake::Owed;
         if read || retaken {
             state.demand_read();
         }

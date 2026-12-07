@@ -194,7 +194,22 @@ impl<A: Application> exact_origin_start::Collection for Opened<A> {
     fn unshown_refusals(&self) -> usize {
         self.0.unshown_refusals()
     }
+    /// The development session starts any admitted plan, a paged one on the paged writer.
+    fn paged_worker<D, F>(
+        launch: exact_partition_writer::Start<F>,
+        reply: impl Fn(Report) -> Result<(), Report> + Send + Sync + 'static,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Option<Result<Worker<CollectionCapability>, exact_partition_writer::Refused>>
+    where
+        D: exact_store_api::StoreDirectory,
+        F: FnOnce() -> D + Send + 'static,
+    {
+        Some(Worker::start_paged(launch, reply, wake))
+    }
 }
+
+/// What the partition's worker reports to the session.
+type Report = exact_partition_writer::Report<CollectionCapability>;
 
 pub(super) struct PreparedCollection {
     compiled: contract::CompiledCollection,
@@ -579,10 +594,9 @@ pub(crate) fn launch_prepared<D: Door, A: Application>(
         };
         exact_origin_start::ProductLinks { collection, writer }
     };
+    // The development reader: a paged envelope keeps its paging in the plan.
     let starting = exact_origin_start::start_reading(
-        |bytes, admission| {
-            CollectionPlan::decode_with_account(bytes, admission, CollectionPlan::decode_extended)
-        },
+        exact_engine_origin::development_plan,
         order_entries,
         &envelope,
         path.clone(),

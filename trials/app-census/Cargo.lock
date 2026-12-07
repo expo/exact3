@@ -435,6 +435,7 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "serde_json",
+ "url",
 ]
 
 [[package]]

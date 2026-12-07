@@ -597,6 +597,7 @@ pub(crate) fn handler_attr(name: &str) -> bool {
             | "pan"
             | "panrelease"
             | "detentrelease"
+            | "longpress"
             | "heightrelease"
             | "transformgeometry"
             | "transformrelease"

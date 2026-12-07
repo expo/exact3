@@ -142,6 +142,7 @@ pub(crate) struct Facts {
     pub(crate) route_href: Cell<bool>,
     pub(crate) fragment_href: Cell<bool>,
     pub(crate) route_encode: Cell<bool>,
+    pub(crate) embed_non_doc: Cell<bool>,
     pub(crate) href_writes: OnceCell<BTreeMap<u32, Vec<exact_plan::Code>>>,
     /// Slots the page reads or writes, in id order (`resource::slots`).
     pub(crate) slots: OnceCell<Vec<u32>>,

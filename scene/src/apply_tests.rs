@@ -173,9 +173,44 @@ pub(super) fn populate_all_sides_for_node(
         ),
     );
     #[cfg(exact_scene_colours)]
-    sides
-        .colour_roles
-        .insert(key, (ColourRoles { node, inset: 1, ..ColourRoles::default() }, String::new()));
+    {
+        sides
+            .colour_roles
+            .insert(key, (ColourRoles { node, inset: 1, ..ColourRoles::default() }, String::new()));
+        sides
+            .row_templates
+            .insert(key, (RowTemplate { node, template_id: node % 4 }, String::new()));
+        sides.runtime_vectors.insert(
+            key,
+            (
+                RuntimeVector {
+                    node,
+                    flags: 1,
+                    fill_role: 0,
+                    stroke_role: 0,
+                    grad_top: 0,
+                    grad_bottom: 0,
+                    ..RuntimeVector::default()
+                },
+                format!("vec-{node}"),
+            ),
+        );
+        sides.vector_hit_targets.insert(
+            key,
+            (
+                VectorHitTarget {
+                    node,
+                    point_count: 1,
+                    x_min: 0.0,
+                    x_max: 1.0,
+                    y_min: 0.0,
+                    y_max: 1.0,
+                    ..VectorHitTarget::default()
+                },
+                format!("0,0,0,0,p-{node}"),
+            ),
+        );
+    }
     if let Some(visit) = visit {
         let entry = Entry {
             visit,

@@ -323,6 +323,13 @@ impl LeasedBackend for ObservedFile {
             lease: (!self.release_early).then_some(self.file.lease()?),
         })
     }
+
+    fn try_lease(&self) -> Result<impl CredentialLease + '_, SecretError> {
+        Ok(ObservedLease {
+            store: self,
+            lease: (!self.release_early).then_some(self.file.try_lease()?),
+        })
+    }
 }
 
 #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android"))))]

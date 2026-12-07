@@ -471,3 +471,47 @@ fn separated_negations_stay_separate() {
     let src = "component A\n  derive x = - -3\n  view\n    text x\n";
     assert!(preserved(src).contains("- -3"));
 }
+
+#[test]
+fn route_clauses_query_colons_and_break_only_wrapping_preserve_ast_1212_002() {
+    use contract_syntax::{parse, Span, VisitSpans};
+    let src = r#"routes nav shell=Shell pending=Splash
+  folders "/" split FoldersList width=240 minWidth=600 minPane=180 maxPane=420 empty=NoFolder window=reuse
+    folder "/folders/:fid: uint" ?edit: bool = false & sort: string = "asc" split NotesList
+      width=300
+      minWidth=960
+      minPane=220
+      maxPane=480
+      empty=NoNote
+      note "/folders/:fid: uint/notes/:id: uint" NoteDetail
+        ?tab: string = "body"
+        when ready else redirect folders
+        window=reuse
+component App
+  state ready = true
+  view
+    outlet
+"#;
+    let after = preserved(src);
+    assert!(
+        after.contains("routes nav shell=Shell pending=Splash"),
+        "routes.fields must stay tight:\n{after}"
+    );
+    assert!(
+        after.contains("?edit: bool = false"),
+        "route query param must not format as ternary `?edit : bool`:\n{after}"
+    );
+    assert!(
+        after.contains("        ?tab: string = \"body\""),
+        "indented ?query param must keep `?` attached and colon tight:\n{after}"
+    );
+    assert!(
+        after.contains("    width=240\n    minWidth=600\n    minPane=180\n    maxPane=420"),
+        "long route header (>100 cols) must wrap field=value attributes onto indented lines:\n{after}"
+    );
+    let mut before_ast = parse(src).unwrap();
+    let mut after_ast = parse(&after).unwrap();
+    before_ast.visit_spans(&mut |span| *span = Span::point(1, 1));
+    after_ast.visit_spans(&mut |span| *span = Span::point(1, 1));
+    assert_eq!(before_ast, after_ast, "formatting must preserve route AST");
+}

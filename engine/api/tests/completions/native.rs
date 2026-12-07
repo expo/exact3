@@ -104,7 +104,10 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::SwipeLeft
             | NativeEvent::DetentRelease
             | NativeEvent::HeightRelease
-            | NativeEvent::TransformRelease => continue,
+            | NativeEvent::TransformRelease
+            | NativeEvent::DoubleTap
+            | NativeEvent::LongPress
+            | NativeEvent::PanRelease => continue,
             NativeEvent::Activate | NativeEvent::Navigate => ("action", "start"),
             NativeEvent::Close | NativeEvent::RequestClose => ("dialog", "start"),
             #[cfg(exact_canvas_field_events)]

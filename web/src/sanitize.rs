@@ -111,6 +111,224 @@ pub fn fragment_href_runtime_js(declared_custom_schemes: &[&str]) -> String {
         .expect("route_href_runtime_js defines function routeHref(")
 }
 
+/// Refusal reasons for runtime dynamic SVG, CSS custom-property, and MathML Core sinks
+/// (`LLP 1210.000` S0.4, D6.2, D6.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DynamicSanitizeRefusal {
+    ForbiddenTag,
+    NestedSvg,
+    ForbiddenAttribute,
+    UnsafeReference,
+    InvalidLocalId,
+    UnsafeCssValue,
+}
+
+/// 11 core dynamic SVG tags (`svg` allowed only at `depth == 0`).
+pub const DYNAMIC_SVG_CORE_TAGS: &[&str] = &[
+    "svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan",
+];
+
+/// Local `<defs>` tags permitted inside dynamic chart/vector SVG subtrees.
+pub const DYNAMIC_SVG_LOCAL_DEFS_TAGS: &[&str] = &[
+    "defs",
+    "linearGradient",
+    "radialGradient",
+    "stop",
+    "clipPath",
+];
+
+/// Closed MathML Core presentation tags (explicitly excluding `annotation-xml`, `maction`, `mglyph`).
+pub const MATHML_CORE_TAGS: &[&str] = &[
+    "math",
+    "mrow",
+    "mi",
+    "mn",
+    "mo",
+    "ms",
+    "mtext",
+    "mspace",
+    "mfrac",
+    "msqrt",
+    "mroot",
+    "msub",
+    "msup",
+    "msubsup",
+    "munder",
+    "mover",
+    "munderover",
+    "mmultiscripts",
+    "mprescripts",
+    "mtable",
+    "mtr",
+    "mtd",
+    "mpadded",
+    "mphantom",
+    "mstyle",
+];
+
+const MATHML_CORE_ATTRS: &[&str] = &[
+    "display",
+    "mathvariant",
+    "mathsize",
+    "linethickness",
+    "stretchy",
+    "symmetric",
+    "maxsize",
+    "minsize",
+    "lspace",
+    "rspace",
+    "width",
+    "height",
+    "depth",
+    "columnalign",
+    "rowalign",
+    "columnspacing",
+    "rowspacing",
+    "columnlines",
+    "rowlines",
+    "frame",
+    "accent",
+    "accentunder",
+    "dir",
+    "fence",
+    "separator",
+    "largeop",
+    "movablelimits",
+    "form",
+    "scriptlevel",
+    "displaystyle",
+];
+
+/// Admits a dynamic SVG element tag at `depth` (`0` = root `<svg>`).
+pub fn admit_dynamic_svg_tag(tag: &str, depth: usize) -> Result<(), DynamicSanitizeRefusal> {
+    if tag == "svg" {
+        return if depth == 0 {
+            Ok(())
+        } else {
+            Err(DynamicSanitizeRefusal::NestedSvg)
+        };
+    }
+    if DYNAMIC_SVG_CORE_TAGS.contains(&tag) || DYNAMIC_SVG_LOCAL_DEFS_TAGS.contains(&tag) {
+        Ok(())
+    } else {
+        Err(DynamicSanitizeRefusal::ForbiddenTag)
+    }
+}
+
+fn is_valid_local_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Namespaces a `<defs>` element ID by `SubArenaId` to prevent cross-widget ID collisions.
+pub fn namespace_svg_def_id(
+    sub_arena_id: u32,
+    raw_id: &str,
+) -> Result<String, DynamicSanitizeRefusal> {
+    if !is_valid_local_id(raw_id) {
+        return Err(DynamicSanitizeRefusal::InvalidLocalId);
+    }
+    Ok(format!("x3a-{sub_arena_id}-{raw_id}"))
+}
+
+/// Produces a namespaced local `url(#...)` paint/clip reference bound to `sub_arena_id`.
+pub fn svg_local_ref(sub_arena_id: u32, raw_id: &str) -> Result<String, DynamicSanitizeRefusal> {
+    Ok(format!(
+        "url(#{})",
+        namespace_svg_def_id(sub_arena_id, raw_id)?
+    ))
+}
+
+/// Admits a dynamic SVG attribute name and value, blocking event handlers, `href`,
+/// `xlink:href`, `data-symbol`, `style`, `filter`, `mask`, and non-local `url(...)` refs.
+pub fn admit_dynamic_svg_attr(attr: &str, value: &str) -> Result<(), DynamicSanitizeRefusal> {
+    let lower = attr.to_ascii_lowercase();
+    if lower.starts_with("on")
+        || matches!(
+            lower.as_str(),
+            "href" | "xlink:href" | "data-symbol" | "style" | "filter" | "mask" | "src"
+        )
+    {
+        return Err(DynamicSanitizeRefusal::ForbiddenAttribute);
+    }
+    if value.chars().any(char::is_control) {
+        return Err(DynamicSanitizeRefusal::UnsafeReference);
+    }
+    let compact: String = value
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if compact.contains('\\') || compact.contains("javascript:") || compact.contains("data:") {
+        return Err(DynamicSanitizeRefusal::UnsafeReference);
+    }
+    if compact.contains("url(") {
+        let trimmed = value.trim();
+        let inner = trimmed
+            .strip_prefix("url(#")
+            .and_then(|s| s.strip_suffix(')'))
+            .ok_or(DynamicSanitizeRefusal::UnsafeReference)?;
+        if !is_valid_local_id(inner) {
+            return Err(DynamicSanitizeRefusal::UnsafeReference);
+        }
+    }
+    Ok(())
+}
+
+/// Refuses dynamic CSS custom-property / declaration values capable of exfiltration or breakout
+/// (`url(`, `image-set(`, `@import`, `expression(`, escapes, control chars, block delimiters).
+pub fn admit_dynamic_css_value(value: &str) -> Result<(), DynamicSanitizeRefusal> {
+    if value.is_empty() || value.len() > 256 || value.chars().any(char::is_control) {
+        return Err(DynamicSanitizeRefusal::UnsafeCssValue);
+    }
+    if value
+        .bytes()
+        .any(|b| matches!(b, b'\\' | b';' | b'{' | b'}' | b'<' | b'>'))
+    {
+        return Err(DynamicSanitizeRefusal::UnsafeCssValue);
+    }
+    let compact: String = value
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    for forbidden in [
+        "url(",
+        "image-set(",
+        "@import",
+        "expression(",
+        "javascript:",
+        "data:",
+        "/*",
+    ] {
+        if compact.contains(forbidden) {
+            return Err(DynamicSanitizeRefusal::UnsafeCssValue);
+        }
+    }
+    Ok(())
+}
+
+/// Admits a MathML Core presentation element and optional attribute against the closed
+/// allow-list (`LLP 1210.000` D6.3: bans `annotation-xml`, `maction`, `href`, `xlink:href`).
+pub fn admit_mathml_tag_and_attr(
+    tag: &str,
+    attr: Option<(&str, &str)>,
+) -> Result<(), DynamicSanitizeRefusal> {
+    if !MATHML_CORE_TAGS.contains(&tag) {
+        return Err(DynamicSanitizeRefusal::ForbiddenTag);
+    }
+    if let Some((name, val)) = attr {
+        if !MATHML_CORE_ATTRS.contains(&name) {
+            return Err(DynamicSanitizeRefusal::ForbiddenAttribute);
+        }
+        admit_dynamic_css_value(val)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "sanitize_tests.rs"]
 mod tests;

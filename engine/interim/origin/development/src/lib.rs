@@ -43,12 +43,9 @@ impl Development for Collecting {
         session: u64,
         origin: Origin,
     ) -> Result<Self, String> {
-        let plan = CollectionPlan::decode_with_account(
-            &app.envelope,
-            Admission::Open,
-            CollectionPlan::decode_extended,
-        )
-        .map_err(|error| error.to_string())?;
+        // A paged envelope's plan carries its paging, which the links then select.
+        let plan = exact_engine_origin::development_plan(&app.envelope, Admission::Open)
+            .map_err(|error| error.to_string())?;
         let selection = CollectionLinks::for_admitted_plan(&plan).select(plan)?;
         Self::compiled_selected(app, session, origin, selection)
     }

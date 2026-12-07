@@ -5,14 +5,14 @@ use crate::gesture::arena::GestureArena;
 use crate::gesture::commit::{GestureCommit, GestureCommitKind};
 use crate::gesture::dsl::{parse_gesture_dsl, DslRelation, GestureClause};
 use crate::gesture::program::{
-    domain_floors, rubber_band, rubber_band_inv, scale_rubber_band, scale_rubber_band_inv,
-    CommitDirection, CrossingDirection, GestureProgram, GestureProgramEvent, HapticCue,
-    HapticThreshold, InputChannel, ReleaseRule, SingleProgram, TransferBounds, TransformProgram,
+    clamp_velocity, domain_floors, eval_scalar_bounds, mask_and_clamp_velocity, rubber_band_inv,
+    scale_rubber_band, scale_rubber_band_inv, select_detent, CommitDirection, CrossingDirection,
+    GestureProgram, GestureProgramEvent, HapticCue, HapticThreshold, InputChannel, ReleaseRule,
+    SingleProgram, TransferBounds, TransformProgram,
 };
 use crate::gesture::types::{
     GestureError, GestureEvent, GestureEventKind, GestureId, GesturePayload, GestureSpec, PanAxes,
     PlatformFeel, PointerSample, ProgramId, Relation, ScrollPolicy, TouchAction,
-    MAX_RELEASE_VELOCITY,
 };
 use crate::property::{Property, Value};
 use std::collections::BTreeMap;
@@ -150,6 +150,12 @@ enum RegisteredProgram {
         program: TransformProgram,
         active: Option<ActiveTransform>,
     },
+    Recognizer {
+        id: ProgramId,
+        gesture_id: GestureId,
+        node: u64,
+        active: Option<HoldToken>,
+    },
 }
 
 /// Session-scoped runtime combining [`GestureArena`] and [`GestureProgram`] sessions
@@ -182,7 +188,8 @@ impl GestureRuntime {
     /// Returns the primary [`GestureId`] backing `pid`, if registered.
     pub fn primary_gesture_id(&self, pid: ProgramId) -> Option<GestureId> {
         match self.programs.get(&pid)? {
-            RegisteredProgram::Single { gesture_id, .. } => Some(*gesture_id),
+            RegisteredProgram::Single { gesture_id, .. }
+            | RegisteredProgram::Recognizer { gesture_id, .. } => Some(*gesture_id),
             RegisteredProgram::TransformPair { pan_id, .. } => Some(*pan_id),
         }
     }
@@ -235,7 +242,10 @@ impl GestureRuntime {
                     match self.register(mapped) {
                         Ok(pid) => {
                             let primary_gid = match self.programs.get(&pid) {
-                                Some(RegisteredProgram::Single { gesture_id, .. }) => *gesture_id,
+                                Some(
+                                    RegisteredProgram::Single { gesture_id, .. }
+                                    | RegisteredProgram::Recognizer { gesture_id, .. },
+                                ) => *gesture_id,
                                 Some(RegisteredProgram::TransformPair { pan_id, .. }) => *pan_id,
                                 None => unreachable!(),
                             };
@@ -253,14 +263,52 @@ impl GestureRuntime {
                         }
                     }
                 }
-                GestureClause::Recognizer { spec, scroll } => {
+                GestureClause::Recognizer { mut spec, scroll } => {
+                    if let Some(feel) = self.feel {
+                        match &mut spec {
+                            GestureSpec::Pan { min_distance, .. } => {
+                                *min_distance = min_distance.max(feel.slop);
+                            }
+                            GestureSpec::Tap { max_slop, .. } => {
+                                *max_slop = max_slop.max(feel.slop);
+                            }
+                            _ => {}
+                        }
+                    }
+                    let Some(next) = self.next_program_id.checked_add(1) else {
+                        for pid in program_ids {
+                            self.programs.remove(&pid);
+                        }
+                        for g in rollback_gids {
+                            self.by_gesture.remove(&g);
+                            let _ = self.arena.unregister(g, self.arena.now());
+                        }
+                        return Err(GestureError::RecognizerLimitExceeded);
+                    };
                     match self.arena.register(node, spec, scroll) {
                         Ok(gid) => {
+                            self.next_program_id = next;
+                            let pid = ProgramId(next);
+                            self.by_gesture.insert(gid, pid);
+                            self.programs.insert(
+                                pid,
+                                RegisteredProgram::Recognizer {
+                                    id: pid,
+                                    gesture_id: gid,
+                                    node,
+                                    active: None,
+                                },
+                            );
                             rollback_gids.push(gid);
+                            program_ids.push(pid);
                             clause_gids.push(gid);
                         }
                         Err(e) => {
+                            for pid in program_ids {
+                                self.programs.remove(&pid);
+                            }
                             for g in rollback_gids {
+                                self.by_gesture.remove(&g);
                                 let _ = self.arena.unregister(g, self.arena.now());
                             }
                             return Err(e);
@@ -465,6 +513,27 @@ impl GestureRuntime {
                     });
                 }
             }
+            RegisteredProgram::Recognizer {
+                gesture_id,
+                node,
+                active,
+                ..
+            } => {
+                self.by_gesture.remove(&gesture_id);
+                let _ = self.arena.unregister(gesture_id, now_s);
+                if let Some(tok) = active {
+                    let _ = engine.end_hold(tok, now_s, HoldEnd::Cancel);
+                    out.push(GestureProgramEvent::Lifecycle {
+                        program_id: id,
+                        node,
+                        property: Property::Translate,
+                        kind: GestureEventKind::Cancelled,
+                        committed_target: None,
+                        committed: false,
+                        velocity: [0.0, 0.0],
+                    });
+                }
+            }
         }
         out
     }
@@ -477,6 +546,7 @@ impl GestureRuntime {
             .filter(|(_, p)| match p {
                 RegisteredProgram::Single { program, .. } => program.node == node,
                 RegisteredProgram::TransformPair { program, .. } => program.node == node,
+                RegisteredProgram::Recognizer { node: n, .. } => *n == node,
             })
             .map(|(id, _)| *id)
             .collect();
@@ -595,6 +665,9 @@ impl GestureRuntime {
             } => apply_transform_event(
                 *id, *pan_id, *pinch_id, *rotate_id, program, active, ev, now_s, engine, out,
             ),
+            RegisteredProgram::Recognizer {
+                id, node, active, ..
+            } => super::commit::apply_recognizer_event(*id, *node, active, ev, now_s, engine, out),
         }
     }
 }
@@ -1365,99 +1438,4 @@ fn patch_bound_scalar(
         (Property::Translate, _) => Value::four(scalar, base.y, base.z, base.w),
         _ => Value::scalar(scalar),
     }
-}
-
-fn eval_scalar_bounds(
-    caught: f64,
-    origin: f64,
-    delta: f64,
-    bounds: TransferBounds,
-    property: Property,
-    dyn_clamp_min: &mut f64,
-    dyn_clamp_max: &mut f64,
-) -> f64 {
-    if delta == 0.0 {
-        return caught;
-    }
-    let mut out = match bounds {
-        TransferBounds::Unbounded => caught + delta,
-        TransferBounds::Clamp { min, max } => {
-            let raw = caught + delta;
-            let clamped = raw.clamp(*dyn_clamp_min, *dyn_clamp_max);
-            // Ratchet dynamic overshoot window back toward [min, max] monotonically.
-            if *dyn_clamp_min < min && clamped > *dyn_clamp_min {
-                *dyn_clamp_min = clamped.min(min);
-            }
-            if *dyn_clamp_max > max && clamped < *dyn_clamp_max {
-                *dyn_clamp_max = clamped.max(max);
-            }
-            clamped
-        }
-        TransferBounds::RubberBand {
-            resistance,
-            hard_min,
-            hard_max,
-            ..
-        } => {
-            let mut v = rubber_band(origin + delta, *dyn_clamp_min, *dyn_clamp_max, resistance);
-            if let Some(lo) = hard_min {
-                v = v.max(lo);
-            }
-            if let Some(hi) = hard_max {
-                v = v.min(hi);
-            }
-            v
-        }
-    };
-    let (dmin, dmax) = domain_floors(property);
-    if let Some(lo) = dmin {
-        out = out.max(lo);
-    }
-    if let Some(hi) = dmax {
-        out = out.min(hi);
-    }
-    out
-}
-
-fn clamp_velocity(v: Value) -> Value {
-    let f = |c: f64| {
-        if c.is_finite() {
-            c.clamp(-MAX_RELEASE_VELOCITY, MAX_RELEASE_VELOCITY)
-        } else {
-            0.0
-        }
-    };
-    Value::four(f(v.x), f(v.y), 0.0, 0.0)
-}
-
-fn mask_and_clamp_velocity(property: Property, channel: InputChannel, v: Value) -> Value {
-    let v = clamp_velocity(v);
-    match (property, channel) {
-        (Property::Translate, InputChannel::PanX) => Value::four(v.x, 0.0, 0.0, 0.0),
-        (Property::Translate, InputChannel::PanY) => Value::four(0.0, v.y, 0.0, 0.0),
-        (Property::Translate, InputChannel::PanXY) => Value::four(v.x, v.y, 0.0, 0.0),
-        _ => Value::scalar(v.x),
-    }
-}
-
-fn select_detent(current: f64, velocity: f64, tau_s: f64, detents: &[f64]) -> f64 {
-    let projected = current + velocity * tau_s;
-    if !projected.is_finite() {
-        return if projected.is_sign_negative() {
-            detents[0]
-        } else {
-            *detents.last().unwrap()
-        };
-    }
-    let mut best = detents[0];
-    let mut best_dist = (projected - best).abs();
-    for &d in &detents[1..] {
-        let dist = (projected - d).abs();
-        let tie_prefer_higher = (dist - best_dist).abs() <= 1e-9 && velocity > 0.0;
-        if dist < best_dist - 1e-9 || tie_prefer_higher {
-            best = d;
-            best_dist = dist;
-        }
-    }
-    best
 }

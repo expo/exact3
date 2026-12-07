@@ -48,8 +48,10 @@ pub use catalog::{catalog, descriptor, shape_id};
 pub use exact_engine_interim::Application;
 pub use exact_runner::runner::notebook_write_stamps;
 pub use links::{
-    reads_elapsed_clock, reads_wall_clock, ClockEntries, CollectionLinks, SelectedCollection,
+    development_plan, reads_elapsed_clock, reads_wall_clock, ClockEntries, CollectionLinks,
+    SelectedCollection,
 };
+pub use paged::{PageCounts, PageLoop, PageSlot, PagingLinks};
 pub use served::{ServedCounts, SourceCapability};
 
 mod application;
@@ -60,6 +62,7 @@ mod development_tests;
 mod links;
 #[cfg(test)]
 mod measure_tests;
+mod paged;
 mod served;
 #[cfg(test)]
 mod served_outcome_tests;
@@ -243,6 +246,7 @@ struct Pending<A: Application = Declared> {
     key_index: usize,
     window_links: Option<&'static WindowLinks>,
     projected: Option<(usize, bool, &'static ProjectedOrderLinks)>,
+    paging: Option<&'static exact_runner::runner::PageLinks>,
     capture: CaptureEntry<OriginSource<A>>,
     sets: BTreeMap<usize, Vec<u32>>,
     epoch: u64,
@@ -308,7 +312,7 @@ impl Collecting {
             session,
             viewport,
             origin,
-            collection.read_plan,
+            |bytes, admission| collection.decode(bytes, admission),
             |_| collection,
             |plan, opened| Self::unstyled(plan, opened, session, host, viewport, links),
         )
@@ -345,13 +349,7 @@ impl Collecting {
             session,
             viewport,
             origin,
-            |bytes, admission| {
-                CollectionPlan::decode_with_account(
-                    bytes,
-                    admission,
-                    CollectionPlan::decode_extended,
-                )
-            },
+            development_plan,
             CollectionLinks::for_admitted_plan,
             inner,
         )
@@ -362,7 +360,10 @@ impl Collecting {
         session: u64,
         viewport: Viewport,
         origin: Origin,
-        read_plan: links::ReadPlan,
+        read_plan: impl FnOnce(
+            &[u8],
+            Admission,
+        ) -> Result<CollectionPlan, exact_plan::collection::Error>,
         select: impl FnOnce(&CollectionPlan) -> CollectionLinks,
         inner: impl FnOnce(Plan, &CollectionPlan) -> Result<Calling<OriginSource>, String>,
     ) -> Result<Self, String> {
@@ -490,6 +491,7 @@ impl<A: Application> Collecting<A> {
                 key_index,
                 window_links: links.window,
                 projected,
+                paging: links.paging.map(|paging| paging.runner),
                 capture,
                 sets,
                 epoch: origin.epoch,
@@ -617,37 +619,8 @@ impl<A: Application> Collecting<A> {
     }
 
     fn value(&self, row: &Row) -> Result<Value, &'static str> {
-        let bad = || "a row of another shape";
         let served_order = self.check_window.is_some();
-        let expected_len = self.fields.len() + usize::from(served_order);
-        if (row.shape, row.version) != (self.shape, SHAPE_VERSION)
-            || row.fields.len() != expected_len
-            || (served_order && !matches!(row.fields.last(), Some(records::Value::Unsigned(_))))
-        {
-            return Err(bad());
-        }
-        let fields = row.fields[..self.fields.len()]
-            .iter()
-            .zip(&self.fields)
-            .map(|(field, kind)| match (field, kind.kind) {
-                (records::Value::Null, _) if kind.optional => Ok(Value::Option(None)),
-                (field, scalar) => {
-                    let value = match (field, scalar) {
-                        (records::Value::Number(n), TypeKind::Number) => Value::Number(*n),
-                        // A served number key, stored exactly; the view reads the number it was.
-                        (records::Value::Signed(n), TypeKind::Number) => Value::Number(*n as f64),
-                        (records::Value::Boolean(b), TypeKind::Bool) => Value::Bool(*b),
-                        (records::Value::Text(s), TypeKind::String) => Value::str(s),
-                        _ => return Err(bad()),
-                    };
-                    Ok(match kind.optional {
-                        true => Value::some(value),
-                        false => value,
-                    })
-                }
-            })
-            .collect::<Result<_, _>>()?;
-        Ok(Value::record(fields))
+        row_value((self.shape, &self.fields, served_order), row)
     }
 
     fn mint(
@@ -792,6 +765,12 @@ impl<A: Application> Collecting<A> {
                     refusal("collection-served", &why.to_string(), reason)
                 }))
             }
+            CollectionReply::Paged(result) => {
+                let page = (self.served.as_ref()).and_then(|served| served.paging.as_ref());
+                let page = page.ok_or("a page answers no paged collection")?;
+                let shape = (self.shape, &self.fields[..], self.check_window.is_some());
+                return (page.links.answer)(page, *result, shape);
+            }
             CollectionReply::Read(Ok(ref window))
                 if self.check_window.is_some_and(|check| {
                     let served = self.served.as_ref().expect("checked served links");
@@ -827,6 +806,44 @@ impl<A: Application> Collecting<A> {
             },
         })
     }
+}
+
+/// A stored row as the window shows it, read by the collection's row shape, its field
+/// kinds and whether it is in served order; a row of another shape or kind is refused.
+pub(crate) fn row_value(
+    (shape, fields, served_order): (u32, &[RowField], bool),
+    row: &Row,
+) -> Result<Value, &'static str> {
+    let bad = || "a row of another shape";
+    let expected_len = fields.len() + usize::from(served_order);
+    if (row.shape, row.version) != (shape, SHAPE_VERSION)
+        || row.fields.len() != expected_len
+        || (served_order && !matches!(row.fields.last(), Some(records::Value::Unsigned(_))))
+    {
+        return Err(bad());
+    }
+    let fields = row.fields[..fields.len()]
+        .iter()
+        .zip(fields)
+        .map(|(field, kind)| match (field, kind.kind) {
+            (records::Value::Null, _) if kind.optional => Ok(Value::Option(None)),
+            (field, scalar) => {
+                let value = match (field, scalar) {
+                    (records::Value::Number(n), TypeKind::Number) => Value::Number(*n),
+                    // A served number key, stored exactly; the view reads the number it was.
+                    (records::Value::Signed(n), TypeKind::Number) => Value::Number(*n as f64),
+                    (records::Value::Boolean(b), TypeKind::Bool) => Value::Bool(*b),
+                    (records::Value::Text(s), TypeKind::String) => Value::str(s),
+                    _ => return Err(bad()),
+                };
+                Ok(match kind.optional {
+                    true => Value::some(value),
+                    false => value,
+                })
+            }
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Value::record(fields))
 }
 
 fn refusal(code: &'static str, message: &str, reason: &str) -> PortRefusal {
@@ -1160,7 +1177,8 @@ impl<A: Application> Collecting<A> {
             data.state = Some(Box::new(
                 state
                     .with_window_links(pending.window_links)
-                    .with_projected_order(pending.projected),
+                    .with_projected_order(pending.projected)
+                    .with_paging(pending.paging),
             ));
             // The source is asked as the app opens, beside the window read of stored rows.
             self.ask_served();
@@ -1244,6 +1262,11 @@ impl<A: Application> Collections for Collecting<A> {
             out.push(CollectionWork { capability, op });
         }
         out.extend(self.take_replaces());
+        // A page loop asks its next page when its commit is answered
+        // ([`Collecting::page_answered`]); only the seed that asks before the commit stages
+        // one by the time the work is taken.
+        #[cfg(test)]
+        self.ask_next_page();
         out
     }
 
@@ -1317,12 +1340,28 @@ impl<A: Application> Collections for Collecting<A> {
             .get_mut(&capability.ticket)
             .expect("checked")
             .spent = true;
-        if kind == CollectionKind::Replace {
+        if matches!(kind, CollectionKind::Replace | CollectionKind::Page) {
             self.replace_answered();
         }
-        self.deliver_origin(capability.ticket, answer)
+        let verdict = self.deliver_origin(capability.ticket, answer);
+        if kind == CollectionKind::Page {
+            self.page_answered();
+        }
+        verdict
     }
 }
 
 // A module of its own: an impl here would renumber the derived ones above.
 mod styled;
+
+// A module of its own, for the same reason.
+mod composed {
+    use super::{Application, OriginSource};
+
+    impl<A: Application> OriginSource<A> {
+        /// The application source this origin composes with its collection's hooks.
+        pub fn application(&self) -> &A {
+            &self.application
+        }
+    }
+}

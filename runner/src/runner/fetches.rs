@@ -29,12 +29,12 @@ impl<D: DataSource> Runner<D> {
         source: &str,
         args: &[Value],
     ) -> Result<Answer, DataError> {
+        if D::answers_accounts() {
+            return self.account_fetch_answer(source, args);
+        }
+
         (self.request_parts().declared)(&self.plan, source, args, &|secret| {
-            self.store
-                .read(secret)
-                .ok()
-                .flatten()
-                .map(|v| v.to_string())
+            self.store.read(secret).ok()?.map(|v| v.to_string())
         })
         .map(Answer::Later)
     }
@@ -194,4 +194,16 @@ pub fn request_of(
         }
     }
     Ok(request)
+}
+
+impl<D: DataSource> Runner<D> {
+    /// [`Self::fetch_answer`] for the account link's source, which gives each declared
+    /// header's credential (LLP 1172.009 E5).
+    fn account_fetch_answer(&mut self, source: &str, args: &[Value]) -> Result<Answer, DataError> {
+        let declared = self.request_parts().declared;
+        declared(&self.plan, source, args, &|secret| {
+            self.data.header_secret(&self.store, secret)
+        })
+        .map(Answer::Later)
+    }
 }

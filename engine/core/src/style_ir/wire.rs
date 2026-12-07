@@ -362,4 +362,29 @@ impl StyleIr {
             subscriptions,
         })
     }
+
+    /// Bounded binary `StyleIr` decode (`LLP 1210.000` D1.3, `1190/shipped-ir`):
+    /// checks byte and rule ceilings before allocating or validating rules.
+    pub fn decode_bounded(
+        input: &[u8],
+        max_bytes: usize,
+        max_rules: usize,
+    ) -> Result<Self, CoreFault> {
+        if input.len() > max_bytes {
+            return Err(CoreFault::BudgetExceeded);
+        }
+        if input.len() < 12 || &input[..4] != b"SIR1" {
+            return Err(CoreFault::MalformedStyle);
+        }
+        let count = u32::from_le_bytes([input[4], input[5], input[6], input[7]]) as usize;
+        if count > max_rules {
+            return Err(CoreFault::BudgetExceeded);
+        }
+        Self::decode(input)
+    }
+
+    /// Strict bounded decode for untrusted `Sandboxed` (`X3WD`) widgets (16 KiB, 64 rules).
+    pub fn decode_sandboxed(input: &[u8]) -> Result<Self, CoreFault> {
+        Self::decode_bounded(input, 16_384, 64)
+    }
 }

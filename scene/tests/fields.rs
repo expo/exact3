@@ -91,6 +91,9 @@ fn native_event_wire_values_keep_the_field_reservations() {
         (11, DetentRelease),
         (12, HeightRelease),
         (13, TransformRelease),
+        (14, DoubleTap),
+        (15, LongPress),
+        (16, PanRelease),
     ] {
         assert_eq!(event as u32, wire, "{}", event.name());
         assert_eq!(NativeEvent::of(wire), Some(event));
@@ -108,5 +111,5 @@ fn native_event_wire_values_keep_the_field_reservations() {
         assert_eq!(NativeEvent::of(4), None);
         assert_eq!(NativeEvent::of(5), None);
     }
-    assert_eq!(NativeEvent::of(14), None);
+    assert_eq!(NativeEvent::of(17), None);
 }

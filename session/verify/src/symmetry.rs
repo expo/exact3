@@ -110,12 +110,11 @@ pub fn analyze_file(
 
 fn collect_type_entities(ty: &TypeExpr, out: &mut BTreeSet<String>) {
     match ty {
-        TypeExpr::Id(entity, _, _) => {
-            out.insert(entity.clone());
-        }
+        TypeExpr::Id(entity, _, _) => _ = out.insert(entity.clone()),
         TypeExpr::Option(inner, _)
         | TypeExpr::List(inner, _)
         | TypeExpr::BoundedList(inner, _, _) => collect_type_entities(inner, out),
+        TypeExpr::Action(params, _) => params.iter().for_each(|p| collect_type_entities(p, out)),
         TypeExpr::Enum(..) | TypeExpr::Named(..) => {}
     }
 }

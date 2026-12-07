@@ -1,0 +1,14 @@
+check = "cargo test -p exact-auth-door --test seeds --test steps"
+measured_ms = 1792
+budget_ms = 3600
+readings_ms = [1636, 1610, 1792, 1656, 1679]
+
+gate = true
+
+package = "exact-auth-door"
+
+paths = [
+  "contract/tests/fixtures/account",
+]
+
+reason = "The account link's seeded refusal and sign-in step suites run as a bounded blocking unit alongside auth-door-package-tests."

@@ -1,8 +1,8 @@
 use super::support::*;
 use exact_engine_api::{Acknowledgement, Answered, Engine as _, Event, Question, Verdict};
 use exact_origin_start::{
-    account_directory, AsyncClose, CloseProgress, Door, Ended, Progress, Retry, StartRefused,
-    Started, Why, Writer,
+    account_directory, AccountDirectory, AsyncClose, CloseProgress, Door, Ended, Progress, Retry,
+    StartRefused, Started, Why, Writer,
 };
 use exact_partition_writer::{NotPosted, Posted, Refused};
 use exact_plan::{
@@ -191,6 +191,37 @@ fn account_partitions_are_isolated_and_persist_offline() {
     }
     read(&path_a, first_partition, first);
     read(&path_b, second_partition, second);
+}
+
+#[test]
+fn an_account_directory_refuses_an_installation_origin_before_any_file() {
+    let (temp, _) = directory();
+    let plan = CollectionPlan::decode(envelope(), Admission::Open).unwrap();
+    let links = exact_origin_start::ProductLinks {
+        collection: exact_engine_origin::CollectionLinks::for_admitted_plan(&plan),
+        writer: None,
+    };
+    let base = temp.path().canonicalize().unwrap();
+    let place = AccountDirectory::new(&base, FIRST_KEY).unwrap();
+    assert_eq!(place.path(), account_directory(&base, FIRST_KEY).unwrap());
+    let refused = exact_origin_start::start_account(
+        plan,
+        links,
+        place,
+        account(number("https://issuer.test", "alice")),
+        exact_engine_origin::descriptor,
+        BOUND,
+        || {},
+        open,
+    )
+    .err()
+    .expect("an installation origin is refused synchronously");
+    assert!(
+        matches!(&refused.why, Why::Envelope(why) if why.contains("an account's directory holds only")),
+        "{refused:?}"
+    );
+    assert_eq!(refused.retry(), Retry::Never);
+    assert_eq!(base.read_dir().unwrap().count(), 0);
 }
 
 #[test]

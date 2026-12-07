@@ -4,7 +4,7 @@
 
 use crate::LowerError;
 use contract_syntax::{
-    SourceDecl, SourceForm,
+    SourceDecl, SourceForm, SourceProfile,
     SourceWord::{Bare, Number, Quoted},
     Span, Stmt,
 };
@@ -345,6 +345,38 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
         .flatten()
         .find_map(|e| e.strip_prefix("secret:"))
         .map(str::to_string);
+    if decl.profile == SourceProfile::RemoteX3rs {
+        let is_https = fetch.origin.starts_with("https://");
+        let is_loopback = fetch.origin.starts_with("http://127.0.0.1")
+            || fetch.origin.starts_with("http://localhost")
+            || fetch.origin.starts_with("http://[::1]");
+        if !fetch.origin.is_empty() && !is_https && !is_loopback {
+            errors.push(fail(
+                "source-remote-https",
+                format!(
+                    "`source {name} as remote X3RS` requires an `https://` origin (or literal loopback in dev/test), got `{}`",
+                    fetch.origin
+                ),
+                decl.span,
+            ));
+        }
+        if seen.contains_key("graphql") || seen.contains_key("pointer") {
+            errors.push(fail(
+                "source-line",
+                format!("`source {name} as remote X3RS` streams binary X3RS frames and takes no `graphql` or `pointer` line"),
+                decl.span,
+            ));
+        }
+        if !fetch
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("accept"))
+        {
+            fetch
+                .headers
+                .push(("Accept".into(), "application/vnd.exact.x3rs+bin".into()));
+        }
+    }
     if errors.is_empty() {
         Ok(fetch)
     } else {

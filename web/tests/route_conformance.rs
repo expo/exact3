@@ -681,6 +681,8 @@ component NotFound
         "richGuardsBlock": rich_guards_block,
         "splitCodecAndSession": split_codec_and_session,
         "splitProjFn": split_proj_fn,
+        "embedMemAdapter": exact_static_web::route_embed::embed_adapter(exact_static_web::route_embed::HistoryMode::Memory, "/"),
+        "embedHashAdapter": exact_static_web::route_embed::embed_adapter(exact_static_web::route_embed::HistoryMode::Hash, "/"),
     });
 
     let harness = r#"
@@ -914,23 +916,29 @@ function makeRichEnv(extra = {}) {
   if (vm.runInContext('nav.stack.at(-1)[0] !== 5', sCtx6)) fail('W1 Seed 6 escaped: corrupt router was not adopted under mutated code');
 }
 
-// 4. 2-pane / 3-pane Split Projection + Sibling Push + Equal-Depth Split open & Back Parity
+// 4. 2-pane / 3-pane Split Projection + Container Width + Sibling Push + Equal-Depth Split open & Back Parity
 {
-  const makeNode = (visitId) => ({
+  const makeNode = (visitId, host) => ({
     isConnected: true,
     inert: false,
+    parentElement: host,
     dataset: { k: `n1[[0,"${visitId}:0"]]`, routeTop: 'false' },
     style: { props: {}, setProperty(k, v) { this.props[k] = v; } },
     contains: () => false,
   });
-  function runSplitProj(code, width, stackVisits) {
+  function runSplitProj(code, containerWidth, stackVisits, viewportWidth = 1400) {
     const ctx = makeRichEnv({ pathname: '/' });
-    ctx.innerWidth = width;
+    ctx.innerWidth = viewportWidth;
     ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
+    const host = {
+      clientWidth: containerWidth,
+      style: { props: {}, setProperty(k, v) { this.props[k] = v; } },
+      querySelector: () => null,
+    };
     evalSession(cfg.splitCodecAndSession, ctx);
     vm.runInContext('const routeSplits={folders:[240,600],notes:[300,960]}; const routeFoldMedia={matches:false,addEventListener(){}}; const routeSplitMedia={matches:false,addEventListener(){}}; const routeSplitAuthored=false;', ctx);
     vm.runInContext(code, ctx);
-    ctx.__nodes = stackVisits.map(v => makeNode(v[0]));
+    ctx.__nodes = stackVisits.map(v => makeNode(v[0], host));
     ctx.__stack = stackVisits;
     vm.runInContext(`
       nav = { stack: __stack, next: 99 };
@@ -938,11 +946,14 @@ function makeRichEnv(extra = {}) {
       for (const n of __nodes) routeSplitNodes.set(n, { attrs: { 'data-route-top': 'false' }, key: n.dataset.k });
       routeSplitDeclCommit();
     `, ctx);
-    return ctx.__nodes.map((n, i) => ({
-      route: stackVisits[i][1],
-      col: Number(n.dataset.routeCol),
-      inert: n.inert,
-    }));
+    return {
+      hostOffset: host.style.props['--exact-detail-offset'],
+      panes: ctx.__nodes.map((n, i) => ({
+        route: stackVisits[i][1],
+        col: Number(n.dataset.routeCol),
+        inert: n.inert,
+      })),
+    };
   }
 
   const baseCtx = makeRichEnv({ pathname: '/' });
@@ -950,14 +961,22 @@ function makeRichEnv(extra = {}) {
   const st3 = vm.runInContext(`routeMove('open', nav, '/folders/1/notes/1').stack`, baseCtx);
   const stSib = vm.runInContext(`routeMove('push', routeMove('open', nav, '/folders/1/notes/1'), '/folders/1/extra/9').stack`, baseCtx);
 
-  const p3 = runSplitProj(cfg.splitProjFn, 1280, st3);
+  const p3Res = runSplitProj(cfg.splitProjFn, 1280, st3);
+  const p3 = p3Res.panes;
   const p3Cols = [...new Set(p3.map(x => x.col))];
   const p3Routes = p3Cols.map(c => p3.filter(x => x.col === c).at(-1).route);
-  const pSib = runSplitProj(cfg.splitProjFn, 1280, stSib);
+  const pSib = runSplitProj(cfg.splitProjFn, 1280, stSib).panes;
   const pSibCols = [...new Set(pSib.map(x => x.col))];
   const pSibTopCol = pSib.find(x => x.route === 'extra').col;
-  const p2 = runSplitProj(cfg.splitProjFn, 700, st3);
+  const p2 = runSplitProj(cfg.splitProjFn, 700, st3).panes;
   const p2Cols = [...new Set(p2.map(x => x.col))];
+
+  // LLP 1212.002 W1: detached (clientWidth=0) or narrow container (500px) inside 1400px viewport stays compact!
+  const pDetachedCols = [...new Set(runSplitProj(cfg.splitProjFn, 0, st3, 1400).panes.map(x => x.col))];
+  const pNarrowCols = [...new Set(runSplitProj(cfg.splitProjFn, 500, st3, 1400).panes.map(x => x.col))];
+  eq(pDetachedCols, [0], 'detached split (clientWidth=0) stays compact even when innerWidth=1400');
+  eq(pNarrowCols, [0], '500px container stays compact even when innerWidth=1400');
+  eq(p3Res.hostOffset, '540px', 'split outlet host carries --exact-detail-offset for sibling {empty}');
 
   eq(p3Cols, cfg.proj3Cols, '3-pane column indices match exact_route');
   eq(p3Routes, cfg.proj3Routes, '3-pane column routes match exact_route');
@@ -966,13 +985,13 @@ function makeRichEnv(extra = {}) {
   eq(p2Cols, cfg.proj2Cols, '2-pane projection at 700px matches exact_route');
 
   // W1 Seed 1: mutating split sibling check (removing prevSpec/isDesc/colOwner guard) breaks column assignment!
-  const seededSplit = cfg.splitProjFn.replace('const isDesc=Array.isArray(r.anc)&&r.anc.includes(prevBase);', 'const isDesc=true;');
+  const seededSplit = cfg.splitProjFn.replace('const isDesc=Array.isArray(rRow.anc)&&rRow.anc.includes(prevBase);', 'const isDesc=true;');
   if (seededSplit === cfg.splitProjFn) fail('W1 Seed 1 failed to mutate split projection');
-  const p2Seeded = runSplitProj(seededSplit, 700, st3);
+  const p2Seeded = runSplitProj(seededSplit, 700, st3).panes;
   // Check a sibling push at 2-pane width where folders(col 0) is open and notes+extra should stay in col 1
   const stSib2 = vm.runInContext(`(() => { const a = routeMove('open', nav, '/folders/1'); return routeMove('push', a, '/folders/2').stack; })()`, baseCtx);
-  const pSib2Real = runSplitProj(cfg.splitProjFn, 700, stSib2);
-  const pSib2Seed = runSplitProj(seededSplit, 700, stSib2);
+  const pSib2Real = runSplitProj(cfg.splitProjFn, 700, stSib2).panes;
+  const pSib2Seed = runSplitProj(seededSplit, 700, stSib2).panes;
   eq(pSib2Real.at(-1).col, 1, '2-pane sibling folder stays in col 1');
   if (pSib2Seed.at(-1).col === 1 && p2Seeded.at(-1).col === 1) {
     // Also verify mutating colOwner breaks sibling push at 3-pane:
@@ -1055,6 +1074,82 @@ function makeRichEnv(extra = {}) {
   eq(tabBUrl, '/notes/42?mode=Edit&rev=v1', 'BroadcastChannel reuse navigates Tab B in place');
   eq(visitAfter, visitBefore, 'BroadcastChannel reuse preserves Tab B VisitId on same entity');
   eq(tabA.__opened[0].win.location.assigned, undefined, 'BroadcastChannel ACK prevents location.assign reload');
+}
+
+// 6. LLP 1212.002 D4: Embed Memory Back origin match & Hash lock + #fragment + anti-double-turn
+{
+  // Memory adapter stores canonical origin + path so routeTarget() matches on Back traverseTo:
+  const mCtx = makeRichEnv({ pathname: '/' });
+  mCtx.AbortController = AbortController;
+  vm.runInContext(cfg.embedMemAdapter, mCtx);
+  const memRes = vm.runInContext(`(() => {
+    routeEmbedStamp('/folders/1', true);
+    routeEmbedStamp('/folders/1/notes/2', true);
+    const entries = routeNavApi.entries();
+    const expectedOriginUrl = location.origin + '/folders/1';
+    const matchOrigin = entries[1].url.split('#', 1)[0] === expectedOriginUrl;
+    let traversed = 0;
+    routeNavApi.addEventListener('currententrychange', e => { if (e.navigationType === 'traverse') traversed++; });
+    routeNavApi.traverseTo(entries[1].key);
+    const backAddr = routeEmbedAddress();
+    r.exactDestroy();
+    return { matchOrigin, traversed, backAddr };
+  })()`, mCtx);
+  eq(memRes.matchOrigin, true, 'Memory adapter stores canonical location.origin + path for routeTarget');
+  eq(memRes.traversed, 1, 'Memory traverseTo emits currententrychange');
+  eq(memRes.backAddr, '/folders/1', 'Memory Back returns to /folders/1');
+
+  // Hash adapter: single-owner Symbol.for('exact.hash') lock, #fragment preservation, anti-double-turn!
+  const hashListeners = [];
+  const hLoc = { pathname: '/host', search: '', hash: '', origin: 'https://app.exact.test', replace(u) { this.hash = u.slice(u.indexOf('#')); } };
+  const hShared = {
+    location: hLoc,
+    window: {
+      addEventListener(t, fn, opt) {
+        if (t === 'hashchange') {
+          const rec = { fn, aborted: false };
+          hashListeners.push(rec);
+          opt?.signal?.addEventListener('abort', () => { rec.aborted = true; });
+        }
+      },
+    },
+    r: { getRootNode() { return {}; } },
+    routeTop: () => [1, 'note', '/notes/42', '', [], 'sec'],
+    AbortController,
+    Symbol,
+    URL,
+    Error,
+  };
+  hShared.globalThis = hShared;
+  const hCtx = vm.createContext(hShared);
+  vm.runInContext(`(() => { ${cfg.embedHashAdapter}; globalThis.__d1 = r.exactDestroy; globalThis.__stamp = routeEmbedStamp; globalThis.__nav = routeNavApi; globalThis.__addr = routeEmbedAddress; })()`, hCtx);
+  // Second concurrent hash mount MUST throw!
+  const secondErr = vm.runInContext(`(() => { try { ${cfg.embedHashAdapter}; return null; } catch (e) { return e.message; } })()`, hCtx);
+  if (!secondErr || !secondErr.includes('Only one active Exact hash-history mount')) {
+    fail('Hash adapter allowed conflicting second mount: ' + secondErr);
+  }
+  // Stamping /notes/42 with active fragment 'sec' sets #/notes/42#sec and suppresses self hashchange!
+  const hashCheck = vm.runInContext(`(() => {
+    let turns = 0;
+    __nav.addEventListener('currententrychange', () => { turns++; });
+    __stamp('/notes/42', true);
+    const stamped = location.hash;
+    return { stamped, turnsRef: () => turns };
+  })()`, hCtx);
+  eq(hashCheck.stamped, '#/notes/42#sec', 'Hash stamp preserves inner #fragment');
+  // Simulate browser async hashchange firing for the self-stamped hash -> MUST NOT double-turn!
+  for (const l of hashListeners) if (!l.aborted) l.fn();
+  eq(hashCheck.turnsRef(), 0, 'Hash lastStampedHash suppresses self-triggered double-turn');
+  // External user hashchange -> MUST fire turn!
+  hLoc.hash = '#/folders/9';
+  for (const l of hashListeners) if (!l.aborted) l.fn();
+  eq(hashCheck.turnsRef(), 1, 'External hashchange triggers traverse turn');
+  eq(vm.runInContext('__addr()', hCtx), '/folders/9', 'Hash read reflects new path');
+  // destroy() aborts listeners and releases Symbol.for('exact.hash') so a new mount succeeds!
+  vm.runInContext('__d1()', hCtx);
+  eq(hashListeners.every(l => l.aborted), true, 'destroy() aborts all hashchange listeners');
+  const remountOk = vm.runInContext(`(() => { ${cfg.embedHashAdapter}; r.exactDestroy(); return true; })()`, hCtx);
+  eq(remountOk, true, 'destroy() releases Symbol.for(exact.hash) lock');
 }
 
 console.log(JSON.stringify({ ok: true }));

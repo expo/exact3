@@ -291,6 +291,14 @@ export function onSwipeLeft(e, f) {
 export function onDetentRelease(e, f) {
   e.$detentrelease = f;
 }
+/** `longpress`: declarative long-press gesture commit (`LLP 1215.003`). */
+export function onLongPress(e, f) {
+  e.$longpress = f;
+}
+/** `dblclick` owned by declarative `gesture="...; tap(taps=2)"` (`LLP 1215.003`). */
+export function onGestureDblclick(e, f) {
+  e.$dblclick = f;
+}
 /** Declarative `gesture="..."` DSL binding (`LLP 1215.002` D3). */
 export function onGesture(e, spec) {
   e.$hasGesture = true;

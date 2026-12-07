@@ -932,11 +932,12 @@ impl Lowerer<'_> {
         // @ref LLP 1215.003 D1 — validate literal `gesture="..."` against commit handlers.
         if let Some(dsl) = &parsed_gesture {
             use exact_motion::gesture::{
-                CommitDirection, GestureClause, GestureProgram, ReleaseRule,
+                CommitDirection, GestureClause, GestureProgram, GestureSpec, ReleaseRule,
             };
             use exact_motion::Property;
             let (mut sw_r, mut sw_l, mut det_t, mut det_h, mut xform) =
                 (false, false, false, false, false);
+            let (mut dbl, mut lp, mut pan_rec) = (false, false, false);
             for c in &dsl.clauses {
                 match c {
                     GestureClause::Program(GestureProgram::Single(p)) => {
@@ -974,7 +975,12 @@ impl Lowerer<'_> {
                         }
                     }
                     GestureClause::Program(GestureProgram::TransformPair(_)) => xform = true,
-                    GestureClause::Recognizer { .. } => {}
+                    GestureClause::Recognizer { spec, .. } => match spec {
+                        GestureSpec::Tap { required_taps, .. } if *required_taps >= 2 => dbl = true,
+                        GestureSpec::LongPress { .. } => lp = true,
+                        GestureSpec::Pan { .. } => pan_rec = true,
+                        _ => {}
+                    },
                 }
             }
             let check_pair = |present: bool,
@@ -1030,6 +1036,27 @@ impl Lowerer<'_> {
                 xform,
                 "transformrelease",
                 "photo-transform(...)",
+                &mut self.errors,
+            );
+            check_pair(
+                has(EventKind::Dblclick),
+                dbl,
+                "dblclick",
+                "tap(taps=2)",
+                &mut self.errors,
+            );
+            check_pair(
+                has(EventKind::Longpress),
+                lp,
+                "longpress",
+                "long-press(...)",
+                &mut self.errors,
+            );
+            check_pair(
+                has(EventKind::Panrelease) && !has(EventKind::Pan),
+                pan_rec,
+                "panrelease",
+                "pan(...)",
                 &mut self.errors,
             );
             if has(EventKind::Pan) && det_t {

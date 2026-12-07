@@ -855,7 +855,9 @@ pub(super) fn serve<A: Application>(
                 CollectionOp::Read { from, limit } => {
                     CollectionReply::Read(port.read(&from, false, limit))
                 }
-                CollectionOp::Replace { .. } => panic!("an origin collection replaces nothing"),
+                CollectionOp::Replace { .. } | CollectionOp::CommitPage(_) => {
+                    panic!("an origin collection replaces nothing and commits no page")
+                }
             };
             assert_eq!(
                 engine.deliver_collection(&capability, reply),

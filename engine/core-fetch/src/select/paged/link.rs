@@ -15,7 +15,7 @@ pub(in crate::select) fn next(
         if !name.eq_ignore_ascii_case("link") {
             continue;
         }
-        #[cfg(debug_assertions)]
+        #[cfg(all(test, debug_assertions))]
         {
             counts.link_fields += 1;
         }
@@ -86,7 +86,7 @@ impl<'a> Header<'a, '_> {
         let ch = self.tail.chars().next().filter(|&ch| accepts(ch))?;
         self.tail = &self.tail[ch.len_utf8()..];
         let _ = &self.counts;
-        #[cfg(debug_assertions)]
+        #[cfg(all(test, debug_assertions))]
         {
             self.counts.link_bytes += ch.len_utf8();
         }
@@ -144,7 +144,7 @@ impl<'a> Header<'a, '_> {
     }
 }
 
-fn request_url(url: &str) -> Option<Url> {
+pub(in crate::select) fn request_url(url: &str) -> Option<Url> {
     let parsed = Url::parse(url).ok()?;
     (matches!(parsed.scheme(), "http" | "https") && authority_ok(url)).then_some(parsed)
 }

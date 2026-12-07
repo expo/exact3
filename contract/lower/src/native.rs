@@ -39,7 +39,10 @@ pub fn is_module_tag(name: &str) -> bool {
         chars.next().is_some_and(|c| c.is_ascii_lowercase())
             && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
     };
-    name.contains('-') && name.split('-').all(word) && !RESERVED.contains(&name)
+    name.contains('-')
+        && name.split('-').all(word)
+        && !RESERVED.contains(&name)
+        && tags::tag(name).is_none()
 }
 
 /// The tag a module name lowers to: a leaf `NativeView` that declares

@@ -67,6 +67,22 @@ pub fn tag(name: &str) -> Option<Tag> {
     };
     Some(match name {
         "view" | "box" => view(&[], &[]),
+        // @ref LLP 1210.000 D1/D2/D4.1/D5.1 — host-contained FirstParty (`X3RS`) and
+        // Sandboxed (`X3WD`) reactive-document slots clip overflowing children.
+        "remote-surface" => view(
+            &[
+                (StyleId::OverflowX, "hidden"),
+                (StyleId::OverflowY, "hidden"),
+            ],
+            &[(PropId::SemanticTag, "remote-surface")],
+        ),
+        "widget-surface" => view(
+            &[
+                (StyleId::OverflowX, "hidden"),
+                (StyleId::OverflowY, "hidden"),
+            ],
+            &[(PropId::SemanticTag, "widget-surface")],
+        ),
         "column" => view(
             &[
                 (StyleId::Display, "flex"),
@@ -557,6 +573,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1020.002 D9 — an agent-controlled frame's dialog.
         "userpromptopened" => AttrTarget::Handler("userpromptopened"),
         "detentrelease" => AttrTarget::Handler("detentrelease"),
+        "longpress" => AttrTarget::Handler("longpress"),
         "heightrelease" => AttrTarget::Handler("heightrelease"),
         "transformgeometry" => AttrTarget::Handler("transformgeometry"),
         "transformrelease" => AttrTarget::Handler("transformrelease"),

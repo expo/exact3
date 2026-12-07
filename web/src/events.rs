@@ -129,6 +129,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Scrolldragstart => Disposition::Refused("scrolldragstart needs its own web delivery mechanism"),
         E::Scrolldragend => Disposition::Refused("scrolldragend needs its own web delivery mechanism"),
         E::Detentrelease => Disposition::Refused("detentrelease needs its own web delivery mechanism"),
+        E::Longpress => Disposition::Refused("longpress needs its own web delivery mechanism"),
     }
 }
 pub(crate) fn admit(kind: EventKind) -> Result<Lowered, String> {

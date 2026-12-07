@@ -3,9 +3,8 @@
 //! All mutable state hangs off [`HybridGestureSession`] (zero process-wide globals, `P12`).
 
 use exact_motion::gesture::{
-    parse_gesture_dsl, EdgeDistances, GestureClause, GestureCommit, GestureEventKind, GestureId,
-    GestureProgramEvent, GestureRuntime, GestureSpec, HapticCue, HapticKind, PlatformFeel,
-    PointerPhase, PointerSample, ScrollAxes,
+    EdgeDistances, GestureCommit, GestureEventKind, GestureId, GestureProgramEvent, GestureRuntime,
+    HapticCue, HapticKind, PlatformFeel, PointerPhase, PointerSample, ScrollAxes,
 };
 use exact_motion::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
@@ -48,10 +47,6 @@ impl HybridGestureSession {
         }
     }
 
-    fn slop(&self) -> f64 {
-        self.runtime.platform_feel().map_or(8.0, |f| f.slop)
-    }
-
     fn seed_node(&mut self, node: u64) {
         let now = self.engine.now();
         for (prop, val) in [
@@ -82,36 +77,6 @@ impl HybridGestureSession {
     /// Registers a Contract `gesture="..."` DSL on `node` and returns the primary `GestureId` (`0` on error).
     pub fn register_dsl(&mut self, node: u64, dsl: &str) -> u32 {
         self.seed_node(node);
-        let Ok(parsed) = parse_gesture_dsl(dsl) else {
-            return 0;
-        };
-        let only_recognizers = parsed
-            .clauses
-            .iter()
-            .all(|c| matches!(c, GestureClause::Recognizer { .. }));
-        if only_recognizers {
-            let mut first = 0u32;
-            let slop = self.slop();
-            for clause in parsed.clauses {
-                if let GestureClause::Recognizer { mut spec, scroll } = clause {
-                    match &mut spec {
-                        GestureSpec::Pan { min_distance, .. } => {
-                            *min_distance = min_distance.max(slop);
-                        }
-                        GestureSpec::Tap { max_slop, .. } => {
-                            *max_slop = max_slop.max(slop);
-                        }
-                        _ => {}
-                    }
-                    if let Ok(gid) = self.runtime.arena_mut().register(node, spec, scroll) {
-                        if first == 0 {
-                            first = gid.0;
-                        }
-                    }
-                }
-            }
-            return first;
-        }
         self.runtime
             .register_dsl(node, dsl)
             .ok()
@@ -198,6 +163,11 @@ impl HybridGestureSession {
             Ok(evs) => self.record_events(evs),
             Err(_) => STATE_POSSIBLE,
         }
+    }
+
+    /// Returns the earliest active recognizer deadline in seconds, or `-1.0` when idle.
+    pub fn next_deadline(&self) -> f64 {
+        self.runtime.next_deadline().unwrap_or(-1.0)
     }
 
     /// Detaches all gesture programs on `node`.
@@ -465,6 +435,38 @@ mod tests {
         assert!(s.observe_style(1, 0, 0.0, 0.0, 2.0));
         let (reset, still) = s.sample_transform(1, 4.0);
         assert!(!still && reset[0].abs() < 1e-2, "reset tx={}", reset[0]);
+
+        // Standalone recognizer sequence: long-press(0.35) -> pan -> LongPress + PanRelease commits.
+        let mut seq = HybridGestureSession::new(8.0);
+        let lp_gid = seq.register_dsl(4, "long-press(duration=0.35); pan; sequence(0, 1)");
+        assert!(lp_gid > 0);
+        assert_eq!(
+            seq.step_pointer(1, 0, 0.0, 0.0, 0.0, 200.0, 200.0, &[4]),
+            STATE_POSSIBLE
+        );
+        assert!((seq.next_deadline() - 0.35).abs() < 1e-6);
+        assert_eq!(seq.advance(0.36), STATE_BEGAN);
+        assert!(!seq.take_haptics().is_empty());
+        let hold_commits = seq.take_commits();
+        assert_eq!(hold_commits.len(), 1);
+        assert_eq!(
+            hold_commits[0].wire_id(),
+            exact_motion::gesture::COMMIT_WIRE_LONG_PRESS
+        );
+        assert_eq!(
+            seq.step_pointer(1, 1, 90.0, 0.0, 0.42, 200.0, 200.0, &[]),
+            STATE_BEGAN
+        );
+        assert_eq!(
+            seq.step_pointer(1, 2, 120.0, 0.0, 0.50, 200.0, 200.0, &[]),
+            STATE_ENDED
+        );
+        let drop_commits = seq.take_commits();
+        assert_eq!(drop_commits.len(), 1);
+        assert_eq!(
+            drop_commits[0].wire_id(),
+            exact_motion::gesture::COMMIT_WIRE_PAN_RELEASE
+        );
     }
 
     #[cfg(exact_native)]

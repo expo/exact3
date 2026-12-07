@@ -351,7 +351,7 @@ pub(super) fn split_drafts(
             let needs_cover = joined
                 && !document.covered
                 && !dynamic_url
-                && !(census.fragment.is_none() && crate::routes::split::selected(plan));
+                && !crate::routes::split::active(plan, census);
             cold_documents.push((file.clone(), activation, code, source, needs_cover, index));
         } else {
             outcome.stripped.insert(file.clone());

@@ -57,6 +57,7 @@ include!("build/archive_recipes.rs");
 
 mod canvas;
 mod delivery;
+mod sdui;
 mod world;
 pub use canvas::typecheck_caltrain_canvas_inputs;
 mod captured_inputs;
@@ -362,7 +363,7 @@ fn build_at(
         false, false, false, false, false, false, false, false, false, false, false,
     );
     let (mut test_identifiers, mut accessibility_hidden, mut prompt_fields) = (false, false, false);
-    let (mut vectors, mut delivery_json) = (false, None);
+    let (mut vectors, mut delivery_json, mut sdui) = (false, None, false);
     let (mut field_policy, mut field_input, mut field_keys, mut hover) =
         (false, false, false, false);
     let mut field_change = false;
@@ -437,6 +438,7 @@ fn build_at(
     };
     if let Some(((plan, map), bytes, vector_data)) = compiled {
         vectors = vector_data.is_some();
+        sdui = crate::selection::sdui(&plan);
         if let Some(bytes) = vector_data {
             fs::write(bundle.join("vectors.bin"), bytes).map_err(|e| e.to_string())?;
             sources.push(root().join("apple/vectors/Host.swift"));
@@ -863,6 +865,7 @@ fn build_at(
                 || (origin.is_none() && selected_inputs.is_some_and(|s| s.clock)),
             canvas,
             worlds: !app_worlds.is_empty(),
+            sdui,
             canvas_field_events,
             resident: resident.is_some(),
             development,
@@ -1038,6 +1041,7 @@ fn build_at(
         bridge += world::header();
         sources.push(world::swift_source(&root()));
     }
+    sdui::attach(&root(), sdui, &mut bridge, &mut sources);
     fs::write(out.join("Bridge.h"), bridge).map_err(|e| e.to_string())?;
     let mut args = strings(&[
         "--sdk",
@@ -1079,8 +1083,8 @@ fn build_at(
     if images && ordinary_resident.is_none() {
         args.extend(strings(SWIFT_IMAGES));
     }
-    if vectors {
-        if ordinary_resident.is_none() {
+    if vectors || sdui {
+        if vectors && ordinary_resident.is_none() {
             args.extend(strings(SWIFT_VECTORS));
         }
         let archive = vectors::swift(&out, &sdk, triple, development, swift_cache_root)?;
@@ -1361,6 +1365,7 @@ fn build_at(
         args.push(world_archive.display().to_string());
         args.extend(strings(&["-framework", "Metal"]));
     }
+    sdui::link_if_selected(&root(), sdui, simulator, &out, &mut args)?;
     args.push("-liconv".into());
     // LLP 1177.013: re-read on a new OS/device; withdraw below 15 ms paired saving,
     // above 5% unexplained first-commit image growth, or on changed byte/memory cost.

@@ -10,6 +10,7 @@ default = []
 ibex-carrier = ["dep:exact-js-ibex", "dep:exact-js-api"]
 delivery = ["dep:exact-delivery"]
 gestures = ["dep:exact-motion"]
+runtime-vector = ["dep:exact-vector"]
 
 [dependencies]
 getrandom = "0.3"
@@ -23,6 +24,10 @@ exact-engine-api = { path = "../../engine/api" }
 exact-engine-interim = { path = "../../engine/interim" }
 exact-engine-worker = { path = "../../engine/worker" }
 exact-scene = { path = "../../scene" }
+exact-vector = { path = "../../vector", optional = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+exact-vector = { path = "../../vector" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22.4"

@@ -50,6 +50,13 @@ impl LeasedBackend for CostStore {
             lease: self.memory.lease()?,
         })
     }
+
+    fn try_lease(&self) -> Result<impl CredentialLease + '_, SecretError> {
+        Ok(CostLease {
+            counts: RefCell::new(self.counts.lock().unwrap()),
+            lease: self.memory.try_lease()?,
+        })
+    }
 }
 
 struct CostLease<'a, L> {

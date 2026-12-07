@@ -44,6 +44,7 @@ pub(crate) fn owned_option(b: &BindingsRow) -> bool {
         PropId::Virtualized,
         PropId::InitialItemCount,
         PropId::ReachMargin,
+        PropId::ScrollFollowEnd,
     ]
     .into_iter()
     .any(|id| option(b, id))
@@ -66,6 +67,7 @@ pub(crate) struct Options {
     pub estimate: f64,
     pub initial: usize,
     pub margin: Margin,
+    pub follow_end: bool,
 }
 
 impl Options {
@@ -73,6 +75,7 @@ impl Options {
         let mut estimate = 32.0;
         let mut initial = None;
         let mut margin = Margin::default();
+        let mut follow_end = false;
         for b in bindings(p, id) {
             let value = || crate::literal_value(p, &b);
             if option(&b, PropId::EstimatedItemHeight) {
@@ -95,6 +98,11 @@ impl Options {
                 margin = value()
                     .and_then(|v| Margin::parse(v.as_str()?))
                     .ok_or("list.reach-margin")?;
+            } else if option(&b, PropId::ScrollFollowEnd) {
+                follow_end = match value() {
+                    Some(Value::Bool(flag)) => flag,
+                    _ => return Err("list.follow-end"),
+                };
             }
         }
         Ok(Self {
@@ -103,6 +111,7 @@ impl Options {
                 crate::vocab::f64_ceil(512.0 / estimate).clamp(1.0, 16.0) as usize
             }),
             margin,
+            follow_end,
         })
     }
 }
@@ -399,7 +408,6 @@ pub(super) fn inspect<const SELECT: u32>(
         if [
             PropId::ScrollStart,
             PropId::ScrollRestoration,
-            PropId::ScrollFollowEnd,
             PropId::KeepMounted,
             PropId::EstimatedItemWidth,
         ]
@@ -518,6 +526,10 @@ pub(super) fn repair(missing: &crate::Counts, reason: &mut String) {
         (
             "list.reach-margin",
             "Use one or two nonnegative px or percent lengths",
+        ),
+        (
+            "list.follow-end",
+            "Set scrollFollowEnd to a literal boolean on a virtualized list",
         ),
         (
             "value.prop.virtualized",

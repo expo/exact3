@@ -29,6 +29,21 @@ pub fn lower_inline(
         .map_err(|mut all| all.swap_remove(0))
 }
 
+fn check_no_typed_holes(file: &contract_syntax::File) -> Result<(), Vec<LowerError>> {
+    let holes = file.typed_holes();
+    if holes.is_empty() {
+        return Ok(());
+    }
+    Err(holes
+        .iter()
+        .map(|&span| LowerError {
+            id: "lower-typed-hole",
+            message: "typed hole `?` cannot be lowered into a plan: replace `?` with a concrete expression before release build (`P13`)".into(),
+            span,
+        })
+        .collect())
+}
+
 /// Lower, reporting every independent refusal: each element and each of its
 /// attributes is lowered whatever its siblings' fate (at most
 /// [`MAX_REFUSALS`]). `capture` selects the source sites to return;
@@ -42,6 +57,7 @@ pub fn lower_all(
     profile: Profile,
     warned: Option<&mut Vec<LowerError>>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
+    check_no_typed_holes(checked.file)?;
     check_collection_port(checked.file).map_err(|error| vec![error])?;
     lower_for_port(
         checked,
@@ -63,6 +79,7 @@ pub fn lower_all_inline(
     profile: Profile,
     warned: Option<&mut Vec<LowerError>>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
+    check_no_typed_holes(checked.file)?;
     check_collection_port(checked.file).map_err(|error| vec![error])?;
     lower_for_port(
         checked,
@@ -87,6 +104,7 @@ pub fn lower_admitted(
     warned: Option<&mut Vec<LowerError>>,
     finalize_account: Option<&mut dyn FnMut(&mut Plan) -> Result<(), LowerError>>,
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
+    check_no_typed_holes(checked.file)?;
     let assets = (Some(root), Some(manifest));
     if port && !checked.file.collections().is_empty() {
         return lower_admitted_port(

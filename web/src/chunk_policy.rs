@@ -129,6 +129,21 @@ pub struct ChunkCapabilities {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CspError {
     InvalidDigest,
+    InvalidFrameOrigin,
+}
+
+/// Complete per-document Content-Security-Policy configuration (`LLP 1210.000` S0.4, D5.3).
+///
+/// Supports 0-script static pages (`script-src 'none'`), strict hash-only streaming pages
+/// (importmap + external module scripts with SRI), hashed `<style>` blocks, and optional
+/// strict-HTTPS `frame-src` origins for out-of-process Tier 2b artifact sandboxes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DocumentCspPolicy<'a> {
+    pub inline_script_digests: &'a [&'a str],
+    pub allow_self_scripts: bool,
+    pub inline_style_digests: &'a [&'a str],
+    pub frame_origins: &'a [&'a str],
+    pub caps: ChunkCapabilities,
 }
 
 fn is_strict_sha256_base64(s: &str) -> bool {
@@ -240,4 +255,93 @@ fn document_csp(
     } else {
         Ok(format!("{script_src}; worker-src 'none'"))
     }
+}
+
+fn is_strict_https_origin(origin: &str) -> bool {
+    let Some(authority) = origin.strip_prefix("https://") else {
+        return false;
+    };
+    if authority.is_empty() || authority.len() > 255 {
+        return false;
+    }
+    let (host, port) = match authority.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    if host.is_empty()
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || host.contains("..")
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+    {
+        return false;
+    }
+    if let Some(p) = port {
+        if p.is_empty() || p.len() > 5 || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        if p.parse::<u16>().is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Builds a strict cross-browser CSP header covering `script-src`, `style-src`, `frame-src`,
+/// `worker-src`, `object-src 'none'`, and `base-uri 'none'` (`LLP 1210.000` S0.4).
+pub fn build_document_csp_v2(policy: &DocumentCspPolicy<'_>) -> Result<String, CspError> {
+    if !policy
+        .inline_script_digests
+        .iter()
+        .all(|d| is_strict_sha256_base64(d))
+        || !policy
+            .inline_style_digests
+            .iter()
+            .all(|d| is_strict_sha256_base64(d))
+    {
+        return Err(CspError::InvalidDigest);
+    }
+    if !policy
+        .frame_origins
+        .iter()
+        .all(|o| is_strict_https_origin(o))
+    {
+        return Err(CspError::InvalidFrameOrigin);
+    }
+    let mut script_src = String::from("script-src");
+    if !policy.allow_self_scripts
+        && policy.inline_script_digests.is_empty()
+        && !policy.caps.links_wasm
+    {
+        script_src.push_str(" 'none'");
+    } else {
+        if policy.allow_self_scripts {
+            script_src.push_str(" 'self'");
+        }
+        for digest in policy.inline_script_digests {
+            script_src.push_str(&format!(" 'sha256-{digest}'"));
+        }
+        if policy.caps.links_wasm {
+            script_src.push_str(" 'wasm-unsafe-eval'");
+        }
+    }
+    let mut style_src = String::from("style-src 'self'");
+    for digest in policy.inline_style_digests {
+        style_src.push_str(&format!(" 'sha256-{digest}'"));
+    }
+    let frame_src = if policy.frame_origins.is_empty() {
+        String::from("frame-src 'none'")
+    } else {
+        format!("frame-src {}", policy.frame_origins.join(" "))
+    };
+    let worker_src = if policy.caps.links_verified_workers {
+        "worker-src blob:"
+    } else {
+        "worker-src 'none'"
+    };
+    Ok(format!(
+        "{script_src}; {style_src}; {frame_src}; {worker_src}; object-src 'none'; base-uri 'none'"
+    ))
 }

@@ -90,7 +90,7 @@ Without one of the two, a reviewer refuses the change.
   waiver. A package directory that is a schema and a reducer double with no native code is not a
   package.
 
-## Recorded beta waivers (2026-12-04)
+## Recorded beta waivers (2026-12-04, amended 2026-12-06)
 
 - **Minimal release fault capture and offline sidecar symbolication**
   ([LLP 1209.004](../llp/1209.004-fault-capture-symbolication-and-telemetry.rfc.md) D1): one
@@ -100,6 +100,14 @@ Without one of the two, a reviewer refuses the change.
   ([LLP 1209.009](../llp/1209.009-authoring-ergonomics-and-ide-tooling.rfc.md) D3): compiler-table
   syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics. Full
   `exact lsp` remains deferred until after LLP 1207 D6 settles.
+- **Reactive documents, server-driven screens, and streamed widgets**
+  ([LLP 1210](../llp/1210-server-driven-ui-and-streamed-widgets.research.md),
+  [LLP 1210.000](../llp/1210.000-reactive-documents-and-streamed-widgets.rfc.md) D1–D7; owner
+  waiver 2026-12-06): staged `P9` opt-in slices (`S0`–`S5`) for `FirstParty` (`X3RS`) server-driven
+  screens, `Sandboxed` (`X3WD`) streamed widgets with standalone `WidgetCellGraph` and runtime
+  `VectorScene`, heterogeneous chat-list virtualization, and hardened `@exact/webview` artifacts
+  (0 B when unconfigured; each slice gated by W1/W2/W10 checks and hardware measurement in a
+  shipping consumer before opening the next slice).
 
 ## Named debt carried past M2
 

@@ -113,6 +113,8 @@ extension SessionView {
         resetRecycledImage(old, view)
         resetRecycledScroll(old, view)
         resetRecycledButton(view)
+        resetRecycledVector(old, view)
+        resetRecycledInput(old, view)
         keptView = view
       }
       let keptLayer = detachRecycledLayer(old)
@@ -130,5 +132,28 @@ extension SessionView {
       }
       if let layer { adoptRecycledLayer(new, layer) }
     }
+  }
+
+  private static let archetypePoolCap = 8
+
+  func enqueueRecycledArchetype(_ templateId: UInt32, _ view: UIView) {
+    #if REPORTS
+      var bucket = rowArchetypePool[templateId] ?? []
+      guard bucket.count < Self.archetypePoolCap else { return }
+      bucket.append(view)
+      rowArchetypePool[templateId] = bucket
+    #endif
+  }
+
+  func dequeueRecycledArchetype(_ templateId: UInt32) -> UIView? {
+    #if REPORTS
+      guard var bucket = rowArchetypePool[templateId], let reused = bucket.popLast() else {
+        return nil
+      }
+      rowArchetypePool[templateId] = bucket.isEmpty ? nil : bucket
+      return reused
+    #else
+      return nil
+    #endif
   }
 }

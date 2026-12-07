@@ -4,9 +4,8 @@
 //! `Hello` APKs never link `exact-motion` and add 0 bytes.
 
 use exact_motion::gesture::{
-    parse_gesture_dsl, GestureClause, GestureCommit, GestureId, GestureProgramEvent,
-    GestureRuntime, GestureSpec, HapticCue, HapticKind, PlatformFeel, PointerPhase, PointerSample,
-    ProgramId, ScrollAxes,
+    GestureCommit, GestureId, GestureProgramEvent, GestureRuntime, HapticCue, HapticKind,
+    PlatformFeel, PointerPhase, PointerSample, ProgramId, ScrollAxes,
 };
 use exact_motion::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
@@ -113,37 +112,6 @@ impl AndroidGestureSession {
         dsl: &str,
     ) -> Result<(Vec<ProgramId>, Option<GestureId>), String> {
         self.seed_node_motion(node);
-        let parsed = parse_gesture_dsl(dsl).map_err(|e| e.to_string())?;
-        // For standalone recognizers, enforce platform scaled_touch_slop as a minimum slop floor.
-        let has_only_recognizers = parsed
-            .clauses
-            .iter()
-            .all(|c| matches!(c, GestureClause::Recognizer { .. }));
-        if has_only_recognizers {
-            let mut first = None;
-            for clause in parsed.clauses {
-                if let GestureClause::Recognizer { mut spec, scroll } = clause {
-                    match &mut spec {
-                        GestureSpec::Pan { min_distance, .. } => {
-                            *min_distance = min_distance.max(self.scaled_touch_slop());
-                        }
-                        GestureSpec::Tap { max_slop, .. } => {
-                            *max_slop = max_slop.max(self.scaled_touch_slop());
-                        }
-                        _ => {}
-                    }
-                    let gid = self
-                        .runtime
-                        .arena_mut()
-                        .register(node, spec, scroll)
-                        .map_err(|e| e.to_string())?;
-                    if first.is_none() {
-                        first = Some(gid);
-                    }
-                }
-            }
-            return Ok((Vec::new(), first));
-        }
         let pids = self
             .runtime
             .register_dsl(node, dsl)
@@ -315,7 +283,7 @@ pub fn haptic_wire_code(kind: HapticKind) -> i32 {
 mod tests {
     use super::*;
     use exact_motion::gesture::{
-        EdgeDistances, EdgeYield, GestureEventKind, PanAxes, ScrollPolicy,
+        EdgeDistances, EdgeYield, GestureEventKind, GestureSpec, PanAxes, ScrollPolicy,
     };
 
     #[test]

@@ -253,7 +253,7 @@ pub(crate) fn script(
         js.push_str(&cold.prelude);
     }
     if routed {
-        let split_active = census.fragment.is_none() && crate::routes::split::selected(plan);
+        let split_active = crate::routes::split::active(plan, census);
         let cover = crate::output::covering_script_if(
             crate::routes::joined(plan) && !page.covered && !split_active,
         );
@@ -268,6 +268,12 @@ pub(crate) fn script(
                 js.push_str(&crate::routes::prelude(plan, true, split_active));
             }
         }
+        plan.facts.embed_non_doc.set(
+            census
+                .embed
+                .as_ref()
+                .is_some_and(|e| e.history != crate::route_embed::HistoryMode::Document),
+        );
         let session = crate::routes::session(
             plan,
             deferred_local,
@@ -772,7 +778,7 @@ pub(crate) fn script(
     if retained_scroll {
         crate::route_scroll::wire_mount(&mut row_hooks);
     }
-    let split = routed && census.fragment.is_none() && crate::routes::split::selected(plan);
+    let split = routed && crate::routes::split::active(plan, census);
     if routed {
         let win_runtime = crate::route_window::runtime(
             plan,
@@ -795,7 +801,13 @@ pub(crate) fn script(
         } else {
             "if(parent===r){routeSplitCommit();documentHead();}"
         };
-        let runtime = crate::routes::split::runtime(plan, development, controls.change);
+        let runtime = crate::routes::split::runtime_for(
+            plan,
+            development,
+            controls.change,
+            census.embed.is_some(),
+            census.app_id.as_deref(),
+        );
         if census.split_regions {
             page.region_edits.push(Edit::template(
                 head.len(),
@@ -864,6 +876,28 @@ pub(crate) fn script(
     let dom = event_helpers + &dom;
     let dom = if plan.facts.binding_graph.get() || mode_sheet {
         crate::bindings::dom(&dom, mode_sheet, pins, count_scans, row_hooks.placement())?
+    } else {
+        dom
+    };
+    let dom = if split && crate::routes::split::has_resizable(plan) {
+        let dom = if dom.contains("old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);") {
+            events::replace_once(
+                &dom,
+                "old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);",
+                "if(n.dataset.routeSplitRail===undefined)old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);",
+            )?
+        } else {
+            events::replace_once(
+                &dom,
+                "const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
+                "const old=new Map(Array.from(parent.children).filter(n=>n.dataset.routeSplitRail===undefined).map(n=>[n.dataset.k,n]));",
+            )?
+        };
+        events::replace_once(
+            &dom,
+            "for(const row of rows){",
+            "for(const row of rows){while(cursor&&cursor.dataset.routeSplitRail!==undefined)cursor=cursor.nextElementSibling;",
+        )?
     } else {
         dom
     };
@@ -1148,8 +1182,7 @@ pub(crate) fn script(
     if let Some(cold) = &plan.facts.cold_region {
         if plan.facts.route_href.get() {
             if !cold.has_url {
-                let split_active =
-                    census.fragment.is_none() && crate::routes::split::selected(plan);
+                let split_active = crate::routes::split::active(plan, census);
                 head.push_str(&crate::routes::prelude(plan, false, split_active));
             }
             head.push_str(&crate::routes::href_helper(plan)?);

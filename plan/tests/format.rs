@@ -1064,14 +1064,14 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 /// `route_guards` extension tables (omitted when empty; 0 B on unrouted plans);
 /// every plan-reading host rebuilds for the updated format.
 /// LLP 1215.003 D1 adds `EventKind::Detentrelease` (`detentrelease(target, velocity)`)
-/// for declarative translate detent sheets without overloading `panrelease(vx, vy)`;
+/// and `EventKind::Longpress` (`longpress`) for declarative gesture commit actions;
 /// every plan-reading host rebuilds for the updated format.
 /// Compatibility excludes `_` prose keys recursively. All plan-reading hosts
 /// use this digest and accept plans compiled by the matching compiler.
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x826d128eadb3f7ec,
+        FORMAT_DIGEST, 0xfbb721f953ff9d87,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

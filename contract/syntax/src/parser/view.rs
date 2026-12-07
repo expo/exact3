@@ -25,11 +25,19 @@ impl Parser<'_> {
         }
     }
 
-    fn view_rest(&mut self) -> R<Vec<Node>> {
+    pub(super) fn view_rest(&mut self) -> R<Vec<Node>> {
         let mut out = Vec::new();
         // Push into the destination directly to keep a large Node result off
         // each recursive frame.
         while self.block_more() {
+            if self.at_slashdash() {
+                self.skip_slashdash_node(false)?;
+                continue;
+            }
+            if self.at_ident("let") && matches!(self.peek2(), TokenKind::Ident(_)) {
+                self.view_rest_let(&mut out)?;
+                break;
+            }
             self.node(&mut out)?;
         }
         Ok(out)
@@ -52,8 +60,19 @@ impl Parser<'_> {
     pub(super) fn node_if(&mut self, span: Span, out: &mut Vec<Node>) -> R<()> {
         self.next();
         let cond = self.expr()?;
-        self.newline()?;
-        let then = self.required_view(span, "if")?;
+        let braced = self.at_punct("{");
+        let then = if braced {
+            let body = self.brace_view_block()?;
+            if matches!(self.peek_kind(), TokenKind::Newline)
+                && matches!(self.peek2(), TokenKind::Ident(w) if w == "else")
+            {
+                self.next();
+            }
+            body
+        } else {
+            self.newline()?;
+            self.required_view(span, "if")?
+        };
         let mut otherwise = Vec::new();
         if self.at_ident("else") {
             self.next();
@@ -65,10 +84,17 @@ impl Parser<'_> {
                 if retired {
                     self.retired[first].id = "syntax-else-keyword";
                 }
+            } else if self.at_punct("{") {
+                otherwise = self.brace_view_block()?;
+                if matches!(self.peek_kind(), TokenKind::Newline) {
+                    self.next();
+                }
             } else {
                 self.after_else("if")?;
                 otherwise = self.required_view(span, "else")?;
             }
+        } else if braced && matches!(self.peek_kind(), TokenKind::Newline) {
+            self.next();
         }
         self.record_extent(span);
         out.push(Node::When {
@@ -113,18 +139,56 @@ impl Parser<'_> {
                 ),
             );
         };
-        self.newline()?;
-        let body = self.view_block()?;
-        self.record_extent(span);
-        out.push(Node::Each {
+        let braced = self.at_punct("{");
+        let body = if braced {
+            let b = self.brace_view_block()?;
+            if matches!(self.peek_kind(), TokenKind::Newline)
+                && matches!(self.peek2(), TokenKind::Ident(w) if w == "empty")
+            {
+                self.next();
+            }
+            b
+        } else {
+            self.newline()?;
+            self.view_block()?
+        };
+        let each_node = Node::Each {
             tag: 0,
             var,
             index,
-            list,
+            list: list.clone(),
             key,
             body,
             span,
-        });
+        };
+        let has_empty_clause = self.at_ident("empty")
+            && (matches!(self.peek2(), TokenKind::Punct("{"))
+                || (matches!(self.peek2(), TokenKind::Newline)
+                    && matches!(
+                        self.tokens.get(self.pos + 2).map(|t| &t.kind),
+                        Some(TokenKind::Indent)
+                    )));
+        if has_empty_clause {
+            self.next();
+            let empty_body = if self.at_punct("{") {
+                let b = self.brace_view_block()?;
+                if matches!(self.peek_kind(), TokenKind::Newline) {
+                    self.next();
+                }
+                b
+            } else {
+                self.newline()?;
+                self.view_block()?
+            };
+            self.record_extent(span);
+            out.push(self.wrap_for_empty(list, each_node, empty_body, span));
+        } else {
+            if braced && matches!(self.peek_kind(), TokenKind::Newline) {
+                self.next();
+            }
+            self.record_extent(span);
+            out.push(each_node);
+        }
         Ok(())
     }
     #[inline(never)]
@@ -226,9 +290,17 @@ impl Parser<'_> {
     pub(super) fn node_use(&mut self, word: String, span: Span, out: &mut Vec<Node>) -> R<()> {
         self.next();
         self.expect_punct("(")?;
-        let args = self.named_args()?;
-        self.newline()?;
-        let children = self.view_block()?;
+        let args = self.parse_component_call_args()?;
+        let children = if self.at_punct("{") {
+            let body = self.brace_view_block()?;
+            if matches!(self.peek_kind(), TokenKind::Newline) {
+                self.next();
+            }
+            body
+        } else {
+            self.newline()?;
+            self.view_block()?
+        };
         self.record_extent(span);
         out.push(Node::Use {
             name: word,
@@ -243,60 +315,48 @@ impl Parser<'_> {
         self.next();
         let mut positional = Vec::new();
         let mut attrs = Vec::new();
-        self.attr_line(&mut positional, &mut attrs, false, Some((&word, span)))?;
-        self.newline()?;
+        let paren_touching = self.at_punct("(")
+            && self.peek().span.line == span.line
+            && self.peek().span.col == span.end_col;
+        if paren_touching {
+            self.parse_paren_element_args(&word, &mut positional, &mut attrs)?;
+        } else {
+            self.attr_line(&mut positional, &mut attrs, false, Some((&word, span)))?;
+        }
         let mut children = Vec::new();
-        if matches!(self.peek_kind(), TokenKind::Indent) {
-            self.next();
-            // The attribute list may continue on deeper lines that
-            // begin with `name=`; a child never does (LLP 1035.005 D1).
-            // So may a part's block, `::placeholder` (parts.rs).
-            // And a state part's, `:disabled` (states.rs).
-            while self.at_continuation() || self.at_part() || self.at_state() {
-                if self.at_part() {
-                    self.part(&format!("`{word}`"), false, &mut attrs)?;
-                    continue;
-                }
-                if self.at_state() {
-                    self.state_part(&format!("`{word}`"), false, &mut attrs)?;
-                    continue;
-                }
-                self.attr_line(&mut positional, &mut attrs, true, Some((&word, span)))?;
-                self.newline()?;
+        if self.at_punct("{") {
+            children = self.brace_view_block()?;
+            if matches!(self.peek_kind(), TokenKind::Newline) {
+                self.next();
             }
-            children = self.view_rest()?;
-        }
-        // LLP 1017.001's primary button argument is its visible text
-        // child, not a prop on the pressable itself. Keeping it as a
-        // real text node gives every host the same visible and
-        // accessible subtree.
-        if word == "button" && positional.len() == 1 {
-            if self.view_depth >= 256 {
-                return self.err("syntax-view-depth", "views nest more than 256 sites deep");
+        } else {
+            self.newline()?;
+            if matches!(self.peek_kind(), TokenKind::Indent) {
+                self.next();
+                while self.at_continuation() || self.at_part() || self.at_state() {
+                    if self.at_part() {
+                        self.part(&format!("`{word}`"), false, &mut attrs)?;
+                        continue;
+                    }
+                    if self.at_state() {
+                        self.state_part(&format!("`{word}`"), false, &mut attrs)?;
+                        continue;
+                    }
+                    self.attr_line(&mut positional, &mut attrs, true, Some((&word, span)))?;
+                    self.newline()?;
+                }
+                children = self.view_rest()?;
             }
-            children.insert(
-                0,
-                Node::Element {
-                    tag: "text".into(),
-                    positional: vec![positional.remove(0)],
-                    attrs: Vec::new(),
-                    children: Vec::new(),
-                    span,
-                    instance: 0,
-                },
-            );
         }
-        let tag = heading(word, span, &mut attrs)?;
-        self.record_extent(span);
-        out.push(Node::Element {
-            tag,
+        self.finalize_element(
+            word,
+            paren_touching,
+            span,
             positional,
             attrs,
-            children,
-            span,
-            instance: 0,
-        });
-        Ok(())
+            &mut children,
+            out,
+        )
     }
 }
 
@@ -304,7 +364,7 @@ impl Parser<'_> {
 /// name; every host then sees the one form, `text role="heading"`. Apart from
 /// `node_element`, whose frame every nested view node costs.
 #[inline(never)]
-fn heading(word: String, span: Span, attrs: &mut Vec<Attr>) -> R<String> {
+pub(super) fn heading_tag(word: String, span: Span, attrs: &mut Vec<Attr>) -> R<String> {
     let level = match word.as_str() {
         "h1" => 1.0,
         "h2" => 2.0,

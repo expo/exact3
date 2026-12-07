@@ -20,6 +20,7 @@ final class GestureSessionHost {
   private var touchOwners: [ObjectIdentifier: ObjectIdentifier] = [:]
   private var nextTouchId: UInt32 = 1
   private var displayLink: CADisplayLink?
+  private var deadlineTimer: Timer?
   var onCommit: ((UInt64, UInt32, [Double]) -> Void)?
   private let selectionHaptic = UISelectionFeedbackGenerator()
   private let impactHaptics = [
@@ -168,7 +169,36 @@ final class GestureSessionHost {
     }
   }
 
+  func scheduleDeadline(now: Double) {
+    deadlineTimer?.invalidate()
+    deadlineTimer = nil
+    guard let raw else { return }
+    let deadline = exact_gesture_next_deadline(raw)
+    guard deadline >= 0 else { return }
+    let delay = max(0.001, deadline - now)
+    deadlineTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) {
+      [weak self] _ in
+      MainActor.assumeIsolated { self?.fireDeadline(at: deadline) }
+    }
+  }
+
+  private func fireDeadline(at target: Double) {
+    deadlineTimer = nil
+    guard let raw else { return }
+    _ = exact_gesture_advance(raw, target)
+    drainHaptics()
+    drainCommits()
+    var anyActive = false
+    for bridge in bridges.values {
+      if bridge.sampleAndApply(now: target) { anyActive = true }
+    }
+    if anyActive { setDisplayLink(true) }
+    scheduleDeadline(now: target)
+  }
+
   func close() {
+    deadlineTimer?.invalidate()
+    deadlineTimer = nil
     setDisplayLink(false)
     bridges.removeAll()
     touchIds.removeAll()
@@ -179,6 +209,7 @@ final class GestureSessionHost {
   }
 
   deinit {
+    deadlineTimer?.invalidate()
     displayLink?.invalidate()
     if let ptr = raw { exact_gesture_session_free(ptr) }
   }
@@ -460,7 +491,8 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       if sampleAndApply(now: latestTime) { hostSession.setDisplayLink(true) }
       hostSession.drainHaptics()
     }
-    if phase >= 2 { hostSession.drainCommits() }
+    hostSession.drainCommits()
+    hostSession.scheduleDeadline(now: latestTime)
   }
 
   private func applyState(_ code: UInt32, phase: UInt32) {

@@ -16,7 +16,8 @@ pub mod types;
 
 pub use arena::GestureArena;
 pub use commit::{
-    GestureCommit, GestureCommitKind, COMMIT_WIRE_DETENT_RELEASE, COMMIT_WIRE_HEIGHT_RELEASE,
+    GestureCommit, GestureCommitKind, COMMIT_WIRE_DETENT_RELEASE, COMMIT_WIRE_DOUBLE_TAP,
+    COMMIT_WIRE_HEIGHT_RELEASE, COMMIT_WIRE_LONG_PRESS, COMMIT_WIRE_PAN_RELEASE,
     COMMIT_WIRE_SWIPE_LEFT, COMMIT_WIRE_SWIPE_RIGHT, COMMIT_WIRE_TRANSFORM_RELEASE,
 };
 pub use dsl::{parse_gesture_dsl, DslRelation, GestureClause, GestureDsl};

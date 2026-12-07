@@ -228,6 +228,15 @@ impl Shape {
         Run { rows, frontier }
     }
 
+    /// The frontier of `run` after its rows changed in place, as [`Shape::base`] sets it.
+    pub fn reframe(self, run: &mut Run, asked: usize) {
+        run.frontier = if run.rows.len() >= asked {
+            Frontier::Key(run.rows.last().map_or("", |row| self.key_of(row)).into())
+        } else {
+            Frontier::Open
+        };
+    }
+
     #[inline(never)]
     pub(super) fn projected_base(rows: Vec<Value>, asked: usize) -> Run {
         let cutoff = rows.last().filter(|_| rows.len() >= asked).map(|row| {

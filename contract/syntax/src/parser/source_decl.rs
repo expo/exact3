@@ -28,13 +28,40 @@ impl Parser<'_> {
         }
         self.expect_punct(")")?;
         self.expect_word("as")?;
-        self.expect_word("shape")?;
-        let shape = self.type_expr()?;
+        let (profile, shape) = if self.at_ident("remote") {
+            self.next();
+            let pspan = self.peek().span;
+            match self.peek_kind() {
+                TokenKind::Ident(w) if w == "X3RS" => {
+                    self.next();
+                    (
+                        SourceProfile::RemoteX3rs,
+                        TypeExpr::Named("string".into(), pspan),
+                    )
+                }
+                TokenKind::Ident(w) => {
+                    let bad = w.clone();
+                    return self.err(
+                        "syntax-remote-profile",
+                        format!(
+                            "`as remote {bad}` is not allowed: a remote source must declare `as remote X3RS` (`X3WD` is sandboxed-only)"
+                        ),
+                    );
+                }
+                _ => {
+                    return self.err("syntax-remote-profile", "expected `X3RS` after `as remote`");
+                }
+            }
+        } else {
+            self.expect_word("shape")?;
+            (SourceProfile::Shape, self.type_expr()?)
+        };
         self.newline()?;
         let lines = self.required_block(span, "source", |p| p.source_line())?;
         Ok(SourceDecl {
             name,
             params,
+            profile,
             shape,
             lines,
             span,

@@ -550,13 +550,17 @@ pub unsafe extern "C" fn exact_gesture_take_commits(
         kinds[i] = c.wire_id();
         let slot = &mut vals[i * 6..i * 6 + 6];
         let packed = match c.kind {
-            GestureCommitKind::SwipeRight | GestureCommitKind::SwipeLeft => [0.0; 6],
+            GestureCommitKind::SwipeRight
+            | GestureCommitKind::SwipeLeft
+            | GestureCommitKind::DoubleTap
+            | GestureCommitKind::LongPress => [0.0; 6],
             GestureCommitKind::DetentRelease { target, velocity } => {
                 [target, velocity, 0.0, 0.0, 0.0, 0.0]
             }
             GestureCommitKind::HeightRelease { height, velocity } => {
                 [height, velocity, 0.0, 0.0, 0.0, 0.0]
             }
+            GestureCommitKind::PanRelease { vx, vy } => [vx, vy, 0.0, 0.0, 0.0, 0.0],
             GestureCommitKind::TransformRelease {
                 x,
                 y,

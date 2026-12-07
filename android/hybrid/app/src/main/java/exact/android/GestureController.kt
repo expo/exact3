@@ -7,6 +7,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
+import kotlin.math.ceil
 
 /**
  * UI-thread session-scoped gesture controller for the Android hybrid canvas (LLP 1215.002).
@@ -55,6 +56,7 @@ class GestureController(
     private val tmp6 = DoubleArray(6)
     private val tmp2 = DoubleArray(2)
     private val startNs = SystemClock.uptimeMillis() * 1_000_000L
+    private var lastNowS = 0.0
 
     private var animating = false
     private var activeHitChain: LongArray = EMPTY_LONGS
@@ -424,7 +426,40 @@ class GestureController(
             h, pointerId, phase, relX, relY, timeS, leading, trailing, hitNodes,
         )
         drainHaptics()
+        drainCommits()
+        scheduleDeadline(timeS)
         return state
+    }
+
+    private var pendingDeadlineS = -1.0
+    private val deadlineRunnable = Runnable {
+        val h = handle
+        val target = pendingDeadlineS
+        pendingDeadlineS = -1.0
+        if (h == 0L || target < 0.0) return@Runnable
+        val advanceS = maxOf(nowSeconds(), target)
+        lastNowS = advanceS
+        val st = Native.gestureAdvance(h, advanceS)
+        if (st == STATE_BEGAN || st == STATE_CHANGED) {
+            gestureRecognized = true
+            ensureAnimating()
+        }
+        drainHaptics()
+        drainCommits()
+        sampleAllNow(advanceS)
+        scheduleDeadline(advanceS)
+    }
+
+    private fun scheduleDeadline(nowS: Double) {
+        hostView.removeCallbacks(deadlineRunnable)
+        pendingDeadlineS = -1.0
+        val h = handle
+        if (h == 0L) return
+        val d = Native.gestureNextDeadline(h)
+        if (d < 0.0) return
+        pendingDeadlineS = d
+        val delayMs = ceil((d - nowS) * 1000.0).toLong().coerceAtLeast(1L)
+        hostView.postDelayed(deadlineRunnable, delayMs)
     }
 
     private fun sampleAllNow(nowS: Double) {
@@ -503,10 +538,15 @@ class GestureController(
         handoffPointerId = -1
     }
 
-    private fun nowSeconds(): Double =
-        ((SystemClock.uptimeMillis() * 1_000_000L - startNs).coerceAtLeast(0L)) / 1_000_000_000.0
+    private fun nowSeconds(): Double {
+        val t = ((SystemClock.uptimeMillis() * 1_000_000L - startNs).coerceAtLeast(0L)) / 1_000_000_000.0
+        if (t > lastNowS) lastNowS = t
+        return lastNowS
+    }
 
     fun destroy() {
+        hostView.removeCallbacks(deadlineRunnable)
+        pendingDeadlineS = -1.0
         stopAnimation()
         val h = handle
         handle = 0L

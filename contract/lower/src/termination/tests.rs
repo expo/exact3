@@ -339,7 +339,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
             "route_guards",
             "route predicate redirect_to slot_name resources pending_component hold_slot",
         ),
-        ("route_splits", "route width min_width"),
+        ("route_splits", "route width min_width min_pane max_pane"),
         ("route_windows", "route policy"),
         ("query_params", "name"),
         // Hosts or authored state.

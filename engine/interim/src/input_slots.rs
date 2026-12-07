@@ -284,7 +284,10 @@ impl<S: Answering> Interim<S> {
             | NativeEvent::SwipeLeft
             | NativeEvent::DetentRelease
             | NativeEvent::HeightRelease
-            | NativeEvent::TransformRelease => self.input_slots.gesture_commit.is_some(),
+            | NativeEvent::TransformRelease
+            | NativeEvent::DoubleTap
+            | NativeEvent::LongPress
+            | NativeEvent::PanRelease => self.input_slots.gesture_commit.is_some(),
             _ => false,
         }
     }
@@ -359,7 +362,10 @@ impl<S: Answering> Interim<S> {
             | NativeEvent::SwipeLeft
             | NativeEvent::DetentRelease
             | NativeEvent::HeightRelease
-            | NativeEvent::TransformRelease => {
+            | NativeEvent::TransformRelease
+            | NativeEvent::DoubleTap
+            | NativeEvent::LongPress
+            | NativeEvent::PanRelease => {
                 let Some(receive) = self.input_slots.gesture_commit else {
                     return Verdict::AppRefused;
                 };
@@ -491,6 +497,9 @@ impl<S: Answering> Interim<S> {
             NativeEvent::DetentRelease => Raw::detent_release_payload(&value),
             NativeEvent::HeightRelease => Raw::height_release_payload(&value),
             NativeEvent::TransformRelease => Raw::transform_release_payload(&value),
+            NativeEvent::DoubleTap => value.is_empty().then_some(Raw::Dblclick),
+            NativeEvent::LongPress => value.is_empty().then_some(Raw::LongPress),
+            NativeEvent::PanRelease => Raw::pan_release_payload(&value),
             _ => None,
         };
         let Some(raw) = parsed else {
@@ -513,6 +522,9 @@ fn gesture_event_kind(kind: NativeEvent) -> EventKind {
         NativeEvent::DetentRelease => EventKind::Detentrelease,
         NativeEvent::HeightRelease => EventKind::Heightrelease,
         NativeEvent::TransformRelease => EventKind::Transformrelease,
+        NativeEvent::DoubleTap => EventKind::Dblclick,
+        NativeEvent::LongPress => EventKind::Longpress,
+        NativeEvent::PanRelease => EventKind::Panrelease,
         _ => unreachable!("not a gesture commit event"),
     }
 }
@@ -528,6 +540,9 @@ pub(super) fn reader(kind: NativeEvent) -> bool {
             | NativeEvent::DetentRelease
             | NativeEvent::HeightRelease
             | NativeEvent::TransformRelease
+            | NativeEvent::DoubleTap
+            | NativeEvent::LongPress
+            | NativeEvent::PanRelease
     )
 }
 

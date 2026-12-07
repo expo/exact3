@@ -391,6 +391,8 @@ pub struct CollectionPlan {
     declaration: Declaration,
     account: Option<AccountPartition>,
     projected: Option<(FieldsId, bool)>,
+    /// The next-page settings of a paged envelope, which only its reader sets.
+    paging: Option<Box<Paging>>,
     /// Whether the inner plan's resources need account classification, once
     /// asked ([`CollectionPlan::needs_account_classification`]).
     classification: Classification,
@@ -403,6 +405,7 @@ impl PartialEq for CollectionPlan {
         self.plan == other.plan
             && self.declaration == other.declaration
             && self.account == other.account
+            && self.paging == other.paging
     }
 }
 
@@ -427,6 +430,7 @@ impl CollectionPlan {
                 declaration,
                 account: None,
                 projected,
+                paging: None,
                 classification: Classification::default(),
                 #[cfg(feature = "account-work")]
                 account_work: AccountFrameWork::default(),
@@ -570,6 +574,7 @@ impl CollectionPlan {
             declaration,
             account: None,
             projected,
+            paging: None,
             classification: Classification::default(),
             #[cfg(feature = "account-work")]
             account_work: AccountFrameWork::default(),
@@ -595,6 +600,11 @@ impl CollectionPlan {
     /// The projected order read by the selected envelope reader.
     pub fn projected_order(&self) -> Option<(FieldsId, bool)> {
         self.projected
+    }
+
+    /// The next-page settings a paged envelope carries; none for any other form.
+    pub fn paging(&self) -> Option<&Paging> {
+        self.paging.as_deref()
     }
 
     /// Partition policy retained by an admitted account envelope.

@@ -291,6 +291,9 @@ fn write_landed<S: DataSource>(
     }
 }
 
+#[path = "account.rs"]
+pub(super) mod account;
+
 pub(super) mod captured {
     include!("captured.rs");
 

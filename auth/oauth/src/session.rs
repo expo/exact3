@@ -1,6 +1,6 @@
 use crate::config::{parse_callback, Endpoints};
 use crate::transport::{contains_credential, TokenFields};
-use crate::{account_key, AuthConfig, AuthError, AuthOutcome, TokenTransport};
+use crate::{account_key, AuthConfig, AuthError, AuthOutcome, TokenResponse, TokenTransport};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use exact_secrets::{check_app_name, CredentialLease, LeasedBackend, SecretError};
 use serde::{Deserialize, Serialize};
@@ -254,7 +254,16 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
 
     /// Load the committed account before serving requests or accepting sign-in.
     pub fn load_initial(&mut self) -> Result<&AccountSnapshot, AuthError> {
-        if let Err(error) = self.restore() {
+        let backend = self.backend;
+        let lease = backend.lease().map_err(AuthError::from);
+        self.load_under(lease.as_ref().map_err(|&error| error))
+    }
+
+    fn load_under(
+        &mut self,
+        lease: Result<&impl CredentialLease, AuthError>,
+    ) -> Result<&AccountSnapshot, AuthError> {
+        if let Err(error) = lease.and_then(|lease| self.restore(lease)) {
             let error = if error == AuthError::StorageBusy
                 && self.load_error == Some(AuthError::CredentialCleanup)
                 && self.pending_cleanup().is_some()
@@ -284,10 +293,9 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
         self.snapshot.error = error.detail().0.into();
     }
 
-    fn restore(&mut self) -> Result<(), AuthError> {
-        let lease = self.backend.lease()?;
+    fn restore(&mut self, lease: &impl CredentialLease) -> Result<(), AuthError> {
         lease.confirm_durability()?;
-        let stored = read_record(&lease)?;
+        let stored = read_record(lease)?;
         let changed = self.stored != stored;
         let had_login = self.stored.as_ref().and_then(Stored::login).is_some();
         let login = stored.as_ref().and_then(Stored::login);
@@ -298,7 +306,7 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
             revision.max(self.snapshot.generation)
         };
         let snapshot = if let Some(login) = login {
-            match self.restore_login(&lease, login, generation) {
+            match self.restore_login(lease, login, generation) {
                 Ok(snapshot) => snapshot,
                 Err(error) => {
                     // Sign-out can clear this exact record even when it cannot supply a bearer.
@@ -316,7 +324,7 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
         }
         if snapshot.state == AccountState::SignedOut {
             self.snapshot.generation = generation;
-            self.finish_cleanup(&lease)?;
+            self.finish_cleanup(lease)?;
         }
         self.snapshot = snapshot;
         self.fence = None;
@@ -357,6 +365,32 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
             }
         }
         Ok(login.snapshot(generation))
+    }
+
+    /// Whether the committed record moved since this controller last read it: another
+    /// controller over the same store signed out, or signed in again, even as the same
+    /// subject. When it moved, the snapshot follows it and its generation rises. Never waits:
+    /// a lease another holder has answers `StorageBusy` and changes nothing. A store that
+    /// cannot be read publishes its state, locked or unavailable, until a read succeeds.
+    pub fn try_follow_store(&mut self) -> Result<bool, AuthError> {
+        let backend = self.backend;
+        let lease = match backend.try_lease() {
+            Err(SecretError::Busy) => return Err(AuthError::StorageBusy),
+            lease => lease.map_err(AuthError::from),
+        };
+        let stored = lease.and_then(|lease| Ok((read_record(&lease)?, lease)));
+        let (stored, lease) = stored.inspect_err(|&error| self.publish_load_error(error))?;
+        if stored == self.stored && self.load_error.is_none() {
+            return Ok(false);
+        }
+        self.load_under(Ok(&lease))?;
+        Ok(true)
+    }
+
+    /// The persisted revision of the committed record as this controller last read or wrote
+    /// it: it rises at every write of the login, whichever handle or process writes it.
+    pub fn committed(&self) -> u64 {
+        self.revision()
     }
 
     pub fn retry_unlock(&mut self) -> Result<&AccountSnapshot, AuthError> {
@@ -564,7 +598,9 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
             ])
             .finish();
         let started_at = self.unix_time();
-        let tokens = self.transport.exchange(&self.endpoints.token, &form)?.0;
+        let TokenResponse(tokens, received) =
+            self.transport.exchange(&self.endpoints.token, &form)?;
+        let started_at = received.map_or(started_at, Ok);
         let expires_at = tokens
             .expires_in
             .map(|seconds| {
@@ -846,6 +882,20 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
 
     /// The native request carrier sends this credential in its header.
     pub fn read_secret_for_header(&self, name: &str) -> Result<Option<String>, AuthError> {
+        self.read_header_under(name, || self.backend.lease())
+    }
+
+    /// [`Self::read_secret_for_header`] without waiting for the store's lease: `StorageBusy`
+    /// at once while another holder has it.
+    pub fn try_read_secret_for_header(&self, name: &str) -> Result<Option<String>, AuthError> {
+        self.read_header_under(name, || self.backend.try_lease())
+    }
+
+    fn read_header_under<L: CredentialLease>(
+        &self,
+        name: &str,
+        lease: impl FnOnce() -> Result<L, SecretError>,
+    ) -> Result<Option<String>, AuthError> {
         self.ready()?;
         let Some(login) = self
             .stored
@@ -855,7 +905,7 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
         else {
             return Ok(None);
         };
-        let lease = self.backend.lease()?;
+        let lease = lease()?;
         self.check_current(&lease)?;
         self.check_expiry(login.expires_at)?;
         let access = login.read_access(&lease)?;
@@ -885,6 +935,11 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
 
 fn encode(stored: &impl Serialize) -> Result<String, AuthError> {
     serde_json::to_string(stored).map_err(|_| AuthError::CorruptSession)
+}
+
+/// The persisted revision of the committed record, read under `lease`; 0 when there is none.
+pub fn committed_revision(lease: &impl CredentialLease) -> Result<u64, AuthError> {
+    Ok(read_record(lease)?.map_or(0, |stored| stored.revision()))
 }
 
 fn read_record(backend: &impl CredentialLease) -> Result<Option<Stored>, AuthError> {

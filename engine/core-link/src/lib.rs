@@ -15,7 +15,8 @@ use exact_core_plan::{grid_literal, grid_literals, paint, style_operand, THEME};
 mod grid;
 mod style;
 
-/// Emit the native collection entries named by the admitted plan's census.
+/// Emit the native collection entries named by the admitted plan's census, the page loop
+/// among them when the plan was read from a paged envelope.
 pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String {
     if exact_runner::runner::notebook_write_stamps(plan) {
         return String::from("exact_engine_origin::CollectionLinks::NOTEBOOK");
@@ -32,6 +33,10 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
     }
     if declaration.projected_order().is_some() {
         links.push_str(".with_projected_order()");
+    }
+    // Only a paged envelope's reader leaves paging in the plan.
+    if plan.paging().is_some() {
+        links.push_str(".with_paging()");
     }
     links
 }

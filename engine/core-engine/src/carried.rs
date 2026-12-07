@@ -75,6 +75,16 @@ pub(super) fn button_policy(properties: &exact_core::scene_delta::Properties) ->
     })
 }
 
+/// Carried `PropId::Target` string on a link node (`LLP 1212.002` D3).
+pub(super) fn target_prop(properties: &exact_core::scene_delta::Properties) -> Option<String> {
+    use exact_core::scene_delta::columns::Value;
+    use exact_core_plan::vocab::PropId;
+    match properties.carried()?.get(PropId::Target as u16) {
+        Some(Value::Str(s)) => s.try_string().ok(),
+        _ => None,
+    }
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {

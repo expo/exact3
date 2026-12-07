@@ -357,6 +357,11 @@ impl World {
             CollectionOp::Replace { .. } => {
                 CollectionReply::Replaced(Err(exact_collection_door::ReplaceRefusal::NotServed))
             }
+            CollectionOp::CommitPage(_) => {
+                CollectionReply::Paged(Box::new(Err(exact_collection_door::PageRefused::Replace(
+                    exact_collection_door::ReplaceRefusal::NotServed,
+                ))))
+            }
         }
     }
 

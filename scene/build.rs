@@ -478,9 +478,15 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_apple_canvas)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_images)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_measure)");
-    for cfg in
-        ["typography", "native", "scene_admission", "scene_colours", "vectors", "vector_images"]
-    {
+    for cfg in [
+        "typography",
+        "native",
+        "scene_admission",
+        "scene_colours",
+        "vectors",
+        "vector_images",
+        "sdui",
+    ] {
         println!("cargo:rustc-check-cfg=cfg(exact_{cfg})");
     }
     let images = env!("CARGO_PKG_NAME") == "exact-scene-images";
@@ -541,6 +547,11 @@ fn main() {
         generate_pair(native, &format!("-{catalogue}"));
     }
     runtime.filter(&mut table);
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
+        && env::var_os("CARGO_CFG_EXACT_SDUI").is_none()
+    {
+        omit(&mut table, &["tables"], "sdui");
+    }
     if !runtime.native && env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_none() {
         table["uikit_styles"]["native"] = Value::Array(vec![]);
     }

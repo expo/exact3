@@ -52,8 +52,12 @@ use std::collections::{BTreeMap, VecDeque};
 mod answers;
 mod capture;
 mod fold;
+mod paged;
 mod projection;
 use fold::{Moved, Order, Run, Shape, Step};
+#[cfg(test)]
+pub(crate) use paged::PageSeed;
+pub use paged::{PageLinks, PageWindow};
 #[doc(hidden)]
 pub use projection::ReplyStatus;
 pub(crate) use projection::{ProjectionReads, ReplyInputs};
@@ -257,6 +261,14 @@ pub enum OriginAnswer {
     /// A served collection's source answered: its rows committed at the source's head, or
     /// why its reply was refused (the request, its decoding, its rows or their commit).
     Served(Result<Head, PortRefusal>),
+    /// A page of a paged served collection committed at `head`: `more` while its load has
+    /// pages to come, and `rows`, the page's rows as the window shows them, applied to the
+    /// window shown (LLP 1172.026 §1.2) by the entries [`PageLinks`] selects.
+    Paged {
+        head: Head,
+        more: bool,
+        rows: Vec<Value>,
+    },
 }
 
 /// Where the 16-byte draws for made keys come from (LLP 1172.026.006 §3).
@@ -593,6 +605,11 @@ pub struct OriginState {
     key_index: usize,
     projected: Option<(Order, &'static ProjectedOrderLinks)>,
     window_links: Option<&'static WindowLinks>,
+    /// A paged served collection's entries; none for any other.
+    page_links: Option<&'static PageLinks>,
+    /// Its window between pages ([`paged::Paged`]), once a window was indexed: boxed apart, so
+    /// only the paging entries name its drop.
+    paged: Option<Box<dyn std::any::Any>>,
     limit: usize,
     phase: Phase,
     head: Option<Head>,
@@ -655,6 +672,9 @@ pub struct OriginState {
     /// The seed (tests only): the owed read stays owed after it is taken.
     #[cfg(test)]
     pub(crate) retake_kept: bool,
+    /// The seed (tests only) of the paging entries' checks.
+    #[cfg(test)]
+    pub(crate) page_seed: PageSeed,
 }
 
 /// The most rows one window holds (LLP 1172.026.006 §5).
@@ -691,6 +711,8 @@ impl OriginState {
             key_index,
             projected: None,
             window_links: None,
+            page_links: None,
+            paged: None,
             limit: 0,
             phase: Phase::Opening,
             head: None,
@@ -733,6 +755,8 @@ impl OriginState {
             retake_kept: false,
             #[cfg(test)]
             kept_current: false,
+            #[cfg(test)]
+            page_seed: PageSeed::None,
         };
         if state.declaration.authority == SERVED {
             state.ask = Ask::Out;
@@ -744,6 +768,12 @@ impl OriginState {
     /// Install the product's window links before the first read.
     pub fn with_window_links(mut self, links: Option<&'static WindowLinks>) -> Self {
         self.window_links = links;
+        self
+    }
+
+    /// Install a paged served collection's entries before its first read.
+    pub fn with_paging(mut self, links: Option<&'static PageLinks>) -> Self {
+        self.page_links = links;
         self
     }
 

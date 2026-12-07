@@ -43,8 +43,6 @@ pub struct Counts {
 }
 
 pub(crate) struct Selection<'a> {
-    #[cfg(test)]
-    pub(crate) cursor: Option<paged::CursorSelection<'a>>,
     pub pointer: &'a [String],
     pub shape: &'a Shape,
     pub errors: bool,
@@ -85,8 +83,14 @@ pub(crate) fn select_listed<P: Numbers + Default>(
     selection: &Selection<'_>,
 ) -> (Option<Value>, bool) {
     let mut shifted = false;
-    let (value, _) =
-        select_with_failure(body, selection, P::default(), &mut None, Some(&mut shifted));
+    let (value, _) = select_with_failure(
+        body,
+        selection,
+        P::default(),
+        &mut None,
+        Some(&mut shifted),
+        Whole,
+    );
     (value, shifted)
 }
 
@@ -95,7 +99,16 @@ pub(crate) fn select_with<P: Numbers>(
     selection: &Selection<'_>,
     policy: P,
 ) -> (Option<Value>, Counts) {
-    select_with_failure(body, selection, policy, &mut None, None)
+    select_with_failure(body, selection, policy, &mut None, None, Whole)
+}
+
+pub(crate) fn select_with_by<P: Numbers>(
+    body: &[u8],
+    selection: &Selection<'_>,
+    policy: P,
+    doc: impl Document,
+) -> (Option<Value>, Counts) {
+    select_with_failure(body, selection, policy, &mut None, None, doc)
 }
 
 pub(crate) fn select_spelled(
@@ -103,7 +116,41 @@ pub(crate) fn select_spelled(
     selection: &Selection<'_>,
     failure: &mut Option<MappedFieldFailure>,
 ) -> (Option<Value>, Counts) {
-    select_with_failure(body, selection, Spelled, failure, None)
+    select_spelled_by(body, selection, failure, Whole)
+}
+
+pub(crate) fn select_spelled_by(
+    body: &[u8],
+    selection: &Selection<'_>,
+    failure: &mut Option<MappedFieldFailure>,
+    doc: impl Document,
+) -> (Option<Value>, Counts) {
+    select_with_failure(body, selection, Spelled, failure, None, doc)
+}
+
+/// How one traversal reads the document: whole, as every decode does, or, for a paged
+/// reply alone, with the next page's cursor read in the same pass.
+pub(crate) trait Document: Copy {
+    fn read<P: Numbers>(
+        self,
+        reader: &mut Reader<'_, P>,
+        selection: &Selection<'_>,
+    ) -> Result<Option<Value>, CoreFault>;
+}
+
+/// The document read whole.
+#[derive(Clone, Copy)]
+pub(crate) struct Whole;
+
+impl Document for Whole {
+    #[inline(always)]
+    fn read<P: Numbers>(
+        self,
+        reader: &mut Reader<'_, P>,
+        selection: &Selection<'_>,
+    ) -> Result<Option<Value>, CoreFault> {
+        reader.document(selection)
+    }
 }
 
 fn select_with_failure<P: Numbers>(
@@ -112,22 +159,24 @@ fn select_with_failure<P: Numbers>(
     policy: P,
     failure: &mut Option<MappedFieldFailure>,
     mut shifted_out: Option<&mut bool>,
+    doc: impl Document,
 ) -> (Option<Value>, Counts) {
     let mut counts = Counts::default();
     // A root that is both projected and checked for errors is read twice.
     let twice = selection.errors && selection.pointer.first().is_none_or(|t| t == "errors");
     let result = if twice {
         let projected = read(body, &mut counts, policy, |reader| {
-            let result = reader.document(&Selection {
-                pointer: selection.pointer,
-                shape: selection.shape,
-                errors: false,
-                held: selection.held,
-                #[cfg(test)]
-                repeat: false,
-                #[cfg(test)]
-                cursor: None,
-            });
+            let result = doc.read(
+                reader,
+                &Selection {
+                    pointer: selection.pointer,
+                    shape: selection.shape,
+                    errors: false,
+                    held: selection.held,
+                    #[cfg(test)]
+                    repeat: false,
+                },
+            );
             if P::FLAT_FAILURE {
                 *failure = reader.failed_row;
             }
@@ -142,7 +191,7 @@ fn select_with_failure<P: Numbers>(
         projected.map(|value| value.filter(|_| errors == Ok(false)))
     } else {
         read(body, &mut counts, policy, |reader| {
-            let result = reader.document(selection);
+            let result = doc.read(reader, selection);
             if P::FLAT_FAILURE {
                 *failure = reader.failed_row;
             }
@@ -155,7 +204,7 @@ fn select_with_failure<P: Numbers>(
     #[cfg(test)]
     let result = if selection.repeat {
         read(body, &mut counts, policy, |reader| {
-            reader.document(selection)
+            doc.read(reader, selection)
         })
         .and(result)
     } else {
@@ -208,13 +257,6 @@ impl<'b, P: Numbers> Reader<'b, P> {
     }
 
     fn document(&mut self, selection: &Selection<'_>) -> Result<Option<Value>, CoreFault> {
-        #[cfg(test)]
-        if let Some((path, cursor)) = selection.cursor {
-            let (rows, token) = paged::walk(self, selection, path, 0, true, true)?;
-            self.end()?;
-            cursor.set(token);
-            return Ok(rows);
-        }
         let (value, errors) = self.root(selection)?;
         self.end()?;
         Ok(value.filter(|_| !errors))
@@ -816,7 +858,6 @@ pub(crate) use bound::{conforms_spelled, select_mapped, Converted, Numbers, Spel
 #[cfg(all(test, debug_assertions))]
 mod tests;
 
-#[cfg(test)]
 pub(crate) mod paged;
 #[cfg(test)]
 mod paged_tests;

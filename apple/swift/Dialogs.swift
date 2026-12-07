@@ -391,6 +391,9 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
           return min(max(1, height.rounded(.up)), context.maximumDetentValue)
         }
       ]
+    } else if r.kind == 4 {
+      controller.sheetPresentationController?.detents = [.medium(), .large()]
+      controller.sheetPresentationController?.prefersGrabberVisible = true
     }
     controller.popoverPresentationController?.sourceView = host
     controller.popoverPresentationController?.sourceRect = host.bounds

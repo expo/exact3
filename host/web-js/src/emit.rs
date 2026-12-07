@@ -1399,6 +1399,7 @@ impl Em<'_> {
                 EventKind::Swiperight
                 | EventKind::Swipeleft
                 | EventKind::Detentrelease
+                | EventKind::Longpress
                 | EventKind::Panrelease
                 | EventKind::Heightrelease
                 | EventKind::Transformgeometry
@@ -1428,7 +1429,11 @@ impl Em<'_> {
                 format!("a_{}.t(()=>[{}])", h.action.0, args.join(","))
             };
             // The motion and input pieces' events (rt.js), only where used.
-            let piece = crate::events::piece(h.event);
+            let piece = if h.event == EventKind::Dblclick && self.gesture_dsl(i).is_some() {
+                Some("onGestureDblclick")
+            } else {
+                crate::events::piece(h.event)
+            };
             if let Some(piece) = piece {
                 let f = self.uses.rt(piece);
                 let callback = if h.event == EventKind::Reorderdrop {

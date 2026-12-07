@@ -38,7 +38,7 @@ fn every_generated_event_has_one_disposition() {
             ),
         }
     }
-    assert_eq!(kinds.len(), 86);
+    assert_eq!(kinds.len(), 87);
 }
 
 #[test]

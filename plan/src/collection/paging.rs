@@ -105,8 +105,9 @@ impl CollectionPlan {
         declaration: Declaration,
         paging: &Paging,
     ) -> Result<(Self, Vec<u8>), Error> {
-        let (plan, served) = Self::from_plan(plan, declaration)?;
+        let (mut plan, served) = Self::from_plan(plan, declaration)?;
         paging.validate(plan.plan(), plan.declaration())?;
+        plan.paging = Some(Box::new(paging.clone()));
         let mut settings = Writer::default();
         paging.write_fields(&mut settings);
         let mut frame = Writer::default();
@@ -152,9 +153,24 @@ impl CollectionPlan {
         if !frame.is_empty() {
             return Err(PlanError::TrailingBytes(frame.remaining()).into());
         }
-        let plan = Self::decode_extended(served, admission)?;
+        // A paged envelope wraps a served form, never a projected origin order.
+        let mut plan = Self::decode_served_extended(served, admission)?;
         paging.validate(plan.plan(), plan.declaration())?;
+        plan.paging = Some(Box::new(paging.clone()));
         Ok((plan, paging))
+    }
+
+    /// A development host's reader of any envelope: a paged envelope, which its digest
+    /// names, by [`CollectionPlan::decode_paged`], and any other by `read`.
+    pub fn decode_with_paging(
+        bytes: &[u8],
+        admission: Admission,
+        read: fn(&[u8], Admission) -> Result<Self, Error>,
+    ) -> Result<Self, Error> {
+        match bytes.get(4..12) == Some(&SERVED_PAGED_DIGEST.to_le_bytes()[..]) {
+            true => Self::decode_paged(bytes, admission).map(|(plan, _)| plan),
+            false => read(bytes, admission),
+        }
     }
 }
 

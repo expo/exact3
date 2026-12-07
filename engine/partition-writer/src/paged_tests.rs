@@ -6,7 +6,7 @@ use crate::{
 use exact_collection::layout::layout_key;
 use exact_collection::storage::{collection_prefix, head_key, state_key};
 use exact_collection_api::{
-    Collection, Descriptor, Field, Holding, Projection, Scalar, Source, SourceId, Value,
+    Collection, Descriptor, Field, Holding, Projection, Row, Scalar, Source, SourceId, Value,
 };
 use exact_collection_door::{collection_id, CollectionOp, CollectionReply, CollectionWork};
 use exact_store_api::{
@@ -299,20 +299,15 @@ fn retry<B: Backing>() {
     let mut changed = final_page.clone();
     changed.rows = rows(1..6, false);
     assert_eq!(writer.post_page(changed), Err(PageRefusal::DifferentRows));
-    assert_eq!(
-        writer.post_page(first.clone()),
-        Err(PageRefusal::ReloadUnsupported)
-    );
-    assert_eq!(
-        writer.post_page(request(Some(ack.load_id), 3, true, Vec::new())),
-        Err(PageRefusal::ReloadUnsupported)
-    );
+    let after_final = request(Some(ack.load_id), 3, true, Vec::new());
+    let out_of_load = Err(PageRefusal::Store(Refusal::StatePrecondition));
+    assert_eq!(writer.post_page(after_final.clone()), out_of_load);
     assert_eq!(dir.counts().strict, writes);
     assert_eq!(stored(&writer), before);
     drop(writer);
     let mut writer = launch(&dir, &path, &schema);
     assert_eq!(writer.post_page(final_page), Ok(done));
-    assert_eq!(writer.post_page(first), Err(PageRefusal::ReloadUnsupported));
+    assert_eq!(writer.post_page(after_final), out_of_load);
     assert_eq!(dir.counts().strict, writes);
     assert_eq!(stored(&writer), before);
     assert_eq!(visible(&mut writer), rows(0..8, false));
@@ -869,16 +864,16 @@ fn a_restarted_page_one_keeps_earlier_keys_at_their_original_positions() {
         (ack.load_id, ack.head.seq, ack.page, ack.final_page),
         (first.load_id, 2, 1, true)
     );
-    let before = stored(&writer);
-    assert_eq!(
-        writer.post_page(request(None, 1, true, vec![row(21, false)])),
-        Err(PageRefusal::ReloadUnsupported)
-    );
-    assert_eq!(stored(&writer), before);
     assert_eq!(
         visible(&mut writer),
         vec![row(0, false), changed, row(2, false), row(3, false)]
     );
+    // A single-page reload after the complete load replaces it whole, ranked afresh.
+    let reload = writer.post_page(request(None, 1, true, vec![row(21, false)]));
+    assert_eq!(reload.map(|ack| ack.load_id), Ok(first.load_id + 1));
+    let mut ranked = row(21, false);
+    ranked.fields[2] = Value::Unsigned(0);
+    assert_eq!(visible(&mut writer), vec![ranked]);
 }
 
 #[test]
@@ -1373,3 +1368,9 @@ fn regression_page_port_cannot_commit_unranked_or_after_final() {
     assert_eq!(page.commit(None, MAX_BATCH_BYTES), Err(Refusal::WrongPage));
     assert_eq!(stored(&writer), before);
 }
+
+#[path = "paged/reload_tests.rs"]
+mod reload_tests;
+
+#[path = "paged/door_tests.rs"]
+mod door_tests;

@@ -26,6 +26,7 @@ pub use suggestions::{check_suggestions, SuggestionCheck};
 mod rereads;
 mod sends;
 mod shortcuts;
+mod vnext;
 
 pub use shortcuts::{
     check_shortcut_keys, check_windows_shortcuts, chord_codes, declares_shortcuts,
@@ -215,6 +216,7 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
     if let Err(e) = check_routes_root(file, true) {
         errors.push(e);
     }
+    vnext::check_capabilities(file, &mut errors);
     let Some(root) = file.components.first() else {
         return Err(vec![AnalyzeError {
             id: "analyze-no-component",
@@ -370,7 +372,7 @@ fn check_tasks(c: &Component) -> Vec<AnalyzeError> {
 
 /// The handler attributes (the web's events, LLP 1005 §3): `press`,
 /// `change`, `input`, `hover`, `focus`, `blur`, `key`, `submit`, `load`, `message`.
-pub const HANDLERS: [&str; 88] = [
+pub const HANDLERS: [&str; 89] = [
     "press",
     "change",
     "input",
@@ -493,6 +495,7 @@ pub const HANDLERS: [&str; 88] = [
     // `FrameUserPrompt`.
     "userpromptopened",
     "detentrelease",
+    "longpress",
     "heightrelease",
     "transformgeometry",
     "transformrelease",

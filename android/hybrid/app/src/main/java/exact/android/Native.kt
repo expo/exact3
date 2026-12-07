@@ -76,6 +76,7 @@ object Native {
         hitNodes: LongArray,
     ): Int
     @JvmStatic external fun gestureAdvance(handle: Long, nowS: Double): Int
+    @JvmStatic external fun gestureNextDeadline(handle: Long): Double
     @JvmStatic external fun gestureDetachNode(handle: Long, nodeId: Long)
     @JvmStatic external fun gestureSampleTransform(handle: Long, nodeId: Long, nowS: Double, out6: DoubleArray): Boolean
     @JvmStatic external fun gestureHandoffBounds(handle: Long, nodeId: Long, out2: DoubleArray): Boolean

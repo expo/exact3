@@ -9,6 +9,7 @@ use exact_engine_origin::{
     Collecting, CollectionCapability, CollectionLinks, Origin, SelectedCollection,
 };
 use exact_origin_start::{Collection, Launched, Progress, Starting};
+use exact_partition_writer::{Refused, Report, Start, Worker};
 use exact_plan::collection::{Admission, CollectionPlan};
 use exact_runner::runner::Draws;
 use exact_store_api::{Batch, Durability, Epoch, Range, Refusal, Space, Store, StoreDirectory};
@@ -85,6 +86,20 @@ impl Collection for Engine {
     }
     fn unshown_refusals(&self) -> usize {
         self.0.unshown_refusals()
+    }
+    fn paged_worker<D, F>(
+        launch: Start<F>,
+        reply: impl Fn(Report<CollectionCapability>) -> Result<(), Report<CollectionCapability>>
+            + Send
+            + Sync
+            + 'static,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Option<Result<Worker<CollectionCapability>, Refused>>
+    where
+        D: StoreDirectory,
+        F: FnOnce() -> D + Send + 'static,
+    {
+        Some(Worker::start_paged(launch, reply, wake))
     }
 }
 

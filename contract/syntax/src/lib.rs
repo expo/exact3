@@ -23,6 +23,7 @@ pub mod ast;
 pub mod ast_routes;
 mod clock;
 mod colours;
+pub mod cst;
 pub mod fmt;
 pub mod idioms;
 pub mod inline;
@@ -31,6 +32,7 @@ pub mod members;
 mod midi;
 pub mod migrate;
 mod module_decl;
+mod normalize_vnext;
 mod notfound;
 pub mod params;
 pub mod parser;
@@ -47,6 +49,10 @@ mod walk;
 
 pub use ast::*;
 pub use clock::{resolve_clock_timelines, resolve_clock_timelines_in};
+pub use cst::{
+    lex_cst, measure_edit_geometry, parse_cst, CstChild, CstNode, CstToken, EditGeometryReport,
+    SyntaxKind,
+};
 pub use inline::{
     expand, expand_all, expand_checked, expand_mapped, expand_typed, hygiene, inline, Expanded,
     Instance, Owner,
@@ -326,6 +332,16 @@ impl std::fmt::Display for TypeExpr {
             TypeExpr::Option(t, _) => write!(f, "option<{t}>"),
             TypeExpr::List(t, _) => write!(f, "{t}[]"),
             TypeExpr::BoundedList(t, max, _) => write!(f, "{t}[{max}]"),
+            TypeExpr::Action(ps, _) => {
+                write!(f, "action(")?;
+                for (i, p) in ps.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{p}")?;
+                }
+                write!(f, ")")
+            }
         }
     }
 }

@@ -134,6 +134,7 @@ fn of(
             json!({ "type": "array", "items": of(item, shapes, path)?, "maxItems": maximum.get() })
         }
         TypeExpr::Option(inner, _) => of(inner, shapes, path)?,
+        TypeExpr::Action(..) => return Err("actions cannot appear in a JSON schema".into()),
         TypeExpr::Named(n, _) => match n.as_str() {
             "string" => json!({ "type": "string" }),
             "number" => json!({ "type": "number" }),

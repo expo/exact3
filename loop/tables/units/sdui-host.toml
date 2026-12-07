@@ -1,0 +1,12 @@
+check = "cargo test -p exact-sdui-host"
+measured_ms = 177
+budget_ms = 400
+readings_ms = [173, 177, 175, 169, 176]
+
+gate = true
+
+package = "exact-sdui-host"
+
+paths = ["sdui/host"]
+
+reason = "The lean client-only SDUI host runtime checks real CoreSession node projection, C-ABI FFI, and seeded cross-arena/quota refusals with zero server authoring crates linked."

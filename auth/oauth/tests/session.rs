@@ -311,6 +311,16 @@ impl LeasedBackend for Store {
             memory: self.memory.lease()?,
         })
     }
+
+    fn try_lease(&self) -> Result<impl CredentialLease + '_, SecretError> {
+        if let Some(error) = self.lease_failure.lock().unwrap().take() {
+            return Err(error);
+        }
+        Ok(StoreLease {
+            store: self,
+            memory: self.memory.try_lease()?,
+        })
+    }
 }
 
 struct StoreLease<'a, L> {

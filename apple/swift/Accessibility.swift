@@ -106,8 +106,23 @@ import UIKit
     func resetRecycledAccess(_ id: UInt32, _ view: UIView) {
       accessObjects.removeValue(forKey: id)
       presentedStates.removeValue(forKey: id)
+      liveRegionCadence.removeValue(forKey: id)
       view.accessibilityContainerType = .none
       view.accessibilityViewIsModal = false
+    }
+    /// Debounces rapid streaming live-region announcements so 60 tokens/s updates
+    /// announce on sentence boundaries, completion, or >= 350ms settle intervals.
+    func shouldAnnounceLiveText(
+      _ id: UInt32, _ text: String, settled: Bool, now: TimeInterval
+    ) -> Bool {
+      guard !text.isEmpty else { return false }
+      let previous = liveRegionCadence[id]
+      if previous?.1 == text { return false }
+      let boundary = text.last.map { ".!?\n".contains($0) } ?? false
+      let elapsed = previous.map { now - $0.0 } ?? 1.0
+      guard settled || boundary || elapsed >= 0.35 else { return false }
+      liveRegionCadence[id] = (now, text)
+      return true
     }
     func accessValue(_ id: UInt32) -> Float { Float(authored(id)?.value ?? 0) / 1_000_000 }
     func progressType(_ n: ExactSceneNode) -> UIView.Type? {

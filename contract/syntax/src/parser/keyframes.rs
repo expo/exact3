@@ -61,9 +61,9 @@ impl Parser<'_> {
                     }
                 };
                 p.next();
-                p.unquoted_percent(&aname)?;
                 let value = p.attr_value()?;
-                // `rotate=-2deg`: a unit makes it a string, as on an element.
+                let value = p.apply_physical_unit(value)?;
+                // Unknown units still refuse as unquoted lengths.
                 p.unquoted_unit(&aname, &value)?;
                 // A palette function (`color=accent()`, `color=tone("strong",
                 // 0.4)`) is constant too: lowering folds it to its literal

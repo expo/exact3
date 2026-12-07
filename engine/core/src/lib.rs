@@ -24,6 +24,7 @@ pub mod slot;
 pub mod splices;
 pub mod stepped;
 pub mod style_ir;
+pub mod sub_arena;
 pub mod table_work;
 pub mod vm;
 pub mod window;

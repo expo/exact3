@@ -337,3 +337,110 @@ fn seeded_gesture_commit_projection_and_cancel_refusal() {
     };
     assert!(!bad.is_valid(), "W1 seed: scale=0 must be refused");
 }
+
+#[test]
+fn seeded_compound_recognizer_commits_doubletap_longpress_and_sequence_pan() {
+    let mut engine = Engine::new();
+    let mut rt = GestureRuntime::new();
+
+    // 1. simultaneous(photo-transform, tap(taps=2)) -> DoubleTap on 2 taps, 0 on 1 tap.
+    seed_all(&mut engine, 5, None);
+    rt.register_dsl(
+        5,
+        "photo-transform(min-scale=0.6, max-scale=3.0); tap(taps=2); simultaneous(0, 1)",
+    )
+    .unwrap();
+    rt.step_down(
+        PointerSample::new(1, PointerPhase::Down, 50.0, 50.0, 1.00),
+        &[5],
+        &mut engine,
+    )
+    .unwrap();
+    let one_tap = commits(
+        &rt.step(
+            PointerSample::new(1, PointerPhase::Up, 50.0, 50.0, 1.04),
+            &mut engine,
+        )
+        .unwrap(),
+    );
+    assert!(one_tap.is_empty(), "single tap must not commit DoubleTap");
+    rt.step_down(
+        PointerSample::new(2, PointerPhase::Down, 51.0, 50.0, 1.12),
+        &[5],
+        &mut engine,
+    )
+    .unwrap();
+    let two_tap = commits(
+        &rt.step(
+            PointerSample::new(2, PointerPhase::Up, 51.0, 50.0, 1.16),
+            &mut engine,
+        )
+        .unwrap(),
+    );
+    assert_eq!(two_tap.len(), 1);
+    assert_eq!(two_tap[0].kind, GestureCommitKind::DoubleTap);
+
+    // 2. sequence(long-press(duration=0.35), pan) -> early release emits 0 commits;
+    //    holding 0.36s emits LongPress + Medium haptic; dragging + Up emits PanRelease(vx, vy).
+    seed_all(&mut engine, 6, None);
+    rt.register_dsl(6, "long-press(duration=0.35); pan; sequence(0, 1)")
+        .unwrap();
+    rt.step_down(
+        PointerSample::new(3, PointerPhase::Down, 20.0, 20.0, 2.00),
+        &[6],
+        &mut engine,
+    )
+    .unwrap();
+    assert!(rt.next_deadline().is_some());
+    let early = commits(
+        &rt.step(
+            PointerSample::new(3, PointerPhase::Up, 20.0, 20.0, 2.15),
+            &mut engine,
+        )
+        .unwrap(),
+    );
+    assert!(early.is_empty(), "early release must not fire LongPress");
+
+    rt.step_down(
+        PointerSample::new(4, PointerPhase::Down, 20.0, 20.0, 3.00),
+        &[6],
+        &mut engine,
+    )
+    .unwrap();
+    let hold_evs = rt.advance(3.36, &mut engine).unwrap();
+    assert!(
+        hold_evs
+            .iter()
+            .any(|e| matches!(e, GestureProgramEvent::Haptic(_))),
+        "long-press must emit haptic cue"
+    );
+    let lp = commits(&hold_evs);
+    assert_eq!(lp.len(), 1);
+    assert_eq!(lp[0].kind, GestureCommitKind::LongPress);
+
+    // Drag after long-press -> translates live, then Up emits PanRelease!
+    let drag_evs = rt
+        .step(
+            PointerSample::new(4, PointerPhase::Move, 80.0, 110.0, 3.42),
+            &mut engine,
+        )
+        .unwrap();
+    assert!(
+        drag_evs
+            .iter()
+            .any(|e| matches!(e, GestureProgramEvent::Present { .. })),
+        "sequenced pan must stream live Present translation"
+    );
+    let rel = commits(
+        &rt.step(
+            PointerSample::new(4, PointerPhase::Up, 120.0, 140.0, 3.46),
+            &mut engine,
+        )
+        .unwrap(),
+    );
+    assert_eq!(rel.len(), 1);
+    assert!(matches!(
+        rel[0].kind,
+        GestureCommitKind::PanRelease { vx, vy } if vx.is_finite() && vy.is_finite()
+    ));
+}

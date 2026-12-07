@@ -89,6 +89,11 @@ impl LeasedBackend for Store<'_> {
         })?;
         Ok(Lease { store: self, lease })
     }
+
+    fn try_lease(&self) -> Result<impl CredentialLease + '_, SecretError> {
+        let lease = self.file.try_lease()?;
+        Ok(Lease { store: self, lease })
+    }
 }
 
 #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android"))))]

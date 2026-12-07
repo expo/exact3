@@ -246,6 +246,12 @@ impl LlpReader {
                 Segment::Text(chunk) => {
                     parse_text_chunk(chunk, &mut title, &mut push_block);
                 }
+                Segment::Fence { lang, body, .. } => {
+                    push_block("code", 0, lang, body.trim_end_matches('\n'), false);
+                }
+                Segment::Widget { kind, body, .. } => {
+                    push_block("code", 0, kind, body.trim_end_matches('\n'), false);
+                }
             }
         }
 

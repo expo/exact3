@@ -78,14 +78,18 @@ impl<S: Answering> Interim<S> {
                         return Verdict::AppRefused;
                     }
                 }
-                exact_scene::NativeEvent::SwipeRight | exact_scene::NativeEvent::SwipeLeft => {
+                exact_scene::NativeEvent::SwipeRight
+                | exact_scene::NativeEvent::SwipeLeft
+                | exact_scene::NativeEvent::DoubleTap
+                | exact_scene::NativeEvent::LongPress => {
                     if !value.is_empty() {
                         return Verdict::AppRefused;
                     }
                 }
                 exact_scene::NativeEvent::DetentRelease
                 | exact_scene::NativeEvent::HeightRelease
-                | exact_scene::NativeEvent::TransformRelease => {
+                | exact_scene::NativeEvent::TransformRelease
+                | exact_scene::NativeEvent::PanRelease => {
                     if value.len() > 256 {
                         return Verdict::AppRefused;
                     }
@@ -427,7 +431,10 @@ pub(super) fn captured_field(event: &Event) -> Option<(Node, Option<u32>)> {
             | NativeEvent::SwipeLeft
             | NativeEvent::DetentRelease
             | NativeEvent::HeightRelease
-            | NativeEvent::TransformRelease => None,
+            | NativeEvent::TransformRelease
+            | NativeEvent::DoubleTap
+            | NativeEvent::LongPress
+            | NativeEvent::PanRelease => None,
             #[cfg(exact_canvas_field_events)]
             NativeEvent::Focus | NativeEvent::Blur => None,
         },

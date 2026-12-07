@@ -1,0 +1,36 @@
+[package]
+name = "exact-auth-door"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The account link: sign-in, the account sources and one account's partition at a time, linked only by a plan that declares an account partition (LLP 1172.009 E5, LLP 1172.026 §1.2)"
+
+[lib]
+# The crate has no doc tests; its checks are its unit and integration tests.
+doctest = false
+
+[dependencies]
+exact-auth-oauth = { path = "../oauth" }
+exact-collection-door = { path = "../../engine/api/collections" }
+exact-collection-api = { path = "../../store/collection-api" }
+exact-engine-api = { path = "../../engine/api" }
+exact-engine-calls = { path = "../../engine/calls" }
+exact-engine-interim = { path = "../../engine/interim" }
+exact-engine-origin = { path = "../../engine/interim/origin" }
+exact-origin-start = { path = "../../engine/origin-start" }
+exact-partition-writer = { path = "../../engine/partition-writer" }
+exact-plan = { path = "../../plan" }
+exact-runner = { path = "../../runner" }
+exact-secrets = { path = "../../secrets" }
+exact-store-api = { path = "../../store/api" }
+exact-store-file-host = { path = "../../store/file-host" }
+getrandom = "0.3"
+url = "2"
+
+[dev-dependencies]
+contract = { path = "../../contract/cli" }
+exact-auth-test-idp = { path = "../test-idp" }
+serde_json = "1"
+tempfile = "3"
+ureq = { version = "=3.4.0", default-features = false }

@@ -2,7 +2,8 @@
 //! links its plan's census emits, links no entry its declaration does not use: a flat served
 //! product and both Notebook origin products link none of the mapped decoder, the extended
 //! window checks, the reply-position conversion or the development host's resolution of
-//! entries from the plan; a product with a mapped field links the decoder.
+//! entries from the plan; a product with a mapped field links the decoder; and only a
+//! paged product links the page loop, its decoder and its window application.
 use super::*;
 
 const ORIGIN: &str = "engine/interim/origin/tests/fixtures";
@@ -61,6 +62,122 @@ fn unselected(section: &Section) -> bool {
                 .iter()
                 .any(|name| section.names_item(name))
         || section.of(&["exact_engine_origin"]) && section.names_item("for_plan")
+}
+
+/// The page loop: the paged decoder and its cursor walk, the paged envelope's reader, the
+/// engine's loop and the runner's page window.
+fn paging_entry(section: &Section) -> bool {
+    section.of(&["exact_core_fetch", "select", "paged"])
+        || section.of(&["exact_core_fetch"]) && section.names_item("decode_bound_paged")
+        || section.of(&["exact_plan", "collection"]) && section.names_item("decode_paged")
+        || section.of(&["exact_engine_origin", "paged"])
+        || section.of(&["exact_runner", "runner", "origin", "answers"])
+            && ["apply_page_window", "index_window"]
+                .iter()
+                .any(|name| section.names_item(name))
+}
+
+fn check_paging(map: &Map, paged: bool) -> Result<(), String> {
+    let linked: Vec<_> = (map.sections.iter())
+        .filter(|section| paging_entry(section))
+        .map(|section| section.name.as_str())
+        .collect();
+    match (linked.is_empty(), paged) {
+        (false, false) => Err(format!("unselected paging entries {linked:?}")),
+        (true, true) => Err("the selected page loop is missing".into()),
+        _ => Ok(()),
+    }
+}
+
+#[test]
+fn the_paging_check_refuses_a_page_loop_in_an_unpaged_product() {
+    let map = |path: &[&str], name: &str| Map {
+        sections: vec![Section {
+            path: path.iter().map(|segment| segment.to_string()).collect(),
+            object: path[0].to_owned(),
+            name: name.into(),
+            size: 4,
+        }],
+        ..Map::default()
+    };
+    let entries = [
+        map(
+            &["exact_core_fetch", "select", "paged"],
+            "_RNvNtNtCs1_16exact_core_fetch6select5paged4walk",
+        ),
+        map(
+            &["exact_engine_origin", "paged"],
+            "_RNvNtCs1_19exact_engine_origin5paged9page_rows",
+        ),
+        map(
+            &["exact_runner", "runner", "origin", "answers"],
+            "_RNvMs_Cs1_11OriginState17apply_page_window",
+        ),
+        map(
+            &["exact_plan", "collection", "paging"],
+            "_RNvMs_Cs1_14CollectionPlan12decode_paged",
+        ),
+    ];
+    for entry in &entries {
+        assert!(
+            check_paging(entry, false).is_err(),
+            "{:?}",
+            entry.sections[0].path
+        );
+        assert_eq!(check_paging(entry, true), Ok(()));
+    }
+    let flat = map(
+        &["exact_collection_api", "source"],
+        "_RNvMs_Cs1_4Plan12convert_flat",
+    );
+    assert_eq!(check_paging(&flat, false), Ok(()));
+    assert!(check_paging(&flat, true).is_err());
+}
+
+/// The links `emit` names for the app at `source`, against the stored expression its
+/// product is built with.
+fn check_emitted(
+    emit: impl Fn(&exact_plan::collection::CollectionPlan) -> String,
+    source: &std::path::Path,
+    stored: &str,
+) -> Result<(), String> {
+    let compiled = contract::compile_path_collection_mapped(source).unwrap();
+    let stored = std::fs::read_to_string(workspace().join(ORIGIN).join(stored)).unwrap();
+    match emit(&compiled.plan) {
+        emitted if emitted == stored.trim() => Ok(()),
+        emitted => Err(format!(
+            "emitted {emitted}, not the stored {}",
+            stored.trim()
+        )),
+    }
+}
+
+#[test]
+fn emitting_the_page_loop_for_a_flat_product_fails_its_links_check() {
+    let root = workspace();
+    let flat = root.join("session/tests/fixtures/served-products/app.contract");
+    let paged = root.join(ORIGIN).join("paged_served.contract");
+    let emit = exact_core_link::emit_collection;
+    assert_eq!(check_emitted(emit, &flat, "flat_served.expr"), Ok(()));
+    assert_eq!(check_emitted(emit, &paged, "paged_served.expr"), Ok(()));
+    // The seeds: an emitter that names the page loop for every served plan, and one that
+    // names it for none.
+    let always = |plan: &_| match emit(plan) {
+        links if links.ends_with(".with_paging()") => links,
+        links => format!("{links}.with_paging()"),
+    };
+    let never = |plan: &_| emit(plan).replace(".with_paging()", "");
+    let refused = check_emitted(always, &flat, "flat_served.expr").unwrap_err();
+    assert!(
+        refused.starts_with("emitted exact_engine_origin::CollectionLinks::FLAT.with_paging(),"),
+        "{refused}"
+    );
+    let refused = check_emitted(never, &paged, "paged_served.expr").unwrap_err();
+    assert!(
+        refused
+            .ends_with("not the stored exact_engine_origin::CollectionLinks::FLAT.with_paging()"),
+        "{refused}"
+    );
 }
 
 fn projected_advance(section: &Section) -> bool {
@@ -195,6 +312,7 @@ fn served_products_link_the_mapped_decoder_only_when_selected() {
             "flat_served.expr",
             false,
             false,
+            false,
         ),
         (
             "mapped-served-host",
@@ -202,11 +320,21 @@ fn served_products_link_the_mapped_decoder_only_when_selected() {
             "mapped_served.expr",
             true,
             false,
+            false,
+        ),
+        (
+            "paged-served-host",
+            root.join(ORIGIN).join("paged_served.contract"),
+            "paged_served.expr",
+            false,
+            false,
+            true,
         ),
         (
             "notebook-origin-host",
             notebook.clone(),
             "notebook_origin.expr",
+            false,
             false,
             false,
         ),
@@ -216,6 +344,7 @@ fn served_products_link_the_mapped_decoder_only_when_selected() {
             "notebook_origin.expr",
             false,
             false,
+            false,
         ),
         (
             "notebook-projected-host",
@@ -223,6 +352,7 @@ fn served_products_link_the_mapped_decoder_only_when_selected() {
             "notebook_projected.expr",
             false,
             true,
+            false,
         ),
     ];
     let projected_entries: &[(&[&str], &str)] = &[
@@ -240,7 +370,7 @@ fn served_products_link_the_mapped_decoder_only_when_selected() {
         ),
         (&["exact_collection_api", "origin"], "advance_projected"),
     ];
-    for (name, source, links, mapped, projected) in cases {
+    for (name, source, links, mapped, projected, paged) in cases {
         let compiled = contract::compile_path_collection_mapped(&source).unwrap();
         let generated = exact_core_link::emit_collection(&compiled.plan);
         assert_eq!(
@@ -254,6 +384,9 @@ fn served_products_link_the_mapped_decoder_only_when_selected() {
             failures.extend(excess_size(name, bytes));
         }
         if let Err(reason) = check_declaration_reader(&map, projected) {
+            failures.push(format!("{name}: {reason}"));
+        }
+        if let Err(reason) = check_paging(&map, paged) {
             failures.push(format!("{name}: {reason}"));
         }
         let decoder = map.sections.iter().any(mapped_decoder);

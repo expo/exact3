@@ -41,6 +41,9 @@ impl CapturedInputs {
                         | EventKind::Detentrelease
                         | EventKind::Heightrelease
                         | EventKind::Transformrelease
+                        | EventKind::Longpress
+                        | EventKind::Dblclick
+                        | EventKind::Panrelease
                 )
             });
         (clock || shown || scroll || companion).then_some(Self { clock, shown })

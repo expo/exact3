@@ -1,0 +1,19 @@
+[package]
+name = "exact-sdui-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+exact-sdui-wire = { path = "../wire" }
+exact-vector = { path = "../../vector" }
+serde_json = "1"
+
+[dev-dependencies]
+contract = { path = "../../contract/cli" }
+exact-android-session = { path = "../../android/session" }
+exact-core = { path = "../../engine/core" }
+exact-markdown = { path = "../../markdown" }
+exact-sdui-host = { path = "../host" }
+exact-static-web = { path = "../../web" }
+tempfile = "3"

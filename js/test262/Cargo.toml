@@ -35,10 +35,10 @@ exact-js-structured-clone = { path = "../builtins/structured-clone" }
 exact-js-intl = { path = "../builtins/intl" }
 # The ibex3 revision the root workspace pins (LLP 1208), with the VM
 # features the carrier selects.
-ibex-bc = { git = "https://github.com/expo/ibex3", rev = "96ed968f6573650e3ff382fa9d416bf5152a6cdf" }
-ibex-compile = { git = "https://github.com/expo/ibex3", rev = "96ed968f6573650e3ff382fa9d416bf5152a6cdf" }
-ibex-value = { git = "https://github.com/expo/ibex3", rev = "96ed968f6573650e3ff382fa9d416bf5152a6cdf" }
-ibex-vm = { git = "https://github.com/expo/ibex3", rev = "96ed968f6573650e3ff382fa9d416bf5152a6cdf", features = ["web-apis"] }
+ibex-bc = { git = "https://github.com/expo/ibex3", rev = "4c7aec7b0aa876d06f1224813cb05b07732a6352" }
+ibex-compile = { git = "https://github.com/expo/ibex3", rev = "4c7aec7b0aa876d06f1224813cb05b07732a6352" }
+ibex-value = { git = "https://github.com/expo/ibex3", rev = "4c7aec7b0aa876d06f1224813cb05b07732a6352" }
+ibex-vm = { git = "https://github.com/expo/ibex3", rev = "4c7aec7b0aa876d06f1224813cb05b07732a6352", features = ["web-apis"] }
 oxc_allocator = "0.158"
 oxc_ast = "0.158"
 oxc_diagnostics = "0.158"

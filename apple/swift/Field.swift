@@ -155,6 +155,12 @@ extension SessionView: UITextFieldDelegate {
     #endif
     if field.isSecureTextEntry { field.text = nil }
   }
+  func resetRecycledInput(_ id: UInt32, _ view: UIView) {
+    guard let field = view as? UITextField else { return }
+    let composing = field.markedTextRange != nil
+    retireField(id, field)
+    if !composing { field.text = nil }
+  }
   private func readField(_ id: UInt32, _ field: UITextField) -> String {
     worked("field-read", id)
     return field.text ?? ""

@@ -59,8 +59,11 @@ import UIKit
         guard let scroll = views[id] as? UIScrollView, let route = scrollInsets.routes[id] else {
           continue
         }
+        let nestedHorizontal = isNestedHorizontalScroll(scroll)
         let never =
-          (cover && !hasScrollInsetBar(route) && !seeded("measure-caltrain-home-automatic-insets"))
+          nestedHorizontal
+          || (cover && !hasScrollInsetBar(route)
+            && !seeded("measure-caltrain-home-automatic-insets"))
           || seeded("viewport-never-insets")
         let policy: UIScrollView.ContentInsetAdjustmentBehavior = never ? .never : .automatic
         let created = scrollInsets.mounted[id] == true
@@ -92,6 +95,18 @@ import UIKit
       }
       scrollInsets.mounted.removeAll(keepingCapacity: true)
       scrollInsets.cover = cover
+    }
+    private func isNestedHorizontalScroll(_ scroll: UIScrollView) -> Bool {
+      let horizontal =
+        scroll.contentSize.width > scroll.bounds.width
+        && scroll.contentSize.height <= scroll.bounds.height
+      guard horizontal else { return false }
+      var parent = scroll.superview
+      while let view = parent, view !== self {
+        if view is UIScrollView { return true }
+        parent = view.superview
+      }
+      return false
     }
   }
 #endif

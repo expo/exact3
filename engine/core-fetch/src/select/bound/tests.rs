@@ -62,7 +62,6 @@ fn spelled_wrong<P: Numbers + Default>() -> Vec<String> {
         shape: &shape,
         errors: false,
         held: None,
-        cursor: None,
         repeat: false,
     };
     let mut wrong = Vec::new();
@@ -256,7 +255,6 @@ fn a_bound_reply_reads_each_byte_once_and_scans_each_number_once() {
             shape: &shape,
             errors: false,
             held: None,
-            cursor: None,
             repeat,
         };
         let (converted, plain) = select::<Converted>(body.as_bytes(), &selection(false));
@@ -294,7 +292,6 @@ fn a_bound_reply_reads_each_byte_once_and_scans_each_number_once() {
             shape: &page,
             errors: true,
             held: None,
-            cursor: None,
             repeat: false,
         };
         let (value, twice) = select::<Spelled>(body.as_bytes(), &graphql);
@@ -328,7 +325,6 @@ fn a_selected_number_is_scanned_once_and_never_converted() {
         shape: &shape,
         errors: false,
         held: None,
-        cursor: None,
         repeat: false,
     };
     for rows in [100u64, 1_000] {
@@ -391,7 +387,6 @@ fn graphql_wrong<P: Numbers + Default>() -> Vec<&'static str> {
             shape,
             errors: true,
             held: None,
-            cursor: None,
             repeat: false,
         };
         let (value, counts) = select::<P>(body.as_bytes(), &selection);
@@ -554,7 +549,6 @@ fn mapped_field_pointers_extract_nested_objects_and_arrays_in_one_pass() {
             shape: &shape,
             errors: false,
             held: None,
-            cursor: None,
             repeat: false,
         },
         &ptrs,
@@ -566,7 +560,6 @@ fn mapped_field_pointers_extract_nested_objects_and_arrays_in_one_pass() {
             shape: &shape,
             errors: false,
             held: None,
-            cursor: None,
             repeat: true,
         },
         &ptrs,

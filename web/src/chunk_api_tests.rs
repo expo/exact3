@@ -218,6 +218,56 @@ fn seeded_csp_forbids_unsafe_eval_blob_and_header_injection() {
 }
 
 #[test]
+fn seeded_csp_v2_handles_zero_script_hashed_styles_and_strict_frame_origins() {
+    let digest = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
+    let static_page = build_document_csp_v2(&DocumentCspPolicy::default()).unwrap();
+    assert_eq!(
+        static_page,
+        "script-src 'none'; style-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'"
+    );
+
+    let streamed = build_document_csp_v2(&DocumentCspPolicy {
+        inline_script_digests: &[digest],
+        allow_self_scripts: true,
+        inline_style_digests: &[digest],
+        frame_origins: &["https://sandbox.app.example"],
+        caps: ChunkCapabilities::default(),
+    })
+    .unwrap();
+    assert!(streamed.contains(&format!("script-src 'self' 'sha256-{digest}'")));
+    assert!(streamed.contains(&format!("style-src 'self' 'sha256-{digest}'")));
+    assert!(streamed.contains("frame-src https://sandbox.app.example;"));
+    assert!(!streamed.contains("unsafe-inline"));
+    assert!(!streamed.contains("unsafe-eval"));
+
+    for bad_origin in [
+        "http://sandbox.app.example",
+        "https://sandbox.app.example/path",
+        "https://*.app.example",
+        "https://sandbox.app.example; script-src 'unsafe-inline'",
+        "javascript:alert(1)",
+        "https://",
+        "https://sandbox.app.example:99999",
+    ] {
+        assert_eq!(
+            build_document_csp_v2(&DocumentCspPolicy {
+                frame_origins: &[bad_origin],
+                ..Default::default()
+            }),
+            Err(CspError::InvalidFrameOrigin),
+            "must refuse unsafe frame-src origin: {bad_origin}"
+        );
+    }
+    assert_eq!(
+        build_document_csp_v2(&DocumentCspPolicy {
+            inline_style_digests: &["bad' 'unsafe-inline"],
+            ..Default::default()
+        }),
+        Err(CspError::InvalidDigest)
+    );
+}
+
+#[test]
 fn chunk_api_fits_its_source_ceiling() {
     let lines = include_str!("chunk_api.rs").lines().count();
     assert!(

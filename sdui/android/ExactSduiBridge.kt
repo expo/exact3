@@ -1,0 +1,224 @@
+// Opt-in Android JNI & Material BottomSheetDialog host bridge for Exact SDUI
+// (`X3RS` + `X3WD` + HWUI runtime VectorScene + Tier 2b jailed artifact sheet, `LLP 1020`, `LLP 1210.000`).
+package dev.exact.sdui
+
+import android.content.Context
+import android.os.Build
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.webkit.WebViewCompat
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import java.io.ByteArrayInputStream
+import java.util.UUID
+
+class ExactSduiBridge(
+    sessionId: Long,
+    envelopeDigest: Long,
+    viewportHeightPx: Float,
+) : AutoCloseable {
+    private var handle: Long = nativeCreateHost(sessionId, envelopeDigest, viewportHeightPx)
+    private var activeSheet: BottomSheetDialog? = null
+
+    fun registerComponent(name: String): Int = nativeRegisterComponent(handle, name)
+
+    fun registerAction(name: String): Int = nativeRegisterAction(handle, name)
+
+    fun mountSandboxedWidget(
+        arenaId: Int,
+        messageId: Long,
+        widgetHash: Long,
+        frame: ByteArray,
+        fallback: String,
+    ): Int = nativeMountX3wdWidget(handle, arenaId, messageId, widgetHash, frame, fallback)
+
+    fun setWidgetNumberCell(arenaId: Int, cellIdx: Int, value: Double): Int =
+        nativeSetNumberCell(handle, arenaId, cellIdx, value)
+
+    fun pressWidgetNode(arenaId: Int, nodeIdx: Int, userGesture: Boolean): Int =
+        nativePressNode(handle, arenaId, nodeIdx, userGesture)
+
+    fun deliverRemoteFrame(arenaId: Int, streamId: Long, frame: ByteArray): Int =
+        nativeDeliverX3rsFrame(handle, arenaId, streamId, frame)
+
+    fun setRemoteIslandNumber(
+        arenaId: Int,
+        component: String,
+        slot: String,
+        key: String,
+        value: Double,
+    ): Int = nativeSetRemoteIslandNumber(handle, arenaId, component, slot, key, value)
+
+    fun getRemoteIslandNumber(
+        arenaId: Int,
+        component: String,
+        slot: String,
+        key: String,
+    ): Double? {
+        val value = nativeGetRemoteIslandNumber(handle, arenaId, component, slot, key)
+        return if (value.isNaN()) null else value
+    }
+
+    fun lowerChartVectorWire(arenaId: Int, chartIdx: Int, width: Float, height: Float): ByteArray? =
+        nativeLowerChart(handle, arenaId, chartIdx, width, height)
+
+    fun copyLastTextsJson(): ByteArray? = nativeCopyLastTextsJson(handle)
+
+    fun copyProjectedSceneJson(): ByteArray? = nativeCopyProjectedSceneJson(handle)
+
+    /**
+     * Present one ephemeral jailed Android WebView in a Material BottomSheetDialog (`LLP 1020` §1-§2).
+     * Zero live WebViews are ever mounted inside recycled chat list rows.
+     */
+    fun openArtifactSheet(
+        context: Context,
+        artifactId: String,
+        htmlDocument: String,
+        largeDetent: Boolean = false,
+        onWidgetEvent: (String) -> Unit,
+    ) {
+        dismissArtifactSheet()
+        nativeOpenArtifactSheet(handle, artifactId, largeDetent)
+        val nonce = UUID.randomUUID().toString().replace("-", "").take(16)
+        val syntheticOrigin = "https://w-$nonce.exact.invalid"
+        val docUrl = "$syntheticOrigin/index.html"
+
+        val webView = WebView(context).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
+            }
+            settings.apply {
+                javaScriptEnabled = true
+                allowFileAccess = false
+                allowContentAccess = false
+                domStorageEnabled = false
+                databaseEnabled = false
+                setGeolocationEnabled(false)
+                setSupportMultipleWindows(false)
+            }
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView,
+                    request: WebResourceRequest,
+                ): Boolean = true
+
+                override fun shouldInterceptRequest(
+                    view: WebView,
+                    request: WebResourceRequest,
+                ): WebResourceResponse {
+                    return if (request.url.toString() == docUrl) {
+                        WebResourceResponse(
+                            "text/html",
+                            "utf-8",
+                            200,
+                            "OK",
+                            mapOf("Content-Security-Policy" to ARTIFACT_CSP),
+                            ByteArrayInputStream(htmlDocument.toByteArray(Charsets.UTF_8)),
+                        )
+                    } else {
+                        WebResourceResponse(
+                            "text/plain",
+                            "utf-8",
+                            403,
+                            "Forbidden",
+                            emptyMap(),
+                            ByteArrayInputStream(ByteArray(0)),
+                        )
+                    }
+                }
+            }
+        }
+        WebViewCompat.addWebMessageListener(
+            webView,
+            "exactArtifactBridge",
+            setOf(syntheticOrigin),
+        ) { _, message, sourceOrigin, isMainFrame, _ ->
+            if (isMainFrame && sourceOrigin.toString() == syntheticOrigin) {
+                val data = message.data ?: return@addWebMessageListener
+                if (data.toByteArray(Charsets.UTF_8).size <= 4096) {
+                    onWidgetEvent(data)
+                }
+            }
+        }
+        webView.loadUrl(docUrl)
+
+        val dialog = BottomSheetDialog(context).apply {
+            setContentView(webView)
+            setOnDismissListener {
+                webView.destroy()
+                nativeDismissArtifactSheet(handle)
+                activeSheet = null
+            }
+        }
+        activeSheet = dialog
+        dialog.show()
+    }
+
+    fun dismissArtifactSheet() {
+        activeSheet?.dismiss()
+        activeSheet = null
+    }
+
+    override fun close() {
+        dismissArtifactSheet()
+        if (handle != 0L) {
+            nativeDestroyHost(handle)
+            handle = 0L
+        }
+    }
+
+    companion object {
+        private const val ARTIFACT_CSP =
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+                "img-src data:image/png data:image/jpeg data:image/webp data:image/gif; " +
+                "font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; " +
+                "base-uri 'none'; form-action 'none'"
+
+        fun loadLibrary(name: String = "sdui_android") {
+            System.loadLibrary(name)
+        }
+
+        @JvmStatic external fun nativeCreateHost(sessionId: Long, envelopeDigest: Long, viewportHeightPx: Float): Long
+        @JvmStatic external fun nativeDestroyHost(handle: Long)
+        @JvmStatic external fun nativeRegisterComponent(handle: Long, name: String): Int
+        @JvmStatic external fun nativeRegisterAction(handle: Long, name: String): Int
+        @JvmStatic external fun nativeMountX3wdWidget(
+            handle: Long,
+            arenaId: Int,
+            messageId: Long,
+            widgetHash: Long,
+            frame: ByteArray,
+            fallback: String,
+        ): Int
+        @JvmStatic external fun nativeSetNumberCell(handle: Long, arenaId: Int, cellIdx: Int, value: Double): Int
+        @JvmStatic external fun nativePressNode(handle: Long, arenaId: Int, nodeIdx: Int, userGesture: Boolean): Int
+        @JvmStatic external fun nativeDeliverX3rsFrame(handle: Long, arenaId: Int, streamId: Long, frame: ByteArray): Int
+        @JvmStatic external fun nativeSetRemoteIslandNumber(
+            handle: Long,
+            arenaId: Int,
+            component: String,
+            slot: String,
+            key: String,
+            value: Double,
+        ): Int
+        @JvmStatic external fun nativeGetRemoteIslandNumber(
+            handle: Long,
+            arenaId: Int,
+            component: String,
+            slot: String,
+            key: String,
+        ): Double
+        @JvmStatic external fun nativeLowerChart(
+            handle: Long,
+            arenaId: Int,
+            chartIdx: Int,
+            width: Float,
+            height: Float,
+        ): ByteArray?
+        @JvmStatic external fun nativeOpenArtifactSheet(handle: Long, artifactId: String, largeDetent: Boolean): Int
+        @JvmStatic external fun nativeDismissArtifactSheet(handle: Long): Int
+        @JvmStatic external fun nativeCopyLastTextsJson(handle: Long): ByteArray?
+        @JvmStatic external fun nativeCopyProjectedSceneJson(handle: Long): ByteArray?
+    }
+}

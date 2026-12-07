@@ -1,0 +1,12 @@
+check = "cargo test -p exact-sdui-wire -p exact-sdui-server -- --skip sdui_demo_runs_all_three_routes_live_in_chromium"
+measured_ms = 1676
+budget_ms = 2500
+readings_ms = [1676, 1599, 1556, 1497, 1548]
+
+gate = true
+
+package = "exact-sdui-server"
+
+paths = ["sdui", "apps/notes/assistant.contract"]
+
+reason = "The SDUI wire, server, chart, math, diagram, C-ABI/JNI bridge parity, and Notes Assistant tests run offline with seeded refusals."

@@ -102,6 +102,10 @@ pub trait TypedBackend: Send + Sync {
 pub trait LeasedBackend: TypedBackend {
     /// Dropping the returned guard releases the lease.
     fn lease(&self) -> Result<impl CredentialLease + '_, SecretError>;
+
+    /// [`Self::lease`] without waiting: a lease another holder has answers `Busy` at once.
+    /// Every store answers it itself, so none falls back to the waiting lease.
+    fn try_lease(&self) -> Result<impl CredentialLease + '_, SecretError>;
 }
 
 /// Use one guard for the entire credential operation, including cleanup.
@@ -169,11 +173,11 @@ fn wait_for_lease<T>(
     mut attempt: impl FnMut() -> Result<Option<T>, SecretError>,
 ) -> Result<T, SecretError> {
     loop {
-        if Instant::now() >= deadline {
-            return Err(SecretError::Busy);
-        }
         if let Some(guard) = attempt()? {
             return Ok(guard);
+        }
+        if Instant::now() >= deadline {
+            return Err(SecretError::Busy);
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         std::thread::sleep(remaining.min(Duration::from_millis(10)));
@@ -320,8 +324,18 @@ impl TypedBackend for OAuthMemoryStore {
 }
 
 impl LeasedBackend for OAuthMemoryStore {
+    /// On wasm32 the lease never waits: there is one thread and no clock to wait by.
     fn lease(&self) -> Result<impl CredentialLease + '_, SecretError> {
         #[cfg(target_arch = "wasm32")]
+        return self.try_lease();
+        #[cfg(not(target_arch = "wasm32"))]
+        Ok(MemoryLease {
+            store: self,
+            _guard: lock_store(&self.lease, Instant::now() + LEASE_WAIT)?,
+        })
+    }
+
+    fn try_lease(&self) -> Result<impl CredentialLease + '_, SecretError> {
         let guard = match self.lease.try_lock() {
             Ok(guard) => guard,
             Err(TryLockError::WouldBlock) => return Err(SecretError::Busy),
@@ -331,8 +345,6 @@ impl LeasedBackend for OAuthMemoryStore {
                 ));
             }
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        let guard = lock_store(&self.lease, Instant::now() + LEASE_WAIT)?;
         Ok(MemoryLease {
             store: self,
             _guard: guard,

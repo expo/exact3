@@ -136,6 +136,12 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &str), 
         if kind == NodeType::TextInput && semantic == "textarea" {
             return Ok(("textarea", HTML));
         }
+        if semantic == "remote-surface" {
+            return Ok(("exact-slot", HTML));
+        }
+        if semantic == "widget-surface" {
+            return Ok(("div", HTML));
+        }
         if semantic == "time" {
             return Err(TIME_REFUSAL.into());
         }

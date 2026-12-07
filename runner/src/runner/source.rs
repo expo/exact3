@@ -409,6 +409,31 @@ macro_rules! data_source {
                 None
             }
 
+            /// Whether this source answers `exactAccount`, `exactSignIn` and `exactSignOut`:
+            /// the account link's source (LLP 1172.009 E5). Every other source returns false,
+            /// so a plan that reaches one is refused before boot.
+            #[doc(hidden)]
+            #[inline(always)]
+            fn answers_accounts() -> bool
+            where
+                Self: Sized,
+            {
+                false
+            }
+
+            /// What a declared header's `{secret:name}` carries, asked only of a source that
+            /// [answers accounts](Self::answers_accounts): the account link's source gives
+            /// every credential as a sealed handle its carrier fills, whatever the store holds,
+            /// so the token never enters the runner. Every other source's header reads the store.
+            #[doc(hidden)]
+            #[inline(always)]
+            fn header_secret(&self, store: &crate::Store, name: &str) -> Option<String>
+            where
+                Self: Sized,
+            {
+                store.read(name).ok().flatten().map(|v| v.to_string())
+            }
+
             $(
                 $(#[$new_doc])*
                 fn $new(&mut $new_self, $($new_arg: $new_type),*) -> $new_result $new_body

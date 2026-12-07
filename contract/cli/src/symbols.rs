@@ -704,6 +704,11 @@ impl<'a> Resolver<'a> {
             TypeExpr::List(inner, _)
             | TypeExpr::Option(inner, _)
             | TypeExpr::BoundedList(inner, _, _) => self.ty(inner),
+            TypeExpr::Action(ps, _) => {
+                for p in ps {
+                    self.ty(p);
+                }
+            }
         }
     }
     fn infer(&self, expr: &Expr) -> Ty {

@@ -349,15 +349,8 @@ export async function engine({ clock, wall, views, viewId, hooks, say, inflight 
         const right = vw > 0 && Number.isFinite(e.clientX) ? Math.max(0, vw - e.clientX) : Infinity;
         return rtl ? [right, left] : [left, right];
       };
-      const onPointer = e => {
-        if (e.type === 'lostpointercapture' && e.target && e.target !== el) return;
-        const phase = PHASE[e.type];
-        if (phase == null) return;
-        if (phase === 0) { try { el.setPointerCapture?.(e.pointerId); } catch {} }
-        const timeS = (typeof e.timeStamp === 'number' && Number.isFinite(e.timeStamp) && e.timeStamp >= 0 ? e.timeStamp : now()) / 1000;
-        const [lead, trail] = phase === 0 ? edgeDistances(e) : [Infinity, Infinity];
-        const chain = phase === 0 ? hitChainOf(el) : [];
-        const { status, events } = gestureProgram.pointer(e.pointerId ?? 1, phase, e.clientX ?? 0, e.clientY ?? 0, timeS, chain, lead, trail);
+      let deadlineTimer = null;
+      const dispatchBatch = ({ status, events }) => {
         for (const ev of events) {
           const targetEl = views.get(ev.node) ?? (ev.node === id ? el : null);
           if (ev.type === 'lifecycle') {
@@ -386,11 +379,37 @@ export async function engine({ clock, wall, views, viewId, hooks, say, inflight 
               else if (ev.wireKind === 11 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$detentrelease?.(v[0], v[1]);
               else if (ev.wireKind === 12 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$heightrelease?.(v[0], v[1]);
               else if (ev.wireKind === 13 && v.every(Number.isFinite) && v[2] > 0) targetEl.$trelease?.(v[0], v[1], v[2], v[3], v[4], v[5]);
+              else if (ev.wireKind === 14) targetEl.$dblclick?.();
+              else if (ev.wireKind === 15) targetEl.$longpress?.();
+              else if (ev.wireKind === 16 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$panrelease?.(v[0], v[1]);
               onCommit?.(ev);
             }
           }
         }
         if (status & 4) applyBatch(ops(lower()));
+      };
+      const scheduleDeadline = curS => {
+        if (deadlineTimer != null) { clearTimeout(deadlineTimer); deadlineTimer = null; }
+        const d = gestureProgram.nextDeadline();
+        if (d == null || typeof setTimeout !== 'function') return;
+        const delayMs = Math.max(1, Math.ceil((d - curS) * 1000));
+        deadlineTimer = setTimeout(() => {
+          deadlineTimer = null;
+          if (detached) return;
+          dispatchBatch(gestureProgram.advance(d));
+          scheduleDeadline(d);
+        }, delayMs);
+      };
+      const onPointer = e => {
+        if (e.type === 'lostpointercapture' && e.target && e.target !== el) return;
+        const phase = PHASE[e.type];
+        if (phase == null) return;
+        if (phase === 0) { try { el.setPointerCapture?.(e.pointerId); } catch {} }
+        const timeS = (typeof e.timeStamp === 'number' && Number.isFinite(e.timeStamp) && e.timeStamp >= 0 ? e.timeStamp : now()) / 1000;
+        const [lead, trail] = phase === 0 ? edgeDistances(e) : [Infinity, Infinity];
+        const chain = phase === 0 ? hitChainOf(el) : [];
+        dispatchBatch(gestureProgram.pointer(e.pointerId ?? 1, phase, e.clientX ?? 0, e.clientY ?? 0, timeS, chain, lead, trail));
+        scheduleDeadline(timeS);
       };
       const types = Object.keys(PHASE);
       for (const t of types) el.addEventListener?.(t, onPointer);
@@ -398,6 +417,7 @@ export async function engine({ clock, wall, views, viewId, hooks, say, inflight 
       const detach = () => {
         if (detached) return;
         detached = true;
+        if (deadlineTimer != null) { clearTimeout(deadlineTimer); deadlineTimer = null; }
         for (const t of types) el.removeEventListener?.(t, onPointer);
         if (el.style) el.style.touchAction = prevTouchAction;
         if (cancelNodeOnDetach) gestureProgram.cancelNode(id);

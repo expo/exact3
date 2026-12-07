@@ -90,6 +90,16 @@ grow = [
   [261, "Add closure-local navApi, cross-tab auth-fence, declarative Target/Rel, imperative openWindow, plan.route_splits foldable CSS/runtime, and embedded memory/hash history adapters (LLP 1212.000 D2-D5)."],
   [1, "Add EventKind::Detentrelease disposition arm in web/src/events.rs (LLP 1215.003)."],
   [243, "Add post-slot multi-guard DAG fixpoint, settled guard latch, gated row.anc/row.idQ, split sibling projection, equal-depth split push/Back, RFC 3986 entity keys, BroadcastChannel reuse, hardened auth-fence, and boot router validation (LLP 1212.001 D1-D3)."],
+  [300, "LLP 1210.000 S0.4 CSP v2 and dynamic SVG, CSS, and MathML sanitizers"],
+  [500, "LLP 1210.000 S2 opt-in Web SDUI Chunk 1 host core and Chunk 2 cell graph"],
+  [300, "LLP 1210.000 S3a hardened 11+4 live SVG chart leaf and main-thread scrubber"],
+  [300, "LLP 1210.000 S3b closed MathML Core math leaf and hardened SVG diagram leaf"],
+  [450, "LLP 1210.000 S4 strict-CSP Web streaming head emitter and <= 512 B exact-stream.mjs"],
+  [400, "LLP 1210.000 auto-emitting SDUI web publisher, strict CSP style hoisting/CSSOM, and live chart/remote DOM projection"],
+  [100, "LLP 1210.000 opt-in exact-sdui/surface-host auto-hydrating Web runtime"],
+  [60, "Reconcile web ceiling after merging main and extracting surface attribute helper from resource.rs (LLP 1210.000)."],
+  [882, "Add @container + ResizeObserver Web splits with zero-CLS cold SSR and opt-in minPane/maxPane resizing, link target/window rel=noopener parity, and first-class --embed ES-module builder (LLP 1212.002 D2-D4)."],
+  [1, "Add EventKind::Longpress disposition arm in web/src/events.rs (LLP 1215.003)."],
 ]
 
 [[piece]]
@@ -102,6 +112,7 @@ grow = [
   [14, "Add exact fmt and exact check CLI verbs for Beta table-generated editor basics (LLP 1209.009 D3)."],
   [226, "Add exact setup, build, push, symbolicate, and migrate verbs for LLP 1209.002/004/008."],
   [14, "Wire opt-in --agent-manifest flag into exact --static-web build (LLP 1216.002 D1)."],
+  [128, "Add --embed, --history, and --element flags with mutual-exclusion validation to exact --static-web build (LLP 1212.002 D4)."],
 ]
 
 [[piece]]
@@ -124,6 +135,7 @@ grow = [
   [10, "Add Entry.column field and (outlet, column, selected) EntryIndex partitioning (LLP 1212.000 D2)."],
   [27, "Project authored transform and opacity fields through Table::Gesture for native two-way sync (LLP 1215.003)."],
   [11, "Project authored height in points through Table::Gesture for native height-drag presentation (LLP 1215.003)."],
+  [11, "Omit opt-in SDUI scene tables on Android builds unless exact_sdui is selected (P9, LLP 1210.000)."],
 ]
 
 [[piece]]
@@ -192,6 +204,10 @@ grow = [
   [161, "Add Apple gesture commit dispatch, observeStyle two-way sync, CapturedInputs gesture receiver selection, and non-identity bounds/center framing hooks (LLP 1215.003)."],
   [72, "Feed Table::Gesture authored transforms into ExactGestureBridge observeStyle and admit gesture-carried transform styles in UIKit selection (LLP 1215.003)."],
   [66, "Sample and animate Property::Height in AppleGestureSession and ExactGestureBridge with anchored touch coordinates (LLP 1215.003)."],
+  [400, "LLP 1210.000 S3a/S5 runtime VectorRecord bounds, vertical gradient, 120 Hz scrub reticle, AXChartDescriptor, detent sheets, and canonical swift-format"],
+  [150, "LLP 1210.000 opt-in Apple SDUI Links.swift hooks, selection, and exact-sdui-host staticlib linking"],
+  [120, "Reconcile apple ceiling after merging main (base headroom shared with main; LLP 1210.000)."],
+  [42, "Wire DoubleTap, LongPress, and PanRelease gesture commits and deadline timer scheduling in AppleGestureSession and GestureBridge (LLP 1215.003)."],
 ]
 
 [[piece]]
@@ -221,6 +237,7 @@ grow = [
     [167, "Merge with main: the held-edit and lookup growth and main's session-path growth both used the base's 246 unused lines; this lane's part is 167."],
     [97, "Merge with main: thread CompileMode through startup::prepare and PreparedCollection::compile_in, and reconcile the base slack spent by both branches."],
     [37, "Admit selected package declarations and verify manifest provider entries in session/src/edit.rs, session/src/lookup.rs, and session/src/origin_tests/manifest.rs (LLP 1172.008)."],
+    [43, "Start a paged app in the development session on the paged writer with the paging-aware reader, and check it in session/src/origin_tests/paged.rs (LLP 1198.001 D1)."],
 ]
 
 [[piece]]
@@ -297,6 +314,12 @@ grow = [
   [1253, "Admit HTML table layout (table, caption, thead, tbody, tfoot, tr, th, td, colspan, rowspan) in Core with Core-vs-Interim tests."],
   [582, "Add state/guards.rs two-phase boot/turn guard settlement, settled guard latch and @route_hold, whole-tab-set validation, fail-closed coercion, and land_reply/drive_due auth-fence parity (LLP 1212.001 D1-D2)."],
   [1095, "Admit NativeProps, CSS math/env(), inset-grouped list metrics, password inputs, top-layer popovers, overflow-wrap/hyphens, covered native route headers, and duo-lab/app with Core-vs-Interim tests."],
+  [300, "LLP 1210.000 S0-S2 cumulative decode budget, streaming chat list, and multi-region anchoring"],
+  [30, "Reconcile engine ceiling after merging main and extracting streaming list row invalidation into invalidation.rs (LLP 1210.000)."],
+  [54, "Emit WindowIntent::Open directly from CoreEngine on link Target (_blank / _exact_*) navigation and hash split pane bounds in NavSnapshot digest (LLP 1212.002 D2-D3)."],
+  [243, "Add the account sources' engine application and the account partition's start in its own directory (LLP 1172.026 §1.2, LLP 1172.009 E5)."],
+  [40, "Route DoubleTap, LongPress, and PanRelease native gesture commits through engine/interim and engine/core-engine (LLP 1215.003)."],
+  [854, "Load a paged served collection one page at a time and reload it whole: the origin engine's page loop, the paged writer's door answer, reload resume/next-load admission, and normal durable start (Worker::start_paged, Collection::paged_worker), the page op and reply, paging carried in the admitted plan, and the cursor walk and mapped page decoder reached only from the paged entries (LLP 1198.001 D1)."],
   [1840, "Admit Canvas/WebView boxes, synchronous host-owned facts (exactTime/exactDelivery/exactActivities/exactSurface), activity mutations, gesture transforms, ColourScope, and live time elements with width reservation in Core, closing all remaining workspace admission gaps."],
 ]
 
@@ -596,6 +619,10 @@ check = "cargo test -p exact-vector"
 seeded = "cargo test -p exact-vector seeds_change_what_they_name"
 interface = "vector/src/record.rs"
 ceiling = 1200
+grow = [
+  [250, "LLP 1210.000 S0.3 runtime vector bounds and dash expansion budget"],
+  [80, "LLP 1210.000 S3a shared decode_runtime returning validated Record"],
+]
 
 [[piece]]
 path = "store"
@@ -903,7 +930,7 @@ check = "cargo test -p exact-secrets"
 seeded = "cargo test -p exact-secrets seeded_"
 interface = "secrets/src/lib.rs"
 ceiling = 1500
-grow = [[132, "Confirm directory attachments on each lease and guard staged credential installation"], [149, "Pin ordinary reads, confirm ancestor links on deletion, and repair credential directories without trusting exposed entries"], [150, "Validate opened credential directories and confirm missing-store ancestry"], [144, "Persist credential directory refusals, validate leaf descriptors, and confirm write ancestry"], [286, "Fence held credentials by directory birth, permissions, and durable attachment, and preserve search-only reads"], [100, "Verify credential attachment and staged files through installation, and recover private directory permissions"], [222, "Persist credential exposure across moves and confirm readiness and ordinary writes durably"], [63, "Keep exposure markers from other writers and flush new Windows store directories durably"], [13, "Treat a sticky credential directory as exposed and skip refused Windows flushes of directories the store did not create"], [9, "Report a refused flush of a directory given a new entry as unknown durability"], [17, "Refuse trailing parent steps before path collapse and avoid Instant::now() on wasm32 memory leases"]]
+grow = [[132, "Confirm directory attachments on each lease and guard staged credential installation"], [149, "Pin ordinary reads, confirm ancestor links on deletion, and repair credential directories without trusting exposed entries"], [150, "Validate opened credential directories and confirm missing-store ancestry"], [144, "Persist credential directory refusals, validate leaf descriptors, and confirm write ancestry"], [286, "Fence held credentials by directory birth, permissions, and durable attachment, and preserve search-only reads"], [100, "Verify credential attachment and staged files through installation, and recover private directory permissions"], [222, "Persist credential exposure across moves and confirm readiness and ordinary writes durably"], [63, "Keep exposure markers from other writers and flush new Windows store directories durably"], [13, "Treat a sticky credential directory as exposed and skip refused Windows flushes of directories the store did not create"], [9, "Report a refused flush of a directory given a new entry as unknown durability"], [17, "Refuse trailing parent steps before path collapse and avoid Instant::now() on wasm32 memory leases"], [19, "Ask for the OAuth lease without waiting in every store, so a pump never stalls on another holder's lease (LLP 1172.009 E15)"]]
 
 [[piece]]
 path = "process"
@@ -944,7 +971,10 @@ check = "cargo test -p exact-module-vertical-slice"
 seeded = "cargo test -p exact-module-vertical-slice seeded_"
 interface = "modules/schema/src/lib.rs"
 ceiling = 40000
-grow = [[4126, "Add the Beta Slice 2 background, notifications, photos and webview packages beside Slice 1's: native hosts, Swift adapters, Web providers and Android manifest fragments."]]
+grow = [
+  [4126, "Add the Beta Slice 2 background, notifications, photos and webview packages beside Slice 1's: native hosts, Swift adapters, Web providers and Android manifest fragments."],
+  [390, "Add LLP 1020/1210.000 Tier 2b artifact jail module and seeded tests in modules/packages/webview."],
+]
 
 [[piece]]
 path = "contract/certify"
@@ -973,7 +1003,10 @@ check = "cargo test -p exact-sync-conformance"
 seeded = "cargo test -p exact-sync-conformance seeded_"
 interface = "sync/reference/src/lib.rs"
 ceiling = 14500
-grow = [[37, "Add per-group FIFO OutboxGroups with account-epoch fencing and logical-ID Unknown reconciliation (LLP 1209.000 D1)."]]
+grow = [
+  [37, "Add per-group FIFO OutboxGroups with account-epoch fencing and logical-ID Unknown reconciliation (LLP 1209.000 D1)."],
+  [11, "Refuse a paged collection's page commit by name in the sync door."],
+]
 
 [[piece]]
 path = "android"
@@ -991,6 +1024,8 @@ grow = [
   [18, "Carry the activation clock to the Android delivery worker as a callback, so a test can move it while the recovery is verified, per LLP 1172.014."],
   [90, "Expose feature-gated gestureTakeCommits and gestureObserveStyle across android/session JNI and Java 8 ExactGestureBridge (LLP 1215.003)."],
   [13, "Sample Property::Height in AndroidGestureSession and ExactJni.gestureSampleTransform for height-drag parity (LLP 1215.003)."],
+  [109, "Add LLP 1210.000 runtime VectorRecord canvas bounds and gradient lowering in android/session."],
+  [1, "Gate android/session runtime_vector behind runtime-vector feature on Android so hello pays 0 B (P9, LLP 1210.000)."],
 ]
 
 [[piece]]
@@ -1007,6 +1042,7 @@ grow = [
   [263, "Wire Android hybrid Session::native_event gesture commit dispatch, trailing authored transform delta projection, and two-way GestureController style observation (LLP 1215.003)."],
   [-22, "Read authored transform fields directly from Table::Gesture in Android hybrid across both Interim and exact_core_product (LLP 1215.003)."],
   [10, "Project and sample Property::Height in Android hybrid gesture deltas, GestureController, and ExactCanvasView (LLP 1215.003)."],
+  [15, "Expose gestureNextDeadline across Android hybrid Rust FFI and JNI for long-press deadline scheduling (LLP 1215.003)."],
 ]
 
 [[piece]]
@@ -1050,10 +1086,20 @@ check = "cargo test -p exact-auth-oauth"
 seeded = "cargo test -p exact-auth-oauth seeded_"
 interface = "auth/oauth/src/lib.rs"
 ceiling = 1338
+grow = [
+  [43, "Let a session follow another session's sign-out or sign-in over the same credential store without waiting for its lease, publish an unreadable store's state, read the committed login's persisted revision under a lease, read a header's credential without waiting for the lease, and count a deferred token's lifetime from its answer (LLP 1172.009 E11, E15)."],
+]
+
+[[piece]]
+path = "auth/door"
+check = "cargo test -p exact-auth-door"
+seeded = "cargo test -p exact-auth-door seeded_"
+interface = "auth/door/src/lib.rs"
+ceiling = 1750
 
 [[piece]]
 path = "auth"
-check = "cargo test -p exact-auth-test-idp -p exact-auth-oauth"
+check = "cargo test -p exact-auth-test-idp -p exact-auth-oauth -p exact-auth-door"
 seeded = "cargo test -p exact-auth-oauth seeded_"
 interface = "auth/oauth/src/lib.rs"
 ceiling = 0 # Each crate owns its source.
@@ -1077,3 +1123,10 @@ ceiling = 4050
 grow = [
   [220, "Add deadline-paced frame loop, live RGBA image refresh, product-scoped Host::boot_product const generics, P9 optional feature gates, and shared IbexModule helper (LLP 1211)."],
 ]
+
+[[piece]]
+path = "sdui"
+check = "cargo test -p exact-sdui-wire -p exact-sdui-host -p exact-sdui-server"
+seeded = "cargo test -p exact-sdui-wire -p exact-sdui-host -p exact-sdui-server seeded_"
+interface = "sdui/wire/src/lib.rs"
+ceiling = 8950

@@ -844,6 +844,7 @@ dependencies = [
  "exact-motion",
  "exact-plan",
  "exact-scene",
+ "exact-vector",
  "getrandom 0.3.4",
  "jni",
  "ring",
@@ -1100,6 +1101,33 @@ dependencies = [
  "exact-scene",
  "exact-scene-images",
  "serde_json",
+]
+
+[[package]]
+name = "exact-auth-door"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-auth-oauth",
+ "exact-auth-test-idp",
+ "exact-collection-api",
+ "exact-collection-door",
+ "exact-engine-api",
+ "exact-engine-calls",
+ "exact-engine-interim",
+ "exact-engine-origin",
+ "exact-origin-start",
+ "exact-partition-writer",
+ "exact-plan",
+ "exact-runner",
+ "exact-secrets",
+ "exact-store-api",
+ "exact-store-file-host",
+ "getrandom 0.3.4",
+ "serde_json",
+ "tempfile",
+ "ureq",
+ "url",
 ]
 
 [[package]]
@@ -1716,8 +1744,11 @@ dependencies = [
  "exact-engine-calls",
  "exact-engine-interim",
  "exact-js-value",
+ "exact-partition-writer",
  "exact-plan",
  "exact-runner",
+ "exact-store-api",
+ "exact-store-memory",
  "exact-style-api",
  "serde_json",
  "tempfile",
@@ -3322,6 +3353,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-sdui-host"
+version = "0.1.0"
+dependencies = [
+ "exact-core",
+ "exact-engine-wire",
+ "exact-pkg-webview",
+ "exact-sdui-wire",
+ "exact-vector",
+ "jni",
+ "serde_json",
+]
+
+[[package]]
+name = "exact-sdui-server"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-android-session",
+ "exact-core",
+ "exact-markdown",
+ "exact-sdui-host",
+ "exact-sdui-wire",
+ "exact-static-web",
+ "exact-vector",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "exact-sdui-wire"
+version = "0.1.0"
+dependencies = [
+ "exact-core",
+ "exact-engine-wire",
+ "libm",
+]
+
+[[package]]
 name = "exact-secrets"
 version = "0.1.0"
 dependencies = [
@@ -4345,7 +4414,7 @@ dependencies = [
 [[package]]
 name = "ibex-bc"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=96ed968f6573650e3ff382fa9d416bf5152a6cdf#96ed968f6573650e3ff382fa9d416bf5152a6cdf"
+source = "git+https://github.com/expo/ibex3?rev=4c7aec7b0aa876d06f1224813cb05b07732a6352#4c7aec7b0aa876d06f1224813cb05b07732a6352"
 dependencies = [
  "ibex-value",
 ]
@@ -4353,7 +4422,7 @@ dependencies = [
 [[package]]
 name = "ibex-compile"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=96ed968f6573650e3ff382fa9d416bf5152a6cdf#96ed968f6573650e3ff382fa9d416bf5152a6cdf"
+source = "git+https://github.com/expo/ibex3?rev=4c7aec7b0aa876d06f1224813cb05b07732a6352#4c7aec7b0aa876d06f1224813cb05b07732a6352"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -4368,7 +4437,7 @@ dependencies = [
 [[package]]
 name = "ibex-heap"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=96ed968f6573650e3ff382fa9d416bf5152a6cdf#96ed968f6573650e3ff382fa9d416bf5152a6cdf"
+source = "git+https://github.com/expo/ibex3?rev=4c7aec7b0aa876d06f1224813cb05b07732a6352#4c7aec7b0aa876d06f1224813cb05b07732a6352"
 dependencies = [
  "ibex-value",
  "libc",
@@ -4377,7 +4446,7 @@ dependencies = [
 [[package]]
 name = "ibex-seam"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=96ed968f6573650e3ff382fa9d416bf5152a6cdf#96ed968f6573650e3ff382fa9d416bf5152a6cdf"
+source = "git+https://github.com/expo/ibex3?rev=4c7aec7b0aa876d06f1224813cb05b07732a6352#4c7aec7b0aa876d06f1224813cb05b07732a6352"
 dependencies = [
  "ibex-heap",
  "ibex-value",
@@ -4387,12 +4456,12 @@ dependencies = [
 [[package]]
 name = "ibex-value"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=96ed968f6573650e3ff382fa9d416bf5152a6cdf#96ed968f6573650e3ff382fa9d416bf5152a6cdf"
+source = "git+https://github.com/expo/ibex3?rev=4c7aec7b0aa876d06f1224813cb05b07732a6352#4c7aec7b0aa876d06f1224813cb05b07732a6352"
 
 [[package]]
 name = "ibex-vm"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=96ed968f6573650e3ff382fa9d416bf5152a6cdf#96ed968f6573650e3ff382fa9d416bf5152a6cdf"
+source = "git+https://github.com/expo/ibex3?rev=4c7aec7b0aa876d06f1224813cb05b07732a6352#4c7aec7b0aa876d06f1224813cb05b07732a6352"
 dependencies = [
  "cc",
  "ibex-bc",

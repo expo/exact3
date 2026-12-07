@@ -89,6 +89,7 @@ final class SessionView: UIView {
   #endif
   #if REPORTS
     let reports = ScrollReports()
+    var rowArchetypePool: [UInt32: [UIView]] = [:]
   #endif
   #if CLOCK
     let wake = Wake()
@@ -152,7 +153,8 @@ final class SessionView: UIView {
   #endif
   #if ACCESSIBILITY
     var accessObjects: [UInt32: (UInt32, UIAccessibilityElement)] = [:],
-      presentedStates: [UInt32: UInt32] = [:]
+      presentedStates: [UInt32: UInt32] = [:],
+      liveRegionCadence: [UInt32: (TimeInterval, String)] = [:]
     var openModal: UInt32?
     #if DEVELOPMENT
       var announcements: [[String: Any]] = []

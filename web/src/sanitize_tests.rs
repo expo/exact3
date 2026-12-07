@@ -1021,3 +1021,114 @@ component App
         "live row must never retain unnormalized backslash/leading-space routed href"
     );
 }
+
+#[test]
+fn seeded_dynamic_svg_css_and_mathml_sinks_refuse_exfil_and_escape_vectors() {
+    // Dynamic SVG: 11 core + 4 local-defs allowed; nested <svg>, foreignObject, use, filter, mask, pattern refused.
+    assert!(admit_dynamic_svg_tag("svg", 0).is_ok());
+    assert_eq!(
+        admit_dynamic_svg_tag("svg", 1),
+        Err(DynamicSanitizeRefusal::NestedSvg)
+    );
+    for ok in [
+        "g",
+        "path",
+        "rect",
+        "text",
+        "defs",
+        "linearGradient",
+        "stop",
+        "clipPath",
+    ] {
+        assert!(admit_dynamic_svg_tag(ok, 1).is_ok(), "tag {ok} should pass");
+    }
+    for bad in [
+        "foreignObject",
+        "use",
+        "filter",
+        "mask",
+        "pattern",
+        "script",
+        "image",
+        "a",
+    ] {
+        assert_eq!(
+            admit_dynamic_svg_tag(bad, 1),
+            Err(DynamicSanitizeRefusal::ForbiddenTag),
+            "tag {bad} must be refused"
+        );
+    }
+
+    // Namespaced <defs> IDs and local url(#...) references.
+    let grad_ref = svg_local_ref(7, "grad-1").unwrap();
+    assert_eq!(grad_ref, "url(#x3a-7-grad-1)");
+    assert!(admit_dynamic_svg_attr("fill", &grad_ref).is_ok());
+    assert!(namespace_svg_def_id(7, "bad id!").is_err());
+
+    for (attr, val) in [
+        ("onclick", "alert(1)"),
+        ("xlink:href", "#x"),
+        ("href", "https://evil.example/x"),
+        ("data-symbol", "x"),
+        ("style", "fill:red"),
+        ("filter", "url(#f)"),
+        ("mask", "url(#m)"),
+        ("fill", "url(https://evil.example/leak.svg#a)"),
+        ("clip-path", "url(#a) url(https://evil.example/x)"),
+    ] {
+        assert!(
+            admit_dynamic_svg_attr(attr, val).is_err(),
+            "SVG attr {attr}={val} must be refused"
+        );
+    }
+
+    // Dynamic CSS custom properties / values refuse url(), @import, escapes, control chars.
+    for ok in ["#2563eb", "16px", "calc(100% - 8px)", "rgb(10, 20, 30)"] {
+        assert!(admit_dynamic_css_value(ok).is_ok(), "css {ok} should pass");
+    }
+    for bad in [
+        "url(https://evil.example/leak)",
+        "URL( https://evil.example/leak )",
+        r"u\72 l(https://evil.example/leak)",
+        "image-set(url(x) 1x)",
+        "@import 'https://evil.example/a.css'",
+        "expression(alert(1))",
+        "red; background: url(x)",
+        "12px\0",
+    ] {
+        assert_eq!(
+            admit_dynamic_css_value(bad),
+            Err(DynamicSanitizeRefusal::UnsafeCssValue),
+            "CSS value {bad} must be refused"
+        );
+    }
+
+    // MathML Core allow-list refuses annotation-xml, maction, href, xlink:href.
+    assert!(admit_mathml_tag_and_attr("math", Some(("display", "block"))).is_ok());
+    assert!(admit_mathml_tag_and_attr("mfrac", Some(("linethickness", "1px"))).is_ok());
+    for bad_tag in [
+        "annotation-xml",
+        "maction",
+        "mglyph",
+        "script",
+        "foreignObject",
+        "svg",
+    ] {
+        assert_eq!(
+            admit_mathml_tag_and_attr(bad_tag, None),
+            Err(DynamicSanitizeRefusal::ForbiddenTag),
+            "MathML tag {bad_tag} must be refused"
+        );
+    }
+    for (attr, val) in [
+        ("href", "javascript:alert(1)"),
+        ("xlink:href", "https://evil.example"),
+        ("onclick", "alert(1)"),
+        ("style", "background:url(https://evil.example)"),
+    ] {
+        assert!(
+            admit_mathml_tag_and_attr("mrow", Some((attr, val))).is_err(),
+            "MathML attr {attr}={val} must be refused"
+        );
+    }
+}
