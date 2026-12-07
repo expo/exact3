@@ -55,17 +55,7 @@ pub const HAPTIC_NOTIFY_ERROR: u8 = 6;
 
 const REST_BOUND: Duration = Duration::from_millis(250);
 
-/// Projected 3D world-space anchor in logical UIKit view points, carried across
-/// the frame-thread boundary without triggering a Contract HUD commit.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WorldAnchor {
-    pub id: u32,
-    pub screen_x: f32,
-    pub screen_y: f32,
-    pub depth: f32,
-    pub visible: bool,
-}
+pub use exact_game_host::{project_world_anchor, AnchorTable, WorldAnchor};
 
 /// Synchronized haptic cue emitted by a game world for public UIKit feedback
 /// generators (`UIImpactFeedbackGenerator`, `UISelectionFeedbackGenerator`,

@@ -95,6 +95,7 @@ fn release_post_binary_links_zero_naga_and_zero_wgsl() {
             "build",
             "--offline",
             "--release",
+            "--message-format=json-render-diagnostics",
             "--manifest-path",
             scratch.join("Cargo.toml").to_str().unwrap(),
         ])
@@ -108,7 +109,13 @@ fn release_post_binary_links_zero_naga_and_zero_wgsl() {
     let map = std::fs::read_to_string(&map_path).expect("read pre-strip link map");
     assert!(!map.is_empty(), "empty link map");
     check_link_map(&map).unwrap();
-    let bin_path = target_dir.join("release/post-baked-probe");
+    let bin_path = String::from_utf8(output.stdout)
+        .expect("utf8 cargo output")
+        .lines()
+        .filter_map(|line| line.split_once("\"executable\":\""))
+        .filter_map(|(_, rest)| rest.split_once('"').map(|(path, _)| path.to_string()))
+        .next_back()
+        .expect("post-baked-probe executable from cargo json");
     let bin = std::fs::read(&bin_path).expect("read post-baked-probe binary");
     check_binary_wgsl(&bin).unwrap();
     let _ = std::fs::remove_dir_all(&scratch);

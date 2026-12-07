@@ -2,11 +2,13 @@
 //! the newest whole record. The executor owns pacing and presentation.
 #![forbid(unsafe_code)]
 
+mod anchors;
 mod placement;
 mod queue;
 mod record;
 mod view;
 const ROUNDING_BIAS: f32 = 0.5;
+pub use anchors::{project_world_anchor, AnchorTable, WorldAnchor};
 pub use exact_gpu_device::{Event, Format, Frame, Handle, Reply, Texture};
 pub use placement::place;
 pub use queue::*;

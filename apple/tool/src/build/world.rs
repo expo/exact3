@@ -62,11 +62,19 @@ pub(super) fn table_crate(
     out: &Path,
 ) -> Result<PathBuf> {
     let app_manifest = app_dir.join("Cargo.toml");
-    let text = fs::read_to_string(&app_manifest)
-        .map_err(|e| format!("cannot read {}: {e}", app_manifest.display()))?;
-    let app: toml::Value = text
-        .parse()
-        .map_err(|e| format!("cannot parse {}: {e}", app_manifest.display()))?;
+    let app: toml::Value = if app_manifest.is_file() {
+        let text = fs::read_to_string(&app_manifest)
+            .map_err(|e| format!("cannot read {}: {e}", app_manifest.display()))?;
+        text.parse()
+            .map_err(|e| format!("cannot parse {}: {e}", app_manifest.display()))?
+    } else {
+        toml::Value::Table(toml::map::Map::new())
+    };
+    let game_dir = root.join("game");
+    let game_ws: toml::Value = fs::read_to_string(game_dir.join("Cargo.toml"))
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| toml::Value::Table(toml::map::Map::new()));
     let mut dependencies = toml::map::Map::new();
     let entry = |path: PathBuf| {
         let mut table = toml::map::Map::new();
@@ -91,9 +99,16 @@ pub(super) fn table_crate(
             app.get("dependencies")
                 .and_then(|d| d.get(package))
                 .and_then(|d| path_of(d, app_dir))
+                .or_else(|| {
+                    game_ws
+                        .get("workspace")
+                        .and_then(|w| w.get("dependencies"))
+                        .and_then(|d| d.get(package))
+                        .and_then(|d| path_of(d, &game_dir))
+                })
                 .ok_or_else(|| {
                     format!(
-                        "worlds.{surface} names {package}, which {} lists as neither [package].name nor a path dependency; fix: add {package} with its path to the app's [dependencies]",
+                        "worlds.{surface} names {package}, which neither {} nor game/Cargo.toml lists as a path dependency; fix: add {package} with its path to the app's [dependencies] or game/Cargo.toml",
                         app_manifest.display()
                     )
                 })?
@@ -307,24 +322,32 @@ mod tests {
 
     #[test]
     fn the_app_patches_are_kept_with_their_paths_from_the_app() {
+        let root = root();
         let out = scratch("patches");
-        let manifest = table_crate(
-            &root(),
-            &root().join("apps/plant-life"),
-            &plant_life_worlds(),
-            &out,
+        let fixture_app = out.join("app");
+        fs::create_dir_all(&fixture_app).unwrap();
+        let plant_life = root.join("game/fixtures/plant-life");
+        let patch_target = root.join("game/data");
+        fs::write(
+            fixture_app.join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"patch-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nexact-game-plant-life = {{ path = {:?} }}\n\n[patch.crates-io]\nexact-game-data = {{ path = {:?} }}\n",
+                plant_life.display().to_string(),
+                patch_target.display().to_string(),
+            ),
         )
         .unwrap();
+        let manifest = table_crate(&root, &fixture_app, &plant_life_worlds(), &out).unwrap();
         let value: toml::Value = fs::read_to_string(&manifest).unwrap().parse().unwrap();
-        let taffy = PathBuf::from(
-            value["patch"]["crates-io"]["taffy"]["path"]
+        let rebased = PathBuf::from(
+            value["patch"]["crates-io"]["exact-game-data"]["path"]
                 .as_str()
                 .unwrap(),
         );
         let _ = fs::remove_dir_all(&out);
         assert_eq!(
-            taffy.canonicalize().unwrap(),
-            root().join("vendor/taffy").canonicalize().unwrap()
+            rebased.canonicalize().unwrap(),
+            patch_target.canonicalize().unwrap()
         );
     }
 
@@ -338,11 +361,11 @@ mod tests {
         assert!(table_source(&bad).is_err());
     }
 
-    /// ChronoBounce declares its own Cargo package (`chronobounce`) in
-    /// `app.json`'s `worlds`, so the resolver maps `[package].name` to the app
-    /// directory itself without creating a self-dependency cycle.
+    /// ChronoBounce's world crate lives in `game/fixtures/chronobounce` and
+    /// resolves cleanly from `game/Cargo.toml` without requiring an app-side
+    /// `Cargo.toml` (`LLP 1219.000` D2.2).
     #[test]
-    fn chronobounce_resolves_its_own_package_name_without_a_self_cycle() {
+    fn chronobounce_resolves_its_split_world_crate_from_game_workspace() {
         let root = root();
         let app_dir = root.join("apps/chronobounce");
         let app_json = fs::read_to_string(app_dir.join("app.json")).unwrap();
@@ -356,7 +379,7 @@ mod tests {
         let (dependencies, source) = written(&manifest);
         let want: BTreeMap<String, PathBuf> = [
             ("exact-apple-world", "apple/world"),
-            ("chronobounce", "apps/chronobounce"),
+            ("chronobounce", "game/fixtures/chronobounce"),
         ]
         .into_iter()
         .map(|(name, path)| (name.to_string(), root.join(path).canonicalize().unwrap()))
@@ -365,6 +388,39 @@ mod tests {
         assert_eq!(dependencies, want);
         assert!(
             source.contains(r#"    "world" => chronobounce::apple_world,"#),
+            "{source}"
+        );
+    }
+
+    /// An app declaring its own Cargo package in `app.json`'s `worlds` maps
+    /// `[package].name` to the app directory without a self-dependency cycle.
+    #[test]
+    fn self_packaged_world_resolves_without_a_self_cycle() {
+        let root = root();
+        let out = scratch("self-world");
+        let app_dir = out.join("app");
+        fs::create_dir_all(&app_dir).unwrap();
+        fs::write(
+            app_dir.join("Cargo.toml"),
+            "[package]\nname = \"custom-world\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        let worlds = BTreeMap::from([("world".to_string(), "custom-world".to_string())]);
+        let manifest = table_crate(&root, &app_dir, &worlds, &out).unwrap();
+        let (dependencies, source) = written(&manifest);
+        let want: BTreeMap<String, PathBuf> = [
+            (
+                "exact-apple-world".to_string(),
+                root.join("apple/world").canonicalize().unwrap(),
+            ),
+            ("custom-world".to_string(), app_dir.canonicalize().unwrap()),
+        ]
+        .into_iter()
+        .collect();
+        let _ = fs::remove_dir_all(&out);
+        assert_eq!(dependencies, want);
+        assert!(
+            source.contains(r#"    "world" => custom_world::apple_world,"#),
             "{source}"
         );
     }

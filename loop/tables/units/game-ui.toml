@@ -1,8 +1,0 @@
-check = "CARGO_TARGET_DIR=\"${CARGO_TARGET_DIR:-target/plant-life-contract}\" cargo test --manifest-path game/native-ui/Cargo.toml"
-
-gate = false
-hourly_seconds = 15
-paths = ["game/native-ui"]
-
-reason = "Tests the reusable native Contract UI host (AppKit overlay, live .contract hot-reload, and TypeScript data sources executing natively on pure-Rust ibex3)."
-builds = "Compiles exact-game-ui into an isolated target directory."

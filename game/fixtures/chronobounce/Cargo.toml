@@ -1,0 +1,15 @@
+[package]
+name = "chronobounce"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ChronoBounce: pure deterministic ricochet chime puzzle world crate (LLP 1219.000 D2.2)"
+publish = false
+
+[dependencies]
+exact-game-audio.workspace = true
+exact-game-core.workspace = true
+exact-game-data.workspace = true
+exact-game-durable.workspace = true
+exact-game-foresight.workspace = true
+exact-game-math.workspace = true
