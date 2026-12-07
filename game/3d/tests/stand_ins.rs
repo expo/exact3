@@ -597,7 +597,7 @@ fn written(faults: &[SolidsFault]) -> u64 {
 }
 
 /// The encoded frames for a model look with neither a stand-in nor a metal override.
-const WRITTEN: u64 = 0xfd8e_fc4d_6058_7ab0;
+const WRITTEN: u64 = 0x838e_ba2e_d294_b53b;
 
 #[test]
 fn a_look_with_no_stand_in_and_no_metal_writes_what_it_wrote() {

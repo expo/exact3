@@ -673,6 +673,7 @@ grow = [
     [31, "Honor shorter silence bounds in forecast pacing while keeping the forecast target, and deterministically test three-buffer ring saturation per LLP 1187.000."],
     [242, "Implement surface-scoped rate and generation-end FrameExecutor hooks on MetalFrameExecutor and reconcile gpu ceiling after merging Vulkan pacing work."],
     [190, "Batch consecutive render and compute passes onto one command encoder and compile native render pipeline batches in parallel in exact-gpu-wgpu"],
+    [4, "Materialize lazy pipelines in gpu/census fixture capture so all registered shader pipeline variants stay covered."],
 ]
 
 [[piece]]
@@ -714,6 +715,7 @@ grow = [
     [6, "The mount names its earliest unsettled picture, so a host reports the first picture only once every picture before it has settled (LLP 1183.014 N6)"],
     [50, "Export exact_game_plant_life::apple_world and reconcile game ceiling after merging mount presentation work."],
     [50, "Add ModelLook::cast_shadows(bool) per-instance sun shadow opt-out across static, stand-in, and animated models (LLP 1183.007 L3)."],
+    [22, "Add Renderer::materialize_pipelines and register non-representative Solids 3D pipelines lazily on first draw (LLP 1183.007)."],
 ]
 
 [[piece]]

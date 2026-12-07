@@ -173,6 +173,7 @@ pub(crate) struct Gpu {
     /// how many wait: bounded by the lazy pipelines producers registered.
     lazy: Vec<Vec<Option<PendingPipeline>>>,
     lazy_left: usize,
+    pub(crate) eager_pipelines: bool,
     #[cfg(debug_assertions)]
     lazy_visits: u64,
     pub(crate) transient: bool,
@@ -204,6 +205,7 @@ impl Gpu {
     pub(crate) fn after(&self, generation: u32, transient: bool) -> Gpu {
         let mut gpu = Gpu::new(generation, transient, self.target_format);
         gpu.newest = self.newest.max(generation);
+        gpu.eager_pipelines = self.eager_pipelines;
         gpu
     }
 
@@ -233,6 +235,7 @@ impl Gpu {
             variants: None,
             lazy: Vec::new(),
             lazy_left: 0,
+            eager_pipelines: false,
             #[cfg(debug_assertions)]
             lazy_visits: 0,
             transient,
@@ -735,7 +738,7 @@ impl Gpu {
                 groups = (sampling, Some(inputs));
             }
             let handle = self.handle();
-            if pipeline.lazy {
+            if pipeline.lazy && !self.eager_pipelines {
                 let producer = self.made.len();
                 if self.lazy.len() <= producer {
                     self.lazy.resize_with(producer + 1, Vec::new);
