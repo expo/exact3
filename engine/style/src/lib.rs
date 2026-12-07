@@ -1,4 +1,5 @@
 //! The kernel chooses the value and inheritance source; the compiler supplies its range.
+use exact_core_engine::{CoreEngine, DataPath};
 use exact_engine_api::Node;
 use exact_engine_interim::{Answering, Interim};
 use exact_kernel::{PropId, RowValue, StyleId};
@@ -6,6 +7,8 @@ use exact_plan::Plan;
 use exact_runner::{agent, Runner};
 use exact_style_api::*;
 use serde_json::Value as Json;
+#[cfg(test)]
+mod core_tests;
 mod omitted;
 mod selection;
 mod table;
@@ -65,6 +68,57 @@ pub trait StyleRead {
         bytes: &[u8],
     ) -> Result<StyleTrace, String>;
 }
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> StyleRead
+    for CoreEngine<DATA, EDITS, ROUTES, SELECT>
+where
+    Self: DataPath,
+{
+    fn style_trace(&mut self, node: Node, property: &str) -> Result<StyleTrace, String> {
+        let bytes = self.read_development(|_, app| {
+            let (source_plan, map) = contract::compile_path_mapped(&app.join("app.contract"))
+                .map_err(|e| e.to_string())?;
+            map.selection_table(&source_plan.encode(), app)
+        })?;
+        self.read_style_snapshot(node, |runner, plan, mapped, back| {
+            let table = SelectionTable::read(&bytes, &plan.encode())
+                .map_err(|e| format!("{e}; reopen before reading origins"))?;
+            let mut trace = read_trace(runner, plan, mapped, property, &table)?;
+            remap_trace_nodes(&mut trace, back);
+            Ok(trace)
+        })
+    }
+
+    fn style_trace_from(
+        &mut self,
+        node: Node,
+        property: &str,
+        bytes: &[u8],
+    ) -> Result<StyleTrace, String> {
+        self.read_style_snapshot(node, |runner, plan, mapped, back| {
+            let table = SelectionTable::read(bytes, &plan.encode())?;
+            let mut trace = read_trace(runner, plan, mapped, property, &table)?;
+            remap_trace_nodes(&mut trace, back);
+            Ok(trace)
+        })
+    }
+}
+
+fn remap_trace_nodes(trace: &mut [StyleValue], back: &dyn Fn(Node) -> Node) {
+    for value in trace {
+        value.node = back(value.node);
+        remap_origin_nodes(&mut value.origin, back);
+    }
+}
+
+fn remap_origin_nodes(origin: &mut StyleOrigin, back: &dyn Fn(Node) -> Node) {
+    match origin {
+        StyleOrigin::Inherited { node, .. } => *node = back(*node),
+        StyleOrigin::Omitted { default, .. } => remap_origin_nodes(default, back),
+        StyleOrigin::Token { binding, .. } => remap_origin_nodes(binding, back),
+        _ => {}
+    }
+}
+
 impl<S: Answering> StyleRead for Interim<S> {
     fn style_trace(&mut self, node: Node, property: &str) -> Result<StyleTrace, String> {
         self.read_development(|runner, plan, app| {

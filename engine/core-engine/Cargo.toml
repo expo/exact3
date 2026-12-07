@@ -8,6 +8,8 @@ publish = false
 [features]
 default = []
 ibex-carrier = ["dep:exact-js-ibex", "dep:exact-js-api"]
+development = ["dep:contract", "dep:exact-runner", "dep:serde_json"]
+state-schema = ["development", "exact-runner/state-schema"]
 
 [dependencies]
 exact-core = { path = "../core" }
@@ -21,6 +23,9 @@ exact-location = { path = "../../location" }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }
 exact-num = { path = "../../num" }
+contract = { path = "../../contract/cli", default-features = false, optional = true }
+exact-runner = { path = "../../runner", optional = true }
+serde_json = { version = "1", optional = true }
 
 [target.'cfg(not(exact_core_no_std))'.dependencies]
 exact-textflow = { path = "../../textflow" }

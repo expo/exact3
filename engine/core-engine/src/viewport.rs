@@ -44,6 +44,14 @@ where
             self.drain();
         }
         let mut published = false;
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        if let Some(dev) = &mut self.dev {
+            dev.viewport = viewport;
+        }
         #[cfg(not(exact_core_no_std))]
         let live_now = self.read_live_now();
         if let Some(session) = &mut self.session {
@@ -327,4 +335,49 @@ pub(super) fn measure_points(
         });
         [m.width, m.height, m.baseline]
     })
+}
+
+/// The room a turn list keeps after a host forgets turns: what it holds, and at least as
+/// many as a list that has held one turn has room for, so a list a backlog grew gives the
+/// backlog's room back and one a host empties turn by turn reallocates nothing.
+pub(super) fn release_room<T>(list: &mut Vec<T>) {
+    const KEPT: usize = 4;
+    if list.capacity() > KEPT.max(list.len()) * 4 {
+        list.shrink_to(KEPT);
+    }
+}
+
+/// A layout refused by a solver, as a host reads it: the refusal's public name and what
+/// the author does about it.
+pub(super) fn layout_refusal(key: LayoutRefusalKey) -> Refusal {
+    Refusal {
+        reason: Reason::Table,
+        detail: key.key().into(),
+        fix: key.fix(),
+    }
+}
+
+/// One release queue polled after another is empty.
+pub(super) fn after(
+    first: Option<LayoutRetirement>,
+    then: Option<LayoutRetirement>,
+) -> Option<LayoutRetirement> {
+    match (first, then) {
+        (Some(mut first), Some(mut then)) => Some(Box::new(move || first() && then())),
+        (first, then) => first.or(then),
+    }
+}
+
+/// A host's sample as the session takes it: its viewport and its body font. `None` is a
+/// viewport that is not representable or a body of zero; a body outside the range of
+/// a font size is the range's refusal.
+pub(super) fn sample(v: Viewport) -> Result<Option<(Constraints, BodyFont)>, LayoutRefusalKey> {
+    let Some(space) = Constraints::from_points(v.width, v.height) else {
+        return Ok(None);
+    };
+    match BodyFont::at(v.font) {
+        Ok(body) => Ok(body.map(|body| (space, body))),
+        Err(CoreFault::LayoutRefused(key)) => Err(key),
+        Err(_) => Ok(None),
+    }
 }

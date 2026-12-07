@@ -346,6 +346,7 @@ grow = [
   [747, "Add synchronous polled live module substitutes, change timers, exactPage host facts, live-clock ordering, and journal clock-step/delivery replay in CoreEngine so explore-engine cuts off interim (Wave 5D-3)."],
   [704, "Add generic marked-action evaluation in core-eval, ActionHook and account mode (exactAccount caching + sealed header handles) in core-data/core-fetch/core-plan, and CoreEngine origin/host hooks (Wave 5E-1a)."],
   [39, "Collect and drain FIFO postMessage(text, target) SurfaceMessage commands in CoreEngine for embedded world HUDs (LLP 1221.000 D4.3)."],
+  [1093, "Add opt-in CoreEngine development compilation, provenance, turn detail, and read-only style snapshot feature plus StyleRead for CoreEngine (Wave 5E-1b)."],
 ]
 
 [[piece]]

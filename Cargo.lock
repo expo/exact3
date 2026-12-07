@@ -3818,6 +3818,7 @@ name = "exact-style"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
  "exact-engine-api",
  "exact-engine-interim",
  "exact-kernel",
