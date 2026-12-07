@@ -878,16 +878,7 @@ impl ColorValue {
 
 /// The comma between two colours, not one inside an `rgb()`.
 pub(crate) fn top_level_comma(inner: &str) -> Option<usize> {
-    let mut depth = 0;
-    inner.find(|c| {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            ',' if depth == 0 => return true,
-            _ => {}
-        }
-        false
-    })
+    exact_svg_parse::color::top_level_comma(inner)
 }
 
 impl From<Color> for ColorValue {

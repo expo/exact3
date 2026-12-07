@@ -6,10 +6,11 @@
 
 use std::collections::BTreeMap;
 
-use exact_kernel::style::{Color, ColorValue};
-use exact_kernel::svg::{self, Paint as KPaint, Seg as KSeg, TransformList};
-use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, NodesId, Opcode, Plan, RegionKind};
+use exact_svg_parse::{
+    self as svg, parse_color_value, NodeType, ParsedColor, PropId, Seg as KSeg, StyleId, SvgPaint as KPaint,
+    TransformList,
+};
 
 use crate::record::*;
 
@@ -539,17 +540,13 @@ impl Lowering<'_> {
                 return None;
             }
         };
-        let paint = if what == Dynamic::Color {
-            ColorValue::parse_light_dark(s).or_else(|| Color::parse(s).map(ColorValue::Fixed)).map(KPaint::Color)
-        } else {
-            KPaint::parse(s)
-        };
+        let paint = if what == Dynamic::Color { parse_color_value(s).map(KPaint::Color) } else { KPaint::parse(s) };
         let paint = paint.or_else(|| self.token(s).map(KPaint::Color));
         match paint {
             Some(KPaint::None) => Some(Paint::None),
             Some(KPaint::CurrentColor) => Some(current),
-            Some(KPaint::Color(ColorValue::Fixed(c))) => Some(Paint::Color { light: c.0, dark: c.0 }),
-            Some(KPaint::Color(ColorValue::LightDark(a, b))) => Some(Paint::Color { light: a.0, dark: b.0 }),
+            Some(KPaint::Color(ParsedColor::Fixed(c))) => Some(Paint::Color { light: c, dark: c }),
+            Some(KPaint::Color(ParsedColor::LightDark(a, b))) => Some(Paint::Color { light: a, dark: b }),
             Some(KPaint::Url(..)) => {
                 self.refuse(
                     site,
@@ -574,11 +571,11 @@ impl Lowering<'_> {
     }
 
     /// A theme token's colour, from the plan's theme rows.
-    fn token(&self, name: &str) -> Option<ColorValue> {
+    fn token(&self, name: &str) -> Option<ParsedColor> {
         let plan = self.plan;
         let row = plan.theme.iter().find(|t| plan.str(t.name) == name)?;
         let v = plan.str(row.value);
-        ColorValue::parse_light_dark(v).or_else(|| Color::parse(v).map(ColorValue::Fixed))
+        parse_color_value(v)
     }
 
     fn paint(&mut self, site: u32, b: &Bindings, inherited: &Inherited) -> Inherited {

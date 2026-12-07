@@ -1,0 +1,22 @@
+# Pure SVG path, transform, viewBox, paint, color, and schema ID parsers.
+# Leaf crate below exact-kernel so exact-vector and device runtimes link zero
+# exact-kernel or layout bytes (LLP 1221.000 D2.1, P11, P15).
+[package]
+name = "exact-svg-parse"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-layout SVG path, transform, viewBox, paint, color, and wire ID parsers (LLP 1221.000 D2.1)"
+publish = false
+build = "build.rs"
+
+[lib]
+name = "exact_svg_parse"
+crate-type = ["rlib"]
+
+[dependencies]
+exact-color = { path = "../color" }
+exact-num = { path = "../num" }
+
+[build-dependencies]
+serde_json = "1"

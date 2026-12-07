@@ -563,6 +563,14 @@ exception = "copied"
 reason = "Changed in place against its oracle (copied/kernel.toml)."
 
 [[piece]]
+path = "svg-parse"
+check = "cargo test -p exact-svg-parse"
+seeded = "cargo test -p exact-svg-parse seeded_"
+interface = "svg-parse/src/lib.rs"
+ceiling = 1250
+grow = []
+
+[[piece]]
 path = "textflow"
 exception = "copied"
 reason = "Changed in place against its oracle (copied/kernel.toml)."

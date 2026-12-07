@@ -1,0 +1,14 @@
+check = "cargo test -p exact-svg-parse"
+measured_ms = 500
+budget_ms = 1000
+
+gate = true
+
+package = "exact-svg-parse"
+
+paths = [
+  "svg-parse",
+  "kernel/tables/schema.json",
+]
+
+reason = "Zero-layout SVG path, transform, viewBox, paint, colour, and wire ID parsers shared by exact-kernel and exact-vector (LLP 1221.000 D2.1)."

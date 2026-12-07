@@ -74,10 +74,10 @@ fn arcs_stay_within_the_stated_error_bound() {
     for (large, sweep) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
         for r in [1.0f64, 7.0, 120.0] {
             let d = format!("M{} 0 A{r} {r} 0 {large} {sweep} 0 {r}", r);
-            let path = exact_kernel::svg::parse_d_whole(&d).unwrap();
+            let path = exact_svg_parse::parse_d_whole(&d).unwrap();
             let mut at = (r, 0.0);
             for seg in &path.0 {
-                if let exact_kernel::svg::Seg::Cubic(a, b, c, dd, e, f) = *seg {
+                if let exact_svg_parse::Seg::Cubic(a, b, c, dd, e, f) = *seg {
                     let p = [at, (a as f64, b as f64), (c as f64, dd as f64), (e as f64, f as f64)];
                     for i in 0..=200 {
                         let t = i as f64 / 200.0;

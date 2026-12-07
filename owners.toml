@@ -52,6 +52,10 @@ path = "svg-filter"
 owner = "kernel"
 
 [[owner]]
+path = "svg-parse"
+owner = "kernel"
+
+[[owner]]
 path = "motion"
 owner = "kernel"
 
