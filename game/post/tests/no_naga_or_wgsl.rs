@@ -106,7 +106,8 @@ fn release_post_binary_links_zero_naga_and_zero_wgsl() {
         "post-baked-probe release build failed:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let map = std::fs::read_to_string(&map_path).expect("read pre-strip link map");
+    let map_bytes = std::fs::read(&map_path).expect("read pre-strip link map");
+    let map = String::from_utf8_lossy(&map_bytes);
     assert!(!map.is_empty(), "empty link map");
     check_link_map(&map).unwrap();
     let bin_path = String::from_utf8(output.stdout)

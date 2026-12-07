@@ -313,7 +313,7 @@ pub(super) fn build_archive(
             "--release",
             "--target",
             target,
-            "--message-format=json",
+            "--message-format=json-render-diagnostics",
         ])
         .env("CARGO_TARGET_DIR", out_dir.join("world-target"))
         .env("CARGO_ENCODED_RUSTFLAGS", &rustflags)
@@ -795,7 +795,7 @@ exact-game-mount = {{ path = {:?} }}
             r#"use exact_apple_world::{AppleDeviceEvent, HostedWorld, Sides, WorldSurface};
 use exact_game_core::{Game, Identity, Input, Registration, Sim, World};
 use exact_game_host::{Refusal, WallTime};
-use exact_game_mount::Made;
+use exact_game_host::Made;
 
 struct OverflowGame;
 impl Game for OverflowGame {
@@ -892,13 +892,11 @@ int main(void) {
     ExactWorldHandle *h = exact_world_mount(
         (const uint8_t *)surf, strlen(surf),
         NULL, 0, NULL, 64, 64, 1.0f, 0, on_wake, on_wake);
-    if (!h) { fprintf(stderr, "mount returned null
-"); return 2; }
+    if (!h) { fprintf(stderr, "mount returned null\n"); return 2; }
     // Wait up to 5s for the tick overflow to end the world cleanly.
     for (int i = 0; i < 500 && !exact_world_ended(h); i++) { usleep(10000); }
     if (!exact_world_ended(h)) {
-        fprintf(stderr, "world did not end after overflow
-");
+        fprintf(stderr, "world did not end after overflow\n");
         exact_world_close(h);
         return 3;
     }
@@ -907,12 +905,10 @@ int main(void) {
     buf[n] = 0;
     exact_world_close(h);
     if (n == 0 || strstr((const char *)buf, "overflow") == NULL) {
-        fprintf(stderr, "unexpected refusal (%zu): %s
-", n, (const char *)buf);
+        fprintf(stderr, "unexpected refusal (%zu): %s\n", n, (const char *)buf);
         return 4;
     }
-    printf("CONTAINED: %s
-", (const char *)buf);
+    printf("CONTAINED: %s\n", (const char *)buf);
     return 0;
 }
 "#,
@@ -929,6 +925,10 @@ int main(void) {
                 "Foundation",
                 "-framework",
                 "Metal",
+                "-framework",
+                "MetalPerformanceShaders",
+                "-framework",
+                "CoreGraphics",
                 "-framework",
                 "QuartzCore",
                 "-framework",
