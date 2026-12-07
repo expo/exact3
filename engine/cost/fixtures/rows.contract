@@ -10,12 +10,13 @@ component App
   state offset = 0
   resource list = rows() as shape Row[] else empty()
   mutation refreshed as shape Row queue refreshes list
-  mutation queued as shape Row queue
+  mutation queued as shape Row queue then failQueued
   action refresh
     send refreshed = refreshRows()
+  action failQueued
+    offset = 1 / 0
   action twice
     send queued = refreshRows()
-    send queued = unbound()
     send queued = refreshRows()
   action scrollOne
     offset = offset + 32

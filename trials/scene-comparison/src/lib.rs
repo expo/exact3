@@ -1,13 +1,44 @@
 //! Bounded experiment for LLP 1177.000 §5. The engine is identical in both builds.
 //! ABI pointers belong to their session/publication until the matching release.
 #![allow(clippy::missing_safety_doc)]
-use exact_engine_api::{Answered, Engine, Event, Question, Reply, Verdict};
-use exact_engine_interim::Interim;
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::{
+    Answered, Engine, Event, Measurement, Metrics, Platform, Question, Reply, StyledPlatform,
+    Verdict, DEFAULT_VIEWPORT,
+};
 use std::{
     ffi::{c_char, CStr},
     path::Path,
 };
 include!(concat!(env!("OUT_DIR"), "/records.rs"));
+
+struct FixedPlatform;
+impl Platform for FixedPlatform {
+    fn measure(&self, text: &str, size: f32, width: f32) -> Metrics {
+        let natural = text.chars().count() as f32 * size * 0.5;
+        let lines = if width > 0. {
+            (natural / width).ceil().max(1.)
+        } else {
+            text.len().max(1) as f32
+        };
+        Metrics {
+            width: natural.min(width),
+            height: size * lines,
+            baseline: size * 0.8,
+        }
+    }
+}
+impl StyledPlatform for FixedPlatform {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let width = match r.width {
+            exact_scene::text::AxisOffer::Definite(w) => w,
+            exact_scene::text::AxisOffer::MinContent => 0.,
+            exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
+        };
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        Platform::measure(self, &text, r.runs[0].style.font_size, width)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct Facts {
@@ -21,7 +52,7 @@ struct Facts {
 }
 
 pub struct Session {
-    engine: Interim,
+    engine: CoreEngine,
     facts: Facts,
     revision: u64,
     width: f32,
@@ -55,7 +86,17 @@ fn text(engine: &mut impl Engine, node: u32) -> String {
 }
 impl Session {
     pub fn new(app: &Path, width: f32, height: f32) -> Self {
-        let mut engine = Interim::new(app, 1).expect("bundle the notes source and design");
+        let plan = contract::compile_path(app).expect("bundle the notes source and design");
+        let mut engine = CoreEngine::new(
+            &plan,
+            1,
+            HostInputs {
+                viewport: DEFAULT_VIEWPORT,
+                platform: Box::new(FixedPlatform),
+                column: exact_kernel::style::metrics::column(),
+            },
+        )
+        .expect("start core engine for notes");
         engine.open("/").expect("notes has a list route");
         let mut me = Self {
             engine,

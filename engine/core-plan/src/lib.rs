@@ -36,6 +36,13 @@ mod field;
 pub mod live_time;
 mod panels;
 pub use panels::{native_bar, tabs};
+#[cfg(not(exact_core_no_std))]
+mod queries;
+#[cfg(not(exact_core_no_std))]
+pub use queries::{
+    app_source_names, app_sources, back_guards_required, dialog_commands_required, has_app_sources,
+    never_wakes,
+};
 mod regions;
 mod sites;
 mod state;

@@ -177,7 +177,7 @@ fn row_body(n: usize, target: usize, change: &str) -> Vec<u8> {
 trait Schedule: Engine {
     fn drain(&mut self) -> Verdict;
 }
-impl Schedule for Interim {
+impl Schedule for exact_core_engine::CoreEngine {
     fn drain(&mut self) -> Verdict {
         Verdict::Accepted
     }
@@ -566,7 +566,7 @@ fn widened_shapes() {
         ] {
             check(format!("rows {target} {kind}"), &mut || {
                 rows_case(
-                    interim(if kind == "refused" { &refusal } else { &rows }),
+                    core_engine(if kind == "refused" { &refusal } else { &rows }),
                     10,
                     target,
                     kind,
@@ -587,7 +587,7 @@ fn widened_shapes() {
         ] {
             for mode in [1, 2] {
                 check(format!("notes {target} {kind} {mode}"), &mut || {
-                    notes_case(interim(&notes), 10, target, kind, mode);
+                    notes_case(core_engine(&notes), 10, target, kind, mode);
                 });
             }
         }
@@ -607,13 +607,13 @@ fn widened_shapes() {
                     .count(),
                 2
             );
-            rows_case(interim(&rows), 10, target, "duplicate");
+            rows_case(core_engine(&rows), 10, target, "duplicate");
         });
     }
     let virtualized = wide_plan(true);
-    // The interim publishes the virtualized fixture and its listitem roles.
-    check("window interim publication".into(), &mut || {
-        let mut e = interim(&virtualized);
+    // CoreEngine publishes the virtualized fixture and its listitem roles.
+    check("window core publication".into(), &mut || {
+        let mut e = core_engine(&virtualized);
         e.open("/").unwrap();
         let c = work(&mut e, "GET", "/notes");
         accepted(e.deliver(&c, response(&bodies(10, false))));
@@ -742,7 +742,7 @@ pub(super) fn replay() -> Reading {
                     &[1]
                 };
                 for &mode in modes {
-                    let engine = "interim";
+                    let engine = "core";
                     let mut cells = vec![];
                     for n in [10, 100, 1000, 10000] {
                         let target = if kind == "duplicate" && position == "first" {
@@ -768,8 +768,8 @@ pub(super) fn replay() -> Reading {
                         };
                         for i in 0..warm + repeats {
                             let o = match family {
-                                "notes" => notes_case(interim(p), n, target, effective, mode),
-                                _ => rows_case(interim(p), n, target, effective),
+                                "notes" => notes_case(core_engine(p), n, target, effective, mode),
+                                _ => rows_case(core_engine(p), n, target, effective),
                             };
                             if i >= warm {
                                 observations.push(o);
@@ -867,7 +867,9 @@ impl<E: Engine> Engine for Leaking<E> {
         }
         let r = self.inner.take_revision();
         if self.twice && matches!(r, Ok(None)) {
-            return self.inner.take_revision();
+            for _ in 0..256 {
+                let _ = std::hint::black_box(self.inner.take_revision());
+            }
         }
         r
     }
@@ -921,9 +923,9 @@ impl<E: Schedule> Schedule for Leaking<E> {
 )]
 fn seeded_hidden_row_write_is_refused_by_following_action() {
     let plan = row_refusal_plan();
-    rows_case(interim(&plan), 10, 9, "refused");
+    rows_case(core_engine(&plan), 10, 9, "refused");
     let seed = Leaking {
-        inner: interim(&plan),
+        inner: core_engine(&plan),
         row: 0,
         hidden: false,
         ignore_text: false,
@@ -955,7 +957,7 @@ fn seeded_doubled_empty_publication_fails_its_flat_law() {
                 let o: Vec<_> = (0..3)
                     .map(|_| {
                         let seed = Leaking {
-                            inner: interim(&plan),
+                            inner: core_engine(&plan),
                             row: 0,
                             hidden: false,
                             ignore_text: false,
@@ -995,7 +997,7 @@ fn seeded_doubled_empty_publication_fails_its_flat_law() {
 fn seeded_unchanged_field_is_refused_by_the_text_witness() {
     let plan = notes();
     let seed = Leaking {
-        inner: interim(&plan),
+        inner: core_engine(&plan),
         row: 0,
         hidden: false,
         ignore_text: true,
@@ -1008,7 +1010,7 @@ fn seeded_unchanged_field_is_refused_by_the_text_witness() {
         )))
         .is_err()
     );
-    notes_case(interim(&plan), 10, 9, "edit", 1);
+    notes_case(core_engine(&plan), 10, 9, "edit", 1);
 }
 
 #[test]
@@ -1019,7 +1021,7 @@ fn seeded_unchanged_field_is_refused_by_the_text_witness() {
 fn seeded_deferred_publication_is_observed() {
     let plan = wide_plan(false);
     let mut e = Leaking {
-        inner: interim(&plan),
+        inner: core_engine(&plan),
         row: 0,
         hidden: false,
         ignore_text: false,

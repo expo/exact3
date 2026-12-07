@@ -1,10 +1,6 @@
 use super::*;
+pub use exact_engine_api::DEFAULT_VIEWPORT;
 use std::rc::Rc;
-pub const DEFAULT_VIEWPORT: Viewport = Viewport {
-    width: 390.,
-    height: 844.,
-    font: 17.,
-};
 /// An app compiled once: its plan and its development source map, from which
 /// [`Interim::compiled`] builds each engine without compiling, as a walk's forks are
 /// (LLP 1172.025 A8).

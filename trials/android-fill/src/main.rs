@@ -3,8 +3,9 @@ mod platform;
 mod stats;
 
 use apply::{run_apply_reading, CapturedDelta, CapturedScroll};
+use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::*;
-use exact_engine_interim::{Interim, DEFAULT_VIEWPORT};
+use exact_plan::Plan;
 use exact_scene::{Observation, Observed, Phase, Revision, Snapshot, Table};
 use platform::{current_cpu, pin_cpu, thread_cpu_ns, InstrCounter, StandInFont};
 use serde::Serialize;
@@ -269,7 +270,7 @@ fn build_page_json(count: usize) -> Vec<u8> {
     out.into_bytes()
 }
 
-fn present_all(engine: &mut Interim, shown: &mut Snapshot) -> Result<usize, String> {
+fn present_all(engine: &mut CoreEngine, shown: &mut Snapshot) -> Result<usize, String> {
     let mut count = 0;
     while let Some(rev) = engine.take_revision()? {
         let h = rev.header;
@@ -323,7 +324,7 @@ fn scroll_observation(
 
 struct Session {
     viewport: Viewport,
-    engine: Interim,
+    engine: CoreEngine,
     shown: Snapshot,
     list: Node,
     port_px: f64,
@@ -341,13 +342,15 @@ impl Session {
         steps: usize,
     ) -> Result<Self, String> {
         let measures = Rc::new(Cell::new(0));
-        let links = Interim::required_links(PLAN_BYTES)?;
-        let mut engine = Interim::from_plan(
-            PLAN_BYTES,
+        let plan = Plan::decode(PLAN_BYTES).map_err(|e| e.to_string())?;
+        let mut engine = CoreEngine::new(
+            &plan,
             SESSION_ID,
-            Box::new(StandInFont::new(measures.clone())),
-            viewport,
-            links,
+            HostInputs {
+                viewport,
+                platform: Box::new(StandInFont::new(measures.clone())),
+                column: exact_kernel::style::metrics::column(),
+            },
         )?;
         engine
             .open("/")
@@ -515,13 +518,7 @@ fn run_fill(
     for step in 0..args.steps {
         let next_offset = session.offset_px + step_px;
         let prev_rows = mounted_row_ids(&session.shown, session.list);
-        let prev_epoch = session.engine.kernel().ok_or("kernel unavailable")?.epoch();
-        let prev_layout_pass = session
-            .engine
-            .kernel()
-            .ok_or("kernel unavailable")?
-            .layout_stamp()
-            .2;
+        let prev_work = session.engine.work().ok_or("core counters unavailable")?;
         let prev_measures = session.measures.get();
         let turn_from = session.engine.next_turn_index();
 
@@ -551,30 +548,8 @@ fn run_fill(
             ));
         }
         let rev = rev.ok_or_else(|| format!("step {step}: scroll produced no revision"))?;
-        let last_work = session
-            .engine
-            .selected_runner_ref()
-            .ok_or("runner unavailable after fill")?
-            .last_instance_work();
+        let next_work = session.engine.work().ok_or("core counters unavailable")?;
         let text_measures = session.measures.get().saturating_sub(prev_measures);
-
-        let (kernel_commits, kernel_created, kernel_destroyed, kernel_touched, layout_passes) = {
-            let kernel = session.engine.kernel().ok_or("kernel unavailable")?;
-            let passes = kernel.layout_stamp().2.saturating_sub(prev_layout_pass);
-            let mut commits = 0usize;
-            let mut created = 0usize;
-            let mut destroyed = 0usize;
-            let mut touched = 0usize;
-            if let Some(receipts) = kernel.receipts_since(prev_epoch) {
-                for r in receipts {
-                    commits += 1;
-                    created += r.created.len();
-                    destroyed += r.destroyed.len();
-                    touched += r.touched.len();
-                }
-            }
-            (commits, created, destroyed, touched, passes)
-        };
 
         let (turn_reads, turn_writes) = session
             .engine
@@ -598,6 +573,48 @@ fn run_fill(
             .iter()
             .filter(|r| r.table == Table::Node as u32)
             .count();
+        let (kernel_commits, kernel_created, kernel_destroyed, kernel_touched, layout_passes) = (
+            1usize,
+            nodes_created,
+            nodes_destroyed,
+            scene_nodes_sent,
+            next_work.1.containers_laid_out,
+        );
+        let mut last_instance_update = LastInstanceUpdate {
+            nodes_visited: next_work
+                .0
+                .arena_row_visits
+                .saturating_sub(prev_work.0.arena_row_visits) as usize,
+            rows_keyed: next_work
+                .0
+                .window_row_visits
+                .saturating_sub(prev_work.0.window_row_visits) as usize,
+            rows_reused: 0,
+            regions_skipped: next_work
+                .2
+                .early_cutoffs
+                .saturating_sub(prev_work.2.early_cutoffs) as usize,
+            bindings_evaluated: next_work
+                .2
+                .bodies_executed
+                .saturating_sub(prev_work.2.bodies_executed)
+                as usize,
+            rows_scanned: next_work
+                .0
+                .settlement_row_visits
+                .saturating_sub(prev_work.0.settlement_row_visits)
+                as usize,
+            derives_evaluated: next_work
+                .2
+                .notifications
+                .saturating_sub(prev_work.2.notifications) as usize,
+            store_bytes_copied: next_work
+                .0
+                .published_bytes
+                .saturating_sub(prev_work.0.published_bytes)
+                as usize,
+            rows_rebound: next_work.1.nodes_measured as usize,
+        };
 
         // Advance presented snapshot and acknowledge outside the turn timer.
         let h = rev.header;
@@ -614,6 +631,7 @@ fn run_fill(
         let next_rows = mounted_row_ids(&session.shown, session.list);
         let rows_created = next_rows.difference(&prev_rows).count();
         let rows_destroyed = prev_rows.difference(&next_rows).count();
+        last_instance_update.rows_reused = prev_rows.intersection(&next_rows).count();
         mounted_rows_steady = next_rows.len();
 
         require_exact_rows(step, args.rows_per_step, rows_created, rows_destroyed)?;
@@ -665,17 +683,7 @@ fn run_fill(
                 text_measures,
                 turn_reads,
                 turn_writes,
-                last_instance_update: LastInstanceUpdate {
-                    nodes_visited: last_work.nodes_visited,
-                    rows_keyed: last_work.rows_keyed,
-                    rows_reused: last_work.rows_reused,
-                    regions_skipped: last_work.regions_skipped,
-                    bindings_evaluated: last_work.bindings_evaluated,
-                    rows_scanned: last_work.rows_scanned,
-                    derives_evaluated: last_work.derives_evaluated,
-                    store_bytes_copied: last_work.store_bytes_copied,
-                    rows_rebound: last_work.rows_rebound,
-                },
+                last_instance_update,
             };
             println!("{}", serde_json::to_string(&row).unwrap());
         }
@@ -720,7 +728,7 @@ fn run_fill(
 
     let captured = initial_tables.map(|tables| CapturedScroll {
         session: SESSION_ID,
-        generation: 1,
+        generation: session.shown.header.generation,
         capture_viewport: [session.viewport.width, session.viewport.height],
         initial_tables: tables,
         warm_deltas,

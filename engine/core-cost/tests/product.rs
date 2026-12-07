@@ -352,14 +352,12 @@ fn hello_and_text_free_products_on_both_engines() {
     let mut product_bytes = BTreeMap::new();
     for (package, example, launcher) in [
         ("exact-core-cost", "hello_core", Some("launch_core")),
-        ("exact-core-cost", "hello_interim", Some("launch_interim")),
         ("exact-core-link", "product_flex", None),
         ("exact-core-link", "product_scroll", None),
         ("exact-core-cost", "rows_core", None),
         ("exact-core-link", "product_state", None),
         ("exact-core-link", "product_calls", None),
         ("exact-core-cost", "notes_core", None),
-        ("exact-core-cost", "notes_interim", None),
         ("exact-core-engine", "adapter_hello", None),
     ] {
         let (map, exe) = linked(package, example, &dir);
@@ -391,9 +389,7 @@ fn hello_and_text_free_products_on_both_engines() {
         }
         // The leaf crate of the roster's bodies is held only by a product that calls one.
         let leaf = by.iter().any(|f| f.0 == "exact_stdlib");
-        if example != "notes_interim" && example != "hello_interim" {
-            assert_eq!(leaf, example == "product_calls", "{example}: exact_stdlib");
-        }
+        assert_eq!(leaf, example == "product_calls", "{example}: exact_stdlib");
         if example == "hello_core" {
             assert!(
                 bytes <= 2_000_000,

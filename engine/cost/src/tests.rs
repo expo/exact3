@@ -46,9 +46,9 @@ fn samples(
     for i in 0..repeats + 2 {
         let refused = turn == if rows { 5 } else { 8 };
         let s = match (engine, rows, refused) {
-            ("interim", _, true) => run_refused(interim(plan), n),
-            ("interim", false, false) => run(interim(plan), n, turn),
-            ("interim", true, false) => rows_run(interim(plan), n, turn),
+            ("core", _, true) => run_refused(core_engine(plan), n),
+            ("core", false, false) => run(core_engine(plan), n, turn),
+            ("core", true, false) => rows_run(core_engine(plan), n, turn),
             _ => panic!("unknown engine or subject"),
         };
         if (rows && turn == 2) || (!rows && turn == 3) {
@@ -268,8 +268,8 @@ fn blocking() -> Vec<String> {
     let limits = table("ratchets.toml");
     let mut errors = vec![];
     for (family, p, turns, engines) in [
-        ("notes", &plan, 8, &["interim"][..]),
-        ("rows", &generated, 5, &["interim"][..]),
+        ("notes", &plan, 8, &["core"][..]),
+        ("rows", &generated, 5, &["core"][..]),
     ] {
         let refused = refused_plan(family);
         for engine in engines {
@@ -330,7 +330,7 @@ fn instrument() -> Vec<String> {
             "empty bracket {empty} exceeds 25000; qualify the counter"
         ));
     }
-    for engine in ["interim"] {
+    for engine in ["core"] {
         let batch = || {
             median(
                 samples(&plan, engine, 100, 5, false, 15)
@@ -406,8 +406,8 @@ fn replay() -> Reading {
     let mut work = vec![];
     let (plan, generated) = (notes(), rows_plan());
     for (family, base, turns, engines) in [
-        ("notes", &plan, 8, &["interim"][..]),
-        ("rows", &generated, 5, &["interim"][..]),
+        ("notes", &plan, 8, &["core"][..]),
+        ("rows", &generated, 5, &["core"][..]),
     ] {
         let refused = refused_plan(family);
         for engine in engines {
@@ -911,7 +911,7 @@ fn measured_noise() -> Vec<String> {
     }
     assert_eq!(ratios.len(), 84);
     let mut errors = vec![];
-    for engine in ["interim"] {
+    for engine in ["core"] {
         let (key, spread) = ratios
             .iter()
             .filter(|(k, _)| k.split('.').nth(1) == Some(engine))

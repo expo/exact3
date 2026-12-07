@@ -1315,7 +1315,6 @@ dependencies = [
  "exact-core-plan",
  "exact-engine-api",
  "exact-engine-cost",
- "exact-engine-interim",
  "exact-kernel",
  "exact-plan",
  "exact-scene",
@@ -1633,8 +1632,9 @@ name = "exact-engine-cost"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
  "exact-engine-api",
- "exact-engine-interim",
+ "exact-kernel",
  "exact-plan",
  "exact-runner",
  "exact-scene",
