@@ -75,10 +75,9 @@ impl Parser<'_> {
         let slot = self.named_ident(span)?;
         let mut fields = Vec::new();
         self.attr_line(&mut Vec::new(), &mut fields, true, None)?;
-        self.newline()?;
         let mut rows = Vec::new();
         let mut redirects = Vec::new();
-        self.block(|p| p.route_or_redirect_line(None, &mut rows, &mut redirects))?;
+        self.block_or_brace(|p| p.route_or_redirect_line(None, &mut rows, &mut redirects))?;
         Ok(RoutesDecl {
             slot,
             fields,
@@ -155,7 +154,7 @@ impl Parser<'_> {
         }
         self.next();
         let redirect_to = self.named_ident(span)?;
-        self.newline()?;
+        self.item_end()?;
         if row.guard.is_some() {
             return Err(syntax_err(
                 "syntax-route-guard",
@@ -214,7 +213,7 @@ impl Parser<'_> {
                     ));
                 }
             }
-            self.newline()?;
+            self.item_end()?;
             redirects.push(RouteRedirectDecl {
                 from_pattern,
                 typed_params,
@@ -299,7 +298,6 @@ impl Parser<'_> {
         // @ref LLP 1048.003 D5 — `name=value` policy and route fields, as attributes.
         let mut fields = Vec::new();
         self.attr_line(&mut Vec::new(), &mut fields, true, None)?;
-        self.newline()?;
         let index = rows.len();
         rows.push(RouteDecl {
             name,
@@ -316,10 +314,10 @@ impl Parser<'_> {
             fields,
             span,
         });
-        // Optional leading indented clauses (`?query`, `name=value`, `when ... else redirect`)
-        // strictly before any child routes or `redirect` rows (`LLP 1212.002` D1).
+        // Optional leading clauses (`?query`, `name=value`, `when ... else redirect`)
+        // strictly before any child routes or `redirect` rows (`LLP 1212.002` D1, `1223.000` D2).
         let mut saw_child = false;
-        self.block(|p| {
+        let parse_child = |p: &mut Self| -> R<()> {
             let line_span = p.peek().span;
             if p.peek_kind() == &TokenKind::Punct("?") {
                 if saw_child {
@@ -330,7 +328,7 @@ impl Parser<'_> {
                     ));
                 }
                 p.parse_route_query_params(&mut rows[index].query_params)?;
-                p.newline()?;
+                p.item_end()?;
                 return Ok(());
             }
             if matches!(
@@ -346,7 +344,7 @@ impl Parser<'_> {
                 }
                 let mut extra = Vec::new();
                 p.attr_line(&mut Vec::new(), &mut extra, true, None)?;
-                p.newline()?;
+                p.item_end()?;
                 for a in extra {
                     if rows[index].fields.iter().any(|prev| prev.name == a.name) {
                         return Err(syntax_err(
@@ -374,7 +372,15 @@ impl Parser<'_> {
             }
             saw_child = true;
             p.route_or_redirect_line(Some(index), rows, redirects)
-        })?;
+        };
+        if self.at_punct("{") {
+            self.block_or_brace(parse_child)?;
+        } else {
+            self.item_end()?;
+            if matches!(self.peek_kind(), TokenKind::Indent) {
+                self.block(parse_child)?;
+            }
+        }
         Ok(())
     }
 

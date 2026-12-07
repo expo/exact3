@@ -1,7 +1,8 @@
 //! Diagnostics from the manifest schema shared with the web packager.
 
 use crate::preflight::{segment, Issues};
-use serde_json::Value;
+use serde_json::{Number, Value};
+use std::cmp::Ordering;
 
 pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
     let schema: Value =
@@ -153,10 +154,12 @@ fn validate(value: &Value, node: &Value, root: &Value, at: &str, issues: &mut Is
             }
         }
     }
-    if let Some(number) = value.as_f64() {
-        if node["minimum"].as_f64().is_some_and(|min| number < min)
-            || node["maximum"].as_f64().is_some_and(|max| number > max)
-        {
+    if let Value::Number(number) = value {
+        let past = |bound: &str, side: Ordering| match &node[bound] {
+            Value::Number(bound) => exact_cmp(number, bound) == Some(side),
+            _ => false,
+        };
+        if past("minimum", Ordering::Less) || past("maximum", Ordering::Greater) {
             issues.add(
                 "manifest-value",
                 at,
@@ -231,6 +234,27 @@ fn validate(value: &Value, node: &Value, root: &Value, at: &str, issues: &mut Is
                 );
             }
         }
+    }
+}
+
+/// Orders two JSON numbers by their values. An integer is compared as an integer, so a
+/// bound such as `u64::MAX` and the integer after it, which share an `f64`, stay apart.
+fn exact_cmp(a: &Number, b: &Number) -> Option<Ordering> {
+    let integer = |n: &Number| n.as_i64().map(i128::from).or(n.as_u64().map(i128::from));
+    // `as` saturates; a float beyond `i128` is beyond every integer a JSON number holds.
+    let mixed = |float: f64, integer: i128| {
+        let whole = float as i128;
+        Some(
+            whole
+                .cmp(&integer)
+                .then(float.partial_cmp(&(whole as f64))?),
+        )
+    };
+    match (integer(a), integer(b)) {
+        (Some(a), Some(b)) => Some(a.cmp(&b)),
+        (None, Some(b)) => mixed(a.as_f64()?, b),
+        (Some(a), None) => mixed(b.as_f64()?, a).map(Ordering::reverse),
+        (None, None) => a.as_f64()?.partial_cmp(&b.as_f64()?),
     }
 }
 
@@ -435,5 +459,117 @@ fn fits_type(value: &Value, node: &Value) -> bool {
         Value::String(expected) => fits(expected),
         Value::Array(types) => types.iter().filter_map(Value::as_str).any(fits),
         _ => true,
+    }
+}
+
+/// The keys the toolchain updater and trust enrollment write into a pinned app's `app.json`
+/// (LLP 1172.025.001) pass the build's manifest check, and malformed ones are refused at their key.
+#[cfg(test)]
+#[test]
+fn toolchain_receipts_written_by_the_updater_pass_and_malformed_ones_are_refused() {
+    let receipt = |sequence: i64, signed_at: Value| {
+        serde_json::json!({
+            "sequence": sequence,
+            "head_sha256": "b".repeat(64),
+            "signed_at": signed_at,
+        })
+    };
+    let manifest = |release: Value, verified: Value, migrated: Value| {
+        serde_json::json!({
+            "name": "Hello",
+            "app": { "id": "com.exact.hello", "name": "Hello" },
+            "toolchain": format!("sha256:{}", "a".repeat(64)),
+            "toolchainRelease": release,
+            "toolchainVerifiedRelease": verified,
+            "toolchainTrustMigrated": migrated,
+        })
+    };
+    let errors = |value: &Value| {
+        let mut errors = Vec::new();
+        check(
+            value,
+            &mut Issues::new(std::path::Path::new("app.json"), &mut errors),
+        );
+        errors
+    };
+    let written = manifest(
+        receipt(1, 1_765_000_000.into()),
+        receipt(2, 1_765_003_600.into()),
+        true.into(),
+    );
+    assert!(errors(&written).is_empty(), "{:?}", errors(&written));
+    let mut earlier = receipt(1, Value::Null);
+    earlier.as_object_mut().unwrap().remove("signed_at");
+    let earlier = manifest(earlier, receipt(2, 0.into()), false.into());
+    assert!(errors(&earlier).is_empty(), "{:?}", errors(&earlier));
+    let null = manifest(
+        receipt(1, Value::Null),
+        receipt(2, Value::Null),
+        true.into(),
+    );
+    assert!(errors(&null).is_empty(), "{:?}", errors(&null));
+    let mut extra = receipt(2, 1.into());
+    extra["signature"] = "c".repeat(128).into();
+    for (seed, pointer) in [
+        (
+            manifest(receipt(1, (-1).into()), receipt(2, 1.into()), true.into()),
+            "/toolchainRelease/signed_at",
+        ),
+        (
+            manifest(receipt(1, 1.into()), receipt(2, "1".into()), true.into()),
+            "/toolchainVerifiedRelease/signed_at",
+        ),
+        (
+            manifest(receipt(1, 1.5.into()), receipt(2, 1.into()), true.into()),
+            "/toolchainRelease/signed_at",
+        ),
+        (
+            manifest(receipt(1, 1.into()), receipt(0, 1.into()), true.into()),
+            "/toolchainVerifiedRelease/sequence",
+        ),
+        (
+            manifest(receipt(1, 1.into()), extra, true.into()),
+            "/toolchainVerifiedRelease/signature",
+        ),
+        (
+            manifest(receipt(1, 1.into()), receipt(2, 1.into()), "true".into()),
+            "/toolchainTrustMigrated",
+        ),
+    ] {
+        let found = errors(&seed);
+        assert!(
+            found.iter().any(|error| error.pointer == pointer),
+            "{pointer} was not refused: {found:?}"
+        );
+    }
+    // Read from the text, as a build reads it: u64's maximum and the next integer share an f64.
+    let text = |sequence: &str, signed_at: &str| -> Value {
+        let receipt = format!(
+            r#"{{"sequence":{sequence},"head_sha256":"{}","signed_at":{signed_at}}}"#,
+            "b".repeat(64)
+        );
+        serde_json::from_str(&format!(
+            r#"{{"name":"Hello","app":{{"id":"com.exact.hello","name":"Hello"}},"toolchain":"sha256:{}","toolchainRelease":{receipt},"toolchainVerifiedRelease":{receipt}}}"#,
+            "a".repeat(64)
+        ))
+        .unwrap()
+    };
+    let (max, over) = ("18446744073709551615", "18446744073709551616");
+    assert!(
+        errors(&text(max, max)).is_empty(),
+        "{:?}",
+        errors(&text(max, max))
+    );
+    for (sequence, signed_at, key) in [(over, max, "sequence"), (max, over, "signed_at")] {
+        let found = errors(&text(sequence, signed_at));
+        for receipt in ["toolchainRelease", "toolchainVerifiedRelease"] {
+            let pointer = format!("/{receipt}/{key}");
+            assert!(
+                found
+                    .iter()
+                    .any(|error| error.pointer == pointer && error.code == "manifest-value"),
+                "{pointer} {over} was not refused: {found:?}"
+            );
+        }
     }
 }

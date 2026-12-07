@@ -415,6 +415,7 @@ where
                     session,
                     self.viewport,
                     self.dual_screen,
+                    self.hinge,
                     &mut self.url,
                     &mut self.entries,
                     &self.covered,
@@ -1043,6 +1044,7 @@ where
     }
 }
 
+#[cfg(not(exact_core_no_std))]
 pub(super) fn is_secure_control(control: Option<&str>) -> bool {
     secure(control)
 }

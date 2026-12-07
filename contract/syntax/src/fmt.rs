@@ -6,8 +6,10 @@
 //! physical breaks remain, including comments and blank groups at file edges.
 
 use crate::{
-    parser::parse_tokens, spans::VisitSpans, Attr, File, Lexer, Node, Span, SyntaxError, Token,
-    TokenKind, TypeExpr,
+    cst::{CstChild, CstNode, SyntaxKind},
+    parser::{parse_cst_events, parse_tokens},
+    spans::VisitSpans,
+    Attr, File, Lexer, Node, Span, SyntaxError, Token, TokenKind, TypeExpr,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,15 +22,25 @@ pub fn format(src: &str) -> Result<String, SyntaxError> {
     format_checked(src, |_| Ok(()))
 }
 
+/// Format and rewrite legacy Contract spellings into canonical Option B syntax
+/// (`{ ... }` + `tag(...)` + `T?` + `:hover` + `&&`/`||`/`!` + `-> T`), verified
+/// fail-closed by [`semantic_eq`] (`LLP 1223.000` D5).
+pub fn format_canonical(src: &str) -> Result<String, SyntaxError> {
+    crate::fmt_canonical::format_canonical(src)
+}
+
 /// Format only after the caller accepts the parsed source.
 pub fn format_checked<E: From<SyntaxError>>(
     src: &str,
     check: impl FnOnce(&File) -> Result<(), E>,
 ) -> Result<String, E> {
-    let (file, tokens) = parse_tokens(src, Lexer::tokenize(src, 1).map_err(SyntaxError::from)?)?;
+    let tokens = Lexer::tokenize(src, 1).map_err(SyntaxError::from)?;
+    let (file, tokens) = parse_tokens(src, tokens)?;
     check(&file)?;
+    let (raw, events) = parse_cst_events(src);
+    let cst = crate::cst_build::build_cst(src, &raw, events);
     let lines: Vec<&str> = src.lines().collect();
-    let mut layout = Layout::new(&tokens, &lines);
+    let mut layout = Layout::new(&tokens, &lines, &cst);
     layout.file(&file);
     let out = layout.render();
     // Spacing must never turn subtraction into a hyphenated name, join
@@ -55,7 +67,7 @@ pub fn format_checked<E: From<SyntaxError>>(
     // begin `name=` would become a child. The tree, spans
     // aside, must be the one that was read.
     let (formatted_file, _) = parse_tokens(&out, after)?;
-    if erase_spans(file) != erase_spans(formatted_file) {
+    if !semantic_eq(file, formatted_file) {
         return Err(SyntaxError {
             id: "fmt-tree-change",
             message: "formatting would change the parsed program; source was not written".into(),
@@ -66,46 +78,139 @@ pub fn format_checked<E: From<SyntaxError>>(
     Ok(out)
 }
 
+/// Compare two parsed [`File`]s for semantic AST equality, ignoring purely positional
+/// span maps (`extents`, `names`, `sources`, `expressions`) and empty `VNextSyntax` bags
+/// (`LLP 1223.000` D5).
+pub fn semantic_eq(a: File, b: File) -> bool {
+    erase_spans(a) == erase_spans(b)
+}
+
 fn erase_spans(mut file: File) -> File {
+    file.names.extents.clear();
+    file.names.names.clear();
+    file.names.sources.clear();
+    file.names.expressions = Default::default();
+    if file
+        .names
+        .vnext()
+        .is_some_and(|v| *v == crate::ast::vnext::VNextSyntax::default())
+    {
+        file.names.clear_vnext();
+    }
     file.visit_spans(&mut |span| *span = Span::default());
     file
 }
 
-/// The conditional `:`s and the prefix operators, read from the tokens: every
-/// `?` opens a conditional, whose `:` is the next one at the same bracket
-/// depth; a `-` is prefix where no operand ends before it.
-fn operators(tokens: &[Token]) -> (BTreeSet<Span>, BTreeSet<Span>) {
-    let (mut colons, mut prefixes) = (BTreeSet::new(), BTreeSet::new());
-    let mut depth = 0usize;
-    let mut open: Vec<usize> = Vec::new();
+struct CstHints {
+    ternary_colons: BTreeSet<Span>,
+    optional_qs: BTreeSet<Span>,
+    paren_args_opens: BTreeSet<Span>,
+    attrs: BTreeSet<Span>,
+}
+
+fn collect_cst_hints(cst: &CstNode) -> CstHints {
+    let mut hints = CstHints {
+        ternary_colons: BTreeSet::new(),
+        optional_qs: BTreeSet::new(),
+        paren_args_opens: BTreeSet::new(),
+        attrs: BTreeSet::new(),
+    };
+    fn walk(node: &CstNode, hints: &mut CstHints) {
+        match node.kind {
+            SyntaxKind::TernaryExpr => {
+                // Find the direct `:` token at this ternary's own nesting level.
+                for child in &node.children {
+                    if let CstChild::Token(t) = child {
+                        if t.kind == SyntaxKind::Punct && t.text == ":" {
+                            hints.ternary_colons.insert(Span::at(
+                                t.line,
+                                t.col,
+                                t.col + (t.end - t.start) as u32,
+                                0,
+                            ));
+                        }
+                    }
+                }
+            }
+            SyntaxKind::OptionalType => {
+                if let Some(CstChild::Token(t)) = node.children.iter().rev().find(|c| {
+                    matches!(c, CstChild::Token(t) if t.kind == SyntaxKind::Punct && t.text == "?")
+                }) {
+                    hints.optional_qs.insert(Span::at(
+                        t.line,
+                        t.col,
+                        t.col + (t.end - t.start) as u32,
+                        0,
+                    ));
+                }
+            }
+            SyntaxKind::ParenArgs => {
+                if let Some(CstChild::Token(t)) = node.children.first() {
+                    if t.kind == SyntaxKind::Punct && t.text == "(" {
+                        hints.paren_args_opens.insert(Span::at(
+                            t.line,
+                            t.col,
+                            t.col + (t.end - t.start) as u32,
+                            0,
+                        ));
+                    }
+                }
+            }
+            SyntaxKind::Attr | SyntaxKind::StyleRow => {
+                // Record the identifier immediately preceding `=` inside an attr or style row.
+                let mut prev_ident: Option<Span> = None;
+                for child in &node.children {
+                    if let CstChild::Token(t) = child {
+                        match t.kind {
+                            SyntaxKind::Ident => {
+                                prev_ident = Some(Span::at(
+                                    t.line,
+                                    t.col,
+                                    t.col + (t.end - t.start) as u32,
+                                    0,
+                                ));
+                            }
+                            SyntaxKind::Punct if t.text == "=" => {
+                                if let Some(sp) = prev_ident.take() {
+                                    hints.attrs.insert(sp);
+                                }
+                                break;
+                            }
+                            SyntaxKind::Whitespace | SyntaxKind::Punct if t.text == "." => {}
+                            SyntaxKind::Whitespace => {}
+                            _ => break,
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        for child in &node.children {
+            if let CstChild::Node(n) = child {
+                walk(n, hints);
+            }
+        }
+    }
+    walk(cst, &mut hints);
+    hints
+}
+
+/// Prefix `-` / `!` operators read from the token stream (ternary `:`s come from the
+/// grammar-aware CST so `T?`, `??`, `?.`, and `?` holes never collide with ternaries).
+fn prefix_operators(tokens: &[Token]) -> BTreeSet<Span> {
+    let mut prefixes = BTreeSet::new();
     let mut previous: Option<&Token> = None;
     for t in tokens.iter().filter(|t| ordinary(t)) {
         match &t.kind {
-            TokenKind::Punct("(" | "[" | "{") => depth += 1,
-            TokenKind::Punct(")" | "]" | "}") => {
-                depth = depth.saturating_sub(1);
-                while open.last().is_some_and(|&d| d > depth) {
-                    open.pop();
-                }
-            }
-            TokenKind::Punct("?")
-                if depth > 0
-                    || previous.is_some_and(|p| {
-                        p.span.line == t.span.line && !matches!(p.kind, TokenKind::Str(_))
-                    }) =>
-            {
-                open.push(depth);
-            }
-            TokenKind::Punct(":") if open.last() == Some(&depth) => {
-                open.pop();
-                colons.insert(t.span);
-            }
             TokenKind::Punct("!") => {
                 prefixes.insert(t.span);
             }
             TokenKind::Punct("-") => {
                 let operand_ends = previous.is_some_and(|p| match &p.kind {
-                    TokenKind::Number(_) | TokenKind::Str(_) | TokenKind::Template(_) => true,
+                    TokenKind::Number(_)
+                    | TokenKind::Unit(..)
+                    | TokenKind::Str(_)
+                    | TokenKind::Template(_) => true,
                     TokenKind::Punct(p) => matches!(*p, ")" | "]" | "}"),
                     TokenKind::Ident(w) => !matches!(
                         w.as_str(),
@@ -119,6 +224,8 @@ fn operators(tokens: &[Token]) -> (BTreeSet<Span>, BTreeSet<Span>) {
                             | "match"
                             | "with"
                             | "return"
+                            | "expect"
+                            | "where"
                     ),
                     _ => false,
                 });
@@ -130,7 +237,7 @@ fn operators(tokens: &[Token]) -> (BTreeSet<Span>, BTreeSet<Span>) {
         }
         previous = Some(t);
     }
-    (colons, prefixes)
+    prefixes
 }
 
 fn ordinary(t: &Token) -> bool {
@@ -170,18 +277,35 @@ struct Layout<'a> {
     space_before_paren: BTreeSet<Span>,
     /// A prefix `-` or `!`, which stays against its operand: `-0.4`, `!done`.
     prefixes: BTreeSet<Span>,
+    /// Opening `(` spans that belong to touching `tag(...)` `ParenArgs` nodes.
+    paren_args_opens: BTreeSet<Span>,
     breaks: BTreeMap<Span, usize>,
 }
 
 impl<'a> Layout<'a> {
-    fn new(tokens: &'a [Token], lines: &'a [&'a str]) -> Self {
+    fn new(tokens: &'a [Token], lines: &'a [&'a str], cst: &CstNode) -> Self {
         let mut by_line = vec![Vec::new(); lines.len()];
         let mut indents = vec![0; lines.len()];
         let mut levels = vec![0; lines.len()];
         let mut depth: usize = 0;
         let mut brackets: usize = 0;
         let mut widths: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
-        let (ternary_colons, prefixes) = operators(tokens);
+        let hints = collect_cst_hints(cst);
+        let prefixes = prefix_operators(tokens);
+        let ternary_colons = hints.ternary_colons;
+        let mut attached = hints.optional_qs;
+        let paren_args_opens = hints.paren_args_opens;
+        let attributes = hints.attrs;
+        // Keep touching `100%` attached (never splitting into `100 %`, while `50 % 3` keeps spaces).
+        for pair in tokens.windows(2) {
+            if matches!(pair[0].kind, TokenKind::Number(_))
+                && pair[1].kind == TokenKind::Punct("%")
+                && pair[0].span.line == pair[1].span.line
+                && pair[0].span.end_col == pair[1].span.col
+            {
+                attached.insert(pair[1].span);
+            }
+        }
         for (i, t) in tokens.iter().enumerate() {
             match &t.kind {
                 TokenKind::Indent => depth += 1,
@@ -236,12 +360,13 @@ impl<'a> Layout<'a> {
             by_line,
             indents,
             levels,
-            attributes: BTreeSet::new(),
+            attributes,
             type_angles: BTreeSet::new(),
-            attached: BTreeSet::new(),
+            attached,
             ternary_colons,
             space_before_paren: BTreeSet::new(),
             prefixes,
+            paren_args_opens,
             breaks: BTreeMap::new(),
         }
     }
@@ -488,20 +613,28 @@ impl<'a> Layout<'a> {
     }
 
     fn ty(&mut self, ty: &TypeExpr) -> usize {
-        let start = self.position(ty.span()).unwrap();
+        let Some(start) = self.position(ty.span()) else {
+            return 0;
+        };
         match ty {
             TypeExpr::Named(..) => start + 1,
             TypeExpr::Enum(..) | TypeExpr::Id(..) => {
-                self.type_angles.insert(self.tokens[start + 1].span);
-                let end = (start + 2..self.tokens.len())
+                if let Some(open) = self.tokens.get(start + 1) {
+                    self.type_angles.insert(open.span);
+                }
+                let Some(end) = (start + 2..self.tokens.len())
                     .find(|&i| self.tokens[i].kind == TokenKind::Punct(">"))
-                    .unwrap();
+                else {
+                    return start + 1;
+                };
                 self.type_angles.insert(self.tokens[end].span);
                 end + 1
             }
             TypeExpr::List(inner, _) | TypeExpr::BoundedList(inner, _, _) => {
                 let end = self.ty(inner);
-                self.type_angles.insert(self.tokens[end].span);
+                if let Some(tok) = self.tokens.get(end) {
+                    self.type_angles.insert(tok.span);
+                }
                 end + if matches!(ty, TypeExpr::List(..)) {
                     2
                 } else {
@@ -511,36 +644,47 @@ impl<'a> Layout<'a> {
             TypeExpr::Option(inner, _) => {
                 let end = self.ty(inner);
                 if matches!(&self.tokens[start].kind, TokenKind::Ident(w) if w == "option") {
-                    self.type_angles.insert(self.tokens[start + 1].span);
-                    self.type_angles.insert(self.tokens[end].span);
+                    if let Some(tok) = self.tokens.get(start + 1) {
+                        self.type_angles.insert(tok.span);
+                    }
+                    if let Some(tok) = self.tokens.get(end) {
+                        self.type_angles.insert(tok.span);
+                    }
+                } else if let Some(tok) = self.tokens.get(end) {
+                    if tok.kind == TokenKind::Punct("?") {
+                        self.attached.insert(tok.span);
+                    }
                 }
                 end + 1
             }
             TypeExpr::Action(params, _) => {
                 let mut end = start + 1;
-                if matches!(
-                    self.tokens.get(end).map(|t| &t.kind),
-                    Some(TokenKind::Punct("("))
-                ) {
-                    end += 1;
-                    for p in params {
-                        end = self.ty(p);
+                if let Some(params) = params {
+                    if matches!(
+                        self.tokens.get(end).map(|t| &t.kind),
+                        Some(TokenKind::Punct("("))
+                    ) {
+                        end += 1;
+                        for p in params {
+                            end = self.ty(p);
+                            if matches!(
+                                self.tokens.get(end).map(|t| &t.kind),
+                                Some(TokenKind::Punct(","))
+                            ) {
+                                end += 1;
+                            }
+                        }
                         if matches!(
                             self.tokens.get(end).map(|t| &t.kind),
-                            Some(TokenKind::Punct(","))
+                            Some(TokenKind::Punct(")"))
                         ) {
                             end += 1;
                         }
                     }
-                    if matches!(
-                        self.tokens.get(end).map(|t| &t.kind),
-                        Some(TokenKind::Punct(")"))
-                    ) {
-                        end += 1;
-                    }
                 }
                 end
             }
+            TypeExpr::Infer(_) => start + 1,
         }
     }
 
@@ -561,7 +705,13 @@ impl<'a> Layout<'a> {
                         .position(*span)
                         .filter(|&i| text(&self.tokens[i], self.lines) == tag)
                     {
-                        self.space_before_paren.insert(self.tokens[i].span);
+                        let next_is_paren_args = self
+                            .tokens
+                            .get(i + 1)
+                            .is_some_and(|next| self.paren_args_opens.contains(&next.span));
+                        if !next_is_paren_args {
+                            self.space_before_paren.insert(self.tokens[i].span);
+                        }
                         let mut last_positional = positional.iter().map(|e| e.span()).max();
                         if tag == "button" {
                             if let Some(Node::Element {
@@ -590,7 +740,11 @@ impl<'a> Layout<'a> {
                                 a.name.starts_with(':') || block.is_some_and(|b| a.span.line >= b)
                             });
                         self.attributes.extend(parts.iter().map(|a| a.span));
-                        self.header(*span, &head, false, last_positional);
+                        if next_is_paren_args {
+                            self.paren_header(*span, &head);
+                        } else {
+                            self.header(*span, &head, false, last_positional);
+                        }
                     }
                     self.nodes(children);
                 }
@@ -617,9 +771,148 @@ impl<'a> Layout<'a> {
                     self.nodes(&some.1);
                     self.nodes(none);
                 }
-                Node::Children { .. } => {}
+                Node::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        self.nodes(&arm.body);
+                    }
+                }
+                Node::Let { body, .. }
+                | Node::WithStyle { body, .. }
+                | Node::Section { body, .. } => {
+                    self.nodes(body);
+                }
+                Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
             }
         }
+    }
+
+    /// Wrap Option B `tag(arg1, arg2, ...)` headers cleanly when their single-line form
+    /// exceeds [`WIDTH`]: breaks after `(`, packs arguments greedily up to [`WIDTH`] at
+    /// `indent + 1`, and aligns the closing `)` at `indent` so `) {` stays neat.
+    fn paren_header(&mut self, span: Span, attrs: &[Attr]) {
+        self.attributes.extend(attrs.iter().map(|a| a.span));
+        let Some(start) = self.position(span) else {
+            return;
+        };
+        let open_idx = start + 1;
+        if self.tokens.get(open_idx).map(|t| &t.kind) != Some(&TokenKind::Punct("(")) {
+            return;
+        }
+        let mut depth = 0usize;
+        let mut close_idx = None;
+        for (i, t) in self.tokens.iter().enumerate().skip(open_idx) {
+            match t.kind {
+                TokenKind::Punct("(") => depth += 1,
+                TokenKind::Punct(")") => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        close_idx = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(close_idx) = close_idx else {
+            return;
+        };
+        let indent = self.indents[span.line as usize - 1];
+        // Measure the whole header up through `)` plus trailing ` {` if present on the same line.
+        let mut measure_end = close_idx + 1;
+        if let Some(after) = self
+            .tokens
+            .get(close_idx + 1..)
+            .and_then(|s| s.iter().position(ordinary))
+        {
+            let next_tok = &self.tokens[close_idx + 1 + after];
+            if next_tok.kind == TokenKind::Punct("{")
+                && next_tok.span.line == self.tokens[close_idx].span.line
+            {
+                measure_end = close_idx + 1 + after + 1;
+            }
+        }
+        let mut one = String::new();
+        let mut previous = None;
+        for t in self.tokens[start..measure_end]
+            .iter()
+            .filter(|t| ordinary(t))
+        {
+            self.append(&mut one, previous, t);
+            previous = Some(t);
+        }
+        if indent * 2 + one.chars().count() <= WIDTH {
+            return;
+        }
+        // Split top-level comma-separated argument slices inside `(` .. `)`.
+        let mut slices: Vec<(usize, usize)> = Vec::new();
+        let mut d_paren = 0usize;
+        let mut d_brack = 0usize;
+        let mut d_brace = 0usize;
+        let mut seg_start: Option<usize> = None;
+        for i in open_idx + 1..close_idx {
+            let t = &self.tokens[i];
+            if !ordinary(t) {
+                continue;
+            }
+            if seg_start.is_none() {
+                seg_start = Some(i);
+            }
+            match t.kind {
+                TokenKind::Punct("(") => d_paren += 1,
+                TokenKind::Punct(")") => d_paren = d_paren.saturating_sub(1),
+                TokenKind::Punct("[") => d_brack += 1,
+                TokenKind::Punct("]") => d_brack = d_brack.saturating_sub(1),
+                TokenKind::Punct("{") => d_brace += 1,
+                TokenKind::Punct("}") => d_brace = d_brace.saturating_sub(1),
+                TokenKind::Punct(",") if d_paren == 0 && d_brack == 0 && d_brace == 0 => {
+                    if let Some(s) = seg_start.take() {
+                        slices.push((s, i + 1));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(s) = seg_start {
+            slices.push((s, close_idx));
+        }
+        if slices.is_empty() {
+            return;
+        }
+        // Always break after `(` onto `indent + 1`, then greedily pack subsequent arguments
+        // up to `WIDTH`, respecting any existing physical newlines between arguments.
+        let inner_indent = indent + 1;
+        let mut cur_col = inner_indent * 2;
+        let mut prev_line: Option<u32> = None;
+        for (idx, &(s, e)) in slices.iter().enumerate() {
+            let first_tok = &self.tokens[s];
+            let last_tok = self.tokens[s..e]
+                .iter()
+                .rev()
+                .find(|t| ordinary(t))
+                .unwrap_or(first_tok);
+            let mut seg = String::new();
+            let mut prev = None;
+            for t in self.tokens[s..e].iter().filter(|t| ordinary(t)) {
+                self.append(&mut seg, prev, t);
+                prev = Some(t);
+            }
+            let seg_width = seg.chars().count();
+            if idx == 0 {
+                self.breaks.insert(first_tok.span, inner_indent);
+                cur_col = inner_indent * 2 + seg_width;
+            } else if prev_line.is_some_and(|pl| first_tok.span.line > pl) {
+                // Already starts a new physical line; keep its indentation at `inner_indent`.
+                self.breaks.insert(first_tok.span, inner_indent);
+                cur_col = inner_indent * 2 + seg_width;
+            } else if cur_col + 1 + seg_width > WIDTH {
+                self.breaks.insert(first_tok.span, inner_indent);
+                cur_col = inner_indent * 2 + seg_width;
+            } else {
+                cur_col += 1 + seg_width;
+            }
+            prev_line = Some(last_tok.span.line);
+        }
+        self.breaks.insert(self.tokens[close_idx].span, indent);
     }
 
     fn header(
@@ -715,38 +1008,50 @@ impl<'a> Layout<'a> {
                     .position(previous.span)
                     .and_then(|i| self.tokens[..i].iter().rfind(|t| ordinary(t)))
                     .is_some_and(|t| self.attributes.contains(&t.span));
+            let after_at_media = a == "media"
+                && self
+                    .position(previous.span)
+                    .and_then(|i| i.checked_sub(1))
+                    .is_some_and(|i| self.tokens[i].kind == TokenKind::Punct("@"));
             let tight = attr_equals
                 || after_attr_equals
                 || self.type_angles.contains(&token.span)
                 || self.attached.contains(&token.span)
                 || (a == "<" && self.type_angles.contains(&previous.span))
-                || matches!(b, ")" | "]" | ",")
-                || matches!(a, "(" | "[")
+                || matches!(b, ")" | "]" | "," | ";")
+                || matches!(a, "(" | "[" | "::" | "@" | "?." | "..")
+                || matches!(b, "?." | "..")
+                || (a == "&" && b == ":")
                 || (self.prefixes.contains(&previous.span) && !(a == "-" && b == "-"))
                 || a == "."
                 || (b == "." && !matches!(previous.kind, TokenKind::Number(_)))
                 || (b == "("
-                    && matches!(previous.kind, TokenKind::Ident(_))
-                    && !self.space_before_paren.contains(&previous.span)
-                    && !matches!(
-                        a,
-                        "when" | "if" | "for" | "match" | "not" | "and" | "or" | "in" | "with"
-                    ))
+                    && !after_at_media
+                    && (self.paren_args_opens.contains(&token.span)
+                        || (matches!(previous.kind, TokenKind::Ident(_))
+                            && !self.space_before_paren.contains(&previous.span)
+                            && !matches!(
+                                a,
+                                "when" | "if" | "for" | "match" | "not" | "and" | "or" | "in"
+                                    | "with" | "else" | "return"
+                            ))))
                 || (b == ":" && !self.ternary_colons.contains(&token.span))
-                // A part's name against its `::` (`::placeholder`, parts.rs).
-                || (a == ":"
-                    && self
-                        .position(previous.span)
-                        .and_then(|i| i.checked_sub(1))
-                        .is_some_and(|i| self.tokens[i].kind == TokenKind::Punct(":")))
-                // A state part's name against its `:` at the start of its
-                // line (`:disabled`, states.rs).
+                // A state part's name against its `:` at the start of its line (`:disabled`,
+                // states.rs) or after `&` (`&:hover`).
                 || (a == ":"
                     && !self.ternary_colons.contains(&previous.span)
-                    && self.lines.get(previous.span.line as usize - 1).is_some_and(|l| {
-                        let content = line_content(previous.span.line as usize - 1, l);
-                        l.len() - content.trim_start().len() + 1 == previous.span.col as usize
-                    }));
+                    && (self
+                        .position(previous.span)
+                        .and_then(|i| i.checked_sub(1))
+                        .is_some_and(|i| self.tokens[i].kind == TokenKind::Punct("&"))
+                        || self
+                            .lines
+                            .get(previous.span.line as usize - 1)
+                            .is_some_and(|l| {
+                                let content = line_content(previous.span.line as usize - 1, l);
+                                l.len() - content.trim_start().len() + 1
+                                    == previous.span.col as usize
+                            })));
             if !tight {
                 out.push(' ');
             }

@@ -663,19 +663,26 @@ impl Lowerer<'_> {
             message,
             span,
         };
+        let mut rm_ternary: Option<(&Expr, &Expr, Span)> = None;
         let base: Vec<Animation> = match short {
             Some(s) if literal(&s.value) => Animations::parse(&text(&s.value))
                 .map_err(|e| bad(s.span, format!("`animation`: {e}")))?
                 .0,
-            Some(s) => {
-                return Err(bad(
-                    s.span,
-                    "a computed `animation` cannot be combined with longhands: write every part as a longhand".into(),
-                ))
-            }
+            Some(s) => match &s.value {
+                Expr::Ternary(cond, yes, no, sp) if matches!(no.as_ref(), Expr::None(_)) => {
+                    rm_ternary = Some((cond.as_ref(), yes.as_ref(), *sp));
+                    Vec::new()
+                }
+                _ => {
+                    return Err(bad(
+                        s.span,
+                        "a computed `animation` cannot be combined with longhands: write every part as a longhand".into(),
+                    ))
+                }
+            },
             None => Vec::new(),
         };
-        let value = if short.is_none_or(|s| literal(&s.value))
+        let value = if (short.is_none_or(|s| literal(&s.value)) || rm_ternary.is_some())
             && longs.iter().all(|a| literal(&a.value))
         {
             let mut list = base;
@@ -729,6 +736,15 @@ impl Lowerer<'_> {
                 }
             }
             Expr::Template(parts, first.span)
+        };
+        let value = match rm_ternary {
+            Some((cond, yes, sp)) => Expr::Ternary(
+                Box::new(cond.clone()),
+                Box::new(yes.clone()),
+                Box::new(value),
+                sp,
+            ),
+            None => value,
         };
         let mut out: Vec<Attr> = attrs
             .iter()
@@ -1449,6 +1465,16 @@ fn plain_svg(
                 && plain_svg(then, arm_owners)
                 && plain_svg(otherwise, arm_owners)
         }
-        Node::Each { .. } | Node::Match { .. } | Node::Use { .. } | Node::Children { .. } => false,
+        Node::Each { .. }
+        | Node::Match { .. }
+        | Node::MatchArms { .. }
+        | Node::Let { .. }
+        | Node::WithStyle { .. }
+        | Node::Section { .. }
+        | Node::Slot { .. }
+        | Node::Empty(_)
+        | Node::Hole(_)
+        | Node::Use { .. }
+        | Node::Children { .. } => false,
     })
 }

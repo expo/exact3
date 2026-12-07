@@ -9,6 +9,96 @@ use contract_syntax::{Attr, Expr, Node, Span};
 use exact_kernel::StyleId;
 
 impl Lowerer<'_> {
+    /// Validate and index every non-parameterized `style` declaration in `file`.
+    pub(crate) fn declare_styles(&mut self, file: &contract_syntax::File) {
+        for s in &file.styles {
+            if !s.params.is_empty() {
+                continue;
+            }
+            for a in &s.attrs {
+                // A state part's row is checked as the row it is; `:active`
+                // targets resolve directly, and which rows a state takes is the
+                // fold's (`states`, LLP 1121 D8).
+                let target = if a.name == crate::states::PRESS_OPACITY_TO {
+                    None
+                } else {
+                    tags::attr_valued(&a.name, &a.value).or_else(|| {
+                        state_of(&a.name)
+                            .filter(|(_, row)| *row != crate::states::PRESS_OPACITY_TO)
+                            .and_then(|(_, row)| tags::attr_valued(row, &a.value))
+                    })
+                };
+                let hidden_press_opacity = state_of(&a.name)
+                    .map_or(a.name.as_str(), |(_, row)| row)
+                    == crate::states::PRESS_OPACITY_TO;
+                match target {
+                    Some(
+                        tags::AttrTarget::Styles(_)
+                        | tags::AttrTarget::Flex
+                        | tags::AttrTarget::Shorthand,
+                    ) => {}
+                    Some(tags::AttrTarget::Prop(p)) if p.styleable() => {} // LLP 1069.011 D12, 1081 Q3
+                    // A list's projection, chosen when the view compiles from its class's rows
+                    // with its own; `grouped::style` keeps it to a `list` after the expansion.
+                    Some(tags::AttrTarget::Prop(exact_kernel::PropId::ListStyle)) => {}
+                    Some(_) => self.errors.push(LowerError {
+                        id: "lower-style-attr",
+                        message: format!(
+                            "`{}` cannot be in `style {}`: a style holds style rows and styleable props (`backgroundMaterial`, `glassGroup`, `buttonStyle`, a list's `listStyle`) only — no `testId`, no handlers, no other props",
+                            a.name, s.name
+                        ),
+                        span: a.span,
+                    }),
+                    None => {
+                        let hint = hidden_press_opacity
+                            .then(|| {
+                                "; the press's opacity is `opacity` in an `:active` part (LLP 1121 D8)"
+                                    .to_string()
+                            })
+                            .or_else(|| crate::fields::placeholder_hint(&a.name))
+                            .or_else(|| crate::lint::css_hint(&a.name))
+                            .or_else(|| {
+                                tags::renamed(&a.name).map(|n| {
+                                    if n.starts_with(":active ") {
+                                        crate::lint::active_migration_hint(&a.name, n)
+                                    } else {
+                                        format!("; `{}` is spelled `{n}` here", a.name)
+                                    }
+                                })
+                            })
+                            .or_else(|| {
+                                tags::similar_attr(&a.name, true)
+                                    .map(|n| format!("; did you mean `{n}`?"))
+                            })
+                            .unwrap_or_default();
+                        self.errors.push(LowerError {
+                            id: "lower-unknown-attr",
+                            message: format!("`style {}` has no attribute `{}`{hint}", s.name, a.name),
+                            span: a.span,
+                        });
+                    }
+                }
+            }
+            let capture = self
+                .sites
+                .as_ref()
+                .is_some_and(|sites| sites.capture_omissions);
+            let (kept, omitted) = self.partition_inherited(&s.attrs, capture);
+            if omitted.is_empty() {
+                self.omitted_styles.remove(&s.name);
+            } else {
+                self.omitted_styles.insert(s.name.clone(), omitted);
+            }
+            if self.styles.insert(s.name.clone(), kept).is_some() {
+                self.errors.push(LowerError {
+                    id: "lower-style-duplicate",
+                    message: format!("`style {}` is declared twice", s.name),
+                    span: s.span,
+                });
+            }
+        }
+    }
+
     /// A node's class rows as attributes ([`rows`]), from this file's
     /// styles, as a node that takes no row unwritten has them.
     pub(crate) fn class_rows(

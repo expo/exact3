@@ -221,8 +221,20 @@ impl<'a> App<'a> {
                 }
                 // A route's screens are walked; a row's swap is the row's.
                 Node::Each { list, body, .. } if route_stack(list) => self.walk(body, true, out),
-                Node::Each { .. } | Node::Children { .. } => {}
-                Node::Use { children, .. } => self.walk(children, routed, out),
+                Node::Each { .. }
+                | Node::Children { .. }
+                | Node::Empty(_)
+                | Node::Hole(_)
+                | Node::Slot { .. } => {}
+                Node::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        self.walk(&arm.body, routed, out);
+                    }
+                }
+                Node::Use { children, .. }
+                | Node::Let { body: children, .. }
+                | Node::WithStyle { body: children, .. }
+                | Node::Section { body: children, .. } => self.walk(children, routed, out),
             }
         }
     }
@@ -538,6 +550,11 @@ fn assigned(body: &[Stmt], out: &mut BTreeSet<String>) {
             Stmt::Match { some, none, .. } => {
                 assigned(&some.1, out);
                 assigned(none, out);
+            }
+            Stmt::MatchArms { arms, .. } => {
+                for arm in arms {
+                    assigned(&arm.body, out);
+                }
             }
             Stmt::Call { body, .. } => assigned(body, out),
             Stmt::Let { .. } | Stmt::Command { .. } | Stmt::Send { .. } | Stmt::Refresh { .. } => {}

@@ -158,6 +158,46 @@ impl<'a> Walk<'a> {
                     merge(written, other);
                     guard.retain(|f| a.contains(f) && b.contains(f));
                 }
+                Stmt::MatchArms {
+                    subject,
+                    outcome,
+                    arms,
+                    ..
+                } => {
+                    self.reads(subject, guard, written, bound, None, &[], None);
+                    if let Some(o) = outcome {
+                        if let Some(g) = &o.gate {
+                            self.reads(g, guard, written, bound, None, &[], None);
+                        }
+                    }
+                    let base_written = written.clone();
+                    let mut common_guard = guard.clone();
+                    for (idx, arm) in arms.iter().enumerate() {
+                        let mut arm_guard = guard.clone();
+                        let mut arm_written = if idx == 0 {
+                            std::mem::take(written)
+                        } else {
+                            base_written.clone()
+                        };
+                        let bd = bound.len();
+                        let bnd = self.binders.len();
+                        for b in arm.pattern.bindings().iter().filter(|b| b.as_str() != "_") {
+                            self.binders.push((b.as_str(), arm.span));
+                            bound.push(b.as_str());
+                        }
+                        self.block(&arm.body, &mut arm_guard, &mut arm_written, bound);
+                        bound.truncate(bd);
+                        self.binders.truncate(bnd);
+                        if idx == 0 {
+                            *written = arm_written;
+                            common_guard = arm_guard;
+                        } else {
+                            merge(written, arm_written);
+                            common_guard.retain(|f| arm_guard.contains(f));
+                        }
+                    }
+                    *guard = common_guard;
+                }
             }
         }
         bound.truncate(depth);
@@ -366,6 +406,22 @@ fn provenance(file: &File) -> (BTreeMap<Span, String>, BTreeMap<(Span, Span), Sp
                     block(&some.1, c, uses);
                     block(none, c, uses);
                 }
+                Stmt::MatchArms {
+                    subject,
+                    outcome,
+                    arms,
+                    ..
+                } => {
+                    expr(subject, s.span(), c, uses);
+                    if let Some(o) = outcome {
+                        if let Some(g) = &o.gate {
+                            expr(g, s.span(), c, uses);
+                        }
+                    }
+                    for arm in arms {
+                        block(&arm.body, c, uses);
+                    }
+                }
                 Stmt::Call { body, .. } => block(body, c, uses),
                 Stmt::Refresh { .. } => {}
             }
@@ -418,6 +474,17 @@ fn later_read(stmts: &[Stmt], assigned: &mut bool) -> bool {
                 found |= later_read(&some.1, assigned);
                 found |= later_read(none, &mut other);
                 *assigned |= other;
+            }
+            Stmt::MatchArms { arms, .. } => {
+                found |= *assigned;
+                let base = *assigned;
+                let mut any_assigned = base;
+                for arm in arms {
+                    let mut arm_assigned = base;
+                    found |= later_read(&arm.body, &mut arm_assigned);
+                    any_assigned |= arm_assigned;
+                }
+                *assigned = any_assigned;
             }
             Stmt::Call { body, .. } => found |= later_read(body, assigned),
             Stmt::Refresh { .. } => {}

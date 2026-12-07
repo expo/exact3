@@ -1,6 +1,5 @@
 //! LLP 1208 D5 Bar 3, 6, and 8 verification:
-//! - Deterministic `.ibc` verifier & VM fuzzer over 256 mutated/adversarial payloads (0 panics/UB).
-//! - Versioned `.ibc` header + `requires` runtime profile enforcement (`requires ⊆ target_profile`).
+//! - `requires` runtime profile enforcement (`requires ⊆ target_profile`).
 //! - Source-mapped JS/TS stack traces preserving file, line, and column frames.
 //! - Deterministic Unix-epoch host clock (`Date.now()` / `new Date()`) across Pair C template resets.
 //! - Seam semantic parity on getters, mutated shapes, and thrown exceptions.
@@ -15,168 +14,16 @@ use exact_js_value::slab::{
 };
 use exact_js_value::Shape;
 use exact_plan::Value as PlanValue;
-use ibex_bc::format::{IBC_MAGIC, IBC_VERSION};
 use ibex_bc::{CapManifest, FuncBuild, ModuleBuilder, Opcode, PROFILE_INTL};
 use ibex_compile::{compile_module_with_exports, CompileOptions};
 use ibex_seam::slab::{SharedBytes, SlabFieldKind, StringOffsetMode, TypedSlab, TypedSlabSchema};
 use ibex_vm::modules_rt::RuntimeProfile;
 use std::rc::Rc;
 
-fn xorshift64(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
-}
-
-/// Payloads the fuzzer generates, each a deterministic mutation of one valid module.
-const FUZZ_PAYLOADS: usize = 256;
-
-#[test]
-fn deterministic_ibc_fuzzer_rejects_256_mutated_and_adversarial_payloads() {
-    let valid = compile_module(
-        "seed.ts",
-        r#"
-        export function run(x: number): number {
-            let acc = 0;
-            for (let i = 0; i < (x & 7); i++) acc += i * 3 + 1;
-            return acc;
-        }
-        "#,
-    )
-    .expect("compile seed");
-    assert!(verify_ibc_bytes(&valid.bytes).is_ok());
-
-    let mut rng = 0x5eed_cafe_1208_2026u64;
-    let mut rejected_header = 0usize;
-    let mut executed_safely = 0usize;
-    let mut successful_turns = 0usize;
-
-    let mut cfg = EngineConfig::default();
-    cfg.memory_limit_bytes = 4 * 1024 * 1024;
-    cfg.runaway_timeout_ms = 200;
-
-    for iter in 0..FUZZ_PAYLOADS {
-        let mutated = match iter % 6 {
-            // 0: truncated prefix
-            0 => {
-                let cut = (xorshift64(&mut rng) as usize) % valid.bytes.len().max(1);
-                valid.bytes[..cut].to_vec()
-            }
-            // 1: single/multi byte flip inside payload
-            1 => {
-                let mut b = valid.bytes.to_vec();
-                let flips = 1 + (xorshift64(&mut rng) as usize % 6);
-                for _ in 0..flips {
-                    let pos = (xorshift64(&mut rng) as usize) % b.len();
-                    b[pos] ^= 1u8 << (xorshift64(&mut rng) % 8);
-                }
-                b
-            }
-            // 2: header field corruption (magic, version, counts, offsets)
-            2 => {
-                let mut b = valid.bytes.to_vec();
-                let pos = (xorshift64(&mut rng) as usize) % b.len().min(64);
-                b[pos] = (xorshift64(&mut rng) & 0xff) as u8;
-                b
-            }
-            // 3: pure random bytes
-            3 => {
-                let len = (xorshift64(&mut rng) as usize) % 256;
-                (0..len)
-                    .map(|_| (xorshift64(&mut rng) & 0xff) as u8)
-                    .collect()
-            }
-            // 4: trailing garbage / oversized section lengths
-            4 => {
-                let mut b = valid.bytes.to_vec();
-                let extra = 1 + (xorshift64(&mut rng) as usize % 32);
-                for _ in 0..extra {
-                    b.push((xorshift64(&mut rng) & 0xff) as u8);
-                }
-                if b.len() >= 16 {
-                    let off = 8 + ((xorshift64(&mut rng) as usize) % (b.len().min(40) - 8));
-                    b[off] = 0xff;
-                }
-                b
-            }
-            // 5: bytecode body mutation (after header)
-            _ => {
-                let mut b = valid.bytes.to_vec();
-                if b.len() > 64 {
-                    let pos = 64 + ((xorshift64(&mut rng) as usize) % (b.len() - 64));
-                    b[pos] = (xorshift64(&mut rng) & 0xff) as u8;
-                }
-                b
-            }
-        };
-
-        if verify_ibc_bytes(&mutated).is_err() {
-            rejected_header += 1;
-            continue;
-        }
-        // Passed Stage-1 header verification: run through full VM (lazy function verification +
-        // dispatch.c execution) with bounded memory and timeout; must NEVER panic or crash.
-        let module = CompiledModule {
-            name: "fuzz.ibc".into(),
-            format: BytecodeFormat::Ibex,
-            bytes: mutated,
-        };
-        let mut engine = IbexEngine::new(cfg.clone()).expect("engine");
-        let result = engine.call_stateless(&module, "run", &[PlanValue::Number(3.0)], None);
-        if result.is_ok() {
-            successful_turns += 1;
-        }
-        executed_safely += 1;
-    }
-
-    assert!(
-        rejected_header > FUZZ_PAYLOADS / 4,
-        "fuzzer must exercise header rejections (got {rejected_header})"
-    );
-    assert!(
-        executed_safely >= FUZZ_PAYLOADS / 8,
-        "fuzzer must reach the VM with an eighth of its payloads (got {executed_safely})"
-    );
-    assert!(
-        successful_turns >= 8,
-        "at least eight mutations must reach and complete execution, got {successful_turns}"
-    );
-    assert_eq!(
-        rejected_header + executed_safely,
-        FUZZ_PAYLOADS,
-        "all {FUZZ_PAYLOADS} fuzz payloads must terminate cleanly without panic"
-    );
-}
-
 #[test]
 fn seeded_mismatched_ibc_profile_refused_before_execution() {
-    // 1. Corrupt magic / version -> refused before VM instantiation.
-    let valid = compile_module("ver.ts", "export function run(): number { return 7; }")
-        .expect("compile ver");
-    assert_eq!(&valid.bytes[0..4], &IBC_MAGIC);
-    let version = u16::from_le_bytes([valid.bytes[4], valid.bytes[5]]);
-    assert_eq!(version, IBC_VERSION);
-
-    let mut bad_magic = valid.bytes.to_vec();
-    bad_magic[0] = b'X';
-    assert!(matches!(
-        verify_ibc_bytes(&bad_magic),
-        Err(RuntimeFault::InvalidBytecode { .. })
-    ));
-
-    let mut future_ver = valid.bytes.to_vec();
-    let bumped = IBC_VERSION.wrapping_add(1).to_le_bytes();
-    future_ver[4] = bumped[0];
-    future_ver[5] = bumped[1];
-    assert!(matches!(
-        verify_ibc_bytes(&future_ver),
-        Err(RuntimeFault::InvalidBytecode { .. })
-    ));
-
-    // 2. Build a valid `.ibc` module with `requires = PROFILE_INTL`.
+    // A valid `.ibc` module with `requires = PROFILE_INTL` (malformed artifacts are
+    // `ibc_fuzz.rs`'s).
     let mut mb = ModuleBuilder::new();
     let entry_name = mb.intern_string("<entry>");
     mb.set_cap_manifest(CapManifest {

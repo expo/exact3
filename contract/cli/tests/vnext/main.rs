@@ -3,12 +3,16 @@
 //! Each test matches one property in `llp/1218.000-contract-vnext-ergonomics-and-safety.rfc.md`
 //! and executes compiled plans on `exact-runner` after binary Plan encode/decode round-trips.
 
+mod llp1223_001;
+mod llp1223_002;
+mod llp1223_003;
+
 use exact_kernel::{Kernel, PropId};
 use exact_plan::{Plan, Value};
-use exact_runner::{DataError, DataSource, FailureKind, Outcome, Response, Runner};
+use exact_runner::{DataError, DataSource, Event, FailureKind, Outcome, Response, Runner};
 use std::path::Path;
 
-struct EmptySource;
+pub(crate) struct EmptySource;
 
 impl DataSource for EmptySource {
     fn query(&mut self, source: &str, _args: &[Value]) -> Result<Value, DataError> {
@@ -18,7 +22,7 @@ impl DataSource for EmptySource {
     }
 }
 
-fn boot<S: DataSource>(src: &str, source: S) -> (Plan, Runner<S>) {
+pub(crate) fn boot<S: DataSource>(src: &str, source: S) -> (Plan, Runner<S>) {
     let plan = contract::compile(src).unwrap_or_else(|e| panic!("compile failed: {e}\n{src}"));
     let decoded = Plan::decode(&plan.encode()).expect("plan round-trip");
     let runner = Runner::boot(
@@ -32,7 +36,13 @@ fn boot<S: DataSource>(src: &str, source: S) -> (Plan, Runner<S>) {
     (plan, runner)
 }
 
-fn text_of<S: DataSource>(r: &Runner<S>, test_id: &str) -> String {
+pub(crate) fn view_id<S: DataSource>(r: &Runner<S>, test_id: &str) -> exact_kernel::ViewId {
+    let keys = r.kernel().find_by_test_id(test_id);
+    assert!(!keys.is_empty(), "missing testId `{test_id}`");
+    r.kernel().node_by_key(keys[0]).unwrap().id
+}
+
+pub(crate) fn text_of<S: DataSource>(r: &Runner<S>, test_id: &str) -> String {
     let keys = r.kernel().find_by_test_id(test_id);
     assert!(!keys.is_empty(), "missing testId `{test_id}`");
     let node = r.kernel().node_by_key(keys[0]).unwrap();
@@ -82,7 +92,7 @@ component DirectionalPanel
   in title: string
   in prefix: string = "Item"
   event onSelect(id: string)
-  out heading: string = `${prefix}: ${title}`
+  derive heading = `${prefix}: ${title}`
   view
     column
       text heading testId="dir-heading"
@@ -563,7 +573,20 @@ api notesApi
   source list() -> Note[]
     get "/notes"
 
+routes nav
+  home "/" HomeScreen
+
 component App
+  action goHome
+    nav = push(nav, path("home"))
+  view
+    column(testId="shell")
+      outlet nav
+      row(role="tablist", testId="root-tabs")
+        button(role="tab", press=goHome)
+          text("Home")
+
+component HomeScreen
   state active = true
   state catalog = [
     Item(id="1", title="Kettle", price=40, inStock=true),
@@ -638,7 +661,8 @@ component App
     );
 
     // Verify toggling dynamic parameterized `style` updates cleanly without errors.
-    r.act("toggle", vec![]).unwrap();
+    let btn_id = view_id(&r, "chip-btn");
+    r.dispatch(btn_id, Event::Press).unwrap();
     assert_eq!(text_of(&r, "api-count"), "2");
 
     // Verify `api notesApi` lowered into standard HTTP source table entry in `Plan`.
@@ -876,5 +900,121 @@ fn collect_contract_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
             // Skip test-only `.test.contract` files if any fail standalone parse? No — CST parses ALL!
             out.push(path);
         }
+    }
+}
+
+/// Property `1223.000/grammar-aware-lossless-cst` (D4):
+/// Parser-driven `Option<CstSink>` produces grammar-aware green CST nodes with
+/// byte-exact `parse_cst(src).text() == src` across `apps/**/*.contract` and
+/// malformed inputs, while `parse()` succeeds cleanly with zero CST overhead.
+#[test]
+fn llp1223_grammar_aware_lossless_cst() {
+    use contract_syntax::{CstChild, CstNode, SyntaxKind};
+
+    fn collect_kinds(node: &CstNode, out: &mut std::collections::HashSet<SyntaxKind>) {
+        out.insert(node.kind);
+        for child in &node.children {
+            match child {
+                CstChild::Node(n) => collect_kinds(n, out),
+                CstChild::Token(t) => {
+                    out.insert(t.kind);
+                }
+            }
+        }
+    }
+
+    let rich = r##"
+app Demo uses [http("https://api.example")]
+
+style Card {
+  padding=16px
+  :hover { opacity=0.9 }
+  @media (prefers-reduced-motion: reduce) { transition="none" }
+}
+
+api demoApi {
+  url "https://api.example"
+  source items() -> string[] {
+    get "/items"
+  }
+}
+
+component Demo(title: string? = none) {
+  state x = 1
+  fragment badge(label: string) {
+    text(label, font-size=14px)
+  }
+  chrome {
+    title = "Demo"
+  }
+  view {
+    column(gap=8px) {
+      /- text("disabled", color="#FF0000")
+      text(title ?? (x == 1 ? "one" : "many"))
+      text(?)
+    }
+  }
+}
+
+assert 1 === 1
+
+preview "Demo" (width=390) {
+  Demo()
+}
+"##;
+
+    let cst = contract_syntax::parse_cst(rich);
+    assert_eq!(cst.text(), rich, "rich vNext CST must be byte-exact");
+    let mut kinds = std::collections::HashSet::new();
+    collect_kinds(&cst, &mut kinds);
+    for expected in [
+        SyntaxKind::AppDecl,
+        SyntaxKind::StyleDecl,
+        SyntaxKind::StateBlock,
+        SyntaxKind::MediaBlock,
+        SyntaxKind::ApiDecl,
+        SyntaxKind::ComponentDecl,
+        SyntaxKind::OptionalType,
+        SyntaxKind::FragmentDecl,
+        SyntaxKind::ChromeBlock,
+        SyntaxKind::BraceBlock,
+        SyntaxKind::ElementNode,
+        SyntaxKind::ParenArgs,
+        SyntaxKind::SlashdashItem,
+        SyntaxKind::TernaryExpr,
+        SyntaxKind::HoleExpr,
+        SyntaxKind::AssertDecl,
+        SyntaxKind::PreviewDecl,
+    ] {
+        assert!(
+            kinds.contains(&expected),
+            "missing grammar-aware CST node kind {expected:?} in {kinds:?}"
+        );
+    }
+
+    // Malformed / incomplete inputs must still round-trip every byte losslessly.
+    for broken in [
+        "component Unclosed {\n  view {\n    text(\"oops\n",
+        "style Bad {\n  @@invalid$$$\n  padding=12px\n",
+        "api Half {\n  source x( -> \n",
+        "   \u{FEFF}component LeadingSpace\n\t// comment without newline",
+    ] {
+        let broken_cst = contract_syntax::parse_cst(broken);
+        assert_eq!(
+            broken_cst.text(),
+            broken,
+            "malformed input CST round-trip mismatch for {broken:?}"
+        );
+    }
+
+    // Corpus-wide lossless CST + grammar-node sanity across all `apps/**/*.contract`.
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    collect_contract_files(&repo_root.join("apps"), &mut files);
+    assert!(files.len() >= 10);
+    for path in &files {
+        let text = std::fs::read_to_string(path).unwrap();
+        let tree = contract_syntax::parse_cst(&text);
+        assert_eq!(tree.text(), text, "CST mismatch on {}", path.display());
     }
 }

@@ -108,7 +108,14 @@ enum SubArenaUndo {
         usage: SlotUsage,
         quarantined_epoch: Option<u64>,
     },
+    QuotaChanged {
+        arena: SubArenaId,
+        prev_quota: SubArenaQuota,
+    },
 }
+
+/// Maximum retained poison-pill entries per session before pruning blessed records (`LLP 1222.000`).
+pub const MAX_POISON_ENTRIES: usize = 1_024;
 
 /// Session-side table enforcing `SubArenaId` isolation, live-byte quotas, transactional
 /// rollback, ack-quarantine reclamation, and write-ahead poison-pill quarantine.
@@ -148,6 +155,27 @@ impl SubArenaTable {
         Ok(())
     }
 
+    /// Update the quota for an already-registered sub-arena on remount (`LLP 1222.000`).
+    /// Refuses cross-profile updates and refuses tightening below current live usage.
+    pub fn update_quota(
+        &mut self,
+        id: SubArenaId,
+        expected_profile: SubArenaProfile,
+        quota: SubArenaQuota,
+    ) -> Result<(), CoreFault> {
+        let Some(entry) = self.arenas.get_mut(&id) else {
+            return Err(CoreFault::StaleScope);
+        };
+        if entry.profile != expected_profile {
+            return Err(CoreFault::StaleScope);
+        }
+        if entry.live_slots > quota.max_slots || entry.bytes_used > quota.max_bytes {
+            return Err(CoreFault::BudgetExceeded);
+        }
+        entry.quota = quota;
+        Ok(())
+    }
+
     /// Remove an empty arena entry while preserving any unacknowledged quarantine
     /// tuples for accurate `aggregate_sandboxed_slots` debit on `advance_ack`.
     pub fn unregister(&mut self, id: SubArenaId) -> Result<(), CoreFault> {
@@ -183,6 +211,25 @@ impl SubArenaTable {
         self.aggregate_sandboxed_slots
     }
 
+    fn ensure_poison_capacity(&mut self, key: (u64, u64)) {
+        if self.poison.contains_key(&key) || self.poison.len() < MAX_POISON_ENTRIES {
+            return;
+        }
+        self.poison
+            .retain(|_, st| st.quarantined || st.unblessed_attempts > 0);
+        if self.poison.len() < MAX_POISON_ENTRIES {
+            return;
+        }
+        if let Some(evict_key) = self
+            .poison
+            .iter()
+            .find_map(|(&k, st)| (!st.quarantined).then_some(k))
+            .or_else(|| self.poison.keys().next().copied())
+        {
+            self.poison.remove(&evict_key);
+        }
+    }
+
     /// Write-ahead attempt mark persisted before decode/mount (`LLP 1210.000` D2.3).
     /// Returns `Err(CoreFault::StaleScope)` if already quarantined.
     pub fn begin_widget_attempt(
@@ -190,6 +237,7 @@ impl SubArenaTable {
         message_id: u64,
         widget_hash: u64,
     ) -> Result<PoisonState, CoreFault> {
+        self.ensure_poison_capacity((message_id, widget_hash));
         let entry = self.poison.entry((message_id, widget_hash)).or_default();
         if entry.quarantined {
             return Err(CoreFault::StaleScope);
@@ -213,6 +261,7 @@ impl SubArenaTable {
 
     /// Immediately quarantine a widget after a caught decode/quota/layout refusal.
     pub fn quarantine_widget(&mut self, message_id: u64, widget_hash: u64) {
+        self.ensure_poison_capacity((message_id, widget_hash));
         let entry = self.poison.entry((message_id, widget_hash)).or_default();
         entry.quarantined = true;
     }
@@ -387,6 +436,11 @@ impl SubArenaTable {
                         }
                     }
                 }
+                SubArenaUndo::QuotaChanged { arena, prev_quota } => {
+                    if let Some(entry) = self.arenas.get_mut(&arena) {
+                        entry.quota = prev_quota;
+                    }
+                }
             }
         }
     }
@@ -476,6 +530,30 @@ impl<'a, 'b> SubArenaTurn<'a, 'b> {
             prev_len,
             new_len,
         });
+    }
+
+    pub fn set_quota(&mut self, quota: SubArenaQuota) -> Result<(), CoreFault> {
+        let entry = self
+            .table
+            .arenas
+            .get(&self.arena)
+            .ok_or(CoreFault::StaleScope)?;
+        if entry.quota == quota {
+            return Ok(());
+        }
+        if entry.live_slots > quota.max_slots || entry.bytes_used > quota.max_bytes {
+            return Err(CoreFault::BudgetExceeded);
+        }
+        let prev_quota = entry.quota;
+        self.undo.try_reserve(1)?;
+        if let Some(entry) = self.table.arenas.get_mut(&self.arena) {
+            entry.quota = quota;
+        }
+        self.undo.push(SubArenaUndo::QuotaChanged {
+            arena: self.arena,
+            prev_quota,
+        });
+        Ok(())
     }
 
     pub fn create_text(&mut self, text: &str) -> Result<SlotId, CoreFault> {
@@ -571,7 +649,7 @@ impl<'a, 'b> SubArenaTurn<'a, 'b> {
             return Err(CoreFault::StaleScope);
         }
         self.undo.try_reserve(1)?;
-        let was_visible = self.turn.read(id).is_some();
+        let was_visible = self.turn.is_slot_published(id);
         self.turn.remove(id)?;
         let usage = self
             .table

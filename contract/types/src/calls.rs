@@ -73,7 +73,7 @@ pub(super) fn infer_call(
         .lookup(name)
         .filter(|_| !routes::value_call(name, args, scope, shapes))
     {
-        component::action_call(name, params, args, span, scope, shapes)
+        component::action_call(name, params.as_deref(), args, span, scope, shapes)
     } else if let Some(f) = Stdlib::from_name(name).filter(|f| lists::is_list_op(*f)) {
         lists::infer_call(f, args, span, scope, shapes)
     } else if let Some(f) = Stdlib::from_name(name) {
@@ -194,7 +194,9 @@ fn inside<'e>(e: &'e Expr, scope: &Scope, shapes: &Shapes) -> Option<(&'e str, S
 pub(super) fn called_for_value(stmt: &Stmt, scope: &Scope, shapes: &Shapes) -> Option<TypeError> {
     let exprs: Vec<&Expr> = match stmt {
         Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => vec![expr],
-        Stmt::If { cond: e, .. } | Stmt::Match { subject: e, .. } => vec![e],
+        Stmt::If { cond: e, .. }
+        | Stmt::Match { subject: e, .. }
+        | Stmt::MatchArms { subject: e, .. } => vec![e],
         // A call of an action prop holds its arguments to `action_arg`.
         Stmt::Command { name, .. }
             if matches!(scope.lookup(name), Some((Ref::Prop(_), Ty::Action(_)))) =>
@@ -279,7 +281,7 @@ fn arg_types(
 /// its declaration gives, all of them when it gives any.
 pub(super) fn prop_args(
     name: &str,
-    params: &[Ty],
+    params: Option<&[Ty]>,
     args: &[Expr],
     scope: &Scope,
     shapes: &Shapes,
@@ -289,7 +291,10 @@ pub(super) fn prop_args(
     for arg in args {
         infer(arg, scope, shapes)?;
     }
-    if !params.is_empty() && args.len() != params.len() {
+    let Some(params) = params else {
+        return Ok(());
+    };
+    if args.len() != params.len() {
         return err(
             "type-call-arity",
             format!(
@@ -331,7 +336,7 @@ pub(super) fn check(
     if action.starts_with(MARK) || (lifted && binding.is_none()) {
         return Ok(());
     }
-    let (Some(callee), Some((Ref::Action(_), Ty::Action(types)))) = (
+    let (Some(callee), Some((Ref::Action(_), Ty::Action(Some(types))))) = (
         c.actions.iter().find(|a| &a.name == action),
         scope.lookup(action),
     ) else {
@@ -373,6 +378,7 @@ fn has_call(body: &[Stmt]) -> bool {
             then, otherwise, ..
         } => has_call(then) || has_call(otherwise),
         Stmt::Match { some, none, .. } => has_call(&some.1) || has_call(none),
+        Stmt::MatchArms { arms, .. } => arms.iter().any(|arm| has_call(&arm.body)),
         Stmt::Let { .. }
         | Stmt::Assign { .. }
         | Stmt::Command { .. }
@@ -416,6 +422,30 @@ fn each_call<'b>(
                 arm.push(vec![(some.0.clone(), Ref::Local(0), inner)]);
                 each_call(&some.1, &arm, shapes, out);
                 each_call(none, &scope, shapes, out);
+            }
+            Stmt::MatchArms {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => {
+                let kind = crate::match_arms::classify(subject, outcome.as_deref(), &scope, shapes)
+                    .unwrap_or(crate::match_arms::MatchKind::Unknown);
+                for arm in arms {
+                    let mut inner = scope.clone();
+                    let binds =
+                        crate::match_arms::arm_bindings_lenient(&kind, &arm.pattern, shapes);
+                    if !binds.is_empty() {
+                        inner.push(
+                            binds
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, (b, t))| (b, Ref::Local(i as u32), t))
+                                .collect(),
+                        );
+                    }
+                    each_call(&arm.body, &inner, shapes, out);
+                }
             }
             Stmt::Call { .. } => out.push((stmt, scope.clone())),
             Stmt::Command { span, .. } if shapes.named_origin_add(*span) => {
@@ -522,7 +552,7 @@ pub(super) fn refine(c: &Component, ct: &mut ComponentTypes, types: &Types) {
         refined.sort_unstable();
         refined.dedup();
         for ci in refined {
-            declarations.retype(first_action + ci, Ty::Action(ct.actions[ci].clone()));
+            declarations.retype(first_action + ci, Ty::Action(Some(ct.actions[ci].clone())));
         }
     }
 }

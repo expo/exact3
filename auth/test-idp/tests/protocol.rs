@@ -543,3 +543,34 @@ fn seeded_a_held_refresh_answer_leaves_its_refresh_token_unspent() {
     let unspent = reply["refresh_token"].as_str().unwrap();
     assert!(spent_before_answered(refresh_grant(&idp, unspent)).is_err());
 }
+
+#[test]
+fn the_requests_answered_are_served_in_order_with_their_status() {
+    let idp = TestIdp::spawn(IdpConfig::default()).unwrap();
+    let code = issue_code(&idp);
+    let (_, reply) = code_exchange(&idp, &code, CLIENT, CALLBACK, VERIFIER);
+    let access = reply["access_token"].as_str().unwrap().to_owned();
+    let refresh = reply["refresh_token"].as_str().unwrap().to_owned();
+    idp.expire_access();
+    assert_eq!(bearer_status(&idp, &access), 401);
+    let (_, rotated) = refresh_grant(&idp, &refresh);
+    fixture_log(&idp);
+    assert_eq!(
+        bearer_status(&idp, rotated["access_token"].as_str().unwrap()),
+        200
+    );
+    // The fixture log's own request is not among them.
+    let served: Vec<_> = (idp.served().iter())
+        .map(|served| format!("{} {} {}", served.method, served.path, served.status))
+        .collect();
+    assert_eq!(
+        served,
+        [
+            "GET /oauth/authorize 302",
+            "POST /oauth/token 200",
+            "GET /api/me 401",
+            "POST /oauth/token 200",
+            "GET /api/me 200",
+        ]
+    );
+}

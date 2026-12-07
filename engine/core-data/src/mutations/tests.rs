@@ -61,6 +61,7 @@ fn prepare_reserves_the_entire_release_and_cancellation_batch() {
             placeholder: Value::NONE,
             args: vec![],
             gate: None,
+            mount: None,
             held: Default::default(),
             family: None,
             binding: 0,

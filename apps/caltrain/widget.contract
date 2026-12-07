@@ -44,3 +44,9 @@ component NextTrains
             row gap=8
               text departure.headsign flex=1 line-clamp=1
               time datetime=departure.at format="countdown" font-variant-numeric="tabular-nums"
+
+preview "NextTrains · Medium" (width=320, height=150, now=1000)
+  provide
+    snapshot_viewport = WidgetViewport(width=320, height=150)
+    snapshot_configuration = WidgetConfiguration(rows="two")
+  NextTrains(station="Palo Alto", departures=[WidgetDeparture(id="t1", train=101, service="Local", headsign="San Francisco", at=301000)])

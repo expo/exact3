@@ -169,6 +169,31 @@ fn arm_read<T>(
     Ok(())
 }
 
+/// Updates `setup.latency` to `latency` (`1..=3`), dropping any `held` texture
+/// before reconfiguring. A refused configure or out-of-range latency leaves
+/// `setup.latency` unchanged.
+fn set_latency<T>(
+    setup: &mut Setup,
+    held: &mut Option<T>,
+    latency: u32,
+    configure: impl FnOnce(Setup) -> Result<(), String>,
+) -> Result<(), String> {
+    if !(1..=3).contains(&latency) {
+        return Err(format!(
+            "window frame latency {latency} is out of range; fix: choose a latency in 1..=3"
+        ));
+    }
+    if setup.latency == latency {
+        return Ok(());
+    }
+    let mut candidate = *setup;
+    candidate.latency = latency;
+    *held = None;
+    configure(candidate)?;
+    *setup = candidate;
+    Ok(())
+}
+
 /// Configures a window surface in its mode and at the latency asked.
 fn configure_surface(
     raw: &wgpu::Device,
@@ -185,7 +210,7 @@ fn configure_surface(
             width: size.width,
             height: size.height,
             present_mode: setup.mode,
-            desired_maximum_frame_latency: LATENCY,
+            desired_maximum_frame_latency: setup.latency,
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
             view_formats: vec![],
             color_space: setup.color_space,
@@ -212,6 +237,7 @@ struct Setup {
     color_space: wgpu::SurfaceColorSpace,
     mode: wgpu::PresentMode,
     usage: wgpu::TextureUsages,
+    latency: u32,
 }
 
 impl Setup {
@@ -225,15 +251,16 @@ impl Setup {
             format,
             color_space,
             mode,
+            latency,
             ..
         } = self;
         if color_space == wgpu::SurfaceColorSpace::Auto {
             format!(
-                "{format:?}, {mode:?}, frame latency {LATENCY} asked (the least the surface allows)"
+                "{format:?}, {mode:?}, frame latency {latency} asked (the least the surface allows)"
             )
         } else {
             format!(
-                "{format:?} ({color_space:?}), {mode:?}, frame latency {LATENCY} asked (the least the surface allows)"
+                "{format:?} ({color_space:?}), {mode:?}, frame latency {latency} asked (the least the surface allows)"
             )
         }
     }
@@ -298,6 +325,24 @@ impl WgpuDevice {
         self.windows.get(&id).is_some_and(|w| w.setup.is_hdr())
     }
 
+    /// Sets the desired maximum swapchain frame latency (`1..=3`) for window `id`
+    /// and reconfigures its surface (dropping any held swapchain texture first).
+    ///
+    /// Default is `1`. Setting `2` enables triple buffering on Metal/Vulkan
+    /// surfaces so CPU frame encoding can overlap GPU execution on 120 Hz displays.
+    pub fn set_window_frame_latency(&mut self, id: SurfaceId, latency: u32) -> Result<(), String> {
+        let no = || format!("surface {} has no window; fix: attach a window first", id.0);
+        let window = self.windows.get_mut(&id).ok_or_else(no)?;
+        let size = self.surfaces[&id].1;
+        let raw = &self.raw;
+        let surface = &window.surface;
+        set_latency(&mut window.setup, &mut window.held, latency, |candidate| {
+            configure_surface(raw, surface, candidate, size)
+        })?;
+        self.window_latencies.insert(id, latency);
+        Ok(())
+    }
+
     /// The window's format, non-default color space (if any), presentation mode,
     /// and frame latency, for a report.
     pub fn window_setup(&self, id: SurfaceId) -> Option<String> {
@@ -346,8 +391,9 @@ impl WgpuDevice {
                 ));
             }
         };
+        let latency = self.window_latencies.get(&id).copied().unwrap_or(LATENCY);
         let setup = self
-            .setup(&window.surface, color)
+            .setup(&window.surface, color, latency)
             .and_then(|setup| self.configure(&window.surface, setup, size).map(|()| setup));
         let setup = match setup {
             Ok(setup) => setup,
@@ -442,7 +488,12 @@ impl WgpuDevice {
         }
     }
 
-    fn setup(&self, surface: &wgpu::Surface<'static>, color: WindowColor) -> Result<Setup, String> {
+    fn setup(
+        &self,
+        surface: &wgpu::Surface<'static>,
+        color: WindowColor,
+        latency: u32,
+    ) -> Result<Setup, String> {
         let offered = surface.get_capabilities(&self.physical);
         let rgba16f_spaces = offered.color_spaces(wgpu::TextureFormat::Rgba16Float);
         let (format, color_space) = pick_color(&offered.formats, rgba16f_spaces, color)?;
@@ -451,6 +502,7 @@ impl WgpuDevice {
             color_space,
             mode: mode(&offered.present_modes),
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            latency,
         })
     }
 
@@ -504,7 +556,8 @@ impl WgpuDevice {
         let mut setups = vec![];
         for (id, window) in &mut self.windows {
             window.held = None;
-            let setup = next.setup(&window.surface, window.color)?;
+            let latency = window.setup.latency;
+            let setup = next.setup(&window.surface, window.color, latency)?;
             next.configure(&window.surface, setup, self.surfaces[id].1)?;
             setups.push((*id, window.color, setup));
         }
@@ -514,12 +567,17 @@ impl WgpuDevice {
                 .remove(&id)
                 .expect("a window just configured")
                 .surface;
+            let latency = setup.latency;
             let window = next.window(surface, color, setup);
             next.window_colors.insert(id, color);
+            next.window_latencies.insert(id, latency);
             next.windows.insert(id, window);
         }
         for (id, color) in &self.window_colors {
             next.window_colors.entry(*id).or_insert(*color);
+        }
+        for (id, latency) in &self.window_latencies {
+            next.window_latencies.entry(*id).or_insert(*latency);
         }
         Ok(())
     }
@@ -809,6 +867,7 @@ mod tests {
             color_space: wgpu::SurfaceColorSpace::Auto,
             mode: wgpu::PresentMode::Fifo,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            latency: super::LATENCY,
         };
         let mut held = Some(swapchain.clone());
         let mut read = None;
@@ -1004,18 +1063,21 @@ mod tests {
             color_space: wgpu::SurfaceColorSpace::Auto,
             mode: wgpu::PresentMode::Fifo,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            latency: super::LATENCY,
         };
         let hdr_auto = super::Setup {
             format: F::Rgba16Float,
             color_space: wgpu::SurfaceColorSpace::Auto,
             mode: wgpu::PresentMode::Fifo,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            latency: super::LATENCY,
         };
         let hdr = super::Setup {
             format: F::Rgba16Float,
             color_space: wgpu::SurfaceColorSpace::ExtendedSrgbLinear,
             mode: wgpu::PresentMode::Mailbox,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            latency: 2,
         };
         let (is_hdr_sdr, desc_sdr) = report(sdr);
         if is_hdr_sdr || desc_sdr.contains("Auto") {
@@ -1055,5 +1117,52 @@ mod tests {
             error.contains("HDR reported"),
             "refused for another reason: {error}"
         );
+    }
+
+    #[test]
+    fn set_latency_validates_bounds_drops_held_and_rolls_back_on_error() {
+        let swapchain = Rc::new(());
+        let mut setup = super::Setup {
+            format: F::Rgba16Float,
+            color_space: wgpu::SurfaceColorSpace::ExtendedSrgbLinear,
+            mode: wgpu::PresentMode::Fifo,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            latency: super::LATENCY,
+        };
+        let mut held = Some(swapchain.clone());
+
+        assert!(super::set_latency(&mut setup, &mut held, 0, |_| Ok(())).is_err());
+        assert!(super::set_latency(&mut setup, &mut held, 4, |_| Ok(())).is_err());
+        assert_eq!(setup.latency, 1);
+        assert!(held.is_some());
+
+        // Same latency is a no-op without reconfiguring.
+        let configures = Cell::new(0);
+        super::set_latency(&mut setup, &mut held, 1, |_| {
+            configures.set(configures.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(configures.get(), 0);
+
+        // Failed configure rolls back setup.latency.
+        assert!(
+            super::set_latency(&mut setup, &mut held, 2, |c| {
+                assert_eq!(c.latency, 2);
+                assert_eq!(Rc::strong_count(&swapchain), 1);
+                Err("transient".to_string())
+            })
+            .is_err()
+        );
+        assert_eq!(setup.latency, 1);
+
+        // Successful configure updates setup.latency and describe().
+        super::set_latency(&mut setup, &mut held, 2, |c| {
+            assert_eq!(c.latency, 2);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(setup.latency, 2);
+        assert!(setup.describe().contains("frame latency 2 asked"));
     }
 }

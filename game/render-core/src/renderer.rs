@@ -437,6 +437,13 @@ impl Renderer {
         self.capabilities
     }
 
+    /// Rewrites nonzero-start instance spans into 256-byte-aligned scratch
+    /// slices so draws always pass first_instance = 0 on devices lacking
+    /// Capabilities::BASE_INSTANCE (such as iOS Simulator Metal).
+    pub fn set_zero_base_instance(&mut self, enabled: bool) {
+        self.gpu.zero_base.enabled = enabled;
+    }
+
     /// Asks that the view a host attaches as `view` be lit, with a linear scene a
     /// lit post producer added before encodes; a host attaches every other view
     /// unlit. An id of 64 or more, or no lit post yet, changes nothing, and the

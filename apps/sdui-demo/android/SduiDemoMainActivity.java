@@ -49,6 +49,7 @@ public final class SduiDemoMainActivity extends Activity {
     private ExactSduiTreeView quizTreeView;
 
     private volatile boolean destroyed = false;
+    private int activeTab = 0;
     private volatile long pushGeneration = 0L;
     private volatile Thread pushThread;
     private volatile HttpURLConnection activePushConn;
@@ -117,8 +118,17 @@ public final class SduiDemoMainActivity extends Activity {
         super.onDestroy();
         io.shutdownNow();
         if (bridge != null) {
+            bridge.unmountArena(1);
+            bridge.unmountArena(2);
+            bridge.unmountArena(3);
             bridge.close();
             bridge = null;
+        }
+    }
+
+    private static void detachFromParent(android.view.View v) {
+        if (v != null && v.getParent() instanceof android.view.ViewGroup) {
+            ((android.view.ViewGroup) v.getParent()).removeView(v);
         }
     }
 
@@ -138,11 +148,34 @@ public final class SduiDemoMainActivity extends Activity {
             bridge.registerAction("refresh_feed");
             bridge.registerAction("toggle_unknown");
 
+            ExactSduiTreeView.ChartHostFactory leafVectorFactory = ctx -> {
+                final VectorChartView vec = new VectorChartView(ctx);
+                vec.setScrubEnabled(false);
+                return new ExactSduiTreeView.ChartHost() {
+                    @Override
+                    public android.view.View getView() {
+                        return vec;
+                    }
+
+                    @Override
+                    public void setVectorWire(byte[] wire) {
+                        vec.setVectorWire(wire);
+                    }
+
+                    @Override
+                    public void setScrubEnabled(boolean enabled) {
+                        vec.setScrubEnabled(enabled);
+                    }
+                };
+            };
+
             remoteTreeView = new ExactSduiTreeView(this, ExactSduiTreeView.Profile.FIRST_PARTY, bridge, 1);
+            remoteTreeView.setLeafVectorHostFactory(leafVectorFactory);
             remoteTreeView.registerIsland("NoteScratchpad", "scratch", this::buildNoteScratchpadIsland);
             remoteTreeView.setServerActionListener(this::triggerServerAction);
 
             mortgageTreeView = new ExactSduiTreeView(this, ExactSduiTreeView.Profile.SANDBOXED, bridge, 2);
+            mortgageTreeView.setLeafVectorHostFactory(leafVectorFactory);
             mortgageTreeView.setChartHostFactory(ctx -> {
                 LinearLayout box = new LinearLayout(ctx);
                 box.setOrientation(LinearLayout.VERTICAL);
@@ -171,6 +204,7 @@ public final class SduiDemoMainActivity extends Activity {
                 };
             });
             quizTreeView = new ExactSduiTreeView(this, ExactSduiTreeView.Profile.SANDBOXED, bridge, 3);
+            quizTreeView.setLeafVectorHostFactory(leafVectorFactory);
             quizTreeView.setWidgetEventListener((action, payloadJson) ->
                 statusView.setText("Verified WidgetEvent: " + action + " " + payloadJson)
             );
@@ -201,6 +235,7 @@ public final class SduiDemoMainActivity extends Activity {
 
     private void mountRemoteTab() {
         if (bridge == null || remoteTreeView == null) return;
+        activeTab = 0;
         bodyContainer.removeAllViews();
         LinearLayout sectionRow = new LinearLayout(this);
         sectionRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -211,6 +246,7 @@ public final class SduiDemoMainActivity extends Activity {
             }));
         }
         bodyContainer.addView(sectionRow);
+        detachFromParent(remoteTreeView);
         bodyContainer.addView(remoteTreeView);
         loadRemoteFeed(currentSection);
     }
@@ -218,11 +254,11 @@ public final class SduiDemoMainActivity extends Activity {
     private void loadRemoteFeed(final String section) {
         stopRemotePush();
         statusView.setText("Streaming FirstParty X3RS (" + section + ")...");
+        final long reqStreamId = ++streamId;
         Map<String, String> headers = Collections.singletonMap("Accept", "application/vnd.exact.x3rs+stream");
         fetchBytes(baseUrl + "/api/screen?section=" + section, "GET", headers, bytes -> {
-            if (destroyed || bridge == null || !section.equals(currentSection)) return;
-            streamId += 1L;
-            int rc = bridge.deliverRemoteStream(1, streamId, bytes);
+            if (destroyed || bridge == null || activeTab != 0 || !section.equals(currentSection)) return;
+            int rc = bridge.deliverRemoteStream(1, reqStreamId, bytes);
             statusView.setText("X3RS stream delivered via JNI (" + bytes.length + " B, rc=" + rc + "); push live");
             remoteTreeView.refreshFromBridge();
             startRemotePush(section);
@@ -307,9 +343,7 @@ public final class SduiDemoMainActivity extends Activity {
                         conn.setRequestProperty("X-Exact-Push-Epoch", Long.toUnsignedString(cursor[1]));
                     }
                     conn.setRequestProperty("X-Exact-Skeleton-Id", Long.toUnsignedString(cursor[2]));
-                    if (cursor[3] != 0L) {
-                        conn.setRequestProperty("X-Exact-Last-Seq", Long.toUnsignedString(cursor[3]));
-                    }
+                    conn.setRequestProperty("X-Exact-Last-Seq", Long.toUnsignedString(cursor[3]));
                 }
                 int httpStatus = conn.getResponseCode();
                 if (httpStatus != 200) {
@@ -408,41 +442,50 @@ public final class SduiDemoMainActivity extends Activity {
     private void triggerServerAction(String action, Button btn) {
         if (bridge == null || remoteTreeView == null) return;
         btn.setEnabled(false);
+        final String reqSection = currentSection;
+        final long reqStreamId = ++streamId;
         Map<String, String> headers = new HashMap<>();
         headers.put("Accept", "application/vnd.exact.x3rs+stream");
-        String skel = remoteTreeView.getSkeletonId();
-        if (skel != null && !skel.isEmpty()) {
-            headers.put("X-Exact-Skeleton-Id", skel);
+        long[] cur = new long[4];
+        if (bridge.remoteResumeCursor(1, cur) == ExactSduiBridge.OK && cur[0] != 0L) {
+            if (cur[1] != 0L) headers.put("X-Exact-Push-Epoch", Long.toUnsignedString(cur[1]));
+            headers.put("X-Exact-Skeleton-Id", Long.toUnsignedString(cur[2]));
+            headers.put("X-Exact-Last-Seq", Long.toUnsignedString(cur[3]));
+        } else {
+            String skel = remoteTreeView.getSkeletonId();
+            if (skel != null && !skel.isEmpty()) {
+                headers.put("X-Exact-Skeleton-Id", skel);
+            }
         }
         fetchBytes(
-            baseUrl + "/api/action?name=" + action + "&section=" + currentSection,
+            baseUrl + "/api/action?name=" + action + "&section=" + reqSection,
             "POST",
             headers,
             bytes -> {
                 btn.setEnabled(true);
-                if (destroyed || bridge == null) return;
-                streamId += 1L;
-                int rc = bridge.deliverRemoteStream(1, streamId, bytes);
+                if (destroyed || bridge == null || activeTab != 0 || !reqSection.equals(currentSection)) return;
+                int rc = bridge.deliverRemoteStream(1, reqStreamId, bytes);
                 statusView.setText(
                     "Server Action '" + action + "' -> X3RS stream (" + bytes.length + " B, rc=" + rc + ")"
                 );
                 remoteTreeView.refreshFromBridge();
-                startRemotePush(currentSection);
+                startRemotePush(reqSection);
             }
         );
     }
 
     private void loadWidgetsTab() {
         if (bridge == null || mortgageTreeView == null || quizTreeView == null) return;
+        activeTab = 1;
         bodyContainer.removeAllViews();
         statusView.setText("Fetching Sandboxed X3WD Mortgage + Quiz frames...");
         fetchBytes(baseUrl + "/api/widget/mortgage", "GET", Collections.emptyMap(), mortgageBytes -> {
-            if (destroyed || bridge == null) return;
+            if (destroyed || bridge == null || activeTab != 1) return;
             int rc1 = bridge.mountSandboxedWidget(
                 2, 1L, 0x1210L, mortgageBytes, "Mortgage unavailable"
             );
             fetchBytes(baseUrl + "/api/widget/quiz", "GET", Collections.emptyMap(), quizBytes -> {
-                if (destroyed || bridge == null) return;
+                if (destroyed || bridge == null || activeTab != 1) return;
                 int rc2 = bridge.mountSandboxedWidget(
                     3, 2L, 0x1211L, quizBytes, "Quiz unavailable"
                 );
@@ -452,11 +495,13 @@ public final class SduiDemoMainActivity extends Activity {
                 );
                 bodyContainer.removeAllViews();
                 LinearLayout mortgageCard = makeCard("Mortgage Calculator + 120 Hz Chart (Server-Driven X3WD)");
+                detachFromParent(mortgageTreeView);
                 mortgageCard.addView(mortgageTreeView);
                 bodyContainer.addView(mortgageCard);
                 mortgageTreeView.refreshFromBridge();
 
                 LinearLayout quizCard = makeCard("Interactive SDUI Quiz (Server-Driven X3WD)");
+                detachFromParent(quizTreeView);
                 quizCard.addView(quizTreeView);
                 bodyContainer.addView(quizCard);
                 quizTreeView.refreshFromBridge();
@@ -466,6 +511,7 @@ public final class SduiDemoMainActivity extends Activity {
 
     private void showArtifactPreview() {
         if (bridge == null) return;
+        activeTab = 2;
         bodyContainer.removeAllViews();
         statusView.setText("Tier 2b Artifact Preview Card (0 live WebViews in hierarchy).");
         bodyContainer.addView(makeButton("Open Jailed Android WebView Sheet", () ->

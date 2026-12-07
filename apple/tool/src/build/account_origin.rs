@@ -132,6 +132,18 @@ pub(super) fn select(
     Ok(Some(record(&auth, kept)))
 }
 
+/// What the build selects for the app at `dir` without building it: the sign-in record of an
+/// account product, `None` for any other app, or the refusal its build stops at.
+pub fn selected(dir: &Path) -> std::result::Result<Option<String>, String> {
+    let compiled = contract::compile_path_ported_for_target(&dir.join("app.contract"), "ios")
+        .map_err(|errors| format!("{errors:?}"))?;
+    let contract::PortCompiled::Collection(compiled) = compiled else {
+        return Ok(None);
+    };
+    let kept = contract::kept_secret_names(dir);
+    select(contract::Manifest::read(dir), &kept, &compiled.plan)
+}
+
 /// The hooks `Links.swift` carries for an account product with `record`.
 pub(super) fn hooks(record: &str) -> String {
     HOOKS.replace(EXAMPLE, &format!("{record:?}"))
@@ -189,6 +201,44 @@ pub(super) fn link(
     }
     args.extend(strings(&["-framework", "Security"]));
     args.extend(strings(&["-Xlinker", "-u", "-Xlinker", super::auth::START]));
+    Ok(())
+}
+
+/// Gives an account product's Simulator executable the entitlements its Keychain store needs:
+/// the Simulator's Keychain refuses a client with neither `application-identifier` nor
+/// `keychain-access-groups` (`errSecMissingEntitlement`), so without them every account reads
+/// `unavailable`. An ad-hoc signature cannot carry them, since the host refuses to run such an
+/// executable, so the link puts them in the sections the Simulator reads, as XML and as DER;
+/// the access group is the app's own identifier, which must be letters, digits, `.` and `-`.
+pub(super) fn entitle(args: &mut Vec<String>, bundle: &Path, identifier: &str) -> Result<()> {
+    if identifier.is_empty()
+        || !identifier
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))
+    {
+        return Err(format!(
+            "the bundle identifier {identifier:?} is not letters, digits, `.` and `-`"
+        )
+        .into());
+    }
+    let out = bundle
+        .parent()
+        .ok_or("the bundle has no product directory")?;
+    let xml = out.join("Keychain.entitlements");
+    let der = out.join("Keychain.entitlements.der");
+    let plist = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>application-identifier</key>\n\t<string>{identifier}</string>\n\t<key>keychain-access-groups</key>\n\t<array>\n\t\t<string>{identifier}</string>\n\t</array>\n</dict>\n</plist>\n"
+    );
+    fs::write(&xml, plist).map_err(|e| format!("{}: {e}", xml.display()))?;
+    let (xml, der) = (xml.display().to_string(), der.display().to_string());
+    run(
+        "/usr/bin/derq",
+        &strings(&["query", "-f", "xml", "-i", &xml, "-o", &der, "--raw"]),
+    )?;
+    for (section, file) in [("__entitlements", &xml), ("__ents_der", &der)] {
+        args.extend(strings(&["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT"]));
+        args.extend(strings(&["-Xlinker", section, "-Xlinker", file]));
+    }
     Ok(())
 }
 

@@ -277,10 +277,15 @@ fn smallest_forma_dial_input_keeps_the_diagnostic() {
 fn long_notes_list_keeps_offscreen_rows_with_their_clip() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/app.contract");
     let input = std::fs::read_to_string(&path).unwrap();
-    let input = input.replace(
-        "column navigationKey=`${e.id}` position=\"absolute\" inset=0 testId=\"list\"",
-        "scroll navigationKey=`${e.id}` position=\"absolute\" inset=0 testId=\"list\"",
+    let mutated = input.replace(
+        "column position=\"absolute\" inset=0 testId=\"list\"",
+        "scroll position=\"absolute\" inset=0 testId=\"list\"",
     );
+    assert_ne!(
+        mutated, input,
+        "apps/notes list container line changed; update pass2 scroll fixture"
+    );
+    let input = mutated;
     let mut runner = start(contract::compile_path_source(&path, &input).unwrap());
     let request = runner.take_requests().remove(0);
     let body = format!(

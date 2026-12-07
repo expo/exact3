@@ -1,0 +1,12 @@
+check = "cargo test -p exact-sdui-tui"
+measured_ms = 307
+budget_ms = 700
+readings_ms = [283, 267, 307, 261, 262]
+
+gate = true
+
+package = "exact-sdui-tui"
+
+paths = ["sdui/tui"]
+
+reason = "Native Terminal UI SDUI host, Braille/2D-math/diagram leaves, inline scrollback transcript, live TCP push client, and W1 seeded isolation tests."

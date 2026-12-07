@@ -177,6 +177,69 @@ impl Rows<'_> {
                     none_scope.push_region(None);
                     self.nodes(none, &none_scope, outer);
                 }
+                Node::MatchArms {
+                    subject,
+                    outcome,
+                    arms,
+                    ..
+                } => {
+                    if let Some(outer) = outer {
+                        self.expr(subject, scope, outer);
+                        if let Some(o) = outcome {
+                            if let Some(g) = &o.gate {
+                                self.expr(g, scope, outer);
+                            }
+                        }
+                    }
+                    for arm in arms {
+                        let mut inner = scope.clone();
+                        inner.push_region(None);
+                        let binds: Vec<_> = arm
+                            .pattern
+                            .bindings()
+                            .iter()
+                            .filter(|b| b.as_str() != "_")
+                            .enumerate()
+                            .map(|(i, b)| (b.clone(), Ref::Local(i as u32), Ty::Unknown))
+                            .collect();
+                        if !binds.is_empty() {
+                            inner.push(binds);
+                        }
+                        self.nodes(&arm.body, &inner, outer);
+                    }
+                }
+                Node::Let {
+                    name, value, body, ..
+                } => {
+                    if let Some(outer) = outer {
+                        self.expr(value, scope, outer);
+                    }
+                    let ty = infer(value, scope, self.shapes).unwrap_or(Ty::Unknown);
+                    let mut inner = scope.clone();
+                    inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
+                    self.nodes(body, &inner, outer);
+                }
+                Node::WithStyle { attrs, body, .. } => {
+                    if let Some(outer) = outer {
+                        for a in attrs {
+                            self.expr(&a.value, scope, outer);
+                        }
+                    }
+                    self.nodes(body, scope, outer);
+                }
+                Node::Section {
+                    attrs, when, body, ..
+                } => {
+                    if let Some(outer) = outer {
+                        for a in attrs {
+                            self.expr(&a.value, scope, outer);
+                        }
+                        if let Some(w) = when {
+                            self.expr(w, scope, outer);
+                        }
+                    }
+                    self.nodes(body, scope, outer);
+                }
                 Node::Use { args, children, .. } => {
                     if let Some(outer) = outer {
                         for a in args {
@@ -185,7 +248,7 @@ impl Rows<'_> {
                     }
                     self.nodes(children, scope, outer);
                 }
-                Node::Children { .. } => {}
+                Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
             }
         }
     }
@@ -364,10 +427,17 @@ impl<'c> Held<'c> {
                     })
                     || self.holds(children)
             }
-            Node::When { tag, .. } | Node::Each { tag, .. } | Node::Match { tag, .. } => {
+            Node::When { tag, .. }
+            | Node::Each { tag, .. }
+            | Node::Match { tag, .. }
+            | Node::MatchArms { tag, .. } => {
                 self.owning.contains(tag)
                     || node.child_lists().into_iter().any(|list| self.holds(list))
             }
+            Node::Let { body, .. } | Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                self.holds(body)
+            }
+            Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => false,
             Node::Use { .. } | Node::Children { .. } => true,
         })
     }

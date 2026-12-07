@@ -96,10 +96,15 @@ impl ChannelState {
         catchup.push(self.init_framed.clone());
         catchup.push(self.skeleton_framed.clone());
         if let Some(session) = &self.session {
-            if let Ok(deltas) = session.checkpoint_deltas() {
-                for d in deltas {
-                    catchup.push(encode_stream_frame(&d));
+            match session.checkpoint_deltas() {
+                Ok(deltas) => {
+                    for d in deltas {
+                        catchup.push(encode_stream_frame(&d));
+                    }
                 }
+                // Fail closed rather than emitting a `Done`-terminated cold checkpoint that
+                // silently omits modified slots (`LLP 1222.001` D2).
+                Err(_) => return Vec::new(),
             }
         } else if !self.unattached_overrides.is_empty() {
             let diffs: Vec<(u16, ScalarValue)> = self
@@ -258,13 +263,17 @@ impl PushHub {
     }
 
     /// Encode a complete finite `X3RS` stream (`[Init, Skeleton, checkpoint..., Done]`) or
-    /// matching delta stream straight from the channel's single-owner `ScreenSession`,
+    /// matching single-delta stream straight from the channel's single-owner `ScreenSession`,
     /// returning `(channel_epoch, stream_bytes)`.
+    /// Only takes the 1-delta shortcut when `(client_epoch, client_skeleton_id, client_last_seq)`
+    /// prove the client is strictly one sequence step behind the new delta; otherwise returns
+    /// the full materialized checkpoint so no intermediate slot update is ever skipped.
     pub fn snapshot_stream_for_channel(
         &self,
         channel: &str,
         client_epoch: Option<u64>,
         client_skeleton_id: Option<u64>,
+        client_last_seq: Option<u64>,
         latest_delta: Option<&[u8]>,
     ) -> Option<(u64, Vec<u8>)> {
         let map = self.channels.lock().unwrap();
@@ -272,7 +281,11 @@ impl PushHub {
         let session = st.session.as_ref()?;
         let compiled = session.compiled();
         if let Some(delta) = latest_delta {
-            if client_epoch == Some(st.epoch) && client_skeleton_id == Some(compiled.skeleton_id) {
+            if client_epoch == Some(st.epoch)
+                && client_skeleton_id == Some(compiled.skeleton_id)
+                && client_last_seq.is_some()
+                && st.latest_seq.checked_sub(1) == client_last_seq
+            {
                 return Some((st.epoch, compiled.encode_delta_stream(delta)));
             }
         }
@@ -306,9 +319,17 @@ impl PushHub {
             try_encode_frame(Profile::FirstParty, &Frame::Done { skeleton_id }).unwrap_or_default();
         let done_framed = encode_stream_frame(&done_raw);
         let mut map = self.channels.lock().unwrap();
-        let st = map
-            .entry(channel.to_owned())
-            .or_insert_with(|| ChannelState::new(self.epoch));
+        let next_epoch = match map.get(channel) {
+            Some(prev) if prev.has_skeleton => {
+                let mut cand = mint_nonzero_epoch(prev.epoch ^ skeleton_id);
+                if cand == prev.epoch {
+                    cand = prev.epoch.wrapping_add(1).max(1);
+                }
+                cand
+            }
+            _ => self.epoch,
+        };
+        let mut st = ChannelState::new(next_epoch);
         st.skeleton_id = skeleton_id;
         st.has_skeleton = true;
         st.init_framed = init_framed.clone();
@@ -316,14 +337,9 @@ impl PushHub {
         st.done_framed = done_framed.clone();
         st.latest_seq = seq;
         st.session = None;
-        st.unattached_overrides.clear();
-        st.history.clear();
-        let mut combined =
-            Vec::with_capacity(init_framed.len() + skel_framed.len() + done_framed.len());
-        combined.extend_from_slice(&init_framed);
-        combined.extend_from_slice(&skel_framed);
-        combined.extend_from_slice(&done_framed);
-        st.broadcast(&combined);
+        // Replacing an existing incarnation rotates the channel epoch and closes prior subscribers
+        // so stale cursors cannot match a restarted sequence under the old epoch.
+        map.insert(channel.to_owned(), st);
     }
 
     /// Publish a sparse `SlotDelta` frame for an unattached legacy channel.

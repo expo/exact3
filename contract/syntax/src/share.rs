@@ -72,6 +72,7 @@ fn strict_calls(e: &Expr, is_fn: &dyn Fn(&str) -> bool, out: &mut Vec<Expr>) {
         | Expr::Typed(x, _, _)
         | Expr::Some(x, _)
         | Expr::Unary(_, x, _)
+        | Expr::OutcomeIs { subject: x, .. }
         | Expr::ParseId { expr: x, .. } => strict_calls(x, is_fn, out),
         // A call both branches make is made on every path.
         Expr::Ternary(c, a, b, _) => {
@@ -103,7 +104,12 @@ fn strict_calls(e: &Expr, is_fn: &dyn Fn(&str) -> bool, out: &mut Vec<Expr>) {
                 }
             }
         }
-        Expr::Ident(..) | Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(_) => {}
+        Expr::Ident(..)
+        | Expr::Number(..)
+        | Expr::Str(..)
+        | Expr::Bool(..)
+        | Expr::None(_)
+        | Expr::Hole(_) => {}
     }
 }
 

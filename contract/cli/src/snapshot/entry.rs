@@ -832,6 +832,15 @@ pub(super) fn compile_file(
         font_attrs(&s.attrs);
     }
     file.fonts.retain(|f| fonts.contains(&f.name));
+    // Snapshot sub-plans trim `file.components` to one widget/activity; strip top-level
+    // app-wide dev/build declarations so unrelated previews/asserts are not re-checked here.
+    if file.names.vnext().is_some() {
+        let vn = file.names.vnext_mut();
+        vn.previews.clear();
+        vn.asserts.clear();
+        vn.assert_scenarios.clear();
+        vn.app = None;
+    }
     let mut wrapper = contract_syntax::parse("component Snapshot\n  view\n    view\n")
         .expect("wrapper")
         .components
@@ -1006,9 +1015,14 @@ fn same_type(a: &TypeExpr, b: &TypeExpr) -> bool {
         (TypeExpr::BoundedList(a, a_max, _), TypeExpr::BoundedList(b, b_max, _)) => {
             a_max == b_max && same_type(a, b)
         }
-        (TypeExpr::Action(a, _), TypeExpr::Action(b, _)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_type(x, y))
-        }
+        (TypeExpr::Action(a, _), TypeExpr::Action(b, _)) => match (a, b) {
+            (Some(a), Some(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_type(x, y))
+            }
+            (None, None) => true,
+            _ => false,
+        },
+        (TypeExpr::Infer(_), TypeExpr::Infer(_)) => true,
         _ => false,
     }
 }
@@ -1111,6 +1125,7 @@ fn preview(v: &Value, ty: &TypeExpr, file: &File, depth: usize) -> Result<Expr, 
             ty.clone(),
             span,
         ),
+        TypeExpr::Infer(_) => return Err("inferred types cannot be previewed from JSON".into()),
     })
 }
 

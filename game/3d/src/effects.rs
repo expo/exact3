@@ -91,6 +91,7 @@ pub(crate) struct Effects {
     held: Option<(Owner, Atmosphere)>,
     deadline: Option<Tick>,
     translucency: bool,
+    no_dither_discard: bool,
 }
 
 const TRANSLUCENCY_WGSL: &str = r#"
@@ -124,6 +125,10 @@ impl Effects {
         self.translucency = true;
     }
 
+    pub(crate) fn set_dither_discard(&mut self, enabled: bool) {
+        self.no_dither_discard = !enabled;
+    }
+
     pub(crate) fn register(
         &mut self,
         r: &mut Registrar<'_>,
@@ -140,6 +145,9 @@ impl Effects {
         r.shader_part(12, &[1, atmo.index()]);
         if self.translucency {
             r.shader_part(15, &[1]);
+        }
+        if self.no_dither_discard {
+            r.shader_part(16, &[1]);
         }
         self.atmo = Some(atmo);
     }
@@ -181,8 +189,13 @@ impl Effects {
             .replaced("let metallic = m[1].w;", "var metallic = m[1].w;");
         let rough_line = "let rough = clamp(m[2].x, 0.045, 1.0);";
         let rough_idx = find(text, rough_line).expect("lit_shade rough line");
+        let dither_line = if self.no_dither_discard {
+            String::new()
+        } else {
+            format!("if (fx_dither_discard(in.position.xy, in.world, m, {over_expr})) {{ discard; }}\n")
+        };
         let after_base = format!(
-            "if (fx_dither_discard(in.position.xy, in.world, m, {over_expr})) {{ discard; }}\nlet fx_s = fx_eval_surface(in.world, m, base, m[1].rgb, metallic, clamp(m[2].x, 0.045, 1.0), {over_expr});\nbase = fx_s.base;\nmetallic = fx_s.metallic;\nlet rough = clamp(fx_s.roughness, 0.045, 1.0);"
+            "{dither_line}let fx_s = fx_eval_surface(in.world, m, base, m[1].rgb, metallic, clamp(m[2].x, 0.045, 1.0), {over_expr});\nbase = fx_s.base;\nmetallic = fx_s.metallic;\nlet rough = clamp(fx_s.roughness, 0.045, 1.0);"
         );
         text.replace_range(rough_idx..rough_idx + rough_line.len(), &after_base);
 

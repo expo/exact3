@@ -3,13 +3,14 @@
 use super::*;
 
 /// The component's names that a read takes as a value: its states, derives,
-/// resources, and props and injects that are not actions.
+/// resources, mutations, and props and injects that are not actions.
 fn value_names(c: &Component) -> BTreeSet<String> {
     c.states
         .iter()
         .chain(&c.derives)
         .map(|b| b.name.clone())
         .chain(c.resources.iter().map(|r| r.name.clone()))
+        .chain(c.mutations.iter().map(|m| m.name.clone()))
         .chain(
             c.props
                 .iter()
@@ -157,19 +158,17 @@ fn split_slot_children(children: &[Node]) -> (Vec<Node>, BTreeMap<String, Vec<No
     let mut default_nodes = Vec::new();
     let mut named: BTreeMap<String, Vec<Node>> = BTreeMap::new();
     for ch in children {
-        if let Node::Element {
-            tag,
-            children: sec_children,
+        if let Node::Section {
+            name,
+            body: sec_children,
             ..
         } = ch
         {
-            if let Some(slot_name) = tag.strip_prefix(crate::ast::SECTION_TAG_PREFIX) {
-                named
-                    .entry(slot_name.to_string())
-                    .or_default()
-                    .extend(sec_children.iter().cloned());
-                continue;
-            }
+            named
+                .entry(name.clone())
+                .or_default()
+                .extend(sec_children.iter().cloned());
+            continue;
         }
         default_nodes.push(ch.clone());
     }
@@ -365,8 +364,12 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     let mut captures = captures;
     let mut called: BTreeMap<String, (String, Vec<Expr>, crate::Span)> = BTreeMap::new();
     for (pi, prop) in c.props.iter().chain(&c.injects).enumerate() {
-        let is_action =
-            matches!(prop.ty.as_ref(), Some(TypeExpr::Named(name, _)) if name == "action");
+        let is_action = prop.ty.as_ref().is_some_and(|ty| {
+            matches!(ty, TypeExpr::Action(Some(_), _))
+                || ((matches!(ty, TypeExpr::Action(None, _))
+                    || matches!(ty, TypeExpr::Named(name, _) if name == "action"))
+                    && !ctx.file.shapes.iter().any(|s| s.name == "action"))
+        });
         let used = is_action
             && !crate::HOST_COMMANDS.contains(&prop.name.as_str())
             && c.actions.iter().any(|a| commands(&a.body, &prop.name));
@@ -439,7 +442,26 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         .iter()
         .filter(|r| !super::reads_device(r))
         .collect();
-    if !data_resources.is_empty() {
+    let routed = ctx.route_entry.as_ref().is_some_and(|(route, _)| {
+        (ctx.file.routes.as_ref()).is_some_and(|d| d.rows.iter().any(|r| &r.name == route))
+    });
+    // Every other request the child declares is its instance's own
+    // (`owned`): read by its root name at this use.
+    let mut owned = super::owned::names(c, n);
+    if routed {
+        owned.retain(|name, _| c.mutations.iter().any(|m| &m.name == name));
+    }
+    // A mutation's name is a send's target; a resource's is a `refresh`'s,
+    // which an action parameter of the same name does not shadow.
+    for (child, root) in &owned {
+        child_subst.insert(child.clone(), Expr::Ident(root.clone(), *span));
+        if c.mutations.iter().any(|m| &m.name == child) {
+            names.insert(child.clone(), root.clone());
+        } else {
+            lifted_resources.insert(child.clone(), root.clone());
+        }
+    }
+    if !data_resources.is_empty() && routed {
         let bound_route = ctx.route_entry.clone().and_then(|(route_name, entry_var)| {
             let routes_decl = ctx.file.routes.as_ref()?;
             let row = routes_decl.rows.iter().find(|r| r.name == route_name)?;
@@ -564,14 +586,6 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
                 child_subst.insert(r.name.clone(), view_lookup);
                 action_resource_lookups.push((r.name.clone(), action_lookup));
             }
-        } else {
-            ctx.refuse(
-                "syntax-route-resource-place",
-                format!(
-                    "`{name}` declares a route resource, so it may only be rendered by `routes` `outlet`"
-                ),
-                *span,
-            );
         }
     }
     let resolved: Vec<Expr> = {
@@ -592,6 +606,12 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             span: derive.span,
         });
         child_subst.insert(derive.name.clone(), expr);
+    }
+    if !owned.is_empty() {
+        let thens =
+            super::owned::lift(c, n, &owned, &child_subst, &value_names, *span, routed, ctx);
+        ctx.extra_actions
+            .extend(thens.into_iter().map(|a| (a, instance)));
     }
     let mut child = Subst::new(&child_subst, records)
         .with_value_only(&value_names)
@@ -629,6 +649,9 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         }
         for (rname, lookup) in &action_resource_lookups {
             action_subst.insert(rname.clone(), lookup.clone());
+        }
+        for (child, root) in &owned {
+            action_subst.insert(child.clone(), Expr::Ident(root.clone(), a.span));
         }
         let resolved: Vec<Expr> = {
             let mut base = Subst::new(&action_subst, records)
@@ -843,6 +866,30 @@ fn share_view_props(
                 *key = share(key);
             }
             Node::Match { subject, .. } => *subject = share(subject),
+            Node::MatchArms {
+                subject, outcome, ..
+            } => {
+                *subject = share(subject);
+                if let Some(o) = outcome {
+                    if let Some(g) = &mut o.gate {
+                        **g = share(g);
+                    }
+                }
+            }
+            Node::Let { value, .. } => *value = share(value),
+            Node::WithStyle { attrs, .. } => {
+                for attr in attrs {
+                    attr.value = map_attr_value(attr, &mut share);
+                }
+            }
+            Node::Section { attrs, when, .. } => {
+                for attr in attrs {
+                    attr.value = share(&attr.value);
+                }
+                if let Some(w) = when {
+                    *w = share(w);
+                }
+            }
             Node::Use { name, args, .. } => {
                 let callee = file.components.iter().find(|c| &c.name == name);
                 for arg in args {
@@ -856,7 +903,7 @@ fn share_view_props(
                     }
                 }
             }
-            Node::Children { .. } => {}
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
         for children in node.child_lists_mut() {
             share_view_props(children, derives, shared, actions, file);
@@ -898,21 +945,25 @@ fn renders_fill(nodes: &[Node], rendered: &BTreeSet<String>) -> bool {
     let mut pending: Vec<_> = nodes.iter().collect();
     while let Some(node) = pending.pop() {
         match node {
-            Node::Children { .. } => return true,
-            Node::Element { tag, .. } if tag.starts_with(crate::ast::SLOT_PLACEHOLDER_PREFIX) => {
-                return true;
-            }
-            Node::Element { children, .. } => pending.extend(children),
+            Node::Children { .. } | Node::Slot { .. } => return true,
+            Node::Element { children, .. }
+            | Node::Let { body: children, .. }
+            | Node::WithStyle { body: children, .. }
+            | Node::Section { body: children, .. } => pending.extend(children),
             Node::When {
                 then, otherwise, ..
             } => pending.extend(then.iter().chain(otherwise)),
             Node::Each { body, .. } => pending.extend(body),
             Node::Match { some, none, .. } => pending.extend(some.1.iter().chain(none)),
+            Node::MatchArms { arms, .. } => {
+                pending.extend(arms.iter().flat_map(|arm| arm.body.iter()))
+            }
             Node::Use { name, children, .. } => {
                 if !children.is_empty() && rendered.contains(name) {
                     pending.extend(children);
                 }
             }
+            Node::Empty(_) | Node::Hole(_) => {}
         }
     }
     false
@@ -926,13 +977,19 @@ fn exceeds_site_budget(
 ) -> bool {
     let mut pending: Vec<_> = nodes.iter().map(|node| (node, parent_depth)).collect();
     while let Some((node, parent_depth)) = pending.pop() {
-        let depth =
-            parent_depth + usize::from(!matches!(node, Node::Use { .. } | Node::Children { .. }));
+        let depth = parent_depth
+            + usize::from(!matches!(
+                node,
+                Node::Use { .. } | Node::Children { .. } | Node::Slot { .. } | Node::Empty(_)
+            ));
         if depth > 256 {
             return true;
         }
         match node {
-            Node::Element { children, .. } => {
+            Node::Element { children, .. }
+            | Node::Let { body: children, .. }
+            | Node::WithStyle { body: children, .. }
+            | Node::Section { body: children, .. } => {
                 pending.extend(children.iter().map(|child| (child, depth)));
             }
             Node::When {
@@ -946,6 +1003,13 @@ fn exceeds_site_budget(
             Node::Match { some, none, .. } => {
                 pending.extend(some.1.iter().chain(none).map(|child| (child, depth)));
             }
+            Node::MatchArms { arms, .. } => {
+                pending.extend(
+                    arms.iter()
+                        .flat_map(|arm| arm.body.iter())
+                        .map(|child| (child, depth)),
+                );
+            }
             // A discarded slot fill is neither renamed nor emitted. Count a
             // fill only when the callee renders it, including forwarded slots.
             Node::Use { name, children, .. } => {
@@ -955,7 +1019,7 @@ fn exceeds_site_budget(
                     }
                 }
             }
-            Node::Children { .. } => {}
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
     }
     false

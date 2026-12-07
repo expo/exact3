@@ -24,6 +24,12 @@ fn tenthsText(tenths: number): string = `${floor(tenths / 10)}.${tenths - floor(
 fn distanceText(metres: number): string = metres / 1609.344 < 0.1 ? "nearby" : `${tenthsText(floor(metres / 1609.344 * 10 + 0.5))} mi`
 fn walkText(metres: number): string = `${max(1, -floor(-(metres / 80)))} min walk`
 
+assert countdownText(60000, 0) === "1"
+assert countdownText(0, 60000) === "0"
+assert tenthsText(20) === "2.0"
+assert distanceText(100) === "nearby"
+assert walkText(200) === "3 min walk"
+
 shape Location
   lat: number
   lon: number

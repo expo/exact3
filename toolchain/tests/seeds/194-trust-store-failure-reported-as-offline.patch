@@ -1,0 +1,14 @@
+# closes: A Linux trust store that does not load is a TLS refusal with its own fix, not an offline origin.
+# test: HttpsOrigin.test_ssl_cert_file_and_plaintext_http_behavior
+# expect: ('toolchain.origin-tls'
+# platform: linux
+--- a/toolchain/src/http.rs
++++ b/toolchain/src/http.rs
+@@ -329,7 +329,6 @@
+             "toolchain.origin-tls",
+             "use an origin with a TLS certificate trusted by this machine",
+         ),
+-        ureq::Error::Rustls(inner) => tls_client_refusal(inner, path_label),
+         ureq::Error::HostNotFound
+         | ureq::Error::ConnectionFailed
+         | ureq::Error::ConnectProxyFailed(_) => named(

@@ -1,8 +1,73 @@
-use exact_android_tool::{build, build_game, preflight, Product, Result};
-use std::path::Path;
+use exact_android_tool::{
+    build, build_game, preflight, verify_hybrid_apk, HybridVerifyOptions, Product, Result,
+};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool build <hello|reference> <build-directory> or exact-android-tool game <build-directory>";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, or exact-android-tool verify-hybrid <apk> [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext]";
+
+fn parse_verify_hybrid(rest: &[std::ffi::OsString]) -> Result<HybridVerifyOptions> {
+    let Some(apk) = rest.first() else {
+        return Err(format!("missing APK path for verify-hybrid; {USAGE}"));
+    };
+    let mut opts = HybridVerifyOptions {
+        apk: PathBuf::from(apk),
+        ..Default::default()
+    };
+    let mut i = 1;
+    while i < rest.len() {
+        let flag = rest[i].to_str().unwrap_or("");
+        match flag {
+            "--app-dir" => {
+                i += 1;
+                opts.app_dir = Some(PathBuf::from(
+                    rest.get(i).ok_or("missing path after --app-dir")?,
+                ));
+            }
+            "--package" => {
+                i += 1;
+                opts.package_override = Some(
+                    rest.get(i)
+                        .and_then(|s| s.to_str())
+                        .ok_or("missing package after --package")?
+                        .to_owned(),
+                );
+            }
+            "--expect-world" => {
+                i += 1;
+                let name = rest
+                    .get(i)
+                    .and_then(|s| s.to_str())
+                    .ok_or("missing world name after --expect-world")?
+                    .to_owned();
+                opts.world_override = Some(Some(name));
+            }
+            "--no-world" => {
+                opts.world_override = Some(None);
+            }
+            "--unstripped-android" => {
+                i += 1;
+                opts.unstripped_android = Some(PathBuf::from(
+                    rest.get(i)
+                        .ok_or("missing path after --unstripped-android")?,
+                ));
+            }
+            "--unstripped-surface" => {
+                i += 1;
+                opts.unstripped_surface = Some(PathBuf::from(
+                    rest.get(i)
+                        .ok_or("missing path after --unstripped-surface")?,
+                ));
+            }
+            "--allow-cleartext" => {
+                opts.allow_cleartext = true;
+            }
+            other => return Err(format!("unknown verify-hybrid flag {other:?}; {USAGE}")),
+        }
+        i += 1;
+    }
+    Ok(opts)
+}
 
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -27,6 +92,11 @@ fn run() -> Result<()> {
             let directory = Path::new(directory);
             let sizes = build(product, directory, &[])?;
             println!("{} {sizes:?}", directory.join(product.apk_name()).display());
+        }
+        [command, rest @ ..] if command == "verify-hybrid" => {
+            let opts = parse_verify_hybrid(rest)?;
+            let sizes = verify_hybrid_apk(&opts)?;
+            println!("{} {sizes:?}", opts.apk.display());
         }
         _ => return Err(format!("unsupported Android arguments {args:?}; {USAGE}")),
     }

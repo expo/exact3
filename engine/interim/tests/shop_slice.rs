@@ -81,10 +81,10 @@ fn seeded_empty_grid_fails_the_collection_restoration() {
 
     let source = app.path().join("app.contract");
     let text = std::fs::read_to_string(&source).unwrap();
-    let anchor = "if collReady\n";
+    let anchor = "if collReady {\n";
     assert_eq!(text.matches(anchor).count(), 1);
     // Hide the retained grid only after the cart has been filled.
-    let seed = text.replace(anchor, "if collReady and cart.totalQuantity == 0\n");
+    let seed = text.replace(anchor, "if collReady && cart.totalQuantity == 0 {\n");
     std::fs::write(source, seed).unwrap();
 
     let report = run(app.path(), &shop());

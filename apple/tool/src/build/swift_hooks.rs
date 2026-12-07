@@ -487,6 +487,7 @@ impl SwiftHooks {
             out,
             "  @inline(__always) func canvasViewType() -> UIView.Type? {{ {canvas_type} }}"
         );
+        super::world::emit_swift_hooks(out, self.worlds);
         if !self.heading {
             out.push_str("  @inline(__always) func headingFont(_ id: UInt32) -> UIFont? { nil }\n");
         }

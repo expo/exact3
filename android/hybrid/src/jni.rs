@@ -229,6 +229,38 @@ struct JniMeasure {
     out_arr: JFloatArray,
 }
 
+impl JniMeasure {
+    unsafe fn new(env: JNIEnv, measurer: JObject) -> Option<Self> {
+        let mut vm: JavaVM = ptr::null();
+        let get_vm: extern "C" fn(JNIEnv, *mut JavaVM) -> JInt =
+            std::mem::transmute(env_fn(env, FN_GET_JAVA_VM));
+        if get_vm(env, &mut vm) != JNI_OK || vm.is_null() || measurer.is_null() {
+            return None;
+        }
+        let cls = get_object_class(env, measurer);
+        let method = get_method_id(env, cls, b"measure\0", b"(Ljava/lang/String;FIFZF[F)V\0");
+        delete_local_ref(env, cls);
+        if method.is_null() {
+            return None;
+        }
+        let mk_float: extern "C" fn(JNIEnv, JSize) -> JFloatArray =
+            std::mem::transmute(env_fn(env, FN_NEW_FLOAT_ARRAY));
+        let local_arr = mk_float(env, 3);
+        if local_arr.is_null() {
+            return None;
+        }
+        let global_measurer = new_global_ref(env, measurer);
+        let global_arr = new_global_ref(env, local_arr);
+        delete_local_ref(env, local_arr);
+        Some(Self {
+            vm,
+            measurer: global_measurer,
+            method,
+            out_arr: global_arr,
+        })
+    }
+}
+
 impl AndroidMeasure for JniMeasure {
     fn measure(
         &self,
@@ -314,33 +346,8 @@ pub unsafe extern "C" fn Java_exact_android_Native_create(
     inset_left: JFloat,
     measurer: JObject,
 ) -> JLong {
-    let mut vm: JavaVM = ptr::null();
-    let get_vm: extern "C" fn(JNIEnv, *mut JavaVM) -> JInt =
-        std::mem::transmute(env_fn(env, FN_GET_JAVA_VM));
-    if get_vm(env, &mut vm) != JNI_OK || vm.is_null() || measurer.is_null() {
+    let Some(measure) = JniMeasure::new(env, measurer) else {
         return 0;
-    }
-    let cls = get_object_class(env, measurer);
-    let method = get_method_id(env, cls, b"measure\0", b"(Ljava/lang/String;FIFZF[F)V\0");
-    delete_local_ref(env, cls);
-    if method.is_null() {
-        return 0;
-    }
-    let mk_float: extern "C" fn(JNIEnv, JSize) -> JFloatArray =
-        std::mem::transmute(env_fn(env, FN_NEW_FLOAT_ARRAY));
-    let local_arr = mk_float(env, 3);
-    if local_arr.is_null() {
-        return 0;
-    }
-    let global_measurer = new_global_ref(env, measurer);
-    let global_arr = new_global_ref(env, local_arr);
-    delete_local_ref(env, local_arr);
-
-    let measure = JniMeasure {
-        vm,
-        measurer: global_measurer,
-        method,
-        out_arr: global_arr,
     };
     let plan = read_byte_array(env, plan_bytes);
     let viewport = Viewport {
@@ -623,6 +630,39 @@ pub unsafe extern "C" fn Java_exact_android_Native_lastError(
     }
     let session = &*(handle as *const Session);
     new_string_utf(env, session.last_error())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_setSurfaceRecord(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    name: JString,
+    json: JString,
+) -> JBoolean {
+    if handle == 0 || name.is_null() || json.is_null() {
+        return 0;
+    }
+    let session = &mut *(handle as *mut Session);
+    let target = read_jstring(env, name);
+    let payload = read_jstring(env, json);
+    u8::from(session.set_surface_record(&target, &payload))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_takeSurfaceMessage(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) -> JObjectArray {
+    if handle == 0 {
+        return ptr::null_mut();
+    }
+    let session = &mut *(handle as *mut Session);
+    let Some((target, text)) = session.take_surface_message() else {
+        return ptr::null_mut();
+    };
+    new_string_array(env, &[target, text])
 }
 
 #[no_mangle]

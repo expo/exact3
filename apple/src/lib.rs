@@ -76,6 +76,7 @@ pub type SessionLoader<E> = Loaded<E, fn(&E) -> usize>;
 #[derive(Clone, Copy)]
 enum TurnRetention {
     Forgetting,
+    #[cfg(not(exact_core_no_std))]
     Reading,
     Keeping,
 }

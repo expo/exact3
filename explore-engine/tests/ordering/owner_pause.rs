@@ -332,15 +332,19 @@ fn model_pause_holds_the_senders_press(app: Fixture, seed: PauseSeed) -> Result<
 }
 
 fn check_compiler_refusals(check: &str) {
-    for (kind, source, message) in [
+    // A child's mutation is a root row of its use's own, lifted only where
+    // no view unmounts it, so no view pauses it; a child's task is refused.
+    for (kind, source, id, message) in [
         (
             "mutation",
-            "component A\n  view\n    Composer()\ncomponent Composer\n  mutation sent as shape string\n  view\n    text \"x\"\n",
-            "only the root, the root file's first component (`A`), may declare a `resource`, `mutation`, or `task`; `Composer` is a child",
+            "component A\n  state on = true\n  view\n    if on\n      Composer()\ncomponent Composer\n  mutation sent as shape string\n  view\n    text \"x\"\n",
+            "syntax-child-request-place",
+            "`Composer` owns mutation `sent`, and this use sits under an `if`",
         ),
         (
             "task",
             "component A\n  view\n    Sheet()\ncomponent Sheet\n  state n = 0\n  task reveal mount\n    after(1, bump)\n  action bump\n    n = n + 1\n  view\n    text \"x\"\n",
+            "type-child-resource",
             "only the root, the root file's first component (`A`), may declare a `task`: a timer is the app's; `Sheet` is a child",
         ),
     ] {
@@ -350,7 +354,7 @@ fn check_compiler_refusals(check: &str) {
             .unwrap_or_else(|| {
                 panic!("compiler admitted a child {kind}; reopen owner pause ({check})")
             });
-        assert_eq!(error.id, "type-child-resource");
+        assert_eq!(error.id, id);
         assert!(error.message.starts_with(message), "{}", error.message);
         println!("{kind} compiler refusal [{}]: {}", error.id, error.message);
     }

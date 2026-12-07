@@ -540,7 +540,7 @@ edits, or left as it was. Every edit is listed with its outcome and reason.
 Command fixes are not run; they are next commands, with their applicability.
 
 Hosts: none; it takes no host.
-Target: <records>, required. The file of records, or of an envelope, to apply.
+Target: <records>, required. The file of records, or of an envelope, to apply (`-` reads stdin).
 Flags:
   --dry-run  Rehearse every step but the rename; change no file.
 Global flags: --json, --strict, --help.
@@ -3985,21 +3985,24 @@ Its result, when it passes:
 ```text
 exact fmt: Format a Contract source file without changing literal spelling.
 
-Usage: exact fmt [path] [--check] [--stdout]
+Usage: exact fmt [path] [--canonical] [--check] [--stdout]
 
 Formats a Contract source file (default `app.contract`) using the compiler's
-source-preserving formatter (LLP 1209.009 D3). Pass `--check` to exit nonzero
-if formatting would change the file, or `--stdout` to return formatted text.
+source-preserving formatter (LLP 1209.009 D3, LLP 1223.003 D2). Pass `--canonical`
+to normalize into canonical Option B `{ ... }` syntax, `--check` to exit nonzero
+with `fmt.unformatted` if formatting would change the file, or `--stdout` to
+return formatted text.
 
 Hosts: none; it takes no host.
 Target: <path>, optional. Contract file to format (default app.contract).
 Flags:
-  --check   Check formatting without writing files.
-  --stdout  Return formatted source in the result without writing.
+  --canonical  Normalize into canonical Option B `{ ... }` vNext syntax.
+  --check      Check formatting without writing files.
+  --stdout     Return formatted source in the result without writing.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
-Refusals: the parser's.
+Refusals: fmt.unformatted, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -4036,21 +4039,26 @@ Its result, when it passes:
 ```text
 exact check: Check a Contract file or emit table-generated editor syntax grammars.
 
-Usage: exact check [path] [--grammar-textmate] [--grammar-treesitter]
+Usage: exact check [path] [--stdin-as <string>] [--stdin] [--grammar-textmate] [--grammar-treesitter]
 
-Parses and lowers a Contract source file (default `app.contract`) and reports
-save-time JSON diagnostics (LLP 1209.009 D3). Pass `--grammar-textmate` or
-`--grammar-treesitter` to emit compiler-table editor syntax grammars (P11/P15).
+Runs the full multi-file Contract compiler (`parse`, `types`, `analyze`, `assert`,
+`lower`) on a Contract source file (default `app.contract`) and reports structured
+diagnostics with `exact fix`-compatible edits (LLP 1209.009 D3, LLP 1223.003 D2).
+Pass `--stdin` (optionally with `--stdin-as <path>`) to check unsaved editor text,
+or `--grammar-textmate` / `--grammar-treesitter` to emit compiler-table grammars.
 
 Hosts: none; it takes no host.
 Target: <path>, optional. Contract file to check (default app.contract).
+Arguments:
+  --stdin-as <string>  optional. Virtual path for resolving relative `use` imports with `--stdin`.
 Flags:
+  --stdin               Read the root Contract file from stdin.
   --grammar-textmate    Emit the P15 table-generated TextMate grammar JSON.
   --grammar-treesitter  Emit the P15 table-generated Tree-sitter grammar.js.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
-Refusals: the parser's.
+Refusals: check.finding, check.warning, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -4071,6 +4079,9 @@ Its result, when it passes:
       ]
     },
     "grammar": {},
+    "holes": {
+      "type": "array"
+    },
     "ok": {
       "type": "boolean"
     }
@@ -4079,6 +4090,7 @@ Its result, when it passes:
     "file",
     "ok",
     "errors",
+    "holes",
     "grammar"
   ],
   "type": "object"

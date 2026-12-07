@@ -266,16 +266,139 @@ impl RemoteRegion {
         stream_bytes: &[u8],
         mut next_rev: impl FnMut() -> u32,
     ) -> Result<Vec<String>, WireError> {
+        if self.rejected_stream_gen == Some(stream_id) {
+            return Err(WireError::ProfileMismatch);
+        }
+        if stream_id < self.active_stream_gen {
+            return Ok(self.visible_texts());
+        }
         let mut dec = StreamDecoder::new(Profile::FirstParty);
         let frames = dec.push(stream_bytes)?;
         dec.finish()?;
-        let mut last = self.visible_texts();
+
+        // Stage the entire finite stream before mutating `self` or committing `CoreSession`,
+        // so a bad `Done` or later frame never partially commits a replacement skeleton (`P13`).
+        let mut has_skeleton = self.has_skeleton;
+        let mut skeleton_id = self.skeleton_id;
+        let mut skeleton_version = self.skeleton_version;
+        let mut skeleton_bytes = self.skeleton_bytes.clone();
+        let mut nodes = self.nodes.clone();
+        let mut style_presets = self.style_presets.clone();
+        let mut slot_values = self.slot_values.clone();
+        let mut last_seq = self.last_seq;
+        let mut scene_dirty = false;
+
         for (frame, raw) in frames {
-            let (texts, _) =
-                self.apply_decoded_frame(session, arenas, stream_id, frame, &raw, &mut next_rev)?;
-            last = texts;
+            match frame {
+                Frame::Init {
+                    envelope_digest, ..
+                } => {
+                    if envelope_digest != self.local_envelope_digest {
+                        self.rejected_stream_gen = Some(stream_id);
+                        return Err(WireError::ProfileMismatch);
+                    }
+                }
+                Frame::Skeleton {
+                    skeleton_id: skel_id,
+                    version,
+                    nodes: next_nodes,
+                    style_ir,
+                    ..
+                } => {
+                    if has_skeleton && skel_id == skeleton_id && version < skeleton_version {
+                        return Err(WireError::InvalidTag);
+                    }
+                    let next_presets = decode_optional_spt1(&style_ir)?;
+                    // A full Skeleton ALWAYS replaces prior slot overrides and sequence state so
+                    // server-reverted default slots and server restarts never retain stale values.
+                    has_skeleton = true;
+                    skeleton_id = skel_id;
+                    skeleton_version = version;
+                    skeleton_bytes = raw;
+                    nodes = next_nodes;
+                    style_presets = next_presets;
+                    slot_values.clear();
+                    last_seq = 0;
+                    scene_dirty = true;
+                }
+                Frame::SlotDelta {
+                    skeleton_id: skel_id,
+                    seq,
+                    patches,
+                } => {
+                    if !has_skeleton || skel_id != skeleton_id {
+                        return Err(WireError::InvalidTag);
+                    }
+                    if patches.len() > MAX_SLOT_DELTA_PATCHES {
+                        return Err(WireError::BudgetExceeded);
+                    }
+                    if seq <= last_seq {
+                        continue;
+                    }
+                    for (slot_idx, _) in &patches {
+                        validate_patchable_slot(&nodes, *slot_idx)?;
+                    }
+                    let mut changed = false;
+                    for (slot_idx, val) in patches {
+                        if slot_values.get(&slot_idx) != Some(&val) {
+                            changed = true;
+                        }
+                        slot_values.insert(slot_idx, val);
+                    }
+                    last_seq = seq;
+                    if changed {
+                        scene_dirty = true;
+                    }
+                }
+                Frame::Done {
+                    skeleton_id: skel_id,
+                } => {
+                    if !has_skeleton || skel_id != skeleton_id {
+                        return Err(WireError::InvalidTag);
+                    }
+                }
+                _ => return Err(WireError::ProfileMismatch),
+            }
         }
-        Ok(last)
+
+        if self.rejected_stream_gen.is_some_and(|g| g < stream_id) {
+            self.rejected_stream_gen = None;
+        }
+        if !scene_dirty {
+            self.last_seq = last_seq;
+            return Ok(self.visible_texts());
+        }
+        let rev = next_rev();
+        let (next_islands, next_degraded) = reconcile_islands_pure(
+            &self.islands,
+            &self.registered_components,
+            &nodes,
+            &slot_values,
+        );
+        let (slots, projected) = self.stage_commit_projection(
+            session,
+            arenas,
+            skeleton_id,
+            rev,
+            &nodes,
+            &slot_values,
+            &style_presets,
+        )?;
+        let texts = projected.visible_texts();
+        self.has_skeleton = has_skeleton;
+        self.skeleton_id = skeleton_id;
+        self.skeleton_version = skeleton_version;
+        self.skeleton_bytes = skeleton_bytes;
+        self.nodes = nodes;
+        self.style_presets = style_presets;
+        self.slot_values = slot_values;
+        self.last_seq = last_seq;
+        self.islands = next_islands;
+        self.degraded_islands = next_degraded;
+        self.revision = rev;
+        self.mounted_slots = slots;
+        self.projected = projected;
+        Ok(texts)
     }
 
     /// Feed an arbitrary chunk from a persistent binary `X3RS` push stream (`LLP 1222.001` D3).
@@ -487,8 +610,16 @@ impl RemoteRegion {
             validate_patchable_slot(&self.nodes, *slot_idx)?;
         }
         let mut next_slot_values = self.slot_values.clone();
+        let mut changed = false;
         for (slot_idx, val) in patches {
+            if next_slot_values.get(&slot_idx) != Some(&val) {
+                changed = true;
+            }
             next_slot_values.insert(slot_idx, val);
+        }
+        if !changed {
+            self.last_seq = seq;
+            return Ok((self.visible_texts(), true));
         }
         let rev = next_rev();
         let (next_islands, next_degraded) = reconcile_islands_pure(
@@ -559,12 +690,7 @@ impl RemoteRegion {
                     return Err(WireError::InvalidTag);
                 }
                 let style_presets = decode_optional_spt1(&style_ir)?;
-                let (next_slot_values, next_last_seq) =
-                    if !self.has_skeleton || skeleton_id != self.skeleton_id {
-                        (BTreeMap::new(), 0)
-                    } else {
-                        (self.slot_values.clone(), self.last_seq)
-                    };
+                let (next_slot_values, next_last_seq) = (BTreeMap::new(), 0);
                 let rev = next_rev();
                 let (next_islands, next_degraded) = reconcile_islands_pure(
                     &self.islands,

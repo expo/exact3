@@ -29,7 +29,8 @@
 # 46: `exact dev` adds `dev.no-app` and `dev.refused` (LLP 1199 D1).
 [budget]
 # 48: Undo names an exhausted history and a changed source file.
-ids = 51 # verify.incomplete separates open obligations from a zero-defect pass (LLP 1194 D2.1).
+# 51: verify.incomplete separates open obligations from a zero-defect pass (LLP 1194 D2.1).
+ids = 54 # check.finding, check.warning, fmt.unformatted (LLP 1223.003 D2).
 
 [[diagnostic]]
 id = "cli.missing-verb"
@@ -671,4 +672,41 @@ rule = """
 `exact dev` could not bind its local port, build the app, resolve an eligible
 simulator, or launch the requested host. Read the message and fix, then retry
 (LLP 1199 D1).
+"""
+
+[[diagnostic]]
+id = "check.finding"
+layer = "cli"
+class = "finding"
+severity = "error"
+title = "Contract compiler check reported an error"
+rule = """
+`exact check` runs the full multi-file Contract compiler (`parse`, `types`,
+`analyze`, `assert`, `lower`) and reports every error with its authored range
+and structured fixes (LLP 1223.003 D2). Machine-applicable edits apply directly
+with `exact check app.contract --json | exact fix -`.
+"""
+
+[[diagnostic]]
+id = "check.warning"
+layer = "cli"
+class = "finding"
+severity = "warning"
+title = "Contract compiler check reported a warning"
+rule = """
+`exact check` reported a non-fatal compiler warning that does not block a Plan
+unless `--strict` is set (LLP 1223.003 D2). The message preserves the compiler's
+warning id and authored range.
+"""
+
+[[diagnostic]]
+id = "fmt.unformatted"
+layer = "cli"
+class = "finding"
+severity = "error"
+title = "Contract source file is not formatted"
+rule = """
+`exact fmt --check` found that the source differs from the formatter's output
+(LLP 1223.003 D2). Run `exact fmt` or apply the machine-applicable edit fix with
+`exact fix -`.
 """

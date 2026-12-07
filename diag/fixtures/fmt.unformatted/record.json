@@ -1,0 +1,42 @@
+{
+  "id": "fmt.unformatted",
+  "class": "finding",
+  "severity": "error",
+  "message": "`app.contract` is not formatted; run `exact fmt app.contract`",
+  "range": {
+    "file": "app.contract",
+    "start": 0,
+    "end": 38,
+    "line": 1,
+    "column": 1
+  },
+  "lost": null,
+  "expected": null,
+  "actual": null,
+  "related": [],
+  "host_fact": null,
+  "fixes": [
+    {
+      "title": "Format `app.contract`",
+      "applicability": "machine-applicable",
+      "action": {
+        "kind": "edit",
+        "files": [
+          {
+            "file": "app.contract",
+            "revision": "sha256:dd93a033ccb787a0c49db029d51b0ccabd671ac13cd6e2c9c03e9e8d726a6023",
+            "replacements": [
+              {
+                "start": 0,
+                "end": 38,
+                "text": "component App {\n  view {\n    text(\"hi\")\n  }\n}\n"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "doc": "diag/REFERENCE.md#fmt.unformatted",
+  "consequences": []
+}

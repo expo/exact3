@@ -3,7 +3,7 @@
 //! the same plan bytes, map, omission records and selection table, and an app the ordinary
 //! entry refuses is refused by the same id, except an app with an origin collection: the
 //! ordinary entry refuses it with `lower-collection-port`, and the ported entry compiles it
-//! to an envelope its engine opens. The seeds are a ported entry whose ordinary plan differs
+//! to an envelope its engine opens, an account envelope through its account framing. The seeds are a ported entry whose ordinary plan differs
 //! by one string, one whose sites keep no omissions, and one whose envelope does not open.
 
 use contract::{CompileError, PortCompiled};
@@ -69,8 +69,12 @@ fn compared(path: &Path, ported: Ported) -> Result<Agreed, String> {
         (Err(ordinary), Ok(PortCompiled::Collection(app)))
             if ordinary.id == "lower-collection-port" =>
         {
-            let opened = CollectionPlan::decode(&app.envelope, Admission::Open)
-                .map_err(|e| format!("the envelope does not open: {e}"))?;
+            let opened = CollectionPlan::decode_with_account(
+                &app.envelope,
+                Admission::Open,
+                CollectionPlan::decode,
+            )
+            .map_err(|e| format!("the envelope does not open: {e}"))?;
             match opened == app.plan {
                 true => Ok(Agreed::Collection),
                 false => Err("the envelope opens another plan".into()),
@@ -198,6 +202,30 @@ fn a_collection_app_in_the_corpus_is_accepted_and_an_envelope_that_does_not_open
     );
     std::fs::remove_dir_all(&corpus).unwrap();
     println!("accepted {accepted:?}; seed refused: {refused:#?}");
+}
+
+/// Notebook signed in compiles to an account envelope, which the census opens through its
+/// account framing; the origin reader alone refuses it, as the census did before it read one.
+#[test]
+fn an_account_app_in_the_corpus_is_opened_through_its_account_framing() {
+    let corpus = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ported-account-corpus");
+    let _ = std::fs::remove_dir_all(&corpus);
+    copied(
+        &root().join("apps/notebook-auth"),
+        &corpus.join("notebook-auth"),
+    );
+    copied(&root().join("apps/hello"), &corpus.join("hello"));
+    assert_eq!(
+        census(&corpus, 1, contract::compile_path_ported),
+        Ok((1, 1))
+    );
+    let path = corpus.join("notebook-auth/app.contract");
+    let Ok(PortCompiled::Collection(app)) = contract::compile_path_ported(&path) else {
+        panic!("Notebook signed in compiles to no collection");
+    };
+    assert!(app.plan.account_partition().is_some());
+    assert!(CollectionPlan::decode(&app.envelope, Admission::Open).is_err());
+    std::fs::remove_dir_all(&corpus).unwrap();
 }
 
 /// The session's Notes fixture: the ordinary entry refuses its collection, and the ported

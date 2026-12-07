@@ -105,6 +105,8 @@ grow = [
   [154, "Add persistent binary X3RS push subscriber with 4-byte keepalives, resumable X-Exact-Last-Seq headers, and bounded reconnect backoff in surface-host.mjs (LLP 1220.000 D2)."],
   [425, "Answer exactAccount, exactSignIn and exactSignOut on the web from auth.web's same-origin cookie session, with an account runtime in every page that declares it: one session-owned account state that fences a change of login across tabs before the session is asked, holds peers and the signing-out tab fenced through a sign-out in flight, refuses account-scoped sends while fenced, and keeps a per-account origin private file system partition keyed by the configured issuer with staged writes that restore prior content on a fenced overwrite (LLP 1172.009 E5, E11, E15)."],
   [370, "Add Rust-parity Web SDUI decoder validation, KPI/control labels, flex visibility, in-place chart updates, atomic cell-graph rollback, fail-closed verifyServerAction, BigInt epoch-fenced push stall/backoff, streaming 128 KiB widget reads, and UTF-8 emit_module_js fix within Brotli ceilings (LLP 1222.001-1222.002)."],
+  [9, "Fix Web SDUI control sink preservation, remount kind-swap rebuild, hidden island fallback subtree skipping, scalar numeric formatting parity, zero-seq header emission, header-stall watchdog arming, and atomic cold-sync delta pre-validation (LLP 1222.001-1222.002)."],
+  [58, "Stage and pre-validate finite X3RS streams atomically at Frame::Done in mountRemoteSurface before mutating DOM or pushEpoch (LLP 1222.001)."],
 ]
 
 [[piece]]
@@ -118,6 +120,7 @@ grow = [
   [226, "Add exact setup, build, push, symbolicate, and migrate verbs for LLP 1209.002/004/008."],
   [14, "Wire opt-in --agent-manifest flag into exact --static-web build (LLP 1216.002 D1)."],
   [128, "Add --embed, --history, and --element flags with mutual-exclusion validation to exact --static-web build (LLP 1212.002 D4)."],
+  [158, "Wire multi-file exact check --json structured holes and edits, exact fix - stdin pipeline, exact fmt --canonical, and end-to-end process tests (LLP 1223.003 D2)."],
 ]
 
 [[piece]]
@@ -142,6 +145,7 @@ grow = [
   [11, "Project authored height in points through Table::Gesture for native height-drag presentation (LLP 1215.003)."],
   [11, "Omit opt-in SDUI scene tables on Android builds unless exact_sdui is selected (P9, LLP 1210.000)."],
   [267, "Add Table::Reorder side table, strict RFC 8259 reorder-drop payload parser, and native reorder projection (LLP 1215.004)."],
+  [2, "Fail closed on unreachable exact_canvas_images without exact_typography in scene/src/lib.rs (LLP 1224.000 D1)."],
 ]
 
 [[piece]]
@@ -223,6 +227,9 @@ grow = [
   [196, "Wire real Metal rendering in apple/world via exact-game-hosted RenderedWorld, Capabilities::BASE_INSTANCE, and baked Metal pixel-readback/seeded tests (LLP 1221.000 D4.2)."],
   [3, "Gate Capabilities::BASE_INSTANCE off iOS Simulator Apple1/Apple2 GPU and add D3.3 unwind tick/M3-M4 lifecycle checks (LLP 1221.000 D3.3, D4.2)."],
   [2611, "Add the Apple account origin unit (apple/account-origin): the account door over the Keychain store with per-account partitions and a lease the pumping thread only tries, an origin-owned start thread that makes the door's first read of the store, its lease included, for the door's open alone, the store read again off the pumping thread after an unlock, kept when heard while the door opens, the off-main token carrier with its exchange cancellation gate that numbers every request, token requests included, refuses redirects, caps bodies, stops a retired exchange before carrier registration or cancels it once registered, cancels retired requests and refuses a send after it closes, prewarm and first-unlock startup, mount-scoped session view entries, its Swift host and scene controller wired through Links.swift with the delivery host kept across remounts, build selection that refuses an account partition without a sign-in or using what the account archive lacks, and their lifecycle, Swift harness and P9 selection checks and seeds (LLP 1172.009 E4, E5, E11, E15; LLP 1172.026.006 §8)."],
+  [432, "Wire iOS embedded Contract HUD WorldView bridge, baked Metal shader bundling, and plant-life P9 check (LLP 1221.000 D4.3)."],
+  [48, "Give an account app's Simulator link the Keychain's entitlements in the sections the Simulator reads, refusing an identifier that is not letters, digits, `.` and `-` before it enters them, and answer the build's account selection for an app directory (LLP 1172.026.006 §8)."],
+  [7, "Guard no_std TurnRetention::Reading and macOS/test-only apple/tool helpers for zero -D warnings (LLP 1224.000 D1)."],
   [25, "Extract read_test_identifiers in apple/src/identifiers.rs and cut apple/origin and apple/account-origin over to CoreEngine (Wave 5E-1c, LLP 1190 C10)."],
 ]
 
@@ -254,6 +261,7 @@ grow = [
     [97, "Merge with main: thread CompileMode through startup::prepare and PreparedCollection::compile_in, and reconcile the base slack spent by both branches."],
     [37, "Admit selected package declarations and verify manifest provider entries in session/src/edit.rs, session/src/lookup.rs, and session/src/origin_tests/manifest.rs (LLP 1172.008)."],
     [43, "Start a paged app in the development session on the paged writer with the paging-aware reader, and check it in session/src/origin_tests/paged.rs (LLP 1198.001 D1)."],
+    [28, "Handle vNext typed AST variants in session/verify/src/symmetry.rs (LLP 1223.001 D1)."],
     [45, "Cut session/src/origin.rs over to CoreEngine-backed Collecting with temporary Provenance/Resolved bridges until Wave 5E-3 (Wave 5E-1c, LLP 1190 C10)."],
 ]
 
@@ -348,7 +356,12 @@ grow = [
   [747, "Add synchronous polled live module substitutes, change timers, exactPage host facts, live-clock ordering, and journal clock-step/delivery replay in CoreEngine so explore-engine cuts off interim (Wave 5D-3)."],
   [704, "Add generic marked-action evaluation in core-eval, ActionHook and account mode (exactAccount caching + sealed header handles) in core-data/core-fetch/core-plan, and CoreEngine origin/host hooks (Wave 5E-1a)."],
   [39, "Collect and drain FIFO postMessage(text, target) SurfaceMessage commands in CoreEngine for embedded world HUDs (LLP 1221.000 D4.3)."],
+  [33, "Fix exact_core_no_std rounding/BTreeMap/live_now, exact_native reproject hinge args, and iOS Tint::Current (LLP 1221.000 D4.3)."],
   [1093, "Add opt-in CoreEngine development compilation, provenance, turn detail, and read-only style snapshot feature plus StyleRead for CoreEngine (Wave 5E-1b)."],
+  [4, "Expose exact_core_eval::equal for canonical compile-time assert evaluation (LLP 1223.002 D1)."],
+  [19, "Read a component-owned resource's mount entry in CoreEngine: unmounted, its request is retired and its value is the stand-in, so a remounted instance never shows the previous one's answer (LLP 1191 S4b); the rest of the lines fit in the row's slack."],
+  [8, "Guard iOS/no_std-unused bindings and helpers in core-plan and core-engine for zero -D warnings (LLP 1224.000 D1)."],
+  [43, "Add opt-in CoreEngine portable_symbols publication seam, CoreEngine<false> surface no-ops, and exact-core-link plan_uses_images CLI (LLP 1224.000 D2)."],
   [571, "Move engine/origin onto CoreEngine via ActionHook and add CurrentResource, reachstart, measure/frame geometry, and direct port-fact overlay to core (Wave 5E-1c, LLP 1190 C10)."],
 ]
 
@@ -647,7 +660,7 @@ check = "cargo test -p exact-toolchain"
 seeded = "cargo test -p exact-toolchain seeded_"
 interface = "toolchain/api/src/lib.rs"
 ceiling = 10750
-grow = [[64, "Enroll a distributor root through the bootstrap, preserve trust floors on retry, and name refused archives."], [83, "Compare full cache metadata, confine root enrollment, and select the signed core for static builds."], [240, "Keep enrollment writes on the locked directory, preserve concurrent manifest saves, and admit the current signed core into a new cache."], [354, "Reconcile an interrupted app.json exchange from a durable record, recheck the trust checkpoint at commit, and settle a restored entry without its archive."], [64, "Compare both exchanged files by their bytes before recovery takes either back or removes it, keep the cache a visible stamp selects, and name the pin when only cleanup fails."], [-5, "Compare the trust checkpoint through the exchange record's byte comparison and drop the identity-only stage accessor."], [296, "Add four-host Beta matrix, E7 distribution profiles, PrivacyInfo.xcprivacy generator, and P15 1.0 stability inventory (LLP 1209.002/008)."], [176, "Add per-cohort OTA compilation planner and exact update codemod planner (LLP 1209.008 D1/D3)."], [75, "Read SSL_CERT_FILE PEM trust bundles on macOS under the fetch deadline and skip TLS bundle loading for plaintext loopback HTTP."], [23, "Open a CA bundle without blocking on the shared deadline reader, name the object in every bundle refusal with its fix, and check that a FIFO reader returns by its deadline."], [29, "Refuse fetch timeout overflow without panicking, reject embedded line breaks in otool output, and exercise macOS sandbox canaries without directory-wide .exact execution."], [821, "Add pure-Rust pack-time native binary ABI verifier for Android ELF64, iOS Mach-O/BSD archives, and host executables (LLP 1214.002)."]]
+grow = [[64, "Enroll a distributor root through the bootstrap, preserve trust floors on retry, and name refused archives."], [83, "Compare full cache metadata, confine root enrollment, and select the signed core for static builds."], [240, "Keep enrollment writes on the locked directory, preserve concurrent manifest saves, and admit the current signed core into a new cache."], [354, "Reconcile an interrupted app.json exchange from a durable record, recheck the trust checkpoint at commit, and settle a restored entry without its archive."], [64, "Compare both exchanged files by their bytes before recovery takes either back or removes it, keep the cache a visible stamp selects, and name the pin when only cleanup fails."], [-5, "Compare the trust checkpoint through the exchange record's byte comparison and drop the identity-only stage accessor."], [296, "Add four-host Beta matrix, E7 distribution profiles, PrivacyInfo.xcprivacy generator, and P15 1.0 stability inventory (LLP 1209.002/008)."], [176, "Add per-cohort OTA compilation planner and exact update codemod planner (LLP 1209.008 D1/D3)."], [75, "Read SSL_CERT_FILE PEM trust bundles on macOS under the fetch deadline and skip TLS bundle loading for plaintext loopback HTTP."], [23, "Open a CA bundle without blocking on the shared deadline reader, name the object in every bundle refusal with its fix, and check that a FIFO reader returns by its deadline."], [29, "Refuse fetch timeout overflow without panicking, reject embedded line breaks in otool output, and exercise macOS sandbox canaries without directory-wide .exact execution."], [821, "Add pure-Rust pack-time native binary ABI verifier for Android ELF64, iOS Mach-O/BSD archives, and host executables (LLP 1214.002)."], [62, "Refuse a TLS client that cannot be built as toolchain.origin-tls with its error kept, and give a Linux trust store that loads no certificate a remedy naming the variables that chose it."]]
 
 [[piece]]
 path = "vector"
@@ -811,6 +824,7 @@ grow = [
     [107, "Place each input among a batch's edges on the wall clock by one reading of the shell's two clocks, latch the first picture as the earliest submission the display took, and keep named tick hashes apart from the tick ring, each with its unit checks and seeds (LLP 1183.014 N5, N14)"],
     [45, "Write each in-tree game's Vulkan bundle for the game package from the bake the hosted checks register, and decode a packaged bundle as the host registers it (LLP 1183.014 N11)"],
     [13, "Use safe rustix::fs::flock in AtomicSaveWriter::lock on Android and Linux because std::fs::File::lock returns Unsupported on Android 16 (LLP 1221.000 D4.4)"],
+  [61, "Wire embedded surface PostInbox/RecordSink loop and opt-in plant-life surface feature (LLP 1221.000 D4.3)."],
 ]
 
 [[piece]]
@@ -833,6 +847,7 @@ ceiling = 1200
 grow = [
     [1689, "Add multi-pass FSR 3-style compute upscaler (Fsr3Pass) and end-to-end camera motion, bilinear, Filmic SDR, and EDR tonemap passes in exact-game-upscale (LLP 1183.028)."],
     [202, "Parameterize default-neutral ToneMapGrading uniforms in FilmicToneMapPass and EdrToneMapPass and add unified UpscalerBackend::encode_frame across TaauPass and Fsr3Pass."],
+    [229, "Document GPU handle retirement and add persistent bind-group dispatch to exact-game-upscale (515e4ace84)."],
 ]
 
 [[piece]]
@@ -1096,6 +1111,9 @@ grow = [
   [972, "Add Android hybrid ExactApp multi-window lifecycle, NavSnapshot restoration, WindowWaker auth-fence, zero-AAR foldable hinge bridge, optional entries delta tail, and per-column occlusion and Predictive Back (LLP 1212.003 D3)."],
   [539, "Add Android hybrid Table::Reorder delta encoding, JNI reorder exports, private RenderNode overlay, edge auto-scroll, and TalkBack reorder actions (LLP 1215.004)."],
   [-215, "Delete interim/images/kernel fallback paths from android/hybrid and make CoreEngine unconditional (Wave 5D-1)."],
+  [42, "Expose Native surface record/postMessage JNI, opt-in ExactWorldHost, and plant-life HUD W1 test (LLP 1221.000 D4.3)."],
+  [32, "Add Material/forma vector symbol encoder, ImageStyle tint forwarding, opt-in ExactSymbolRenderer HWUI renderer, and JniMeasure::new deduplication (LLP 1224.000 D2)."],
+  [83, "Account for Android HWUI symbol renderer Kotlin source lines added in 3d19efe09 (LLP 1224.000 D2)."],
 ]
 
 [[piece]]
@@ -1104,7 +1122,7 @@ check = "cargo test -p exact-android-tool --lib"
 seeded = "cargo test -p exact-android-tool --lib seeded_"
 interface = "android/tool/src/lib.rs"
 ceiling = 1250
-grow = [[13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."], [568, "Package the game: ExactSurfaceActivity, libexact_surface.so linked for Android, and each game's baked Vulkan bundle as an asset, signed with a development key kept outside the tree, made owner-only and never the published package, and verified from the signed package's own entries by name, storage, the Activity's class, bundle framing and the host's decode, load alignment, exports and needed libraries, badging with target API 35, and signature, per LLP 1183.014 N11, N12, N13."], [1, "Pass --cfg=exact_baked_shaders when building release libexact_surface.so (LLP 1221.000 D3.1)."]]
+grow = [[13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."], [568, "Package the game: ExactSurfaceActivity, libexact_surface.so linked for Android, and each game's baked Vulkan bundle as an asset, signed with a development key kept outside the tree, made owner-only and never the published package, and verified from the signed package's own entries by name, storage, the Activity's class, bundle framing and the host's decode, load alignment, exports and needed libraries, badging with target API 35, and signature, per LLP 1183.014 N11, N12, N13."], [1, "Pass --cfg=exact_baked_shaders when building release libexact_surface.so (LLP 1221.000 D3.1)."], [594, "Add two-stage, race-free, non-circular verify-hybrid command and W1 tests for hybrid and embedded-world APKs (LLP 1224.000 D3)."], [16, "Hold the game's sole Activity in the display's natural orientation and refuse a signed package with missing/rotating orientation or duplicate activity/application elements, read through one manifest-tree attribute reader shared with the native-extraction check (LLP 1183.014 N7)."]]
 
 [[piece]]
 path = "android/hello"
@@ -1134,6 +1152,7 @@ interface = "auth/test-idp/src/lib.rs"
 ceiling = 642
 grow = [
   [179, "Count refresh grants, set the access lifetime, expire access and revoke refresh tokens, refuse every bearer, hold a refresh answer after its rotation until released, and answer the token endpoint with a chosen status and body without spending a grant (LLP 1146 D2)."],
+  [26, "List every request the provider answered, in order, with its method, path and status, so a check can tell a refresh answering a 401 from one made ahead of it (LLP 1172.026.006 §8)."],
 ]
 
 [[piece]]
@@ -1178,6 +1197,7 @@ interface = "android/shell/src/lib.rs"
 ceiling = 3496
 grow = [
   [11, "Catch frame-thread panics at start_frame and report terminal refusal (LLP 1221.000 D3.3)."],
+  [456, "Add PostInbox, RecordSink, and ExactWorldSurface JNI bridge for embedded Android Contract HUDs (LLP 1221.000 D4.3)."],
 ]
 
 [[piece]]
@@ -1192,12 +1212,16 @@ grow = [
 
 [[piece]]
 path = "sdui"
-check = "cargo test -p exact-sdui-wire -p exact-sdui-host -p exact-sdui-server"
-seeded = "cargo test -p exact-sdui-wire -p exact-sdui-host -p exact-sdui-server seeded_"
+check = "cargo test -p exact-sdui-wire -p exact-sdui-host -p exact-sdui-server -p exact-sdui-tui"
+seeded = "cargo test -p exact-sdui-wire -p exact-sdui-host -p exact-sdui-server -p exact-sdui-tui seeded_"
 interface = "sdui/wire/src/lib.rs"
 ceiling = 8950
 grow = [
   [4037, "Add SPT1 style presets, bounded binary StreamDecoder, declarative ScreenTemplate/ScreenSession, plan-derived EnvelopeManifest, structured JSONL diagnostics/patch/dry_run_widget, hardened per-arena ProjectedScene, 19/19 FFI/JNI parity, and profile-split ExactSduiTreeView (LLP 1219.000-1219.002)."],
   [2408, "Add PRJ1 binary full/delta native projection (20/20 C-ABI/JNI parity), PushStreamDecoder + session-owned PushHub, direct .contract Plan->ScreenTemplate lowering, empirical LLM schema tuning, and single canonical sdui/android/ExactSduiTreeView.java (LLP 1220.000 D1-D5)."],
   [2831, "Add live-byte SubArena integration, atomic stage-then-commit WidgetRegion/RemoteRegion, series_hash PRJ1 deltas with profile-matched 512/4096 ceilings, 26/26 C-ABI/JNI/Swift/Kotlin/Java lifecycle+push parity, epoch-fenced checkpointed PushHub, wire vocab single source, checked try_encode_frame, honest contract lowering, and native wire-container/kind-swap reconciliation (LLP 1222.000-1222.002)."],
+  [322, "Fix identical-remount blessing, atomic finite-stream full-skeleton replacement, event-only/empty-delta no-op revisions, C-ABI panic guards, missed-delta action checkpoints, legacy republish epoch rotation, JSONL/SDK/template/contract validation, native island view keying, and cross-host differential replay tests (LLP 1222.000-1222.002)."],
+  [1476, "Prune settled CoreSession outcomes, lower native math and diagram leaves via SDV1 vector+label overlays across C-ABI/JNI/Swift/Kotlin/Java (27/27 parity), and add live behavioral UIKit and Android ExactSduiTreeView reconciliation test suites (LLP 1222.000-1222.002)."],
+  [5693, "Add exact-sdui-tui pure-Rust Terminal UI SDUI host, Braille/2D-math/diagram leaves, inline scrollback transcript, HTTP/push client, and runnable showcase client (LLP 1210.000, LLP 1211)."],
+  [223, "Polish exact-sdui-tui live demo: decode /api/widget/math-diagram JSON into MathBox/VectorRecord, auto-reconnect PushStream with compact epoch badge, collapse empty degraded island shells, and size row button children intrinsically (LLP 1210.000, LLP 1211)."],
 ]

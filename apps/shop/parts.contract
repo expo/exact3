@@ -1,92 +1,170 @@
 use Card from "./shapes.contract"
 
-component Icon
-  props
-    name: string
-    size: number
-    stroke: number
-  view
-    svg width=size height=size viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=stroke stroke-linecap="round" stroke-linejoin="round" flex-shrink=0
-      if name == "home"
-        path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"
-      else if name == "search"
-        circle cx=11 cy=11 r=7
-        path d="m20 20-3.5-3.5"
-      else if name == "cart"
-        path d="M6 7h12l-1 13H7z"
-        path d="M9 7a3 3 0 0 1 6 0"
-      else if name == "minus"
-        path d="M5 12h14"
-      else if name == "plus"
-        path d="M12 5v14M5 12h14"
-      else if name == "alert"
-        circle cx=12 cy=12 r=9
-        path d="M12 7.5v5.5"
-        path d="M12 16.5h.01"
+style SkeletonBase {
+  background-color="#EDE9E3"
+  flex-shrink=0
+}
 
-component BackIcon
-  props
-    size: number
-  view
-    svg width=size height=size viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.75 stroke-linecap="round" stroke-linejoin="round" flex-shrink=0
-      path d="m15 5-7 7 7 7"
+style SkeletonReducedMotion = SkeletonBase with {
+  @media (prefers-reduced-motion: reduce) { transition="none" }
+}
 
-component Skeleton
-  props
-    width: number
-    height: number
-    radius: number
-  view
-    view width=width height=height border-radius=radius background-color="#EDE9E3" flex-shrink=0
+style CardButton {
+  appearance="none"
+  display="flex"
+  flex-direction="column"
+  text-align="start"
+  color="#1C1B19"
+}
 
-component Spinner
-  view
-    progress aria-label="Loading" testId="loading"
+style ProductCardButton = CardButton with {
+  width="100%"
+  gap=8
+}
 
-component Price
-  props
-    price: string
-    compare: string
-    size: number
-  view
-    row gap=6 align-items="baseline"
-      text price font-size=size font-weight=700 color=(compare != "" ? "#B4361E" : "#1C1B19")
-      if compare != ""
-        text compare font-size=13 color="#6E6A63" text-decoration-line="line-through"
+style MiniCardButton = CardButton with {
+  flex-shrink=0
+  width=140
+  gap=6
+}
 
-component ProductCard
-  props
-    card: Card
-    testId: string
-    open: action
-  view
-    button press=open(card.handle) testId=testId aria-label=card.title appearance="none"
-      width="100%" display="flex" flex-direction="column" gap=8 text-align="start" color="#1C1B19"
-      image card.image width="100%" aspect-ratio="3 / 4" object-fit="cover" border-radius=8 background-color="#F4F1EC" alt=""
-      text card.title font-size=14 line-height="18px" line-clamp=2 overflow="hidden"
+style priceTone(onSale: bool) {
+  color=(onSale ? "#B4361E" : "#1C1B19")
+}
+
+component Icon(name: string, size: number, stroke: number) {
+  view {
+    svg(
+      width=size, height=size, viewBox="0 0 24 24", fill="none", stroke="currentColor",
+      stroke-width=stroke, stroke-linecap="round", stroke-linejoin="round", flex-shrink=0
+    ) {
+      if name == "home" {
+        path(d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z")
+      } else if name == "search" {
+        circle(cx=11, cy=11, r=7)
+        path(d="m20 20-3.5-3.5")
+      } else if name == "cart" {
+        path(d="M6 7h12l-1 13H7z")
+        path(d="M9 7a3 3 0 0 1 6 0")
+      } else if name == "minus" {
+        path(d="M5 12h14")
+      } else if name == "plus" {
+        path(d="M12 5v14M5 12h14")
+      } else if name == "alert" {
+        circle(cx=12, cy=12, r=9)
+        path(d="M12 7.5v5.5")
+        path(d="M12 16.5h.01")
+      }
+    }
+  }
+}
+
+component BackIcon(size: number) {
+  view {
+    svg(
+      width=size, height=size, viewBox="0 0 24 24", fill="none", stroke="currentColor",
+      stroke-width=1.75, stroke-linecap="round", stroke-linejoin="round", flex-shrink=0
+    ) {
+      path(d="m15 5-7 7 7 7")
+    }
+  }
+}
+
+component Skeleton(width: number, height: number, radius: number) {
+  view {
+    view(style=[SkeletonBase], width=width, height=height, border-radius=radius)
+  }
+}
+
+component Spinner {
+  view {
+    progress(aria-label="Loading", testId="loading")
+  }
+}
+
+component Price(price: string, compare: string, size: number) {
+  view {
+    row(gap=6, align-items="baseline") {
+      text(price, style=[priceTone(compare != "")], font-size=size, font-weight=700)
+      if compare != "" {
+        text(compare, font-size=13, color="#6E6A63", text-decoration-line="line-through")
+      }
+    }
+  }
+}
+
+component ProductCard(card: Card, testId: string, open: action(string)) {
+  view {
+    button(press=open(card.handle), testId=testId, a11y-merge=true, style=[ProductCardButton]) {
+      image(
+        card.image, width="100%", aspect-ratio="3 / 4", object-fit="cover", border-radius=8,
+        background-color="#F4F1EC", alt=""
+      )
+      text(card.title, font-size=14, line-height="18px", line-clamp=2, overflow="hidden")
       Price(price=card.price, compare=card.compare, size=15)
+    }
+  }
+}
 
-component MiniCard
-  props
-    card: Card
-    testId: string
-    open: action
-  view
-    button press=open(card.handle) testId=testId aria-label=card.title appearance="none"
-      flex-shrink=0 width=140 display="flex" flex-direction="column" gap=6 text-align="start" color="#1C1B19"
-      image card.image width=140 height=187 object-fit="cover" border-radius=8 background-color="#F4F1EC" alt=""
-      text card.title font-size=14 line-height="18px" line-clamp=2 overflow="hidden"
+component MiniCard(card: Card, testId: string, open: action(string)) {
+  view {
+    button(press=open(card.handle), testId=testId, a11y-merge=true, style=[MiniCardButton]) {
+      image(
+        card.image, width=140, height=187, object-fit="cover", border-radius=8,
+        background-color="#F4F1EC", alt=""
+      )
+      text(card.title, font-size=14, line-height="18px", line-clamp=2, overflow="hidden")
       Price(price=card.price, compare=card.compare, size=14)
+    }
+  }
+}
 
-component ErrorState
-  props
-    retry: action
-  view
-    column flex=1 align-items="center" justify-content="center" gap=12 padding-left=32 padding-right=32 text-align="center" testId="error-state"
-      view color="#6E6A63"
-        Icon(name="alert", size=48, stroke=1.25)
-      text "Couldn’t load products" font-size=17 font-weight=700
-      text "Check your connection and try again." font-size=15 line-height="22px" color="#6E6A63"
-      button press=retry testId="error-retry" appearance="none" margin-top=8 height=48 padding-left=24 padding-right=24
-        border-radius=12 border-width=1 border-style="solid" border-color="#1C1B19" background-color="#FFFFFF" display="flex" align-items="center"
-        text "Retry" font-size=16 font-weight=600 color="#1C1B19"
+component ErrorState(retry: action()) {
+  view {
+    column(
+      flex=1, align-items="center", justify-content="center", gap=12, padding-left=32,
+      padding-right=32, text-align="center", testId="error-state"
+    ) {
+      with style(color="#6E6A63") {
+        view {
+          Icon(name="alert", size=48, stroke=1.25)
+        }
+      }
+      text("Couldn’t load products", font-size=17, font-weight=700)
+      text(
+        "Check your connection and try again.", font-size=15, line-height="22px", color="#6E6A63"
+      )
+      button(
+        press=retry, testId="error-retry", appearance="none", margin-top=8, height=48,
+        padding-left=24, padding-right=24, border-radius=12, border-width=1, border-style="solid",
+        border-color="#1C1B19", background-color="#FFFFFF", display="flex", align-items="center"
+      ) {
+        text("Retry", font-size=16, font-weight=600, color="#1C1B19")
+      }
+    }
+  }
+}
+
+preview "ProductCard · Regular"(width=200, height=320) {
+  ProductCard(
+    card=Card(id="c1", handle="breakwater-jacket", title="Breakwater Jacket", image="https://shop.example/jacket.jpg", price="$142.37", compare="", index=0),
+    testId="preview-card-regular"
+  )
+}
+
+preview "ProductCard · Sale Dark"(width=200, height=340, scheme="dark", text-scale=1.25) {
+  ProductCard(
+    card=Card(id="c2", handle="hearthline-jacket", title="Hearthline Jacket", image="https://shop.example/hearthline.jpg", price="$123.58", compare="$158.00", index=1),
+    testId="preview-card-sale"
+  )
+}
+
+component MotionSkeleton(width: number, height: number, radius: number) {
+  view {
+    view(style=[SkeletonReducedMotion], width=width, height=height, border-radius=radius)
+  }
+}
+
+preview "Skeleton · Reduced Motion"(width=200, height=80, reduced-motion=true) {
+  MotionSkeleton(width=120, height=24, radius=8)
+}

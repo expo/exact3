@@ -362,7 +362,36 @@ impl JsonlCompiler {
                 };
                 let from = json_to_expr(line_no, op, "from", obj.get("from"), &ctx)?;
                 let to = json_to_expr(line_no, op, "to", obj.get("to"), &ctx)?;
-                let max_points = obj.get("max").and_then(Value::as_u64).unwrap_or(60) as u16;
+                let max_raw = match obj.get("max") {
+                    None => 60u64,
+                    Some(v) => v.as_u64().ok_or_else(|| {
+                        JsonlDiagnostic::new(
+                            line_no,
+                            op,
+                            "max",
+                            "TYPE_MISMATCH",
+                            "series 'max' must be a positive integer",
+                            Some("set \"max\" to an integer between 1 and 256".into()),
+                        )
+                    })?,
+                };
+                if max_raw == 0 || max_raw > exact_sdui_wire::MAX_SERIES_POINTS_PER as u64 {
+                    return Err(JsonlDiagnostic::new(
+                        line_no,
+                        op,
+                        "max",
+                        "BUDGET_EXCEEDED",
+                        format!(
+                            "series 'max' must be between 1 and {}, got {max_raw}",
+                            exact_sdui_wire::MAX_SERIES_POINTS_PER
+                        ),
+                        Some(format!(
+                            "set \"max\" to an integer <= {}",
+                            exact_sdui_wire::MAX_SERIES_POINTS_PER
+                        )),
+                    ));
+                }
+                let max_points = max_raw as u16;
                 let x_expr = json_to_expr(line_no, op, "x", obj.get("x"), &ctx)?;
                 let y_expr = json_to_expr(line_no, op, "y", obj.get("y"), &ctx)?;
                 let idx = self.series.len() as u16;
@@ -1201,7 +1230,18 @@ impl JsonlCompiler {
                         None,
                     )
                 })?;
+                let label_bytes = lowered.encode_labels_wire().map_err(|_| {
+                    JsonlDiagnostic::new(
+                        line_no,
+                        op,
+                        "diagramKind",
+                        "BUDGET_EXCEEDED",
+                        "diagram labels exceeded wire bounds",
+                        None,
+                    )
+                })?;
                 attrs.push(NodeAttr::VectorScene(lowered.wire));
+                attrs.push(NodeAttr::DiagramSpec(label_bytes));
             }
         }
         if let Some(tbl_name) = obj.get("table").and_then(Value::as_str) {

@@ -1,5 +1,5 @@
 use crate::wire::{Request, Response};
-use crate::{FaultConfig, IdpConfig};
+use crate::{FaultConfig, IdpConfig, Served};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::Serialize;
 use serde_json::json;
@@ -47,6 +47,7 @@ pub struct Provider {
     access: HashMap<String, (String, Instant)>,
     expires: BTreeSet<(Instant, Grant)>,
     log: Log,
+    served: Vec<Served>,
     code_ttl: Duration,
     access_ttl: Duration,
     #[cfg(test)]
@@ -81,7 +82,8 @@ impl Provider {
         self.prune(Instant::now());
         let target = request.target.as_str();
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
-        match (request.method.as_str(), path) {
+        let (method, served) = (request.method.clone(), path.to_owned());
+        let response = match (request.method.as_str(), path) {
             ("GET", "/oauth/authorize") => self.authorize(query, faults),
             ("POST", "/oauth/token") => self.token(request.form, faults),
             ("GET", "/api/me") => {
@@ -93,9 +95,19 @@ impl Provider {
                     .map(|(subject, _)| Response::json("200 OK", json!({"subject":subject})))
                     .unwrap_or_else(|| self.error("401 Unauthorized", "invalid_token"))
             }
-            ("GET", "/fixture/log") => Response::json("200 OK", &self.log),
+            ("GET", "/fixture/log") => return Response::json("200 OK", &self.log),
             _ => self.error("404 Not Found", "not_found"),
-        }
+        };
+        self.served.push(Served {
+            method,
+            path: served,
+            status: response.code(),
+        });
+        response
+    }
+
+    pub fn served(&self) -> &[Served] {
+        &self.served
     }
 
     pub fn refreshes(&self) -> u64 {

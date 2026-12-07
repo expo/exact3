@@ -308,7 +308,17 @@ pub struct WidgetGraphMutableState {
     last_turn_ops: usize,
 }
 
+impl WidgetGraphMutableState {
+    pub fn cell_values(&self) -> &[ScalarValue] {
+        &self.values
+    }
+}
+
 impl WidgetCellGraph {
+    pub fn cell_values(&self) -> &[ScalarValue] {
+        &self.values
+    }
+
     /// Construct and validate a `WidgetCellGraph` against all `LLP 1210.000` D3 ceilings
     /// (acyclicity, depth, table/series caps, count-in-series refusal, op budget).
     pub fn build(

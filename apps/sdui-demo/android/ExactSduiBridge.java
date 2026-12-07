@@ -134,6 +134,10 @@ public final class ExactSduiBridge implements AutoCloseable {
         return nativeCopyArenaProjectedSceneBin(handle, arenaId, sinceRevision);
     }
 
+    public byte[] copyArenaLeafScene(int arenaId, int nodeIdx, float fontSizePt) {
+        return nativeCopyArenaLeafScene(handle, arenaId, nodeIdx, fontSizePt);
+    }
+
     public void openArtifactSheet(Context context, String artifactId, final String htmlDocument) {
         dismissArtifactSheet();
         nativeOpenArtifactSheet(handle, artifactId, false);
@@ -275,5 +279,8 @@ public final class ExactSduiBridge implements AutoCloseable {
     public static native byte[] nativeCopyArenaProjectedSceneJson(long handle, int arenaId);
     public static native byte[] nativeCopyArenaProjectedSceneBin(
         long handle, int arenaId, int sinceRevision
+    );
+    public static native byte[] nativeCopyArenaLeafScene(
+        long handle, int arenaId, int nodeIdx, float fontSizePt
     );
 }

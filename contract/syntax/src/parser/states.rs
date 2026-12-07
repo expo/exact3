@@ -27,6 +27,7 @@ impl Parser<'_> {
         literal: bool,
         attrs: &mut Vec<Attr>,
     ) -> R<()> {
+        let sm = self.mark();
         let colon = self.next().span;
         let at = self.next();
         let TokenKind::Ident(name) = at.kind.clone() else {
@@ -64,12 +65,14 @@ impl Parser<'_> {
                 span,
             });
         }
-        self.newline()?;
         let within = format!("{owner} {state}");
         let mut declared = Vec::new();
-        self.block(|p| {
+        self.block_or_brace(|p| {
             // A child or another block in a state: rows only (`name=value`).
-            if p.at_state() || p.at_part() || matches!(p.peek_kind(), TokenKind::Ident(_)) && !p.at_continuation() {
+            if p.at_state()
+                || p.at_part()
+                || (matches!(p.peek_kind(), TokenKind::Ident(_)) && !p.at_continuation())
+            {
                 return p.err(
                     "syntax-state",
                     format!("a block in `{state}`: a state part holds rows only, never another state or part (LLP 1121 D8)"),
@@ -80,10 +83,11 @@ impl Parser<'_> {
             } else {
                 let mut positional = Vec::new();
                 p.attr_line(&mut positional, &mut declared, true, None)?;
-                p.newline()?;
+                p.item_end()?;
             }
             Ok(())
         })?;
+        self.finish(sm, crate::cst::SyntaxKind::StateBlock);
         if declared.is_empty() {
             return Err(SyntaxError {
                 id: "syntax-empty-block",

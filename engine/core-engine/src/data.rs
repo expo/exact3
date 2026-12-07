@@ -171,11 +171,34 @@ pub struct SurfaceMessage {
     pub text: String,
 }
 
+impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<false, EDITS, ROUTES, SELECT>
+{
+    /// Data-free products carry no `exactSurface(name)` records.
+    pub fn set_surface_record(&mut self, _name: &str, _json: Option<&str>) -> Verdict {
+        Verdict::Dropped
+    }
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
 {
+    /// Drains queued `postMessage(text, target)` commands in FIFO order (`LLP 1221.000` D4.3).
+    pub fn take_surface_messages(&mut self) -> Vec<crate::SurfaceMessage> {
+        core::mem::take(&mut self.surface_messages)
+    }
+
+    /// Pops the oldest queued `postMessage(text, target)` command in FIFO order.
+    pub fn pop_surface_message(&mut self) -> Option<crate::SurfaceMessage> {
+        if self.surface_messages.is_empty() {
+            None
+        } else {
+            Some(self.surface_messages.remove(0))
+        }
+    }
+
     fn session_deadline(&self) -> Option<Deadline> {
         let session = self.session.as_ref()?;
         let (at_ms, _) = session.due()?;
@@ -588,6 +611,8 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             None
         };
+        #[cfg(exact_core_no_std)]
+        let live_now = None;
         #[cfg(not(exact_core_no_std))]
         let arrival = live_now.and_then(|t| Arrival::try_from(t).ok());
         #[cfg(not(exact_core_no_std))]
@@ -908,20 +933,6 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Verdict::Accepted
             }
             Err(_) => Verdict::CommitRefused,
-        }
-    }
-
-    /// Drains queued `postMessage(text, target)` commands in FIFO order (`LLP 1221.000` D4.3).
-    pub fn take_surface_messages(&mut self) -> Vec<crate::SurfaceMessage> {
-        core::mem::take(&mut self.surface_messages)
-    }
-
-    /// Pops the oldest queued `postMessage(text, target)` command in FIFO order.
-    pub fn pop_surface_message(&mut self) -> Option<crate::SurfaceMessage> {
-        if self.surface_messages.is_empty() {
-            None
-        } else {
-            Some(self.surface_messages.remove(0))
         }
     }
 

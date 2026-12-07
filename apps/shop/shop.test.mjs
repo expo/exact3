@@ -65,8 +65,8 @@ describe('shop publication', () => {
   const publications = new Map();
   // The seed pages on every reach of the list's end, as if the last page had not failed.
   const unguarded = [
-    ['    if not failed(nextCollection)\n      pageCollection()\n', '    pageCollection()\n'],
-    ['    if not failed(nextSearch)\n      pageSearch()\n', '    pageSearch()\n'],
+    ['    if !failed(nextCollection) {\n      pageCollection()\n    }\n', '    pageCollection()\n'],
+    ['    if !failed(nextSearch) {\n      pageSearch()\n    }\n', '    pageSearch()\n'],
   ];
   beforeAll(async () => {
     out = mkdtempSync(join(tmpdir(), 'shop-publications-'));

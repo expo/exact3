@@ -183,14 +183,17 @@ component A
     button press=set
       text "a"
 ---
-== type-child-resource
-# A child may own state, derives, and actions (LLP 1017 P4c) — never a
-# resource, mutation, or task: a row must not open N requests.
+== syntax-child-request-place
+# A child owns its resources and mutations a row per use (LLP 1172.013 E9),
+# but not in a `for` row, whose instances no root row can own yet.
 shape S
   id: string
 component A
+  state ks = ["a"]
   view
-    Row()
+    column
+      for k in ks key=k
+        Row()
 component Row
   resource s = s() as shape S
   view

@@ -93,6 +93,9 @@ int32_t exact_sdui_copy_arena_projected_scene_json(const ExactSduiHost *host, ui
 int32_t exact_sdui_copy_arena_projected_scene_bin(const ExactSduiHost *host, uint32_t arena_id,
                                                   uint32_t since_revision, uint8_t *out_ptr,
                                                   size_t out_cap, size_t *out_len);
+int32_t exact_sdui_copy_arena_leaf_scene(const ExactSduiHost *host, uint32_t arena_id,
+                                         uint32_t node_idx, float font_size_pt, uint8_t *out_ptr,
+                                         size_t out_cap, size_t *out_len);
 
 #ifdef __cplusplus
 }

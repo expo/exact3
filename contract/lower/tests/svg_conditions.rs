@@ -106,6 +106,24 @@ fn arm_for(kind: &Node) -> (&'static str, usize, &'static str) {
             2,
             "kept: a match introduces a binding frame",
         ),
+        Node::MatchArms { .. } => (
+            "match some(1)\n  case some(x)\n    circle r=x\n  case none\n    circle r=1",
+            2,
+            "kept: multi-arm match introduces arm frames",
+        ),
+        Node::Let { .. } => (
+            "let r = 1\ncircle r=r",
+            2,
+            "kept: view let introduces a binding",
+        ),
+        Node::WithStyle { .. } => (
+            "with style(color=\"red\")\n  circle r=1",
+            2,
+            "kept: with style introduces an inherited style frame",
+        ),
+        Node::Empty(_) | Node::Hole(_) | Node::Section { .. } | Node::Slot { .. } => {
+            ("circle r=1", 0, "normalized away before lowering")
+        }
     }
 }
 

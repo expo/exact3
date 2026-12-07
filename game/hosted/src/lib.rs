@@ -23,8 +23,8 @@ use exact_game_host::{
 };
 use exact_game_render_core::{ShaderKeys, TARGET_FORMAT};
 use exact_game_session::{
-    core::{data, Inbound, InputEvent, InputKind, Insets, Player, Sim, Tick, ViewId},
-    Clock, Session, CAP,
+    CAP, Clock, Session,
+    core::{Inbound, InputEvent, InputKind, Insets, Player, Sim, Tick, ViewId, data},
 };
 use exact_gpu_device::{Command, Lifecycle, PresentTarget, Presentation, ReplyBody, Scalar, Size};
 use std::{cell::Cell, num::NonZeroU32};
@@ -50,6 +50,9 @@ pub type Post = fn(Origin, &str) -> Result<Inbound, Refusal>;
 /// delivered on the first resumed tick.
 pub type Absence = fn(u64) -> Inbound;
 
+/// Optional host-supplied surface record producer reading the simulation.
+type RecordFn = Box<dyn FnMut(&Sim) -> Option<String> + Send>;
+
 /// A made session, bridged to a mount. Only the frame thread calls it.
 pub struct HostedWorld {
     session: Session,
@@ -71,6 +74,8 @@ pub struct HostedWorld {
     last_save: Option<WallTime>,
     post: Option<Post>,
     absence: Option<Absence>,
+    record_fn: Option<RecordFn>,
+    record_seq: u64,
     least_origin: Origin,
     publications: publications::Publications,
     #[cfg(feature = "dev-observer")]
@@ -111,6 +116,8 @@ impl HostedWorld {
             last_save: None,
             post: None,
             absence: None,
+            record_fn: None,
+            record_seq: 0,
             least_origin: Origin::App,
             publications: publications::Publications::default(),
             #[cfg(feature = "dev-observer")]
@@ -128,6 +135,16 @@ impl HostedWorld {
     /// message delivered before the first resumed tick.
     pub fn with_absence(mut self, absence: Absence) -> Self {
         self.absence = Some(absence);
+        self
+    }
+
+    /// Supply a custom bounded JSON surface record producer (e.g. a Contract HUD
+    /// snapshot read directly from the simulation, LLP 1221.000 D4.3).
+    pub fn with_record(
+        mut self,
+        record: impl FnMut(&Sim) -> Option<String> + Send + 'static,
+    ) -> Self {
+        self.record_fn = Some(Box::new(record));
         self
     }
 
@@ -567,6 +584,29 @@ impl World<DeviceEvent> for HostedWorld {
 
     fn record(&mut self, out: &mut String) -> Result<RecordAnswer, Refusal> {
         self.healthy()?;
+        if let Some(record_fn) = self.record_fn.as_mut() {
+            let next = self
+                .session
+                .read(|sim| record_fn(sim))
+                .map_err(session_refusal)?;
+            return if let Some(json) = next {
+                if json.len() > exact_game_host::MAX_RECORD_BYTES {
+                    return Err(refusal("surface record exceeds MAX_RECORD_BYTES"));
+                }
+                self.record_seq += 1;
+                out.clear();
+                out.push_str(&json);
+                Ok(RecordAnswer {
+                    sequence: Some(self.record_seq),
+                    refused: Vec::new(),
+                })
+            } else {
+                Ok(RecordAnswer {
+                    sequence: None,
+                    refused: Vec::new(),
+                })
+            };
+        }
         self.publications.record(&mut self.session, out)
     }
 

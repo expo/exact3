@@ -163,13 +163,72 @@ impl Own<'_> {
                     none_scope.push_region(None);
                     self.nodes(none, &none_scope, rows);
                 }
+                Node::MatchArms {
+                    subject,
+                    outcome,
+                    arms,
+                    ..
+                } => {
+                    self.expr(subject, rows);
+                    if let Some(o) = outcome {
+                        if let Some(g) = &o.gate {
+                            self.expr(g, rows);
+                        }
+                    }
+                    for arm in arms {
+                        let mut within = scope.clone();
+                        within.push_region(None);
+                        let names: Vec<&str> = arm
+                            .pattern
+                            .bindings()
+                            .iter()
+                            .filter(|b| b.as_str() != "_")
+                            .map(String::as_str)
+                            .collect();
+                        let binds: Vec<_> = names
+                            .iter()
+                            .enumerate()
+                            .map(|(i, &b)| (b.to_owned(), Ref::Local(i as u32), Ty::Unknown))
+                            .collect();
+                        if !binds.is_empty() {
+                            within.push(binds);
+                        }
+                        self.nodes(&arm.body, &within, &without(rows, &names));
+                    }
+                }
+                Node::Let {
+                    name, value, body, ..
+                } => {
+                    self.expr(value, rows);
+                    let ty = infer(value, scope, self.shapes).unwrap_or(Ty::Unknown);
+                    let mut within = scope.clone();
+                    within.push(vec![(name.clone(), Ref::Local(0), ty)]);
+                    self.nodes(body, &within, &without(rows, &[name.as_str()]));
+                }
+                Node::WithStyle { attrs, body, .. } => {
+                    for a in attrs {
+                        self.expr(&a.value, rows);
+                    }
+                    self.nodes(body, scope, rows);
+                }
+                Node::Section {
+                    attrs, when, body, ..
+                } => {
+                    for a in attrs {
+                        self.expr(&a.value, rows);
+                    }
+                    if let Some(w) = when {
+                        self.expr(w, rows);
+                    }
+                    self.nodes(body, scope, rows);
+                }
                 Node::Use { args, children, .. } => {
                     for a in args {
                         self.expr(&a.value, rows);
                     }
                     self.nodes(children, scope, rows);
                 }
-                Node::Children { .. } => {}
+                Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
             }
         }
     }

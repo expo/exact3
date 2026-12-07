@@ -115,6 +115,184 @@ private final class ChartHostView: UIView {
   }
 }
 
+private final class LeafVectorOverlayView: UIView {
+  private struct TextRun {
+    let x: CGFloat
+    let y: CGFloat
+    let width: CGFloat
+    let height: CGFloat
+    let fontSizePt: CGFloat
+    let bold: Bool
+    let centered: Bool
+    let text: String
+  }
+
+  private var vectorView: VectorView?
+  private var runLabels: [UILabel] = []
+  private var runs: [TextRun] = []
+  private let fallbackLabel = UILabel()
+  private var sceneSize = CGSize(width: 240, height: 64)
+  private var heightConstraint: NSLayoutConstraint?
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    layer.cornerRadius = 10
+    backgroundColor = .secondarySystemBackground
+    clipsToBounds = true
+    fallbackLabel.numberOfLines = 0
+    fallbackLabel.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+    fallbackLabel.textColor = .secondaryLabel
+    fallbackLabel.translatesAutoresizingMaskIntoConstraints = false
+    fallbackLabel.isHidden = true
+    addSubview(fallbackLabel)
+    let hc = heightAnchor.constraint(equalToConstant: 72)
+    hc.priority = .defaultHigh
+    heightConstraint = hc
+    NSLayoutConstraint.activate([
+      hc,
+      fallbackLabel.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+      fallbackLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+      fallbackLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+      fallbackLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+    ])
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  func applyFallback(_ text: String) {
+    vectorView?.isHidden = true
+    for lbl in runLabels { lbl.removeFromSuperview() }
+    runLabels.removeAll()
+    runs.removeAll()
+    fallbackLabel.isHidden = false
+    if fallbackLabel.text != text { fallbackLabel.text = text }
+    heightConstraint?.constant = 48
+  }
+
+  @discardableResult
+  func apply(sdv1 data: Data) -> Bool {
+    let bytes = [UInt8](data)
+    guard bytes.count >= 18, bytes.count <= 65_536 else { return false }
+    guard bytes[0] == 0x53, bytes[1] == 0x44, bytes[2] == 0x56, bytes[3] == 0x31 else {
+      return false
+    }
+    var off = 4
+    func rdF32() -> CGFloat? {
+      guard off + 4 <= bytes.count else { return nil }
+      let bits =
+        UInt32(bytes[off])
+        | (UInt32(bytes[off + 1]) << 8)
+        | (UInt32(bytes[off + 2]) << 16)
+        | (UInt32(bytes[off + 3]) << 24)
+      off += 4
+      let f = Float(bitPattern: bits)
+      return f.isFinite ? CGFloat(f) : nil
+    }
+    func rdU16() -> Int? {
+      guard off + 2 <= bytes.count else { return nil }
+      let v = Int(bytes[off]) | (Int(bytes[off + 1]) << 8)
+      off += 2
+      return v
+    }
+    func rdU32() -> Int? {
+      guard off + 4 <= bytes.count else { return nil }
+      let v =
+        UInt32(bytes[off])
+        | (UInt32(bytes[off + 1]) << 8)
+        | (UInt32(bytes[off + 2]) << 16)
+        | (UInt32(bytes[off + 3]) << 24)
+      off += 4
+      return Int(v)
+    }
+    guard let w = rdF32(), let h = rdF32(), w > 0, h > 0, let vecLen = rdU32(),
+      off + vecLen + 2 <= bytes.count
+    else { return false }
+    let vecData = Data(bytes[off..<(off + vecLen)])
+    off += vecLen
+    guard let record = try? VectorRecord.decodeRuntime(vecData) else { return false }
+    guard let runCount = rdU16(), runCount <= 512 else { return false }
+    var parsed: [TextRun] = []
+    parsed.reserveCapacity(runCount)
+    for _ in 0..<runCount {
+      guard let rx = rdF32(), let ry = rdF32(), let rw = rdF32(), let rh = rdF32(),
+        let fs = rdF32(), rw >= 0, rh >= 0, fs > 0, off < bytes.count
+      else { return false }
+      let flags = bytes[off]
+      off += 1
+      guard let tlen = rdU16(), off + tlen <= bytes.count else { return false }
+      guard let txt = String(bytes: bytes[off..<(off + tlen)], encoding: .utf8) else {
+        return false
+      }
+      off += tlen
+      parsed.append(
+        TextRun(
+          x: rx, y: ry, width: rw, height: rh, fontSizePt: fs,
+          bold: (flags & 1) != 0, centered: (flags & 2) != 0, text: txt
+        ))
+    }
+    guard off == bytes.count else { return false }
+
+    fallbackLabel.isHidden = true
+    sceneSize = CGSize(width: w, height: h)
+    runs = parsed
+    if let existing = vectorView {
+      existing.isHidden = false
+      existing.update(record: record)
+    } else {
+      let vv = VectorView(record: record)
+      vv.backgroundColor = .clear
+      insertSubview(vv, at: 0)
+      vectorView = vv
+    }
+    while runLabels.count > parsed.count {
+      runLabels.removeLast().removeFromSuperview()
+    }
+    while runLabels.count < parsed.count {
+      let lbl = UILabel()
+      lbl.textColor = .label
+      lbl.adjustsFontSizeToFitWidth = true
+      lbl.minimumScaleFactor = 0.65
+      addSubview(lbl)
+      runLabels.append(lbl)
+    }
+    for (i, r) in parsed.enumerated() {
+      let lbl = runLabels[i]
+      lbl.text = r.text
+      lbl.textAlignment = r.centered ? .center : .left
+      lbl.font = UIFont.systemFont(
+        ofSize: r.fontSizePt, weight: r.bold ? .semibold : .regular)
+    }
+    let availW = bounds.width > 1 ? bounds.width : 340
+    let scale = min(1.0, availW / max(w, 1))
+    heightConstraint?.constant = max(48, min(360, ceil(h * scale) + 12))
+    setNeedsLayout()
+    return true
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    guard !runs.isEmpty || (vectorView?.isHidden == false) else { return }
+    let pad: CGFloat = 6
+    let availW = max(bounds.width - pad * 2, 1)
+    let availH = max(bounds.height - pad * 2, 1)
+    let scale = min(1.0, min(availW / max(sceneSize.width, 1), availH / max(sceneSize.height, 1)))
+    let drawW = sceneSize.width * scale
+    let drawH = sceneSize.height * scale
+    let ox = pad + max(0, (availW - drawW) * 0.5)
+    let oy = pad + max(0, (availH - drawH) * 0.5)
+    vectorView?.frame = CGRect(x: ox, y: oy, width: drawW, height: drawH)
+    for (i, r) in runs.enumerated() where i < runLabels.count {
+      let lbl = runLabels[i]
+      let rw = max(r.width * scale, 8)
+      let rh = max(r.height * scale, r.fontSizePt * scale)
+      lbl.font = UIFont.systemFont(
+        ofSize: max(8, r.fontSizePt * scale), weight: r.bold ? .semibold : .regular)
+      lbl.frame = CGRect(x: ox + r.x * scale, y: oy + r.y * scale, width: rw, height: rh)
+    }
+  }
+}
+
 private final class SwitchRowView: UIStackView {
   let titleLabel = UILabel()
   let toggle = UISwitch()
@@ -347,7 +525,8 @@ public final class ExactSduiTreeView: UIView {
       let view = obtainView(for: node)
       updateView(view, with: node)
       let pKey = node.parentIdx.map { Int($0) } ?? -1
-      childrenByParent[pKey, default: []].append(ChildKey(id: node.nodeIdx, tag: node.tag))
+      childrenByParent[pKey, default: []].append(
+        ChildKey(id: node.nodeIdx, tag: viewKey(for: node)))
     }
 
     reconcileChildren(parentKey: -1, container: rootStack, children: childrenByParent[-1] ?? [])
@@ -463,8 +642,16 @@ public final class ExactSduiTreeView: UIView {
     }
   }
 
+  private func viewKey(for node: ExactSduiProjectedNode) -> String {
+    if node.tag == "component-island", let isl = node.island {
+      return "component-island:\(isl.component):\(isl.slot)"
+    }
+    return node.tag
+  }
+
   private func obtainView(for node: ExactSduiProjectedNode) -> UIView {
-    if let existing = viewsByNode[node.nodeIdx], tagsByNode[node.nodeIdx] == node.tag {
+    let vKey = viewKey(for: node)
+    if let existing = viewsByNode[node.nodeIdx], tagsByNode[node.nodeIdx] == vKey {
       return existing
     }
     if let old = viewsByNode.removeValue(forKey: node.nodeIdx) {
@@ -539,6 +726,10 @@ public final class ExactSduiTreeView: UIView {
       view = tf
     case "chart":
       view = ChartHostView()
+    case "math", "diagram":
+      let leaf = LeafVectorOverlayView()
+      leaf.accessibilityIdentifier = "sdui-leaf-\(node.tag)"
+      view = leaf
     case "preview-card":
       var cfg = UIButton.Configuration.filled()
       cfg.title = node.label ?? node.text ?? "Open Preview"
@@ -574,7 +765,7 @@ public final class ExactSduiTreeView: UIView {
       view = lbl
     }
     viewsByNode[idx] = view
-    tagsByNode[idx] = node.tag
+    tagsByNode[idx] = vKey
     return view
   }
 
@@ -714,6 +905,23 @@ public final class ExactSduiTreeView: UIView {
           arenaId: arenaId, chartIndex: ci, size: CGSize(width: 340, height: 200)
         ) {
           host.apply(record: rec)
+        }
+      }
+    case "math", "diagram":
+      if let leaf = view as? LeafVectorOverlayView {
+        if let bridge,
+          let sdv1 = bridge.copyArenaLeafScene(
+            arenaId: arenaId, nodeIndex: UInt32(node.nodeIdx), fontSizePt: 17.0
+          ),
+          leaf.apply(sdv1: sdv1)
+        {
+          // Rendered natively via ExactVectors + positioned UILabels (`SDV1`).
+        } else {
+          let fallback =
+            (node.text?.isEmpty == false ? node.text : nil)
+            ?? (node.label?.isEmpty == false ? node.label : nil)
+            ?? "[\(node.tag)]"
+          leaf.applyFallback(fallback)
         }
       }
     default:

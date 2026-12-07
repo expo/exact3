@@ -70,6 +70,10 @@ fn holds_route(nodes: &[Node]) -> bool {
             then, otherwise, ..
         } => holds_route(then) || holds_route(otherwise),
         Node::Match { some, none, .. } => holds_route(&some.1) || holds_route(none),
+        Node::MatchArms { arms, .. } => arms.iter().any(|arm| holds_route(&arm.body)),
+        Node::Let { body, .. } | Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+            holds_route(body)
+        }
         _ => false,
     })
 }

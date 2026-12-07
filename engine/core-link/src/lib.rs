@@ -294,6 +294,13 @@ fn driver(p: &Plan, flex: bool, grid: bool, buttons: bool) -> &'static str {
 
 /// A Rust expression for the plan's runtime links. Matching the complete
 /// wire body prevents a different plan's operand from selecting stale code.
+/// Whether `p` declares any `Image` node (`LLP 1224.000` D2).
+pub fn plan_uses_images(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|n| n.node_type == exact_kernel::generated::NodeType::Image as u8)
+}
+
 pub fn emit(p: &Plan) -> Result<String, String> {
     emit_for(p, false, exact_core_plan::IMAGE_NODES).map(|(src, _)| src)
 }

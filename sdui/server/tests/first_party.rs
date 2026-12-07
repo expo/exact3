@@ -481,3 +481,133 @@ fn seeded_push_hub_ring_rollover_interruption_epoch_restart_and_seq_max_hold() {
         .visible_texts()
         .contains(&"after-restart-v1".to_string()));
 }
+
+#[test]
+fn seeded_missed_delta_action_response_and_legacy_republish_epoch_rotation_hold() {
+    use exact_sdui_server::{PushHub, ScreenNode, ScreenSession, ScreenTemplate, StyleSpec};
+    use exact_sdui_wire::ScalarValue;
+
+    let digest = 0x1222_BEEFu64;
+    let mut tpl = ScreenTemplate::new("replay-screen", "Replay", digest);
+    tpl.column(StyleSpec::default(), |col| {
+        col.slot_text("slot_a", StyleSpec::default(), "A0");
+        col.slot_text("slot_b", StyleSpec::default(), "B0");
+    });
+    let compiled = tpl.compile(1).unwrap();
+    let skel_id = compiled.skeleton_id;
+
+    let hub = PushHub::with_epoch(0x7777);
+    let epoch = hub.attach_session("main", ScreenSession::new(compiled.clone()));
+
+    // Client starts at (epoch, skel_id, seq=0).
+    let mut host = WidgetHost::new(922);
+    let mut remote = RemoteRegion::new(SubArenaId(1), digest, [], []);
+    let (_, init_stream) = hub
+        .snapshot_stream_for_channel("main", None, None, None, None)
+        .unwrap();
+    remote
+        .feed_stream_bytes(&mut host.session, &mut host.arenas, 1, &init_stream)
+        .unwrap();
+    assert_eq!(remote.resume_cursor(), (true, 0, skel_id, 0));
+
+    // Another client updates slot_a -> "A1" (seq=1) while our client is offline.
+    hub.update_session("main", &[("slot_a", ScalarValue::Str("A1".into()))])
+        .unwrap();
+    // Now our client (still at last_seq=0!) sends an action updating slot_b -> "B2" (seq=2).
+    let (_, delta2) = hub
+        .update_session("main", &[("slot_b", ScalarValue::Str("B2".into()))])
+        .unwrap();
+    let delta2_bytes = delta2.map(|(_, d)| d);
+    let (resp_epoch, action_stream) = hub
+        .snapshot_stream_for_channel(
+            "main",
+            Some(epoch),
+            Some(skel_id),
+            Some(0),
+            delta2_bytes.as_deref(),
+        )
+        .unwrap();
+    assert_eq!(resp_epoch, epoch);
+    // Because client_last_seq (0) != latest_seq - 1 (1), server MUST return full checkpoint
+    // containing BOTH A1 and B2 rather than jumping seq 0 -> 2 and dropping A1!
+    remote
+        .feed_stream_bytes(&mut host.session, &mut host.arenas, 2, &action_stream)
+        .unwrap();
+    let texts = remote.visible_texts();
+    assert!(
+        texts.contains(&"A1".to_string()),
+        "missed slot_a=A1 must be present: {texts:?}"
+    );
+    assert!(
+        texts.contains(&"B2".to_string()),
+        "action slot_b=B2 must be present: {texts:?}"
+    );
+    assert_eq!(remote.resume_cursor().3, 2);
+
+    // When client IS caught up at seq=2 and triggers seq=3, 1-delta shortcut fires cleanly!
+    let (_, delta3) = hub
+        .update_session("main", &[("slot_b", ScalarValue::Str("B3".into()))])
+        .unwrap();
+    let delta3_bytes = delta3.map(|(_, d)| d);
+    let (_, fast_stream) = hub
+        .snapshot_stream_for_channel(
+            "main",
+            Some(epoch),
+            Some(skel_id),
+            Some(2),
+            delta3_bytes.as_deref(),
+        )
+        .unwrap();
+    assert!(
+        fast_stream.len() < action_stream.len(),
+        "caught-up client must receive compact single-delta stream"
+    );
+    remote
+        .feed_stream_bytes(&mut host.session, &mut host.arenas, 3, &fast_stream)
+        .unwrap();
+    assert!(remote.visible_texts().contains(&"A1".to_string()));
+    assert!(remote.visible_texts().contains(&"B3".to_string()));
+    assert_eq!(remote.resume_cursor().3, 3);
+
+    // Legacy publish_skeleton republishing the same skeleton_id MUST rotate channel epoch!
+    let legacy_hub = PushHub::with_epoch(0x4444);
+    legacy_hub.publish_skeleton(
+        "leg",
+        skel_id,
+        0,
+        &compiled.init_bytes,
+        &compiled.skeleton_bytes,
+    );
+    let ep1 = legacy_hub.channel_epoch("leg");
+    let d1 =
+        ScreenBuilder::encode_slot_delta(skel_id, 1, vec![(1, ScalarValue::Str("OldInc".into()))]);
+    assert!(legacy_hub.publish_delta("leg", skel_id, 1, &d1));
+    // Republish same skeleton_id (restarting seq at 0): epoch must rotate!
+    legacy_hub.publish_skeleton(
+        "leg",
+        skel_id,
+        0,
+        &compiled.init_bytes,
+        &compiled.skeleton_bytes,
+    );
+    let ep2 = legacy_hub.channel_epoch("leg");
+    assert_ne!(
+        ep1, ep2,
+        "legacy publish_skeleton must rotate channel epoch"
+    );
+    let d1_new =
+        ScreenBuilder::encode_slot_delta(skel_id, 1, vec![(1, ScalarValue::Str("NewInc".into()))]);
+    assert!(legacy_hub.publish_delta("leg", skel_id, 1, &d1_new));
+    // Old client presenting (ep1, skel_id, seq=1) must receive full cold catchup with NewInc!
+    let sub_old = legacy_hub.subscribe("leg", Some(ep1), Some(skel_id), 1);
+    assert_eq!(sub_old.epoch, ep2);
+    assert!(
+        sub_old.catchup_frames.len() >= 4,
+        "stale legacy epoch cursor must trigger full cold catchup"
+    );
+    let _ = ScreenNode::Text {
+        slot: None,
+        style: StyleSpec::default(),
+        text: String::new(),
+    };
+}

@@ -130,8 +130,11 @@ fn fold(node: &Node) -> Option<(Expr, Vec<Attr>, contract_syntax::Span)> {
             _ => None,
         }
     };
-    let [first, second] = match node {
-        Node::When { .. } | Node::Match { .. } => node.child_lists(),
+    let (first, second) = match node {
+        Node::When {
+            then, otherwise, ..
+        } => (then.as_slice(), otherwise.as_slice()),
+        Node::Match { some, none, .. } => (some.1.as_slice(), none.as_slice()),
         _ => return None,
     };
     let (yes, yes_attrs, at) = arm(first)?;

@@ -170,6 +170,7 @@ fn lower_for_port(
     origin: Option<&mut Origin>,
     compile_components: bool,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
+    check_no_typed_holes(checked.file)?;
     if capture.is_mapped() && checked.expanded.instances.is_empty() {
         return Err(vec![LowerError {
             id: "lower-source-sites",
@@ -177,6 +178,25 @@ fn lower_for_port(
             span: checked.expanded.root.span,
         }]);
     }
+    let needs_chrome = crate::chrome::needs_pass(checked.file);
+    let needs_a11y = crate::a11y_merge::needs_pass(&checked.expanded.root.view);
+    let transformed_checked: Option<Checked<'_>> = if needs_chrome || needs_a11y {
+        let mut ex = checked.expanded.clone();
+        if needs_chrome {
+            crate::chrome::lower_chrome(&mut ex.root.view, checked.file)?;
+        }
+        if needs_a11y {
+            crate::a11y_merge::lower_a11y_merge(&mut ex.root.view)?;
+        }
+        Some(Checked {
+            file: checked.file,
+            types: checked.types.clone(),
+            expanded: ex,
+        })
+    } else {
+        None
+    };
+    let checked = transformed_checked.as_ref().unwrap_or(checked);
     let targets = crate::icons::targets(asset_root, manifest);
     let (mut asset_errors, asset_warnings) = asset_root
         .filter(|_| !theme::retained::stops_at_retention())
@@ -189,7 +209,7 @@ fn lower_for_port(
         })
         .unwrap_or_default();
     let mut text_styles = warnings::TextStyles::new();
-    let selective = if compile_components && origin.is_none() {
+    let mut selective = if compile_components && origin.is_none() {
         crate::components::prepare(
             checked,
             capture != CaptureSites::Verification,
@@ -199,6 +219,14 @@ fn lower_for_port(
     } else {
         None
     };
+    if let Some((sel_ex, _, _)) = &mut selective {
+        if needs_chrome {
+            crate::chrome::lower_chrome(&mut sel_ex.root.view, checked.file)?;
+        }
+        if needs_a11y {
+            crate::a11y_merge::lower_a11y_merge(&mut sel_ex.root.view)?;
+        }
+    }
     let result = lower_with_sites(
         checked,
         (asset_root, targets),
@@ -280,6 +308,7 @@ fn lower_selected(
     asset_root: Option<&Path>,
     capture: CaptureSites,
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
+    check_no_typed_holes(checked.file)?;
     let Some(mut origin) = Origin::new(checked.file)? else {
         return lower_all(checked, analysis, asset_root, capture, Profile::Web, None)
             .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites));
@@ -295,6 +324,7 @@ pub fn lower_with_collection_port_finalizing_account(
     capture: CaptureSites,
     finalize_account: &mut dyn FnMut(&mut Plan) -> Result<(), LowerError>,
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
+    check_no_typed_holes(checked.file)?;
     let Some(mut origin) = Origin::new(checked.file)? else {
         return lower_with_collection_port_captured(checked, analysis, asset_root, capture);
     };

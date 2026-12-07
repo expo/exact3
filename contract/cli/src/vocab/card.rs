@@ -398,7 +398,7 @@ mod tests {
                 "`{name}` has no refusal saying what to write"
             );
             assert!(
-                functions::function(name).is_none() || name == "some",
+                functions::function(name).is_none(),
                 "`{name}` is a function now: take it off the card's list"
             );
         }
@@ -441,12 +441,15 @@ mod tests {
     /// component; any other is the view (one root, else a `column`'s children).
     fn framed(code: &str) -> String {
         let (mut file, mut body, mut view) = (String::new(), String::new(), Vec::new());
-        let (mut roots, mut at) = (0, 0);
+        let (mut roots, mut at, mut brace_depth) = (0usize, 0usize, 0i32);
         for line in code.lines().filter(|l| !l.trim().is_empty()) {
-            if !line.starts_with(' ') {
-                at = match line.split([' ', '(']).next().unwrap_or_default() {
-                    "routes" | "shape" | "fn" | "use" => 0,
-                    "state" | "action" | "resource" | "mutation" | "task" | "derive" => 1,
+            let trimmed = line.trim_start();
+            if brace_depth == 0 && !line.starts_with(' ') && !trimmed.starts_with('}') {
+                at = match trimmed.split([' ', '(', '{']).next().unwrap_or_default() {
+                    "routes" | "shape" | "fn" | "use" | "api" | "app" | "assert" | "preview"
+                    | "style" | "enum" | "source" => 0,
+                    "state" | "action" | "resource" | "mutation" | "task" | "derive" | "query"
+                    | "fragment" | "chrome" => 1,
                     _ => {
                         roots += 1;
                         2
@@ -458,18 +461,43 @@ mod tests {
                 1 => body += &format!("  {line}\n"),
                 _ => view.push(line),
             }
+            for ch in line.chars() {
+                match ch {
+                    '{' => brace_depth += 1,
+                    '}' => brace_depth = (brace_depth - 1).max(0),
+                    _ => {}
+                }
+            }
         }
-        let shown = match roots {
-            0 => "    text \"-\"\n".to_owned(),
-            1 => view.iter().map(|l| format!("    {l}\n")).collect(),
-            _ => format!(
-                "    column\n{}",
-                view.iter()
-                    .map(|l| format!("      {l}\n"))
-                    .collect::<String>()
-            ),
+        let uses_braces = code.contains('{');
+        let shown = if uses_braces {
+            match roots {
+                0 => "    text(\"-\")\n".to_owned(),
+                1 => view.iter().map(|l| format!("    {l}\n")).collect(),
+                _ => format!(
+                    "    column {{\n{}    }}\n",
+                    view.iter()
+                        .map(|l| format!("      {l}\n"))
+                        .collect::<String>()
+                ),
+            }
+        } else {
+            match roots {
+                0 => "    text \"-\"\n".to_owned(),
+                1 => view.iter().map(|l| format!("    {l}\n")).collect(),
+                _ => format!(
+                    "    column\n{}",
+                    view.iter()
+                        .map(|l| format!("      {l}\n"))
+                        .collect::<String>()
+                ),
+            }
         };
-        format!("{file}\ncomponent App\n{body}  view\n{shown}")
+        if uses_braces {
+            format!("{file}\ncomponent App {{\n{body}  view {{\n{shown}  }}\n}}\n")
+        } else {
+            format!("{file}\ncomponent App\n{body}  view\n{shown}")
+        }
     }
 
     /// Check that the snippet compiles and has only its expected warnings.

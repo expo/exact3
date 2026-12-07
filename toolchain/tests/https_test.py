@@ -357,6 +357,8 @@ class HttpsOrigin(unittest.TestCase):
                 ca_only = dict(s.env)
                 ca_only.pop("CURL_CA_BUNDLE", None)
                 ca_only.pop("EXACT_TOOLCHAIN_CA_BUNDLE", None)
+                # The fixture's CA alone: a host SSL_CERT_DIR would add its roots to the control.
+                ca_only.pop("SSL_CERT_DIR", None)
                 assert ca_only.get("SSL_CERT_FILE")
                 assert update_result(
                     command(BINS / "exact", "update", "--check", "--json", cwd=s.app, env=ca_only),
@@ -369,6 +371,26 @@ class HttpsOrigin(unittest.TestCase):
                     refused(result, "toolchain.origin-tls")
                     if sys.platform == "darwin":
                         assert "head.json: " in result.stdout and "set SSL_CERT_FILE to a readable PEM file" in result.stdout
+                    else:
+                        assert "head.json: this machine's TLS trust store did not load: " in result.stdout, result.stdout
+                        assert ("; point SSL_CERT_FILE at readable PEM certificates, or unset it to use the system store"
+                                in result.stdout), result.stdout
+                    assert "repair the input or refetch the pinned archive" not in result.stdout, result.stdout
+                if sys.platform != "darwin":
+                    dir_only = {name: value for name, value in ca_only.items() if name != "SSL_CERT_FILE"}
+                    dir_only["SSL_CERT_DIR"] = str(root / "missing-certs")
+                    result = command(BINS / "exact", "update", "--check", "--json", cwd=s.app, env=dir_only)
+                    refused(result, "toolchain.origin-tls")
+                    assert "; point SSL_CERT_DIR at readable PEM certificates, or unset it" in result.stdout, result.stdout
+                    # A cold bootstrap fetches the pinned archive itself and prints the same remedy.
+                    cold = root / "tls-cold-cache"
+                    result = command(BINS / "exact-bootstrap", s.app, server.url, cold, "--", "run",
+                                     env=dict(ca_only, SSL_CERT_FILE=""))
+                    refused(result, "toolchain.origin-tls")
+                    said = result.stdout + result.stderr
+                    assert ": this machine's TLS trust store did not load: " in said, said
+                    assert "; point SSL_CERT_FILE at readable PEM certificates, or unset it" in said, said
+                    assert "repair the input or refetch the pinned archive" not in said, said
                 # A Linux release build reads no bundle itself: the platform verifier reads SSL_CERT_FILE.
                 if sys.platform == "darwin" or COUNTS:
                     self.ca_bundle_refusals(s, root, ca_only)

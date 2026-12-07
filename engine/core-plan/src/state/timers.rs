@@ -163,8 +163,17 @@ pub(super) fn due(timers: &[TimerSlot]) -> Option<(f64, usize)> {
 }
 
 /// The first beat of a timer's phase (`beat + k * interval`) strictly after `t` and `beat`.
+#[cfg(not(exact_core_no_std))]
+fn floor_f64(x: f64) -> f64 {
+    x.floor()
+}
+#[cfg(exact_core_no_std)]
+fn floor_f64(x: f64) -> f64 {
+    libm::floor(x)
+}
+
 pub(super) fn beat_after(beat: f64, interval: f64, t: f64) -> f64 {
-    let mut k = (((t - beat) / interval).floor() + 1.0).max(1.0);
+    let mut k = (floor_f64((t - beat) / interval) + 1.0).max(1.0);
     while k > 1.0 && beat + (k - 1.0) * interval > t {
         k -= 1.0;
     }

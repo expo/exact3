@@ -24,7 +24,7 @@ pub fn collect_expr_idents(expr: &Expr, bound: &mut BTreeSet<String>, out: &mut 
                 out.insert(name.clone());
             }
         }
-        Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(_) => {}
+        Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(_) | Expr::Hole(_) => {}
         Expr::Template(parts, _) => {
             for p in parts {
                 if let TemplatePart::Expr(e) = p {
@@ -42,6 +42,7 @@ pub fn collect_expr_idents(expr: &Expr, bound: &mut BTreeSet<String>, out: &mut 
         | Expr::Unary(_, inner, _)
         | Expr::Member(inner, _, _)
         | Expr::NamedArg(_, inner, _)
+        | Expr::OutcomeIs { subject: inner, .. }
         | Expr::ParseId { expr: inner, .. } => {
             collect_expr_idents(inner, bound, out);
         }
@@ -84,11 +85,21 @@ pub fn collect_expr_idents(expr: &Expr, bound: &mut BTreeSet<String>, out: &mut 
             }
             collect_expr_idents(none, bound, out);
         }
-        Expr::EnumMatch { subject, arms, .. } => {
+        Expr::EnumMatch {
+            subject,
+            outcome,
+            arms,
+            ..
+        } => {
             collect_expr_idents(subject, bound, out);
+            if let Some(o) = outcome {
+                if let Some(g) = &o.gate {
+                    collect_expr_idents(g, bound, out);
+                }
+            }
             for arm in arms {
                 let mut added = Vec::new();
-                for b in &arm.bindings {
+                for b in arm.pattern.bindings() {
                     if bound.insert(b.clone()) {
                         added.push(b.clone());
                     }
@@ -222,7 +233,15 @@ fn rewrite_nodes(nodes: &mut Vec<Node>, file: &File, routes: &RoutesDecl) -> boo
                 changed |= rewrite_nodes(some_body, file, routes);
                 changed |= rewrite_nodes(none, file, routes);
             }
-            Node::Children { .. } => {}
+            Node::MatchArms { arms, .. } => {
+                for arm in arms {
+                    changed |= rewrite_nodes(&mut arm.body, file, routes);
+                }
+            }
+            Node::Let { body, .. } | Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                changed |= rewrite_nodes(body, file, routes);
+            }
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
         i += 1;
     }
@@ -1036,6 +1055,6 @@ fn build_zero_expr(
         TypeExpr::List(_, _) | TypeExpr::BoundedList(_, _, _) => {
             Expr::Typed(Box::new(Expr::List(Vec::new(), span)), ty.clone(), span)
         }
-        TypeExpr::Action(_, _) => Expr::None(span),
+        TypeExpr::Action(_, _) | TypeExpr::Infer(_) => Expr::None(span),
     }
 }

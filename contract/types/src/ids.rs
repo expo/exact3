@@ -32,7 +32,8 @@ pub(crate) fn fmt_ty(ty: &Ty, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Resu
         Ty::List(t) => write!(f, "{t}[]"),
         Ty::BoundedList(t, max) => write!(f, "{t}[{max}]"),
         Ty::Record(n) => write!(f, "{n}"),
-        Ty::Action(ps) => write!(
+        Ty::Action(None) => write!(f, "action"),
+        Ty::Action(Some(ps)) => write!(
             f,
             "action({})",
             ps.iter()
@@ -70,14 +71,14 @@ pub(crate) fn unify_ty(a: &Ty, b: &Ty) -> Option<Ty> {
             .map(|t| Ty::BoundedList(Box::new(t), (*n).max(*m))),
         (Ty::List(a), Ty::List(b) | Ty::BoundedList(b, _))
         | (Ty::BoundedList(a, _), Ty::List(b)) => a.unify(b).map(|t| Ty::List(Box::new(t))),
-        (Ty::Action(a), Ty::Action(b)) if a.is_empty() => Some(Ty::Action(b.clone())),
-        (Ty::Action(a), Ty::Action(b)) if b.is_empty() => Some(Ty::Action(a.clone())),
-        (Ty::Action(a), Ty::Action(b)) if a.len() == b.len() => a
+        (Ty::Action(None), Ty::Action(b)) => Some(Ty::Action(b.clone())),
+        (Ty::Action(a), Ty::Action(None)) => Some(Ty::Action(a.clone())),
+        (Ty::Action(Some(a)), Ty::Action(Some(b))) if a.len() == b.len() => a
             .iter()
             .zip(b)
             .map(|(x, y)| x.unify(y))
             .collect::<Option<Vec<_>>>()
-            .map(Ty::Action),
+            .map(|ps| Ty::Action(Some(ps))),
         (a, b) if a == b => Some(a.clone()),
         _ => None,
     }
@@ -122,7 +123,7 @@ pub(crate) fn contains(t: &Ty) -> bool {
     match t {
         Ty::Id(..) => true,
         Ty::Option(inner) | Ty::List(inner) | Ty::BoundedList(inner, _) => contains(inner),
-        Ty::Action(params) => params.iter().any(contains),
+        Ty::Action(params) => params.as_deref().unwrap_or(&[]).iter().any(contains),
         _ => false,
     }
 }

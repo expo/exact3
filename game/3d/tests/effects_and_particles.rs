@@ -304,3 +304,162 @@ fn full_pipeline_msaa_ssao_bloom_effects_and_particles_renders() {
         "expected rainbow FX and 3D particles to visibly change pixels, diff={diff}"
     );
 }
+
+#[test]
+fn dither_discard_false_omits_discard_from_opaque_lit_shade_and_renders() {
+    let inspect_wgsl = |dither_discard: bool| -> String {
+        let mut renderer = Renderer::new(Capabilities::default(), 1, 1);
+        let mut solids = Solids::new();
+        solids.shadows(Shadows::new().cascades(2).size(256).distance(20.0));
+        solids.lamps();
+        solids.effects();
+        solids.translucency();
+        solids.dither_discard(dither_discard);
+        solids.shape(Shape::plane(4.0, 4.0));
+        solids.shape(Shape::cone(0.55, 0.65, 16));
+        solids.shape(Shape::ring(0.35, 0.75, 24));
+        solids.shape(Shape::torus(0.55, 0.18, 24, 12));
+        solids.material(Material::new([0.4, 0.6, 0.3]).rim(0.3));
+        solids.material(Material::new([0.75, 0.35, 0.2]).clearcoat(0.5).rim(0.3));
+        solids.material(Material::new([0.9, 0.9, 0.9]).sway(0.4));
+        solids.material(Material::new([0.85, 0.7, 0.2]).metallic(0.8));
+        renderer.add(solids);
+        renderer.add(Particles3D::new());
+        renderer.add(Post::new().lit().effect::<Bloom>().effect::<Grade>());
+        let mut sim = Sim::new::<Scene>(
+            FxArgs {
+                rainbow: false,
+                particles: false,
+                msaa_and_ao: false,
+            },
+            1,
+            Identity::default(),
+        )
+        .unwrap();
+        let mut view = View::new(
+            ViewId(0),
+            Size {
+                width: 64.0,
+                height: 64.0,
+            },
+            1.0,
+        )
+        .lit();
+        renderer.advance(&mut sim, &mut [&mut view], 1, &Settings::default());
+        let tex = Handle::new(0, 1);
+        let frame = renderer.frame(&sim, &view, 0.0, PresentTarget::SharedTexture(tex));
+        frame
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                Command::CreateShaderModule(_, source, _) => {
+                    let start = source.offset as usize;
+                    let end = start + source.length as usize;
+                    std::str::from_utf8(&frame.bytes[start..end])
+                        .ok()
+                        .map(str::to_owned)
+                }
+                _ => None,
+            })
+            .find(|src| src.contains("fn lit_shade("))
+            .expect("lit shader created")
+    };
+
+    let with_dither = inspect_wgsl(true);
+    let without_dither = inspect_wgsl(false);
+
+    fn shade_body(src: &str) -> &str {
+        let start = src.find("fn lit_shade(").expect("fn lit_shade");
+        let rest = &src[start..];
+        let end = rest.find("@fragment").expect("@fragment after lit_shade");
+        &rest[..end]
+    }
+    assert!(
+        shade_body(&with_dither).contains("fx_dither_discard("),
+        "default effects() should keep fx_dither_discard in lit_shade"
+    );
+    assert!(
+        !shade_body(&without_dither).contains("discard"),
+        "dither_discard(false) must omit discard from lit_shade for TBDR HSR/early-Z"
+    );
+    assert!(
+        shade_body(&without_dither).contains("fx_eval_surface(")
+            && shade_body(&without_dither).contains("fx_translucency("),
+        "dither_discard(false) must retain surface FX and translucency"
+    );
+
+    let Some(mut gpu) = device::device() else {
+        return;
+    };
+    let mut sim = Sim::new::<Scene>(
+        FxArgs {
+            rainbow: true,
+            particles: false,
+            msaa_and_ao: false,
+        },
+        1,
+        Identity::default(),
+    )
+    .unwrap();
+    let mut view = View::new(
+        ViewId(0),
+        Size {
+            width: SIZE[0] as f32,
+            height: SIZE[1] as f32,
+        },
+        1.0,
+    )
+    .lit();
+    let mut renderer = Renderer::new(Capabilities::default(), 1, 1);
+    let mut solids = Solids::new();
+    solids.shadows(Shadows::new().cascades(2).size(256).distance(20.0));
+    solids.lamps();
+    solids.effects();
+    solids.translucency();
+    solids.dither_discard(false);
+    solids.shape(Shape::plane(6.0, 6.0));
+    solids.shape(Shape::cone(0.55, 0.65, 16));
+    solids.shape(Shape::ring(0.35, 0.75, 24));
+    solids.shape(Shape::torus(0.55, 0.18, 24, 12));
+    solids.material(Material::new([0.28, 0.22, 0.16]).roughness(0.85));
+    solids.material(Material::new([0.75, 0.35, 0.2]).clearcoat(0.5).rim(0.3));
+    solids.material(Material::new([0.9, 0.9, 0.9]).sway(0.4).surface_fx(SurfaceEffect::Rainbow));
+    solids.material(Material::new([0.85, 0.7, 0.2]).metallic(0.8).roughness(0.25));
+    renderer.add(solids);
+    renderer.add(Particles3D::new());
+    renderer.add(Post::new().lit().effect::<Bloom>().effect::<Grade>());
+    renderer.advance(&mut sim, &mut [&mut view], 5, &Settings::default());
+
+    let tex = Handle::new(0, 1);
+    let init = Frame {
+        commands: vec![Command::CreateTexture(
+            tex,
+            TextureDesc {
+                size: exact_gpu_device::Size {
+                    width: SIZE[0],
+                    height: SIZE[1],
+                },
+                format: TARGET_FORMAT,
+                usage: TextureUsage::RENDER_ATTACHMENT
+                    | TextureUsage::TEXTURE_BINDING
+                    | TextureUsage::COPY_SRC,
+                samples: SampleCount::One,
+                layers: 0,
+            },
+        )],
+        bytes: Vec::new(),
+    };
+    let mut frame = renderer.frame(&sim, &view, 0.5, PresentTarget::SharedTexture(tex));
+    frame.commands.insert(
+        frame.commands.len() - 1,
+        Command::ReadTexture {
+            texture: tex,
+            into: 1,
+        },
+    );
+    let raw = device::draw(&mut gpu, &[init, frame]).pop().unwrap();
+    assert!(
+        raw.chunks_exact(4).any(|px| px[0] > 20 || px[1] > 20 || px[2] > 20),
+        "expected visible lit pixels with dither_discard(false)"
+    );
+}

@@ -119,7 +119,7 @@ mod tests {
         for (t, says) in [
             (record.clone(), "keep app data in a source"),
             (Ty::List(b(record)), "which is app data"),
-            (Ty::Action(vec![]), "holds an action"),
+            (Ty::Action(None), "holds an action"),
             (Ty::List(b(Ty::List(b(Ty::Number)))), "parts as states"),
             (Ty::Unit, "nothing to keep"),
         ] {

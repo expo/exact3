@@ -468,10 +468,10 @@ fn sdui_demo_runs_all_three_routes_live_in_chromium_with_zero_csp_errors() {
                 let client_skel = headers
                     .get("x-exact-skeleton-id")
                     .and_then(|s| s.parse::<u64>().ok());
-                let client_last_seq = headers
+                let client_last_seq_opt = headers
                     .get("x-exact-last-seq")
-                    .and_then(|s| s.parse::<u64>().ok())
-                    .unwrap_or(0);
+                    .and_then(|s| s.parse::<u64>().ok());
+                let client_last_seq = client_last_seq_opt.unwrap_or(0);
                 if path == "/api/meta" {
                     let body = serde_json::json!({
                         "envelopeDigest": demo_envelope_digest().to_string(),
@@ -548,7 +548,13 @@ fn sdui_demo_runs_all_three_routes_live_in_chromium_with_zero_csp_errors() {
                     let (rev, clicks, unk) = *state.lock().unwrap();
                     if wants_stream {
                         let (epoch, b) = push_hub
-                            .snapshot_stream_for_channel(clean_sec, client_epoch, client_skel, None)
+                            .snapshot_stream_for_channel(
+                                clean_sec,
+                                client_epoch,
+                                client_skel,
+                                client_last_seq_opt,
+                                None,
+                            )
                             .unwrap();
                         let epoch_str = epoch.to_string();
                         write_http(
@@ -614,6 +620,7 @@ fn sdui_demo_runs_all_three_routes_live_in_chromium_with_zero_csp_errors() {
                                 clean_sec,
                                 client_epoch,
                                 client_skel,
+                                client_last_seq_opt,
                                 latest_delta.as_deref(),
                             )
                             .unwrap();

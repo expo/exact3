@@ -185,26 +185,24 @@ fn untyped_literal_in(
         | Expr::Unary(_, x, _)
         | Expr::ParseId { expr: x, .. } => part(x),
         Expr::EnumVariant { args, .. } => args.iter().find_map(part),
-        Expr::EnumMatch { subject, arms, .. } => {
+        Expr::EnumMatch {
+            subject,
+            outcome,
+            arms,
+            ..
+        } => {
             if let Some(found) = part(subject) {
                 return Some(found);
             }
-            let Ty::TaggedEnum(enum_name) = infer(subject, scope, shapes).ok()? else {
-                return None;
-            };
-            let variants = shapes.tagged_enums.get(&enum_name)?;
+            let kind =
+                crate::match_arms::classify(subject, outcome.as_deref(), scope, shapes).ok()?;
             for arm in arms {
-                let Some((_, fields)) = variants.iter().find(|(v, _)| v == &arm.variant) else {
-                    continue;
-                };
                 let mut inner = scope.clone();
-                let locals: Vec<(String, Ref, Ty)> = arm
-                    .bindings
-                    .iter()
-                    .zip(fields)
-                    .filter(|(b, _)| b.as_str() != "_")
-                    .map(|(b, (_, t))| (b.clone(), Ref::Local(0), t.clone()))
-                    .collect();
+                let locals: Vec<(String, Ref, Ty)> =
+                    crate::match_arms::arm_bindings_lenient(&kind, &arm.pattern, shapes)
+                        .into_iter()
+                        .map(|(b, t)| (b, Ref::Local(0), t))
+                        .collect();
                 if !locals.is_empty() {
                     inner.push(locals);
                 }
@@ -264,10 +262,12 @@ fn untyped_literal_in(
             TemplatePart::Expr(x) => part(x),
             _ => None,
         }),
+        Expr::OutcomeIs { subject, .. } => part(subject),
         Expr::Arrow { .. }
         | Expr::Ident(..)
         | Expr::Number(..)
         | Expr::Str(..)
-        | Expr::Bool(..) => None,
+        | Expr::Bool(..)
+        | Expr::Hole(_) => None,
     }
 }

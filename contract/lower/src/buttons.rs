@@ -168,6 +168,19 @@ impl Lowerer<'_> {
                 Node::Match { some, none, .. } => {
                     self.styled_button_face(&some.1)? || self.styled_button_face(none)?
                 }
+                Node::MatchArms { arms, .. } => {
+                    let mut hit = false;
+                    for arm in arms {
+                        if self.styled_button_face(&arm.body)? {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    hit
+                }
+                Node::Let { body, .. } | Node::WithStyle { body, .. } => {
+                    self.styled_button_face(body)?
+                }
                 _ => false,
             };
             if styled {
@@ -237,8 +250,14 @@ impl Lowerer<'_> {
                 }
                 Node::Element { .. } | Node::Use { .. } | Node::Children { .. } => false,
                 node => {
-                    let [first, second] = node.child_lists();
-                    self.paints_a_radio(first)? || self.paints_a_radio(second)?
+                    let mut hit = false;
+                    for list in node.child_lists() {
+                        if self.paints_a_radio(list)? {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    hit
                 }
             };
             if paints {

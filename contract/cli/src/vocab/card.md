@@ -18,12 +18,12 @@ are checked against scripts/help.mjs.
 Look up: `contract vocab <name> …`; list: `--all`.
 
 ## functions
-at: xs.at(i) -> option<T>  (-1 is last)
-calendarDiff: calendarDiff(from, to, "years"|"months") -> option<number>  (whole; YYYY-MM-DD)
+at: xs.at(i) -> T?  (-1 is last)
+calendarDiff: calendarDiff(from, to, "years"|"months") -> number?  (whole; YYYY-MM-DD)
 concat: xs.concat(ys) -> T[]
 filter: xs.filter(x => bool) -> T[]
 flat: xs.flat() -> T[]
-first: first(xs) -> option<T>
+first: first(xs) -> T?
 formatDate: formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso") -> string
 formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
 formatDecimal: (cents to "12.34"; literal digits)
@@ -65,119 +65,127 @@ scroll | scrollTop navigationScroll keyboardDismissMode | scroll scrollend
 dialog | closedby | cancel close
 
 ## rules
-- An event hands its action its payload after the captured arguments: text for a field, `select` or date; a bool for a checkbox or switch; a number for a range; nothing for `press` and `submit`. `change=set(i.id)` calls `set(id, payload)`.
+- Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
 
 ```contract
-component App
+component App {
   state low = ""
   state on = false
-  action setLow(v: string)
-    low = v
-  action setOn(b: bool)
-    on = b
-  view
-    column
-      input value=low input=setLow inputmode="decimal" min=-40 aria-label="Low"
-      input type="checkbox" checked=on change=setOn aria-label="On"
+  action setLow(v: string) { low = v }
+  action setOn(b: bool) { on = b }
+  view {
+    column {
+      input(value=low, input=setLow, inputmode="decimal", min=-40, aria-label="Low")
+      input(type="checkbox", checked=on, change=setOn, aria-label="On")
+    }
+  }
+}
 ```
-- `select value=v change=set` holds `option "Label" value="x"`. Tabs: a `row role="tablist"` of `button role="tab" aria-controls="panel-x" aria-selected=… press=…`, each panel a `column role="tabpanel" id="panel-x"`; `routes nav`, `tab`, `select(nav, name)`.
-- `min`, `max`, `step` are numbers; with `inputmode="decimal"` a negative `min` gives the pad its ± key.
-- Symbols: `"symbol:<role>"` (below); `symbol:sf/<name>` is Apple-only.
-- Not in Contract (`vocab <name>` says what instead): abs pow sqrt sort reduce find some every contains padStart parseInt.
+- `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav`, `tab`, `select(nav, name)`.
+- `min`/`max`/`step` are numbers; `inputmode="decimal"` + negative `min` gives the pad its ± key.
+- Sugar: `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, view `let`, `style=[...]`, `api`, `assert`, `preview`.
+- Symbols: `"symbol:<role>"` below; `symbol:sf/<name>` is Apple-only.
+- Not in Contract (`vocab <name>`): abs pow sqrt sort reduce contains padStart parseInt.
 
 ## how
 ### a second screen, a sheet
-A screen is a route, not an `if`; a sheet's root adds `navigationPresentation="modal"`, its Cancel the `id` `navigationBack` names (`pattern list-detail`).
+Use a route, not `if`; sheets add `navigationPresentation="modal"`, Cancel matches `navigationBack` (`pattern list-detail`).
 ```contract
 routes nav
   home "/"
     edit "/edit"
-action open
-  nav = push(nav, "/edit")
-action back
-  nav = back(nav)
-action save
-  nav = back(nav)
-main navigationKey=`${top(nav).id}` navigationBack="back"
-  for e in stack(nav) key=e.id
-    if e.name == "home"
-      column navigationKey=`${e.id}` position="absolute" inset=0
-        header
-          text "Notes" role="heading" aria-level=1
-          button press=open
-            text "New"
-    if e.name == "edit"
-      column navigationKey=`${e.id}` navigationPresentation="modal" position="absolute" inset=0
-        header
-          button id="back" press=back aria-label="Cancel"
-            image "symbol:close"
-          text "New" role="heading"
-          button press=save buttonStyle="bordered-prominent" aria-label="Save"
-            image "symbol:checkmark"
+action open { nav = push(nav, "/edit") }
+action back { nav = back(nav) }
+action save { nav = back(nav) }
+main(navigationKey=`${top(nav).id}`, navigationBack="back") {
+  for e in stack(nav) key=e.id {
+    if e.name == "home" {
+      column(navigationKey=`${e.id}`, position="absolute", inset=0) {
+        header {
+          text("Notes", role="heading", aria-level=1)
+          button("New", press=open)
+        }
+      }
+    }
+    if e.name == "edit" {
+      column(navigationKey=`${e.id}`, navigationPresentation="modal", position="absolute", inset=0) {
+        header {
+          button(id="back", press=back, aria-label="Cancel") { image("symbol:close") }
+          text("New", role="heading")
+          button(press=save, buttonStyle="bordered-prominent", aria-label="Save") { image("symbol:checkmark") }
+        }
+      }
+    }
+  }
+}
 ```
 ### a confirmation
-What can't be undone (Delete) asks first. `aria-label` is the question; actions run their `press` and close (`command="close"`); Cancel has no `press`. Open it with `command="show-modal"` or `showModal(id)`.
+Confirm destructive actions (`aria-label` asks). Actions run `press` + `command="close"`; Cancel omits `press`. Open via `command="show-modal"` or `showModal(id)`.
 ```contract
 state n = 1
-action remove
-  n = 0
-button commandfor="remove" command="show-modal"
-  text "Remove"
-dialog id="remove" role="alertdialog" aria-label="Delete it?"
-  button press=remove destructive=true commandfor="remove" command="close"
-    text "Delete"
-  button commandfor="remove" command="close"
-    text "Cancel"
+action remove { n = 0 }
+button("Remove", commandfor="remove", command="show-modal")
+dialog(id="remove", role="alertdialog", aria-label="Delete it?") {
+  button("Delete", press=remove, destructive=true, commandfor="remove", command="close")
+  button("Cancel", commandfor="remove", command="close")
+}
 ```
 ### a timer
-`every(ms, action)` repeats; `after(ms, action)` runs once. Options: `wait=frame|update|scrollend|idle`, `max=ms`, `tolerance=ms`. See `contract vocab timers`.
+`every(ms, act)` repeats; `after(ms, act)` runs once (`wait=frame|update|scrollend|idle`, `max`, `tolerance`; `contract vocab timers`).
 ```contract
 state now = 0
-task tick mount
-  every(1000, step)
-action step
-  now = performanceNow()
-text `${now}`
+task tick mount { every(1000, step) }
+action step { now = performanceNow() }
+text(`${now}`)
 ```
 ### keeping a value
-Root `state` only: a number, string or bool (or an option or list of one) up to 16 KB. Records go in a source (`files-and-grants`).
+Root `state` only (number/string/bool, or option/list of one, ≤ 16 KB); records go in a source (`files-and-grants`).
 ```contract
 state units = "C" persist
 ```
 ### colour
-Leave the accent unsaid (a brand is an app.forma) and controls unpainted; elsewhere a role (follows scheme): text `label`, `secondary-label`; card `secondary-background`; fill `secondary-fill`; hue `system-red`…. No hex.
+Leave accent unsaid (app.forma) and controls unpainted; use roles: `label`/`secondary-label`, `secondary-background`, `secondary-fill`, `system-red`…. No hex.
 ```contract
-main
-  text "Total" color="-exact-secondary-label"
-  view padding=12 background-color="-exact-secondary-background"
-    text "Over" color="-exact-system-red"
+main {
+  text("Total", color="-exact-secondary-label")
+  view(padding=12, background-color="-exact-secondary-background") {
+    text("Over", color="-exact-system-red")
+  }
+}
 ```
 ### reading and writing data
-app.ts's `loadItems`, `addItem` answer exactly their shape; a refusal is a reply (`ok: false`), not a throw. `then act` after `refreshes` clears the field on ok; `pending(added)` stops a second send, `parallel` runs both.
+Group shared HTTP transport in `api`; match resources/mutations via `Outcome` (`Ok`, `Pending`, `Failed`, `Idle`). `then act` runs on ok; `added is Pending` guards re-send, `parallel` runs both.
 ```contract
-shape Reply
-  ok: bool
-resource items = loadItems() as shape string[] else empty()
+shape Reply { ok: bool }
+api store {
+  url "https://api.example/items"
+  source items() -> string[] { method "GET" }
+  source add(name: string) -> Reply { method "POST" }
+}
+resource items = store.items()
 mutation added as shape Reply refreshes items
-action add
-  send added = addItem("Milk")
-text items.join(", ")
+action save { send added = store.add("Milk") }
+column {
+  match items {
+    case Ok(xs) { text(xs.join(", ")) }
+    case Pending { text("Loading…") }
+    case Failed(e) { text(e.message) }
+  }
+}
 ```
 ### a dated record
-The write reads the clock, not a ticked `now`; `performanceNow()` alone restarts at 0. `"iso"` is the day, compared as text; its label `formatDay(at, now, …)`: Today, Yesterday. Tests pin `epoch` and `time-zone`.
+Read the clock on write (`performanceNow()` restarts at 0); `"iso"` is the day key, `formatDay` formats Today/Yesterday. Tests pin `epoch` and `time-zone`.
 ```contract
-shape Time
-  epochAtZero: number
-  utcOffset: number
+shape Time { epochAtZero: number; utcOffset: number }
 state days = []
 resource time = exactTime() as shape Time
-action log
+action log {
   let at = time.epochAtZero + performanceNow()
   days = days.concat([formatDate(at, time.utcOffset, "iso")])
+}
 ```
 ### a test, and verify
-Tests start empty. `clock data` lands replies, `clock settle` ends transitions, `clock held` lands held replies; `reload` keeps storage. `bun exact.mjs verify` tests, checks screens, relaunches; `verify ios` last; `--shots <dir>` keeps shots.
-It runs `contract verify`; keep its receipt.
+Tests start empty. `clock data`/`settle`/`held` land replies/transitions; `reload` keeps storage. `exact verify` checks screens and relaunches (`exact verify ios` last; `--shots <dir>` keeps shots).
 ```contract-test
 test "a pick survives a relaunch"
   tap "pick"
@@ -186,11 +194,11 @@ test "a pick survives a relaunch"
   expect text "n" == "1"
 ```
 ### composing a screen
-One focal point. Emphasis is a part, not paint on a `button`; the main action is `buttonStyle="filled"`. Search: `input type="search"` in the `header`, live. A form is a grouped list (`grouped-form`); no rows, an `EmptyState`, its `button` indented under it.
+One focal point. Emphasis is `buttonStyle="filled"`, not paint. Search: `input(type="search")` in `header`. Forms use `grouped-form`; empty lists use `EmptyState` with its `button` inside `{ ... }`.
 ```contract
 use SummaryCard from "exact:content"
-column gap=16 padding=16
+column(gap=16, padding=16) {
   SummaryCard(label="Streak", value="12", detail="days in a row", progress=none, symbol=none)
-  button buttonStyle="filled"
-    text "Log today"
+  button("Log today", buttonStyle="filled")
+}
 ```

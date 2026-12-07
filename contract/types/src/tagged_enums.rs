@@ -1,9 +1,9 @@
 //! Payload-bearing tagged `enum` declarations, variant constructors, and
 //! exhaustive `match` typing (LLP 1196 D2b).
 
-use crate::{checks, disagree, err, ids, infer, Ref, Scope, Shapes, Ty, TypeError};
-use contract_syntax::{EnumMatchArm, Expr, File, Span, TypeExpr};
-use std::collections::{BTreeMap, BTreeSet};
+use crate::{checks, err, ids, infer, Scope, Shapes, Ty, TypeError};
+use contract_syntax::{Expr, File, Span, TypeExpr};
+use std::collections::BTreeMap;
 
 /// Register all top-level `enum` declarations into `shapes`, refusing name
 /// collisions and recursive cycles (including mutual cycles with shapes).
@@ -191,116 +191,6 @@ pub(crate) fn infer_variant(
         }
     }
     Ok(Ty::TaggedEnum(enum_name.to_owned()))
-}
-
-/// Type-check exhaustive `match subject { case Variant(a, b) => expr, … }`.
-pub(crate) fn infer_match(
-    e: &Expr,
-    subject: &Expr,
-    arms: &[EnumMatchArm],
-    span: Span,
-    scope: &Scope,
-    shapes: &Shapes,
-) -> Result<Ty, TypeError> {
-    let ts = infer(subject, scope, shapes)?;
-    if ts == Ty::Unknown {
-        return Ok(Ty::Unknown);
-    }
-    let Ty::TaggedEnum(enum_name) = ts else {
-        return err(
-            "type-match-subject",
-            format!("variant `match` needs a declared `enum`, given `{ts}`"),
-            subject.span(),
-        );
-    };
-    let Some(variants) = shapes.tagged_enums.get(&enum_name) else {
-        return err(
-            "type-unknown-enum",
-            format!("unknown enum `{enum_name}`"),
-            subject.span(),
-        );
-    };
-    let mut covered: BTreeSet<&str> = BTreeSet::new();
-    let mut result = Ty::Unknown;
-    for arm in arms {
-        if let Some(q) = &arm.qualifier {
-            if q != &enum_name {
-                return err(
-                    "type-match-variant",
-                    format!(
-                        "arm names `{q}.{}`, but the match subject is `{enum_name}`",
-                        arm.variant
-                    ),
-                    arm.span,
-                );
-            }
-        }
-        let Some((_, fields)) = variants.iter().find(|(v, _)| v == &arm.variant) else {
-            let choices = variants
-                .iter()
-                .map(|(v, _)| format!("`{v}`"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            return err(
-                "type-match-variant",
-                format!(
-                    "`{enum_name}` has no variant `{}`; declared variants: {choices}",
-                    arm.variant
-                ),
-                arm.span,
-            );
-        };
-        if !covered.insert(arm.variant.as_str()) {
-            return err(
-                "type-match-duplicate",
-                format!("variant `{}` is matched twice", arm.variant),
-                arm.span,
-            );
-        }
-        if arm.bindings.len() != fields.len() {
-            return err(
-                "type-match-arity",
-                format!(
-                    "variant `{enum_name}.{}` carries {} payload value(s), but this arm binds {}",
-                    arm.variant,
-                    fields.len(),
-                    arm.bindings.len()
-                ),
-                arm.span,
-            );
-        }
-        let mut inner = scope.clone();
-        let locals: Vec<(String, Ref, Ty)> = arm
-            .bindings
-            .iter()
-            .zip(fields)
-            .filter(|(b, _)| b.as_str() != "_")
-            .map(|(b, (_, t))| (b.clone(), Ref::Local(0), t.clone()))
-            .collect();
-        if !locals.is_empty() {
-            inner.push(locals);
-        }
-        let arm_ty = infer(&arm.body, &inner, shapes)?;
-        result = result
-            .unify(&arm_ty)
-            .ok_or_else(|| disagree(e, &result, &arm_ty))?;
-    }
-    let missing: Vec<String> = variants
-        .iter()
-        .filter(|(v, _)| !covered.contains(v.as_str()))
-        .map(|(v, _)| format!("`{v}`"))
-        .collect();
-    if !missing.is_empty() {
-        return err(
-            "type-match-nonexhaustive",
-            format!(
-                "`match` on `{enum_name}` is missing variant(s): {}",
-                missing.join(", ")
-            ),
-            span,
-        );
-    }
-    Ok(result)
 }
 
 impl Shapes {

@@ -483,6 +483,10 @@ impl ScreenTemplate {
         .map_err(map_wire_err)?;
         let done_bytes = try_encode_frame(Profile::FirstParty, &Frame::Done { skeleton_id })
             .map_err(map_wire_err)?;
+        // Self-validate emitted skeleton bytes through the canonical X3RS decoder so
+        // `ScreenTemplate::compile` never returns bytes a client would refuse (`LLP 1222.002` D2).
+        let mut decode_budget = exact_engine_wire::DecodeBudget::first_party_remote().track();
+        exact_sdui_wire::decode_x3rs(&skeleton_bytes, &mut decode_budget).map_err(map_wire_err)?;
         let stream_bytes = encode_stream([
             init_bytes.as_slice(),
             skeleton_bytes.as_slice(),

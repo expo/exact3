@@ -692,6 +692,16 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                                 && !native::declared(tag, a)
                                 && !names.imported.contains(&a.name.as_str())
                         }) {
+                            if a.name == "a11y-merge" {
+                                if !matches!(a.value, Expr::Bool(_, _)) {
+                                    errors.push(LowerError {
+                                        id: "lower-attr-value",
+                                        message: "`a11y-merge` requires a boolean literal (`true` or `false`)".into(),
+                                        span: a.span,
+                                    });
+                                }
+                                continue;
+                            }
                             if let Some(e) = native::refused(tag, a) {
                                 errors.push(e);
                                 continue;

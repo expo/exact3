@@ -1904,7 +1904,7 @@
             0,
             2
           ],
-          "0 URL, 1 bundled asset, 2 resolved Apple system symbol"
+          "0 URL, 1 bundled asset, 2 resolved symbol (Apple SF name or portable role/icon token for path-drawing hosts)"
         ],
         [
           "source",

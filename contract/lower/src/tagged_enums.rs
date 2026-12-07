@@ -61,7 +61,7 @@ pub(crate) fn enum_ty_id(l: &mut Lowerer<'_>, name: &str) -> Result<TypesId, Low
 }
 
 /// Push the deterministic typed zero value for an inactive variant payload field.
-fn emit_zero(l: &mut Lowerer<'_>, asm: &mut Asm, ty: &Ty) -> Result<(), LowerError> {
+pub(crate) fn emit_zero(l: &mut Lowerer<'_>, asm: &mut Asm, ty: &Ty) -> Result<(), LowerError> {
     match ty {
         Ty::Number | Ty::Id(_, IdCarrier::Number) => {
             asm.number(0.0);
@@ -146,70 +146,75 @@ pub(crate) fn compile_variant(
     Ok(Ty::TaggedEnum(enum_name.to_owned()))
 }
 
-/// Lower exhaustive `match subject { case Variant(a, b) => body, … }`.
+/// Lower exhaustive `match subject { case ... => body, … }` over tagged `enum`,
+/// string-vocab `enum`, or `Outcome` (`LLP 1196` D2b, `LLP 1223.001` D6).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn compile_match(
     l: &mut Lowerer<'_>,
     asm: &mut Asm,
     e: &Expr,
     subject: &Expr,
+    outcome: Option<&contract_syntax::ast::vnext::OutcomeSubject>,
     arms: &[EnumMatchArm],
     span: Span,
     LocalScope { scope, locals }: LocalScope<'_>,
 ) -> Result<Ty, LowerError> {
-    let subj_ty = compile(l, asm, subject, scope, locals)?;
-    let Ty::TaggedEnum(enum_name) = subj_ty else {
-        return err(
-            "lower-match-subject",
-            format!("variant `match` needs a declared `enum`, given `{subj_ty}`"),
-            span,
-        );
-    };
+    let kind = crate::match_view::classify_subject(l, subject, outcome, scope, span)?;
     let want_ty = contract_types::infer(e, scope, &l.types.shapes).ok();
-    let Some(variants) = l.types.shapes.tagged_enums.get(&enum_name).cloned() else {
-        return err(
-            "lower-unknown-enum",
-            format!("unknown enum `{enum_name}`"),
-            span,
-        );
+
+    let subj_local = if outcome.is_none() {
+        let _ = compile(l, asm, subject, scope, locals)?;
+        asm.bind_local();
+        Some(crate::next_local(locals, subject.span())?)
+    } else {
+        None
     };
-    asm.bind_local();
-    let subj_local = crate::next_local(locals, subject.span())?;
+
     let end = asm.label();
     let mut out_ty = Ty::Unknown;
     for (idx, arm) in arms.iter().enumerate() {
         let is_last = idx + 1 == arms.len();
         let next = asm.label();
         if !is_last {
-            asm.load_local(subj_local);
-            asm.field(0);
-            let vstr = l.b.str(&arm.variant);
-            asm.str(vstr);
-            asm.simple(Opcode::Eq);
+            crate::match_view::emit_pattern_cond(
+                l,
+                asm,
+                &kind,
+                &arm.pattern,
+                scope,
+                locals,
+                &mut |_, asm, _, _| {
+                    if let Some(slot) = subj_local {
+                        asm.load_local(slot);
+                    }
+                    Ok(())
+                },
+            )?;
             asm.jump_if_false(next);
         }
-        let offset = l
-            .types
-            .shapes
-            .enum_variant_offset(&enum_name, &arm.variant)
-            .unwrap_or(1);
-        let fields = variants
-            .iter()
-            .find(|(v, _)| v == &arm.variant)
-            .map(|(_, f)| f.as_slice())
-            .unwrap_or_default();
+        let bindings = crate::match_view::resolve_arm_bindings(l, &kind, &arm.pattern, arm.span)?;
         let mut inner = scope.clone();
         let mut bound_count = 0u16;
         let mut bound_entries = Vec::new();
-        for (k, (bname, (_, fty))) in arm.bindings.iter().zip(fields).enumerate() {
-            if bname == "_" {
-                continue;
-            }
-            asm.load_local(subj_local);
-            asm.field(crate::expr::field_operand(offset + k, bname, span)?);
+        for (bname, bty, source) in bindings {
+            crate::match_view::emit_arm_binding_value(
+                l,
+                asm,
+                &source,
+                &bty,
+                scope,
+                locals,
+                &mut |_, asm, _, _| {
+                    if let Some(slot) = subj_local {
+                        asm.load_local(slot);
+                    }
+                    Ok(())
+                },
+            )?;
             asm.bind_local();
-            let slot_idx = crate::next_local(locals, span)?;
+            let slot_idx = crate::next_local(locals, arm.span)?;
             bound_count += 1;
-            bound_entries.push((bname.clone(), Ref::Local(u32::from(slot_idx)), fty.clone()));
+            bound_entries.push((bname, Ref::Local(u32::from(slot_idx)), bty));
         }
         if !bound_entries.is_empty() {
             inner.push(bound_entries);
@@ -229,7 +234,9 @@ pub(crate) fn compile_match(
         }
     }
     asm.place(end);
-    *locals -= 1;
-    asm.drop_local();
+    if subj_local.is_some() {
+        *locals -= 1;
+        asm.drop_local();
+    }
     Ok(want_ty.unwrap_or(out_ty))
 }

@@ -653,13 +653,24 @@ impl Lowerer<'_> {
                     then, otherwise, ..
                 } => vec![then, otherwise],
                 Node::Match { some, none, .. } => vec![&some.1, none],
+                Node::MatchArms { arms, .. } => arms.iter().map(|a| a.body.as_slice()).collect(),
+                Node::Let { body, .. }
+                | Node::WithStyle { body, .. }
+                | Node::Section { body, .. } => {
+                    self.rows(body, repeats, arms, out);
+                    continue;
+                }
                 Node::Each { body, .. } => {
                     self.rows(body, true, arms, out);
                     continue;
                 }
                 // A component's use is inlined before lowering; a slot's
                 // fill is its caller's to check.
-                Node::Use { .. } | Node::Children { .. } => continue,
+                Node::Use { .. }
+                | Node::Children { .. }
+                | Node::Empty(_)
+                | Node::Hole(_)
+                | Node::Slot { .. } => continue,
             };
             for (arm, branch) in branches.into_iter().enumerate() {
                 arms.push((choice, arm));

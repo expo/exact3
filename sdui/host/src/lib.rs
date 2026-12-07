@@ -9,6 +9,7 @@ pub mod ffi;
 #[cfg(any(target_os = "android", test))]
 #[doc(hidden)]
 pub mod jni;
+pub mod leaf_scene;
 pub mod remote_runtime;
 pub mod runtime;
 pub mod scene_project;
@@ -16,6 +17,11 @@ pub mod scene_project;
 pub use chart::{
     encode_base64, encode_hit_targets_wire, lower_chart, scrub_nearest, ChartHitTarget, ChartMark,
     ChartVectorLowering, FLAG_LINEAR_GRADIENT, FLAG_NON_SCALING_STROKE, FLAG_SCRUBBABLE,
+};
+pub use leaf_scene::{
+    decode_sdv1, encode_sdv1, lower_diagram_leaf, lower_math_leaf, lower_node_leaf_scene,
+    LeafTextRun, LeafVectorScene, MAX_SDV1_BYTES, MAX_SDV1_RUNS, SDV1_FLAG_BOLD,
+    SDV1_FLAG_CENTERED, SDV1_MAGIC,
 };
 pub use remote_runtime::{
     ClientIslandInstance, DispatchedServerAction, KeepSnapshot, RemoteRegion,

@@ -528,27 +528,73 @@ fn pinned_ibex_url_keeps_href_when_its_protocol_is_set() {
     assert_eq!(run.answer, Ok(r#""https://fixture.invalid/sync""#.into()));
 }
 
-/// The pinned ibex3's realm holds `AbortController`, `AbortSignal` and `EventTarget` as
-/// globals that cannot be deleted, so the replay platform cannot take them away as node's
-/// recording context lacks them, and the graphql fixture sends `signal: "pending"` where node
-/// sent none. A pin that lets them be deleted fails this test; then drop them in
-/// `platform.mjs`, run the matrix and record its ledger again.
+/// A request whose package sends `signal` when the realm has `AbortController`, as urql's
+/// fetch exchange does, against a trace node recorded without one.
+const SIGNAL_OPERATION: &str = r#"const init = {};
+if (typeof AbortController !== "undefined") init.signal = new AbortController().signal;
+const response = await fetch("https://fixture.invalid/abort", init);
+return Number(await response.text());"#;
+
+const SIGNAL_TRACE: &str = r#"{"op":"fetch","method":"GET","url":"https://fixture.invalid/abort","headers":[],"body":null,"reply":{"status":200,"headers":[],"body":"7"}}"#;
+
+fn run_signal(engine: &mut exact_js_ibex::IbexEngine) -> Result<(), String> {
+    let trace: Vec<Json> = vec![serde_json::from_str(SIGNAL_TRACE).unwrap()];
+    let fixture = Fixture {
+        name: "signal".into(),
+        sha256: String::new(),
+        answer: "7".into(),
+        operation: SIGNAL_OPERATION.into(),
+        host_replies: vec![r#"{"op":"fetch","status":200,"headers":[],"body":"7"}"#.into()],
+    };
+    let module = replay::compile(STAND_IN, &fixture.operation, &units(), "").unwrap();
+    replay::run(engine, &module, &fixture, trace).passes(&fixture)
+}
+
+/// The replay realm has none of the web-event globals node's recording context lacks, so a
+/// package that sends a signal only when `AbortController` exists sends what node sent.
+/// Seed: the same call on an engine that keeps them (the default realm, where they are locked
+/// down and cannot be deleted) is refused at the request's `signal` field.
 #[test]
-fn pinned_ibex_keeps_its_event_globals() {
+fn the_replay_realm_lacks_the_web_events_node_recorded_without() {
     let fixture = tally_fixture(
+        r#"return ["AbortController", "AbortSignal", "EventTarget", "Event", "DOMException"]
+             .map(name => `${name} ${typeof globalThis[name]}`);"#,
+    );
+    // On a template reset and on fresh evaluation (a top level that reads the clock) alike.
+    for (top_level, template) in [("", true), (replay::FRESH, false)] {
+        let module = replay::compile(STAND_IN, &fixture.operation, &units(), top_level).unwrap();
+        let run = replay::run(
+            &mut replay::hardened_engine(),
+            &module,
+            &fixture,
+            Vec::new(),
+        );
+        assert_eq!(run.used_template, template);
+        assert_eq!(
+            run.answer,
+            Ok(r#"["AbortController undefined","AbortSignal undefined","EventTarget undefined","Event undefined","DOMException undefined"]"#.into())
+        );
+    }
+    assert_eq!(run_signal(&mut replay::hardened_engine()), Ok(()));
+
+    let mut with_events = exact_js_ibex::IbexEngine::new(replay::hardened_config())
+        .unwrap()
+        .with_fixed_now_ms(0)
+        .with_turn_host();
+    let refused = run_signal(&mut with_events).expect_err("a signal node never sent is refused");
+    assert!(
+        refused.contains(r#"field `signal`: node sent absent, this run sent "pending""#),
+        "{refused}"
+    );
+    let held = tally_fixture(
         r#"return ["AbortController", "AbortSignal", "EventTarget"].map(name => {
              const held = Object.getOwnPropertyDescriptor(globalThis, name);
              try { delete globalThis[name]; return `${name} deleted`; }
              catch (error) { return `${name} ${held.configurable} ${held.writable} ${error.message}`; }
            });"#,
     );
-    let module = replay::compile(STAND_IN, &fixture.operation, &units(), "").unwrap();
-    let run = replay::run(
-        &mut replay::hardened_engine(),
-        &module,
-        &fixture,
-        Vec::new(),
-    );
+    let module = replay::compile(STAND_IN, &held.operation, &units(), "").unwrap();
+    let run = replay::run(&mut with_events, &module, &held, Vec::new());
     assert_eq!(
         run.answer,
         Ok(r#"["AbortController false false Cannot delete property","AbortSignal false false Cannot delete property","EventTarget false false Cannot delete property"]"#.into())

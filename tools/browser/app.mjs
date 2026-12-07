@@ -211,6 +211,11 @@ export function parseManifest(text) {
   return JSON.parse(text);
 }
 
+/** JSON with each integer literal beyond 2^53 kept exact, as a BigInt read from its text, so a
+ * schema bound such as u64's maximum is checked against the value written, not its nearest double. */
+export const parseExactJson = text => JSON.parse(text, (_, value, context) =>
+  Number.isInteger(value) && !Number.isSafeInteger(value) && /^-?\d+$/.test(context.source) ? BigInt(context.source) : value);
+
 const manifestUtf8 = () => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /** Select and capture the authored or generated manifest for one build. */
@@ -248,8 +253,8 @@ export function captureManifest(dir) {
 export function readManifest(dir, name, { path, bytes } = captureManifest(dir), icons = dir) {
   const utf8 = manifestUtf8();
   if (bytes === null) return { name, app: { id: `com.exact.${name}`, name }, host: {}, deploy: {} };
-  let parsed;
-  try { parsed = parseManifest(utf8.decode(bytes)); }
+  let parsed, exact;
+  try { const text = utf8.decode(bytes); parsed = parseManifest(text); exact = parseExactJson(text); }
   catch (error) { throw new Error(`${path}: ${error.message}`); }
   const manifestSchema = schema();
   const authSchema = manifestSchema.properties.auth.oneOf.find(
@@ -258,7 +263,7 @@ export function readManifest(dir, name, { path, bytes } = captureManifest(dir), 
   const selected = authSchema
     ? { ...manifestSchema, properties: { ...manifestSchema.properties, auth: authSchema } }
     : manifestSchema;
-  const problems = validate(parsed, selected, '', manifestSchema).filter(p => !/^host\.(ios|macos|android|linux|windows)[.:]/.test(p));
+  const problems = validate(exact, selected, '', manifestSchema).filter(p => !/^host\.(ios|macos|android|linux|windows)[.:]/.test(p));
   if (authSchema) {
     for (const key of ['issuer', 'authorizationEndpoint', 'tokenEndpoint']) {
       const endpoint = parsed.auth[key];
@@ -332,8 +337,10 @@ export function webAppManifest(manifest, name, notes = [], dir = null) {
 let cachedSchema = null;
 
 function schema() {
-  return cachedSchema ??= JSON.parse(readFileSync(resolve(ROOT, 'tools/browser/app.schema.json'), 'utf8'));
+  return cachedSchema ??= parseExactJson(readFileSync(resolve(ROOT, 'tools/browser/app.schema.json'), 'utf8'));
 }
+
+const show = value => JSON.stringify(value, (_, member) => typeof member === 'bigint' ? `${member}` : member);
 
 /** The subset of JSON Schema the manifest's schema uses — type, required, properties, additionalProperties, items, minItems, enum, pattern, minLength, oneOf, $ref into $defs — checked by hand so the reader needs no dependency. Every problem in one pass. */
 export function validate(value, node, at, root) {
@@ -353,25 +360,27 @@ export function validate(value, node, at, root) {
   if (node.not && !validate(value, node.not, at, root).length) problems.push(`${where}: use a value allowed by the manifest schema`);
   if (Object.hasOwn(node, 'const') && node.const !== value) problems.push(`${where}: expected ${JSON.stringify(node.const)}`);
   const types = node.type ? [].concat(node.type) : null;
-  const actual = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
-  if (types && !types.includes(actual) && !(types.includes('integer') && Number.isInteger(value))) { problems.push(`${where}: expected ${types.join(' or ')}, got ${actual}`); return problems; }
-  if (node.enum && !node.enum.includes(value)) problems.push(`${where}: ${JSON.stringify(value)} is not one of ${node.enum.map((e) => JSON.stringify(e)).join(', ')}`);
+  // A BigInt is an integer parseExactJson kept exact.
+  const actual = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value === 'bigint' ? 'number' : typeof value;
+  if (types && !types.includes(actual) && !(types.includes('integer') && (Number.isInteger(value) || typeof value === 'bigint'))) { problems.push(`${where}: expected ${types.join(' or ')}, got ${actual}`); return problems; }
+  if (node.enum && !node.enum.includes(value)) problems.push(`${where}: ${show(value)} is not one of ${node.enum.map(show).join(', ')}`);
   if (typeof value === 'string') {
     if (node.minLength != null && Array.from(value).length < node.minLength) problems.push(`${where}: shorter than ${node.minLength}`);
     if (node.pattern && !new RegExp(node.pattern).test(value)) problems.push(`${where}: ${JSON.stringify(value)} does not match ${node.pattern}${node['x-hint'] ? `: ${node['x-hint']}` : ''}`);
   }
-  if (actual === 'number' && (!Number.isFinite(value) || (node.minimum != null && value < node.minimum) || (node.exclusiveMinimum != null && value <= node.exclusiveMinimum) || (node.maximum != null && value > node.maximum))) problems.push(`${where}: outside the allowed numeric range`);
+  if (actual === 'number' && ((typeof value === 'number' && !Number.isFinite(value)) || (node.minimum != null && value < node.minimum) || (node.exclusiveMinimum != null && value <= node.exclusiveMinimum) || (node.maximum != null && value > node.maximum))) problems.push(`${where}: outside the allowed numeric range`);
   if (actual === 'array' && node.minItems != null && value.length < node.minItems) problems.push(`${where}: fewer than ${node.minItems} items`);
   if (actual === 'array' && node.maxItems != null && value.length > node.maxItems) problems.push(`${where}: more than ${node.maxItems} items`);
   if (actual === 'array' && node.uniqueItems) value.forEach((v, i) => {
-    if (value.slice(0, i).some(item => JSON.stringify(item) === JSON.stringify(v))) problems.push(`${at}[${i}]: remove duplicate ${JSON.stringify(v)}`);
+    if (value.slice(0, i).some(item => show(item) === show(v))) problems.push(`${at}[${i}]: remove duplicate ${show(v)}`);
   });
   if (actual === 'array' && node.items) value.forEach((v, i) => problems.push(...validate(v, node.items, `${at}[${i}]`, root)));
   if (actual === 'object') {
     if (node.maxProperties != null && Object.keys(value).length > node.maxProperties) problems.push(`${where}.${Object.keys(value)[node.maxProperties]}.name: at most ${node.maxProperties} entries`); if (node.propertyNames) for (const key of Object.keys(value)) problems.push(...validate(key, node.propertyNames, `${at}.${key}.name`, root));
-    for (const key of node.required ?? []) if (!(key in value)) problems.push(`${where}: missing required ${JSON.stringify(key)}`);
+    for (const key of node.required ?? []) if (!Object.hasOwn(value, key)) problems.push(`${where}: missing required ${JSON.stringify(key)}`);
     for (const [key, v] of Object.entries(value)) {
-      const sub = node.properties?.[key];
+      // Own members only: `constructor` is no schema's property.
+      const sub = node.properties && Object.hasOwn(node.properties, key) ? node.properties[key] : undefined;
       const path = at ? `${at}.${key}` : key;
       if (sub) problems.push(...validate(v, sub, path, root));
       else if (node.additionalProperties && typeof node.additionalProperties === 'object') problems.push(...validate(v, node.additionalProperties, path, root));

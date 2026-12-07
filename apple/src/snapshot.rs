@@ -1,7 +1,10 @@
 //! Opaque ownership and calls to the scene's consumer; no host reimplements its rules.
 use super::*;
+#[cfg(exact_core_no_std)]
+use alloc::collections::BTreeSet;
+use core::cell::{Cell, UnsafeCell};
 use exact_scene::{Authored, Entry, Font, Node, Role, Side, Snapshot, Table, Text};
-use std::cell::{Cell, UnsafeCell};
+#[cfg(not(exact_core_no_std))]
 use std::collections::BTreeSet;
 #[derive(Default)]
 pub struct Held {
@@ -456,9 +459,9 @@ pub unsafe extern "C" fn exact_snapshot_apply_measured(
 }
 
 fn uikit_presentation(r: &Revision) -> Result<(), String> {
-    #[cfg(exact_apple_canvas)]
+    #[cfg(any(exact_apple_canvas, exact_apple_world))]
     return r.presentable_with_canvas(exact_scene::Host::Uikit);
-    #[cfg(not(exact_apple_canvas))]
+    #[cfg(not(any(exact_apple_canvas, exact_apple_world)))]
     r.presentable(exact_scene::Host::Uikit)
 }
 

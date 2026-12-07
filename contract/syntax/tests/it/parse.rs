@@ -525,7 +525,7 @@ fn send_is_a_name_everywhere_but_where_the_send_statement_starts() {
     let file = parse(src).unwrap();
     let a = &file.components[0];
     assert_eq!(a.props[0].name, "send");
-    assert!(matches!(a.props[0].ty, Some(TypeExpr::Named(ref t, _)) if t == "action"));
+    assert!(matches!(a.props[0].ty, Some(TypeExpr::Action(None, _))));
     let body = &a.actions[0].body;
     assert!(
         matches!(&body[0], Stmt::Command { name, args, .. } if name == "send" && args.is_empty())

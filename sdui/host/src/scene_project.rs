@@ -897,10 +897,14 @@ pub fn build_remote_nodes(
             }
         }
     }
+    let mut hidden_fallback: BTreeSet<u16> = BTreeSet::new();
     let mut out = Vec::with_capacity(nodes.len());
     for (idx, node) in nodes.iter().enumerate() {
         let idx16 = idx as u16;
-        if fallback_owned.contains(&idx16) && !active_fallbacks.contains(&idx16) {
+        if (fallback_owned.contains(&idx16) && !active_fallbacks.contains(&idx16))
+            || (node.parent != u16::MAX && hidden_fallback.contains(&node.parent))
+        {
+            hidden_fallback.insert(idx16);
             continue;
         }
         let mut text = String::new();
@@ -1036,6 +1040,9 @@ pub fn commit_projected_scene(
                 turn.remove(old_slot)?;
             }
         }
+        // Apply updated quota atomically inside the turn after obsolete slots are removed
+        // so tightened remount quotas are enforced and rolled back on refusal (`LLP 1222.000`).
+        turn.set_quota(quota)?;
         let mut next = BTreeMap::new();
         for node in &nodes {
             let primary_text = primary_text_for(node);

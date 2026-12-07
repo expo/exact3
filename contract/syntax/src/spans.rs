@@ -96,6 +96,8 @@ leaves!(
     CollectionOp,
     RouteParamKindAst,
     SourceProfile,
+    OutcomeVariant,
+    MatchPattern,
     crate::members::Splice,
     &'static str
 );
@@ -110,12 +112,6 @@ impl VisitSpans for VNextSyntax {
         }
         for r in &mut self.refinements {
             r.span.visit_spans(visit);
-        }
-        for ps in self.param_styles.values_mut() {
-            ps.params.visit_spans(visit);
-            ps.attrs.visit_spans(visit);
-            ps.reduced_motion.visit_spans(visit);
-            ps.span.visit_spans(visit);
         }
         for f in self.fragments.values_mut() {
             f.params.visit_spans(visit);
@@ -133,8 +129,26 @@ impl VisitSpans for VNextSyntax {
             a.rhs.visit_spans(visit);
             a.span.visit_spans(visit);
         }
+        for sc in &mut self.assert_scenarios {
+            sc.args.visit_spans(visit);
+            for step in &mut sc.steps {
+                match step {
+                    crate::ast::vnext::AssertStep::Do { args, span, .. } => {
+                        args.visit_spans(visit);
+                        span.visit_spans(visit);
+                    }
+                    crate::ast::vnext::AssertStep::Expect { lhs, rhs, span } => {
+                        lhs.visit_spans(visit);
+                        rhs.visit_spans(visit);
+                        span.visit_spans(visit);
+                    }
+                }
+            }
+            sc.span.visit_spans(visit);
+        }
         for p in &mut self.previews {
             p.options.visit_spans(visit);
+            p.provides.visit_spans(visit);
             p.body.visit_spans(visit);
             p.span.visit_spans(visit);
         }
@@ -151,13 +165,6 @@ impl VisitSpans for VNextSyntax {
             }
         }
         self.holes.visit_spans(visit);
-        for outs in self.outputs.values_mut() {
-            for o in outs {
-                o.ty.visit_spans(visit);
-                o.expr.visit_spans(visit);
-                o.span.visit_spans(visit);
-            }
-        }
         for ty in self.source_shapes.values_mut() {
             ty.visit_spans(visit);
         }
@@ -208,11 +215,14 @@ structs! {
     PlatformWords { platform, package, words }
     UseDecl { names, path, span }
     UseName { name, alias, span }
-    StyleDecl { name, attrs, span }
+    StyleDecl { name, base, params, attrs, reduced_motion, span }
     ShapeDecl { name, fields, span }
     EnumDecl { name, variants, span }
     VariantDecl { name, fields, span }
-    EnumMatchArm { qualifier, variant, bindings, body, span }
+    OutcomeSubject { name, is_mutation, gate }
+    EnumMatchArm { pattern, body, span }
+    ViewMatchArm { pattern, body, span }
+    StmtMatchArm { pattern, body, span }
     Field { name, ty, span }
     Component { name, props, injects, provides, slot, states, persist, derives, resources,
         mutations, actions, tools, requires, properties, tasks, sequences, view, params, anatomy, members, span }
@@ -301,21 +311,125 @@ record_variants! {
         Let { name, expr, span }, Assign { target, expr, span }, Command { name, args, span },
         Send { target, source, args, span }, Refresh { target, span },
         If { cond, then, otherwise, span }, Match { subject, some, none, span },
+        MatchArms { subject, outcome, arms, span },
         Call { action, args, body, authored, curried, binding, span },
     }
 }
-record_variants! {
-    Node {
-        Element { tag, positional, attrs, children, span, instance }, Use { name, args, children, span },
-        Children { span },
-        When { tag, cond, then, otherwise, span }, Each { tag, var, index, list, key, body, span },
-        Match { tag, subject, some, none, span },
+impl VisitSpans for Node {
+    fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
+        match self {
+            Self::Element {
+                tag: _,
+                positional,
+                attrs,
+                children,
+                span,
+                instance: _,
+            } => {
+                positional.visit_spans(visit);
+                attrs.visit_spans(visit);
+                children.visit_spans(visit);
+                visit(span);
+            }
+            Self::Use {
+                name: _,
+                args,
+                children,
+                span,
+            } => {
+                args.visit_spans(visit);
+                children.visit_spans(visit);
+                visit(span);
+            }
+            Self::Children { span } | Self::Empty(span) | Self::Hole(span) => visit(span),
+            Self::Slot { name: _, span } => visit(span),
+            Self::When {
+                tag: _,
+                cond,
+                then,
+                otherwise,
+                span,
+            } => {
+                cond.visit_spans(visit);
+                then.visit_spans(visit);
+                otherwise.visit_spans(visit);
+                visit(span);
+            }
+            Self::Each {
+                tag: _,
+                var: _,
+                index: _,
+                list,
+                key,
+                body,
+                span,
+            } => {
+                list.visit_spans(visit);
+                key.visit_spans(visit);
+                body.visit_spans(visit);
+                visit(span);
+            }
+            Self::Match {
+                tag: _,
+                subject,
+                some,
+                none,
+                span,
+            } => {
+                subject.visit_spans(visit);
+                some.visit_spans(visit);
+                none.visit_spans(visit);
+                visit(span);
+            }
+            Self::MatchArms {
+                tag: _,
+                subject,
+                outcome,
+                arms,
+                span,
+            } => {
+                subject.visit_spans(visit);
+                outcome.visit_spans(visit);
+                arms.visit_spans(visit);
+                visit(span);
+            }
+            Self::Let {
+                name: _,
+                value,
+                body,
+                span,
+            } => {
+                value.visit_spans(visit);
+                body.visit_spans(visit);
+                visit(span);
+            }
+            Self::WithStyle { attrs, body, span } => {
+                attrs.visit_spans(visit);
+                body.visit_spans(visit);
+                visit(span);
+            }
+            Self::Section {
+                name: _,
+                attrs,
+                when,
+                body,
+                span,
+            } => {
+                attrs.visit_spans(visit);
+                when.visit_spans(visit);
+                body.visit_spans(visit);
+                visit(span);
+            }
+        }
     }
 }
 impl VisitSpans for TypeExpr {
     fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
         match self {
-            Self::Enum(_, span) | Self::Id(_, _, span) | Self::Named(_, span) => visit(span),
+            Self::Enum(_, span)
+            | Self::Id(_, _, span)
+            | Self::Named(_, span)
+            | Self::Infer(span) => visit(span),
             Self::Option(inner, span)
             | Self::List(inner, span)
             | Self::BoundedList(inner, _, span) => {
@@ -346,6 +460,7 @@ impl VisitSpans for Expr {
             | Self::Str(_, span)
             | Self::Bool(_, span)
             | Self::None(span)
+            | Self::Hole(span)
             | Self::Ident(_, span) => visit(span),
             Self::Template(parts, span) => {
                 parts.visit_spans(visit);
@@ -360,6 +475,11 @@ impl VisitSpans for Expr {
             | Self::Some(inner, span)
             | Self::Member(inner, _, span)
             | Self::Unary(_, inner, span)
+            | Self::OutcomeIs {
+                subject: inner,
+                span,
+                ..
+            }
             | Self::ParseId {
                 expr: inner, span, ..
             } => {
@@ -397,10 +517,12 @@ impl VisitSpans for Expr {
             }
             Self::EnumMatch {
                 subject,
+                outcome,
                 arms,
                 span,
             } => {
                 subject.visit_spans(visit);
+                outcome.visit_spans(visit);
                 arms.visit_spans(visit);
                 visit(span);
             }

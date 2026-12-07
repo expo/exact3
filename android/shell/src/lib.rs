@@ -10,6 +10,7 @@ mod crossing;
 #[path = "android/events.rs"]
 mod events;
 mod input;
+pub mod post;
 #[cfg(any(
     target_os = "android",
     all(test, any(target_os = "linux", target_os = "macos"))
@@ -32,5 +33,6 @@ pub use clock::LaunchClock;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 pub use clock::{boottime_ns, monotonic_ns};
 pub use crossing::*;
-pub use input::{Input, KeySample, Phase, PointerSample, INPUT_CAPACITY};
+pub use input::{INPUT_CAPACITY, Input, KeySample, Phase, PointerSample};
+pub use post::{PostInbox, RecordSink};
 pub use view::{Insets, RawViewFacts, ViewFacts};

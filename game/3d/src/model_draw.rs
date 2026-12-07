@@ -1,6 +1,7 @@
 //! Model registration and drawing through the lit producer's existing passes.
 
 use super::*;
+#[cfg(any(not(exact_baked_shaders), test))]
 use exact_game_core::data::{self, Replaced};
 use exact_game_render_core::Blend;
 
@@ -240,10 +241,15 @@ fn register_pools(
     );
 }
 
+#[cfg(exact_baked_shaders)]
+pub(super) fn text(_: &Attached<()>, _text: &mut String) {}
+
+#[cfg(not(exact_baked_shaders))]
 pub(super) fn text(_: &Attached<()>, text: &mut String) {
     material_text(text);
 }
 
+#[cfg(any(not(exact_baked_shaders), test))]
 fn material_text(text: &mut String) {
     let vertex = text[data::find(text, "@vertex\nfn lit_vertex").expect("vertex")
         ..data::find(text, "\nfn lit_det").expect("vertex end")]
@@ -617,6 +623,10 @@ pub(super) mod animated {
         }
     }
 
+    #[cfg(exact_baked_shaders)]
+    pub(in crate::producer::models) fn text<M: Moving>(_a: &Attached<M>, _text: &mut String) {}
+
+    #[cfg(not(exact_baked_shaders))]
     pub(in crate::producer::models) fn text<M: Moving>(a: &Attached<M>, text: &mut String) {
         material_text(text);
         if let Some(motion) = a.motion.motion() {

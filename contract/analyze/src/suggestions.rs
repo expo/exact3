@@ -185,6 +185,11 @@ impl Writes<'_> {
                     out.extend(self.body(&some.1)?);
                     out.extend(self.body(none)?);
                 }
+                Stmt::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        out.extend(self.body(&arm.body)?);
+                    }
+                }
                 Stmt::Command { name, .. } => {
                     if self.root.actions.iter().any(|a| a.name == *name) {
                         out.extend(self.action(name)?);

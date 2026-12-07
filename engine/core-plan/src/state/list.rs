@@ -1044,7 +1044,7 @@ impl List {
                     }
                 }
             } else {
-                let prev: std::collections::HashMap<&str, &Value> = self
+                let prev: alloc::collections::BTreeMap<&str, &Value> = self
                     .items
                     .iter()
                     .map(|r| (r.identity.as_str(), &r.item))

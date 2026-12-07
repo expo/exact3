@@ -204,8 +204,10 @@ impl<D: DataSource> Runner<D> {
                 self.transport_stood();
                 self.samples_stood();
                 self.invocations_let_go();
+                self.drop_unmounted_requests();
             }
             Some(e) => {
+                self.unmounted_tickets.clear();
                 self.samples_refused();
                 self.refuse_batches(c.sockets, &crate::failure::Failure::of(e).message);
                 // What the refused commit asked is let go with it.
@@ -1348,6 +1350,23 @@ impl<D: DataSource> Runner<D> {
         // A wait whose answer's timer came due (`data_timers.rs`).
         out.extend(self.take_woken());
         out
+    }
+
+    /// An unmounted instance's requests not yet handed out are never sent:
+    /// the host would otherwise run the old instance's request beside the
+    /// new one's (LLP 1191 S4b).
+    fn drop_unmounted_requests(&mut self) {
+        let tickets = std::mem::take(&mut self.unmounted_tickets);
+        if tickets.is_empty() {
+            return;
+        }
+        let (dropped, kept): (Vec<RequestOut>, _) = std::mem::take(&mut self.requests)
+            .into_iter()
+            .partition(|r| tickets.contains(&r.ticket));
+        self.requests = kept;
+        for r in &dropped {
+            self.discard_request(&r.request);
+        }
     }
 
     /// A request a refused transaction dropped before it was handed out:

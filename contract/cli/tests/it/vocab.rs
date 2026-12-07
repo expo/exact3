@@ -989,8 +989,14 @@ fn concepts_answer_together_after_the_tags_of_their_name() {
     assert!(top.starts_with("scrollTop: prop attribute"), "{top}");
     assert!(top.contains("scroll (a concept)"), "{top}");
     let every = stdout(&vocab(&["every"]));
-    assert!(every.starts_with("`every` is refused"), "{every}");
     assert!(every.contains("every(1000, tick)"), "{every}");
+    let reduce = vocab(&["reduce"]);
+    assert!(!reduce.status.success());
+    let reduce_err = String::from_utf8(reduce.stderr).unwrap();
+    assert!(
+        reduce_err.starts_with("`reduce` is refused"),
+        "{reduce_err}"
+    );
     let all = stdout(&vocab(&["--all"]));
     assert!(
         all.contains("concepts (") && all.contains("  choice "),

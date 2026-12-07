@@ -13,14 +13,16 @@
       "description": "The content hash of the web toolchain archive (LLP 1172.025 A1). The bootstrap requires it; in-tree contributor commands use their checkout."
     },
     "toolchainRelease": {
-      "type": "object",
       "description": "The accepted signed toolchain head, written with the pin by the updater (LLP 1172.025.001).",
-      "additionalProperties": false,
-      "required": ["sequence", "head_sha256"],
-      "properties": {
-        "sequence": { "type": "integer", "minimum": 1 },
-        "head_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
-      }
+      "$ref": "#/$defs/toolchainReceipt"
+    },
+    "toolchainVerifiedRelease": {
+      "description": "A newer signed head that `update --check` verified while the pin and its `toolchainRelease` stay; applying it removes this receipt (LLP 1172.025.001).",
+      "$ref": "#/$defs/toolchainReceipt"
+    },
+    "toolchainTrustMigrated": {
+      "type": "boolean",
+      "description": "Stamped by trust-root enrollment and by an update verified through the app's trust state in `.exact/trust-state.json` (LLP 1172.025.001)."
     },
     "frame_health": {
       "type": "object",
@@ -1583,6 +1585,17 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "toolchainReceipt": {
+      "type": "object",
+      "description": "A signed toolchain head's receipt: its sequence, the SHA-256 of its signed message and its signing time, each integer an unsigned 64-bit one. A receipt of the earlier form has no `signed_at`, or a null one.",
+      "additionalProperties": false,
+      "required": ["sequence", "head_sha256"],
+      "properties": {
+        "sequence": { "type": "integer", "minimum": 1, "maximum": 18446744073709551615 },
+        "head_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "signed_at": { "type": ["integer", "null"], "minimum": 0, "maximum": 18446744073709551615 }
+      }
+    },
     "packageUsageDescriptions": {
       "type": "object",
       "additionalProperties": {"type": "string", "pattern": "\\S"}

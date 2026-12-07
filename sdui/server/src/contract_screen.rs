@@ -249,7 +249,7 @@ fn lower_node(ctx: &mut LowerCtx<'_>, node_idx: u32) -> Result<Option<ScreenNode
     }
 
     // Check if node is a button (Pressable/Control or declares a handler invoking an Action).
-    let action_name = first_handler_action(ctx.plan, node_idx);
+    let action_name = single_handler_action(ctx.plan, node_idx)?;
     if matches!(ntype, NodeType::Pressable | NodeType::Control)
         || (action_name.is_some() && !matches!(ntype, NodeType::Text))
     {
@@ -276,7 +276,7 @@ fn lower_node(ctx: &mut LowerCtx<'_>, node_idx: u32) -> Result<Option<ScreenNode
     }
 
     if ntype == NodeType::Text {
-        let (text, dynamic_hint) = eval_text_prop(ctx.plan, node_idx);
+        let (text, dynamic_hint) = eval_text_prop(ctx.plan, node_idx)?;
         let slot = match (explicit_slot, dynamic_hint) {
             (Some(s), _) => Some(ctx.claim_slot(s)),
             (None, Some(hint)) => Some(ctx.claim_slot(hint)),
@@ -324,16 +324,30 @@ fn lower_children(
     Ok(out)
 }
 
-fn first_handler_action(plan: &Plan, node_idx: u32) -> Option<String> {
+fn single_handler_action(plan: &Plan, node_idx: u32) -> Result<Option<String>, TemplateError> {
     let node = plan.node(NodesId(node_idx));
+    let mut found: Option<String> = None;
     for hid in node.handlers.iter() {
         let h = plan.handler(hid);
         let name = plan.str(plan.action(h.action).name);
-        if !name.is_empty() {
-            return Some(name.to_owned());
+        if name.is_empty() {
+            continue;
+        }
+        if let Some(prev) = &found {
+            if prev != name {
+                return Err(TemplateError {
+                    code: "UNSUPPORTED_MULTI_HANDLER",
+                    message: format!(
+                        "node #{node_idx} declares multiple distinct action handlers ('{prev}' and '{name}') which cannot be lowered losslessly to a single X3RS ServerAction"
+                    ),
+                    fix: Some("bind a single action handler per interactive element".into()),
+                });
+            }
+        } else {
+            found = Some(name.to_owned());
         }
     }
-    None
+    Ok(found)
 }
 
 fn first_child_text_literal(
@@ -366,17 +380,23 @@ fn prop_str_literal(plan: &Plan, node_idx: u32, prop: PropId) -> Option<String> 
     decode_literal_string(plan, code)
 }
 
-fn eval_text_prop(plan: &Plan, node_idx: u32) -> (String, Option<String>) {
+fn eval_text_prop(plan: &Plan, node_idx: u32) -> Result<(String, Option<String>), TemplateError> {
     let Some(code) = prop_binding_code(plan, node_idx, PropId::Text) else {
-        return (String::new(), None);
+        return Ok((String::new(), None));
     };
     if let Some(lit) = decode_literal_string(plan, code) {
-        return (lit, None);
+        return Ok((lit, None));
     }
-    if let Some(slot_name) = first_dynamic_symbol(plan, code) {
-        return (format!("{{{slot_name}}}"), Some(slot_name));
+    if let Some(slot_name) = decode_single_dynamic_symbol(plan, code) {
+        return Ok((format!("{{{slot_name}}}"), Some(slot_name)));
     }
-    (String::new(), Some(format!("text_{node_idx}")))
+    Err(TemplateError {
+        code: "UNSUPPORTED_TEXT_EXPR",
+        message: format!(
+            "text node #{node_idx} uses a compound expression that cannot be lowered losslessly to a single literal or named X3RS slot"
+        ),
+        fix: Some("bind text to a string literal or a single state/derive slot".into()),
+    })
 }
 
 fn decode_literal_string(plan: &Plan, code: Code) -> Option<String> {
@@ -388,41 +408,18 @@ fn decode_literal_string(plan: &Plan, code: Code) -> Option<String> {
     None
 }
 
-fn first_dynamic_symbol(plan: &Plan, code: Code) -> Option<String> {
+fn decode_single_dynamic_symbol(plan: &Plan, code: Code) -> Option<String> {
     let bytes = plan.code(code);
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let op_byte = bytes[i];
-        let Some(op) = Opcode::from_wire(op_byte) else {
-            break;
-        };
-        i += 1;
-        if op == Opcode::LoadSlot && i + 4 <= bytes.len() {
-            let idx = u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+    if bytes.len() == 6 && bytes[5] == Opcode::Return as u8 {
+        let idx = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
+        if bytes[0] == Opcode::LoadSlot as u8 {
             let name = plan.str(plan.slot(SlotsId(idx)).name);
-            if !name.is_empty() {
-                return Some(name.to_owned());
-            }
-        } else if op == Opcode::LoadDerive && i + 4 <= bytes.len() {
-            let idx = u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
-            let name = plan.str(plan.derive(DerivesId(idx)).name);
-            if !name.is_empty() {
-                return Some(name.to_owned());
-            }
+            return (!name.is_empty()).then(|| name.to_owned());
         }
-        let skip: usize = op
-            .operands()
-            .iter()
-            .map(|o| match o {
-                exact_plan::Operand::U8 | exact_plan::Operand::Enum(_) => 1,
-                exact_plan::Operand::U16 => 2,
-                exact_plan::Operand::U32
-                | exact_plan::Operand::Str
-                | exact_plan::Operand::Idx(_) => 4,
-                exact_plan::Operand::F64 => 8,
-            })
-            .sum();
-        i = i.saturating_add(skip);
+        if bytes[0] == Opcode::LoadDerive as u8 {
+            let name = plan.str(plan.derive(DerivesId(idx)).name);
+            return (!name.is_empty()).then(|| name.to_owned());
+        }
     }
     None
 }

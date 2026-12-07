@@ -151,11 +151,14 @@ pub fn hardened_config() -> EngineConfig {
     }
 }
 
+/// The realm node recorded in: no web-event globals, since `trace.mjs`'s recording context
+/// links only the platform units, and none of them is `AbortController` or `EventTarget`.
 pub fn hardened_engine() -> IbexEngine {
     IbexEngine::new(hardened_config())
         .expect("the engine opens")
         .with_fixed_now_ms(0)
         .with_turn_host()
+        .without_web_events()
 }
 
 /// Answers each request with the next line of node's trace, compared field by field.

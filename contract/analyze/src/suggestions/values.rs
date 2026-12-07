@@ -445,6 +445,15 @@ impl<'a> Facts<'a> {
                     self.body(&some.1, &inner, action, writes, params);
                     self.body(none, &env, action, writes, params);
                 }
+                Stmt::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        let mut inner = env.clone();
+                        for b in arm.pattern.bindings().iter().filter(|b| b.as_str() != "_") {
+                            inner.insert(b.clone(), Value::Unknown);
+                        }
+                        self.body(&arm.body, &inner, action, writes, params);
+                    }
+                }
                 Stmt::Call { action, args, .. } => self.call(action, args, &env, params),
                 Stmt::Command { name, args, .. } => self.call(name, args, &env, params),
                 Stmt::Refresh { .. } => {}
@@ -498,8 +507,27 @@ impl<'a> Facts<'a> {
                     self.view(&some.1, &inner, params);
                     self.view(none, env, params);
                 }
+                Node::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        let mut inner = env.clone();
+                        for b in arm.pattern.bindings().iter().filter(|b| b.as_str() != "_") {
+                            inner.insert(b.clone(), Value::Unknown);
+                        }
+                        self.view(&arm.body, &inner, params);
+                    }
+                }
+                Node::Let {
+                    name, value, body, ..
+                } => {
+                    let mut inner = env.clone();
+                    inner.insert(name.clone(), self.expr(value, env));
+                    self.view(body, &inner, params);
+                }
+                Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                    self.view(body, env, params);
+                }
                 Node::Use { children, .. } => self.view(children, env, params),
-                Node::Children { .. } => {}
+                Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
             }
         }
     }

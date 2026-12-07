@@ -25,6 +25,10 @@ path = "tests/steady_alloc_all.rs"
 name = "measure"
 path = "tests/measure.rs"
 
+[[test]]
+name = "baked_warnings"
+path = "tests/baked_warnings.rs"
+
 [dependencies]
 exact-game-core.workspace = true
 exact-game-math.workspace = true

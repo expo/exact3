@@ -1,0 +1,20 @@
+check = "cargo test -p exact-apple-tool --test account_simulator -- --ignored --nocapture"
+measured_ms = 300000
+budget_ms = 1200000
+
+builds = "Builds the account-origin unit's Rust archive through the device recipe's wrapper snapshot in the row's own compiler directory, links Notebook signed in and Hello as Simulator release apps under private names, and builds the XCTest driver in the row's product directory."
+
+prebuilt = ["cache:apple-simulator"]
+exclusive = ["simulator", "cache:apple-account-origin"]
+simulator_slots = 1
+
+gate = false
+platform = "macos"
+
+package = "exact-apple-tool"
+
+paths = ["apple/account-origin", "apple/auth", "apple/tool/src/build/account_origin.rs", "apple/tool/src/build/origin_product.rs", "apple/tool/src/build/delivery.rs", "apple/tool/tests/account_simulator.rs", "apple/tool/tests/account_simulator", "apple/tool/tests/account_origin", "apple/tool/tests/dialog_access/Observe.xcodeproj", "apps/notebook-auth", "apps/hello", "auth/door", "auth/test-idp"]
+
+requires = ["xcrun --sdk iphonesimulator --show-sdk-path", "xcrun --find simctl", "xcrun --find xcodebuild", "command -v sqlite3"]
+
+reason = "Drives Notebook signed in, built for the iOS Simulator against the test's loopback provider, on a Simulator the test creates and deletes, from a separate XCTest process that taps, types and continues past the system's sign-in prompt, so the sheet, the Keychain, the URL session and the account directories are the real ones: a cold launch with nothing kept shows Sign in, makes no account directory and keeps no login; acct-a signs in through the system's prompt, which must appear, its profile is fetched, its login kept under the app's own Keychain access group and its note added; with every access token expired a cold launch has the provider answer the profile request 401, one refresh grant, then the profile request again, in that order; with the provider down the first signed-in frame XCTest reads of a cold launch it makes itself shows acct-a's note; acct-b, signed in after acct-a signed out leaving none of its tokens in the Keychain, sees none of acct-a's notes, and acct-a signed in again sees its own and none of acct-b's. The account app's link takes the account-origin archive alone, and Hello holds none of it (P9)."

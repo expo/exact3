@@ -507,6 +507,8 @@ impl ScreenBuilder {
                 style_ir: Vec::new(),
             },
         )?;
+        let mut budget = exact_engine_wire::DecodeBudget::first_party_remote().track();
+        exact_sdui_wire::decode_x3rs(&bytes, &mut budget)?;
         Ok((skeleton_id, bytes))
     }
 

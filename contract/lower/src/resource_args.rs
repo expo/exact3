@@ -4,7 +4,7 @@
 //! element's request.
 
 use super::{LowerError, Lowerer};
-use contract_syntax::{Component, Expr};
+use contract_syntax::{Component, Expr, OwnedRow};
 use contract_types::{Ref, Scope, Ty};
 
 impl Lowerer<'_> {
@@ -12,6 +12,7 @@ impl Lowerer<'_> {
         &mut self,
         root: &Component,
         scope: &Scope,
+        owned: &[OwnedRow],
     ) -> Result<(), LowerError> {
         for (i, r) in root.resources.iter().enumerate() {
             if r.keep {
@@ -62,7 +63,15 @@ impl Lowerer<'_> {
             // @ref LLP 1161.002 D1 — read in the root's scope, as the arguments are.
             if let Some(gate) = &r.gate {
                 let code = self.expr_code(gate, &inner, 0)?;
-                self.b.set_resource_gate(self.resources[i], code);
+                // @ref LLP 1191 S4b — and what mounts its owning instance.
+                let shown = owned.iter().find(|o| o.name == r.name);
+                match shown.and_then(|o| o.shown.as_ref()) {
+                    Some(mounts) => {
+                        let mounts = self.expr_code(mounts, &inner, 0)?;
+                        self.b.set_resource_mount(self.resources[i], code, mounts);
+                    }
+                    None => self.b.set_resource_gate(self.resources[i], code),
+                }
             }
             // @ref LLP 1027.005 D6 — declare first, install the full argument
             // list, then count its context tail. No `with` keeps the default 0.
@@ -209,10 +218,23 @@ impl LaunchWalk<'_> {
                 self.within(std::slice::from_ref(var), some)?;
                 self.expr(none)
             }
-            Expr::EnumMatch { subject, arms, .. } => {
+            Expr::EnumMatch {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => {
                 self.expr(subject)?;
-                arms.iter().try_for_each(|arm| self.within(&arm.bindings, &arm.body))
+                if let Some(o) = outcome {
+                    if let Some(g) = &o.gate {
+                        self.expr(g)?;
+                    }
+                }
+                arms.iter()
+                    .try_for_each(|arm| self.within(arm.pattern.bindings(), &arm.body))
             }
+            Expr::OutcomeIs { subject, .. } => self.expr(subject),
+            Expr::Hole(_) => Ok(()),
             Expr::Arrow { params, body, .. } => self.within(params, body),
             Expr::Let { name, value, body, .. } => {
                 self.expr(value)?;

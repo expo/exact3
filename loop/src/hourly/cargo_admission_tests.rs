@@ -1299,6 +1299,16 @@ fn the_account_origin_row_builds_its_archive_with_the_device_recipe() {
     );
 }
 
+// The account Simulator row builds the same unit's archive under the same reservation.
+#[test]
+fn the_account_simulator_row_builds_its_archive_with_the_device_recipe() {
+    builds_its_archive_with_the_device_recipe(
+        "apple-account-simulator",
+        "cache:apple-account-origin",
+        "account-origin",
+    );
+}
+
 /// Whether `row`, reserving `cache`, builds the opt-in unit `exact-apple-<name>` with the device
 /// recipe in the compiler directory it owns, and is refused it without the reservation.
 fn builds_its_archive_with_the_device_recipe(row: &str, cache: &str, name: &str) {

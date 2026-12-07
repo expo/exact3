@@ -66,11 +66,15 @@ fn quoted(source: &str, line: u32, col: u32, end: u32) -> String {
     )
 }
 
-/// Keep the ordinary diagnostic cap without hiding read-after-write sites.
+/// Keep the ordinary diagnostic cap without hiding read-after-write or typed-hole sites.
 pub fn cap_diagnostics(all: Vec<CompileError>) -> Vec<CompileError> {
     all.into_iter()
         .enumerate()
-        .filter(|(i, e)| *i < crate::MAX_DIAGNOSTICS || e.id == "analyze-read-after-assign")
+        .filter(|(i, e)| {
+            *i < crate::MAX_DIAGNOSTICS
+                || e.id == "analyze-read-after-assign"
+                || e.id == "type-hole"
+        })
         .map(|(_, e)| e)
         .collect()
 }

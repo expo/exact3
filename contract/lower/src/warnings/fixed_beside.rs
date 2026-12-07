@@ -137,8 +137,12 @@ fn beside(node: &Node, sometimes: bool) -> bool {
         } => then.iter().chain(otherwise).any(|n| beside(n, true)),
         Node::Each { body, .. } => body.iter().any(|n| beside(n, sometimes)),
         Node::Match { some, none, .. } => some.1.iter().chain(none).any(|n| beside(n, true)),
+        Node::MatchArms { arms, .. } => arms.iter().flat_map(|a| &a.body).any(|n| beside(n, true)),
+        Node::Let { body, .. } | Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+            body.iter().any(|n| beside(n, sometimes))
+        }
         Node::Use { .. } => !sometimes,
-        Node::Children { .. } => false,
+        Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => false,
     }
 }
 
@@ -184,8 +188,18 @@ fn fixed(node: &Node) -> Option<contract_syntax::Span> {
             }
             (!controls_only(node)?).then(|| node.span())
         }
-        Node::Each { body, .. } => body.iter().find_map(fixed),
-        Node::When { .. } | Node::Match { .. } | Node::Use { .. } | Node::Children { .. } => None,
+        Node::Each { body, .. }
+        | Node::Let { body, .. }
+        | Node::WithStyle { body, .. }
+        | Node::Section { body, .. } => body.iter().find_map(fixed),
+        Node::When { .. }
+        | Node::Match { .. }
+        | Node::MatchArms { .. }
+        | Node::Use { .. }
+        | Node::Children { .. }
+        | Node::Empty(_)
+        | Node::Hole(_)
+        | Node::Slot { .. } => None,
     }
 }
 
@@ -217,7 +231,14 @@ fn controls_only(node: &Node) -> Option<bool> {
         } => all_of(then.iter().chain(otherwise)).filter(|&only| only),
         Node::Each { body, .. } => all(body),
         Node::Match { some, none, .. } => all_of(some.1.iter().chain(none)).filter(|&only| only),
-        Node::Use { .. } | Node::Children { .. } => None,
+        Node::MatchArms { arms, .. } => {
+            all_of(arms.iter().flat_map(|a| &a.body)).filter(|&only| only)
+        }
+        Node::Let { body, .. } | Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+            all(body)
+        }
+        Node::Empty(_) => Some(true),
+        Node::Use { .. } | Node::Children { .. } | Node::Hole(_) | Node::Slot { .. } => None,
     }
 }
 

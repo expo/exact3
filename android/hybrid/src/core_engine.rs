@@ -30,13 +30,11 @@ pub(crate) fn boot(
         column: StyleColumn::Web,
     };
     #[cfg(exact_core_product)]
-    {
-        CoreEngine::product(plan, session_id, host, LINKS)
-    }
+    let mut engine = CoreEngine::product(plan, session_id, host, LINKS)?;
     #[cfg(not(exact_core_product))]
-    {
-        CoreEngine::new(plan, session_id, host)
-    }
+    let mut engine = CoreEngine::new(plan, session_id, host)?;
+    engine.set_portable_symbols(true);
+    Ok(engine)
 }
 
 /// Share `app.plan()` across multiple Android Activities in one process (`LLP 1212.003` D3).
@@ -58,6 +56,7 @@ pub(crate) fn boot_in_app(
     let mut engine = CoreEngine::product(app.plan().clone(), session_id, host, LINKS)?;
     #[cfg(not(exact_core_product))]
     let mut engine = CoreEngine::new(app.plan().clone(), session_id, host)?;
+    engine.set_portable_symbols(true);
     engine.set_rooted(rooted);
     engine.attach_app(app, is_primary, wake);
     Ok(engine)

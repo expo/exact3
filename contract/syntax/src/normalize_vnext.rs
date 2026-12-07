@@ -1,33 +1,45 @@
-//! Post-parse normalization for Contract vNext constructs (LLP 1218.000).
+//! Post-merge normalization for Contract vNext constructs (`LLP 1218.000`, `LLP 1223.001`).
 //!
-//! Runs at the end of parsing whenever a file uses any Contract vNext form
-//! (`api`, `app`, `enum` shorthand vocabularies, `Outcome` `.ok`/`.err`/`is`,
-//! `style ... with`, parameterized `style`, `style=[...]`, lexical
-//! `with style(...)`, local `fragment`s, `@section`/`@grid`/`@sticky` on
-//! `list`, upward `chrome`, `a11y-merge=true`, or `empty` nodes).
+//! Runs once on the merged program (after multi-file `sources.rs` + `scope::rescope`,
+//! or at the end of single-file `parse()`):
+//! - Reorders explicit `app Root uses [...]` to `file.components[0]`.
+//! - Resolves inferred `resource`/`mutation` shapes (`TypeExpr::Infer`) from `source_shapes`.
+//! - Resolves shorthand string-vocabulary `enum Sort = *"a" | "b"` across all files.
+//! - Resolves `style Child = Base with` inheritance (including `reduced_motion`) across `file.styles`.
+//! - Synthesizes root `resource @exact_rm = exactViewport() as shape @ExactRM` if and only if
+//!   at least one applied style carries `@media (prefers-reduced-motion: reduce)` (`0 B` when unused).
+//! - Expands local `fragment`s, `style=[...]`, `list` `@section`s (`@grid`/`@empty`/`@sticky`/`@rows`),
+//!   validates `with style(...)` inherited properties (leaving `Node::WithStyle` for post-inlining lowering),
+//!   drops `Node::Empty`, and performs lexically hygienic `Outcome` rewriting + gated `when` hoisting.
 //!
-//! All lowered forms target existing Contract AST constructs and existing Plan
-//! opcodes, preserving 3-way Rust / Web / Lean parity (`P11`) and `0 B` cost
-//! for apps that do not use them (`P9`).
+//! `chrome`, `a11y-merge=true`, `Node::Let`, `Node::WithStyle`, and `Node::MatchArms` stay
+//! first-class through `inline::expand` and lower cleanly in `contract/lower`.
 
-use crate::ast::vnext::{
-    FragmentDecl, ParamStyleDecl, VNextSyntax, EMPTY_NODE_TAG, SECTION_TAG_PREFIX, STYLE_LIST_ATTR,
-    WITH_STYLE_TAG,
+use crate::ast::vnext::{FragmentDecl, MatchPattern, VNextSyntax, STYLE_LIST_ATTR};
+use crate::ast::{
+    Attr, BinOp, Component, Expr, Field, File, Node, ResourceDecl, ShapeDecl, Stmt, StyleDecl,
+    TypeExpr,
 };
-use crate::ast::{Attr, Component, Expr, File, Node, Stmt, StyleDecl, TemplatePart, TypeExpr};
 use crate::parser::SyntaxError;
-use crate::Span;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod outcome;
 mod view;
-pub(crate) use view::wrap_let_in_nodes;
-use view::{apply_chrome, normalize_view_nodes};
-/// Normalize all Contract vNext constructs in `file` in place.
-/// Returns immediately with zero allocations when no vNext syntax was parsed.
-pub(crate) fn normalize_file(file: &mut File) -> Result<(), SyntaxError> {
-    let has_vnext_nodes =
-        file.names.vnext.is_some() || file.components.iter().any(component_needs_normalization);
-    if !has_vnext_nodes {
+use outcome::rewrite_component_outcomes;
+use view::normalize_view_nodes;
+
+/// Synthesized root resource name for `@media (prefers-reduced-motion: reduce)` (`LLP 1223.001` D2).
+pub const EXACT_RM_RESOURCE: &str = "@exact_rm";
+/// Synthesized 1-field shape for `@exact_rm` (`LLP 1223.001` D2).
+pub const EXACT_RM_SHAPE: &str = "@ExactRM";
+
+/// Normalize all Contract vNext constructs on the merged program in place (`LLP 1223.001` D1).
+/// Returns immediately with zero allocations when no vNext constructs appear.
+pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
+    let has_vnext = file.names.vnext.is_some()
+        || file.styles.iter().any(style_needs_normalization)
+        || file.components.iter().any(component_needs_normalization);
+    if !has_vnext {
         return Ok(());
     }
 
@@ -50,13 +62,17 @@ pub(crate) fn normalize_file(file: &mut File) -> Result<(), SyntaxError> {
         }
     }
 
-    // 2. Record declared `source` shapes so `resource` can infer omitted `as shape T`.
-    for s in &file.sources {
-        file.names
-            .vnext_mut()
-            .source_shapes
-            .entry(s.name.clone())
-            .or_insert_with(|| s.shape.clone());
+    // 2. Record declared `source` shapes so `resource`/`mutation` can resolve `TypeExpr::Infer`.
+    if !file.sources.is_empty() {
+        let shapes: Vec<(String, TypeExpr)> = file
+            .sources
+            .iter()
+            .map(|s| (s.name.clone(), s.shape.clone()))
+            .collect();
+        let vn = file.names.vnext_mut();
+        for (name, ty) in shapes {
+            vn.source_shapes.entry(name).or_insert(ty);
+        }
     }
 
     // 3. Resolve shorthand `enum Sort = *"a" | "b"` aliases across all TypeExprs.
@@ -69,54 +85,89 @@ pub(crate) fn normalize_file(file: &mut File) -> Result<(), SyntaxError> {
         resolve_enum_vocabs(file, &vocabs);
     }
 
-    // 4. Resolve `style Child = Base with ...` inheritance into `file.styles`
-    //    (for unparameterized constant styles) and into `param_styles`.
+    // 4. Resolve `style Child = Base with ...` inheritance across unified `file.styles`
+    //    (including inherited `reduced_motion` rows and nested host-state refusal).
     resolve_style_inheritance(file)?;
 
-    // Snapshot style & api metadata for component normalization.
-    let vnext_snapshot = file.names.vnext().cloned().unwrap_or_default();
-    let static_styles: BTreeMap<String, Vec<Attr>> = file
-        .styles
-        .iter()
-        .map(|s| (s.name.clone(), s.attrs.clone()))
-        .collect();
-
-    // 5. Normalize each component: `api` calls, `resource` shape inference,
-    //    `Outcome` `.ok`/`.err`/`is` lowering, local `fragment` expansion,
-    //    `with style(...)` lexical propagation, `style=[...]` expansion,
-    //    `@section`/`@grid`/`@sticky` on `list`, `chrome`, `a11y-merge`, `@empty`.
-    for comp in &mut file.components {
-        normalize_component(comp, &vnext_snapshot, &static_styles)?;
+    // 5. Synthesize root `@exact_rm = exactViewport()` if and only if an applied style
+    //    declares `@media (prefers-reduced-motion: reduce)` (`0 B` when unused, `P9`).
+    if let Some(rm_res) = ensure_reduced_motion_resource(file) {
+        fold_reduced_motion_styles(file, &rm_res);
     }
 
-    // Also normalize expressions inside top-level `assert` and `preview` blocks.
-    if let Some(vn) = file.names.vnext.as_deref_mut() {
-        let no_res = BTreeMap::new();
-        let no_mut = BTreeSet::new();
-        for a in &mut vn.asserts {
-            rewrite_outcome_expr(&mut a.lhs, &no_res, &no_mut);
-            if let Some(rhs) = &mut a.rhs {
-                rewrite_outcome_expr(rhs, &no_res, &no_mut);
-            }
-        }
+    // Snapshot style & vNext metadata for component normalization.
+    let vnext_snapshot = file.names.vnext().cloned().unwrap_or_default();
+    let route_comps: BTreeSet<String> = file
+        .routes
+        .as_ref()
+        .map(|r| {
+            r.rows
+                .iter()
+                .filter_map(|row| row.component.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    let styles_map: BTreeMap<String, StyleDecl> = file
+        .styles
+        .iter()
+        .map(|s| (s.name.clone(), s.clone()))
+        .collect();
+
+    // 6. Normalize each component: `TypeExpr::Infer`, local `fragment` expansion,
+    //    view normalization (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`),
+    //    pre-inlining `chrome` title/bar binding on single-root route components,
+    //    gated resource `when` hoisting, and lexically hygienic `Outcome` lowering.
+    for comp in &mut file.components {
+        normalize_component(
+            comp,
+            &vnext_snapshot,
+            &styles_map,
+            route_comps.contains(&comp.name),
+        )?;
     }
 
     Ok(())
 }
 
+fn style_needs_normalization(s: &StyleDecl) -> bool {
+    s.base.is_some() || !s.params.is_empty() || !s.reduced_motion.is_empty()
+}
+
 fn component_needs_normalization(c: &Component) -> bool {
-    let has_sentinel_node = Node::walk(&c.view).any(|n| match n {
-        Node::Element { tag, attrs, .. } => {
-            tag == EMPTY_NODE_TAG
-                || tag == WITH_STYLE_TAG
-                || tag.starts_with(SECTION_TAG_PREFIX)
-                || attrs
-                    .iter()
-                    .any(|a| a.name == STYLE_LIST_ATTR || a.name == "a11y-merge")
+    let has_vnext_node = Node::walk(&c.view).any(|n| match n {
+        Node::Empty(_) | Node::WithStyle { .. } | Node::Section { .. } | Node::MatchArms { .. } => {
+            true
         }
+        Node::Element { attrs, .. } => attrs.iter().any(|a| a.name == STYLE_LIST_ATTR),
         _ => false,
     });
-    has_sentinel_node || !c.resources.is_empty() || !c.mutations.is_empty()
+    let has_vnext_stmt = c.actions.iter().any(|a| stmts_have_match_arms(&a.body));
+    let has_infer = c
+        .resources
+        .iter()
+        .any(|r| matches!(r.shape, TypeExpr::Infer(_)))
+        || c.mutations
+            .iter()
+            .any(|m| matches!(m.shape, TypeExpr::Infer(_)));
+    has_vnext_node
+        || has_vnext_stmt
+        || has_infer
+        || !c.resources.is_empty()
+        || !c.mutations.is_empty()
+}
+
+fn stmts_have_match_arms(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| match s {
+        Stmt::MatchArms { .. } => true,
+        Stmt::If {
+            then, otherwise, ..
+        } => stmts_have_match_arms(then) || stmts_have_match_arms(otherwise),
+        Stmt::Match { some, none, .. } => {
+            stmts_have_match_arms(&some.1) || stmts_have_match_arms(none)
+        }
+        Stmt::Call { body, .. } => stmts_have_match_arms(body),
+        _ => false,
+    })
 }
 
 fn resolve_enum_vocabs(file: &mut File, vocabs: &BTreeMap<String, crate::ast::vnext::EnumVocab>) {
@@ -133,6 +184,13 @@ fn resolve_enum_vocabs(file: &mut File, vocabs: &BTreeMap<String, crate::ast::vn
             }
         }
     }
+    for st in &mut file.styles {
+        for p in &mut st.params {
+            if let Some(t) = &mut p.ty {
+                rewrite(t);
+            }
+        }
+    }
     for f in &mut file.fns {
         for p in &mut f.params {
             if let Some(t) = &mut p.ty {
@@ -140,6 +198,7 @@ fn resolve_enum_vocabs(file: &mut File, vocabs: &BTreeMap<String, crate::ast::vn
             }
         }
         rewrite(&mut f.ret);
+        rewrite_expr_vocabs(&mut f.body, vocabs);
     }
     for s in &mut file.sources {
         for p in &mut s.params {
@@ -177,65 +236,39 @@ fn resolve_enum_vocabs(file: &mut File, vocabs: &BTreeMap<String, crate::ast::vn
         }
         rewrite_nodes_vocabs(&mut c.view, vocabs);
     }
-    for f in &mut file.fns {
-        rewrite_expr_vocabs(&mut f.body, vocabs);
+    if let Some(vn) = file.names.vnext.as_deref_mut() {
+        for ty in vn.source_shapes.values_mut() {
+            rewrite(ty);
+        }
+        for f in vn.fragments.values_mut() {
+            for p in &mut f.params {
+                if let Some(t) = &mut p.ty {
+                    rewrite(t);
+                }
+            }
+            rewrite_nodes_vocabs(&mut f.body, vocabs);
+        }
+        for a in &mut vn.asserts {
+            rewrite_expr_vocabs(&mut a.lhs, vocabs);
+            if let Some(rhs) = &mut a.rhs {
+                rewrite_expr_vocabs(rhs, vocabs);
+            }
+        }
+        for p in &mut vn.previews {
+            for b in &mut p.provides {
+                rewrite_expr_vocabs(&mut b.expr, vocabs);
+            }
+            rewrite_nodes_vocabs(&mut p.body, vocabs);
+        }
     }
 }
 
 fn rewrite_expr_vocabs(e: &mut Expr, vocabs: &BTreeMap<String, crate::ast::vnext::EnumVocab>) {
-    match e {
-        Expr::Typed(inner, ty, _) => {
-            rewrite_type_vocabs(ty, vocabs);
-            rewrite_expr_vocabs(inner, vocabs);
-        }
-        Expr::Template(parts, _) => {
-            for p in parts {
-                if let TemplatePart::Expr(x) = p {
-                    rewrite_expr_vocabs(x, vocabs);
-                }
-            }
-        }
-        Expr::Some(inner, _)
-        | Expr::Unary(_, inner, _)
-        | Expr::Member(inner, _, _)
-        | Expr::NamedArg(_, inner, _)
-        | Expr::ParseId { expr: inner, .. } => rewrite_expr_vocabs(inner, vocabs),
-        Expr::List(xs, _) | Expr::Call(_, xs, _) | Expr::EnumVariant { args: xs, .. } => {
-            for x in xs {
-                rewrite_expr_vocabs(x, vocabs);
-            }
-        }
-        Expr::Binary(_, a, b, _) => {
-            rewrite_expr_vocabs(a, vocabs);
-            rewrite_expr_vocabs(b, vocabs);
-        }
-        Expr::Ternary(a, b, c, _) => {
-            rewrite_expr_vocabs(a, vocabs);
-            rewrite_expr_vocabs(b, vocabs);
-            rewrite_expr_vocabs(c, vocabs);
-        }
-        Expr::Match {
-            subject,
-            some,
-            none,
-            ..
-        } => {
-            rewrite_expr_vocabs(subject, vocabs);
-            rewrite_expr_vocabs(some, vocabs);
-            rewrite_expr_vocabs(none, vocabs);
-        }
-        Expr::EnumMatch { subject, arms, .. } => {
-            rewrite_expr_vocabs(subject, vocabs);
-            for arm in arms {
-                rewrite_expr_vocabs(&mut arm.body, vocabs);
-            }
-        }
-        Expr::Arrow { body, .. } => rewrite_expr_vocabs(body, vocabs),
-        Expr::Let { value, body, .. } => {
-            rewrite_expr_vocabs(value, vocabs);
-            rewrite_expr_vocabs(body, vocabs);
-        }
-        Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(_) | Expr::Ident(..) => {}
+    if let Expr::Typed(_, ty, _) = e {
+        rewrite_type_vocabs(ty, vocabs);
+    }
+    for child in e.operands_mut() {
+        rewrite_expr_vocabs(child, vocabs);
     }
 }
 
@@ -246,10 +279,16 @@ fn rewrite_stmts_vocabs(
     for st in stmts {
         match st {
             Stmt::Assign { expr, .. } | Stmt::Let { expr, .. } => rewrite_expr_vocabs(expr, vocabs),
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => {
+            Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
                 for a in args {
                     rewrite_expr_vocabs(a, vocabs);
                 }
+            }
+            Stmt::Call { args, body, .. } => {
+                for a in args {
+                    rewrite_expr_vocabs(a, vocabs);
+                }
+                rewrite_stmts_vocabs(body, vocabs);
             }
             Stmt::If {
                 cond,
@@ -271,7 +310,13 @@ fn rewrite_stmts_vocabs(
                 rewrite_stmts_vocabs(&mut some.1, vocabs);
                 rewrite_stmts_vocabs(none, vocabs);
             }
-            _ => {}
+            Stmt::MatchArms { subject, arms, .. } => {
+                rewrite_expr_vocabs(subject, vocabs);
+                for arm in arms {
+                    rewrite_stmts_vocabs(&mut arm.body, vocabs);
+                }
+            }
+            Stmt::Refresh { .. } => {}
         }
     }
 }
@@ -329,7 +374,34 @@ fn rewrite_nodes_vocabs(
                 rewrite_nodes_vocabs(&mut some.1, vocabs);
                 rewrite_nodes_vocabs(none, vocabs);
             }
-            Node::Children { .. } => {}
+            Node::MatchArms { subject, arms, .. } => {
+                rewrite_expr_vocabs(subject, vocabs);
+                for arm in arms {
+                    rewrite_nodes_vocabs(&mut arm.body, vocabs);
+                }
+            }
+            Node::Let { value, body, .. } => {
+                rewrite_expr_vocabs(value, vocabs);
+                rewrite_nodes_vocabs(body, vocabs);
+            }
+            Node::WithStyle { attrs, body, .. } => {
+                for a in attrs {
+                    rewrite_expr_vocabs(&mut a.value, vocabs);
+                }
+                rewrite_nodes_vocabs(body, vocabs);
+            }
+            Node::Section {
+                attrs, when, body, ..
+            } => {
+                for a in attrs {
+                    rewrite_expr_vocabs(&mut a.value, vocabs);
+                }
+                if let Some(w) = when {
+                    rewrite_expr_vocabs(w, vocabs);
+                }
+                rewrite_nodes_vocabs(body, vocabs);
+            }
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
     }
 }
@@ -344,51 +416,55 @@ fn rewrite_type_vocabs(ty: &mut TypeExpr, vocabs: &BTreeMap<String, crate::ast::
         TypeExpr::Option(inner, _)
         | TypeExpr::List(inner, _)
         | TypeExpr::BoundedList(inner, _, _) => rewrite_type_vocabs(inner, vocabs),
-        TypeExpr::Action(ps, _) => {
+        TypeExpr::Action(Some(ps), _) => {
             for p in ps {
                 rewrite_type_vocabs(p, vocabs);
             }
         }
-        TypeExpr::Enum(..) | TypeExpr::Id(..) => {}
+        TypeExpr::Action(None, _) | TypeExpr::Enum(..) | TypeExpr::Id(..) | TypeExpr::Infer(_) => {}
     }
 }
 
+/// Resolve `style Child = Base with ...` across unified `file.styles`, merging both
+/// `attrs` and `reduced_motion`, and refuse host-literal states nested inside `@media`.
 fn resolve_style_inheritance(file: &mut File) -> Result<(), SyntaxError> {
-    let Some(vn) = file.names.vnext.as_deref_mut() else {
-        return Ok(());
-    };
-    if vn.param_styles.is_empty() {
+    for s in &file.styles {
+        for rm in &s.reduced_motion {
+            if let Some((state, _)) = crate::state::state_of(&rm.name) {
+                if matches!(state, "hover" | "focus-visible") {
+                    return Err(SyntaxError {
+                        id: "lower-media-state-literal",
+                        message: format!(
+                            "`:{state}` cannot be nested inside `@media (prefers-reduced-motion: reduce)` in `style {}`: host-literal look rows are static",
+                            s.name
+                        ),
+                        span: rm.span,
+                    });
+                }
+            }
+        }
+    }
+    if !file.styles.iter().any(|s| s.base.is_some()) {
         return Ok(());
     }
-    let existing_static: BTreeMap<String, Vec<Attr>> = file
+    let map: BTreeMap<String, StyleDecl> = file
         .styles
         .iter()
-        .map(|s| (s.name.clone(), s.attrs.clone()))
+        .map(|s| (s.name.clone(), s.clone()))
         .collect();
-    let names: Vec<String> = vn.param_styles.keys().cloned().collect();
-    let mut resolved: BTreeMap<String, ParamStyleDecl> = BTreeMap::new();
-    for name in names {
-        let mut stack = Vec::new();
-        let decl = resolve_one_style(&name, &vn.param_styles, &existing_static, &mut stack)?;
-        resolved.insert(name, decl);
+    let mut resolved: BTreeMap<String, StyleDecl> = BTreeMap::new();
+    for s in &file.styles {
+        if !resolved.contains_key(&s.name) {
+            let mut stack = Vec::new();
+            let decl = resolve_one_style(&s.name, &map, &mut stack)?;
+            resolved.insert(s.name.clone(), decl);
+        }
     }
-    vn.param_styles = resolved;
-
-    // Promote unparameterized constant inherited styles into `file.styles` so
-    // `class=Name` works seamlessly too!
-    for decl in vn.param_styles.values() {
-        if decl.params.is_empty()
-            && decl
-                .attrs
-                .iter()
-                .all(|a| matches!(a.value, Expr::Number(..) | Expr::Str(..) | Expr::Bool(..)))
-            && !file.styles.iter().any(|s| s.name == decl.name)
-        {
-            file.styles.push(StyleDecl {
-                name: decl.name.clone(),
-                attrs: decl.attrs.clone(),
-                span: decl.span,
-            });
+    for s in &mut file.styles {
+        if let Some(r) = resolved.get(&s.name) {
+            s.base = None;
+            s.attrs = r.attrs.clone();
+            s.reduced_motion = r.reduced_motion.clone();
         }
     }
     Ok(())
@@ -396,11 +472,10 @@ fn resolve_style_inheritance(file: &mut File) -> Result<(), SyntaxError> {
 
 fn resolve_one_style(
     name: &str,
-    map: &BTreeMap<String, ParamStyleDecl>,
-    static_styles: &BTreeMap<String, Vec<Attr>>,
+    map: &BTreeMap<String, StyleDecl>,
     stack: &mut Vec<String>,
-) -> Result<ParamStyleDecl, SyntaxError> {
-    let decl = map.get(name).expect("key exists").clone();
+) -> Result<StyleDecl, SyntaxError> {
+    let decl = map.get(name).expect("style exists").clone();
     let Some(base_name) = &decl.base else {
         return Ok(decl);
     };
@@ -412,11 +487,8 @@ fn resolve_one_style(
         });
     }
     stack.push(name.to_string());
-    let base_attrs = if let Some(attrs) = static_styles.get(base_name.as_str()) {
-        attrs.clone()
-    } else if map.contains_key(base_name.as_str()) {
-        let base_decl = resolve_one_style(base_name, map, static_styles, stack)?;
-        base_decl.attrs
+    let base_decl = if map.contains_key(base_name.as_str()) {
+        resolve_one_style(base_name, map, stack)?
     } else {
         return Err(SyntaxError {
             id: "syntax-unknown-style",
@@ -425,12 +497,215 @@ fn resolve_one_style(
         });
     };
     stack.pop();
-    let merged = merge_attrs(&base_attrs, &decl.attrs);
-    Ok(ParamStyleDecl {
+    if !base_decl.params.is_empty() {
+        return Err(SyntaxError {
+            id: "syntax-style-args",
+            message: format!(
+                "style `{name}` cannot extend parameterized style `{base_name}` with `with`"
+            ),
+            span: decl.span,
+        });
+    }
+    let merged_attrs = merge_attrs(&base_decl.attrs, &decl.attrs);
+    let merged_rm = merge_attrs(&base_decl.reduced_motion, &decl.reduced_motion);
+    Ok(StyleDecl {
         base: None,
-        attrs: merged,
+        attrs: merged_attrs,
+        reduced_motion: merged_rm,
         ..decl
     })
+}
+
+/// Collect style names applied anywhere via `class=` or `style=[...]` across views & fragments.
+fn collect_applied_styles(file: &File) -> BTreeSet<String> {
+    fn from_expr(e: &Expr, out: &mut BTreeSet<String>) {
+        match e {
+            Expr::Ident(n, _) => {
+                out.insert(n.clone());
+            }
+            Expr::Call(n, _, _) => {
+                out.insert(n.clone());
+            }
+            Expr::List(xs, _) => {
+                for x in xs {
+                    from_expr(x, out);
+                }
+            }
+            Expr::Ternary(_, yes, no, _) => {
+                from_expr(yes, out);
+                from_expr(no, out);
+            }
+            _ => {}
+        }
+    }
+    fn from_nodes(nodes: &[Node], out: &mut BTreeSet<String>) {
+        for n in Node::walk(nodes) {
+            if let Node::Element { attrs, .. } = n {
+                for a in attrs {
+                    if a.name == "class" || a.name == STYLE_LIST_ATTR {
+                        from_expr(&a.value, out);
+                    }
+                }
+            }
+        }
+    }
+    // Walk only components reachable from the root (and route screen components) so
+    // preview-only helper components do not inject `@exact_rm` into shipped Plans (`P9`).
+    let mut reachable: BTreeSet<String> = BTreeSet::new();
+    let mut worklist: Vec<String> = Vec::new();
+    if let Some(root) = file.components.first() {
+        worklist.push(root.name.clone());
+    }
+    if let Some(routes) = &file.routes {
+        for row in &routes.rows {
+            if let Some(comp) = &row.component {
+                worklist.push(comp.clone());
+            }
+        }
+    }
+    while let Some(cname) = worklist.pop() {
+        if !reachable.insert(cname.clone()) {
+            continue;
+        }
+        if let Some(c) = file.components.iter().find(|c| c.name == cname) {
+            for n in Node::walk(&c.view) {
+                if let Node::Use { name, .. } = n {
+                    if !reachable.contains(name) {
+                        worklist.push(name.clone());
+                    }
+                }
+            }
+        }
+        if let Some(vn) = file.names.vnext() {
+            for ((owner, _), frag) in &vn.fragments {
+                if owner == &cname {
+                    for n in Node::walk(&frag.body) {
+                        if let Node::Use { name, .. } = n {
+                            if !reachable.contains(name) {
+                                worklist.push(name.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut out = BTreeSet::new();
+    for c in &file.components {
+        if reachable.contains(&c.name) {
+            from_nodes(&c.view, &mut out);
+        }
+    }
+    if let Some(vn) = file.names.vnext() {
+        for ((owner, _), f) in &vn.fragments {
+            if reachable.contains(owner) {
+                from_nodes(&f.body, &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// If any applied style carries non-empty `reduced_motion`, reuse or synthesize
+/// `resource @exact_rm = exactViewport() as shape @ExactRM` on `file.components[0]`.
+fn ensure_reduced_motion_resource(file: &mut File) -> Option<String> {
+    if !file.styles.iter().any(|s| !s.reduced_motion.is_empty()) {
+        return None;
+    }
+    let applied = collect_applied_styles(file);
+    let needed = file
+        .styles
+        .iter()
+        .any(|s| !s.reduced_motion.is_empty() && applied.contains(&s.name));
+    if !needed {
+        return None;
+    }
+    let root = file.components.first()?;
+    // Reuse an existing root `exactViewport` resource if its shape already declares `prefersReducedMotion: bool`.
+    for r in &root.resources {
+        if r.source == "exactViewport" {
+            if let TypeExpr::Named(sname, _) = &r.shape {
+                let has_field = file.shapes.iter().any(|sh| {
+                    sh.name == *sname && sh.fields.iter().any(|f| f.name == "prefersReducedMotion")
+                });
+                if has_field {
+                    return Some(r.name.clone());
+                }
+            }
+        }
+    }
+    let span = root.span;
+    if !file.shapes.iter().any(|sh| sh.name == EXACT_RM_SHAPE) {
+        file.shapes.push(ShapeDecl {
+            name: EXACT_RM_SHAPE.into(),
+            fields: vec![Field {
+                name: "prefersReducedMotion".into(),
+                ty: TypeExpr::Named("bool".into(), span),
+                span,
+            }],
+            span,
+        });
+    }
+    let root = &mut file.components[0];
+    if !root.resources.iter().any(|r| r.name == EXACT_RM_RESOURCE) {
+        root.resources.push(ResourceDecl {
+            name: EXACT_RM_RESOURCE.into(),
+            source: "exactViewport".into(),
+            args: Vec::new(),
+            identity: None,
+            shape: TypeExpr::Named(EXACT_RM_SHAPE.into(), span),
+            placeholder: None,
+            each: None,
+            transient: true,
+            keep: false,
+            gate: None,
+            span,
+        });
+    }
+    Some(EXACT_RM_RESOURCE.into())
+}
+
+/// Fold each style's `reduced_motion` rows into `(@exact_rm.prefersReducedMotion == true) ? v_red : v_base`.
+fn fold_reduced_motion_styles(file: &mut File, rm_res: &str) {
+    for style in &mut file.styles {
+        if style.reduced_motion.is_empty() {
+            continue;
+        }
+        let rms = std::mem::take(&mut style.reduced_motion);
+        for rm in rms {
+            let cond = Expr::Binary(
+                BinOp::Eq,
+                Box::new(Expr::Member(
+                    Box::new(Expr::Ident(rm_res.to_string(), rm.span)),
+                    "prefersReducedMotion".into(),
+                    rm.span,
+                )),
+                Box::new(Expr::Bool(true, rm.span)),
+                rm.span,
+            );
+            if let Some(existing) = style.attrs.iter_mut().find(|a| a.name == rm.name) {
+                let v_base = existing.value.clone();
+                existing.value = Expr::Ternary(
+                    Box::new(cond),
+                    Box::new(rm.value),
+                    Box::new(v_base),
+                    rm.span,
+                );
+            } else {
+                style.attrs.push(Attr {
+                    name: rm.name,
+                    value: Expr::Ternary(
+                        Box::new(cond),
+                        Box::new(rm.value),
+                        Box::new(Expr::None(rm.span)),
+                        rm.span,
+                    ),
+                    span: rm.span,
+                    written: rm.written,
+                });
+            }
+        }
+    }
 }
 
 /// Merge two attribute lists left-to-right (later overrides earlier by name).
@@ -448,11 +723,12 @@ pub(super) fn merge_attrs(base: &[Attr], overrides: &[Attr]) -> Vec<Attr> {
 fn normalize_component(
     c: &mut Component,
     vnext: &VNextSyntax,
-    static_styles: &BTreeMap<String, Vec<Attr>>,
+    styles: &BTreeMap<String, StyleDecl>,
+    is_route: bool,
 ) -> Result<(), SyntaxError> {
-    // 1. Infer omitted `resource` shapes (`TypeExpr::Named("__infer__", _)`) from `source_shapes`.
+    // 1. Resolve `TypeExpr::Infer` on resources from `source_shapes`.
     for r in &mut c.resources {
-        if matches!(&r.shape, TypeExpr::Named(n, _) if n == "__infer__") {
+        if matches!(r.shape, TypeExpr::Infer(_)) {
             if let Some(inferred) = vnext.source_shapes.get(&r.source) {
                 r.shape = inferred.clone();
             } else {
@@ -468,44 +744,8 @@ fn normalize_component(
         }
     }
 
-    // 2. Lower `Outcome` projections (`.ok`, `.err`, `is Ok|Failed|Pending|Idle`)
-    //    across derives, resources, actions, tasks, and views.
-    let res_gates: BTreeMap<String, Option<Expr>> = c
-        .resources
-        .iter()
-        .map(|r| (r.name.clone(), r.gate.clone()))
-        .collect();
-    let mut_names: BTreeSet<String> = c.mutations.iter().map(|m| m.name.clone()).collect();
-    if !res_gates.is_empty() || !mut_names.is_empty() {
-        for s in &mut c.states {
-            rewrite_outcome_expr(&mut s.expr, &res_gates, &mut_names);
-        }
-        for d in &mut c.derives {
-            rewrite_outcome_expr(&mut d.expr, &res_gates, &mut_names);
-        }
-        for r in &mut c.resources {
-            for a in &mut r.args {
-                rewrite_outcome_expr(a, &res_gates, &mut_names);
-            }
-            if let Some(g) = &mut r.gate {
-                rewrite_outcome_expr(g, &res_gates, &mut_names);
-            }
-        }
-        for a in &mut c.actions {
-            rewrite_outcome_stmts(&mut a.body, &res_gates, &mut_names);
-        }
-        for t in &mut c.tasks {
-            if let Some(g) = &mut t.gate {
-                rewrite_outcome_expr(g, &res_gates, &mut_names);
-            }
-            if let Some(k) = &mut t.key {
-                rewrite_outcome_expr(k, &res_gates, &mut_names);
-            }
-        }
-        rewrite_outcome_nodes(&mut c.view, &res_gates, &mut_names);
-    }
-
-    // 3. Expand local `fragment` calls inside `c.view`.
+    // 2. Expand local `fragment` calls inside `c.view` first so Outcome & view normalization
+    //    see expanded fragment bodies.
     let local_frags: BTreeMap<String, FragmentDecl> = vnext
         .fragments
         .iter()
@@ -517,339 +757,66 @@ fn normalize_component(
         c.view = expand_fragments(&c.view, &local_frags, &mut stack)?;
     }
 
-    // 4. Expand `with style(...)`, `style=[...]`, `@empty`, `a11y-merge=true`,
-    //    and `@section`/`@grid`/`@sticky`/`@rows`/`@loading`/`@error`/`@empty` on `list`.
-    c.view = normalize_view_nodes(&c.view, &[], vnext, static_styles)?;
+    // 3. Normalize view nodes (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`).
+    c.view = normalize_view_nodes(&c.view, styles)?;
 
-    // 5. Apply pure upward `chrome` preferences onto the component's root element.
-    if let Some(chrome) = vnext.chrome.get(&c.name) {
-        apply_chrome(&mut c.view, chrome, &c.name);
+    // 3b. Attach `chrome` `title`/`bar` on single-element route roots pre-inlining so dynamic
+    //     references to props/state/resources get rewritten by `rewrite_component_outcomes` and
+    //     `inline::expand`. `scroll-edge = primary`, `tab-bar`, and `lower-chrome-*` checks stay
+    //     post-inlining in `contract/lower/src/chrome.rs`.
+    if is_route {
+        if let Some(chrome) = vnext.chrome.get(&c.name) {
+            if c.view.len() == 1 {
+                if let Node::Element {
+                    attrs, children, ..
+                } = &mut c.view[0]
+                {
+                    if let Some(title) = &chrome.title {
+                        let has_head = children
+                            .iter()
+                            .any(|n| matches!(n, Node::Element { tag, .. } if tag == "head"));
+                        if !has_head {
+                            children.insert(
+                                0,
+                                Node::Element {
+                                    tag: "head".into(),
+                                    positional: Vec::new(),
+                                    attrs: vec![Attr {
+                                        name: "title".into(),
+                                        value: title.clone(),
+                                        span: title.span(),
+                                        written: true,
+                                    }],
+                                    children: Vec::new(),
+                                    span: chrome.span,
+                                    instance: 0,
+                                },
+                            );
+                        }
+                    }
+                    if let Some(bar) = &chrome.bar {
+                        if !attrs.iter().any(|a| a.name == "navigationBar") {
+                            attrs.push(Attr {
+                                name: "navigationBar".into(),
+                                value: bar.clone(),
+                                span: bar.span(),
+                                written: true,
+                            });
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    // 6. Rewrite any `Outcome` expressions introduced by fragment expansion.
-    if !local_frags.is_empty() && (!res_gates.is_empty() || !mut_names.is_empty()) {
-        rewrite_outcome_nodes(&mut c.view, &res_gates, &mut_names);
-    }
+    // 4. Hoist gated resource `when cond` into declaring component's `derives` (`__gate_<r>`),
+    //    then run lexically hygienic `Outcome` rewriting (`.ok`/`.err`/`is`/match subjects).
+    rewrite_component_outcomes(c);
 
     Ok(())
 }
 
-/// Rewrite `r.ok`, `r.err`, and synthetic `__outcome_is(r, "Ok"|"Failed"|"Pending"|"Idle")`.
-fn rewrite_outcome_expr(
-    e: &mut Expr,
-    res_gates: &BTreeMap<String, Option<Expr>>,
-    muts: &BTreeSet<String>,
-) {
-    match e {
-        Expr::Member(obj, field, span) => {
-            let sp = *span;
-            if let Expr::Ident(name, nspan) = obj.as_ref() {
-                let nspan = *nspan;
-                if let Some(gate) = res_gates.get(name.as_str()) {
-                    if field == "ok" {
-                        let ready = resource_ok_cond(name, gate.as_ref(), nspan);
-                        *e = Expr::Ternary(
-                            Box::new(ready),
-                            Box::new(Expr::Some(Box::new(Expr::Ident(name.clone(), nspan)), sp)),
-                            Box::new(Expr::None(sp)),
-                            sp,
-                        );
-                        return;
-                    }
-                    if field == "err" {
-                        *e = Expr::Call(
-                            "failure".into(),
-                            vec![Expr::Ident(name.clone(), nspan)],
-                            sp,
-                        );
-                        return;
-                    }
-                } else if muts.contains(name.as_str()) {
-                    if field == "ok" {
-                        *e = Expr::Ident(name.clone(), nspan);
-                        return;
-                    }
-                    if field == "err" {
-                        *e = Expr::Call(
-                            "failure".into(),
-                            vec![Expr::Ident(name.clone(), nspan)],
-                            sp,
-                        );
-                        return;
-                    }
-                }
-            }
-            rewrite_outcome_expr(obj, res_gates, muts);
-        }
-        Expr::Call(fname, args, span) if fname == "__outcome_is" && args.len() == 2 => {
-            let sp = *span;
-            if let (Expr::Ident(name, nspan), Expr::Str(variant, _)) = (&args[0], &args[1]) {
-                let nspan = *nspan;
-                if let Some(gate) = res_gates.get(name.as_str()) {
-                    *e = match variant.as_str() {
-                        "Pending" => {
-                            Expr::Call("pending".into(), vec![Expr::Ident(name.clone(), nspan)], sp)
-                        }
-                        "Failed" => {
-                            Expr::Call("failed".into(), vec![Expr::Ident(name.clone(), nspan)], sp)
-                        }
-                        "Ok" => resource_ok_cond(name, gate.as_ref(), sp),
-                        "Idle" => match gate {
-                            Some(g) => Expr::Unary(crate::UnOp::Not, Box::new(g.clone()), sp),
-                            None => Expr::Bool(false, sp),
-                        },
-                        _ => Expr::Bool(false, sp),
-                    };
-                    return;
-                }
-                if muts.contains(name.as_str()) {
-                    let is_some = Expr::Match {
-                        subject: Box::new(Expr::Ident(name.clone(), nspan)),
-                        var: "__v".into(),
-                        some: Box::new(Expr::Bool(true, sp)),
-                        none: Box::new(Expr::Bool(false, sp)),
-                        span: sp,
-                    };
-                    let not_pend = Expr::Unary(
-                        crate::UnOp::Not,
-                        Box::new(Expr::Call(
-                            "pending".into(),
-                            vec![Expr::Ident(name.clone(), nspan)],
-                            sp,
-                        )),
-                        sp,
-                    );
-                    let not_fail = Expr::Unary(
-                        crate::UnOp::Not,
-                        Box::new(Expr::Call(
-                            "failed".into(),
-                            vec![Expr::Ident(name.clone(), nspan)],
-                            sp,
-                        )),
-                        sp,
-                    );
-                    let settled = Expr::Binary(
-                        crate::BinOp::And,
-                        Box::new(not_pend),
-                        Box::new(not_fail),
-                        sp,
-                    );
-                    *e = match variant.as_str() {
-                        "Pending" => {
-                            Expr::Call("pending".into(), vec![Expr::Ident(name.clone(), nspan)], sp)
-                        }
-                        "Failed" => {
-                            Expr::Call("failed".into(), vec![Expr::Ident(name.clone(), nspan)], sp)
-                        }
-                        "Ok" => Expr::Binary(
-                            crate::BinOp::And,
-                            Box::new(settled),
-                            Box::new(is_some),
-                            sp,
-                        ),
-                        "Idle" => Expr::Binary(
-                            crate::BinOp::And,
-                            Box::new(settled),
-                            Box::new(Expr::Unary(crate::UnOp::Not, Box::new(is_some), sp)),
-                            sp,
-                        ),
-                        _ => Expr::Bool(false, sp),
-                    };
-                    return;
-                }
-            }
-            for a in args {
-                rewrite_outcome_expr(a, res_gates, muts);
-            }
-        }
-        Expr::Call(_, args, _) | Expr::List(args, _) | Expr::EnumVariant { args, .. } => {
-            for a in args {
-                rewrite_outcome_expr(a, res_gates, muts);
-            }
-        }
-        Expr::Template(parts, _) => {
-            for p in parts {
-                if let TemplatePart::Expr(inner) = p {
-                    rewrite_outcome_expr(inner, res_gates, muts);
-                }
-            }
-        }
-        Expr::Some(inner, _)
-        | Expr::Unary(_, inner, _)
-        | Expr::NamedArg(_, inner, _)
-        | Expr::ParseId { expr: inner, .. }
-        | Expr::Typed(inner, _, _)
-        | Expr::Arrow { body: inner, .. } => rewrite_outcome_expr(inner, res_gates, muts),
-        Expr::Binary(_, a, b, _) => {
-            rewrite_outcome_expr(a, res_gates, muts);
-            rewrite_outcome_expr(b, res_gates, muts);
-        }
-        Expr::Ternary(c, a, b, _) => {
-            rewrite_outcome_expr(c, res_gates, muts);
-            rewrite_outcome_expr(a, res_gates, muts);
-            rewrite_outcome_expr(b, res_gates, muts);
-        }
-        Expr::Match {
-            subject,
-            some,
-            none,
-            ..
-        } => {
-            rewrite_outcome_expr(subject, res_gates, muts);
-            rewrite_outcome_expr(some, res_gates, muts);
-            rewrite_outcome_expr(none, res_gates, muts);
-        }
-        Expr::EnumMatch { subject, arms, .. } => {
-            rewrite_outcome_expr(subject, res_gates, muts);
-            for arm in arms {
-                rewrite_outcome_expr(&mut arm.body, res_gates, muts);
-            }
-        }
-        Expr::Let { value, body, .. } => {
-            rewrite_outcome_expr(value, res_gates, muts);
-            rewrite_outcome_expr(body, res_gates, muts);
-        }
-        Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(_) | Expr::Ident(..) => {}
-    }
-}
-
-fn resource_ok_cond(name: &str, gate: Option<&Expr>, sp: Span) -> Expr {
-    let not_pend = Expr::Unary(
-        crate::UnOp::Not,
-        Box::new(Expr::Call(
-            "pending".into(),
-            vec![Expr::Ident(name.to_string(), sp)],
-            sp,
-        )),
-        sp,
-    );
-    let not_fail = Expr::Unary(
-        crate::UnOp::Not,
-        Box::new(Expr::Call(
-            "failed".into(),
-            vec![Expr::Ident(name.to_string(), sp)],
-            sp,
-        )),
-        sp,
-    );
-    let ready = Expr::Binary(
-        crate::BinOp::And,
-        Box::new(not_pend),
-        Box::new(not_fail),
-        sp,
-    );
-    match gate {
-        Some(g) => Expr::Binary(crate::BinOp::And, Box::new(g.clone()), Box::new(ready), sp),
-        None => ready,
-    }
-}
-
-fn rewrite_outcome_stmts(
-    stmts: &mut [Stmt],
-    res_gates: &BTreeMap<String, Option<Expr>>,
-    muts: &BTreeSet<String>,
-) {
-    for s in stmts {
-        match s {
-            Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => {
-                rewrite_outcome_expr(expr, res_gates, muts);
-            }
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
-                for a in args {
-                    rewrite_outcome_expr(a, res_gates, muts);
-                }
-            }
-            Stmt::If {
-                cond,
-                then,
-                otherwise,
-                ..
-            } => {
-                rewrite_outcome_expr(cond, res_gates, muts);
-                rewrite_outcome_stmts(then, res_gates, muts);
-                rewrite_outcome_stmts(otherwise, res_gates, muts);
-            }
-            Stmt::Match {
-                subject,
-                some,
-                none,
-                ..
-            } => {
-                rewrite_outcome_expr(subject, res_gates, muts);
-                rewrite_outcome_stmts(&mut some.1, res_gates, muts);
-                rewrite_outcome_stmts(none, res_gates, muts);
-            }
-            Stmt::Call { args, body, .. } => {
-                for a in args {
-                    rewrite_outcome_expr(a, res_gates, muts);
-                }
-                rewrite_outcome_stmts(body, res_gates, muts);
-            }
-            Stmt::Refresh { .. } => {}
-        }
-    }
-}
-
-fn rewrite_outcome_nodes(
-    nodes: &mut [Node],
-    res_gates: &BTreeMap<String, Option<Expr>>,
-    muts: &BTreeSet<String>,
-) {
-    for n in nodes {
-        match n {
-            Node::Element {
-                positional,
-                attrs,
-                children,
-                ..
-            } => {
-                for p in positional {
-                    rewrite_outcome_expr(p, res_gates, muts);
-                }
-                for a in attrs {
-                    rewrite_outcome_expr(&mut a.value, res_gates, muts);
-                }
-                rewrite_outcome_nodes(children, res_gates, muts);
-            }
-            Node::Use { args, children, .. } => {
-                for a in args {
-                    rewrite_outcome_expr(&mut a.value, res_gates, muts);
-                }
-                rewrite_outcome_nodes(children, res_gates, muts);
-            }
-            Node::When {
-                cond,
-                then,
-                otherwise,
-                ..
-            } => {
-                rewrite_outcome_expr(cond, res_gates, muts);
-                rewrite_outcome_nodes(then, res_gates, muts);
-                rewrite_outcome_nodes(otherwise, res_gates, muts);
-            }
-            Node::Each {
-                list, key, body, ..
-            } => {
-                rewrite_outcome_expr(list, res_gates, muts);
-                rewrite_outcome_expr(key, res_gates, muts);
-                rewrite_outcome_nodes(body, res_gates, muts);
-            }
-            Node::Match {
-                subject,
-                some,
-                none,
-                ..
-            } => {
-                rewrite_outcome_expr(subject, res_gates, muts);
-                rewrite_outcome_nodes(&mut some.1, res_gates, muts);
-                rewrite_outcome_nodes(none, res_gates, muts);
-            }
-            Node::Children { .. } => {}
-        }
-    }
-}
-
-/// Expand component-local pure `fragment` calls with cycle rejection.
+/// Expand component-local pure `fragment` invocations with cycle detection (`syntax-fragment-cycle`).
 fn expand_fragments(
     nodes: &[Node],
     frags: &BTreeMap<String, FragmentDecl>,
@@ -864,190 +831,65 @@ fn expand_fragments(
                 attrs,
                 children,
                 span,
-                ..
-            } if frags.contains_key(tag.as_str()) => {
-                let frag = &frags[tag.as_str()];
-                if stack.iter().any(|s| s == tag) {
-                    return Err(SyntaxError {
-                        id: "syntax-fragment-cycle",
-                        message: format!(
-                            "fragment `{tag}` calls itself recursively: fragments are bounded and non-recursive"
-                        ),
-                        span: *span,
-                    });
-                }
-                let bindings = bind_fragment_args(frag, positional, attrs, *span)?;
-                let fill = expand_fragments(children, frags, stack)?;
-                let mut body = splice_children(&frag.body, &fill);
-                // Wrap bound fragment params as `Expr::Let` over the fragment's body.
-                for (name, val, pspan) in bindings.into_iter().rev() {
-                    wrap_let_in_nodes(&mut body, &name, &val, pspan);
-                }
-                stack.push(tag.clone());
-                let expanded = expand_fragments(&body, frags, stack)?;
-                stack.pop();
-                out.extend(expanded);
-            }
-            Node::Use {
-                name,
-                args,
-                children,
-                span,
-            } if frags.contains_key(name.as_str()) => {
-                let frag = &frags[name.as_str()];
-                if stack.iter().any(|s| s == name) {
-                    return Err(SyntaxError {
-                        id: "syntax-fragment-cycle",
-                        message: format!(
-                            "fragment `{name}` calls itself recursively: fragments are bounded and non-recursive"
-                        ),
-                        span: *span,
-                    });
-                }
-                let bindings = bind_fragment_args(frag, &[], args, *span)?;
-                let fill = expand_fragments(children, frags, stack)?;
-                let mut body = splice_children(&frag.body, &fill);
-                for (pname, val, pspan) in bindings.into_iter().rev() {
-                    wrap_let_in_nodes(&mut body, &pname, &val, pspan);
-                }
-                stack.push(name.clone());
-                let expanded = expand_fragments(&body, frags, stack)?;
-                stack.pop();
-                out.extend(expanded);
-            }
-            Node::Element {
-                tag,
-                positional,
-                attrs,
-                children,
-                span,
                 instance,
             } => {
-                out.push(Node::Element {
-                    tag: tag.clone(),
-                    positional: positional.clone(),
-                    attrs: attrs.clone(),
-                    children: expand_fragments(children, frags, stack)?,
-                    span: *span,
-                    instance: *instance,
-                });
+                if let Some(frag) = frags.get(tag.as_str()) {
+                    if stack.iter().any(|s| s == tag) {
+                        return Err(SyntaxError {
+                            id: "syntax-fragment-cycle",
+                            message: format!(
+                                "local fragment `{tag}` calls itself recursively; fragments must be acyclic"
+                            ),
+                            span: *span,
+                        });
+                    }
+                    let mut expanded_body = frag.body.clone();
+                    if !children.is_empty() {
+                        let fill = expand_fragments(children, frags, stack)?;
+                        expanded_body = substitute_fragment_children(&expanded_body, &fill);
+                    }
+                    // Wrap fragment parameters as `Node::Let` so bindings stay shared and handler-safe!
+                    let mut bound_body = expanded_body;
+                    for (idx, param) in frag.params.iter().enumerate().rev() {
+                        let arg_expr = attrs
+                            .iter()
+                            .find(|a| a.name == param.name)
+                            .map(|a| a.value.clone())
+                            .or_else(|| positional.get(idx).cloned())
+                            .ok_or_else(|| SyntaxError {
+                                id: "syntax-missing-prop",
+                                message: format!(
+                                    "fragment `{}` requires argument `{}`",
+                                    frag.name, param.name
+                                ),
+                                span: *span,
+                            })?;
+                        let typed = match &param.ty {
+                            Some(ty) => Expr::Typed(Box::new(arg_expr), ty.clone(), *span),
+                            None => arg_expr,
+                        };
+                        bound_body = vec![Node::Let {
+                            name: param.name.clone(),
+                            value: typed,
+                            body: bound_body,
+                            span: param.span,
+                        }];
+                    }
+                    stack.push(tag.clone());
+                    let final_nodes = expand_fragments(&bound_body, frags, stack)?;
+                    stack.pop();
+                    out.extend(final_nodes);
+                } else {
+                    out.push(Node::Element {
+                        tag: tag.clone(),
+                        positional: positional.clone(),
+                        attrs: attrs.clone(),
+                        children: expand_fragments(children, frags, stack)?,
+                        span: *span,
+                        instance: *instance,
+                    });
+                }
             }
-            Node::Use {
-                name,
-                args,
-                children,
-                span,
-            } => {
-                out.push(Node::Use {
-                    name: name.clone(),
-                    args: args.clone(),
-                    children: expand_fragments(children, frags, stack)?,
-                    span: *span,
-                });
-            }
-            Node::When {
-                tag,
-                cond,
-                then,
-                otherwise,
-                span,
-            } => {
-                out.push(Node::When {
-                    tag: *tag,
-                    cond: cond.clone(),
-                    then: expand_fragments(then, frags, stack)?,
-                    otherwise: expand_fragments(otherwise, frags, stack)?,
-                    span: *span,
-                });
-            }
-            Node::Each {
-                tag,
-                var,
-                index,
-                list,
-                key,
-                body,
-                span,
-            } => {
-                out.push(Node::Each {
-                    tag: *tag,
-                    var: var.clone(),
-                    index: index.clone(),
-                    list: list.clone(),
-                    key: key.clone(),
-                    body: expand_fragments(body, frags, stack)?,
-                    span: *span,
-                });
-            }
-            Node::Match {
-                tag,
-                subject,
-                some,
-                none,
-                span,
-            } => {
-                out.push(Node::Match {
-                    tag: *tag,
-                    subject: subject.clone(),
-                    some: (some.0.clone(), expand_fragments(&some.1, frags, stack)?),
-                    none: expand_fragments(none, frags, stack)?,
-                    span: *span,
-                });
-            }
-            Node::Children { span } => out.push(Node::Children { span: *span }),
-        }
-    }
-    Ok(out)
-}
-
-fn bind_fragment_args(
-    frag: &FragmentDecl,
-    positional: &[Expr],
-    attrs: &[Attr],
-    span: Span,
-) -> Result<Vec<(String, Expr, Span)>, SyntaxError> {
-    let mut out = Vec::with_capacity(frag.params.len());
-    for (idx, p) in frag.params.iter().enumerate() {
-        let val = if let Some(a) = attrs.iter().find(|a| a.name == p.name) {
-            a.value.clone()
-        } else if let Some(pos) = positional.get(idx) {
-            pos.clone()
-        } else {
-            return Err(SyntaxError {
-                id: "syntax-missing-prop",
-                message: format!("fragment `{}` needs `{}`", frag.name, p.name),
-                span,
-            });
-        };
-        let typed = match &p.ty {
-            Some(ty) => Expr::Typed(Box::new(val), ty.clone(), span),
-            None => val,
-        };
-        out.push((p.name.clone(), typed, p.span));
-    }
-    Ok(out)
-}
-
-fn splice_children(body: &[Node], fill: &[Node]) -> Vec<Node> {
-    let mut out = Vec::new();
-    for n in body {
-        match n {
-            Node::Children { .. } => out.extend(fill.iter().cloned()),
-            Node::Element {
-                tag,
-                positional,
-                attrs,
-                children,
-                span,
-                instance,
-            } => out.push(Node::Element {
-                tag: tag.clone(),
-                positional: positional.clone(),
-                attrs: attrs.clone(),
-                children: splice_children(children, fill),
-                span: *span,
-                instance: *instance,
-            }),
             Node::Use {
                 name,
                 args,
@@ -1056,7 +898,7 @@ fn splice_children(body: &[Node], fill: &[Node]) -> Vec<Node> {
             } => out.push(Node::Use {
                 name: name.clone(),
                 args: args.clone(),
-                children: splice_children(children, fill),
+                children: expand_fragments(children, frags, stack)?,
                 span: *span,
             }),
             Node::When {
@@ -1068,8 +910,8 @@ fn splice_children(body: &[Node], fill: &[Node]) -> Vec<Node> {
             } => out.push(Node::When {
                 tag: *tag,
                 cond: cond.clone(),
-                then: splice_children(then, fill),
-                otherwise: splice_children(otherwise, fill),
+                then: expand_fragments(then, frags, stack)?,
+                otherwise: expand_fragments(otherwise, frags, stack)?,
                 span: *span,
             }),
             Node::Each {
@@ -1086,7 +928,7 @@ fn splice_children(body: &[Node], fill: &[Node]) -> Vec<Node> {
                 index: index.clone(),
                 list: list.clone(),
                 key: key.clone(),
-                body: splice_children(body, fill),
+                body: expand_fragments(body, frags, stack)?,
                 span: *span,
             }),
             Node::Match {
@@ -1098,11 +940,201 @@ fn splice_children(body: &[Node], fill: &[Node]) -> Vec<Node> {
             } => out.push(Node::Match {
                 tag: *tag,
                 subject: subject.clone(),
-                some: (some.0.clone(), splice_children(&some.1, fill)),
-                none: splice_children(none, fill),
+                some: (some.0.clone(), expand_fragments(&some.1, frags, stack)?),
+                none: expand_fragments(none, frags, stack)?,
                 span: *span,
             }),
+            Node::MatchArms {
+                tag,
+                subject,
+                outcome,
+                arms,
+                span,
+            } => {
+                let mut new_arms = Vec::with_capacity(arms.len());
+                for arm in arms {
+                    new_arms.push(crate::ast::ViewMatchArm {
+                        pattern: arm.pattern.clone(),
+                        body: expand_fragments(&arm.body, frags, stack)?,
+                        span: arm.span,
+                    });
+                }
+                out.push(Node::MatchArms {
+                    tag: *tag,
+                    subject: subject.clone(),
+                    outcome: outcome.clone(),
+                    arms: new_arms,
+                    span: *span,
+                });
+            }
+            Node::Let {
+                name,
+                value,
+                body,
+                span,
+            } => out.push(Node::Let {
+                name: name.clone(),
+                value: value.clone(),
+                body: expand_fragments(body, frags, stack)?,
+                span: *span,
+            }),
+            Node::WithStyle { attrs, body, span } => out.push(Node::WithStyle {
+                attrs: attrs.clone(),
+                body: expand_fragments(body, frags, stack)?,
+                span: *span,
+            }),
+            Node::Section {
+                name,
+                attrs,
+                when,
+                body,
+                span,
+            } => out.push(Node::Section {
+                name: name.clone(),
+                attrs: attrs.clone(),
+                when: when.clone(),
+                body: expand_fragments(body, frags, stack)?,
+                span: *span,
+            }),
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {
+                out.push(node.clone());
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
+    let mut out = Vec::new();
+    for n in nodes {
+        match n {
+            Node::Children { .. } => out.extend(fill.iter().cloned()),
+            Node::Element {
+                tag,
+                positional,
+                attrs,
+                children,
+                span,
+                instance,
+            } => out.push(Node::Element {
+                tag: tag.clone(),
+                positional: positional.clone(),
+                attrs: attrs.clone(),
+                children: substitute_fragment_children(children, fill),
+                span: *span,
+                instance: *instance,
+            }),
+            Node::Use {
+                name,
+                args,
+                children,
+                span,
+            } => out.push(Node::Use {
+                name: name.clone(),
+                args: args.clone(),
+                children: substitute_fragment_children(children, fill),
+                span: *span,
+            }),
+            Node::When {
+                tag,
+                cond,
+                then,
+                otherwise,
+                span,
+            } => out.push(Node::When {
+                tag: *tag,
+                cond: cond.clone(),
+                then: substitute_fragment_children(then, fill),
+                otherwise: substitute_fragment_children(otherwise, fill),
+                span: *span,
+            }),
+            Node::Each {
+                tag,
+                var,
+                index,
+                list,
+                key,
+                body,
+                span,
+            } => out.push(Node::Each {
+                tag: *tag,
+                var: var.clone(),
+                index: index.clone(),
+                list: list.clone(),
+                key: key.clone(),
+                body: substitute_fragment_children(body, fill),
+                span: *span,
+            }),
+            Node::Match {
+                tag,
+                subject,
+                some,
+                none,
+                span,
+            } => out.push(Node::Match {
+                tag: *tag,
+                subject: subject.clone(),
+                some: (some.0.clone(), substitute_fragment_children(&some.1, fill)),
+                none: substitute_fragment_children(none, fill),
+                span: *span,
+            }),
+            Node::MatchArms {
+                tag,
+                subject,
+                outcome,
+                arms,
+                span,
+            } => out.push(Node::MatchArms {
+                tag: *tag,
+                subject: subject.clone(),
+                outcome: outcome.clone(),
+                arms: arms
+                    .iter()
+                    .map(|arm| crate::ast::ViewMatchArm {
+                        pattern: arm.pattern.clone(),
+                        body: substitute_fragment_children(&arm.body, fill),
+                        span: arm.span,
+                    })
+                    .collect(),
+                span: *span,
+            }),
+            Node::Let {
+                name,
+                value,
+                body,
+                span,
+            } => out.push(Node::Let {
+                name: name.clone(),
+                value: value.clone(),
+                body: substitute_fragment_children(body, fill),
+                span: *span,
+            }),
+            Node::WithStyle { attrs, body, span } => out.push(Node::WithStyle {
+                attrs: attrs.clone(),
+                body: substitute_fragment_children(body, fill),
+                span: *span,
+            }),
+            Node::Section {
+                name,
+                attrs,
+                when,
+                body,
+                span,
+            } => out.push(Node::Section {
+                name: name.clone(),
+                attrs: attrs.clone(),
+                when: when.clone(),
+                body: substitute_fragment_children(body, fill),
+                span: *span,
+            }),
+            Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => out.push(n.clone()),
         }
     }
     out
+}
+
+/// Ensure `MatchPattern` is imported cleanly even if only referenced via methods.
+#[allow(dead_code)]
+fn _pattern_check(p: &MatchPattern) -> usize {
+    p.bindings().len()
 }

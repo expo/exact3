@@ -129,12 +129,12 @@ fn frame_ids(view: &[contract_syntax::Node]) -> Option<std::collections::BTreeMa
                 }
                 stack.extend(children);
             }
-            Node::When {
-                then, otherwise, ..
-            } => stack.extend(then.iter().chain(otherwise)),
-            Node::Each { body, .. } => stack.extend(body),
-            Node::Match { some, none, .. } => stack.extend(some.1.iter().chain(none)),
             Node::Use { .. } | Node::Children { .. } => return None,
+            other => {
+                for list in other.child_lists() {
+                    stack.extend(list);
+                }
+            }
         }
     }
     Some(ids)

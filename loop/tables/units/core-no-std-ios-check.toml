@@ -1,0 +1,30 @@
+check = "cargo test -p exact-scene --test cfg_matrix"
+builds = "Compiles exact-scene image/typography cfg checks, the shipping aarch64-apple-ios exact-apple-session no_std closure, and exact-apple-tool --lib under -D warnings in isolated target/cfg-matrix directories."
+exclusive = ["build-directory"]
+gate = false
+package = "exact-scene"
+paths = [
+    "apple/src",
+    "apple/tool/src",
+    "apps/hello",
+    "engine/api",
+    "engine/core",
+    "engine/core-data",
+    "engine/core-engine",
+    "engine/core-eval",
+    "engine/core-layout",
+    "engine/core-link",
+    "engine/core-plan",
+    "engine/core-regions",
+    "engine/core-route",
+    "engine/stdlib",
+    "layout",
+    "location",
+    "model",
+    "num",
+    "plan",
+    "route",
+    "scene",
+    "text",
+]
+reason = "Locks the unreachable exact_canvas_images-without-exact_typography compile_error!, the real shipping exact-apple-session aarch64-apple-ios exact_core_no_std build under -D warnings (failing closed if the target is absent), cross-OS exact-apple-tool --lib -D warnings, and a seeded std:: leak refusal (LLP 1224.000 D1)."

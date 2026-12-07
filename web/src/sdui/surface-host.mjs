@@ -161,6 +161,16 @@ async function readResponseBounded(res, maxBytes) {
   return buf;
 }
 
+function validateStagedDeltas(deltas, target) {
+  for (const d of deltas) {
+    if (d.frame.patches.length > 64) throw new Error("BudgetExceeded");
+    for (const [idx] of d.frame.patches) {
+      const nd = Array.isArray(target) ? target[idx] : target?.get?.(idx);
+      if (!nd || ![4, 5, 6, 129].includes(nd.kind)) throw new Error("InvalidTag");
+    }
+  }
+}
+
 export async function mountRemoteSurface(host, url, opts = {}) {
   let streamGen = 0;
   let activeAbort = null;
@@ -183,7 +193,7 @@ export async function mountRemoteSurface(host, url, opts = {}) {
     if (host._x3state?.hasSkeleton) {
       h["X-Exact-Skeleton-Id"] = String(host._x3state.skeletonId);
       if (host._x3state.pushEpoch) h["X-Exact-Push-Epoch"] = String(host._x3state.pushEpoch);
-      if (host._x3state.lastSeq) h["X-Exact-Last-Seq"] = String(host._x3state.lastSeq);
+      h["X-Exact-Last-Seq"] = String(host._x3state.lastSeq ?? 0n);
     }
     return h;
   };
@@ -258,6 +268,39 @@ export async function mountRemoteSurface(host, url, opts = {}) {
       : 0n;
     if (ct.includes("application/vnd.exact.x3rs+stream")) {
       const dec = new StreamDecoder(MAGIC_X3RS);
+      let stagedInit = null;
+      let stagedSkel = null;
+      const stagedDeltas = [];
+      let doneItem = null;
+      const stageItem = (item) => {
+        const { frame } = item;
+        if (frame.tag === 1) {
+          if (opts.envelopeDigest != null && frame.digest !== BigInt(opts.envelopeDigest)) {
+            throw new Error("ProfileMismatch");
+          }
+          stagedInit = item;
+        } else if (frame.tag === 2) {
+          stagedSkel = item;
+          stagedDeltas.length = 0;
+        } else if (frame.tag === 3) {
+          const targetId = stagedSkel
+            ? stagedSkel.frame.skeletonId
+            : (host._x3state?.hasSkeleton ? host._x3state.skeletonId : null);
+          if (targetId == null || frame.skeletonId !== targetId) {
+            throw new Error("InvalidTag");
+          }
+          if (stagedDeltas.length >= MAX_STREAM_FRAMES) throw new Error("BudgetExceeded");
+          stagedDeltas.push(item);
+        } else if (frame.tag === 7) {
+          const targetId = stagedSkel
+            ? stagedSkel.frame.skeletonId
+            : (host._x3state?.hasSkeleton ? host._x3state.skeletonId : null);
+          if (targetId == null || frame.skeletonId !== targetId) {
+            throw new Error("InvalidTag");
+          }
+          doneItem = item;
+        }
+      };
       if (res.body && typeof res.body.getReader === "function") {
         const reader = res.body.getReader();
         try {
@@ -269,7 +312,7 @@ export async function mountRemoteSurface(host, url, opts = {}) {
             }
             if (done) break;
             if (value) {
-              for (const item of dec.push(value)) applyFrame(item.frame, item.bytes, respEpoch);
+              for (const item of dec.push(value)) stageItem(item);
             }
           }
           dec.finish();
@@ -277,11 +320,33 @@ export async function mountRemoteSurface(host, url, opts = {}) {
           reader.releaseLock();
         }
       } else {
-        const buf = new Uint8Array(await res.arrayBuffer());
+        const buf = await readResponseBounded(res, MAX_FIRST_PARTY_STREAM_BYTES);
         if (gen !== streamGen) return;
-        for (const item of dec.push(buf)) applyFrame(item.frame, item.bytes, respEpoch);
+        for (const item of dec.push(buf)) stageItem(item);
         dec.finish();
       }
+      if (gen !== streamGen) return;
+      if (!doneItem) throw new Error("Truncated");
+      // Pre-validate every staged delta against the target skeleton BEFORE mutating DOM or epoch.
+      const deltaTarget = stagedSkel ? stagedSkel.frame.nodes : host._x3state?.nodes;
+      validateStagedDeltas(stagedDeltas, deltaTarget);
+      if (stagedInit) opts.onFrame?.(stagedInit.frame, stagedInit.bytes);
+      if (stagedSkel) {
+        opts.onFrame?.(stagedSkel.frame, stagedSkel.bytes);
+        patchRemoteDom(host, stagedSkel.frame, opts.islands || {}, handleAction, actionOpts);
+        if (host._x3state) {
+          host._x3state.lastSeq = 0n;
+          if (respEpoch) host._x3state.pushEpoch = respEpoch;
+        }
+      }
+      for (const d of stagedDeltas) {
+        const changed = applyRemoteSlotDelta(host, d.frame);
+        if (changed) opts.onFrame?.(d.frame, d.bytes);
+      }
+      if (!stagedSkel && respEpoch && host._x3state) {
+        host._x3state.pushEpoch = respEpoch;
+      }
+      opts.onFrame?.(doneItem.frame, doneItem.bytes);
       return;
     }
     const buf = await readResponseBounded(res, MAX_FIRST_PARTY_FRAME_BYTES);
@@ -295,7 +360,8 @@ export async function mountRemoteSurface(host, url, opts = {}) {
     if (activeAbort) activeAbort.abort();
     const abort = new AbortController();
     activeAbort = abort;
-    const r = await fetch(targetUrl, {
+    const fetchFn = opts.fetch || fetch;
+    const r = await fetchFn(targetUrl, {
       headers: makeHeaders(),
       signal: abort.signal,
     });
@@ -372,27 +438,36 @@ export function subscribeRemotePush(host, pushUrl, opts = {}) {
     if (host._x3state?.hasSkeleton) {
       headers["X-Exact-Skeleton-Id"] = String(host._x3state.skeletonId);
       if (host._x3state.pushEpoch) headers["X-Exact-Push-Epoch"] = String(host._x3state.pushEpoch);
-      if (host._x3state.lastSeq) headers["X-Exact-Last-Seq"] = String(host._x3state.lastSeq);
+      headers["X-Exact-Last-Seq"] = String(host._x3state.lastSeq ?? 0n);
     }
     let stallTimer = null;
     let activeReader = null;
+    let stalled = false;
     const clearStall = () => {
       if (stallTimer != null) {
         clearT(stallTimer);
         stallTimer = null;
       }
     };
-    const armStall = (onStall) => {
+    const triggerStall = () => {
+      stalled = true;
+      abort.abort();
+      activeReader?.cancel?.().catch(() => {});
+    };
+    const armStall = () => {
       clearStall();
       if (stallTimeoutMs > 0) {
         stallTimer = setT(() => {
           stallTimer = null;
-          onStall();
+          triggerStall();
         }, stallTimeoutMs);
       }
     };
     try {
+      // Arm the stall watchdog before fetch() so stalled HTTP headers are also bounded.
+      armStall();
       const res = await fetchFn(pushUrl, { headers, signal: abort.signal });
+      if (stalled) throw new Error("StreamTimeout");
       if (!res.ok || !res.body || typeof res.body.getReader !== "function") {
         throw new Error(`PushStatus:${res.status}`);
       }
@@ -401,13 +476,7 @@ export function subscribeRemotePush(host, pushUrl, opts = {}) {
       opts.onPushConnect?.();
       const reader = res.body.getReader();
       activeReader = reader;
-      let stalled = false;
-      const triggerStall = () => {
-        stalled = true;
-        abort.abort();
-        reader.cancel().catch(() => {});
-      };
-      armStall(triggerStall);
+      armStall();
 
       let hdr = new Uint8Array(4);
       let hdrLen = 0;
@@ -434,7 +503,7 @@ export function subscribeRemotePush(host, pushUrl, opts = {}) {
               hdrLen = 0;
               if (len === 0) {
                 // 4-byte keepalive ping: reset stall watchdog & backoff cleanly.
-                armStall(triggerStall);
+                armStall();
                 backoffMs = baseBackoffMs;
                 opts.onKeepalive?.();
                 continue;
@@ -456,7 +525,7 @@ export function subscribeRemotePush(host, pushUrl, opts = {}) {
                 payloadLen = 0;
                 const frame = decodeFrame(raw, MAGIC_X3RS);
                 // Complete valid frame decoded -> reset stall watchdog.
-                armStall(triggerStall);
+                armStall();
                 if (frame.tag === 1) {
                   if (opts.envelopeDigest != null && frame.digest !== BigInt(opts.envelopeDigest)) {
                     throw new Error("ProfileMismatch");
@@ -474,6 +543,7 @@ export function subscribeRemotePush(host, pushUrl, opts = {}) {
                     if (!staged.skeleton || staged.skeleton.frame.skeletonId !== frame.skeletonId) {
                       throw new Error("InvalidTag");
                     }
+                    if (staged.deltas.length >= 256) throw new Error("BudgetExceeded");
                     staged.deltas.push({ frame, bytes: raw.byteLength });
                   } else {
                     const changed = applyRemoteSlotDelta(host, frame);
@@ -487,7 +557,9 @@ export function subscribeRemotePush(host, pushUrl, opts = {}) {
                   if (!staged?.skeleton || staged.skeleton.frame.skeletonId !== frame.skeletonId) {
                     throw new Error("InvalidTag");
                   }
-                  // Commit staged cold checkpoint atomically on Frame::Done.
+                  // Pre-validate every staged delta against the staged skeleton before mutating DOM
+                  // or advancing pushEpoch so a failing checkpoint never leaves partial state.
+                  validateStagedDeltas(staged.deltas, staged.skeleton.frame.nodes);
                   if (staged.init) opts.onFrame?.(staged.init.frame, staged.init.bytes);
                   opts.onFrame?.(staged.skeleton.frame, staged.skeleton.bytes);
                   patchRemoteDom(
@@ -499,16 +571,16 @@ export function subscribeRemotePush(host, pushUrl, opts = {}) {
                   );
                   if (host._x3state) {
                     host._x3state.lastSeq = 0n;
-                    host._x3state.pushEpoch = staged.epoch;
                   }
                   for (const d of staged.deltas) {
                     const changed = applyRemoteSlotDelta(host, d.frame);
                     if (changed) opts.onFrame?.(d.frame, d.bytes);
                   }
-                  opts.onFrame?.(frame, raw.byteLength);
                   if (host._x3state) {
+                    host._x3state.pushEpoch = staged.epoch;
                     recordProgress(host._x3state.pushEpoch, host._x3state.skeletonId, host._x3state.lastSeq);
                   }
+                  opts.onFrame?.(frame, raw.byteLength);
                   staged = null;
                 }
               }

@@ -90,6 +90,23 @@ fn corpus_plans_admit_their_links() {
             // origin engine runs is built over that plan.
             Err(e) if e.id == "lower-collection-port" => {
                 match contract::compile_path_ported(path) {
+                    // An account origin's engine opens only through the account link, which
+                    // answers `exactAccount()`; this host refuses its plan by name.
+                    Ok(contract::PortCompiled::Collection(app))
+                        if app.plan.account_partition().is_some() =>
+                    {
+                        let bytes = app.plan.plan().encode();
+                        let links = Interim::required_links(&bytes).unwrap();
+                        match construct(&bytes, links).err() {
+                            Some(error) if error.contains("cannot answer `exactAccount`") => {}
+                            other => failures.push(format!(
+                                "{}: an account plan was not refused by name: {other:?}",
+                                path.display()
+                            )),
+                        }
+                        refused += 1;
+                        continue;
+                    }
                     Ok(contract::PortCompiled::Collection(app)) => {
                         ported += 1;
                         app.plan.plan().clone()

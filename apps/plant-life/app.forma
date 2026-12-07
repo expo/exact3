@@ -1,0 +1,8 @@
+forma plantlife
+
+icons
+  icon.coins = icon(sf "dollarsign.circle.fill", svg "icons/coins.svg")
+  icon.leaf = icon(sf "leaf.fill", svg "icons/leaf.svg")
+  icon.drop = icon(sf "drop.fill", svg "icons/drop.svg")
+  icon.storefront = icon(sf "storefront.fill", svg "icons/storefront.svg")
+  icon.clipboard = icon(sf "list.bullet.clipboard.fill", svg "icons/clipboard.svg")

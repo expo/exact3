@@ -59,11 +59,13 @@ impl WidgetHost {
     }
 
     /// Take and acknowledge any pending `CoreSession` revision, releasing ack-quarantined slots
-    /// only when `session.acknowledge(epoch)` succeeds (`LLP 1222.000` D1, D4).
+    /// and pruning settled journal outcomes only when `session.acknowledge(epoch)` succeeds
+    /// (`LLP 1222.000` D1, D4).
     pub fn acknowledge_committed_revision(&mut self) -> Option<u64> {
         let rev = self.session.take_revision()?;
         if self.session.acknowledge(rev.epoch).is_ok() {
             self.arenas.advance_ack(rev.epoch);
+            self.session.forget_settled_outcomes();
             Some(rev.epoch)
         } else {
             None
@@ -71,9 +73,26 @@ impl WidgetHost {
     }
 
     pub fn acknowledge_and_bless(&mut self, message_id: u64, widget_hash: u64) -> Option<u64> {
-        let epoch = self.acknowledge_committed_revision()?;
-        self.arenas.bless_widget(message_id, widget_hash);
-        Some(epoch)
+        match self.session.take_revision() {
+            Some(rev) => {
+                if self.session.acknowledge(rev.epoch).is_ok() {
+                    self.arenas.advance_ack(rev.epoch);
+                    self.arenas.bless_widget(message_id, widget_hash);
+                    self.session.forget_settled_outcomes();
+                    Some(rev.epoch)
+                } else {
+                    None
+                }
+            }
+            None => {
+                // An identical healthy remount commits a quiet turn with no scene diff;
+                // bless the widget so repeated healthy remounts never trip quarantine,
+                // and prune settled journal outcomes so long sessions stay bounded.
+                self.arenas.bless_widget(message_id, widget_hash);
+                self.session.forget_settled_outcomes();
+                None
+            }
+        }
     }
 }
 
@@ -478,6 +497,14 @@ impl WidgetRegion {
                 };
                 emitted = Some((action_name, payload));
             }
+        }
+        // Event-only or no-op button presses emit zero revision and zero CoreSession turn (`P1`).
+        if graph.cell_values() == prev_graph_state.cell_values() {
+            return Ok(WidgetStepOutcome {
+                rendered_texts: self.projected.visible_texts(),
+                projected: self.projected.clone(),
+                emitted_event: emitted,
+            });
         }
         let projected_nodes = match build_widget_nodes(&self.nodes, graph, &self.style_presets) {
             Ok(n) => n,

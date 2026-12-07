@@ -67,6 +67,24 @@ pub struct DiagramLowering {
     pub labels: Vec<DiagramTextLabel>,
 }
 
+impl DiagramLowering {
+    /// Encode layout dimensions and native labels into compact `DGL1` bytes for `NodeAttr::DiagramSpec`.
+    pub fn encode_labels_wire(&self) -> Result<Vec<u8>, exact_sdui_wire::WireError> {
+        let runs: Vec<exact_sdui_wire::math_layout::DiagramLabelRun> = self
+            .labels
+            .iter()
+            .map(|l| exact_sdui_wire::math_layout::DiagramLabelRun {
+                x: l.x,
+                y: l.y,
+                width: l.width,
+                height: l.height,
+                text: l.text.clone(),
+            })
+            .collect();
+        exact_sdui_wire::math_layout::encode_diagram_labels(self.width, self.height, &runs)
+    }
+}
+
 /// Deterministically lay out a declarative diagram into validated `VectorScene` + native labels.
 pub fn layout_diagram(spec: &DiagramSpec) -> Result<DiagramLowering, String> {
     if spec.nodes.is_empty() {

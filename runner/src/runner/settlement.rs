@@ -275,6 +275,8 @@ impl<D: DataSource> Runner<D> {
                 }
             }
             let mut settled_res = vec![false; states.len()];
+            // The resources whose instance this pass unmounts.
+            let mut retired = Vec::new();
             let mut derive_changed = vec![false; self.plan.derives.len()];
             let mut resource_changed = vec![false; states.len()];
             loop {
@@ -528,11 +530,15 @@ impl<D: DataSource> Runner<D> {
                     let kind = self.resource_source(i, source);
                     let host_owned = kind.host_owned();
                     let ready = self.source_ready(source);
-                    // @ref LLP 1161.002 D2 — a closed gate asks nothing.
-                    let open = match row.gate.iter().next() {
-                        None => true,
+                    // @ref LLP 1161.002 D2 — a closed gate asks nothing. A
+                    // second entry is what mounts the instance that owns the
+                    // resource (LLP 1191 S4b): read when the gate is closed,
+                    // false unmounts it.
+                    let (open, unmounted) = match row.gate.iter().next() {
+                        None => (true, false),
                         Some(gate) => {
                             let code = self.plan.arg(gate).expr;
+                            let mounts = row.gate.iter().nth(1).map(|m| self.plan.arg(m).expr);
                             let result = {
                                 let env = Env {
                                     demand: None,
@@ -545,7 +551,7 @@ impl<D: DataSource> Runner<D> {
                                     slots: &self.slots,
                                     derives: &derives,
                                     resources: (&resources).into(),
-                                    params: &[],
+                                    params: self.member_params(i),
                                     frames: &[],
                                     now_ms: self.now_ms,
                                     pending_resources: (&pending_res).into(),
@@ -565,10 +571,20 @@ impl<D: DataSource> Runner<D> {
                                         |row| &row.store_reader,
                                     ),
                                 };
-                                self.eval_projection_body(code, &env)
+                                self.eval_projection_body(code, &env).and_then(|o| {
+                                    let open = o.value == Value::Bool(true);
+                                    let unmounted = match mounts.filter(|_| !open) {
+                                        Some(m) => {
+                                            let mounted = self.eval_projection_body(m, &env)?;
+                                            mounted.value != Value::Bool(true)
+                                        }
+                                        None => false,
+                                    };
+                                    Ok((open, unmounted))
+                                })
                             };
                             match result {
-                                Ok(o) => o.value == Value::Bool(true),
+                                Ok(gates) => gates,
                                 Err(Trap::Pending { .. }) => {
                                     all = false;
                                     continue;
@@ -588,9 +604,18 @@ impl<D: DataSource> Runner<D> {
                         // the value stays and stops being an answer. A refresh
                         // or a store change asks nothing of it and is not
                         // remembered: waking asks it anyway (LLP 1161.002 D2).
+                        // Unmounted, its instance is gone: an upload's request
+                        // is let go too, and the value and what its uploads
+                        // asked go with it, so a new instance asks afresh.
                         force.retain(|f| *f != i);
                         self.reconciling.retain(|r| *r != i);
-                        let upload = self.uploading(i);
+                        if unmounted {
+                            if let Some(refusal) = self.unmount_refusal(i) {
+                                return Err(refusal);
+                            }
+                            retired.push(i);
+                        }
+                        let upload = self.uploading(i) && !unmounted;
                         if !upload {
                             // An earlier pass's `Later` was never handed out.
                             if let RequestEffect::Later { requests, .. } =
@@ -606,7 +631,7 @@ impl<D: DataSource> Runner<D> {
                             );
                         }
                         awaiting[i] = false;
-                        let state = match states[i].take() {
+                        let state = match states[i].take().filter(|_| !unmounted) {
                             Some(mut s) => {
                                 s.asleep = true;
                                 s.slept = true;
@@ -1353,10 +1378,14 @@ impl<D: DataSource> Runner<D> {
             }
             self.adopt(&adopted);
             self.let_go_members(&leaving);
+            self.note_unmounted(&retired);
             for (i, effect) in effects.iter().enumerate() {
                 if matches!(effect, RequestEffect::Answered) {
                     self.forget(Target::Resource(i));
                 }
+            }
+            for i in retired {
+                self.forget_uploads(i);
             }
             for (i, effect) in std::mem::take(effects).into_iter().enumerate() {
                 let source = self.plan.str(self.resource_row(i).source).to_string();
@@ -1402,35 +1431,6 @@ impl<D: DataSource> Runner<D> {
                 &args,
                 state.value.get(&self.plan),
             );
-        }
-    }
-}
-
-impl<D: DataSource> Runner<D> {
-    /// Release each compiled resource value that nothing outside the
-    /// runner holds any more (`crate::held`): a live answer replaced it on
-    /// screen, or a source adopted it and answers its edits another way.
-    /// The plan's bytes stay; a later read decodes them again. After an
-    /// update, when what the tree shows is what it last saw.
-    pub(super) fn release_compiled(&mut self) {
-        for i in 0..self.resources.len() {
-            let row = &mut self.resources[i];
-            let (Some(state), Some(read)) = (row.state.as_mut(), row.value.as_mut()) else {
-                continue;
-            };
-            let Some(released) = state.value.released() else {
-                continue;
-            };
-            // Every copy must go, or the value stays: the settled state and
-            // what expressions read share one cell (settle_pass).
-            if !Held::same(read, &state.value) {
-                continue;
-            }
-            state.value = released.clone();
-            *read = released.clone();
-            if let Some(tree) = self.tree.as_mut() {
-                tree.release_resource(i, &released);
-            }
         }
     }
 }

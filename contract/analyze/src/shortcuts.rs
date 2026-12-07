@@ -262,7 +262,15 @@ fn button_shortcuts(file: &File) -> Vec<ButtonShortcut<'_>> {
                     stack.extend(&some.1);
                     stack.extend(none);
                 }
-                Node::Children { .. } => {}
+                Node::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        stack.extend(&arm.body);
+                    }
+                }
+                Node::Let { body, .. }
+                | Node::WithStyle { body, .. }
+                | Node::Section { body, .. } => stack.extend(body),
+                Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
             }
         }
     }

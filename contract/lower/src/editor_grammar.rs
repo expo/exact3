@@ -1,43 +1,17 @@
-//! Table-generated editor syntax grammars (`P11`/`P15`, `LLP 1209.009` D3, `LLP 1035.005.003`).
+//! Table-generated editor syntax grammars (`P11`/`P15`, `LLP 1209.009` D3, `LLP 1223.000` D1).
 //!
 //! Derives TextMate (`.tmLanguage.json`) and Tree-sitter (`grammar.js`) syntax definitions
-//! directly from [`crate::vocab::tags`], [`crate::vocab::attrs`], and
-//! [`contract_syntax::HOST_COMMANDS`] with zero hand-maintained second parser.
+//! directly from [`contract_syntax::grammar_table`], [`crate::vocab::tags`],
+//! [`crate::vocab::attrs`], and [`contract_syntax::HOST_COMMANDS`] with zero hand-maintained
+//! second tables.
 
 use crate::vocab;
+use contract_syntax::grammar_table::{KEYWORDS as SYNTAX_KEYWORDS, KNOWN_UNITS, OPERATORS};
 use contract_syntax::HOST_COMMANDS;
 use serde_json::{json, Value};
 
-/// Authoritative Contract structural and expression keywords.
-pub const KEYWORDS: &[&str] = &[
-    "action",
-    "collection",
-    "component",
-    "derive",
-    "else",
-    "enum",
-    "false",
-    "for",
-    "if",
-    "in",
-    "key",
-    "match",
-    "mutation",
-    "null",
-    "parts",
-    "props",
-    "redirect",
-    "resource",
-    "routes",
-    "source",
-    "state",
-    "style",
-    "test",
-    "true",
-    "type",
-    "view",
-    "when",
-];
+/// Authoritative Contract structural and expression keywords (single source from `contract_syntax`).
+pub const KEYWORDS: &[&str] = SYNTAX_KEYWORDS;
 
 fn regex_escape(word: &str) -> String {
     let mut out = String::with_capacity(word.len());
@@ -67,11 +41,19 @@ fn alternation(words: &[&str]) -> String {
 }
 
 /// Generates the canonical TextMate grammar (`source.contract`) directly from the live
-/// compiler tables (`P11`/`P15`).
+/// compiler tables (`P11`/`P15`, `LLP 1223.000` D1).
 pub fn generate_textmate_grammar() -> Value {
     let tags: Vec<&str> = vocab::tags().into_iter().map(|(n, _)| n).collect();
     let attrs: Vec<&str> = vocab::attrs().into_iter().map(|(n, _)| n).collect();
     let commands: Vec<&str> = HOST_COMMANDS.to_vec();
+    let units = alternation(KNOWN_UNITS);
+    let compound_ops = alternation(
+        &OPERATORS
+            .iter()
+            .copied()
+            .filter(|op| op.len() >= 2 && *op != "/-")
+            .collect::<Vec<_>>(),
+    );
 
     json!({
         "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
@@ -80,8 +62,12 @@ pub fn generate_textmate_grammar() -> Value {
         "fileTypes": ["contract"],
         "patterns": [
             { "include": "#comment" },
+            { "include": "#slashdash" },
             { "include": "#string" },
+            { "include": "#directive" },
+            { "include": "#pseudo" },
             { "include": "#number" },
+            { "include": "#operator" },
             { "include": "#keyword" },
             { "include": "#command" },
             { "include": "#tag" },
@@ -91,6 +77,10 @@ pub fn generate_textmate_grammar() -> Value {
             "comment": {
                 "name": "comment.line.double-slash.contract",
                 "match": "//.*$"
+            },
+            "slashdash": {
+                "name": "comment.line.slashdash.contract",
+                "match": "/-"
             },
             "string": {
                 "patterns": [
@@ -104,13 +94,38 @@ pub fn generate_textmate_grammar() -> Value {
                         "name": "string.template.contract",
                         "begin": "`",
                         "end": "`",
-                        "patterns": [{ "name": "constant.character.escape.contract", "match": "\\\\." }]
+                        "patterns": [
+                            { "name": "constant.character.escape.contract", "match": "\\\\." },
+                            {
+                                "name": "meta.embedded.expression.contract",
+                                "begin": "\\$\\{",
+                                "end": "\\}",
+                                "patterns": [
+                                    { "include": "#string" },
+                                    { "include": "#number" },
+                                    { "include": "#operator" },
+                                    { "include": "#keyword" }
+                                ]
+                            }
+                        ]
                     }
                 ]
             },
+            "directive": {
+                "name": "keyword.other.directive.contract",
+                "match": "@[a-zA-Z_][a-zA-Z0-9_-]*"
+            },
+            "pseudo": {
+                "name": "entity.other.attribute-name.pseudo.contract",
+                "match": "(?:&?:|::)[a-z][a-z-]*"
+            },
             "number": {
                 "name": "constant.numeric.contract",
-                "match": "\\b[0-9]+(\\.[0-9]+)?(px|em|rem|%|deg|ms|s|fr)?\\b"
+                "match": format!("\\b[0-9]+(\\.[0-9]+)?(?:(?:{units})\\b|%|\\b)")
+            },
+            "operator": {
+                "name": "keyword.operator.contract",
+                "match": compound_ops
             },
             "keyword": {
                 "name": "keyword.control.contract",
@@ -122,17 +137,18 @@ pub fn generate_textmate_grammar() -> Value {
             },
             "tag": {
                 "name": "entity.name.tag.contract",
-                "match": format!("(?<=^|\\s)({})(?=\\s|$)", alternation(&tags))
+                "match": format!("(?<=^|\\s)({})(?=\\s|\\(|\\{{|$)", alternation(&tags))
             },
             "attribute": {
                 "name": "entity.other.attribute-name.contract",
-                "match": format!("(?<=\\s)({})(?==)", alternation(&attrs))
+                "match": format!("(?<=[\\s(,])({})(?==(?!=))", alternation(&attrs))
             }
         }
     })
 }
 
-/// Generates a Tree-sitter `grammar.js` module directly from the live compiler tables (`P11`/`P15`).
+/// Generates a Tree-sitter `grammar.js` module directly from the live compiler tables
+/// (`P11`/`P15`, `LLP 1223.000` D1).
 pub fn generate_treesitter_grammar() -> String {
     let tags: Vec<&str> = vocab::tags().into_iter().map(|(n, _)| n).collect();
     let attrs: Vec<&str> = vocab::attrs().into_iter().map(|(n, _)| n).collect();
@@ -147,16 +163,30 @@ pub fn generate_treesitter_grammar() -> String {
             .collect::<Vec<_>>()
             .join(", ")
     };
+    let units = alternation(KNOWN_UNITS);
+    let ops = choice_list(
+        &OPERATORS
+            .iter()
+            .copied()
+            .filter(|op| *op != "/-")
+            .collect::<Vec<_>>(),
+    );
     format!(
-        "// Generated from Exact 3 compiler tables (LLP 1209.009 D3, P11/P15).\n\
+        "// Generated from Exact 3 compiler tables (LLP 1209.009 D3, LLP 1223.000 D1, P11/P15).\n\
 module.exports = grammar({{\n\
   name: 'contract',\n\
   extras: $ => [/\\s/, $.comment],\n\
   rules: {{\n\
-    source_file: $ => repeat(choice($.keyword, $.command, $.tag, $.attribute, $.string, $.number, $.identifier)),\n\
+    source_file: $ => repeat(choice($.slashdash, $.directive, $.pseudo, $.keyword, $.command, $.tag, $.attribute, $.template_string, $.string, $.number, $.operator, $.identifier)),\n\
     comment: _ => token(seq('//', /.*/)),\n\
-    string: _ => token(choice(seq('\"', repeat(choice(/[^\"\\\\]/, /\\\\./)), '\"'), seq('`', repeat(choice(/[^`\\\\]/, /\\\\./)), '`'))),\n\
-    number: _ => /[0-9]+(\\.[0-9]+)?(px|em|rem|%|deg|ms|s|fr)?/,\n\
+    slashdash: _ => '/-',\n\
+    directive: _ => /@[A-Za-z_][A-Za-z0-9_-]*/,\n\
+    pseudo: _ => /(?:&?:|::)[a-z][a-z-]*/,\n\
+    string: _ => token(seq('\"', repeat(choice(/[^\"\\\\]/, /\\\\./)), '\"')),\n\
+    template_string: $ => seq('`', repeat(choice(/[^`\\\\$]+/, /\\\\./, $.interpolation)), '`'),\n\
+    interpolation: $ => seq('${{', repeat(choice($.keyword, $.string, $.number, $.operator, $.identifier)), '}}'),\n\
+    number: _ => /[0-9]+(\\.[0-9]+)?({units}|%)?/,\n\
+    operator: _ => choice({ops}),\n\
     keyword: _ => choice({keywords}),\n\
     command: _ => choice({commands}),\n\
     tag: _ => choice({tags}),\n\
@@ -222,9 +252,49 @@ mod tests {
                 "Tree-sitter missing command {cmd}"
             );
         }
-        // Determinism check: two generations are byte-identical.
         assert_eq!(tm, generate_textmate_grammar());
         assert_eq!(ts, generate_treesitter_grammar());
+    }
+
+    #[test]
+    fn llp1223_single_table_editor_grammar() {
+        assert!(!KEYWORDS.contains(&"null"));
+        assert!(!KEYWORDS.contains(&"out"));
+        for kw in [
+            "api", "app", "assert", "chrome", "do", "empty", "event", "expect", "fn", "fragment",
+            "from", "inject", "is", "let", "none", "preview", "provide", "query", "shape", "slot",
+            "some", "use", "uses", "where", "with",
+        ] {
+            assert!(KEYWORDS.contains(&kw), "missing vNext keyword `{kw}`");
+        }
+        let tm = generate_textmate_grammar();
+        let tag_rx = tm["repository"]["tag"]["match"].as_str().unwrap();
+        let attr_rx = tm["repository"]["attribute"]["match"].as_str().unwrap();
+        let num_rx = tm["repository"]["number"]["match"].as_str().unwrap();
+        let op_rx = tm["repository"]["operator"]["match"].as_str().unwrap();
+        assert!(tag_rx.contains("\\(|\\{"));
+        assert!(attr_rx.contains("[\\s(,]") && attr_rx.contains("(?==(?!=))"));
+        assert!(num_rx.contains("|%|") && num_rx.contains("dvh") && num_rx.contains("vh"));
+        for op in ["===", "\\?\\?", "\\?\\.", "::"] {
+            assert!(op_rx.contains(op), "operator pattern missing `{op}`");
+        }
+        assert_eq!(tm["repository"]["slashdash"]["match"], "/-");
+        let ts = generate_treesitter_grammar();
+        for needle in [
+            "slashdash",
+            "directive",
+            "pseudo",
+            "interpolation",
+            "\"???\"".replace("???", "??").as_str(),
+            "\"?.\"",
+            "\"===\"",
+            "\"api\"",
+            "\"preview\"",
+        ] {
+            assert!(ts.contains(needle), "Tree-sitter missing `{needle}`");
+        }
+        assert!(!ts.contains("\"null\""));
+        assert!(!ts.contains("\"out\""));
     }
 
     #[test]

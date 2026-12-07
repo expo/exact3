@@ -71,6 +71,7 @@ use crate::{
 };
 use alloc::{
     borrow::ToOwned,
+    boxed::Box,
     collections::{BTreeMap as HashMap, BTreeSet as HashSet},
     string::String,
     vec,

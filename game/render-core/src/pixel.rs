@@ -71,6 +71,9 @@ pub(crate) fn install_pixel(
 }
 
 /// The pixel clear's module, outside the producer list.
+#[cfg(exact_baked_shaders)]
+pub(crate) const CLEAR: &str = "";
+#[cfg(not(exact_baked_shaders))]
 pub(crate) const CLEAR: &str = r#"struct Clear { colour: vec4f }
 @group(0) @binding(0) var<uniform> clear: Clear;
 @vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {

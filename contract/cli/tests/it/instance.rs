@@ -192,33 +192,112 @@ fn a_use_owns_its_state_and_a_row_owns_its_own_which_follows_its_key() {
     assert_eq!(text_of(&r, "name-mv"), "Mountain View");
 }
 
+/// LLP 1172.013 E9: a child owns its requests, a row of each for each use;
+/// a placement no root row can own is refused by name, with the repair.
 #[test]
-fn a_child_may_not_own_a_resource() {
-    let src = "shape S\n  id: string\ncomponent A\n  view\n    Row()\ncomponent Row\n  resource s = s() as shape S\n  view\n    text s.id\n";
-    let e = contract::compile(src).unwrap_err();
-    assert_eq!(e.id, "type-child-resource");
-    // It states the rule and names the root, then the repairs a
-    // feature needs: prefixed names in the root, and a gate on what shows it.
-    assert_eq!(e.message, "only the root, the root file's first component (`A`), may declare a `resource`, `mutation`, or `task`; `Row` is a child, which may own state, derives, and actions. Declare `Row`'s resources, mutations and tasks in `A`, named with the feature's prefix (`rowS`); a `members A` block in a file of their own, which `A` lists with `members \"./row.contract\"`, keeps them together. Pass `Row` their values and the actions that send them as props (docs/contract-for-agents.md, \"A feature's requests\"). Gate a resource that only one tab or screen reads on that tab or screen showing, and it asks nothing while hidden: `resource rowS = s(…) when nav.tab == \"…\"`. Or, if `Row` is the app, move it above `A`");
-    // The repair it names compiles.
-    let fixed = "routes nav\n  tab home \"/\"\n  tab rows \"/rows\"\nshape S\n  id: string\ncomponent A\n  resource rowS = s() when nav.tab == \"rows\" as shape S else empty(id=\"\")\n  view\n    Row(s=rowS)\ncomponent Row\n  props\n    s: S\n  view\n    text s.id\n";
-    contract::compile(fixed).unwrap_or_else(|e| panic!("{e}"));
+fn a_child_owns_its_requests_a_row_for_each_use() {
+    let child = "component Row\n  props\n    k: string\n  resource s = s(k) as shape S\n  mutation m as shape S\n  action go\n    send m = s(k)\n  view\n    button press=go\n      text s.id\n";
+    let app = |view: &str| {
+        format!("shape S\n  id: string\ncomponent A\n  state on = true\n  state ks = [\"a\"]\n  view\n{view}{child}")
+    };
+    let plan =
+        contract::compile(&app("    column\n      Row(k=\"a\")\n      Row(k=\"b\")\n")).unwrap();
+    let resources: Vec<&str> = plan.resources.iter().map(|r| plan.str(r.name)).collect();
+    let mutations: Vec<&str> = plan.mutations.iter().map(|m| plan.str(m.name)).collect();
+    assert_eq!(resources.len(), 2, "{resources:?}");
+    assert_eq!(mutations.len(), 2, "{mutations:?}");
+    assert!(resources[0] != resources[1] && mutations[0] != mutations[1]);
+    for (view, id, says) in [
+        (
+            "    column\n      for k in ks key=k\n        Row(k=k)\n",
+            "syntax-child-request-place",
+            "a `for` row",
+        ),
+        (
+            "    column\n      if on\n        Row(k=\"a\")\n",
+            "syntax-child-request-place",
+            "owns mutation `m`",
+        ),
+    ] {
+        let e = contract::compile(&app(view)).unwrap_err();
+        assert_eq!(e.id, id, "{e}");
+        assert!(e.message.contains(says), "{}", e.message);
+    }
+    // A resource under an `if` is gated on what shows it.
+    let gated = "shape S\n  id: string\ncomponent A\n  state on = true\n  view\n    column\n      if on\n        Row(k=\"a\")\ncomponent Row\n  props\n    k: string\n  resource s = s(k) as shape S\n  view\n    text s.id\n";
+    contract::compile(gated).unwrap_or_else(|e| panic!("{e}"));
+    // ... and refused where its arguments read state the arm owns.
+    assert_eq!(
+        gated.matches("  resource s = s(k)").count(),
+        1,
+        "the seed's anchor"
+    );
+    let framed = gated.replace("  resource s = s(k)", "  state q = k\n  resource s = s(q)");
+    let e = contract::compile(&framed).unwrap_err();
+    assert_eq!(e.id, "syntax-child-request-state", "{e}");
 }
 
+/// A host's source has one answer for the app: a child may not ask it.
 #[test]
-fn a_childs_mutation_is_named_with_its_prefix_and_not_gated() {
-    let src = "component A\n  view\n    Composer()\ncomponent Composer\n  mutation sent as shape string\n  view\n    text \"x\"\n";
+fn a_child_may_not_own_a_host_source() {
+    let src = "shape Account\n  state: string\ncomponent A\n  view\n    Row()\ncomponent Row\n  resource account = exactAccount() as shape Account\n  view\n    text account.state\n";
     let e = contract::compile(src).unwrap_err();
-    assert_eq!(e.id, "type-child-resource");
+    assert_eq!(e.id, "type-child-resource", "{e}");
     assert!(
-        e.message.starts_with(
-            "only the root, the root file's first component (`A`), may declare a `resource`, `mutation`, or `task`; `Composer` is a child"
-        ),
+        e.message.starts_with("`exactAccount` is the host's"),
         "{}",
         e.message
     );
-    assert!(e.message.contains("(`composerSent`)"), "{}", e.message);
-    assert!(!e.message.contains("when nav.tab"), "{}", e.message);
+}
+
+/// A route's screen that asks a host's source is refused where it is used
+/// outside an outlet, though `routes` names it: each such use would own a
+/// row of the host's one answer.
+#[test]
+fn a_route_screen_owning_a_host_source_is_refused_outside_its_outlet() {
+    let app = |extra: &str| {
+        format!("shape Account\n  state: string\nroutes nav\n  home \"/\" Home\n  notfound Gone\ncomponent App\n  view\n    column\n      outlet\n{extra}component Home\n  resource account = exactAccount() as shape Account\n  view\n    text account.state\ncomponent Gone\n  view\n    text \"gone\"\n")
+    };
+    // In its outlet alone the use is a route's, not refused for placement.
+    let placed = "is used here outside a route's `outlet`";
+    if let Err(e) = contract::compile(&app("")) {
+        assert!(!e.message.contains(placed), "in its outlet: {e}");
+    }
+    let e = contract::compile(&app("      Home()\n")).unwrap_err();
+    assert_eq!(e.id, "type-child-resource", "{e}");
+    assert!(
+        e.message
+            .contains("`Home` is used here outside a route's `outlet`"),
+        "{}",
+        e.message
+    );
+}
+
+/// A view `match` arm, like a `for` row, has instances no root row can own
+/// yet: a component that owns a request is refused there by name, and
+/// compiles outside it.
+#[test]
+fn a_child_owning_a_request_in_a_view_match_arm_is_refused() {
+    let app = |body: &str| {
+        format!("shape S {{\n  id: string\n}}\nenum Mode {{\n  Idle\n  Busy\n}}\ncomponent App {{\n  state m: Mode = Mode.Idle\n  view {{\n    column {{\n{body}    }}\n  }}\n}}\ncomponent Row(k: string) {{\n  resource s = s(k) as shape S\n  view {{\n    text(s.id)\n  }}\n}}\n")
+    };
+    let plan = contract::compile(&app("      Row(k=\"a\")\n")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(plan.resources.len(), 1);
+    let arm = "      match m {\n        case Idle { Row(k=\"a\") }\n        case Busy { text(\"busy\") }\n      }\n";
+    let e = contract::compile(&app(arm)).unwrap_err();
+    assert_eq!(e.id, "syntax-child-request-place", "{e}");
+    assert!(e.message.contains("a `match` arm"), "{}", e.message);
+}
+
+/// A route's screen that owns a mutation is told what unmounts it, a route
+/// leaving the stack, not an `if`.
+#[test]
+fn a_route_screen_owning_a_mutation_is_told_its_route_unmounts_it() {
+    let src = "shape S\n  id: string\nroutes nav\n  home \"/\" Home\n  notfound Gone\ncomponent App\n  view\n    column\n      outlet\ncomponent Home\n  mutation m as shape S\n  action go\n    send m = s()\n  view\n    button press=go\n      text \"go\"\ncomponent Gone\n  view\n    text \"gone\"\n";
+    let e = contract::compile(src).unwrap_err();
+    assert_eq!(e.id, "syntax-child-request-place", "{e}");
+    assert!(e.message.contains("is a route's screen"), "{}", e.message);
+    assert!(!e.message.contains("`if`"), "{}", e.message);
 }
 
 #[test]

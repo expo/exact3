@@ -1358,6 +1358,14 @@ impl PlanBuilder {
         self.plan.resources[id.0 as usize].gate = range;
     }
 
+    /// A component-owned resource's gate and what mounts its instance (LLP
+    /// 1191 S4b): while `mounts` is false the instance is unmounted, and
+    /// the resource drops its value and every request in flight.
+    pub fn set_resource_mount(&mut self, id: ResourcesId, gate: Code, mounts: Code) {
+        let range = self.args(&[gate, mounts]);
+        self.plan.resources[id.0 as usize].gate = range;
+    }
+
     /// Replace an action's body.
     pub fn set_action_body(&mut self, id: ActionsId, body: Code) {
         self.plan.actions[id.0 as usize].body = body;

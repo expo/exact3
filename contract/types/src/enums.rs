@@ -6,7 +6,7 @@ pub(super) fn contains(ty: &Ty) -> bool {
     match ty {
         Ty::Enum(_) => true,
         Ty::Option(t) | Ty::List(t) | Ty::BoundedList(t, _) => contains(t),
-        Ty::Action(params) => params.iter().any(contains),
+        Ty::Action(params) => params.as_deref().unwrap_or(&[]).iter().any(contains),
         _ => false,
     }
 }

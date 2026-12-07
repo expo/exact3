@@ -1,0 +1,569 @@
+//! Hostless unit and W1 seeded failure tests for `hybrid_verify` (`LLP 1224.000` D3).
+
+use crate::hybrid_verify::{
+    check_cleartext, check_platform_needed, map_world_crate, no_naga_symbols, no_wgsl_payload,
+    normalize_package, resolve_expectations, verify_hybrid_with, HybridExpectation, HybridTools,
+    HybridVerifyOptions,
+};
+use crate::tests::elf;
+use crate::{Result, PAGE, TARGET_SDK};
+use std::path::Path;
+
+struct MockTools {
+    badge: String,
+    tree: String,
+    android_needed: String,
+    surface_needed: String,
+    android_symbols: String,
+    surface_symbols: String,
+    inspect_err: Option<String>,
+    shader_err: Option<String>,
+}
+
+impl MockTools {
+    fn plain(package: &str, cleartext: bool) -> Self {
+        Self::new(package, 29, cleartext, false)
+    }
+
+    fn world(package: &str, cleartext: bool) -> Self {
+        Self::new(package, 33, cleartext, false)
+    }
+
+    fn new(package: &str, min_sdk: u32, cleartext: bool, debuggable: bool) -> Self {
+        let mut badge = format!(
+            "package: name='{package}' versionCode='1'\nminSdkVersion:'{min_sdk}'\ntargetSdkVersion:'{TARGET_SDK}'\nlaunchable-activity: name='exact.android.ExactActivity'\n"
+        );
+        if debuggable {
+            badge.push_str("application-debuggable\n");
+        }
+        let clear = if cleartext {
+            "        A: http://schemas.android.com/apk/res/android:usesCleartextTraffic(0x010104ec)=true\n"
+        } else {
+            ""
+        };
+        let tree = format!(
+            "N: android=http://schemas.android.com/apk/res/android (line=1)\n  E: manifest (line=1)\n      E: application (line=2)\n        A: http://schemas.android.com/apk/res/android:extractNativeLibs(0x010104ea)=false\n{clear}"
+        );
+        Self {
+            badge,
+            tree,
+            android_needed: " 0x0000000000000001 (NEEDED) Shared library: [libc.so]\n 0x0000000000000001 (NEEDED) Shared library: [libm.so]\n".into(),
+            surface_needed: " 0x0000000000000001 (NEEDED) Shared library: [libandroid.so]\n 0x0000000000000001 (NEEDED) Shared library: [libdl.so]\n 0x0000000000000001 (NEEDED) Shared library: [libc.so]\n".into(),
+            android_symbols: "0000000000001000 T Java_exact_android_Native_sessionCreate\n".into(),
+            surface_symbols: "0000000000001000 T JNI_OnLoad\n0000000000002000 t exact_game_core::development::delivery\n0000000000002100 t exact_game_core::development::reserved\n".into(),
+            inspect_err: None,
+            shader_err: None,
+        }
+    }
+}
+
+impl HybridTools for MockTools {
+    fn inspect(&self) -> Result<(String, String)> {
+        if let Some(err) = &self.inspect_err {
+            return Err(err.clone());
+        }
+        Ok((self.badge.clone(), self.tree.clone()))
+    }
+
+    fn needed(&self, entry_name: &str, _library: &[u8]) -> Result<String> {
+        if entry_name.contains("surface") {
+            Ok(self.surface_needed.clone())
+        } else {
+            Ok(self.android_needed.clone())
+        }
+    }
+
+    fn unstripped_symbols(&self, label: &str, _path: &Path) -> Result<String> {
+        if label.contains("surface") {
+            Ok(self.surface_symbols.clone())
+        } else {
+            Ok(self.android_symbols.clone())
+        }
+    }
+
+    fn verify_shader_bundle(&self, _world: &str, _entry_name: &str, _bytes: &[u8]) -> Result<()> {
+        if let Some(err) = &self.shader_err {
+            return Err(err.clone());
+        }
+        Ok(())
+    }
+}
+
+fn minimal_dex(class_descriptor: &str) -> Vec<u8> {
+    let mut dex = vec![0u8; 256];
+    dex[..8].copy_from_slice(b"dex\n039\0");
+    // string_ids: 1 entry at 0x70
+    dex[0x38..0x3c].copy_from_slice(&1u32.to_le_bytes());
+    dex[0x3c..0x40].copy_from_slice(&0x70u32.to_le_bytes());
+    // type_ids: 1 entry at 0x74 pointing to string 0
+    dex[0x40..0x44].copy_from_slice(&1u32.to_le_bytes());
+    dex[0x44..0x48].copy_from_slice(&0x74u32.to_le_bytes());
+    // class_defs: 1 entry at 0x80 (32 bytes) with class_idx = 0
+    dex[0x60..0x64].copy_from_slice(&1u32.to_le_bytes());
+    dex[0x64..0x68].copy_from_slice(&0x80u32.to_le_bytes());
+    // string_data at 0xa0
+    dex[0x70..0x74].copy_from_slice(&0xa0u32.to_le_bytes());
+    dex[0x74..0x78].copy_from_slice(&0u32.to_le_bytes());
+    let mut at = 0xa0;
+    dex[at] = class_descriptor.len() as u8;
+    at += 1;
+    dex[at..at + class_descriptor.len()].copy_from_slice(class_descriptor.as_bytes());
+    dex[at + class_descriptor.len()] = 0;
+    dex
+}
+
+fn valid_shader_bundle() -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(b"EXGSKEY1");
+    out.extend_from_slice(&1u32.to_le_bytes()); // 1 row
+    out.extend_from_slice(&4u32.to_le_bytes()); // name len
+    out.extend_from_slice(b"main");
+    out.extend_from_slice(&0u32.to_le_bytes()); // 0 extra words
+    out.extend_from_slice(&[0u8; 40]); // 40-byte key digest/meta
+    out.extend_from_slice(b"EXVKMNF1");
+    out.extend_from_slice(&3u64.to_le_bytes()); // abi len
+    out.extend_from_slice(b"vk1");
+    out.extend_from_slice(&1u64.to_le_bytes()); // 1 entry
+    out.extend_from_slice(&0x0723_0203u32.to_le_bytes()); // payload
+    out
+}
+
+fn build_zip(entries: &[(&str, &[u8], u16)], signed: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut records = Vec::new();
+    for &(name, data, method) in entries {
+        let offset = out.len() as u32;
+        out.extend_from_slice(b"PK\x03\x04");
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&method.to_le_bytes());
+        out.extend_from_slice(&[0u8; 8]);
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+
+        let mut central = Vec::new();
+        central.extend_from_slice(b"PK\x01\x02");
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&method.to_le_bytes());
+        central.extend_from_slice(&[0u8; 8]);
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+        records.push(central);
+    }
+    if signed {
+        let block_size = 32u64;
+        out.extend_from_slice(&block_size.to_le_bytes());
+        out.extend_from_slice(&[0u8; 8]);
+        out.extend_from_slice(&block_size.to_le_bytes());
+        out.extend_from_slice(b"APK Sig Block 42");
+    }
+    let cd_offset = out.len() as u32;
+    let cd_start = out.len();
+    for rec in &records {
+        out.extend_from_slice(rec);
+    }
+    let cd_size = (out.len() - cd_start) as u32;
+    out.extend_from_slice(b"PK\x05\x06\0\0\0\0");
+    out.extend_from_slice(&(records.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(records.len() as u16).to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn hybrid_verify_accepts_valid_five_entry_plain_apk_and_eight_entry_plant_life_apk() {
+    let so = elf(PAGE);
+    let dex_plain = minimal_dex("Lexact/android/ExactActivity;");
+    let plain_apk = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex_plain, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let opts = HybridVerifyOptions {
+        unstripped_android: Some("android.so".into()),
+        ..Default::default()
+    };
+    let exp = HybridExpectation {
+        package: "com.exact.hello".into(),
+        world: None,
+        min_sdk: 29,
+        allow_cleartext: false,
+    };
+    let sizes = verify_hybrid_with(
+        &plain_apk,
+        &opts,
+        &exp,
+        &MockTools::plain("com.exact.hello", false),
+    )
+    .expect("valid 5-entry plain hybrid APK must pass");
+    assert_eq!(sizes.surface_library, 0);
+    assert_eq!(sizes.shaders, 0);
+    assert_eq!(sizes.android_library, so.len() as u64);
+
+    let dex_world = minimal_dex("Ldev/exact/shell/ExactWorldSurface;");
+    let bundle = valid_shader_bundle();
+    let world_apk = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex_world, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/world.name", b"plant-life", 0),
+            ("assets/plant-life.shaders", &bundle, 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+            ("lib/arm64-v8a/libexact_surface.so", &so, 0),
+        ],
+        true,
+    );
+    let opts_world = HybridVerifyOptions {
+        unstripped_android: Some("android.so".into()),
+        unstripped_surface: Some("surface.so".into()),
+        ..Default::default()
+    };
+    let exp_world = HybridExpectation {
+        package: "org.exact3.plant_life".into(),
+        world: Some("plant-life".into()),
+        min_sdk: 33,
+        allow_cleartext: false,
+    };
+    let sizes_w = verify_hybrid_with(
+        &world_apk,
+        &opts_world,
+        &exp_world,
+        &MockTools::world("org.exact3.plant_life", false),
+    )
+    .expect("valid 8-entry plant-life APK must pass");
+    assert_eq!(sizes_w.surface_library, so.len() as u64);
+    assert_eq!(sizes_w.shaders, bundle.len() as u64);
+}
+
+#[test]
+fn hybrid_verify_app_json_normalizes_hyphens_and_respects_package_override() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.exact3.plant-life","name":"Plant Life"},"worlds":{"world":"exact-game-plant-life"}}"#,
+    )
+    .unwrap();
+    let exp = resolve_expectations(&HybridVerifyOptions {
+        app_dir: Some(dir.path().to_path_buf()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(exp.package, "org.exact3.plant_life");
+    assert_eq!(exp.world.as_deref(), Some("plant-life"));
+    assert_eq!(exp.min_sdk, 33);
+
+    // Explicit --package overrides package only, preserving app.json world detection.
+    let exp_override = resolve_expectations(&HybridVerifyOptions {
+        app_dir: Some(dir.path().to_path_buf()),
+        package_override: Some("com.custom.plant-demo".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(exp_override.package, "com.custom.plant_demo");
+    assert_eq!(exp_override.world.as_deref(), Some("plant-life"));
+
+    assert_eq!(
+        normalize_package("org.exact3.plant-life").unwrap(),
+        "org.exact3.plant_life"
+    );
+    assert_eq!(
+        map_world_crate("exact-game-drift").unwrap().as_deref(),
+        Some("drift")
+    );
+    assert!(map_world_crate("exact-game-unknown").is_err());
+}
+
+#[test]
+fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
+    let so = elf(PAGE);
+    let bad_align_so = elf(4096);
+    let mut wgsl_so = elf(PAGE);
+    wgsl_so.extend_from_slice(b"@vertex fn vs_main() {}");
+    let dex_plain = minimal_dex("Lexact/android/ExactActivity;");
+    let dex_world = minimal_dex("Ldev/exact/shell/ExactWorldSurface;");
+    let bundle = valid_shader_bundle();
+
+    let plain_exp = HybridExpectation {
+        package: "com.exact.hello".into(),
+        world: None,
+        min_sdk: 29,
+        allow_cleartext: false,
+    };
+    let world_exp = HybridExpectation {
+        package: "org.exact3.plant_life".into(),
+        world: Some("plant-life".into()),
+        min_sdk: 33,
+        allow_cleartext: false,
+    };
+
+    // 1. Compressed .so (method 8) refused.
+    let compressed = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex_plain, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 8),
+        ],
+        true,
+    );
+    assert!(verify_hybrid_with(
+        &compressed,
+        &HybridVerifyOptions::default(),
+        &plain_exp,
+        &MockTools::plain("com.exact.hello", false)
+    )
+    .is_err());
+
+    // 2. 4 KiB PT_LOAD alignment refused.
+    let unaligned = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex_plain, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("lib/arm64-v8a/libexact_android.so", &bad_align_so, 0),
+        ],
+        true,
+    );
+    assert!(verify_hybrid_with(
+        &unaligned,
+        &HybridVerifyOptions::default(),
+        &plain_exp,
+        &MockTools::plain("com.exact.hello", false)
+    )
+    .is_err());
+
+    // 3. Leaked libexact_surface.so in non-world APK refused (P9).
+    let leaked_so = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex_plain, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+            ("lib/arm64-v8a/libexact_surface.so", &so, 0),
+        ],
+        true,
+    );
+    assert!(verify_hybrid_with(
+        &leaked_so,
+        &HybridVerifyOptions::default(),
+        &plain_exp,
+        &MockTools::plain("com.exact.hello", false)
+    )
+    .is_err());
+
+    // 4. Leaked ExactWorldSurface class in non-world DEX refused (P9).
+    let leaked_dex = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex_world, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    assert!(verify_hybrid_with(
+        &leaked_dex,
+        &HybridVerifyOptions::default(),
+        &plain_exp,
+        &MockTools::plain("com.exact.hello", false)
+    )
+    .is_err());
+
+    // 5. Stripped WGSL payload in libexact_surface.so refused.
+    let wgsl_apk = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex_world, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/world.name", b"plant-life", 0),
+            ("assets/plant-life.shaders", &bundle, 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+            ("lib/arm64-v8a/libexact_surface.so", &wgsl_so, 0),
+        ],
+        true,
+    );
+    assert!(verify_hybrid_with(
+        &wgsl_apk,
+        &HybridVerifyOptions::default(),
+        &world_exp,
+        &MockTools::world("org.exact3.plant_life", false)
+    )
+    .is_err());
+    assert!(no_wgsl_payload(&wgsl_so).is_err());
+
+    // 6. Pre-strip naga::, 4naga (mangled), libnaga, and empty symbol tables refused.
+    assert!(no_naga_symbols("000 T naga::front::wgsl::parse_str\n").is_err());
+    assert!(no_naga_symbols("000 T _ZN4naga5front4wgsl9parse_str17h1234E\n").is_err());
+    assert!(no_naga_symbols("000 T libnaga_entry\n").is_err());
+    assert!(no_naga_symbols("").is_err());
+
+    // 7. Non-platform NEEDED library refused.
+    assert!(check_platform_needed(
+        "libexact_android.so",
+        "0x1 (NEEDED) Shared library: [libc++_shared.so]\n"
+    )
+    .is_err());
+
+    // 8. Default cleartext traffic refused unless allow_cleartext is true.
+    let clear_tools = MockTools::plain("com.exact.hello", true);
+    let valid_plain = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex_plain, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    assert!(verify_hybrid_with(
+        &valid_plain,
+        &HybridVerifyOptions::default(),
+        &plain_exp,
+        &clear_tools
+    )
+    .is_err());
+    let mut allow_exp = plain_exp.clone();
+    allow_exp.allow_cleartext = true;
+    assert!(verify_hybrid_with(
+        &valid_plain,
+        &HybridVerifyOptions::default(),
+        &allow_exp,
+        &clear_tools
+    )
+    .is_ok());
+    assert!(check_cleartext(&clear_tools.tree, false).is_err());
+
+    // 9. Corrupt cryptographic signature refused even behind valid ZIP signature block framing.
+    let mut bad_sig_tools = MockTools::plain("com.exact.hello", false);
+    bad_sig_tools.inspect_err = Some("apksigner verify failed: digest mismatch".into());
+    assert!(verify_hybrid_with(
+        &valid_plain,
+        &HybridVerifyOptions::default(),
+        &plain_exp,
+        &bad_sig_tools
+    )
+    .is_err());
+
+    // 10. Corrupt SPIR-V payload behind valid EXGSKEY1/EXVKMNF1 framing refused.
+    let valid_world = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex_world, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/world.name", b"plant-life", 0),
+            ("assets/plant-life.shaders", &bundle, 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+            ("lib/arm64-v8a/libexact_surface.so", &so, 0),
+        ],
+        true,
+    );
+    let mut bad_spv_tools = MockTools::world("org.exact3.plant_life", false);
+    bad_spv_tools.shader_err = Some("spirv-val rejected corrupt module".into());
+    assert!(verify_hybrid_with(
+        &valid_world,
+        &HybridVerifyOptions::default(),
+        &world_exp,
+        &bad_spv_tools
+    )
+    .is_err());
+
+    // 10b. Compressed classes.dex refused (must be stored uncompressed).
+    let deflated_dex_apk = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex_plain, 8),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &deflated_dex_apk,
+        &HybridVerifyOptions::default(),
+        &plain_exp,
+        &MockTools::plain("com.exact.hello", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("stored uncompressed"), "unexpected: {err}");
+
+    // 10c. Compressed shader bundle refused (must be stored uncompressed).
+    let deflated_shader_apk = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex_world, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/world.name", b"plant-life", 0),
+            ("assets/plant-life.shaders", &bundle, 8),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+            ("lib/arm64-v8a/libexact_surface.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &deflated_shader_apk,
+        &HybridVerifyOptions::default(),
+        &world_exp,
+        &MockTools::world("org.exact3.plant_life", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("stored uncompressed"), "unexpected: {err}");
+
+    // 10d. Surface development-only command symbol refused (only delivery guards allowed).
+    let mut bad_dev_surface = MockTools::world("org.exact3.plant_life", false);
+    bad_dev_surface
+        .surface_symbols
+        .push_str("0000000000003000 t exact_game_core::development::event\n");
+    assert!(verify_hybrid_with(
+        &valid_world,
+        &HybridVerifyOptions {
+            unstripped_android: Some("a.so".into()),
+            unstripped_surface: Some("s.so".into()),
+            ..Default::default()
+        },
+        &world_exp,
+        &bad_dev_surface
+    )
+    .is_err());
+
+    // 11. Debuggable manifest refused.
+    let debug_tools = MockTools::new("com.exact.hello", 29, false, true);
+    assert!(verify_hybrid_with(
+        &valid_plain,
+        &HybridVerifyOptions::default(),
+        &plain_exp,
+        &debug_tools
+    )
+    .is_err());
+}

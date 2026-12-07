@@ -1,7 +1,7 @@
 # Exact SDUI Showcase (`apps/sdui-demo`)
 
 Cross-platform demo app exercising **LLP 1210.000** (FirstParty `X3RS` + Sandboxed `X3WD`) and
-**LLP 1020** (Tier 2b Hardened WebView / iframe sandbox) across **Web**, **iOS**, and **Android**.
+**LLP 1020** (Tier 2b Hardened WebView / iframe sandbox) across **Web**, **iOS**, **Android**, and **TUI**.
 
 ## What it demonstrates
 
@@ -57,4 +57,12 @@ exact --static-web build apps/sdui-demo --out dist
 2. Build `libsdui_android.so` + signed `SduiDemo.apk`, forward port `8787`, and launch:
    ```sh
    apps/sdui-demo/android/run-android.sh
+   ```
+
+## Run in Terminal (TUI)
+
+1. Start the server: `cargo run -p exact-sdui-server --example sdui_demo_server`
+2. Launch the pure-Rust SDUI terminal client (`exact-sdui-tui`):
+   ```sh
+   cargo run -p exact-sdui-tui --example sdui_demo_tui
    ```

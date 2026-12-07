@@ -107,13 +107,24 @@ fn parse_records(path: &str, bytes: &[u8]) -> Result<Records, Box<Diagnostic>> {
     Ok(Records { records, producer })
 }
 
-/// Reads the records file, or refuses the run with the reason.
+/// Reads the records file (or stdin when `path == "-"`), or refuses the run with the reason.
 fn read_records(request: &Request, path: &str) -> Result<Records, Box<Diagnostic>> {
-    let bytes = std::fs::read(request.cwd.join(path)).map_err(|e| {
-        let (line, at) = super::target_at(request);
-        let d = malformed(path, format!("cannot read `{path}`"), Some(line.token(at)));
-        Box::new(d.actual(file::io_detail(&e)))
-    })?;
+    let bytes = if path == "-" {
+        use std::io::Read as _;
+        let mut buf = Vec::new();
+        std::io::stdin().read_to_end(&mut buf).map_err(|e| {
+            let (line, at) = super::target_at(request);
+            let d = malformed(path, "cannot read stdin".into(), Some(line.token(at)));
+            Box::new(d.actual(file::io_detail(&e)))
+        })?;
+        buf
+    } else {
+        std::fs::read(request.cwd.join(path)).map_err(|e| {
+            let (line, at) = super::target_at(request);
+            let d = malformed(path, format!("cannot read `{path}`"), Some(line.token(at)));
+            Box::new(d.actual(file::io_detail(&e)))
+        })?
+    };
     parse_records(path, &bytes)
 }
 

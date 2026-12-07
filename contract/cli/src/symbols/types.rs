@@ -123,6 +123,7 @@ impl<'a> Resolver<'a> {
     pub(super) fn typescript(&mut self, ty: &Ty, names: Option<&[Param]>) -> Option<String> {
         self.printed(|table, named| match ty {
             Ty::Action(params) => {
+                let params = params.as_ref()?;
                 let names = names?;
                 let types = (params.iter())
                     .map(|p| inline(table, p, named))

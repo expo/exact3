@@ -14,11 +14,13 @@ crate-type = ["cdylib"]
 # Development builds that also read each tick select `readings`.
 [features]
 readings = ["exact-game-android/readings"]
+plant-life = ["dep:exact-game-plant-life"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 exact-android-shell = { path = "../../../android/shell" }
 exact-game-android = { path = ".." }
 exact-game-drift.workspace = true
 exact-game-greybox = { path = "../../fixtures/greybox" }
+exact-game-plant-life = { path = "../../fixtures/plant-life", optional = true }
 exact-gpu-vulkan = { path = "../../../gpu/vulkan", features = ["frame-pacing"] }
 libc = "0.2"

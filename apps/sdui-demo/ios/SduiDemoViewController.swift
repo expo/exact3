@@ -280,6 +280,11 @@ public final class SduiDemoViewController: UIViewController {
 
   deinit {
     pushClient?.stop()
+    if let bridge {
+      _ = bridge.unmountArena(arenaId: 1)
+      _ = bridge.unmountArena(arenaId: 2)
+      _ = bridge.unmountArena(arenaId: 3)
+    }
   }
 
   public override func viewDidLoad() {
@@ -452,6 +457,8 @@ public final class SduiDemoViewController: UIViewController {
   private func loadRemoteFeed(section: String) {
     pushClient?.stop()
     statusLabel.text = "Streaming FirstParty X3RS (\(section))..."
+    self.streamId += 1
+    let reqStreamId = self.streamId
     var comps = URLComponents(
       url: baseURL.appendingPathComponent("api/screen"),
       resolvingAgainstBaseURL: false
@@ -462,8 +469,7 @@ public final class SduiDemoViewController: UIViewController {
     fetchBinary(req) { [weak self] data in
       guard let self, let bridge = self.bridge, let tree = self.remoteTreeView else { return }
       guard self.currentSection == section, self.tabs.selectedSegmentIndex == 0 else { return }
-      self.streamId += 1
-      let rc = bridge.deliverRemoteStream(arenaId: 1, streamId: self.streamId, stream: data)
+      let rc = bridge.deliverRemoteStream(arenaId: 1, streamId: reqStreamId, stream: data)
       self.statusLabel.text = "X3RS stream delivered (\(data.count) B, rc=\(rc)); push live"
       tree.refreshFromBridge()
       self.pushClient?.start(section: section)
@@ -472,30 +478,40 @@ public final class SduiDemoViewController: UIViewController {
 
   private func triggerServerAction(_ name: String, button: UIButton) {
     button.isEnabled = false
+    let reqSection = currentSection
+    self.streamId += 1
+    let reqStreamId = self.streamId
     var comps = URLComponents(
       url: baseURL.appendingPathComponent("api/action"),
       resolvingAgainstBaseURL: false
     )!
     comps.queryItems = [
       URLQueryItem(name: "name", value: name),
-      URLQueryItem(name: "section", value: currentSection),
+      URLQueryItem(name: "section", value: reqSection),
     ]
     var req = URLRequest(url: comps.url!)
     req.httpMethod = "POST"
     req.setValue("application/vnd.exact.x3rs+stream", forHTTPHeaderField: "Accept")
-    if let skel = remoteTreeView?.skeletonId, !skel.isEmpty {
-      req.setValue(skel, forHTTPHeaderField: "X-Exact-Skeleton-Id")
+    if let bridge {
+      let (curRc, cur) = bridge.remoteResumeCursor(arenaId: 1)
+      if curRc == ExactSduiSessionBridge.ok, cur.hasSkeleton {
+        if cur.epoch != 0 {
+          req.setValue(String(cur.epoch), forHTTPHeaderField: "X-Exact-Push-Epoch")
+        }
+        req.setValue(String(cur.skeletonId), forHTTPHeaderField: "X-Exact-Skeleton-Id")
+        req.setValue(String(cur.lastSeq), forHTTPHeaderField: "X-Exact-Last-Seq")
+      } else if let skel = remoteTreeView?.skeletonId, !skel.isEmpty {
+        req.setValue(skel, forHTTPHeaderField: "X-Exact-Skeleton-Id")
+      }
     }
     fetchBinary(req) { [weak self, weak button] data in
       defer { button?.isEnabled = true }
       guard let self, let bridge = self.bridge, let tree = self.remoteTreeView else { return }
-      self.streamId += 1
-      let rc = bridge.deliverRemoteStream(arenaId: 1, streamId: self.streamId, stream: data)
+      guard self.tabs.selectedSegmentIndex == 0, self.currentSection == reqSection else { return }
+      let rc = bridge.deliverRemoteStream(arenaId: 1, streamId: reqStreamId, stream: data)
       self.statusLabel.text = "Server Action '\(name)' -> X3RS stream (\(data.count) B, rc=\(rc))"
       tree.refreshFromBridge()
-      if self.tabs.selectedSegmentIndex == 0 {
-        self.pushClient?.start(section: self.currentSection)
-      }
+      self.pushClient?.start(section: reqSection)
     }
   }
 
@@ -504,14 +520,16 @@ public final class SduiDemoViewController: UIViewController {
     statusLabel.text = "Fetching Sandboxed X3WD Mortgage + Quiz frames..."
     let req1 = URLRequest(url: baseURL.appendingPathComponent("api/widget/mortgage"))
     fetchBinary(req1) { [weak self] mortgageData in
-      guard let self, let bridge = self.bridge else { return }
+      guard let self, let bridge = self.bridge, self.tabs.selectedSegmentIndex == 1 else { return }
       let rc1 = bridge.mountSandboxedWidget(
         arenaId: 2, messageId: 1, widgetHash: 0x1210, frame: mortgageData,
         fallback: "Mortgage unavailable"
       )
       let req2 = URLRequest(url: self.baseURL.appendingPathComponent("api/widget/quiz"))
       self.fetchBinary(req2) { [weak self] quizData in
-        guard let self, let bridge = self.bridge else { return }
+        guard let self, let bridge = self.bridge, self.tabs.selectedSegmentIndex == 1 else {
+          return
+        }
         let rc2 = bridge.mountSandboxedWidget(
           arenaId: 3, messageId: 2, widgetHash: 0x1211, frame: quizData,
           fallback: "Quiz unavailable"
@@ -520,12 +538,14 @@ public final class SduiDemoViewController: UIViewController {
           "X3WD mounted via ExactSduiTreeView: Mortgage (\(mortgageData.count) B, rc=\(rc1)) + Quiz (\(quizData.count) B, rc=\(rc2))"
         self.clearContent()
         if let mortgageTree = self.mortgageTreeView {
+          mortgageTree.removeFromSuperview()
           let card = self.makeCard(title: "Mortgage Calculator + 120 Hz Chart (Server-Driven X3WD)")
           card.addArrangedSubview(mortgageTree)
           self.contentStack.addArrangedSubview(card)
           mortgageTree.refreshFromBridge()
         }
         if let quizTree = self.quizTreeView {
+          quizTree.removeFromSuperview()
           let card = self.makeCard(title: "Interactive SDUI Quiz (Server-Driven X3WD)")
           card.addArrangedSubview(quizTree)
           self.contentStack.addArrangedSubview(card)

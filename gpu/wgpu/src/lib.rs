@@ -111,6 +111,8 @@ pub struct WgpuDevice {
     windows: BTreeMap<SurfaceId, window::Window>,
     #[cfg(not(target_arch = "wasm32"))]
     window_colors: BTreeMap<SurfaceId, window::WindowColor>,
+    #[cfg(not(target_arch = "wasm32"))]
+    window_latencies: BTreeMap<SurfaceId, u32>,
     #[cfg(all(test, not(target_arch = "wasm32")))]
     test_windows: std::collections::BTreeSet<SurfaceId>,
     #[cfg(debug_assertions)]
@@ -229,6 +231,8 @@ impl WgpuDevice {
             windows: BTreeMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             window_colors: BTreeMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            window_latencies: BTreeMap::new(),
             #[cfg(all(test, not(target_arch = "wasm32")))]
             test_windows: std::collections::BTreeSet::new(),
             #[cfg(debug_assertions)]

@@ -158,14 +158,33 @@ fn push_json_escaped(out: &mut String, s: &str) {
     out.push('"');
 }
 
-/// Format a finite `f64` matching JS `JSON.stringify` for integer-valued floats (`|v| < 1e15`)
-/// and shortest decimal representation for finite fractional numbers; non-finite maps to `null`.
+/// Format a finite `f64` matching ECMAScript `JSON.stringify` (`Number::toString`) across the
+/// full finite range — scientific notation for `0 < |v| < 1e-6` or `|v| >= 1e21` (with explicit
+/// `+` on positive exponents like `1e+21`) and shortest decimal otherwise; non-finite maps to `null`.
 pub fn format_canonical_json_number(n: f64) -> String {
     let v = canonical_f64(n);
     if !v.is_finite() {
         return String::from("null");
     }
-    if libm::fabs(v) < 1e15 && libm::trunc(v) == v {
+    let abs = libm::fabs(v);
+    if abs == 0.0 {
+        return String::from("0");
+    }
+    if abs < 1e-6 || abs >= 1e21 {
+        let raw = format!("{v:e}");
+        if let Some(pos) = raw.find('e') {
+            let exp = &raw[pos + 1..];
+            if !exp.starts_with('-') && !exp.starts_with('+') {
+                let mut out = String::with_capacity(raw.len() + 1);
+                out.push_str(&raw[..=pos]);
+                out.push('+');
+                out.push_str(exp);
+                return out;
+            }
+        }
+        return raw;
+    }
+    if abs < 1e15 && libm::trunc(v) == v {
         return format!("{}", v as i64);
     }
     v.to_string()

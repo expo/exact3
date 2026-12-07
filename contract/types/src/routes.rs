@@ -1307,6 +1307,22 @@ pub fn query_calls(file: &File) -> Vec<&Expr> {
                     statements(&some.1, roots);
                     statements(none, roots);
                 }
+                Stmt::MatchArms {
+                    subject,
+                    outcome,
+                    arms,
+                    ..
+                } => {
+                    roots.push(subject);
+                    if let Some(o) = outcome {
+                        if let Some(g) = &o.gate {
+                            roots.push(g);
+                        }
+                    }
+                    for arm in arms {
+                        statements(&arm.body, roots);
+                    }
+                }
                 Stmt::Call { args, body, .. } => {
                     roots.extend(args);
                     statements(body, roots);
@@ -1374,7 +1390,6 @@ pub fn query_calls(file: &File) -> Vec<&Expr> {
 #[cfg(test)]
 mod query_tests {
     use super::*;
-    use std::collections::BTreeSet;
     #[test]
     fn app_corpus_and_reference_query_names_are_literals() {
         fn collect(path: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {

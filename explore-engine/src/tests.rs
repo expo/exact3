@@ -750,20 +750,26 @@ component Child
         "device facts open no app-source call"
     );
 
+    // A child's own requests are a row for each use (LLP 1172.013 E9); its
+    // task is refused.
     for (viewport, declaration) in [
         ("load", ""),
         ("exactViewport", "  mutation sent as shape string\n"),
-        (
-            "exactViewport",
-            "  task wake mount\n    after(1, step)\n  action step\n    focus(id)\n",
-        ),
     ] {
         let file = parse(&source(viewport, declaration)).unwrap();
-        let error = contract_types::check(&file, contract_lower::tags::style)
-            .err()
-            .expect("child work must be refused");
-        assert_eq!(error.id, "type-child-resource", "{error:?}");
+        let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+        let root = &checked.expanded.root;
+        let rows = (root.resources.iter().map(|r| &r.name))
+            .chain(root.mutations.iter().map(|m| &m.name))
+            .filter(|name| name.contains('#'));
+        assert_eq!(rows.count(), 2, "one row for each use");
     }
+    let task = "  task wake mount\n    after(1, step)\n  action step\n    focus(id)\n";
+    let file = parse(&source("exactViewport", task)).unwrap();
+    let error = contract_types::check(&file, contract_lower::tags::style)
+        .err()
+        .expect("a child's task must be refused");
+    assert_eq!(error.id, "type-child-resource", "{error:?}");
 }
 
 /// The Subscription fixture's stream is the root's `primary` request. The

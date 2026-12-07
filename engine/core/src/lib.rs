@@ -680,6 +680,9 @@ impl Turn<'_> {
     pub fn read(&self, id: SlotId) -> Option<TextNode> {
         self.session.scene.reader.get(id)
     }
+    pub(crate) fn is_slot_published(&self, id: SlotId) -> bool {
+        self.session.scene.visible(id)
+    }
     pub fn pending_status(&self) -> Option<TurnRecord> {
         self.pending_statuses().last().copied()
     }

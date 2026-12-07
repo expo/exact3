@@ -1,11 +1,14 @@
-//! An indent-aware lexer.
+//! An indent-aware lexer backed by [`crate::lex_raw`] (`LLP 1223.000` D1, `P11`).
 //!
 //! Lines become `Newline`; a deeper indent emits `Indent`, a shallower one
 //! emits as many `Dedent`s as levels closed. Blank lines and `//` comments
-//! are skipped. Inside brackets, newlines and indentation are ignored, so a
-//! call may span lines. Template strings are lexed whole (backtick to
-//! backtick); the parser re-lexes their `${…}` parts.
+//! are skipped. Inside `(...)` and `[...]`, newlines and indentation are
+//! ignored. Inside `{...}` (when not inside `(...)`/`[...]`), `Indent`/`Dedent`
+//! are suppressed while `Newline` is preserved so braced blocks are
+//! indent-insensitive and terminate statements cleanly on line breaks.
 
+use crate::grammar_table::{is_top_level_keyword, OPERATORS};
+use crate::lex_raw::{scan_raw, split_unit_number, RawKind, RawToken};
 use crate::Span;
 
 /// A token kind.
@@ -15,6 +18,8 @@ pub enum TokenKind {
     Ident(String),
     /// A number literal.
     Number(f64),
+    /// A number literal directly followed by a known physical unit (`14px`, `300ms`).
+    Unit(f64, &'static str),
     /// A `"…"` string literal, unescaped.
     Str(String),
     /// A `` `…` `` template, raw (escapes preserved for the parser).
@@ -38,6 +43,8 @@ pub struct Token {
     pub kind: TokenKind,
     /// Where.
     pub span: Span,
+    /// Index into the source [`RawToken`] stream for non-synthetic tokens.
+    pub(crate) raw_idx: Option<u32>,
 }
 
 /// A lexing failure.
@@ -51,10 +58,12 @@ pub struct LexError {
     pub span: Span,
 }
 
-const PUNCT: &[&str] = &[
-    "==", "!=", "<=", ">=", "&&", "||", "=>", "->", "..", "(", ")", "{", "}", "[", "]", ",", ":",
-    ";", "?", ".", "=", "+", "-", "*", "/", "%", "<", ">", "!", "&", "|", "@",
-];
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Delim {
+    Paren,
+    Bracket,
+    Brace,
+}
 
 /// Tokenizes one source text.
 pub struct Lexer;
@@ -79,6 +88,16 @@ impl Lexer {
         }
     }
 
+    /// Tokenize `src`, returning both the parser tokens and the underlying lossless raw tokens.
+    pub(crate) fn tokenize_with_raw(
+        src: &str,
+        origin: Span,
+    ) -> (Vec<Token>, Vec<RawToken>, Vec<LexError>) {
+        let raw = scan_raw(src);
+        let (tokens, errors) = Self::from_raw(src, &raw, origin);
+        (tokens, raw, errors)
+    }
+
     /// Whether the innermost open block holds only `name=` lines: an
     /// element's continued attributes, with no nested block of its own.
     fn attributes_only(out: &[Token]) -> bool {
@@ -101,72 +120,146 @@ impl Lexer {
                 })
     }
 
-    /// Tokens and every line's refusal. A refused line ends where it failed
-    /// (brackets it opened are closed), so the lines after it lex, and parse,
-    /// as they would without it.
+    /// Tokens and every line's refusal.
     pub(crate) fn tokenize_recovering(src: &str, origin: Span) -> (Vec<Token>, Vec<LexError>) {
-        let mut out = Vec::new();
+        let (tokens, _, errors) = Self::tokenize_with_raw(src, origin);
+        (tokens, errors)
+    }
+
+    fn from_raw(src: &str, raw: &[RawToken], origin: Span) -> (Vec<Token>, Vec<LexError>) {
+        let mut out = Vec::with_capacity(raw.len() / 2 + 8);
         let mut indents: Vec<usize> = vec![0];
-        let mut depth = 0usize; // bracket depth
+        let mut delims: Vec<Delim> = Vec::new();
         let mut errors = Vec::new();
-        let line = |out: &mut Vec<Token>,
-                    indents: &mut Vec<usize>,
-                    depth: &mut usize,
-                    i: usize,
-                    raw: &str|
-         -> Result<(), LexError> {
-            let line_no = origin.line + i as u32;
-            let mut first_col = if i == 0 { origin.col } else { 1 };
-            let raw = if i == 0 && origin.line == 1 && origin.col == 1 {
-                raw.strip_prefix('\u{feff}').map_or(raw, |rest| {
-                    // Spans still index the original source bytes.
-                    first_col += '\u{feff}'.len_utf8() as u32;
-                    rest
-                })
-            } else {
-                raw
-            };
-            let line = raw.trim_end();
-            let trimmed = line.trim_start();
-            if trimmed.is_empty() || trimmed.starts_with("//") {
-                return Ok(());
+
+        // Partition raw tokens into physical lines.
+        let mut line_start_idx = 0usize;
+        let mut physical_lines = 0u32;
+        while line_start_idx < raw.len() {
+            let mut line_end_idx = line_start_idx;
+            while line_end_idx < raw.len() && raw[line_end_idx].kind != RawKind::Newline {
+                line_end_idx += 1;
             }
-            let indent = line.len() - trimmed.len();
-            // A declaration keyword in the first column cannot continue an
-            // expression (it is never a value): a bracket left open above
-            // ends here, so what follows lexes as its own declaration.
-            let word = trimmed.split(|c: char| !c.is_ascii_alphanumeric()).next();
-            if *depth > 0
-                && indent == 0
-                && matches!(
-                    word,
-                    Some(
-                        "component"
-                            | "font"
-                            | "shape"
-                            | "style"
-                            | "decoration"
-                            | "atom"
-                            | "fn"
-                            | "test"
-                            | "always"
-                            | "after"
-                            | "never"
-                            | "api"
-                            | "assert"
-                            | "preview"
-                            | "app"
-                            | "enum"
-                            | "routes"
-                            | "source"
-                            | "use"
-                            | "collection"
-                            | "theme"
-                    )
-                )
-            {
-                *depth = 0;
-                // The open line ends just after its last token.
+            let slice = &raw[line_start_idx..line_end_idx];
+            let line_i = physical_lines;
+            physical_lines += 1;
+
+            let before = out.len();
+            if let Err(e) = Self::lex_line(
+                src,
+                slice,
+                line_start_idx,
+                origin,
+                line_i,
+                &mut out,
+                &mut indents,
+                &mut delims,
+            ) {
+                if out.len() > before {
+                    delims.clear();
+                    out.push(Token {
+                        kind: TokenKind::Newline,
+                        span: e.span,
+                        raw_idx: None,
+                    });
+                }
+                errors.push(e);
+                if errors.len() >= crate::parser::MAX_REFUSALS {
+                    break;
+                }
+            }
+
+            line_start_idx = if line_end_idx < raw.len() {
+                line_end_idx + 1
+            } else {
+                line_end_idx
+            };
+        }
+
+        let end = Span {
+            source_id: origin.source_id,
+            ..Span::point(origin.line + src.lines().count() as u32, 1)
+        };
+        while indents.len() > 1 {
+            indents.pop();
+            out.push(Token {
+                kind: TokenKind::Dedent,
+                span: end,
+                raw_idx: None,
+            });
+        }
+        out.push(Token {
+            kind: TokenKind::Eof,
+            span: end,
+            raw_idx: None,
+        });
+        (out, errors)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lex_line(
+        src: &str,
+        line_raw: &[RawToken],
+        base_idx: usize,
+        origin: Span,
+        line_i: u32,
+        out: &mut Vec<Token>,
+        indents: &mut Vec<usize>,
+        delims: &mut Vec<Delim>,
+    ) -> Result<(), LexError> {
+        let line_no = origin.line + line_i;
+        let col_offset = if line_i == 0 {
+            origin.col.saturating_sub(1)
+        } else {
+            0
+        };
+        let mut first_col = if line_i == 0 { origin.col } else { 1 };
+
+        // Strip leading BOM only at line 1, col 1; otherwise reject as unexpected char.
+        let mut start_tok = 0usize;
+        if line_i == 0 && line_raw.first().is_some_and(|t| t.kind == RawKind::Bom) {
+            if origin.line == 1 && origin.col == 1 {
+                first_col += '\u{feff}'.len_utf8() as u32;
+                start_tok = 1;
+            }
+        }
+
+        // Measure leading whitespace and find first code token.
+        let mut code_start = start_tok;
+        let mut indent_bytes = 0usize;
+        let mut has_tab = false;
+        while code_start < line_raw.len() && line_raw[code_start].kind == RawKind::Whitespace {
+            let ws = line_raw[code_start].text(src);
+            indent_bytes += ws.len();
+            if ws.contains('\t') {
+                has_tab = true;
+            }
+            code_start += 1;
+        }
+
+        // Blank or comment-only line.
+        if code_start >= line_raw.len() || line_raw[code_start].kind == RawKind::Comment {
+            return Ok(());
+        }
+
+        // Find last non-whitespace, non-comment token on this line for EOL span.
+        let mut code_end = line_raw.len();
+        while code_end > code_start
+            && matches!(
+                line_raw[code_end - 1].kind,
+                RawKind::Whitespace | RawKind::Comment
+            )
+        {
+            code_end -= 1;
+        }
+
+        let in_brace = delims.contains(&Delim::Brace);
+        // Column-0 recovery for unclosed `(` / `[`: never clobber an active `{ ... }` block.
+        if !delims.is_empty() && !in_brace && indent_bytes == 0 {
+            let first = line_raw[code_start];
+            let word = (first.kind == RawKind::Ident).then(|| first.text(src));
+            if word.is_some_and(is_top_level_keyword) {
+                delims.clear();
                 let span = out.last().map_or(
                     Span {
                         source_id: origin.source_id,
@@ -180,351 +273,290 @@ impl Lexer {
                 out.push(Token {
                     kind: TokenKind::Newline,
                     span,
+                    raw_idx: None,
                 });
             }
-            if *depth == 0 {
-                if line[..indent].contains('\t') {
-                    return Err(LexError {
-                        id: "syntax-tab-indent",
-                        message: "indent with spaces, not tabs".into(),
-                        span: Span {
-                            source_id: origin.source_id,
-                            ..Span::point(line_no, first_col)
-                        },
+        }
+
+        if delims.is_empty() {
+            let indent_span = Span {
+                source_id: origin.source_id,
+                ..Span::point(line_no, first_col)
+            };
+            if has_tab {
+                return Err(LexError {
+                    id: "syntax-tab-indent",
+                    message: "indent with spaces, not tabs".into(),
+                    span: indent_span,
+                });
+            }
+            let current = *indents.last().unwrap();
+            if indent_bytes > current {
+                indents.push(indent_bytes);
+                out.push(Token {
+                    kind: TokenKind::Indent,
+                    span: indent_span,
+                    raw_idx: None,
+                });
+            } else {
+                let mut popped = 0;
+                while indent_bytes < *indents.last().unwrap() {
+                    indents.pop();
+                    popped += 1;
+                    out.push(Token {
+                        kind: TokenKind::Dedent,
+                        span: indent_span,
+                        raw_idx: None,
                     });
                 }
-                let current = *indents.last().unwrap();
-                if indent > current {
-                    indents.push(indent);
-                    out.push(Token {
-                        kind: TokenKind::Indent,
-                        span: Span {
-                            source_id: origin.source_id,
-                            ..Span::point(line_no, first_col)
-                        },
+                if popped == 1
+                    && indent_bytes > *indents.last().unwrap()
+                    && Self::attributes_only(&out[..out.len() - 1])
+                {
+                    out.pop();
+                    indents.push(indent_bytes);
+                }
+                if indent_bytes != *indents.last().unwrap() {
+                    return Err(LexError {
+                        id: "syntax-bad-dedent",
+                        message: "indentation does not match any enclosing level".into(),
+                        span: indent_span,
                     });
-                } else {
-                    let mut popped = 0;
-                    while indent < *indents.last().unwrap() {
-                        indents.pop();
-                        popped += 1;
-                        out.push(Token {
-                            kind: TokenKind::Dedent,
-                            span: Span {
-                                source_id: origin.source_id,
-                                ..Span::point(line_no, first_col)
-                            },
-                        });
-                    }
-                    // An element's continued `name=` lines may sit deeper than
-                    // its children: the children then open the same block at
-                    // their own level, as if the attributes had been indented to it.
-                    if popped == 1
-                        && indent > *indents.last().unwrap()
-                        && Self::attributes_only(&out[..out.len() - 1])
-                    {
-                        out.pop();
-                        indents.push(indent);
-                    }
-                    if indent != *indents.last().unwrap() {
-                        return Err(LexError {
-                            id: "syntax-bad-dedent",
-                            message: "indentation does not match any enclosing level".into(),
-                            span: Span {
-                                source_id: origin.source_id,
-                                ..Span::point(line_no, first_col)
-                            },
-                        });
-                    }
                 }
             }
-            let bytes = trimmed.as_bytes();
-            let mut pos = 0usize;
-            let col_of = |pos: usize| Span {
-                source_id: origin.source_id,
-                ..Span::point(line_no, first_col + (indent + pos) as u32)
-            };
-            while pos < bytes.len() {
-                let c = bytes[pos] as char;
-                if c == ' ' {
-                    pos += 1;
-                    continue;
-                }
-                if trimmed[pos..].starts_with("//") {
-                    break;
-                }
-                let span = col_of(pos);
-                // A vendor-prefixed CSS name, as the Compat Standard spells
-                // some (`-webkit-text-stroke`, LLP 1077 D7), or one Exact
-                // invents (`-exact-press-scale`, LLP 1081 D7), or a custom
-                // property the host defines (`--exact-safe-area-inset-top`,
-                // LLP 1123 D9): these prefixes only, and only as an
-                // attribute's name (followed by `=`), so `-webkit-x` in an
-                // expression stays a negation.
-                let vendor = ["-webkit-", "-apple-", "-exact-", "--exact-"]
-                    .iter()
-                    .find(|p| {
-                        trimmed[pos..].starts_with(*p)
-                            && bytes
-                                .get(pos + p.len())
-                                .is_some_and(|n| (*n as char).is_ascii_alphabetic())
-                            && {
-                                let rest = &trimmed[pos + p.find(|c| c != '-').unwrap_or(1)..];
-                                let end = rest
-                                    .find(|c: char| {
-                                        !(c.is_ascii_alphanumeric() || c == '-' || c == '_')
-                                    })
-                                    .unwrap_or(rest.len());
-                                let after = rest[end..].trim_start_matches([' ', '\t']);
-                                after.starts_with('=') && !after.starts_with("==")
-                            }
+        }
+
+        let span_of = |rt: RawToken| Span {
+            line: line_no,
+            col: rt.col + col_offset,
+            end_col: rt.col + col_offset + (rt.end - rt.start),
+            source_id: origin.source_id,
+            expression: None,
+        };
+
+        for (offset, &rt) in line_raw[code_start..code_end].iter().enumerate() {
+            let raw_idx = (base_idx + code_start + offset) as u32;
+            match rt.kind {
+                RawKind::Bom => {
+                    return Err(LexError {
+                        id: "syntax-unexpected-char",
+                        message: "unexpected `\u{feff}`".into(),
+                        span: span_of(rt),
                     });
-                let dashes = vendor.map_or(0, |p| p.find(|c| c != '-').unwrap_or(1));
-                if c.is_ascii_alphabetic() || c == '_' || dashes > 0 {
-                    // An identifier may contain hyphens — `font-size`, `aria-label` — as
-                    // CSS's do; so, as in CSS `calc()`, subtraction between two names needs
-                    // spaces (`a - b`), while `x-1` still lexes as `x`, `-`, `1` (LLP 1017
-                    // §8.1).
-                    let start = pos;
-                    pos += dashes;
-                    while pos < bytes.len()
-                        && ((bytes[pos] as char).is_ascii_alphanumeric()
-                            || bytes[pos] == b'_'
-                            || (bytes[pos] == b'-'
-                                && bytes
-                                    .get(pos + 1)
-                                    .is_some_and(|n| (*n as char).is_ascii_alphabetic())))
-                    {
-                        pos += 1;
-                    }
+                }
+                RawKind::Whitespace | RawKind::Newline => continue,
+                RawKind::Comment => break,
+                RawKind::Slashdash => {
                     out.push(Token {
-                        kind: TokenKind::Ident(trimmed[start..pos].to_string()),
-                        span: Span {
-                            end_col: col_of(pos).col,
-                            ..span
-                        },
+                        kind: TokenKind::Punct("/-"),
+                        span: span_of(rt),
+                        raw_idx: Some(raw_idx),
                     });
-                    continue;
                 }
-                if c.is_ascii_digit() {
-                    let start = pos;
-                    while pos < bytes.len() && (bytes[pos] as char).is_ascii_digit() {
-                        pos += 1;
-                    }
-                    if c == '0' && pos > start + 1 {
-                        // MIDI test steps spell bytes as two hex digits, including `00`.
-                        let line_start = out
-                            .iter()
-                            .rposition(|t| {
-                                matches!(
-                                    t.kind,
-                                    TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent
-                                )
-                            })
-                            .map_or(0, |i| i + 1);
-                        let midi_bytes = match &out[line_start..] {
-                            [Token { kind: TokenKind::Ident(op), .. }, Token { kind: TokenKind::Ident(midi), .. }, rest @ ..]
-                                if midi == "midi" && matches!(op.as_str(), "tap" | "expect") =>
-                            {
-                                rest.iter().any(|t| matches!(t.kind, TokenKind::Str(_)))
-                                    && !rest.iter().any(|t| matches!(&t.kind, TokenKind::Ident(s) if s == "at" || s == "clock"))
-                            }
-                            _ => false,
-                        };
-                        if !midi_bytes {
-                            return Err(LexError {
-                                id: "syntax-bad-number",
-                                message: "a decimal number cannot have leading zeroes; write the decimal value without leading zeroes (10 for decimal ten, 8 for octal 010)".into(),
-                                span,
-                            });
-                        }
-                    }
-                    // A dot is the decimal point only when a digit follows, so
-                    // `rows.0.steps` is an index and then a field, not the
-                    // number `0.`.
-                    if bytes.get(pos) == Some(&b'.')
-                        && bytes
-                            .get(pos + 1)
-                            .is_some_and(|n| (*n as char).is_ascii_digit())
-                    {
-                        pos += 1;
-                        while pos < bytes.len() && (bytes[pos] as char).is_ascii_digit() {
-                            pos += 1;
-                        }
-                    }
-                    // An exponent, as JavaScript and CSS write one (`1e300`,
-                    // `2.5E-3`, `4e+2`): `e` or `E`, an optional sign and at
-                    // least one digit. Without the digit the `e` is not part of
-                    // the number, so a unit written against it (`2em`) is still
-                    // the unquoted length it was.
-                    if matches!(bytes.get(pos), Some(b'e' | b'E')) {
-                        let sign = usize::from(matches!(bytes.get(pos + 1), Some(b'+' | b'-')));
-                        if bytes
-                            .get(pos + 1 + sign)
-                            .is_some_and(|n| (*n as char).is_ascii_digit())
-                        {
-                            pos += 1 + sign;
-                            while pos < bytes.len() && (bytes[pos] as char).is_ascii_digit() {
-                                pos += 1;
-                            }
-                        }
-                    }
-                    let text = &trimmed[start..pos];
-                    // A literal past the largest double, with an exponent or
-                    // without, parses to infinity, which no host takes as a value.
-                    let n: f64 = text.parse().ok().filter(|n: &f64| n.is_finite()).ok_or_else(|| {
-                        let shown = match text.get(..24) {
-                            Some(head) if text.len() > 24 => format!("{head}…"),
-                            _ => text.to_string(),
-                        };
-                        LexError {
-                            id: "syntax-bad-number",
-                            message: format!(
-                                "`{shown}` is too large for a number, whose largest is about 1.8e308"
-                            ),
-                            span,
-                        }
-                    })?;
+                RawKind::Ident => {
+                    out.push(Token {
+                        kind: TokenKind::Ident(rt.text(src).to_string()),
+                        span: span_of(rt),
+                        raw_idx: Some(raw_idx),
+                    });
+                }
+                RawKind::Number => {
+                    let text = rt.text(src);
+                    let span = span_of(rt);
+                    let n = Self::parse_number_literal(text, span, out)?;
                     out.push(Token {
                         kind: TokenKind::Number(n),
-                        span: Span {
-                            end_col: col_of(pos).col,
-                            ..span
-                        },
+                        span,
+                        raw_idx: Some(raw_idx),
                     });
-                    continue;
                 }
-                if c == '"' {
-                    let (s, end) = Self::string(trimmed, pos, '"', span)?;
+                RawKind::UnitNumber => {
+                    let text = rt.text(src);
+                    let span = span_of(rt);
+                    let (num_part, unit) = split_unit_number(text).expect("valid unit number");
+                    let n = Self::parse_number_literal(num_part, span, out)?;
+                    out.push(Token {
+                        kind: TokenKind::Unit(n, unit),
+                        span,
+                        raw_idx: Some(raw_idx),
+                    });
+                }
+                RawKind::Str => {
+                    let raw_text = rt.text(src);
+                    let text = if raw_text.ends_with('"') && raw_text.len() >= 2 {
+                        raw_text
+                    } else {
+                        raw_text.trim_end()
+                    };
+                    let span = span_of(rt);
+                    let (s, _) = Self::string(text, 0, '"', span)?;
                     out.push(Token {
                         kind: TokenKind::Str(s),
-                        span: Span {
-                            end_col: col_of(end).col,
-                            ..span
-                        },
-                    });
-                    pos = end;
-                    continue;
-                }
-                if c == '`' {
-                    let end = template_literal_end(trimmed, pos).ok_or(LexError {
-                        id: "syntax-unterminated-template",
-                        message: "template string never closes".into(),
                         span,
-                    })?;
-                    out.push(Token {
-                        kind: TokenKind::Template(trimmed[pos + 1..end].to_string()),
-                        span: Span {
-                            end_col: col_of(end + 1).col,
-                            ..span
-                        },
+                        raw_idx: Some(raw_idx),
                     });
-                    pos = end + 1;
-                    continue;
                 }
-                if c == '#' {
-                    // A hex color is a string, bare as CSS writes it
-                    // (`background-color=#1f9d6244`, in a keyframe as on a
-                    // node): `#` and 3, 4, 6 or 8 hex digits.
-                    // Anything else names what `#` is not.
-                    let digits = bytes[pos + 1..]
-                        .iter()
-                        .take_while(|b| b.is_ascii_hexdigit())
-                        .count();
-                    let end = pos + 1 + digits;
-                    let word = bytes
-                        .get(end)
-                        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-');
-                    if !matches!(digits, 3 | 4 | 6 | 8) || word {
+                RawKind::Template => {
+                    let text = rt.text(src);
+                    let span = span_of(rt);
+                    if text.len() < 2 || !text.ends_with('`') {
+                        return Err(LexError {
+                            id: "syntax-unterminated-template",
+                            message: "template string never closes".into(),
+                            span,
+                        });
+                    }
+                    // Verify closing backtick wasn't escaped or inside `${...}`.
+                    let closed = template_literal_end(text, 0) == Some(text.len() - 1);
+                    if !closed {
+                        return Err(LexError {
+                            id: "syntax-unterminated-template",
+                            message: "template string never closes".into(),
+                            span,
+                        });
+                    }
+                    out.push(Token {
+                        kind: TokenKind::Template(text[1..text.len() - 1].to_string()),
+                        span,
+                        raw_idx: Some(raw_idx),
+                    });
+                }
+                RawKind::HexColor => {
+                    let text = rt.text(src);
+                    let span = span_of(rt);
+                    let body = &text[1..];
+                    let valid = matches!(body.len(), 3 | 4 | 6 | 8)
+                        && body.bytes().all(|b| b.is_ascii_hexdigit());
+                    if !valid {
                         return Err(LexError {
                             id: "syntax-unexpected-char",
                             message: "unexpected `#`: a hex color is `#` and 3, 4, 6 or 8 hex digits (`#1f9d62`), and a comment starts with `//`".into(),
-                            span,
+                            span: Span {
+                                end_col: span.col + 1,
+                                ..span
+                            },
                         });
                     }
                     out.push(Token {
-                        kind: TokenKind::Str(trimmed[pos..end].to_string()),
-                        span: Span {
-                            end_col: col_of(end).col,
-                            ..span
-                        },
+                        kind: TokenKind::Str(text.to_string()),
+                        span,
+                        raw_idx: Some(raw_idx),
                     });
-                    pos = end;
-                    continue;
                 }
-                let mut matched = None;
-                for p in PUNCT {
-                    if trimmed[pos..].starts_with(p) {
-                        matched = Some(*p);
-                        break;
+                RawKind::Punct => {
+                    let text = rt.text(src);
+                    let op = OPERATORS
+                        .iter()
+                        .copied()
+                        .find(|&p| p == text)
+                        .expect("raw punct is an operator");
+                    match op {
+                        "(" => delims.push(Delim::Paren),
+                        "[" => delims.push(Delim::Bracket),
+                        "{" => delims.push(Delim::Brace),
+                        ")" => pop_delim(delims, Delim::Paren),
+                        "]" => pop_delim(delims, Delim::Bracket),
+                        "}" => pop_delim(delims, Delim::Brace),
+                        _ => {}
                     }
+                    out.push(Token {
+                        kind: TokenKind::Punct(op),
+                        span: span_of(rt),
+                        raw_idx: Some(raw_idx),
+                    });
                 }
-                let p = matched.ok_or_else(|| {
-                    // `c` is one byte; the refusal names the whole character.
-                    let c = trimmed[pos..].chars().next().unwrap_or(c);
-                    LexError {
+                RawKind::Error => {
+                    let text = rt.text(src);
+                    let c = text.chars().next().unwrap_or('?');
+                    return Err(LexError {
                         id: "syntax-unexpected-char",
                         message: format!("unexpected `{c}`"),
-                        span: Span {
-                            end_col: col_of(pos + c.len_utf8()).col,
-                            ..span
-                        },
-                    }
-                })?;
-                match p {
-                    "(" | "[" | "{" => *depth += 1,
-                    ")" | "]" | "}" => *depth = depth.saturating_sub(1),
-                    _ => {}
+                        span: span_of(rt),
+                    });
                 }
-                out.push(Token {
-                    kind: TokenKind::Punct(p),
+            }
+        }
+
+        // Preserve Newline at top level AND directly inside `{ ... }`,
+        // suppressing only inside `(...)` and `[...]`.
+        let in_paren_or_bracket = delims
+            .iter()
+            .any(|d| matches!(d, Delim::Paren | Delim::Bracket));
+        if !in_paren_or_bracket {
+            let eol_col = line_raw[code_end - 1].col
+                + col_offset
+                + (line_raw[code_end - 1].end - line_raw[code_end - 1].start);
+            out.push(Token {
+                kind: TokenKind::Newline,
+                span: Span {
+                    source_id: origin.source_id,
+                    ..Span::point(line_no, eol_col)
+                },
+                raw_idx: None,
+            });
+        }
+        Ok(())
+    }
+
+    fn parse_number_literal(text: &str, span: Span, out: &[Token]) -> Result<f64, LexError> {
+        let int_len = text.bytes().take_while(u8::is_ascii_digit).count();
+        if text.starts_with('0') && int_len > 1 {
+            let line_start = out
+                .iter()
+                .rposition(|t| {
+                    matches!(
+                        t.kind,
+                        TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent
+                    )
+                })
+                .map_or(0, |i| i + 1);
+            let midi_bytes = match &out[line_start..] {
+                [Token {
+                    kind: TokenKind::Ident(op),
+                    ..
+                }, Token {
+                    kind: TokenKind::Ident(midi),
+                    ..
+                }, rest @ ..]
+                    if midi == "midi" && matches!(op.as_str(), "tap" | "expect") =>
+                {
+                    rest.iter().any(|t| matches!(t.kind, TokenKind::Str(_)))
+                        && !rest.iter().any(
+                            |t| matches!(&t.kind, TokenKind::Ident(s) if s == "at" || s == "clock"),
+                        )
+                }
+                _ => false,
+            };
+            if !midi_bytes {
+                return Err(LexError {
+                    id: "syntax-bad-number",
+                    message: "a decimal number cannot have leading zeroes; write the decimal value without leading zeroes (10 for decimal ten, 8 for octal 010)".into(),
                     span: Span {
-                        end_col: col_of(pos + p.len()).col,
+                        end_col: span.col,
                         ..span
                     },
                 });
-                pos += p.len();
-            }
-            if *depth == 0 {
-                out.push(Token {
-                    kind: TokenKind::Newline,
-                    span: col_of(bytes.len()),
-                });
-            }
-            Ok(())
-        };
-        for (i, raw) in src.lines().enumerate() {
-            let before = out.len();
-            if let Err(e) = line(&mut out, &mut indents, &mut depth, i, raw) {
-                if out.len() > before {
-                    depth = 0;
-                    out.push(Token {
-                        kind: TokenKind::Newline,
-                        span: e.span,
-                    });
-                }
-                errors.push(e);
-                if errors.len() >= crate::parser::MAX_REFUSALS {
-                    break;
-                }
             }
         }
-        let end = Span {
-            source_id: origin.source_id,
-            ..Span::point(origin.line + src.lines().count() as u32, 1)
-        };
-        while indents.len() > 1 {
-            indents.pop();
-            out.push(Token {
-                kind: TokenKind::Dedent,
-                span: end,
-            });
-        }
-        out.push(Token {
-            kind: TokenKind::Eof,
-            span: end,
-        });
-        (out, errors)
+        text.parse()
+            .ok()
+            .filter(|n: &f64| n.is_finite())
+            .ok_or_else(|| {
+                let shown = match text.get(..24) {
+                    Some(head) if text.len() > 24 => format!("{head}…"),
+                    _ => text.to_string(),
+                };
+                LexError {
+                    id: "syntax-bad-number",
+                    message: format!(
+                        "`{shown}` is too large for a number, whose largest is about 1.8e308"
+                    ),
+                    span: Span {
+                        end_col: span.col,
+                        ..span
+                    },
+                }
+            })
     }
 
     fn string(
@@ -561,6 +593,14 @@ impl Lexer {
     }
 }
 
+fn pop_delim(delims: &mut Vec<Delim>, target: Delim) {
+    if let Some(i) = delims.iter().rposition(|&d| d == target) {
+        delims.truncate(i);
+    } else {
+        delims.pop();
+    }
+}
+
 /// The escapes a string accepts, as a refusal names them.
 const ACCEPTED: &str = r#"a string accepts \n \t \" \\ \` \$ and \u{…}, a Unicode code point in hex (`\u{2011}`, `\u2011`)"#;
 
@@ -584,7 +624,6 @@ pub(crate) fn escape(rest: &str) -> Result<(char, usize), String> {
         '`' => '`',
         '$' => '$',
         'u' => {
-            // `{` one to six digits `}`, or JavaScript's four digits bare.
             let after = &rest[1..];
             let (hex, len) = match after.strip_prefix('{') {
                 Some(braced) => match braced.split_once('}') {
@@ -621,18 +660,12 @@ pub(crate) fn template_expr_end(text: &str) -> Option<usize> {
     template_end(text, 0, Nest::Expr(0))
 }
 
-/// What the template scan is inside: a template literal, or a `${…}`
-/// expression with the count of braces it has opened.
 #[derive(Clone, Copy)]
 enum Nest {
     Template,
     Expr(usize),
 }
 
-/// The byte offset that closes `outer`, scanning from `pos`. The nesting is
-/// kept on a stack of its own, not the native one, so a template nested
-/// thousands deep lexes and the parser refuses it (`syntax-expression-depth`)
-/// instead of the scan overflowing the stack.
 fn template_end(text: &str, mut pos: usize, outer: Nest) -> Option<usize> {
     let bytes = text.as_bytes();
     let mut stack = vec![outer];

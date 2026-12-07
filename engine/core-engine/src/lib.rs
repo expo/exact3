@@ -487,6 +487,19 @@ where
         Ok(())
     }
 
+    /// Preserve portable symbol roles and `app.forma` `icon|...` tokens in `ImageSource.kind = 2`
+    /// for path-drawing hosts instead of collapsing to Apple SF Symbol names (`LLP 1224.000` D2).
+    pub fn set_portable_symbols(&mut self, enabled: bool) {
+        #[cfg(exact_canvas_images)]
+        {
+            self.sites.portable_symbols = enabled;
+        }
+        #[cfg(not(exact_canvas_images))]
+        {
+            let _ = enabled;
+        }
+    }
+
     /// The refusal of the last resize, by the solver's name and with its fix, if it was
     /// refused so: as `open` refuses the same layout at boot.
     pub fn resize_refusal(&self) -> Option<Refusal> {
@@ -673,6 +686,7 @@ where
 
     fn run(&mut self) -> Verdict {
         self.sync_auth_fence();
+        #[cfg_attr(exact_core_no_std, allow(unused_mut))]
         let Some(mut queued) = self.queue.pop_front() else {
             return Verdict::Idle;
         };

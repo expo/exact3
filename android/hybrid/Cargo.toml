@@ -22,6 +22,10 @@ exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }
 exact-scene = { path = "../../scene" }
 
+[target.'cfg(exact_canvas_images)'.dependencies]
+exact-kernel = { path = "../../kernel" }
+exact-svg-parse = { path = "../../svg-parse" }
+
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
 

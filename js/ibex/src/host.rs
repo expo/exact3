@@ -548,8 +548,6 @@ pub(crate) fn install_prelude_globals(
     let crypto_val = vm.root_at(r_crypto);
     vm.set_global("console", console_val)?;
     vm.set_global("crypto", crypto_val)?;
-    // Install capability-free DOMException/Event/EventTarget/AbortSignal/AbortController once.
-    crate::web_events::install_web_events(vm)?;
     // Remove ibex-vm's diagnostic `print` global and mute `print_sink` so guest JS
     // cannot bypass the 64 KiB capped `console` sink or write directly to host stdout.
     vm.delete_global("print");

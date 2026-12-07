@@ -271,6 +271,7 @@ members = [
     "sdui/wire",
     "sdui/host",
     "sdui/server",
+    "sdui/tui",
 ]
 # The js/ entries are the custom engine's workspace (js/Cargo.toml).
 exclude = [

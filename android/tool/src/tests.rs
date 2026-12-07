@@ -244,11 +244,12 @@ fn android_piece_ceilings_are_independent() {
     let pieces = table["piece"].as_array().unwrap();
     for (path, bound, un_grown) in [
         // Opt-in delivery, gesture commits, and runtime vector bounds grow android (LLP 1172.014, LLP 1215.003, LLP 1210.000); module
-        // manifests and the game package grow the tool's (LLP 1183.014 N13).
+        // manifests and the game package, held in the natural orientation, grow the tool's (LLP 1183.014 N7, N13); embedded HUD JNI bridge
+        // grows android/shell (LLP 1221.000 D4.3).
         ("android", 2805, false),
-        ("android/tool", 2151, false),
+        ("android/tool", 2761, false),
         ("android/hello", 85, true),
-        ("android/shell", 3507, false),
+        ("android/shell", 3963, false),
     ] {
         let row = pieces
             .iter()

@@ -450,3 +450,76 @@ fn seeded_account_selection_ignoring_the_archive_is_refused() {
         "the check passed a vector drawing"
     );
 }
+
+/// An account product's Simulator link puts the Keychain's entitlements, naming the app's own
+/// identifier, in the two sections the Simulator reads, from files beside the bundle.
+#[test]
+fn an_account_products_simulator_link_carries_its_keychain_entitlements() {
+    if !Path::new("/usr/bin/derq").exists() {
+        return eprintln!("skipped: no derq on this host");
+    }
+    let out = tempfile::tempdir().unwrap();
+    let mut args = Vec::new();
+    entitle(
+        &mut args,
+        &out.path().join("Hello.app"),
+        "org.example.notes",
+    )
+    .unwrap();
+    let xml = out.path().join("Keychain.entitlements");
+    let plist = fs::read_to_string(&xml).unwrap();
+    for key in ["application-identifier", "keychain-access-groups"] {
+        assert!(plist.contains(&format!("<key>{key}</key>")), "{plist}");
+    }
+    assert_eq!(
+        plist.matches("<string>org.example.notes</string>").count(),
+        2
+    );
+    let der = out.path().join("Keychain.entitlements.der");
+    let encoded = fs::read(&der).unwrap();
+    assert!(encoded.windows(17).any(|w| w == b"org.example.notes"));
+    let sections: Vec<_> = args
+        .chunks(8)
+        .map(|c| (c[1].as_str(), c[3].as_str(), c[5].as_str(), c[7].clone()))
+        .collect();
+    assert_eq!(
+        sections,
+        [
+            (
+                "-sectcreate",
+                "__TEXT",
+                "__entitlements",
+                xml.display().to_string()
+            ),
+            (
+                "-sectcreate",
+                "__TEXT",
+                "__ents_der",
+                der.display().to_string()
+            ),
+        ]
+    );
+}
+
+/// An identifier that would escape the entitlements' XML, or name no group, is refused before
+/// anything is written.
+#[test]
+fn an_identifier_that_is_not_a_bundle_identifier_is_refused_before_the_entitlements() {
+    let out = tempfile::tempdir().unwrap();
+    for identifier in [
+        "org.exact.<bad>&",
+        "org.exact.\"q\"",
+        "org.exact.it's",
+        "org exact",
+        "",
+    ] {
+        let mut args = Vec::new();
+        let why = entitle(&mut args, &out.path().join("Hello.app"), identifier).unwrap_err();
+        assert!(why.to_string().contains("is not letters, digits"), "{why}");
+        assert!(args.is_empty(), "{identifier:?}");
+        assert!(
+            !out.path().join("Keychain.entitlements").exists(),
+            "{identifier:?}"
+        );
+    }
+}

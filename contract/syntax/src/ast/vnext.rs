@@ -1,46 +1,141 @@
-//! Contract vNext AST metadata (LLP 1218.000).
+//! Contract vNext AST metadata and first-class typed variants (LLP 1218.000, LLP 1223.001).
 //!
-//! Stored optionally inside [`crate::NameSpans`] (`None` when untouched) so
-//! apps that use none of these forms pay zero allocation overhead while
-//! multi-file `use` merges carry declarations across files automatically.
+//! Auxiliary metadata lives optionally inside [`crate::NameSpans`] (`None` when
+//! untouched) so apps that use none of these forms pay zero allocation overhead
+//! while multi-file `use` merges carry declarations across files automatically.
 
-use crate::ast::{Attr, Expr, Node, Param, TypeExpr};
+use crate::ast::{Attr, Binding, Expr, Node, Param, Stmt, TypeExpr};
 use crate::Span;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-/// Sentinel identifier emitted for a dev-only typed hole `?` (LLP 1218.000 D5).
-/// Cannot be written as an authored identifier because it contains `?`.
-pub const TYPED_HOLE_IDENT: &str = "?hole";
-
-/// Sentinel tag emitted for a component-local named slot placeholder `@name`.
-pub const SLOT_PLACEHOLDER_PREFIX: &str = "@slot:";
-
-/// Sentinel tag emitted for a call-site `@section` child block.
-pub const SECTION_TAG_PREFIX: &str = "@section:";
-
-/// Sentinel attribute carrying a component-local `with style(...)` frame until
-/// normalization propagates lexical defaults.
-pub const WITH_STYLE_TAG: &str = "@with-style";
-
-/// Sentinel attribute carrying `style=[...]` composed styles until normalization.
+/// Synthetic attribute carrying `style=[...]` composed styles until post-merge normalization.
 pub const STYLE_LIST_ATTR: &str = "@style-list";
 
-/// Sentinel tag carrying an empty view branch (`empty`).
-pub const EMPTY_NODE_TAG: &str = "@empty";
+/// Outcome state discriminator for `expr is Ok|Pending|Failed|Idle` (`LLP 1223.001` D1/D6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OutcomeVariant {
+    /// Settled successfully with a value.
+    Ok,
+    /// In-flight request.
+    Pending,
+    /// Settled with a `Failure`.
+    Failed,
+    /// Inactive gated resource or uninvoked mutation.
+    Idle,
+}
+
+impl OutcomeVariant {
+    /// Canonical spelling (`"Ok"`, `"Pending"`, `"Failed"`, `"Idle"`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "Ok",
+            Self::Pending => "Pending",
+            Self::Failed => "Failed",
+            Self::Idle => "Idle",
+        }
+    }
+
+    /// Parse from identifier spelling.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Ok" => Some(Self::Ok),
+            "Pending" => Some(Self::Pending),
+            "Failed" => Some(Self::Failed),
+            "Idle" => Some(Self::Idle),
+            _ => None,
+        }
+    }
+}
+
+/// Resolved resource or mutation subject attached to an `Outcome` `match` (`LLP 1223.001` D6).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OutcomeSubject {
+    /// Resource or mutation identifier (rewritten to lifted name on route-resource lifting).
+    pub name: String,
+    /// `true` when matching a `mutation`, `false` when matching a `resource`.
+    pub is_mutation: bool,
+    /// For gated `resource ... when cond`, the hoisted gate expression (`__gate_<r>`).
+    pub gate: Option<Box<Expr>>,
+}
+
+/// Pattern on a multi-arm `match` over `Outcome`, tagged `enum`, or string-vocab `enum` (`LLP 1223.001` D6).
+#[derive(Debug, Clone, PartialEq)]
+pub enum MatchPattern {
+    /// `[Enum.]Variant[(a, b)]` (covers tagged `enum` variants and `Outcome` `Ok`/`Pending`/`Failed`/`Idle`).
+    Variant {
+        /// Optional enum qualifier written before `.Variant`.
+        qualifier: Option<String>,
+        /// Variant name.
+        variant: String,
+        /// Bound payload names in positional order.
+        bindings: Vec<String>,
+    },
+    /// One or more string-vocabulary literal patterns (`"featured"` or `"price-asc" | "price-desc"`).
+    StrLits(Vec<String>),
+    /// Catch-all wildcard `_`.
+    Wildcard,
+}
+
+impl MatchPattern {
+    /// Bound variable names introduced by this pattern in source order.
+    pub fn bindings(&self) -> &[String] {
+        match self {
+            Self::Variant { bindings, .. } => bindings,
+            Self::StrLits(_) | Self::Wildcard => &[],
+        }
+    }
+
+    /// Variant name if this is a [`MatchPattern::Variant`].
+    pub fn variant_name(&self) -> Option<&str> {
+        match self {
+            Self::Variant { variant, .. } => Some(variant),
+            Self::StrLits(_) | Self::Wildcard => None,
+        }
+    }
+}
+
+/// One arm of an [`crate::ast::Expr::EnumMatch`] (`LLP 1196` D2b, `LLP 1223.001` D6).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumMatchArm {
+    /// Pattern matched by this arm.
+    pub pattern: MatchPattern,
+    /// Arm expression.
+    pub body: Expr,
+    /// Where.
+    pub span: Span,
+}
+
+/// One arm of a view [`Node::MatchArms`] (`LLP 1223.001` D1/D6).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewMatchArm {
+    /// Pattern matched by this arm.
+    pub pattern: MatchPattern,
+    /// Arm view body.
+    pub body: Vec<Node>,
+    /// Where.
+    pub span: Span,
+}
+
+/// One arm of an action [`Stmt::MatchArms`] (`LLP 1223.001` D1/D6).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StmtMatchArm {
+    /// Pattern matched by this arm.
+    pub pattern: MatchPattern,
+    /// Arm statement body.
+    pub body: Vec<Stmt>,
+    /// Where.
+    pub span: Span,
+}
 
 /// Top-level and component-level Contract vNext metadata carried beside a [`crate::File`].
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct VNextSyntax {
     /// Default prop expressions keyed by `(component_name, prop_name)`.
     pub prop_defaults: BTreeMap<(String, String), Expr>,
-    /// Props or injects declared with explicit zero-parameter `action()`.
-    pub action_zero_arity: BTreeSet<(String, String)>,
     /// Shorthand string-vocabulary enums (`enum Sort = *"featured" | "price-asc"`).
     pub enum_vocabs: BTreeMap<String, EnumVocab>,
     /// Inline bounded scalar refinements (`number where lo..hi`, `string where !isEmpty`).
     pub refinements: Vec<ScalarRefinement>,
-    /// Parameterized `style name(p: T)` declarations and inherited `style B = A with ...`.
-    pub param_styles: BTreeMap<String, ParamStyleDecl>,
     /// Component-local pure `fragment` declarations keyed by `(component, fragment)`.
     pub fragments: BTreeMap<(String, String), FragmentDecl>,
     /// Named `@section` slots declared by custom components.
@@ -49,14 +144,14 @@ pub struct VNextSyntax {
     pub chrome: BTreeMap<String, ChromeDecl>,
     /// Compile-time normalizing assertions (`assert lhs === rhs` / `assert expr`).
     pub asserts: Vec<AssertDecl>,
+    /// Build-time pure component state-transition assertions (`LLP 1223.002` D2).
+    pub assert_scenarios: Vec<AssertScenarioDecl>,
     /// Source-resident component preview declarations (`preview "Name" (...)`).
     pub previews: Vec<PreviewDecl>,
     /// Explicit root & capability header (`app Root uses [...]`).
     pub app: Option<AppDecl>,
     /// Spans of dev-only typed holes (`?`) written in the file.
     pub holes: Vec<Span>,
-    /// Directional `out` pure observations keyed by component name.
-    pub outputs: BTreeMap<String, Vec<OutDecl>>,
     /// `api` endpoint aliases `(api_name, endpoint_name) -> lowered_source_name`.
     pub api_aliases: BTreeMap<(String, String), String>,
     /// Declared `source` return shapes keyed by lowered source name (for `resource` shape inference).
@@ -67,20 +162,18 @@ impl VNextSyntax {
     /// Merge another file's vNext metadata into this one.
     pub fn extend(&mut self, other: Self) {
         self.prop_defaults.extend(other.prop_defaults);
-        self.action_zero_arity.extend(other.action_zero_arity);
         self.enum_vocabs.extend(other.enum_vocabs);
         self.refinements.extend(other.refinements);
-        self.param_styles.extend(other.param_styles);
         self.fragments.extend(other.fragments);
         self.named_slots.extend(other.named_slots);
         self.chrome.extend(other.chrome);
         self.asserts.extend(other.asserts);
+        self.assert_scenarios.extend(other.assert_scenarios);
         self.previews.extend(other.previews);
         if self.app.is_none() {
             self.app = other.app;
         }
         self.holes.extend(other.holes);
-        self.outputs.extend(other.outputs);
         self.api_aliases.extend(other.api_aliases);
         self.source_shapes.extend(other.source_shapes);
     }
@@ -97,13 +190,76 @@ pub struct EnumVocab {
     pub span: Span,
 }
 
-/// Bounded scalar refinement attached to a shape field or parameter (`T where pred`).
+/// Typed declaration site to which a [`ScalarRefinement`] attaches (`LLP 1223.002` D3).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RefinementTarget {
+    /// Field of a declared `shape`.
+    ShapeField {
+        /// Shape name.
+        shape: String,
+        /// Field name.
+        field: String,
+    },
+    /// Component `prop` / `in` parameter.
+    Prop {
+        /// Component name.
+        component: String,
+        /// Prop name.
+        prop: String,
+    },
+    /// Component `state` slot.
+    State {
+        /// Component name.
+        component: String,
+        /// State name.
+        state: String,
+    },
+    /// Parameter of a top-level `fn`.
+    FnParam {
+        /// Function name.
+        func: String,
+        /// Parameter name.
+        param: String,
+    },
+    /// Return type of a top-level `fn`.
+    FnRet {
+        /// Function name.
+        func: String,
+    },
+    /// Parameter of a component `action`.
+    ActionParam {
+        /// Component name.
+        component: String,
+        /// Action name.
+        action: String,
+        /// Parameter name.
+        param: String,
+    },
+}
+
+impl RefinementTarget {
+    /// Human-readable description of this refinement site for diagnostics.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::ShapeField { shape, field } => format!("{shape}.{field}"),
+            Self::Prop { component, prop } => format!("{component}.{prop}"),
+            Self::State { component, state } => format!("{component}.{state}"),
+            Self::FnParam { func, param } => format!("fn {func}({param})"),
+            Self::FnRet { func } => format!("fn {func}() return"),
+            Self::ActionParam {
+                component,
+                action,
+                param,
+            } => format!("{component}.{action}({param})"),
+        }
+    }
+}
+
+/// Bounded scalar refinement attached to a shape field, prop, state, fn, or action (`T where pred`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScalarRefinement {
-    /// Owning declaration name (shape, component, or fn).
-    pub owner: String,
-    /// Field or parameter name.
-    pub field: String,
+    /// Typed declaration target (`LLP 1223.002` D3).
+    pub target: RefinementTarget,
     /// Constraint kind.
     pub kind: RefinementKind,
     /// Declaration span.
@@ -120,25 +276,8 @@ pub enum RefinementKind {
         /// Inclusive upper bound.
         max: f64,
     },
-    /// Non-empty string (`!isEmpty`).
+    /// Non-empty string or list (`!isEmpty`).
     NonEmpty,
-}
-
-/// Parameterized or inherited `style` declaration (`style chip(active: bool)` or `style B = A with ...`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ParamStyleDecl {
-    /// Style name.
-    pub name: String,
-    /// Optional base style name for `with` inheritance.
-    pub base: Option<String>,
-    /// Optional typed parameters.
-    pub params: Vec<Param>,
-    /// Declared style rows (may hold dynamic expressions over `params`).
-    pub attrs: Vec<Attr>,
-    /// Optional `@media (prefers-reduced-motion: reduce)` rows.
-    pub reduced_motion: Vec<Attr>,
-    /// Declaration span.
-    pub span: Span,
 }
 
 /// Component-local pure view fragment (`fragment name(p: T, ...)`).
@@ -169,19 +308,6 @@ pub struct ChromeDecl {
     pub span: Span,
 }
 
-/// Directional pure output observation (`out name: T = expr`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct OutDecl {
-    /// Exported derive name.
-    pub name: String,
-    /// Declared type.
-    pub ty: TypeExpr,
-    /// Pure body expression.
-    pub expr: Expr,
-    /// Declaration span.
-    pub span: Span,
-}
-
 /// Top-level compile-time normalizing assertion (`assert lhs === rhs` or `assert expr`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AssertDecl {
@@ -193,13 +319,52 @@ pub struct AssertDecl {
     pub span: Span,
 }
 
+/// One step inside a pure component state-transition `assert` scenario (`LLP 1223.002` D2).
+#[derive(Debug, Clone, PartialEq)]
+pub enum AssertStep {
+    /// `do actionName` or `do actionName(arg1, ...)`.
+    Do {
+        /// Action name on the target component.
+        action: String,
+        /// Pure argument expressions.
+        args: Vec<Expr>,
+        /// Step span.
+        span: Span,
+    },
+    /// `expect expr` or `expect lhs === rhs`.
+    Expect {
+        /// Condition or left-hand side expression.
+        lhs: Expr,
+        /// Optional right-hand side expression for `===`.
+        rhs: Option<Expr>,
+        /// Step span.
+        span: Span,
+    },
+}
+
+/// Build-time pure component state-transition assertion (`LLP 1223.002` D2):
+/// `assert Component(prop=expr, ...) { do act(...); expect ... }`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AssertScenarioDecl {
+    /// Target component name.
+    pub component: String,
+    /// Component prop arguments (`name=expr`).
+    pub args: Vec<Attr>,
+    /// Sequence of `do` and `expect` steps.
+    pub steps: Vec<AssertStep>,
+    /// Declaration span.
+    pub span: Span,
+}
+
 /// Top-level source-resident component preview (`preview "Name" (scheme="dark", ...)`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreviewDecl {
     /// Human-readable preview name.
     pub name: String,
-    /// Preview environment options (`scheme`, `text-scale`, `width`, `height`, etc.).
+    /// Preview environment options (`scheme`, `text-scale`, `width`, `height`, `now`, etc.).
     pub options: Vec<Attr>,
+    /// Optional `provide { ... }` bindings injected into previewed components (`LLP 1223.003` D3).
+    pub provides: Vec<Binding>,
     /// Previewed view tree (typically one `Node::Use`).
     pub body: Vec<Node>,
     /// Declaration span.
@@ -242,6 +407,11 @@ impl crate::NameSpans {
     pub fn vnext_mut(&mut self) -> &mut VNextSyntax {
         self.vnext.get_or_insert_with(Box::default)
     }
+
+    /// Clear empty vNext metadata before semantic AST comparison (`LLP 1223.000` D5).
+    pub(crate) fn clear_vnext(&mut self) {
+        self.vnext = None;
+    }
 }
 
 impl crate::File {
@@ -253,6 +423,11 @@ impl crate::File {
     /// Compile-time assertions declared in this file.
     pub fn asserts(&self) -> &[AssertDecl] {
         self.vnext().map_or(&[], |v| &v.asserts)
+    }
+
+    /// Build-time pure component state-transition assertions (`LLP 1223.002` D2).
+    pub fn assert_scenarios(&self) -> &[AssertScenarioDecl] {
+        self.vnext().map_or(&[], |v| &v.assert_scenarios)
     }
 
     /// Source-resident previews declared in this file.

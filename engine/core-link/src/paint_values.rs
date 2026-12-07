@@ -39,7 +39,7 @@ pub(super) fn parse(
     if f == PaintField::Tint {
         use super::super::paint::Tint;
         let tint = match patch.tint_color {
-            None if cfg!(not(target_os = "ios")) => Tint::Current,
+            None => Tint::Current,
             Some(ColorValue::Fixed(c)) => Tint::Pair([c.0; 2]),
             Some(ColorValue::LightDark(l, d)) => Tint::Pair([l.0, d.0]),
             Some(ColorValue::Role(id)) if cfg!(not(target_os = "ios")) => Tint::Role(id + 1),

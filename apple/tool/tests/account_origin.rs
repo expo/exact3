@@ -11,62 +11,12 @@
 //! session entries the origin archive does not export (`exact_session_scroll_quiet`,
 //! `exact_session_scroll_interactive` and `exact_session_take_renewed`), which no account code
 //! reaches.
-use exact_apple_tool::{build, ledger, root};
+#[path = "account_origin/link.rs"]
+mod link;
+
+use exact_apple_tool::{build, root};
+use link::{account_link, link_map};
 use std::path::Path;
-
-/// The Rust archives a link map took objects from, by file name.
-fn archives(map: &str) -> Vec<&str> {
-    let mut found: Vec<&str> = map
-        .lines()
-        .take_while(|line| !line.starts_with("# Sections:"))
-        .filter_map(|line| {
-            let (path, _) = line.split_once("] ")?.1.split_once(".a(")?;
-            let name = path.rsplit('/').next()?;
-            name.starts_with("libexact_").then_some(name)
-        })
-        .collect();
-    found.sort_unstable();
-    found.dedup();
-    found
-}
-
-/// The live symbols of a link map that name `prefix`.
-fn live(map: &[u8], prefix: &str) -> Vec<String> {
-    let symbols = ledger::live_symbols(map).unwrap_or_else(|e| panic!("{e}"));
-    let mut found: Vec<String> = symbols
-        .iter()
-        .map(|symbol| String::from_utf8_lossy(symbol).into_owned())
-        .filter(|symbol| symbol.contains(prefix))
-        .collect();
-    found.sort_unstable();
-    found.dedup();
-    found
-}
-
-/// What an account app's link holds: its Rust archives and its live account entries, or why
-/// it holds what it should not.
-fn account_link(map: &[u8]) -> Result<Vec<String>, String> {
-    let text = String::from_utf8_lossy(map);
-    let taken = archives(&text);
-    let units = [
-        "libexact_apple_origin",
-        "libexact_apple_account_origin",
-        "libexact_apple_auth",
-    ];
-    let origins: Vec<_> = taken.iter().filter(|name| units.contains(name)).collect();
-    if origins != [&"libexact_apple_account_origin"] {
-        return Err(format!("the account app took its origin from {taken:?}"));
-    }
-    let origin_view = live(map, "exact_origin_view_");
-    if !origin_view.is_empty() {
-        return Err(format!(
-            "the account app holds another origin's entries: {origin_view:?}"
-        ));
-    }
-    let mut held = live(map, "exact_account_origin_");
-    held.extend(live(map, "exact_account_view_"));
-    Ok(held)
-}
 
 /// Builds the app of `contract`, with `manifest` as its app.json when given, for the
 /// Simulator under `name`.
@@ -83,11 +33,6 @@ fn product(name: &str, contract: &str, manifest: Option<&Path>) -> build::Produc
     }
     build::build_app_from(options, name, &app.path().join("app.contract"))
         .unwrap_or_else(|e| panic!("{name}: {e}"))
-}
-
-fn link_map(product: &build::Product) -> Vec<u8> {
-    let out = product.bundle.parent().unwrap();
-    std::fs::read(out.join("link.map")).unwrap()
 }
 
 #[test]
@@ -128,19 +73,7 @@ fn an_account_app_links_one_origin_archive_and_hello_links_none_of_it() {
     }
     let hello = std::fs::read_to_string(root().join("apps/hello/app.contract")).unwrap();
     let hello = product("account-origin-hello", &hello, None);
-    let map = link_map(&hello);
-    let text = String::from_utf8_lossy(&map);
-    assert!(
-        !archives(&text).contains(&"libexact_apple_account_origin"),
-        "Hello took the unit"
-    );
-    for prefix in ["exact_account_", "AccountOrigin"] {
-        assert_eq!(
-            live(&map, prefix),
-            Vec::<String>::new(),
-            "Hello holds {prefix}"
-        );
-    }
+    link::no_account_code(&link_map(&hello)).unwrap_or_else(|e| panic!("Hello: {e}"));
 }
 
 /// A link map of the linker's shape, its objects taken from `archives`, with `live` symbols.

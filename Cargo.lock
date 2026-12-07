@@ -311,12 +311,14 @@ dependencies = [
  "contract-lower",
  "contract-syntax",
  "contract-types",
+ "exact-core-eval",
  "exact-data",
  "exact-filesystem",
  "exact-forma",
  "exact-kernel",
  "exact-module-schema",
  "exact-motion",
+ "exact-num",
  "exact-plan",
  "exact-runner",
  "glob",
@@ -412,6 +414,7 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "exact-route",
+ "exact-stdlib",
 ]
 
 [[package]]
@@ -797,11 +800,13 @@ dependencies = [
  "exact-core-layout",
  "exact-core-plan",
  "exact-engine-api",
+ "exact-kernel",
  "exact-loader",
  "exact-motion",
  "exact-plan",
  "exact-route",
  "exact-scene",
+ "exact-svg-parse",
 ]
 
 [[package]]
@@ -1019,6 +1024,7 @@ dependencies = [
  "exact-core-eval",
  "exact-core-fetch",
  "exact-core-layout",
+ "exact-core-link",
  "exact-core-plan",
  "exact-engine-api",
  "exact-engine-carrier",
@@ -1058,6 +1064,7 @@ dependencies = [
  "exact-apple-images",
  "exact-apple-images-shown",
  "exact-apple-session",
+ "exact-auth-test-idp",
  "exact-canvas",
  "exact-collection-api",
  "exact-collection-door",
@@ -1223,6 +1230,7 @@ dependencies = [
 name = "exact-cli"
 version = "0.1.0"
 dependencies = [
+ "contract",
  "contract-lower",
  "contract-syntax",
  "exact-apple-tool",
@@ -3425,6 +3433,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-sdui-tui"
+version = "0.1.0"
+dependencies = [
+ "exact-core",
+ "exact-sdui-host",
+ "exact-sdui-server",
+ "exact-sdui-tui",
+ "exact-sdui-wire",
+ "exact-terminal",
+ "exact-vector",
+ "rustix",
+ "serde_json",
+ "signal-hook",
+ "unicode-segmentation",
+ "unicode-width 0.2.3",
+ "vt100",
+]
+
+[[package]]
 name = "exact-sdui-wire"
 version = "0.1.0"
 dependencies = [
@@ -4062,6 +4089,7 @@ dependencies = [
  "flate2",
  "ring",
  "rustix",
+ "rustls",
  "rustls-pemfile",
  "serde",
  "serde_json",

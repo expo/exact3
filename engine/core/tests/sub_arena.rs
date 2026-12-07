@@ -350,3 +350,89 @@ fn seeded_evict_checked_refuses_cross_profile_and_unregister_preserves_quarantin
     table.advance_ack(rev2.epoch);
     assert_eq!(table.aggregate_sandboxed_slots(), 0);
 }
+
+#[test]
+fn seeded_unpublished_slot_remove_and_quota_tighten_and_poison_bound_hold() {
+    let mut session = CoreSession::new(42);
+    let mut table = SubArenaTable::default();
+    let sb = SubArenaId(77);
+    table
+        .register(
+            sb,
+            SubArenaProfile::Sandboxed,
+            SubArenaQuota {
+                max_slots: 16,
+                max_bytes: 1_024,
+            },
+        )
+        .unwrap();
+
+    // 1. Create a slot in turn 1 and remove it in turn 2 BEFORE take_revision()!
+    // CoreSession recycles unpublished slots without emitting a revision; SubArenaTable must
+    // release aggregate_sandboxed_slots immediately instead of leaking a ghost quarantine debit.
+    for _ in 0..100 {
+        let s = table
+            .run_turn(&mut session, sb, SubArenaProfile::Sandboxed, |t| {
+                t.create_text("ephemeral-before-publish")
+            })
+            .unwrap();
+        table
+            .run_turn(&mut session, sb, SubArenaProfile::Sandboxed, |t| {
+                t.remove(s)
+            })
+            .unwrap();
+    }
+    assert_eq!(table.live_slots(sb), 0);
+    assert_eq!(table.bytes_used(sb), 0);
+    assert_eq!(
+        table.aggregate_sandboxed_slots(),
+        0,
+        "unpublished create+remove must never leak aggregate_sandboxed_slots"
+    );
+
+    // 2. Atomic SubArenaTurn::set_quota refuses tightening below live usage and rolls back cleanly.
+    let s1 = table
+        .run_turn(&mut session, sb, SubArenaProfile::Sandboxed, |t| {
+            t.create_text("keep-me")
+        })
+        .unwrap();
+    let s2 = table
+        .run_turn(&mut session, sb, SubArenaProfile::Sandboxed, |t| {
+            t.create_text("keep-me-too")
+        })
+        .unwrap();
+    let tighten_fail = table.run_turn(&mut session, sb, SubArenaProfile::Sandboxed, |t| {
+        t.set_quota(SubArenaQuota {
+            max_slots: 1,
+            max_bytes: 1_024,
+        })
+    });
+    assert!(tighten_fail.is_err());
+    // Removing s2 first then tightening to max_slots=1 succeeds, and a subsequent create fails.
+    table
+        .run_turn(&mut session, sb, SubArenaProfile::Sandboxed, |t| {
+            t.remove(s2)?;
+            t.set_quota(SubArenaQuota {
+                max_slots: 1,
+                max_bytes: 1_024,
+            })
+        })
+        .unwrap();
+    assert_eq!(table.live_slots(sb), 1);
+    let _ = s1;
+    let over_tight = table.run_turn(&mut session, sb, SubArenaProfile::Sandboxed, |t| {
+        t.create_text("overflow")
+    });
+    assert!(over_tight.is_err());
+
+    // 3. Poison map stays bounded while retaining quarantined identities.
+    table.quarantine_widget(999_999, 0xDEAD);
+    for id in 1..=(exact_core::sub_arena::MAX_POISON_ENTRIES as u64 + 64) {
+        table.begin_widget_attempt(id, id ^ 0x55).unwrap();
+        table.bless_widget(id, id ^ 0x55);
+    }
+    assert!(
+        table.is_quarantined(999_999, 0xDEAD),
+        "active quarantined identity must survive blessed-entry pruning"
+    );
+}

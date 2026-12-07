@@ -1,12 +1,13 @@
 //! Unified WGSL for sprites, signed-distance shapes, and built-in bitmap digits.
 
-use exact_game_core::data::{text, Replaced};
+use exact_game_core::data::{Replaced, text};
 
 /// `depth_2d` is the 2D depth rule: a look's clip depth times `1 + layer / 2^22`,
 /// its layer clamped to -127..=127, and a point on or inside the near plane kept there
 /// (the crate's docs say why). A product of a depth of zero or more is zero or more,
 /// so the far plane needs no bound. A point outside keeps the product, so a primitive
 /// that crosses a plane is scaled alike at both ends.
+#[cfg(not(exact_baked_shaders))]
 const WGSL: &str = r#"struct Payload2d {
     a: vec4f,
     b: vec4f,
@@ -67,7 +68,7 @@ SHAPE_FRAGMENT
 "#;
 
 /// Breaks the layer's depth on purpose, for an acceptance check to refuse.
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, not(exact_baked_shaders)))]
 pub(crate) fn seed_depth(source: String, seed: crate::LayerDepthSeed) -> String {
     use crate::LayerDepthSeed::*;
     let (from, to) = match seed {
@@ -96,6 +97,7 @@ pub(crate) struct Parts {
     fixed_digit_strip: bool,
 }
 
+#[cfg(not(exact_baked_shaders))]
 pub(crate) fn source(parts: Parts) -> String {
     let digit_atlas = "vec2f(textureDimensions(text_atlas))";
     #[cfg(debug_assertions)]

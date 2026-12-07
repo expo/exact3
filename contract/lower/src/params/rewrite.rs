@@ -313,14 +313,25 @@ fn walk(e: &mut Expr, value: bool, quoted: bool, f: &mut Visit<'_>) {
         | Expr::Typed(x, _, _)
         | Expr::Unary(_, x, _)
         | Expr::ParseId { expr: x, .. } => walk(x, false, quoted, f),
-        Expr::EnumMatch { subject, arms, .. } => {
+        Expr::EnumMatch {
+            subject,
+            outcome,
+            arms,
+            ..
+        } => {
             walk(subject, false, quoted, f);
+            if let Some(o) = outcome {
+                if let Some(g) = &mut o.gate {
+                    walk(g, false, quoted, f);
+                }
+            }
             for arm in arms {
                 walk(&mut arm.body, value, quoted, f);
             }
         }
+        Expr::OutcomeIs { subject, .. } => walk(subject, false, quoted, f),
         Expr::Arrow { body, .. } => walk(body, false, quoted, f),
-        Expr::Number(..) | Expr::Bool(..) | Expr::None(_) | Expr::Ident(..) => {}
+        Expr::Number(..) | Expr::Bool(..) | Expr::None(_) | Expr::Ident(..) | Expr::Hole(_) => {}
     }
 }
 
@@ -428,13 +439,50 @@ fn everything(list: &mut [Node], visit: &mut dyn FnMut(&mut Expr, bool)) {
                 everything(&mut some.1, visit);
                 everything(none, visit);
             }
+            Node::MatchArms {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => {
+                visit(subject, false);
+                if let Some(o) = outcome {
+                    if let Some(g) = &mut o.gate {
+                        visit(g, false);
+                    }
+                }
+                for arm in arms {
+                    everything(&mut arm.body, visit);
+                }
+            }
+            Node::Let { value, body, .. } => {
+                visit(value, false);
+                everything(body, visit);
+            }
+            Node::WithStyle { attrs, body, .. } => {
+                for a in attrs.iter_mut() {
+                    visit(&mut a.value, true);
+                }
+                everything(body, visit);
+            }
+            Node::Section {
+                attrs, when, body, ..
+            } => {
+                for a in attrs.iter_mut() {
+                    visit(&mut a.value, false);
+                }
+                if let Some(w) = when {
+                    visit(w, false);
+                }
+                everything(body, visit);
+            }
             Node::Use { args, children, .. } => {
                 for a in args.iter_mut() {
                     visit(&mut a.value, true);
                 }
                 everything(children, visit);
             }
-            Node::Children { .. } => {}
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
     }
 }

@@ -395,7 +395,9 @@ impl BranchState {
                         }
                     }
                     Stmt::Refresh { .. } => next.push(st),
-                    Stmt::Match { .. } => return Err("match outside linear fragment".into()),
+                    Stmt::Match { .. } | Stmt::MatchArms { .. } => {
+                        return Err("match outside linear fragment".into())
+                    }
                 }
             }
             states = next;

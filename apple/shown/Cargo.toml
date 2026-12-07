@@ -30,4 +30,4 @@ exact-engine-interim = { path = "../../engine/interim" }
 contract = { path = "../../contract/cli" }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_product)', 'cfg(exact_native)', 'cfg(exact_apple_canvas)', 'cfg(exact_app_calls)', 'cfg(feature, values("shown-archive"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_product)', 'cfg(exact_native)', 'cfg(exact_apple_canvas)', 'cfg(exact_apple_world)', 'cfg(exact_app_calls)', 'cfg(feature, values("shown-archive"))'] }

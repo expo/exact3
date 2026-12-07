@@ -360,7 +360,31 @@ fn node_exprs(node: &Node) -> Vec<&Expr> {
             out.push(key);
         }
         Node::Match { subject, .. } => out.push(subject),
-        Node::Children { .. } => {}
+        Node::MatchArms {
+            subject, outcome, ..
+        } => {
+            out.push(subject);
+            if let Some(o) = outcome {
+                if let Some(g) = &o.gate {
+                    out.push(g);
+                }
+            }
+        }
+        Node::Let { value, .. } => out.push(value),
+        Node::WithStyle { attrs, .. } => {
+            for a in attrs {
+                out.push(&a.value);
+            }
+        }
+        Node::Section { attrs, when, .. } => {
+            for a in attrs {
+                out.push(&a.value);
+            }
+            if let Some(w) = when {
+                out.push(w);
+            }
+        }
+        Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
     }
     out
 }
@@ -462,6 +486,22 @@ fn scan_stmt_reads_and_sources(
                 scan_expr_effects(c, subject, fp, &mut dummy, seen_derives);
                 scan_stmt_reads_and_sources(c, &some.1, fp, seen_derives);
                 scan_stmt_reads_and_sources(c, none, fp, seen_derives);
+            }
+            Stmt::MatchArms {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => {
+                scan_expr_effects(c, subject, fp, &mut dummy, seen_derives);
+                if let Some(o) = outcome {
+                    if let Some(g) = &o.gate {
+                        scan_expr_effects(c, g, fp, &mut dummy, seen_derives);
+                    }
+                }
+                for arm in arms {
+                    scan_stmt_reads_and_sources(c, &arm.body, fp, seen_derives);
+                }
             }
             Stmt::Refresh { .. } => {}
         }
@@ -602,6 +642,11 @@ fn walk_stmts(
             Stmt::Match { some, none, .. } => {
                 walk_stmts(root, &some.1, active, chain, out);
                 walk_stmts(root, none, active, chain, out);
+            }
+            Stmt::MatchArms { arms, .. } => {
+                for arm in arms {
+                    walk_stmts(root, &arm.body, active, chain, out);
+                }
             }
             Stmt::Let { .. } | Stmt::Refresh { .. } => {}
         }

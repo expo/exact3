@@ -386,3 +386,120 @@ fn a_wakes_commit_before_data_ready_starts_nothing_there() {
         assert!(journal(&r).contains(&line), "{line}: {}", journal(&r));
     }
 }
+
+/// One component that owns the child's resource, under an `if`.
+const OWNED: &str = r#"
+component App
+  state show = true
+  action toggle
+    show = not show
+  view
+    column
+      if show
+        Child(id="a")
+component Child
+  props
+    id: string
+  resource server = server(id, "spawn") as shape string
+  view
+    column
+      text server testId=id
+"#;
+
+/// The text node `id` shows, or `None` when it is not mounted.
+fn shown(r: &Runner<Src>, id: &str) -> Option<String> {
+    let key = r.kernel().find_first_by_test_id(id)?;
+    let node = r.kernel().node_by_key(key).unwrap();
+    Some(node.props.str(exact_kernel::PropId::Text).unwrap().into())
+}
+
+/// A child the app started for a component's instance, against a tool that
+/// hides it and shows it again: unmounting would end the child, which the
+/// tool may not, so its commit is refused and the child stays its
+/// instance's; the person's own hide lets it go, and the instance mounted
+/// next starts its own and never hears the old one. Every failure, in order.
+fn unmount_against_a_tool(plan: exact_plan::Plan) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut r = Runner::boot(
+        plan,
+        Src {
+            ready: Rc::new(Cell::new(true)),
+        },
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let first = spawns(&mut r);
+    let [(old, _, CallOrigin::App)] = first[..] else {
+        return vec![format!("the app starts one child: {first:?}")];
+    };
+    opened(&mut r, old, "spawn");
+    match r.act_from(CallOrigin::Tool, "toggle", vec![]) {
+        Err(e) if format!("{e:?}").contains("unmounting") => {}
+        other => {
+            found.push(format!("the tool's hide refused: {other:?}"));
+            // The stale ticket against the instance the tool mounts next.
+            let _ = r.act_from(CallOrigin::Tool, "toggle", vec![]);
+            opened(&mut r, old, "stdout");
+            if shown(&r, "a").as_deref() == Some("stdout") {
+                found.push("the old child delivers to the remounted instance".into());
+            }
+            return found;
+        }
+    }
+    if !r.holds(old) || shown(&r, "a").as_deref() != Some("spawn") {
+        found.push(format!(
+            "the refused hide left the child: {:?}",
+            shown(&r, "a")
+        ));
+    }
+    if !journal(&r).contains("unmounting server") {
+        found.push(format!("the refusal is said: {}", journal(&r)));
+    }
+    // The person's own hide lets the child go; showing starts a new one.
+    r.act("toggle", vec![]).unwrap();
+    if r.holds(old) || shown(&r, "a").is_some() {
+        found.push(format!(
+            "the person's hide lets the child go: {}",
+            journal(&r)
+        ));
+    }
+    r.act("toggle", vec![]).unwrap();
+    let again = spawns(&mut r);
+    if !matches!(again[..], [(new, _, CallOrigin::App)] if new != old) {
+        found.push(format!("the remounted instance starts its own: {again:?}"));
+    }
+    let m = Message {
+        event: "stdout".into(),
+        ..Message::default()
+    };
+    if !matches!(r.fulfill(old, Outcome::Message(m)), Ok(None))
+        || shown(&r, "a").is_none_or(|s| s == "stdout")
+    {
+        found.push(format!(
+            "the old child's frame is dropped: {:?}",
+            shown(&r, "a")
+        ));
+    }
+    found
+}
+
+#[test]
+fn a_tool_may_not_unmount_an_instance_whose_child_the_app_started() {
+    let plan = contract::compile(OWNED).expect("the fixture compiles");
+    let found = unmount_against_a_tool(plan.clone());
+    assert!(found.is_empty(), "{found:#?}");
+    // Seed: never unmounted, the tool's hide stands with the child kept
+    // under the row the next instance reads.
+    let kept = unmount_against_a_tool(super::component_requests::never_unmounted(plan));
+    for want in [
+        "the tool's hide refused: Ok",
+        "the old child delivers to the remounted instance",
+    ] {
+        assert!(
+            kept.iter().any(|f| f.starts_with(want)),
+            "a child kept across an unmount must fail with {want:?}: {kept:#?}"
+        );
+    }
+}

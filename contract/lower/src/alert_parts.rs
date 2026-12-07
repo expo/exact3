@@ -189,7 +189,10 @@ impl Lowerer<'_> {
                 }
             }
             Node::Use { .. } | Node::Children { .. } => None,
-            node => all(&node.child_lists()),
+            node => {
+                let lists: Vec<&[Node]> = node.child_lists().collect();
+                all(&lists)
+            }
         }
     }
 

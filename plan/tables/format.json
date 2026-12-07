@@ -260,7 +260,7 @@
         {
           "name": "gate",
           "codec": "range:args",
-          "_comment": "@ref LLP 1161.002 D1: empty for a resource asked whenever its arguments are ready; for `resource r = source(args) when cond as shape S`, one entry, `cond`, read as a derive is. While it is false the resource is idle: nothing is asked, a request in flight is let go (an upload's goes on), `pending` and `failed` are false, the value it showed stays and is not current. When it turns true the resource is asked, forced."
+          "_comment": "@ref LLP 1161.002 D1: empty for a resource asked whenever its arguments are ready; for `resource r = source(args) when cond as shape S`, one entry, `cond`, read as a derive is. While it is false the resource is idle: nothing is asked, a request in flight is let go (an upload's goes on), `pending` and `failed` are false, the value it showed stays and is not current. When it turns true the resource is asked, forced. LLP 1191 S4b: a component-owned resource whose use sits under `if` arms has two entries, the gate and then what shows its use (those arms' conditions): while the second is false the owning instance is unmounted, and the resource is idle as above and also lets an upload's request go, drops the value it showed and the uploads it asked, so an instance mounted again asks afresh."
         }
       ]
     },

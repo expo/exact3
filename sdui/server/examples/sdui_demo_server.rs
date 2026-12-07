@@ -244,7 +244,7 @@ fn handle_app_client(mut stream: TcpStream, ctx: Arc<AppContext>) {
         if wants_stream {
             let (epoch, bytes) = ctx
                 .push_hub
-                .snapshot_stream_for_channel(section, None, None, None)
+                .snapshot_stream_for_channel(section, None, None, None, None)
                 .expect("demo screen channel initialized");
             let epoch_str = epoch.to_string();
             write_response(
@@ -353,6 +353,9 @@ fn handle_app_client(mut stream: TcpStream, ctx: Arc<AppContext>) {
                 .ok()
                 .or_else(|| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
         });
+        let client_last_seq = headers
+            .get("x-exact-last-seq")
+            .and_then(|s| s.parse::<u64>().ok());
         // Hold DemoState lock across channel session update so sequence order is strictly linear.
         let (epoch, stream_bytes, rev, clicks, unk) = {
             let mut st = ctx.state.lock().unwrap();
@@ -386,6 +389,7 @@ fn handle_app_client(mut stream: TcpStream, ctx: Arc<AppContext>) {
                     clean_sec,
                     client_epoch,
                     client_skel,
+                    client_last_seq,
                     latest_delta.as_deref(),
                 )
                 .expect("demo screen channel snapshot");

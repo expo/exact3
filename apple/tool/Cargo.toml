@@ -46,6 +46,7 @@ ring = "0.17"
 tempfile = "3"
 exact-engine-slice = { path = "../../engine/slice" }
 exact-loader = { path = "../../loader" }
+exact-auth-test-idp = { path = "../../auth/test-idp" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_scene_admission)'] }

@@ -58,6 +58,7 @@ impl<D: DataSource> Runner<D> {
             canvas_captures,
             pending,
             forgot,
+            unmounted_tickets,
             heard_aborts,
             module_aborts,
             failed_tickets,
@@ -162,6 +163,7 @@ impl<D: DataSource> Runner<D> {
         //   `fragment_warned`, `conformed`, `into_view_refused`, `design_moves`, `batch`,
         //   `mutation_requests`, `picked_count`, `next_ticket`, `ids` (raw ViewId allocator).
         // - Buffers/caches/derived: `spare_turn`, `settled`, `derive_store_dependent`, `forgot`,
+        //   `unmounted_tickets` (empty between commits),
         //   `reorder_kept`, `launch`, `data` (generic provider state projected via World::state_key).
         // - Entries linked by use: `data_call_retirement`, `presence_clock`, `presence_retirement`,
         //   `seek`, `reply`, `request_entry`, `list_feedback`, `tree_check`. Each is a function
@@ -182,6 +184,7 @@ impl<D: DataSource> Runner<D> {
             batch,
             into_view_refused,
             forgot,
+            unmounted_tickets,
             next_ticket,
             picked_count,
             socket_reader,

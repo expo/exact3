@@ -2,7 +2,7 @@
 //! admission of what data code asks of a child by the origin of the commit
 //! that asks it (D13), and the clock a host's process work keeps under the
 //! agent (§7).
-use super::super::{DataSource, Request, Runner, Target};
+use super::super::{DataSource, Request, Runner, RunnerError, Target};
 use super::admit::held_to_app;
 use super::CallOrigin;
 use crate::process::WorkClock;
@@ -230,6 +230,33 @@ impl<D: DataSource> Runner<D> {
             origin.word()
         ));
         true
+    }
+
+    /// The refusal of a commit that unmounts resource `i`'s instance while
+    /// a child it asked runs and this commit's origin may not let it go
+    /// (D13). Kept, the child's ticket would deliver to the instance mounted
+    /// next, so the commit is refused instead, said; a tool's call ends
+    /// `person-required`.
+    pub(in crate::runner) fn unmount_refusal(&mut self, i: usize) -> Option<RunnerError> {
+        let target = Target::Resource(i);
+        let (running, _) = self.child_of(target)?;
+        let origin = self.origin_for(Some(target));
+        if origin == CallOrigin::App {
+            return None;
+        }
+        self.call_person_required();
+        let resource = self.target_name(target);
+        let message = format!(
+            "person-required ({} origin): unmounting {resource} would end process {running}, which only a person's input or the app's own code may end; hide it from one of those (LLP 1133.007 D13)",
+            origin.word()
+        );
+        self.log(format!(
+            "process {running} ({resource}): kept running, {message}"
+        ));
+        Some(RunnerError::Data {
+            resource,
+            error: crate::DataError::Unavailable(message),
+        })
     }
 
     /// `target`'s child stream in flight: its ticket and the arguments it

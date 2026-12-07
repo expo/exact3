@@ -128,3 +128,32 @@ impl ResourceState {
         self.answered_for.as_deref().unwrap_or(&self.args)
     }
 }
+
+impl<D: DataSource> Runner<D> {
+    /// Release each compiled resource value that nothing outside the
+    /// runner holds any more (`crate::held`): a live answer replaced it on
+    /// screen, or a source adopted it and answers its edits another way.
+    /// The plan's bytes stay; a later read decodes them again. After an
+    /// update, when what the tree shows is what it last saw.
+    pub(super) fn release_compiled(&mut self) {
+        for i in 0..self.resources.len() {
+            let row = &mut self.resources[i];
+            let (Some(state), Some(read)) = (row.state.as_mut(), row.value.as_mut()) else {
+                continue;
+            };
+            let Some(released) = state.value.released() else {
+                continue;
+            };
+            // Every copy must go, or the value stays: the settled state and
+            // what expressions read share one cell (settle_pass).
+            if !crate::held::Held::same(read, &state.value) {
+                continue;
+            }
+            state.value = released.clone();
+            *read = released.clone();
+            if let Some(tree) = self.tree.as_mut() {
+                tree.release_resource(i, &released);
+            }
+        }
+    }
+}

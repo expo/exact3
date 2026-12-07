@@ -2,14 +2,15 @@
 
 use exact_core::sub_arena::{SubArenaId, SubArenaQuota};
 use exact_sdui_host::ffi::{
-    exact_sdui_copy_arena_projected_scene_bin, exact_sdui_deliver_x3rs_frame,
-    exact_sdui_host_create, exact_sdui_host_destroy, exact_sdui_mount_x3wd_widget,
-    exact_sdui_register_action, exact_sdui_remote_invoke_server_action,
-    exact_sdui_remote_push_begin, exact_sdui_remote_push_feed, exact_sdui_remote_resume_cursor,
-    exact_sdui_unmount_arena, exact_sdui_widget_lower_chart, exact_sdui_widget_press_node,
-    exact_sdui_widget_set_bool_cell, exact_sdui_widget_set_number_cell,
-    exact_sdui_widget_set_string_cell, exact_sdui_widget_take_event, SDUI_ERR_BUFFER_TOO_SMALL,
-    SDUI_ERR_INVALID_DATA, SDUI_ERR_PROFILE_MISMATCH, SDUI_ERR_QUARANTINED, SDUI_OK,
+    exact_sdui_copy_arena_projected_scene_bin, exact_sdui_copy_arena_projected_scene_json,
+    exact_sdui_deliver_x3rs_frame, exact_sdui_deliver_x3rs_stream, exact_sdui_host_create,
+    exact_sdui_host_destroy, exact_sdui_mount_x3wd_widget, exact_sdui_register_action,
+    exact_sdui_remote_invoke_server_action, exact_sdui_remote_push_begin,
+    exact_sdui_remote_push_feed, exact_sdui_remote_resume_cursor, exact_sdui_unmount_arena,
+    exact_sdui_widget_lower_chart, exact_sdui_widget_press_node, exact_sdui_widget_set_bool_cell,
+    exact_sdui_widget_set_number_cell, exact_sdui_widget_set_string_cell,
+    exact_sdui_widget_take_event, SDUI_ERR_BUFFER_TOO_SMALL, SDUI_ERR_INVALID_DATA,
+    SDUI_ERR_PROFILE_MISMATCH, SDUI_ERR_QUARANTINED, SDUI_OK,
 };
 use exact_sdui_host::{ProjectedNode, ProjectedScene, RemoteRegion, WidgetHost, WidgetRegion};
 use exact_sdui_wire::{
@@ -896,5 +897,393 @@ fn seeded_ffi_lifecycle_remount_auth_events_and_100_push_deltas_hold() {
         );
 
         exact_sdui_host_destroy(host);
+    }
+}
+
+#[test]
+fn seeded_identical_remount_blessing_full_skeleton_replace_and_atomic_stream_hold() {
+    let digest = 0xCAFE_BEEF_1222u64;
+    let widget_frame = build_chart_and_event_widget(10);
+    let encode_stream = |frames: &[&[u8]]| -> Vec<u8> {
+        frames.iter().flat_map(|f| encode_stream_frame(f)).collect()
+    };
+
+    unsafe {
+        let host = exact_sdui_host_create(1222_99, digest, 844.0);
+        assert!(!host.is_null());
+
+        // 1. Remounting the EXACT SAME (message_id, widget_hash, frame) 10 consecutive times
+        // in a quiet session must bless every healthy commit and NEVER trip quarantine (-6)!
+        for i in 0..10 {
+            let rc = exact_sdui_mount_x3wd_widget(
+                host,
+                2,
+                1,
+                0x1210,
+                widget_frame.as_ptr(),
+                widget_frame.len(),
+                b"fallback".as_ptr(),
+                8,
+            );
+            assert_eq!(
+                rc, SDUI_OK,
+                "healthy identical remount #{i} must not falsely quarantine"
+            );
+        }
+
+        // 2. Event-only press emits zero revision bump; non-emitting press preserves unread event.
+        let mut prj_buf = vec![0u8; 4096];
+        let mut prj_len = 0usize;
+        assert_eq!(
+            exact_sdui_copy_arena_projected_scene_bin(
+                host,
+                2,
+                0,
+                prj_buf.as_mut_ptr(),
+                prj_buf.len(),
+                &mut prj_len,
+            ),
+            SDUI_OK
+        );
+        let rev_before = u32::from_le_bytes(prj_buf[6..10].try_into().unwrap());
+        let event_only_widget = encode_frame(
+            Profile::Sandboxed,
+            &Frame::Skeleton {
+                skeleton_id: 9001,
+                version: 1,
+                cells: vec![CellDef {
+                    name: "n".into(),
+                    init: ScalarValue::Number(1.0),
+                }],
+                tables: vec![],
+                calcs: vec![],
+                series: vec![],
+                nodes: vec![
+                    WireNode {
+                        parent: u16::MAX,
+                        kind: NodeKind::Column,
+                        template_id: 1,
+                        style_rule: 0,
+                        attrs: vec![],
+                        action: NodeAction::None,
+                    },
+                    WireNode {
+                        parent: 0,
+                        kind: NodeKind::Button,
+                        template_id: 2,
+                        style_rule: 0,
+                        attrs: vec![NodeAttr::TextSink {
+                            sink: 1,
+                            expr: FormulaExpr::Lit(ScalarValue::Str("Emit".into())),
+                        }],
+                        action: NodeAction::Local {
+                            assignments: vec![],
+                            emit: Some(("ping".into(), vec![("v".into(), FormulaExpr::Cell(0))])),
+                        },
+                    },
+                    WireNode {
+                        parent: 0,
+                        kind: NodeKind::Button,
+                        template_id: 3,
+                        style_rule: 0,
+                        attrs: vec![NodeAttr::TextSink {
+                            sink: 1,
+                            expr: FormulaExpr::Lit(ScalarValue::Str("Noop".into())),
+                        }],
+                        action: NodeAction::None,
+                    },
+                ],
+                style_ir: vec![],
+            },
+        );
+        assert_eq!(
+            exact_sdui_mount_x3wd_widget(
+                host,
+                3,
+                77,
+                0x7777,
+                event_only_widget.as_ptr(),
+                event_only_widget.len(),
+                b"fb".as_ptr(),
+                2,
+            ),
+            SDUI_OK
+        );
+        assert_eq!(
+            exact_sdui_copy_arena_projected_scene_bin(
+                host,
+                3,
+                0,
+                prj_buf.as_mut_ptr(),
+                prj_buf.len(),
+                &mut prj_len,
+            ),
+            SDUI_OK
+        );
+        let rev3_before = u32::from_le_bytes(prj_buf[6..10].try_into().unwrap());
+        assert_ne!(rev_before, rev3_before);
+        assert_eq!(exact_sdui_widget_press_node(host, 3, 1, true), SDUI_OK);
+        assert_eq!(
+            exact_sdui_copy_arena_projected_scene_bin(
+                host,
+                3,
+                0,
+                prj_buf.as_mut_ptr(),
+                prj_buf.len(),
+                &mut prj_len,
+            ),
+            SDUI_OK
+        );
+        assert_eq!(
+            u32::from_le_bytes(prj_buf[6..10].try_into().unwrap()),
+            rev3_before,
+            "event-only press must not advance scene revision"
+        );
+        // Pressing a non-emitting button must NOT erase the unread WidgetEvent!
+        assert_eq!(exact_sdui_widget_press_node(host, 3, 2, true), SDUI_OK);
+        let mut ev_buf = vec![0u8; 256];
+        let mut ev_len = 0usize;
+        assert_eq!(
+            exact_sdui_widget_take_event(host, 3, ev_buf.as_mut_ptr(), ev_buf.len(), &mut ev_len),
+            SDUI_OK
+        );
+        assert!(
+            ev_len > 0,
+            "unread WidgetEvent must survive non-emitting press"
+        );
+
+        // 3. Full-skeleton finite stream replaces reverted slot values and resets last_seq;
+        // bad Done fails atomically leaving prior committed projection untouched.
+        let init = encode_frame(
+            Profile::FirstParty,
+            &Frame::Init {
+                id: "s".into(),
+                title: "S".into(),
+                envelope_digest: digest,
+            },
+        );
+        let skel = encode_frame(
+            Profile::FirstParty,
+            &Frame::Skeleton {
+                skeleton_id: 5001,
+                version: 1,
+                cells: vec![],
+                tables: vec![],
+                calcs: vec![],
+                series: vec![],
+                nodes: vec![
+                    WireNode {
+                        parent: u16::MAX,
+                        kind: NodeKind::Column,
+                        template_id: 1,
+                        style_rule: 0,
+                        attrs: vec![],
+                        action: NodeAction::None,
+                    },
+                    WireNode {
+                        parent: 0,
+                        kind: NodeKind::Text,
+                        template_id: 2,
+                        style_rule: 0,
+                        attrs: vec![NodeAttr::TextSink {
+                            sink: 0,
+                            expr: FormulaExpr::Lit(ScalarValue::Str("DefaultA".into())),
+                        }],
+                        action: NodeAction::None,
+                    },
+                ],
+                style_ir: vec![],
+            },
+        );
+        let d_custom = encode_frame(
+            Profile::FirstParty,
+            &Frame::SlotDelta {
+                skeleton_id: 5001,
+                seq: 5,
+                patches: vec![(1, ScalarValue::Str("CustomA".into()))],
+            },
+        );
+        let done_ok = encode_frame(Profile::FirstParty, &Frame::Done { skeleton_id: 5001 });
+        let stream1 = encode_stream(&[&init, &skel, &d_custom, &done_ok]);
+        assert_eq!(
+            exact_sdui_deliver_x3rs_stream(host, 10, 1, stream1.as_ptr(), stream1.len()),
+            SDUI_OK
+        );
+        // Empty-patch higher seq must advance cursor with zero revision bump!
+        assert_eq!(
+            exact_sdui_copy_arena_projected_scene_bin(
+                host,
+                10,
+                0,
+                prj_buf.as_mut_ptr(),
+                prj_buf.len(),
+                &mut prj_len,
+            ),
+            SDUI_OK
+        );
+        let rev10_before = u32::from_le_bytes(prj_buf[6..10].try_into().unwrap());
+        let d_empty = encode_frame(
+            Profile::FirstParty,
+            &Frame::SlotDelta {
+                skeleton_id: 5001,
+                seq: 6,
+                patches: vec![],
+            },
+        );
+        let stream_empty = encode_stream(&[&d_empty, &done_ok]);
+        assert_eq!(
+            exact_sdui_deliver_x3rs_stream(host, 10, 2, stream_empty.as_ptr(), stream_empty.len()),
+            SDUI_OK
+        );
+        assert_eq!(
+            exact_sdui_copy_arena_projected_scene_bin(
+                host,
+                10,
+                0,
+                prj_buf.as_mut_ptr(),
+                prj_buf.len(),
+                &mut prj_len,
+            ),
+            SDUI_OK
+        );
+        assert_eq!(
+            u32::from_le_bytes(prj_buf[6..10].try_into().unwrap()),
+            rev10_before,
+            "empty SlotDelta must not bump scene revision"
+        );
+
+        // Deliver a full Skeleton with the SAME skeleton_id where slot 1 reverted to DefaultA:
+        // must clear CustomA (replace, not merge) and reset seq so seq=1 after restart applies!
+        let d_restart = encode_frame(
+            Profile::FirstParty,
+            &Frame::SlotDelta {
+                skeleton_id: 5001,
+                seq: 1,
+                patches: vec![(1, ScalarValue::Str("RestartedA".into()))],
+            },
+        );
+        let stream_reverted = encode_stream(&[&init, &skel, &done_ok]);
+        assert_eq!(
+            exact_sdui_deliver_x3rs_stream(
+                host,
+                10,
+                3,
+                stream_reverted.as_ptr(),
+                stream_reverted.len()
+            ),
+            SDUI_OK
+        );
+        let mut txt_buf = vec![0u8; 4096];
+        let mut txt_len = 0usize;
+        assert_eq!(
+            exact_sdui_copy_arena_projected_scene_json(
+                host,
+                10,
+                txt_buf.as_mut_ptr(),
+                txt_buf.len(),
+                &mut txt_len
+            ),
+            SDUI_OK
+        );
+        assert!(
+            std::str::from_utf8(&txt_buf[..txt_len])
+                .unwrap()
+                .contains("DefaultA"),
+            "full skeleton stream must replace prior slot overrides"
+        );
+        let stream_seq1 = encode_stream(&[&d_restart, &done_ok]);
+        assert_eq!(
+            exact_sdui_deliver_x3rs_stream(host, 10, 4, stream_seq1.as_ptr(), stream_seq1.len()),
+            SDUI_OK
+        );
+        assert_eq!(
+            exact_sdui_copy_arena_projected_scene_json(
+                host,
+                10,
+                txt_buf.as_mut_ptr(),
+                txt_buf.len(),
+                &mut txt_len
+            ),
+            SDUI_OK
+        );
+        assert!(
+            std::str::from_utf8(&txt_buf[..txt_len])
+                .unwrap()
+                .contains("RestartedA"),
+            "seq=1 after full skeleton replacement must apply cleanly"
+        );
+
+        // Replacement skeleton followed by bad Done(9999) must fail atomically leaving RestartedA intact!
+        let bad_done = encode_frame(Profile::FirstParty, &Frame::Done { skeleton_id: 9999 });
+        let stream_bad = encode_stream(&[&init, &skel, &bad_done]);
+        assert_ne!(
+            exact_sdui_deliver_x3rs_stream(host, 10, 5, stream_bad.as_ptr(), stream_bad.len()),
+            SDUI_OK
+        );
+        assert_eq!(
+            exact_sdui_copy_arena_projected_scene_json(
+                host,
+                10,
+                txt_buf.as_mut_ptr(),
+                txt_buf.len(),
+                &mut txt_len
+            ),
+            SDUI_OK
+        );
+        assert!(
+            std::str::from_utf8(&txt_buf[..txt_len])
+                .unwrap()
+                .contains("RestartedA"),
+            "bad Done must not partially commit replacement skeleton"
+        );
+
+        exact_sdui_host_destroy(host);
+    }
+}
+
+#[test]
+fn seeded_long_session_prunes_settled_core_outcomes_past_outcome_limit() {
+    let mut host = WidgetHost::new(1222_400);
+    // Tight cap: without `forget_settled_outcomes()` after ack/bless, turn 33 fails with
+    // `CoreVerdict::ResourceExhausted`.
+    host.session.limits().outcome_records = 32;
+    let frame = build_chart_and_event_widget(4001);
+    let mut region = WidgetRegion::new(SubArenaId(40), 1, 0x4001, "fb");
+    region
+        .mount_skeleton_frame(&mut host, &frame, SubArenaQuota::SANDBOXED_DEFAULT)
+        .unwrap();
+    host.acknowledge_and_bless(1, 0x4001);
+
+    // 200 live slider updates + 200 quiet identical remounts = 400+ turns >> 32 limit!
+    for i in 0..200 {
+        let v = 10.0 + ((i % 80) as f64);
+        region
+            .set_cell(&mut host, 0, ScalarValue::Number(v))
+            .unwrap();
+        host.acknowledge_committed_revision();
+        assert!(
+            host.session.outcomes().len() <= 1,
+            "settled journal outcomes leaked at live turn {i}: len={}",
+            host.session.outcomes().len()
+        );
+    }
+    for i in 0..200 {
+        let res = region
+            .remount_preserving(
+                &mut host,
+                1,
+                0x4001,
+                &frame,
+                "fb",
+                SubArenaQuota::SANDBOXED_DEFAULT,
+            )
+            .unwrap();
+        assert!(res.is_ok(), "quiet remount #{i} must not quarantine");
+        host.acknowledge_and_bless(1, 0x4001);
+        assert!(
+            host.session.outcomes().len() <= 1,
+            "settled journal outcomes leaked at quiet remount {i}: len={}",
+            host.session.outcomes().len()
+        );
     }
 }

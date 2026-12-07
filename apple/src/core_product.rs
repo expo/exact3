@@ -12,7 +12,10 @@ use exact_engine_api::{Metrics, Platform, Viewport};
 use exact_scene::text::{AxisOffer, Measurement, StyledPlatform};
 
 /// The links the tool generated for this product's plan.
+#[cfg(not(exact_apple_world))]
 const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
+#[cfg(exact_apple_world)]
+const LINKS: exact_core_plan::Links = exact_core_link::dynamic(COLUMN);
 
 /// The session's engine: the core, with what this plan's links select and nothing else.
 pub(super) type Interim = exact_core_engine::CoreEngine<

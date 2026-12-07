@@ -515,3 +515,296 @@ component App
     after_ast.visit_spans(&mut |span| *span = Span::point(1, 1));
     assert_eq!(before_ast, after_ast, "formatting must preserve route AST");
 }
+
+#[test]
+fn llp1223_single_lexer_brace_newlines() {
+    use contract_syntax::{Lexer, TokenKind};
+    let src = "component App {\n  state n: number = 1\n  view {\n    column(gap=14px, width=100%, margin-top=-8px) {\n      /- text(\"off\")\n      text(\"ok\")\n    }\n  }\n}\n";
+    let tokens = Lexer::tokenize(src, 1).unwrap();
+    // Compound tokens and touching physical units are indivisible.
+    assert!(tokens
+        .iter()
+        .any(|t| matches!(t.kind, TokenKind::Unit(14.0, "px"))));
+    assert!(tokens
+        .iter()
+        .any(|t| matches!(t.kind, TokenKind::Punct("/-"))));
+    // Inside `{ ... }`, Newline is preserved while Indent/Dedent are suppressed.
+    assert!(tokens.iter().any(|t| matches!(t.kind, TokenKind::Newline)));
+    assert!(!tokens
+        .iter()
+        .any(|t| matches!(t.kind, TokenKind::Indent | TokenKind::Dedent)));
+    // Hex bytes (`3c`) and `1200x800` do not fuse into Unit tokens.
+    let no_unit = Lexer::tokenize(
+        "test \"x\"\n  size 1200x800\n  tap midi \"k\" 90 3c 40\n",
+        1,
+    )
+    .unwrap();
+    assert!(!no_unit
+        .iter()
+        .any(|t| matches!(t.kind, TokenKind::Unit(..))));
+    // `??`, `?.`, `===`, `::` lex as single compound tokens.
+    let ops = Lexer::tokenize("assert a?.b ?? 1 === 1\n", 1).unwrap();
+    assert!(ops.iter().any(|t| t.kind == TokenKind::Punct("?.")));
+    assert!(ops.iter().any(|t| t.kind == TokenKind::Punct("??")));
+    assert!(ops.iter().any(|t| t.kind == TokenKind::Punct("===")));
+}
+
+#[test]
+fn llp1223_complete_option_b_and_slashdash() {
+    use contract_syntax::{parse, parse_cst};
+    // Complete Option B `{ ... }` across component, shape, enum, style, api (empty-body endpoint),
+    // routes (recursive braced children), action (`if`/`else`/`match`), view (`match`, `:hover`, `::placeholder`),
+    // and universal `/-` slashdash (including `/- text(?)` not leaking typed holes!).
+    let src = r##"shape Item {
+  id: string
+  /- secret: string
+}
+
+enum Mode {
+  Fast
+  /- Legacy
+  Slow(ms: number)
+}
+
+style Card {
+  padding=12px
+  :hover {
+    opacity=0.9
+  }
+  /- margin=99px
+}
+
+api shop {
+  url "https://shop.example/graphql"
+  method "POST"
+  source home() -> Item[]
+}
+
+routes nav {
+  tab home "/" Home {
+    detail "/item/:id" Detail
+  }
+}
+
+/- component Disabled {
+  view {
+    text(?)
+  }
+}
+
+component Home {
+  state maybe: string? = none
+  /- state dead: number = ?
+  action toggle() {
+    if true {
+      maybe = some("ok")
+    } /- else {
+      maybe = none
+    }
+  }
+  view {
+    column(gap=8px) {
+      /- text(?)
+      match maybe {
+        case some(v) {
+          text(v)
+        }
+        case none {
+          input(value="") {
+            ::placeholder {
+              color="#666666"
+            }
+            :focus-visible {
+              opacity=1
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+component Detail {
+  view {
+    text("detail")
+  }
+}
+"##;
+    let file = parse(src).expect("complete Option B + universal slashdash must parse");
+    // Disabled `/-` nodes/members/decls MUST NOT leak holes or components!
+    assert_eq!(file.components.len(), 2);
+    assert!(
+        file.vnext().map_or(true, |v| v.holes.is_empty()),
+        "slashdashed `?` leaked!"
+    );
+    assert_eq!(file.routes.as_ref().unwrap().rows.len(), 2);
+    assert_eq!(file.routes.as_ref().unwrap().rows[1].parent, Some(0));
+    assert_eq!(file.sources.len(), 1);
+    assert_eq!(parse_cst(src).text(), src);
+
+    // Seeded W1 refusal: bare unparenthesized args inside `{ ... }` fail with `syntax-brace-call-parens`.
+    let bad = "component A {\n  view {\n    text \"bare\"\n  }\n}\n";
+    let err = parse(bad).unwrap_err();
+    assert_eq!(err.id, "syntax-brace-call-parens", "{err}");
+
+    // Seeded W1 refusal: `/-` as binary operand fails with `syntax-slashdash-placement`.
+    let bad_sd = "component A {\n  derive x = 1 + /- 2\n  view {\n    text(\"a\")\n  }\n}\n";
+    let err2 = parse(bad_sd).unwrap_err();
+    assert_eq!(err2.id, "syntax-slashdash-placement", "{err2}");
+}
+
+#[test]
+fn llp1223_cst_formatter_and_canonical() {
+    use contract_syntax::fmt::{format, format_canonical, semantic_eq};
+    use contract_syntax::parse;
+
+    let vnext_src = r#"app App uses [routes]
+
+fn add(a: number, b: number): number = a + b
+assert add(2, 3) === 5
+
+style Pill(active: bool) {
+  padding=8px
+  border-radius=100%
+  margin-top=-4px
+  &:hover {
+    opacity=0.9
+  }
+}
+
+component App(name: string? = none) {
+  state flag: bool = true
+  derive shown = name ?? "anon"
+  derive label = flag ? shown : "off"
+  view {
+    column(gap=14px, width=100%) {
+      /- text("disabled", gap=8px)
+      text(label)
+    }
+  }
+}
+"#;
+    let formatted = format(vnext_src).expect("vNext source must format cleanly");
+    assert!(formatted.contains("padding=8px"), "{formatted}");
+    assert!(formatted.contains("border-radius=100%"), "{formatted}");
+    assert!(formatted.contains("margin-top=-4px"), "{formatted}");
+    assert!(formatted.contains("assert add(2, 3) === 5"), "{formatted}");
+    assert!(formatted.contains("name: string? = none"), "{formatted}");
+    assert!(formatted.contains("name ?? \"anon\""), "{formatted}");
+    assert!(formatted.contains("flag ? shown : \"off\""), "{formatted}");
+    assert!(
+        formatted.contains("column(gap=14px, width=100%)"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("/- text(\"disabled\", gap=8px)"),
+        "{formatted}"
+    );
+    assert_eq!(
+        format(&formatted).unwrap(),
+        formatted,
+        "fmt must be idempotent"
+    );
+    assert!(semantic_eq(
+        parse(vnext_src).unwrap(),
+        parse(&formatted).unwrap()
+    ));
+
+    // Canonicalization converts legacy `option<T>`, `and`/`or`/`not`, `&:hover`, `div(`,
+    // and indented blocks into Option B while preserving semantic AST equality.
+    let legacy = r#"style Chip
+  padding=8px
+  &:hover { opacity=0.9 }
+
+component App
+  state opt: option<string> = none
+  derive ok = not false and true
+  view
+    div(gap=8px)
+      text("hi")
+"#;
+    let canon = format_canonical(legacy).expect("canonical format must succeed");
+    assert!(canon.contains("state opt: string? = none"), "{canon}");
+    assert!(canon.contains("!false && true"), "{canon}");
+    assert!(canon.contains(":hover"), "{canon}");
+    assert!(canon.contains("view(gap=8px)"), "{canon}");
+    assert!(canon.contains("component App {"), "{canon}");
+    assert_eq!(
+        format(&canon).unwrap(),
+        canon,
+        "canonical output must be idempotent"
+    );
+    assert!(semantic_eq(parse(legacy).unwrap(), parse(&canon).unwrap()));
+
+    // Regression: post-order CST interval nesting (`Attr` wrapping `TernaryExpr`), `@media (`
+    // spacing, and packed Option B `tag(\n  ...\n) {` wrapping.
+    let ternary_and_media = r#"style Smooth {
+  @media(prefers-reduced-motion: reduce) { transition="none" }
+}
+component App(ready: bool, a: string, b: string) {
+  view {
+    text(ready ? a : b, role="heading", aria-level=1, flex=1, min-width=0, text-align="center", font-size=17, font-weight=600)
+  }
+}
+"#;
+    let fmt_tm = format(ternary_and_media).expect("format must succeed");
+    assert!(
+        fmt_tm.contains("@media (prefers-reduced-motion: reduce)"),
+        "expected space after @media:\n{fmt_tm}"
+    );
+    assert!(
+        fmt_tm.contains("ready ? a : b,"),
+        "expected space before ternary colon:\n{fmt_tm}"
+    );
+    assert!(
+        fmt_tm.contains("    text(\n      ready ? a : b,"),
+        "expected clean block-wrapped tag(...):\n{fmt_tm}"
+    );
+    assert!(
+        fmt_tm.contains("\n    )\n"),
+        "expected closing `)` aligned at tag indent:\n{fmt_tm}"
+    );
+    assert_eq!(
+        format(&fmt_tm).unwrap(),
+        fmt_tm,
+        "packed fmt must be idempotent"
+    );
+
+    // Regression: `format_canonical` handles `apps/hello`-style bare elements and legacy
+    // `props` / `in` / `event` headers cleanly, fail-closed by `semantic_eq`.
+    let hello_legacy = "// smallest app\ncomponent Hello\n  view\n    text \"Hello world\"\n";
+    let hello_canon = format_canonical(hello_legacy).expect("hello must canonicalize");
+    assert_eq!(
+        hello_canon,
+        "// smallest app\ncomponent Hello {\n  view {\n    text(\"Hello world\")\n  }\n}\n"
+    );
+    assert!(semantic_eq(
+        parse(hello_legacy).unwrap(),
+        parse(&hello_canon).unwrap()
+    ));
+
+    let props_legacy = r#"component Card
+  props
+    title: string
+    subtitle: string = ""
+  in active: bool = false
+  event pick(id: string)
+  view
+    button title press=pick("x")
+"#;
+    let props_canon = format_canonical(props_legacy).expect("legacy headers must canonicalize");
+    assert!(
+        props_canon.contains(
+            "component Card(title: string, subtitle: string = \"\", active: bool = false, pick: action(string)) {"
+        ),
+        "{props_canon}"
+    );
+    assert!(
+        props_canon.contains("button(title, press=pick(\"x\"))"),
+        "{props_canon}"
+    );
+    assert!(semantic_eq(
+        parse(props_legacy).unwrap(),
+        parse(&props_canon).unwrap()
+    ));
+}

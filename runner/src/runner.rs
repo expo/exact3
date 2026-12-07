@@ -480,6 +480,9 @@ pub struct Runner<D: DataSource> {
     /// Requests let go while still running, by module fetch ticket and
     /// runner ticket, until their reply ([`Runner::note_retired`]).
     retired_fetches: Vec<(u64, u64)>,
+    /// Tickets of requests an unmounted instance asked (LLP 1191 S4b): once
+    /// the commit stands, one not yet handed out leaves the outbound queue.
+    unmounted_tickets: Vec<u64>,
     /// The uploads asked and how each stands (LLP 1016.000 D10): none is
     /// asked again at its arguments.
     uploads: uploads::Uploads,
@@ -970,6 +973,7 @@ impl<D: DataSource> Runner<D> {
             failed_tickets: Default::default(),
             explicit_aborts: Vec::new(),
             retired_fetches: Vec::new(),
+            unmounted_tickets: Vec::new(),
             uploads: Default::default(),
             overrun: Default::default(),
             deferred_edges: Vec::new(),

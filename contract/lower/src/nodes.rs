@@ -201,10 +201,12 @@ impl Lowerer<'_> {
         let surfaced = crate::popover_surface::implied(attrs, *span, &|name| {
             self.styles.get(name).map(Vec::as_slice)
         });
+        let inherited_ws = self.with_style_defaults(tag, parent_tag, expanded);
         let added: Vec<Attr> = inked
             .into_iter()
             .chain(painted_group)
             .chain(surfaced)
+            .chain(inherited_ws)
             .collect();
         let expanded = match added.is_empty() {
             false => std::borrow::Cow::Owned([expanded, &added].concat()),

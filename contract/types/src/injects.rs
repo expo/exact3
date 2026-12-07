@@ -273,7 +273,122 @@ fn check_inject_nodes<'a>(
                     next_site_depth,
                 )?;
             }
+            Node::MatchArms {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => check_inject_match_arms(
+                subject,
+                outcome.as_deref(),
+                arms,
+                scope,
+                types,
+                file,
+                provides,
+                fill,
+                depth,
+                next_site_depth,
+            )?,
+            Node::Let {
+                name, value, body, ..
+            } => check_inject_let(
+                name,
+                value,
+                body,
+                scope,
+                types,
+                file,
+                provides,
+                fill,
+                depth,
+                next_site_depth,
+            )?,
+            Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                check_inject_nodes(
+                    body,
+                    scope,
+                    types,
+                    file,
+                    provides,
+                    fill,
+                    depth,
+                    next_site_depth,
+                )?;
+            }
+            Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
     }
     Ok(())
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn check_inject_match_arms<'a>(
+    subject: &contract_syntax::Expr,
+    outcome: Option<&contract_syntax::ast::vnext::OutcomeSubject>,
+    arms: &'a [contract_syntax::ViewMatchArm],
+    scope: &Scope,
+    types: &Types,
+    file: &'a File,
+    provides: &mut Vec<Provider<'a>>,
+    fill: Option<&Fill<'a>>,
+    depth: u32,
+    next_site_depth: usize,
+) -> Result<(), TypeError> {
+    let kind = crate::match_arms::classify(subject, outcome, scope, &types.shapes)?;
+    for arm in arms {
+        let mut inner = scope.clone();
+        inner.push_region(None);
+        let binds = crate::match_arms::arm_bindings_lenient(&kind, &arm.pattern, &types.shapes);
+        if !binds.is_empty() {
+            inner.push(
+                binds
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (b, t))| (b, Ref::Local(i as u32), t))
+                    .collect(),
+            );
+        }
+        check_inject_nodes(
+            &arm.body,
+            &inner,
+            types,
+            file,
+            provides,
+            fill,
+            depth,
+            next_site_depth,
+        )?;
+    }
+    Ok(())
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn check_inject_let<'a>(
+    name: &str,
+    value: &contract_syntax::Expr,
+    body: &'a [Node],
+    scope: &Scope,
+    types: &Types,
+    file: &'a File,
+    provides: &mut Vec<Provider<'a>>,
+    fill: Option<&Fill<'a>>,
+    depth: u32,
+    next_site_depth: usize,
+) -> Result<(), TypeError> {
+    let ty = infer(value, scope, &types.shapes).unwrap_or(Ty::Unknown);
+    let mut inner = scope.clone();
+    inner.push(vec![(name.to_owned(), Ref::Local(0), ty)]);
+    check_inject_nodes(
+        body,
+        &inner,
+        types,
+        file,
+        provides,
+        fill,
+        depth,
+        next_site_depth,
+    )
 }

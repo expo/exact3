@@ -133,6 +133,10 @@ fn walk_stmts(ss: &mut [Stmt], f: &mut dyn FnMut(&mut Expr, Role) -> bool) -> bo
                     || walk_stmts(&mut some.1, f)
                     || walk_stmts(none, f)
             }
+            Stmt::MatchArms { subject, arms, .. } => {
+                walk_expr(subject, Role::Plain, f)
+                    || arms.iter_mut().any(|arm| walk_stmts(&mut arm.body, f))
+            }
         };
         if stop {
             return true;
@@ -200,6 +204,29 @@ fn walk_nodes(ns: &mut [Node], f: &mut dyn FnMut(&mut Expr, Role) -> bool) -> bo
                     || walk_nodes(&mut some.1, f)
                     || walk_nodes(none, f)
             }
+            Node::MatchArms { subject, arms, .. } => {
+                walk_expr(subject, Role::Plain, f)
+                    || arms.iter_mut().any(|arm| walk_nodes(&mut arm.body, f))
+            }
+            Node::Let { value, body, .. } => {
+                walk_expr(value, Role::Plain, f) || walk_nodes(body, f)
+            }
+            Node::WithStyle { attrs, body, .. } => {
+                attrs
+                    .iter_mut()
+                    .any(|a| walk_expr(&mut a.value, Role::Plain, f))
+                    || walk_nodes(body, f)
+            }
+            Node::Section {
+                attrs, when, body, ..
+            } => {
+                attrs
+                    .iter_mut()
+                    .any(|a| walk_expr(&mut a.value, Role::Plain, f))
+                    || when.as_mut().is_some_and(|w| walk_expr(w, Role::Cond, f))
+                    || walk_nodes(body, f)
+            }
+            Node::Empty(_) | Node::Slot { .. } | Node::Hole(_) => false,
         };
         if stop {
             return true;
@@ -213,9 +240,13 @@ fn walk_expr(e: &mut Expr, role: Role, f: &mut dyn FnMut(&mut Expr, Role) -> boo
         return true;
     }
     match e {
-        Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(_) | Expr::Ident(..) => {
-            false
-        }
+        Expr::Number(..)
+        | Expr::Str(..)
+        | Expr::Bool(..)
+        | Expr::None(_)
+        | Expr::Ident(..)
+        | Expr::Hole(_) => false,
+        Expr::OutcomeIs { subject, .. } => walk_expr(subject, Role::Plain, f),
         Expr::Template(parts, _) => parts.iter_mut().any(|p| match p {
             TemplatePart::Expr(x) => walk_expr(x, Role::Plain, f),
             TemplatePart::Text(_) => false,

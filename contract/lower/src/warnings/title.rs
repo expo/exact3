@@ -92,10 +92,13 @@ impl Walk<'_> {
                 }
                 Node::Use { children, .. } => self.walk(children, bound, section, passed),
                 node => {
-                    let lists = node.scoped_child_lists();
-                    let bound = bound || lists.iter().any(|(_, binds)| !binds.is_empty());
-                    for (list, _) in lists {
-                        self.walk(list, bound, section, &mut passed.clone());
+                    for (list, binds) in node.scoped_child_lists() {
+                        self.walk(
+                            list,
+                            bound || !binds.is_empty(),
+                            section,
+                            &mut passed.clone(),
+                        );
                     }
                 }
             }

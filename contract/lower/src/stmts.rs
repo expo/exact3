@@ -249,6 +249,95 @@ impl Lowerer<'_> {
                 self.block(asm, none, scope, locals)?;
                 asm.place(end);
             }
+            Stmt::MatchArms {
+                subject,
+                outcome,
+                arms,
+                span,
+            } => {
+                let kind = crate::match_view::classify_subject(
+                    self,
+                    subject,
+                    outcome.as_deref(),
+                    scope,
+                    *span,
+                )?;
+                let subj_local = if outcome.is_none() {
+                    expr::compile(self, asm, subject, scope, locals)?;
+                    asm.bind_local();
+                    Some(crate::next_local(locals, subject.span())?)
+                } else {
+                    None
+                };
+                let end = asm.label();
+                for (idx, arm) in arms.iter().enumerate() {
+                    let is_last = idx + 1 == arms.len();
+                    let next = asm.label();
+                    if !is_last {
+                        crate::match_view::emit_pattern_cond(
+                            self,
+                            asm,
+                            &kind,
+                            &arm.pattern,
+                            scope,
+                            locals,
+                            &mut |_, asm, _, _| {
+                                if let Some(slot) = subj_local {
+                                    asm.load_local(slot);
+                                }
+                                Ok(())
+                            },
+                        )?;
+                        asm.jump_if_false(next);
+                    }
+                    let bindings = crate::match_view::resolve_arm_bindings(
+                        self,
+                        &kind,
+                        &arm.pattern,
+                        arm.span,
+                    )?;
+                    let mut inner = scope.clone();
+                    let mut bound_count = 0u16;
+                    let mut bound_entries = Vec::new();
+                    for (bname, bty, source) in bindings {
+                        crate::match_view::emit_arm_binding_value(
+                            self,
+                            asm,
+                            &source,
+                            &bty,
+                            scope,
+                            locals,
+                            &mut |_, asm, _, _| {
+                                if let Some(slot) = subj_local {
+                                    asm.load_local(slot);
+                                }
+                                Ok(())
+                            },
+                        )?;
+                        asm.bind_local();
+                        let slot_idx = crate::next_local(locals, arm.span)?;
+                        bound_count += 1;
+                        bound_entries.push((bname, Ref::Local(u32::from(slot_idx)), bty));
+                    }
+                    if !bound_entries.is_empty() {
+                        inner.push(bound_entries);
+                    }
+                    self.block(asm, &arm.body, &inner, locals)?;
+                    for _ in 0..bound_count {
+                        *locals -= 1;
+                        asm.drop_local();
+                    }
+                    if !is_last {
+                        asm.jump(end);
+                        asm.place(next);
+                    }
+                }
+                asm.place(end);
+                if subj_local.is_some() {
+                    *locals -= 1;
+                    asm.drop_local();
+                }
+            }
         }
         Ok(())
     }
@@ -310,6 +399,15 @@ fn share_pictures(view: &[Node], args: &[Expr]) -> Result<(), LowerError> {
             } => stack.extend(then.iter().chain(otherwise)),
             Node::Each { body, .. } => stack.extend(body),
             Node::Match { some, none, .. } => stack.extend(some.1.iter().chain(none)),
+            Node::MatchArms { arms, .. } => {
+                for arm in arms {
+                    stack.extend(&arm.body);
+                }
+            }
+            Node::Let { body, .. } | Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                stack.extend(body)
+            }
+            Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
             Node::Use { .. } | Node::Children { .. } => return Ok(()),
         }
     }
@@ -372,6 +470,21 @@ fn uses_write_id(stmts: &[Stmt], site: Span, shapes: &Shapes) -> bool {
             expr_uses(subject)
                 || uses_write_id(&some.1, site, shapes)
                 || uses_write_id(none, site, shapes)
+        }
+        Stmt::MatchArms {
+            subject,
+            outcome,
+            arms,
+            ..
+        } => {
+            expr_uses(subject)
+                || outcome
+                    .as_ref()
+                    .and_then(|o| o.gate.as_deref())
+                    .is_some_and(expr_uses)
+                || arms
+                    .iter()
+                    .any(|arm| uses_write_id(&arm.body, site, shapes))
         }
         Stmt::Refresh { .. } => false,
     })

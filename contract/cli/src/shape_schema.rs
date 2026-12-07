@@ -135,6 +135,7 @@ fn of(
         }
         TypeExpr::Option(inner, _) => of(inner, shapes, path)?,
         TypeExpr::Action(..) => return Err("actions cannot appear in a JSON schema".into()),
+        TypeExpr::Infer(_) => return Err("inferred types cannot appear in a JSON schema".into()),
         TypeExpr::Named(n, _) => match n.as_str() {
             "string" => json!({ "type": "string" }),
             "number" => json!({ "type": "number" }),

@@ -29,6 +29,15 @@ pub struct FaultConfig {
     pub token_body: Option<&'static str>,
 }
 
+/// One request the provider answered, in the order it answered them: its method, its path
+/// without the query, and the status code of its answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Served {
+    pub method: String,
+    pub path: String,
+    pub status: u16,
+}
+
 #[derive(Default)]
 pub struct IdpConfig {
     /// Additional accounts selectable through the authorization query.
@@ -158,6 +167,11 @@ impl TestIdp {
     /// How many `refresh_token` grants the token endpoint was asked for, accepted or not.
     pub fn refreshes(&self) -> u64 {
         lock(&self.provider).refreshes()
+    }
+
+    /// Every request answered so far but the fixture log's, in the order they were answered.
+    pub fn served(&self) -> Vec<Served> {
+        lock(&self.provider).served().to_vec()
     }
 
     /// Every access token issued so far answers 401 from now on.

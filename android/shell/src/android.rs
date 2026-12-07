@@ -1,21 +1,23 @@
 //! Android Activity adapter. Each product supplies its own frame thread.
 use crate::boundary::{
     boundary,
-    handlers::{extent_entry, fingerprint, Surface},
+    handlers::{Surface, extent_entry, fingerprint},
 };
-use crate::status::report_to;
-use crate::thermal::{start_frame, Thermal};
-use crate::view_reports::insets_entry;
+mod world_surface;
 use crate::LaunchClock;
+use crate::post::{PostInbox, RecordSink};
+use crate::status::report_to;
+use crate::thermal::{Thermal, start_frame};
+use crate::view_reports::insets_entry;
 use crate::{events, *};
 use jni::errors::{Result, ThrowRuntimeExAndDefault};
 use jni::objects::{Global, JClass, JObject, JString};
 use jni::strings::JNIStr;
 use jni::sys::{jboolean, jint, jlong};
-use jni::{jni_str, EnvUnowned, JavaVM, NativeMethod};
+use jni::{EnvUnowned, JavaVM, NativeMethod, jni_str};
 use ndk::asset::AssetManager;
 use ndk_sys::AAssetManager_fromJava;
-use std::ffi::{c_void, CStr};
+use std::ffi::{CStr, c_void};
 use std::path::PathBuf;
 use std::ptr::NonNull;
 
@@ -34,6 +36,10 @@ pub struct Boot {
     /// Report the first ready frame with Ok, or a terminal failure with Err.
     /// The callback posts to this Activity's main thread.
     pub report: LaunchStatus,
+    /// Optional inbound text command inbox (embedded Contract HUD hosting).
+    pub posts: PostInbox,
+    /// Optional callback for newer HUD JSON records (embedded Contract HUD hosting).
+    pub record: Option<RecordSink>,
 }
 
 impl Boot {
@@ -54,6 +60,7 @@ struct Activity {
     surface: Surface<NativeWindow>,
     clock: LaunchClock,
     thermal: Option<Thermal>,
+    posts: PostInbox,
 }
 
 // Only this Activity's private, main-thread callbacks hold the issued handle.
@@ -117,12 +124,19 @@ macro_rules! adapt {
                     _java: asset_ref,
                     clock,
                     report: report.clone(),
+                    posts: PostInbox::new(),
+                    record: None,
                 };
                 let (start, _) = start_frame(frame, move |frame| P::run(boot, frame), report)?;
                 Ok(start)
             });
             Ok(mounted.map_or(0, |(surface, thermal)| {
-                Box::into_raw(Box::new(Activity { surface, clock, thermal: Some(thermal) })) as jlong
+                Box::into_raw(Box::new(Activity {
+                    surface,
+                    clock,
+                    thermal: Some(thermal),
+                    posts: PostInbox::new(),
+                })) as jlong
             }))
         });
     };
@@ -204,5 +218,22 @@ pub unsafe fn register<P: Product>(raw: *mut RawJavaVm) -> jint {
             )),*]
         }};
     }
-    unsafe { crate::register_surface_activity!(vm, &boundary!(methods)) }
+    let shared = boundary!(methods);
+    let activity_ok = vm
+        .attach_current_thread_for_scope(|env| -> Result<()> {
+            match env.find_class(jni_str!("dev/exact/shell/ExactSurfaceActivity")) {
+                Ok(class) => unsafe { env.register_native_methods(&class, &shared) },
+                Err(err) => {
+                    env.exception_clear();
+                    Err(err)
+                }
+            }
+        })
+        .is_ok();
+    let world_ok = unsafe { world_surface::register_world_surface::<P>(&vm, &shared) };
+    if activity_ok || world_ok {
+        ::jni::sys::JNI_VERSION_1_6
+    } else {
+        ::jni::sys::JNI_ERR
+    }
 }

@@ -122,19 +122,9 @@ fn nearest_method(name: &str) -> Option<&'static str> {
 /// to do instead; `None` for any other name.
 pub fn refusal(name: &str) -> Option<String> {
     Some(match name {
-        // The four a view reaches for most are compositions of the roster:
-        // say which, then where the rest belongs.
-        "find" | "findIndex" | "some" | "every" => {
-            let instead = match name {
-                "find" => "`first(xs.filter(x => …))`, an `option` to `match`",
-                "findIndex" => "`xs.map(x => …).indexOf(true)`, `-1` for none",
-                "some" => "`xs.map(x => …).includes(true)`",
-                _ => "`not xs.map(x => …).includes(false)`",
-            };
-            format!(
-                "`{name}` is refused (LLP 1017.003: lists have `map`, `filter`, `join`, `concat`, `slice`, `includes` and `indexOf`): write {instead}, or compute it in the data source and hand the view the result"
-            )
-        }
+        // `findIndex` is a composition over `.map` and `.indexOf`; `.find`, `.some`,
+        // and `.every` are first-class list methods (`LLP 1218.000` D2).
+        "findIndex" => "`findIndex` is refused (LLP 1017.003): write `xs.map(x => …).indexOf(true)`, `-1` for none, or compute it in the data source and hand the view the result".into(),
         // @ref LLP 1116.016 §5 — a comparator's result is left to each
         // engine when it is inconsistent; one key, stable, is the same everywhere.
         "sort" | "toSorted" => format!(

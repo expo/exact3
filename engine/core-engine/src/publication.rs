@@ -28,6 +28,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pub(super) stacking_written: crate::stacking::Written,
     plan: exact_core_plan::PlanRef,
     pub back_guards: bool,
+    #[cfg(exact_canvas_images)]
+    pub portable_symbols: bool,
     #[cfg(exact_native)]
     pub navigation: bool,
     #[cfg(exact_native)]
@@ -150,6 +152,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             stacking_written: Default::default(),
             plan: shared.clone(),
             back_guards: false,
+            #[cfg(exact_canvas_images)]
+            portable_symbols: false,
             #[cfg(exact_native)]
             navigation: chrome.iter().any(|key| _uses.contains_key(*key)),
             #[cfg(exact_native)]
@@ -973,7 +977,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             .map_err(fault)?;
         #[cfg(exact_canvas_images)]
         if kind == Kind::Image {
-            if let Some(image) = row.image(exact_kernel::apple_symbol_name).map_err(fault)? {
+            let resolve: fn(&str) -> &str = if self.portable_symbols {
+                |s| s
+            } else {
+                exact_kernel::apple_symbol_name
+            };
+            if let Some(image) = row.image(resolve).map_err(fault)? {
                 insert(
                     sides,
                     exact_scene::ImageSource::new(node, image.kind),

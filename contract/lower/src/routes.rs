@@ -1033,7 +1033,19 @@ fn linked_tabs(children: &[Node]) -> (Vec<Expr>, bool) {
             Node::Match { some, none, .. } => {
                 stack.extend(some.1.iter().chain(none).rev().map(|n| (n, in_list, false)));
             }
-            Node::Use { .. } | Node::Children { .. } => {}
+            Node::MatchArms { arms, .. } => {
+                for arm in arms.iter().rev() {
+                    stack.extend(arm.body.iter().rev().map(|n| (n, in_list, false)));
+                }
+            }
+            Node::Let { body, .. } | Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                stack.extend(body.iter().rev().map(|n| (n, in_list, unconditional)));
+            }
+            Node::Use { .. }
+            | Node::Children { .. }
+            | Node::Empty(_)
+            | Node::Hole(_)
+            | Node::Slot { .. } => {}
         }
     }
     let (mut controls, mut tabbed) = (Vec::new(), false);
@@ -1101,12 +1113,12 @@ fn check_scroll(tag: &str, attrs: &[Attr], children: &[Node]) -> Result<(), Lowe
                 elements.push((tag, attrs));
                 stack.extend(children);
             }
-            Node::When {
-                then, otherwise, ..
-            } => stack.extend(then.iter().chain(otherwise)),
-            Node::Each { body, .. } => stack.extend(body),
-            Node::Match { some, none, .. } => stack.extend(some.1.iter().chain(none)),
             Node::Use { .. } | Node::Children { .. } => doubt = true,
+            other => {
+                for list in other.child_lists() {
+                    stack.extend(list);
+                }
+            }
         }
     }
     for (tag, attrs) in elements {

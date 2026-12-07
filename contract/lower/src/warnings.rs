@@ -136,13 +136,7 @@ pub(crate) fn with_text_styles(
                 };
                 (children.iter().collect(), in_root || keyed, back)
             }
-            Node::When {
-                then, otherwise, ..
-            } => (then.iter().chain(otherwise).collect(), in_root, back),
-            Node::Each { body, .. } => (body.iter().collect(), in_root, back),
-            Node::Match { some, none, .. } => (some.1.iter().chain(none).collect(), in_root, back),
-            Node::Use { children, .. } => (children.iter().collect(), in_root, back),
-            Node::Children { .. } => (Vec::new(), in_root, back),
+            other => (other.child_lists().flatten().collect(), in_root, back),
         };
         stack.extend(children.into_iter().rev().map(|n| (n, in_root, back)));
     }
@@ -347,13 +341,11 @@ fn drawn_back(route: &[Attr], children: &[Node], name: &str, out: &mut Vec<Lower
                 }
                 stack.extend(children.iter().rev());
             }
-            Node::When {
-                then, otherwise, ..
-            } => stack.extend(then.iter().chain(otherwise).rev()),
-            Node::Each { body, .. } => stack.extend(body.iter().rev()),
-            Node::Match { some, none, .. } => stack.extend(some.1.iter().chain(none).rev()),
-            Node::Use { children, .. } => stack.extend(children.iter().rev()),
-            Node::Children { .. } => {}
+            other => {
+                for list in other.child_lists().rev() {
+                    stack.extend(list.iter().rev());
+                }
+            }
         }
     }
 }
@@ -506,7 +498,7 @@ impl Clock<'_> {
                 let subj = k(subject);
                 arms.iter().fold(0, |acc, arm| {
                     let mut inner = locals.to_vec();
-                    for b in &arm.bindings {
+                    for b in arm.pattern.bindings() {
                         if b != "_" {
                             inner.push((b.clone(), subj));
                         }
@@ -514,6 +506,8 @@ impl Clock<'_> {
                     acc | self.kinds(&arm.body, &inner, depth)
                 })
             }
+            Expr::OutcomeIs { subject, .. } => k(subject),
+            Expr::Hole(_) => 0,
             Expr::Arrow { body, .. } => k(body),
         }
     }
@@ -539,6 +533,11 @@ fn self_assigned(body: &[Stmt], out: &mut BTreeSet<String>) {
             Stmt::Match { some, none, .. } => {
                 self_assigned(&some.1, out);
                 self_assigned(none, out);
+            }
+            Stmt::MatchArms { arms, .. } => {
+                for arm in arms {
+                    self_assigned(&arm.body, out);
+                }
             }
             Stmt::Call { body, .. } => self_assigned(body, out),
             Stmt::Let { .. } | Stmt::Command { .. } | Stmt::Send { .. } | Stmt::Refresh { .. } => {}
@@ -580,6 +579,19 @@ fn assigned(
                 assigned(clock, &some.1, locals, out);
                 locals.pop();
                 assigned(clock, none, locals, out);
+            }
+            Stmt::MatchArms { subject, arms, .. } => {
+                let kinds = clock.kinds(subject, locals, 4);
+                for arm in arms {
+                    let mark = locals.len();
+                    for b in arm.pattern.bindings() {
+                        if b != "_" {
+                            locals.push((b.clone(), kinds));
+                        }
+                    }
+                    assigned(clock, &arm.body, locals, out);
+                    locals.truncate(mark);
+                }
             }
             Stmt::Call { body, .. } => assigned(clock, body, locals, out),
             Stmt::Command { .. } | Stmt::Send { .. } | Stmt::Refresh { .. } => {}
@@ -624,6 +636,19 @@ fn sent(
                 sent(clock, &some.1, locals, out);
                 locals.pop();
                 sent(clock, none, locals, out);
+            }
+            Stmt::MatchArms { subject, arms, .. } => {
+                let kinds = clock.kinds(subject, locals, 4);
+                for arm in arms {
+                    let mark = locals.len();
+                    for b in arm.pattern.bindings() {
+                        if b != "_" {
+                            locals.push((b.clone(), kinds));
+                        }
+                    }
+                    sent(clock, &arm.body, locals, out);
+                    locals.truncate(mark);
+                }
             }
             Stmt::Call { body, .. } => sent(clock, body, locals, out),
             Stmt::Assign { .. } | Stmt::Command { .. } | Stmt::Refresh { .. } => {}
@@ -1097,8 +1122,27 @@ fn one_scheme(
                 inner.push(some.0.clone());
                 (some.1.iter().chain(none).collect(), inner)
             }
+            Node::MatchArms { arms, .. } => {
+                let mut inner = locals;
+                for arm in arms {
+                    for b in arm.pattern.bindings() {
+                        if b != "_" {
+                            inner.push(b.clone());
+                        }
+                    }
+                }
+                (arms.iter().flat_map(|a| &a.body).collect(), inner)
+            }
+            Node::Let { name, body, .. } => {
+                let mut inner = locals;
+                inner.push(name.clone());
+                (body.iter().collect(), inner)
+            }
+            Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                (body.iter().collect(), locals)
+            }
             Node::Use { children, .. } => (children.iter().collect(), locals),
-            Node::Children { .. } => continue,
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => continue,
         };
         stack.extend(
             children

@@ -414,7 +414,7 @@ fn decode_with_profile(
             for _ in 0..table_count {
                 let name = r.str(64)?;
                 let col_count = usize::from(r.u16()?);
-                if col_count == 0 || col_count > 16 {
+                if col_count == 0 || col_count > 8 {
                     return Err(WireError::BudgetExceeded);
                 }
                 let mut cols = Vec::with_capacity(col_count);

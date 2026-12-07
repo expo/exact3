@@ -109,11 +109,23 @@ fn display_only(c: &Component, classes: bool) -> bool {
     Node::walk(&c.view).all(|n| match n {
         Node::Element { tag, attrs, .. } => {
             BODY_TAGS.contains(&tag.as_str())
-                && attrs
-                    .iter()
-                    .all(|a| !placed(a) && (classes || a.name != "class"))
+                && attrs.iter().all(|a| {
+                    a.name != "a11y-merge"
+                        && !placed(a)
+                        && (classes || a.name != "class")
+                        && !a.value.walk().any(|e| {
+                            matches!(e, Expr::Ident(id, _) if id == contract_syntax::EXACT_RM_RESOURCE)
+                        })
+                })
         }
-        Node::Use { .. } | Node::Children { .. } => false,
+        Node::Use { .. }
+        | Node::Children { .. }
+        | Node::WithStyle { .. }
+        | Node::MatchArms { .. }
+        | Node::Empty(_)
+        | Node::Section { .. }
+        | Node::Slot { .. }
+        | Node::Hole(_) => false,
         _ => true,
     })
 }
@@ -141,8 +153,9 @@ fn component_reads(component: &Component) -> (BTreeSet<&str>, Vec<usize>) {
             if let Node::Each { list, key, .. } = node {
                 expr_reads(list, names, bound);
                 let start = bound.len();
-                let [(_, binds), _] = node.scoped_child_lists();
-                bound.extend(binds.iter());
+                if let Some((_, binds)) = node.scoped_child_lists().next() {
+                    bound.extend(binds.iter());
+                }
                 expr_reads(key, names, bound);
                 bound.truncate(start);
             } else if let Node::Element {
@@ -510,11 +523,13 @@ fn use_contexts(view: &[Node]) -> BTreeMap<&str, Vec<Option<bool>>> {
                 out.entry(name).or_default().push(context);
                 continue;
             }
+            Node::WithStyle { .. } => (plain, pop, true),
             Node::Element { tag, attrs, .. } => (
                 PLAIN.contains(&tag.as_str()),
                 attrs.iter().any(|a| a.name == "popover"),
                 bad || BAD_TAGS.contains(&tag.as_str())
-                    || attrs.iter().any(|a| a.name == "role" && scoped(&a.value)),
+                    || attrs.iter().any(|a| a.name == "role" && scoped(&a.value))
+                    || attrs.iter().any(|a| a.name == "a11y-merge"),
             ),
             _ => (plain, pop, bad),
         };

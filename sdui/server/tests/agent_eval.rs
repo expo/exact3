@@ -753,4 +753,41 @@ fn empirical_llm_regression_patterns_compile_and_repair_in_one_turn() {
         "repaired series widget must pass dry_run_widget: {:?}",
         rep_fixed.diagnostics
     );
+
+    // 6. Seeded JSONL series max=65537 must refuse with BUDGET_EXCEEDED (never wrap via `as u16` to 1).
+    let huge_max_series = concat!(
+        "{\"op\":\"init\",\"id\":\"smax\",\"title\":\"SeriesMax\"}\n",
+        "{\"op\":\"series\",\"id\":\"s\",\"var\":\"i\",\"from\":0,\"to\":10,\"max\":65537,\"x\":\"i\",\"y\":\"i\"}\n",
+        "{\"op\":\"done\"}\n"
+    );
+    let rep_huge = dry_run_widget(huge_max_series);
+    assert!(!rep_huge.ok);
+    assert_eq!(rep_huge.diagnostics[0].code, "BUDGET_EXCEEDED");
+
+    // 7. Seeded ScreenBuilder::column(0) self-parenting must be refused by try_encode_skeleton!
+    let mut bad_sb = exact_sdui_server::ScreenBuilder::new("cyc", "Cycle", 1);
+    let _ = bad_sb.column(0);
+    assert_eq!(
+        bad_sb.try_encode_skeleton(1).unwrap_err(),
+        exact_sdui_wire::WireError::CyclicParent
+    );
+
+    // 8. Seeded Contract compound text expression must be refused with UNSUPPORTED_TEXT_EXPR!
+    let tmp_expr = tempfile::tempdir().unwrap();
+    let compound_path = tmp_expr.path().join("compound.contract");
+    std::fs::write(
+        &compound_path,
+        r##"component CompoundText
+  state a: string = "hi"
+  state b: string = "there"
+  view
+    column
+      text a + " " + b
+"##,
+    )
+    .unwrap();
+    let compound_plan = contract::compile_path(&compound_path).unwrap();
+    let err =
+        exact_sdui_server::compile_plan_to_screen(&compound_plan, "cmp", "Cmp", 1).unwrap_err();
+    assert_eq!(err.code, "UNSUPPORTED_TEXT_EXPR");
 }

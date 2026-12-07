@@ -43,7 +43,7 @@ Its record:
   error[cli.unknown-verb] usage: The verb is not in the operation table
     `verison` is not a verb
     at        command:1:7 (bytes 6..13)
-    expected  one of: help, version, ops, explain, fix, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev
+    expected  one of: help, version, ops, explain, fix, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, check, setup, build, push, symbolicate, migrate
     actual    `verison`
     lost      Nothing ran.
     fix       Did you mean `version`?: exact version [possibly wrong: read it first]
@@ -1900,4 +1900,114 @@ Its record:
     doc       diag/REFERENCE.md#dev.refused
 
 It has no machine-applicable fix: its fixes are steps to complete.
+```
+
+<a id="check.finding"></a>
+## `check.finding`
+
+Contract compiler check reported an error. finding, error; emitted by cli.
+
+```text
+`exact check` runs the full multi-file Contract compiler (`parse`, `types`,
+`analyze`, `assert`, `lower`) and reports every error with its authored range
+and structured fixes (LLP 1223.003 D2). Machine-applicable edits apply directly
+with `exact check app.contract --json | exact fix -`.
+
+Failing input:
+  --- app.contract
+  component App {
+    action tap { }
+    view {
+      button("Go", onClick=tap)
+    }
+  }
+  $ exact check app.contract
+
+Its record:
+  error[check.finding] finding: Contract compiler check reported an error
+    [lower-unknown-attr] `button` has no attribute `onClick`; `onClick` is `press` here: a handler is named for its event (LLP 1005 §3)
+    at        app.contract:4:18 (bytes 59..66)
+    actual    [lower-unknown-attr]
+    fix       Rename `onClick` to `press` [machine-applicable]
+                edit app.contract at sha256:248aa2fd68917b05ecc772421d5ae81f0adcb281d651697f3fdd8c510ca87e4b
+                  59..66 -> "press"
+    doc       diag/REFERENCE.md#check.finding
+
+Repaired, by its machine-applicable fix:
+  --- app.contract
+  component App {
+    action tap { }
+    view {
+      button("Go", press=tap)
+    }
+  }
+  $ exact check app.contract
+```
+
+<a id="check.warning"></a>
+## `check.warning`
+
+Contract compiler check reported a warning. finding, warning; emitted by cli.
+
+```text
+`exact check` reported a non-fatal compiler warning that does not block a Plan
+unless `--strict` is set (LLP 1223.003 D2). The message preserves the compiler's
+warning id and authored range.
+
+Failing input:
+  --- app.contract
+  component App {
+    view {
+      text("Title", aria-level=2)
+    }
+  }
+  $ exact check --strict app.contract
+
+Its record:
+  warning[check.warning] finding: Contract compiler check reported a warning
+    [lower-level-without-heading] `aria-level` on a `text` with no `role="heading"` does not make a heading: a screen reader is not told it is one on any platform, it gets no heading style, and the iOS navigation bar does not take it for the screen's title. Write the role beside it: `text "Results" role="heading" aria-level=2`
+    at        app.contract:3:5 (bytes 29..33)
+    actual    [lower-level-without-heading]
+    fix       Explain `check.warning`: exact explain check.warning [a step to complete]
+    doc       diag/REFERENCE.md#check.warning
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
+<a id="fmt.unformatted"></a>
+## `fmt.unformatted`
+
+Contract source file is not formatted. finding, error; emitted by cli.
+
+```text
+`exact fmt --check` found that the source differs from the formatter's output
+(LLP 1223.003 D2). Run `exact fmt` or apply the machine-applicable edit fix with
+`exact fix -`.
+
+Failing input:
+  --- app.contract
+  component App {
+  view {
+  text("hi")
+  }
+  }
+  $ exact fmt --check app.contract
+
+Its record:
+  error[fmt.unformatted] finding: Contract source file is not formatted
+    `app.contract` is not formatted; run `exact fmt app.contract`
+    at        app.contract:1:1 (bytes 0..38)
+    fix       Format `app.contract` [machine-applicable]
+                edit app.contract at sha256:dd93a033ccb787a0c49db029d51b0ccabd671ac13cd6e2c9c03e9e8d726a6023
+                  0..38 -> "component App {\n  view {\n    text(\"hi\")\n  }\n}\n"
+    doc       diag/REFERENCE.md#fmt.unformatted
+
+Repaired, by its machine-applicable fix:
+  --- app.contract
+  component App {
+    view {
+      text("hi")
+    }
+  }
+  $ exact fmt --check app.contract
 ```

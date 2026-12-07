@@ -248,6 +248,16 @@ fn placement<'c>(c: &'c Component, out: &mut Vec<LowerError>) -> Option<Vec<&'c 
                     walk(&some.1, path, w, found);
                     walk(none, path, w, found);
                 }
+                Node::MatchArms { arms, .. } => {
+                    let w = why.or(Some("inside a `match`"));
+                    for arm in arms {
+                        walk(&arm.body, path, w, found);
+                    }
+                }
+                Node::Let { body, .. }
+                | Node::WithStyle { body, .. }
+                | Node::Section { body, .. } => walk(body, path, why, found),
+                Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
             }
         }
     }

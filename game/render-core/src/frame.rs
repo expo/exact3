@@ -927,6 +927,8 @@ impl Renderer {
                 .extend((self as *const Renderer as usize as u64).to_le_bytes());
         }
         let now = self.poses.now();
+        self.gpu
+            .prepare_zero_base(&mut w, &self.slots, &planned, now);
         // Each texture a pass of this frame drew, and the matrix it drew through.
         let mut drawn: Vec<(&'static str, [f32; 16])> = Vec::new();
         for (n, pass) in passes.iter().enumerate() {

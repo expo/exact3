@@ -14,10 +14,12 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.SparseArray;
 import android.util.SparseBooleanArray;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.Switch;
@@ -73,6 +75,8 @@ public final class ExactSduiTreeView extends LinearLayout {
         View getView();
 
         void setVectorWire(byte[] wire);
+
+        default void setScrubEnabled(boolean enabled) {}
     }
 
     public interface ChartHostFactory {
@@ -165,6 +169,7 @@ public final class ExactSduiTreeView extends LinearLayout {
     private WidgetEventListener widgetEventListener;
     private ArtifactListener artifactListener;
     private ChartHostFactory chartHostFactory;
+    private ChartHostFactory leafVectorHostFactory;
 
     public ExactSduiTreeView(Context context, Profile profile, ExactSduiBridge bridge, int arenaId) {
         super(context);
@@ -204,6 +209,10 @@ public final class ExactSduiTreeView extends LinearLayout {
 
     public void setChartHostFactory(ChartHostFactory factory) {
         this.chartHostFactory = factory;
+    }
+
+    public void setLeafVectorHostFactory(ChartHostFactory factory) {
+        this.leafVectorHostFactory = factory;
     }
 
     public void registerIsland(String component, String slot, IslandBuilder builder) {
@@ -382,6 +391,13 @@ public final class ExactSduiTreeView extends LinearLayout {
         return null;
     }
 
+    private static String viewKey(ProjectedNode node) {
+        if ("component-island".equals(node.tag) && node.islandComponent != null) {
+            return "component-island:" + node.islandComponent + ":" + (node.islandSlot != null ? node.islandSlot : "");
+        }
+        return node.tag;
+    }
+
     private void reconcileChildren(
         int parentKey, LinearLayout container, List<ProjectedNode> children
     ) {
@@ -389,7 +405,7 @@ public final class ExactSduiTreeView extends LinearLayout {
         String[] nextKeys = new String[n];
         for (int i = 0; i < n; i++) {
             ProjectedNode c = children.get(i);
-            nextKeys[i] = c.nodeIdx + ":" + c.tag;
+            nextKeys[i] = c.nodeIdx + ":" + viewKey(c);
         }
         String[] prev = childOrderByParent.get(parentKey);
         if (prev != null && Arrays.equals(prev, nextKeys)) return;
@@ -413,8 +429,9 @@ public final class ExactSduiTreeView extends LinearLayout {
     private View obtainView(ProjectedNode node) {
         final int idx = node.nodeIdx;
         String tag = node.tag;
+        String vKey = viewKey(node);
         View existing = viewsByNode.get(idx);
-        if (existing != null && tag.equals(tagsByNode.get(idx))) return existing;
+        if (existing != null && vKey.equals(tagsByNode.get(idx))) return existing;
         if (existing != null) {
             if (existing.getParent() instanceof ViewGroup) {
                 ((ViewGroup) existing.getParent()).removeView(existing);
@@ -496,6 +513,10 @@ public final class ExactSduiTreeView extends LinearLayout {
                 fallback.setText("Chart");
                 v = fallback;
             }
+        } else if ("math".equals(tag) || "diagram".equals(tag)) {
+            LeafVectorOverlayView leaf = new LeafVectorOverlayView(getContext(), leafVectorHostFactory);
+            leaf.setContentDescription("sdui-leaf-" + tag);
+            v = leaf;
         } else if ("preview-card".equals(tag)) {
             Button btn = new Button(getContext());
             btn.setOnClickListener(view -> {
@@ -529,7 +550,7 @@ public final class ExactSduiTreeView extends LinearLayout {
             v = tv;
         }
         viewsByNode.put(idx, v);
-        tagsByNode.put(idx, tag);
+        tagsByNode.put(idx, vKey);
         return v;
     }
 
@@ -660,6 +681,17 @@ public final class ExactSduiTreeView extends LinearLayout {
                 ChartHost chart = (ChartHost) v.getTag();
                 byte[] wire = bridge.lowerChartVectorWire(arenaId, node.hasChart ? node.chartIndex : 0, 360f, 200f);
                 chart.setVectorWire(wire);
+            }
+        } else if ("math".equals(tag) || "diagram".equals(tag)) {
+            if (v instanceof LeafVectorOverlayView) {
+                LeafVectorOverlayView leaf = (LeafVectorOverlayView) v;
+                byte[] sdv1 = bridge.copyArenaLeafScene(arenaId, idx, 17f);
+                if (sdv1 == null || !leaf.applySdv1(sdv1)) {
+                    String fb = (node.text != null && !node.text.isEmpty())
+                        ? node.text
+                        : ((node.label != null && !node.label.isEmpty()) ? node.label : ("[" + tag + "]"));
+                    leaf.applyFallback(fb);
+                }
             }
         } else {
             applyStyle(node.style, v, null);
@@ -877,6 +909,205 @@ public final class ExactSduiTreeView extends LinearLayout {
             case 128: return "component-island";
             case 129: return "deferred-slot";
             default: return null;
+        }
+    }
+
+    private static final class LeafRun {
+        final float x, y, w, h, fontSizePt;
+        final boolean bold, centered;
+        final String text;
+
+        LeafRun(float x, float y, float w, float h, float fontSizePt, boolean bold, boolean centered, String text) {
+            this.x = x;
+            this.y = y;
+            this.w = w;
+            this.h = h;
+            this.fontSizePt = fontSizePt;
+            this.bold = bold;
+            this.centered = centered;
+            this.text = text;
+        }
+    }
+
+    private final class LeafVectorOverlayView extends FrameLayout {
+        private final ChartHost vectorHost;
+        private final View vectorView;
+        private final TextView fallbackView;
+        private final List<TextView> runViews = new ArrayList<>();
+        private final List<LeafRun> runs = new ArrayList<>();
+        private float sceneW = 240f;
+        private float sceneH = 64f;
+        private boolean hasScene = false;
+
+        LeafVectorOverlayView(Context context, ChartHostFactory factory) {
+            super(context);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(0xFFF1F5F9);
+            bg.setCornerRadius(dp(10));
+            setBackground(bg);
+            if (factory != null) {
+                this.vectorHost = factory.create(context);
+                this.vectorHost.setScrubEnabled(false);
+                this.vectorView = this.vectorHost.getView();
+                addView(this.vectorView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            } else {
+                this.vectorHost = null;
+                this.vectorView = null;
+            }
+            this.fallbackView = new TextView(context);
+            this.fallbackView.setTypeface(Typeface.MONOSPACE);
+            this.fallbackView.setTextSize(13f);
+            this.fallbackView.setTextColor(0xFF475569);
+            this.fallbackView.setPadding(dp(10), dp(8), dp(10), dp(8));
+            this.fallbackView.setVisibility(GONE);
+            addView(this.fallbackView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        }
+
+        void applyFallback(String text) {
+            hasScene = false;
+            runs.clear();
+            for (TextView tv : runViews) removeView(tv);
+            runViews.clear();
+            if (vectorView != null) vectorView.setVisibility(GONE);
+            fallbackView.setVisibility(VISIBLE);
+            fallbackView.setText(text);
+            requestLayout();
+        }
+
+        boolean applySdv1(byte[] data) {
+            if (data == null || data.length < 18 || data.length > 65536) return false;
+            if (data[0] != 'S' || data[1] != 'D' || data[2] != 'V' || data[3] != '1') return false;
+            ByteBuffer bb = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+            bb.position(4);
+            float w = bb.getFloat();
+            float h = bb.getFloat();
+            if (!Float.isFinite(w) || !Float.isFinite(h) || w <= 0f || h <= 0f) return false;
+            int vecLen = bb.getInt();
+            if (vecLen < 0 || bb.remaining() < vecLen + 2) return false;
+            byte[] vecWire = new byte[vecLen];
+            bb.get(vecWire);
+            int runCount = bb.getShort() & 0xffff;
+            if (runCount > 512) return false;
+            List<LeafRun> parsed = new ArrayList<>(runCount);
+            for (int i = 0; i < runCount; i++) {
+                if (bb.remaining() < 23) return false;
+                float rx = bb.getFloat();
+                float ry = bb.getFloat();
+                float rw = bb.getFloat();
+                float rh = bb.getFloat();
+                float fs = bb.getFloat();
+                int flags = bb.get() & 0xff;
+                int tlen = bb.getShort() & 0xffff;
+                if (!Float.isFinite(rx) || !Float.isFinite(ry) || !Float.isFinite(rw)
+                    || !Float.isFinite(rh) || !Float.isFinite(fs) || rw < 0f || rh < 0f || fs <= 0f
+                    || bb.remaining() < tlen) {
+                    return false;
+                }
+                byte[] tb = new byte[tlen];
+                bb.get(tb);
+                parsed.add(new LeafRun(
+                    rx, ry, rw, rh, fs, (flags & 1) != 0, (flags & 2) != 0,
+                    new String(tb, StandardCharsets.UTF_8)
+                ));
+            }
+            if (bb.hasRemaining()) return false;
+
+            hasScene = true;
+            sceneW = w;
+            sceneH = h;
+            runs.clear();
+            runs.addAll(parsed);
+            fallbackView.setVisibility(GONE);
+            if (vectorHost != null && vectorView != null) {
+                vectorView.setVisibility(VISIBLE);
+                vectorHost.setVectorWire(vecWire);
+            }
+            while (runViews.size() > parsed.size()) {
+                removeView(runViews.remove(runViews.size() - 1));
+            }
+            while (runViews.size() < parsed.size()) {
+                TextView tv = new TextView(getContext());
+                tv.setTextColor(0xFF0F172A);
+                tv.setIncludeFontPadding(false);
+                addView(tv);
+                runViews.add(tv);
+            }
+            for (int i = 0; i < parsed.size(); i++) {
+                LeafRun r = parsed.get(i);
+                TextView tv = runViews.get(i);
+                tv.setText(r.text);
+                tv.setTypeface(r.bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                tv.setGravity(r.centered ? Gravity.CENTER : (Gravity.START | Gravity.CENTER_VERTICAL));
+            }
+            requestLayout();
+            return true;
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            if (!hasScene) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                return;
+            }
+            int availW = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED
+                ? Math.round(sceneW * getResources().getDisplayMetrics().density)
+                : MeasureSpec.getSize(widthMeasureSpec);
+            float pad = dp(6);
+            float density = getResources().getDisplayMetrics().density;
+            float maxScale = Math.min(density, Math.max(0.5f, (availW - pad * 2f) / Math.max(sceneW, 1f)));
+            int desiredH = Math.max(dp(48), Math.min(dp(360), Math.round(sceneH * maxScale + pad * 2f)));
+            int h = resolveSize(desiredH, heightMeasureSpec);
+            setMeasuredDimension(availW, h);
+            int innerW = Math.max(1, Math.round(sceneW * maxScale));
+            int innerH = Math.max(1, Math.round(sceneH * maxScale));
+            if (vectorView != null) {
+                vectorView.measure(
+                    MeasureSpec.makeMeasureSpec(innerW, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(innerH, MeasureSpec.EXACTLY)
+                );
+            }
+            for (int i = 0; i < runs.size() && i < runViews.size(); i++) {
+                LeafRun r = runs.get(i);
+                TextView tv = runViews.get(i);
+                tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Math.max(8f * density, r.fontSizePt * maxScale));
+                int rw = Math.max(dp(8), Math.round(r.w * maxScale));
+                int rh = Math.max(dp(12), Math.round(r.h * maxScale));
+                tv.measure(
+                    MeasureSpec.makeMeasureSpec(rw, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(rh, MeasureSpec.EXACTLY)
+                );
+            }
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            if (!hasScene) {
+                super.onLayout(changed, left, top, right, bottom);
+                return;
+            }
+            int w = right - left;
+            int h = bottom - top;
+            float pad = dp(6);
+            float density = getResources().getDisplayMetrics().density;
+            float availW = Math.max(1f, w - pad * 2f);
+            float availH = Math.max(1f, h - pad * 2f);
+            float scale = Math.min(density, Math.min(availW / Math.max(sceneW, 1f), availH / Math.max(sceneH, 1f)));
+            int drawW = Math.round(sceneW * scale);
+            int drawH = Math.round(sceneH * scale);
+            int ox = Math.round(pad + Math.max(0f, (availW - drawW) * 0.5f));
+            int oy = Math.round(pad + Math.max(0f, (availH - drawH) * 0.5f));
+            if (vectorView != null && vectorView.getVisibility() == VISIBLE) {
+                vectorView.layout(ox, oy, ox + drawW, oy + drawH);
+            }
+            for (int i = 0; i < runs.size() && i < runViews.size(); i++) {
+                LeafRun r = runs.get(i);
+                TextView tv = runViews.get(i);
+                int rx = ox + Math.round(r.x * scale);
+                int ry = oy + Math.round(r.y * scale);
+                int rw = Math.max(dp(8), Math.round(r.w * scale));
+                int rh = Math.max(dp(12), Math.round(r.h * scale));
+                tv.layout(rx, ry, rx + rw, ry + rh);
+            }
         }
     }
 }

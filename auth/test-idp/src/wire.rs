@@ -22,6 +22,14 @@ impl Response {
         let body = serde_json::to_string(&value).expect("fixture JSON");
         Self::Content(status, "application/json", body)
     }
+
+    /// The status code answered.
+    pub fn code(&self) -> u16 {
+        match self {
+            Self::Content(status, ..) => status[..3].parse().unwrap_or(0),
+            Self::Redirect(_) => 302,
+        }
+    }
 }
 
 fn read_request(stream: &TcpStream) -> Option<Request> {

@@ -70,10 +70,19 @@ pub(super) fn text_lines(nodes: &[Node]) -> Option<(usize, usize)> {
     nodes.iter().try_fold((0, 0), |(low, high), c| match c {
         Node::Element { tag, .. } if tag == "text" && hidden(c) => Some((low, high)),
         Node::Element { tag, .. } if tag == "text" => Some((low + 1, high + 1)),
-        Node::When { .. } | Node::Match { .. } => {
-            let [first, second] = c.child_lists();
-            let (a, b) = (text_lines(first)?, text_lines(second)?);
-            Some((low + a.0.min(b.0), high + a.1.max(b.1)))
+        Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. } => {
+            let mut min_arm = usize::MAX;
+            let mut max_arm = 0usize;
+            for list in c.child_lists() {
+                let (a, b) = text_lines(list)?;
+                min_arm = min_arm.min(a);
+                max_arm = max_arm.max(b);
+            }
+            if min_arm == usize::MAX {
+                Some((low, high))
+            } else {
+                Some((low + min_arm, high + max_arm))
+            }
         }
         _ => None,
     })
@@ -176,4 +185,153 @@ pub(super) fn column(
         padding,
     );
     super::lines::subtitle(node, padding)
+}
+
+/// `node` with `f` applied to each element it is or holds through `if`,
+/// `for`, `match`, `let`, and `with style`.
+pub(super) fn over(
+    node: &Node,
+    f: &mut dyn FnMut(&Node) -> Result<Node, crate::LowerError>,
+) -> Result<Node, crate::LowerError> {
+    let all = |nodes: &[Node], f: &mut dyn FnMut(&Node) -> Result<Node, crate::LowerError>| {
+        nodes
+            .iter()
+            .map(|n| over(n, f))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    Ok(match node {
+        Node::Element { .. } => f(node)?,
+        Node::When {
+            tag,
+            cond,
+            then,
+            otherwise,
+            span,
+        } => Node::When {
+            tag: *tag,
+            cond: cond.clone(),
+            then: all(then, f)?,
+            otherwise: all(otherwise, f)?,
+            span: *span,
+        },
+        Node::Each {
+            tag,
+            var,
+            index,
+            list,
+            key,
+            body,
+            span,
+        } => Node::Each {
+            tag: *tag,
+            var: var.clone(),
+            index: index.clone(),
+            list: list.clone(),
+            key: key.clone(),
+            body: all(body, f)?,
+            span: *span,
+        },
+        Node::Match {
+            tag,
+            subject,
+            some,
+            none,
+            span,
+        } => Node::Match {
+            tag: *tag,
+            subject: subject.clone(),
+            some: (some.0.clone(), all(&some.1, f)?),
+            none: all(none, f)?,
+            span: *span,
+        },
+        Node::MatchArms {
+            tag,
+            subject,
+            outcome,
+            arms,
+            span,
+        } => Node::MatchArms {
+            tag: *tag,
+            subject: subject.clone(),
+            outcome: outcome.clone(),
+            arms: arms
+                .iter()
+                .map(|arm| {
+                    Ok(contract_syntax::ast::vnext::ViewMatchArm {
+                        pattern: arm.pattern.clone(),
+                        body: all(&arm.body, f)?,
+                        span: arm.span,
+                    })
+                })
+                .collect::<Result<Vec<_>, crate::LowerError>>()?,
+            span: *span,
+        },
+        Node::Let {
+            name,
+            value,
+            body,
+            span,
+        } => Node::Let {
+            name: name.clone(),
+            value: value.clone(),
+            body: all(body, f)?,
+            span: *span,
+        },
+        Node::WithStyle { attrs, body, span } => Node::WithStyle {
+            attrs: attrs.clone(),
+            body: all(body, f)?,
+            span: *span,
+        },
+        Node::Use { .. }
+        | Node::Children { .. }
+        | Node::Empty(_)
+        | Node::Section { .. }
+        | Node::Slot { .. }
+        | Node::Hole(_) => node.clone(),
+    })
+}
+
+/// A `header` or `footer` where a row would be: in the rows, or below control
+/// flow (`if`, `for`, `match`, `let`, `with style`, whichever it is).
+pub(super) struct Stray {
+    pub(super) tag: String,
+    pub(super) span: contract_syntax::Span,
+    pub(super) flow: Option<&'static str>,
+}
+
+/// Whether `node` is or holds a `header` or `footer` among the rows.
+pub(super) fn stray_label(node: &Node) -> Option<Stray> {
+    let flow = |flow, found: Option<Stray>| {
+        found.map(|s| Stray {
+            flow: s.flow.or(Some(flow)),
+            ..s
+        })
+    };
+    match node {
+        Node::Element { tag, span, .. } if tag == "header" || tag == "footer" => Some(Stray {
+            tag: tag.clone(),
+            span: *span,
+            flow: None,
+        }),
+        Node::Element { .. }
+        | Node::Use { .. }
+        | Node::Children { .. }
+        | Node::Empty(_)
+        | Node::Section { .. }
+        | Node::Slot { .. }
+        | Node::Hole(_) => None,
+        Node::When {
+            then, otherwise, ..
+        } => flow("if", then.iter().chain(otherwise).find_map(stray_label)),
+        Node::Each { body, .. } => flow("for", body.iter().find_map(stray_label)),
+        Node::Match { some, none, .. } => {
+            flow("match", some.1.iter().chain(none).find_map(stray_label))
+        }
+        Node::MatchArms { arms, .. } => flow(
+            "match",
+            arms.iter().flat_map(|a| &a.body).find_map(stray_label),
+        ),
+        Node::Let { body, .. } => flow("let", body.iter().find_map(stray_label)),
+        Node::WithStyle { body, .. } => flow("with style", body.iter().find_map(stray_label)),
+    }
 }

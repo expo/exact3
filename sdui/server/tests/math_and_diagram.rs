@@ -236,8 +236,15 @@ fn diagrams_flowchart_sequence_and_state_layout_deterministically_and_enforce_bo
 
 #[test]
 fn jsonl_streams_math_and_diagram_leaves_into_sealed_x3wd_skeleton() {
+    use exact_sdui_host::ffi::{
+        exact_sdui_copy_arena_leaf_scene, exact_sdui_host_create, exact_sdui_host_destroy,
+        exact_sdui_mount_x3wd_widget, SDUI_ERR_BUFFER_TOO_SMALL, SDUI_ERR_INVALID_DATA, SDUI_OK,
+    };
+    use exact_sdui_host::{decode_sdv1, SDV1_FLAG_CENTERED};
+
     let jsonl = r#"
 {"op":"init","id":"stem","title":"Quadratic & Flow"}
+{"op":"node","id":"root","kind":"column"}
 {"op":"node","id":"m1","parent":"root","kind":"math","tex":"\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}"}
 {"op":"node","id":"d1","parent":"root","kind":"diagram","diagramKind":"flowchart","nodes":[{"id":"a","label":"Start"},{"id":"b","label":"End"}],"edges":[{"from":"a","to":"b","label":"next"}]}
 {"op":"done"}
@@ -245,4 +252,123 @@ fn jsonl_streams_math_and_diagram_leaves_into_sealed_x3wd_skeleton() {
     let (frames, degraded) = JsonlCompiler::compile_document(jsonl).unwrap();
     assert_eq!(degraded, 0);
     assert!(frames.len() >= 3);
+
+    let skel_frame = frames
+        .iter()
+        .find(|f| f.bytes.get(5) == Some(&2))
+        .expect("sealed Skeleton frame");
+
+    unsafe {
+        let host = exact_sdui_host_create(777, 0x1234, 844.0);
+        assert!(!host.is_null());
+        assert_eq!(
+            exact_sdui_mount_x3wd_widget(
+                host,
+                5,
+                1,
+                0x5555,
+                skel_frame.bytes.as_ptr(),
+                skel_frame.bytes.len(),
+                b"fb".as_ptr(),
+                2,
+            ),
+            SDUI_OK
+        );
+
+        // Node 1 is `<math>` (`m1`), Node 2 is `<diagram>` (`d1`), Node 0 is root `<column>`.
+        let mut len = 0usize;
+        assert_eq!(
+            exact_sdui_copy_arena_leaf_scene(host, 5, 1, 17.0, std::ptr::null_mut(), 0, &mut len),
+            SDUI_ERR_BUFFER_TOO_SMALL
+        );
+        assert!(len > 18);
+        let mut buf = vec![0u8; len];
+        let mut written = 0usize;
+        assert_eq!(
+            exact_sdui_copy_arena_leaf_scene(
+                host,
+                5,
+                1,
+                17.0,
+                buf.as_mut_ptr(),
+                buf.len(),
+                &mut written
+            ),
+            SDUI_OK
+        );
+        let math_scene = decode_sdv1(&buf[..written]).expect("valid math SDV1");
+        assert!(validate_runtime_wire(&math_scene.vector_wire).is_ok());
+        let math_texts: Vec<&str> = math_scene.runs.iter().map(|r| r.text.as_str()).collect();
+        assert!(
+            math_texts.iter().any(|t| t.contains('b')),
+            "expected math runs with 'b', got: {math_texts:?}"
+        );
+        assert!(
+            math_texts.iter().any(|t| t.contains('4')),
+            "expected math runs with '4', got: {math_texts:?}"
+        );
+        assert!(math_scene.width > 24.0 && math_scene.height > 24.0);
+
+        // Node 2 is `<diagram>` (`d1`): verify embedded VectorRecord + centered DGL1 labels!
+        len = 0;
+        assert_eq!(
+            exact_sdui_copy_arena_leaf_scene(host, 5, 2, 17.0, std::ptr::null_mut(), 0, &mut len),
+            SDUI_ERR_BUFFER_TOO_SMALL
+        );
+        let mut dbuf = vec![0u8; len];
+        let mut dw = 0usize;
+        assert_eq!(
+            exact_sdui_copy_arena_leaf_scene(
+                host,
+                5,
+                2,
+                17.0,
+                dbuf.as_mut_ptr(),
+                dbuf.len(),
+                &mut dw
+            ),
+            SDUI_OK
+        );
+        let diag_scene = decode_sdv1(&dbuf[..dw]).expect("valid diagram SDV1");
+        assert!(validate_runtime_wire(&diag_scene.vector_wire).is_ok());
+        let diag_texts: Vec<&str> = diag_scene.runs.iter().map(|r| r.text.as_str()).collect();
+        assert!(
+            diag_texts.contains(&"Start"),
+            "missing Start: {diag_texts:?}"
+        );
+        assert!(diag_texts.contains(&"End"), "missing End: {diag_texts:?}");
+        assert!(diag_texts.contains(&"next"), "missing next: {diag_texts:?}");
+        assert!(diag_scene
+            .runs
+            .iter()
+            .all(|r| (r.flags & SDV1_FLAG_CENTERED) != 0));
+
+        // Seeded refusals: non-leaf container node 0 and NaN font_size_pt must fail closed!
+        assert_eq!(
+            exact_sdui_copy_arena_leaf_scene(
+                host,
+                5,
+                0,
+                17.0,
+                buf.as_mut_ptr(),
+                buf.len(),
+                &mut written
+            ),
+            SDUI_ERR_INVALID_DATA
+        );
+        assert_eq!(
+            exact_sdui_copy_arena_leaf_scene(
+                host,
+                5,
+                1,
+                f32::NAN,
+                buf.as_mut_ptr(),
+                buf.len(),
+                &mut written
+            ),
+            SDUI_ERR_INVALID_DATA
+        );
+
+        exact_sdui_host_destroy(host);
+    }
 }

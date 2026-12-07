@@ -8,7 +8,7 @@
 use exact_android_shell::android::RawJavaVm;
 use exact_game_android::{HostedProduct, Library, Owner, Registered};
 use exact_gpu_vulkan::AndroidWindow;
-use std::ffi::{c_void, CStr};
+use std::ffi::{CStr, c_void};
 
 /// The in-tree games, the first when the intent names none.
 pub struct InTree;
@@ -22,6 +22,16 @@ impl Library for InTree {
         Registered {
             name: "greybox",
             hosted: exact_game_greybox::hosted_from_args,
+        },
+        #[cfg(feature = "plant-life")]
+        Registered {
+            name: "plant-life",
+            hosted: |_args, bundle| {
+                exact_game_plant_life::contract_hud::hosted_with_bundle(
+                    exact_game_plant_life::Args::default(),
+                    bundle,
+                )
+            },
         },
     ];
 

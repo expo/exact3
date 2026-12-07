@@ -486,49 +486,10 @@ impl TaauPass {
         ));
     }
 
-    /// Emits uniform upload, bind group creation, compute pass dispatch, and bind group drop.
-    pub fn emit_dispatch(
+    /// Creates a persistent bind group for [`Self::emit_dispatch_bound`].
+    pub fn emit_create_bind_group(
         &self,
-        params: &TaauParams,
         bindings: &TaauFrameBindings,
-        pass_id: u32,
-        commands: &mut Vec<Command>,
-        bytes: &mut Vec<u8>,
-    ) -> Result<(), UpscaleError> {
-        self.write_params(params, commands, bytes)?;
-        self.emit_compute_pass(params.display_size, bindings, pass_id, commands);
-        Ok(())
-    }
-
-    fn dispatch_parts(&self, dispatch: &UpscaleDispatch) -> (TaauParams, TaauFrameBindings) {
-        (
-            TaauParams {
-                render_size: dispatch.render_size,
-                display_size: dispatch.display_size,
-                jitter_px: dispatch.jitter_px,
-                pre_exposure: dispatch.pre_exposure,
-                alpha_min: self.alpha_min,
-                alpha_max: self.alpha_max,
-                gamma: self.gamma,
-                reset: dispatch.reset,
-            },
-            TaauFrameBindings {
-                bind_group: self.bind_group,
-                color: dispatch.color,
-                depth: dispatch.depth,
-                motion: dispatch.motion,
-                reactive: dispatch.reactive,
-                history_in: dispatch.history_in,
-                history_out: dispatch.output,
-            },
-        )
-    }
-
-    fn emit_compute_pass(
-        &self,
-        display_size: [u32; 2],
-        bindings: &TaauFrameBindings,
-        pass_id: u32,
         commands: &mut Vec<Command>,
     ) {
         commands.push(Command::CreateBindGroup(
@@ -569,6 +530,73 @@ impl TaauPass {
                 },
             ],
         ));
+    }
+
+    /// Emits uniform upload and compute pass dispatch using a persistent bind
+    /// group previously created via [`Self::emit_create_bind_group`].
+    pub fn emit_dispatch_bound(
+        &self,
+        params: &TaauParams,
+        bindings: &TaauFrameBindings,
+        pass_id: u32,
+        commands: &mut Vec<Command>,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), UpscaleError> {
+        self.write_params(params, commands, bytes)?;
+        self.emit_compute_pass_bound(params.display_size, bindings, pass_id, commands);
+        Ok(())
+    }
+
+    /// Emits uniform upload, bind group creation, compute pass dispatch, and bind group drop.
+    ///
+    /// **Handle retirement**: `bindings.bind_group` is destroyed and permanently
+    /// retired after this call (never reuse or modulo-wrap it). For steady-state
+    /// rendering with zero per-frame handle churn, prefer
+    /// [`Self::emit_create_bind_group`] + [`Self::emit_dispatch_bound`].
+    pub fn emit_dispatch(
+        &self,
+        params: &TaauParams,
+        bindings: &TaauFrameBindings,
+        pass_id: u32,
+        commands: &mut Vec<Command>,
+        bytes: &mut Vec<u8>,
+    ) -> Result<(), UpscaleError> {
+        self.write_params(params, commands, bytes)?;
+        self.emit_compute_pass(params.display_size, bindings, pass_id, commands);
+        Ok(())
+    }
+
+    fn dispatch_parts(&self, dispatch: &UpscaleDispatch) -> (TaauParams, TaauFrameBindings) {
+        (
+            TaauParams {
+                render_size: dispatch.render_size,
+                display_size: dispatch.display_size,
+                jitter_px: dispatch.jitter_px,
+                pre_exposure: dispatch.pre_exposure,
+                alpha_min: self.alpha_min,
+                alpha_max: self.alpha_max,
+                gamma: self.gamma,
+                reset: dispatch.reset,
+            },
+            TaauFrameBindings {
+                bind_group: self.bind_group,
+                color: dispatch.color,
+                depth: dispatch.depth,
+                motion: dispatch.motion,
+                reactive: dispatch.reactive,
+                history_in: dispatch.history_in,
+                history_out: dispatch.output,
+            },
+        )
+    }
+
+    fn emit_compute_pass_bound(
+        &self,
+        display_size: [u32; 2],
+        bindings: &TaauFrameBindings,
+        pass_id: u32,
+        commands: &mut Vec<Command>,
+    ) {
         let groups_x = display_size[0].div_ceil(TAAU_WORKGROUP_SIZE[0]);
         let groups_y = display_size[1].div_ceil(TAAU_WORKGROUP_SIZE[1]);
         commands.push(Command::BeginComputePass(ComputePassDesc {
@@ -586,6 +614,17 @@ impl TaauPass {
         commands.push(Command::SetComputeBindGroup(0, bindings.bind_group));
         commands.push(Command::DispatchWorkgroups(groups_x, groups_y, 1));
         commands.push(Command::EndComputePass);
+    }
+
+    fn emit_compute_pass(
+        &self,
+        display_size: [u32; 2],
+        bindings: &TaauFrameBindings,
+        pass_id: u32,
+        commands: &mut Vec<Command>,
+    ) {
+        self.emit_create_bind_group(bindings, commands);
+        self.emit_compute_pass_bound(display_size, bindings, pass_id, commands);
         commands.push(Command::Destroy(
             Kind::BindGroup,
             Handle::new(bindings.bind_group.index, bindings.bind_group.generation),

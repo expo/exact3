@@ -254,13 +254,68 @@ impl Counts<'_> {
                     none_scope.push_region(None);
                     self.nodes(none, &none_scope, chosen);
                 }
+                Node::MatchArms {
+                    subject,
+                    outcome,
+                    arms,
+                    ..
+                } => {
+                    self.expr(subject, scope, chosen);
+                    if let Some(o) = outcome {
+                        if let Some(g) = &o.gate {
+                            self.expr(g, scope, chosen);
+                        }
+                    }
+                    for arm in arms {
+                        let mut inner = scope.clone();
+                        inner.push_region(None);
+                        let binds: Vec<_> = arm
+                            .pattern
+                            .bindings()
+                            .iter()
+                            .filter(|b| b.as_str() != "_")
+                            .enumerate()
+                            .map(|(i, b)| (b.clone(), Ref::Local(i as u32), Ty::Unknown))
+                            .collect();
+                        if !binds.is_empty() {
+                            inner.push(binds);
+                        }
+                        self.nodes(&arm.body, &inner, true);
+                    }
+                }
+                Node::Let {
+                    name, value, body, ..
+                } => {
+                    self.expr(value, scope, chosen);
+                    let ty = infer(value, scope, self.shapes).unwrap_or(Ty::Unknown);
+                    let mut inner = scope.clone();
+                    inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
+                    self.nodes(body, &inner, chosen);
+                }
+                Node::WithStyle { attrs, body, .. } => {
+                    for a in attrs {
+                        self.expr(&a.value, scope, chosen);
+                    }
+                    self.nodes(body, scope, chosen);
+                }
+                Node::Section {
+                    attrs, when, body, ..
+                } => {
+                    for a in attrs {
+                        self.expr(&a.value, scope, chosen);
+                    }
+                    if let Some(w) = when {
+                        self.expr(w, scope, chosen);
+                    }
+                    self.nodes(body, scope, chosen);
+                }
                 Node::Use { args, children, .. } => {
                     for a in args {
                         self.expr(&a.value, scope, chosen);
                     }
                     self.nodes(children, scope, chosen);
                 }
-                Node::Children { .. } => {}
+                Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
             }
         }
     }
@@ -306,6 +361,34 @@ impl Counts<'_> {
                     inner.push_region(Some((some.0.clone(), Ref::Bound(0), bound)));
                     self.stmts(&some.1, &inner, chosen);
                     self.stmts(none, &scope, chosen);
+                }
+                Stmt::MatchArms {
+                    subject,
+                    outcome,
+                    arms,
+                    ..
+                } => {
+                    self.expr(subject, &scope, chosen);
+                    if let Some(o) = outcome {
+                        if let Some(g) = &o.gate {
+                            self.expr(g, &scope, chosen);
+                        }
+                    }
+                    for arm in arms {
+                        let mut inner = scope.clone();
+                        let binds: Vec<_> = arm
+                            .pattern
+                            .bindings()
+                            .iter()
+                            .filter(|b| b.as_str() != "_")
+                            .enumerate()
+                            .map(|(i, b)| (b.clone(), Ref::Local(i as u32), Ty::Unknown))
+                            .collect();
+                        if !binds.is_empty() {
+                            inner.push(binds);
+                        }
+                        self.stmts(&arm.body, &inner, true);
+                    }
                 }
                 Stmt::Call { args, body, .. } => {
                     for a in args {

@@ -687,3 +687,153 @@ fn layout_box(
         }
     }
 }
+
+/// Deterministic proportional font measurer for host-side pure-Rust `MathBox` box layout.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ProportionalMathMeasurer;
+
+impl MathTextMeasurer for ProportionalMathMeasurer {
+    fn measure(&self, text: &str, font_size_pt: f32, bold: bool) -> GlyphMetrics {
+        let bold_scale = if bold { 1.08 } else { 1.0 };
+        let mut units = 0.0f32;
+        for ch in text.chars() {
+            units += match ch {
+                ' ' => 0.30,
+                'i' | 'l' | '1' | '|' | '.' | ',' | ':' | ';' | '(' | ')' | '[' | ']' => 0.36,
+                'm' | 'w' | 'M' | 'W' | '∑' | '∫' | '±' | '×' => 0.82,
+                '+' | '-' | '−' | '=' | '<' | '>' | '≤' | '≥' | '≠' | '/' => 0.62,
+                _ if ch.is_ascii_uppercase() => 0.68,
+                _ => 0.56,
+            };
+        }
+        GlyphMetrics {
+            width: (units * font_size_pt * bold_scale).max(font_size_pt * 0.30),
+            ascent: font_size_pt * 0.82,
+            descent: font_size_pt * 0.24,
+        }
+    }
+}
+
+/// Compact binary header for pre-laid-out diagram text labels stored in `NodeAttr::DiagramSpec`.
+pub const DGL1_MAGIC: [u8; 4] = *b"DGL1";
+pub const MAX_DIAGRAM_LABEL_RUNS: usize = 256;
+
+/// One positioned diagram label in diagram viewBox coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiagramLabelRun {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub text: String,
+}
+
+/// Encode diagram dimensions and positioned native text labels into bounded `DGL1` bytes.
+pub fn encode_diagram_labels(
+    width: f32,
+    height: f32,
+    labels: &[DiagramLabelRun],
+) -> Result<Vec<u8>, WireError> {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return Err(WireError::InvalidTag);
+    }
+    if labels.len() > MAX_DIAGRAM_LABEL_RUNS {
+        return Err(WireError::BudgetExceeded);
+    }
+    let count = u16::try_from(labels.len()).map_err(|_| WireError::BudgetExceeded)?;
+    let mut out = Vec::with_capacity(14 + labels.len() * 24);
+    out.extend_from_slice(&DGL1_MAGIC);
+    out.extend_from_slice(&width.to_le_bytes());
+    out.extend_from_slice(&height.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    for l in labels {
+        if !l.x.is_finite()
+            || !l.y.is_finite()
+            || !l.width.is_finite()
+            || !l.height.is_finite()
+            || l.width < 0.0
+            || l.height < 0.0
+        {
+            return Err(WireError::InvalidTag);
+        }
+        let tlen = u16::try_from(l.text.len()).map_err(|_| WireError::BudgetExceeded)?;
+        out.extend_from_slice(&l.x.to_le_bytes());
+        out.extend_from_slice(&l.y.to_le_bytes());
+        out.extend_from_slice(&l.width.to_le_bytes());
+        out.extend_from_slice(&l.height.to_le_bytes());
+        out.extend_from_slice(&tlen.to_le_bytes());
+        out.extend_from_slice(l.text.as_bytes());
+        if out.len() > MAX_MATH_BYTES {
+            return Err(WireError::BudgetExceeded);
+        }
+    }
+    Ok(out)
+}
+
+/// Decode bounded `DGL1` diagram dimensions and labels fail-closed.
+pub fn decode_diagram_labels(bytes: &[u8]) -> Result<(f32, f32, Vec<DiagramLabelRun>), WireError> {
+    if bytes.len() > MAX_MATH_BYTES {
+        return Err(WireError::BudgetExceeded);
+    }
+    if bytes.len() < 14 || bytes[0..4] != DGL1_MAGIC {
+        return Err(WireError::InvalidTag);
+    }
+    let rd_f32 = |at: &mut usize| -> Result<f32, WireError> {
+        if *at + 4 > bytes.len() {
+            return Err(WireError::Truncated);
+        }
+        let v = f32::from_le_bytes(bytes[*at..*at + 4].try_into().unwrap());
+        *at += 4;
+        if !v.is_finite() {
+            return Err(WireError::InvalidTag);
+        }
+        Ok(v)
+    };
+    let rd_u16 = |at: &mut usize| -> Result<u16, WireError> {
+        if *at + 2 > bytes.len() {
+            return Err(WireError::Truncated);
+        }
+        let v = u16::from_le_bytes([bytes[*at], bytes[*at + 1]]);
+        *at += 2;
+        Ok(v)
+    };
+    let mut at = 4usize;
+    let width = rd_f32(&mut at)?;
+    let height = rd_f32(&mut at)?;
+    if width <= 0.0 || height <= 0.0 {
+        return Err(WireError::InvalidTag);
+    }
+    let count = usize::from(rd_u16(&mut at)?);
+    if count > MAX_DIAGRAM_LABEL_RUNS {
+        return Err(WireError::BudgetExceeded);
+    }
+    let mut labels = Vec::with_capacity(count);
+    for _ in 0..count {
+        let x = rd_f32(&mut at)?;
+        let y = rd_f32(&mut at)?;
+        let w = rd_f32(&mut at)?;
+        let h = rd_f32(&mut at)?;
+        if w < 0.0 || h < 0.0 {
+            return Err(WireError::InvalidTag);
+        }
+        let tlen = usize::from(rd_u16(&mut at)?);
+        if at + tlen > bytes.len() {
+            return Err(WireError::Truncated);
+        }
+        let text = core::str::from_utf8(&bytes[at..at + tlen])
+            .map_err(|_| WireError::InvalidUtf8)?
+            .to_string();
+        at += tlen;
+        labels.push(DiagramLabelRun {
+            x,
+            y,
+            width: w,
+            height: h,
+            text,
+        });
+    }
+    if at != bytes.len() {
+        return Err(WireError::TrailingBytes);
+    }
+    Ok((width, height, labels))
+}

@@ -7,10 +7,12 @@
 use crate::ast::*;
 use crate::parser::SyntaxError;
 use crate::Span;
-use exact_motion::animation::{is_easing, Role, Slots};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+mod motion;
+use motion::{literal_roles, split_top, Part};
 
 /// Status intrinsics resolve their target before looking up a function.
 pub const STATUS_CALLS: &[&str] = &["pending", "failed", "failure", "current"];
@@ -235,7 +237,7 @@ pub fn component_sources(component: &mut Component) -> std::collections::HashSet
         seen: Some(&mut seen),
     };
     rewriter
-        .component(component, true)
+        .component(component, true, None, "")
         .expect("an empty scope refuses nothing");
     seen.sources
 }
@@ -339,7 +341,14 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
     }
     for style in styles {
         r.scope.rename(Kind::Style, &mut style.name, style.span)?;
+        if let Some(base) = &mut style.base {
+            r.scope.rename(Kind::Style, base, style.span)?;
+        }
+        r.params(&mut style.params)?;
+        let mark = r.bind(style.params.iter().map(|p| p.name.clone()));
         r.attrs(&mut style.attrs)?;
+        r.attrs(&mut style.reduced_motion)?;
+        r.unbind(mark);
     }
     for decoration in decorations {
         r.scope
@@ -369,6 +378,9 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
     }
     if let Some(routes) = routes {
         for row in &mut routes.rows {
+            if let Some(comp) = &mut row.component {
+                r.scope.rename(Kind::Component, comp, row.span)?;
+            }
             for field in &mut row.fields {
                 // `pages=source(args)` names a data source, as a resource
                 // does; only its arguments are Contract.
@@ -393,12 +405,17 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         r.property(prop)?;
     }
     for c in components {
-        r.component(c, true)?;
+        let orig_name = c.name.clone();
+        r.component(c, true, names.vnext.as_deref_mut(), &orig_name)?;
     }
     // A members block's name is the component's that lists it, not a
     // declaration of this file's.
     if let Some(block) = members {
-        r.component(block, false)?;
+        let orig_name = block.name.clone();
+        r.component(block, false, names.vnext.as_deref_mut(), &orig_name)?;
+    }
+    if let Some(vn) = names.vnext.as_deref_mut() {
+        r.rescope_vnext(vn)?;
     }
     Ok(())
 }
@@ -425,7 +442,13 @@ const PRIMITIVES: [&str; 4] = ["number", "string", "bool", "unit"];
 type R = Result<(), SyntaxError>;
 
 impl Rewriter<'_> {
-    fn component(&mut self, c: &mut Component, declared: bool) -> R {
+    fn component(
+        &mut self,
+        c: &mut Component,
+        declared: bool,
+        vnext: Option<&mut VNextSyntax>,
+        orig_name: &str,
+    ) -> R {
         let Component {
             name,
             props,
@@ -552,7 +575,127 @@ impl Rewriter<'_> {
             }
         }
         self.nodes(view)?;
+        if let Some(vn) = vnext {
+            for ((comp, _), frag) in &mut vn.fragments {
+                if comp == orig_name {
+                    self.params(&mut frag.params)?;
+                    let inner = self.bind(frag.params.iter().map(|p| p.name.clone()));
+                    self.nodes(&mut frag.body)?;
+                    self.unbind(inner);
+                }
+            }
+            if let Some(ch) = vn.chrome.get_mut(orig_name) {
+                if let Some(e) = &mut ch.title {
+                    self.expr(e)?;
+                }
+                if let Some(e) = &mut ch.tab_bar {
+                    self.expr(e)?;
+                }
+                if let Some(e) = &mut ch.bar {
+                    self.expr(e)?;
+                }
+            }
+        }
         self.unbind(mark);
+        Ok(())
+    }
+
+    fn rescope_vnext(&mut self, vn: &mut VNextSyntax) -> R {
+        if let Some(app) = &mut vn.app {
+            self.scope
+                .rename(Kind::Component, &mut app.root, app.span)?;
+        }
+        let vocabs = std::mem::take(&mut vn.enum_vocabs);
+        for (mut name, v) in vocabs {
+            self.scope.rename(Kind::Call, &mut name, v.span)?;
+            vn.enum_vocabs.insert(name, v);
+        }
+        let defaults = std::mem::take(&mut vn.prop_defaults);
+        for ((mut comp, prop), mut expr) in defaults {
+            let sp = expr.span();
+            self.scope.rename(Kind::Component, &mut comp, sp)?;
+            self.expr(&mut expr)?;
+            vn.prop_defaults.insert((comp, prop), expr);
+        }
+        let frags = std::mem::take(&mut vn.fragments);
+        for ((mut comp, fname), frag) in frags {
+            self.scope.rename(Kind::Component, &mut comp, frag.span)?;
+            vn.fragments.insert((comp, fname), frag);
+        }
+        let slots = std::mem::take(&mut vn.named_slots);
+        for (mut comp, list) in slots {
+            if let Some(to) = self.scope.get(Kind::Component, &comp) {
+                comp = to.to_owned();
+            }
+            vn.named_slots.insert(comp, list);
+        }
+        let chromes = std::mem::take(&mut vn.chrome);
+        for (mut comp, ch) in chromes {
+            self.scope.rename(Kind::Component, &mut comp, ch.span)?;
+            vn.chrome.insert(comp, ch);
+        }
+        for r in &mut vn.refinements {
+            match &mut r.target {
+                crate::ast::vnext::RefinementTarget::ShapeField { shape, .. } => {
+                    if let Some(to) = self.scope.get(Kind::Call, shape) {
+                        *shape = to.to_owned();
+                    }
+                }
+                crate::ast::vnext::RefinementTarget::FnParam { func, .. }
+                | crate::ast::vnext::RefinementTarget::FnRet { func } => {
+                    if let Some(to) = self.scope.get(Kind::Call, func) {
+                        *func = to.to_owned();
+                    }
+                }
+                crate::ast::vnext::RefinementTarget::Prop { component, .. }
+                | crate::ast::vnext::RefinementTarget::State { component, .. }
+                | crate::ast::vnext::RefinementTarget::ActionParam { component, .. } => {
+                    if let Some(to) = self.scope.get(Kind::Component, component) {
+                        *component = to.to_owned();
+                    }
+                }
+            }
+        }
+        for a in &mut vn.asserts {
+            self.expr(&mut a.lhs)?;
+            if let Some(rhs) = &mut a.rhs {
+                self.expr(rhs)?;
+            }
+        }
+        for sc in &mut vn.assert_scenarios {
+            self.scope
+                .rename(Kind::Component, &mut sc.component, sc.span)?;
+            for arg in &mut sc.args {
+                self.expr(&mut arg.value)?;
+            }
+            for step in &mut sc.steps {
+                match step {
+                    crate::ast::vnext::AssertStep::Do { args, .. } => {
+                        for arg in args {
+                            self.expr(arg)?;
+                        }
+                    }
+                    crate::ast::vnext::AssertStep::Expect { lhs, rhs, .. } => {
+                        self.expr(lhs)?;
+                        if let Some(r) = rhs {
+                            self.expr(r)?;
+                        }
+                    }
+                }
+            }
+        }
+        for p in &mut vn.previews {
+            for opt in &mut p.options {
+                self.expr(&mut opt.value)?;
+            }
+            for b in &mut p.provides {
+                self.expr(&mut b.expr)?;
+            }
+            self.nodes(&mut p.body)?;
+        }
+        for ty in vn.source_shapes.values_mut() {
+            self.ty(ty)?;
+        }
         Ok(())
     }
 
@@ -667,12 +810,24 @@ impl Rewriter<'_> {
             TypeExpr::Option(inner, _)
             | TypeExpr::List(inner, _)
             | TypeExpr::BoundedList(inner, _, _) => self.ty(inner),
-            TypeExpr::Action(params, _) => {
+            TypeExpr::Action(None, span) => {
+                if let Some(to) = self.scope.get(Kind::Call, "action") {
+                    if self.scope.shapes.contains(to) {
+                        let mut name = String::from("action");
+                        let sp = *span;
+                        self.scope.rename(Kind::Call, &mut name, sp)?;
+                        *ty = TypeExpr::Named(name, sp);
+                    }
+                }
+                Ok(())
+            }
+            TypeExpr::Action(Some(params), _) => {
                 for p in params {
                     self.ty(p)?;
                 }
                 Ok(())
             }
+            TypeExpr::Infer(_) => Ok(()),
         }
     }
 
@@ -724,6 +879,32 @@ impl Rewriter<'_> {
                     self.stmts(&mut some.1)?;
                     self.unbind(inner);
                     self.stmts(none)?;
+                }
+                Stmt::MatchArms {
+                    subject,
+                    outcome,
+                    arms,
+                    ..
+                } => {
+                    self.expr(subject)?;
+                    if let Some(o) = outcome {
+                        if let Some(g) = &mut o.gate {
+                            self.expr(g)?;
+                        }
+                    }
+                    for arm in arms {
+                        if let MatchPattern::Variant {
+                            qualifier: Some(q), ..
+                        } = &mut arm.pattern
+                        {
+                            if self.scope.names.contains_key(&(Kind::Call, q.clone())) {
+                                self.scope.rename(Kind::Call, q, arm.span)?;
+                            }
+                        }
+                        let inner = self.bind(arm.pattern.bindings().iter().cloned());
+                        self.stmts(&mut arm.body)?;
+                        self.unbind(inner);
+                    }
                 }
                 // The parser never makes a call (LLP 1089); expansion does,
                 // after every file is in one scope.
@@ -802,6 +983,54 @@ impl Rewriter<'_> {
                     self.unbind(mark);
                     self.nodes(none)?;
                 }
+                Node::MatchArms {
+                    subject,
+                    outcome,
+                    arms,
+                    ..
+                } => {
+                    self.expr(subject)?;
+                    if let Some(o) = outcome {
+                        if let Some(g) = &mut o.gate {
+                            self.expr(g)?;
+                        }
+                    }
+                    for arm in arms {
+                        if let MatchPattern::Variant {
+                            qualifier: Some(q), ..
+                        } = &mut arm.pattern
+                        {
+                            if self.scope.names.contains_key(&(Kind::Call, q.clone())) {
+                                self.scope.rename(Kind::Call, q, arm.span)?;
+                            }
+                        }
+                        let mark = self.bind(arm.pattern.bindings().iter().cloned());
+                        self.nodes(&mut arm.body)?;
+                        self.unbind(mark);
+                    }
+                }
+                Node::Let {
+                    name, value, body, ..
+                } => {
+                    self.expr(value)?;
+                    let mark = self.bind([name.clone()]);
+                    self.nodes(body)?;
+                    self.unbind(mark);
+                }
+                Node::WithStyle { attrs, body, .. } => {
+                    self.attrs(attrs)?;
+                    self.nodes(body)?;
+                }
+                Node::Section {
+                    attrs, when, body, ..
+                } => {
+                    self.attrs(attrs)?;
+                    if let Some(w) = when {
+                        self.expr(w)?;
+                    }
+                    self.nodes(body)?;
+                }
+                Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
             }
         }
         Ok(())
@@ -818,6 +1047,10 @@ impl Rewriter<'_> {
         for a in attrs {
             match a.name.as_str() {
                 "class" => self.class(&mut a.value)?,
+                STYLE_LIST_ATTR => {
+                    self.style_list(&mut a.value)?;
+                    continue;
+                }
                 "animation" | "-exact-exit-animation" => self.animation(&mut a.value, true)?,
                 "animation-name" | "animationName" => self.animation(&mut a.value, false)?,
                 "animation-timeline" | "animationTimeline" => self.timeline(&mut a.value)?,
@@ -845,6 +1078,30 @@ impl Rewriter<'_> {
                 self.class(no)
             }
             _ => Ok(()),
+        }
+    }
+
+    /// `style=[Base, cond ? Mod : none, chip(active)]` renames referenced styles across files.
+    fn style_list(&mut self, value: &mut Expr) -> R {
+        match value {
+            Expr::List(items, _) => {
+                for item in items {
+                    self.style_list(item)?;
+                }
+                Ok(())
+            }
+            Expr::Ident(name, span) => self.scope.rename(Kind::Style, name, *span),
+            Expr::Call(name, args, span) => {
+                self.scope.rename(Kind::Style, name, *span)?;
+                self.exprs(args)
+            }
+            Expr::Ternary(cond, yes, no, _) => {
+                self.expr(cond)?;
+                self.style_list(yes)?;
+                self.style_list(no)
+            }
+            Expr::None(_) => Ok(()),
+            other => self.expr(other),
         }
     }
 
@@ -1117,15 +1374,28 @@ impl Rewriter<'_> {
                 }
                 self.exprs(args)
             }
-            Expr::EnumMatch { subject, arms, .. } => {
+            Expr::EnumMatch {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => {
                 self.expr(subject)?;
+                if let Some(o) = outcome {
+                    if let Some(g) = &mut o.gate {
+                        self.expr(g)?;
+                    }
+                }
                 for arm in arms {
-                    if let Some(q) = &mut arm.qualifier {
+                    if let MatchPattern::Variant {
+                        qualifier: Some(q), ..
+                    } = &mut arm.pattern
+                    {
                         if self.scope.names.contains_key(&(Kind::Call, q.clone())) {
                             self.scope.rename(Kind::Call, q, arm.span)?;
                         }
                     }
-                    let mark = self.bind(arm.bindings.iter().cloned());
+                    let mark = self.bind(arm.pattern.bindings().iter().cloned());
                     self.expr(&mut arm.body)?;
                     self.unbind(mark);
                 }
@@ -1141,156 +1411,4 @@ impl Rewriter<'_> {
             }
         }
     }
-}
-
-/// One part of an `animation` literal: text to read, or a computed value.
-enum Part<'a> {
-    Text(&'a mut String),
-    Computed,
-}
-
-/// What a computed part of a shorthand may be: any part.
-const ROLES: [Role; 7] = [
-    Role::Time,
-    Role::Easing,
-    Role::Count,
-    Role::Direction,
-    Role::Fill,
-    Role::Play,
-    Role::Name,
-];
-
-/// For each literal part of one animation, whether some reading `motion`
-/// would accept takes it as the name, and whether some takes it as anything
-/// else. A computed part (holding `hole`) whose text says its kind is that
-/// kind; any other may be any kind of value, or empty (no part at all). Read
-/// exactly, at any length, by the slots each prefix can leave filled: those
-/// reachable from the start, and those from which the rest still reads.
-fn literal_roles(tokens: &[(usize, &str)], hole: char) -> Vec<(bool, bool)> {
-    use std::collections::HashSet;
-    // What a computed part's own text settles: a quoted one is a name, a
-    // function's (`steps(${n}, …)`, in any case) an easing. Any other may be
-    // any kind of value — its literal text says nothing for certain (`${x}ms`
-    // may read `items`) — and one that is the value alone may also be empty.
-    let known = |t: &str| {
-        let quoted = t.len() >= 2
-            && ((t.starts_with('"') && t.ends_with('"'))
-                || (t.starts_with('\'') && t.ends_with('\'')));
-        if quoted {
-            Some(Role::Name)
-        } else if t.contains('(') && is_easing(t) {
-            Some(Role::Easing)
-        } else {
-            None
-        }
-    };
-    // The slots after `token` from `state`, each with whether it was the
-    // name: one for a literal, one per kind for an unknown computed part.
-    let step = |state: &Slots, token: &str| -> Vec<(Slots, bool)> {
-        let mut out = Vec::new();
-        if !token.contains(hole) {
-            let mut next = state.clone();
-            if let Some(role) = next.take(token) {
-                out.push((next, role == Role::Name));
-            }
-            return out;
-        }
-        match known(token) {
-            Some(role) => {
-                let mut next = state.clone();
-                if next.fill(role) {
-                    out.push((next, role == Role::Name));
-                }
-            }
-            None => {
-                // Empty: the value adds no part (only a value alone can be).
-                if token.chars().all(|c| c == hole) {
-                    out.push((state.clone(), false));
-                }
-                // A comma in the value ends this animation and begins the
-                // next (`spin 1s ${sep} pulse 1s`); what it adds on either
-                // side is read as more of this kind of guess, so here it is
-                // a fresh animation's slots.
-                out.push((Slots::default(), false));
-                // …and what follows the comma in the same value fills the
-                // next animation's slots.
-                for role in ROLES {
-                    let mut next = Slots::default();
-                    if next.fill(role) {
-                        out.push((next, role == Role::Name));
-                    }
-                }
-                for role in ROLES {
-                    let mut next = state.clone();
-                    if next.fill(role) {
-                        out.push((next, role == Role::Name));
-                    }
-                }
-            }
-        }
-        out
-    };
-    let n = tokens.len();
-    let mut forward: Vec<HashSet<Slots>> = vec![HashSet::new(); n + 1];
-    forward[0].insert(Slots::default());
-    for i in 0..n {
-        let next: HashSet<Slots> = forward[i]
-            .iter()
-            .flat_map(|s| step(s, tokens[i].1).into_iter().map(|(t, _)| t))
-            .collect();
-        forward[i + 1] = next;
-    }
-    // Any slots at the end read: an animation with no name is dropped by
-    // `motion`, not refused.
-    let mut alive: Vec<HashSet<Slots>> = vec![HashSet::new(); n + 1];
-    alive[n] = forward[n].clone();
-    for i in (0..n).rev() {
-        let keep: HashSet<Slots> = forward[i]
-            .iter()
-            .filter(|s| {
-                step(s, tokens[i].1)
-                    .iter()
-                    .any(|(t, _)| alive[i + 1].contains(t))
-            })
-            .cloned()
-            .collect();
-        alive[i] = keep;
-    }
-    (0..n)
-        .map(|i| {
-            let mut roles = (false, false);
-            for s in &alive[i] {
-                for (t, named) in step(s, tokens[i].1) {
-                    if alive[i + 1].contains(&t) {
-                        if named {
-                            roles.0 = true;
-                        } else {
-                            roles.1 = true;
-                        }
-                    }
-                }
-            }
-            roles
-        })
-        .collect()
-}
-
-/// `s` split at `sep` outside parentheses, each piece with its byte offset
-/// (plus `base`), as `motion`'s `split_top_level` splits.
-fn split_top(s: &str, sep: char, base: usize) -> Vec<(usize, &str)> {
-    let mut out = Vec::new();
-    let (mut depth, mut start) = (0i32, 0);
-    for (i, c) in s.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            c if c == sep && depth == 0 => {
-                out.push((base + start, &s[start..i]));
-                start = i + c.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    out.push((base + start, &s[start..]));
-    out
 }

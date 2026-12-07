@@ -61,6 +61,16 @@ impl CapturedInputs {
         "exact_images_clock_shown_"
     }
 
+    pub fn emit_worlds(self, header: &mut String, swift: &mut String) {
+        let prefix = self.prefix();
+        *header += &format!(
+            "bool {prefix}set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n             bool {prefix}take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n"
+        );
+        *swift += &format!(
+            "let exact_session_set_surface_record = {prefix}set_surface_record\n             let exact_session_take_surface_message = {prefix}take_surface_message\n"
+        );
+    }
+
     pub fn emit_identifiers(self, header: &mut String, swift: &mut String) {
         let symbol = format!("{}identifiers", self.prefix());
         *header += &format!(

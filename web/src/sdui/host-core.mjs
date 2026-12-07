@@ -8,13 +8,11 @@ export const WIRE_VERSION = 1;
 export const MAX_EVENT_BYTES = 4096;
 
 const E = (m) => { throw new Error(m); };
-const TD = new TextDecoder("utf-8", { fatal: true });
+const TD = new TextDecoder("utf-8", { fatal: 1 });
 const CSS_BAD = /[\\;{}<>]|[\x00-\x1f\x7f]|url\(|image-set\(|@import|expression\(|javascript:|data:|\/\*/i;
 const SP = "display,flex-direction,gap,padding,margin,background-color,color,border-radius,border-width,font-size,font-weight,text-align,width,max-height,overflow".split(",");
-const TAGS = { 2: "section", 4: "p", 6: "button", 17: "article" };
 const SURF = "|card,#fff|subtle,#f1f5f9|accent-soft,#eff6ff|danger-soft,#fef2f2|success-soft,#f0fdf4".split("|");
 const TONE = ",#64748b,#2563eb,#15803d,#b45309,#dc2626,#fff".split(",");
-const SPACE = [0, 4, 8, 12, 16, 24];
 const ALIGN = ",flex-start,center,flex-end,space-between".split(",");
 const ISL = "[data-exact-island-slot]";
 const rep = (n, fn) => { const a = []; for (let i = 0; i < n; i++) a.push(fn(i)); return a; };
@@ -27,15 +25,16 @@ export function decodeFrame(bf, mg) {
   const u = bf instanceof Uint8Array ? bf : new Uint8Array(bf);
   const dv = new DataView(u.buffer, u.byteOffset, u.length);
   let p = 0, cc = 0, kc = 0, tb = [], tcc = 0;
-  const rd = (k) => { if (p + k > u.length) E("Truncated"); const o = p; p += k; return o; };
+  const rd = (k) => (p += k) > u.length ? E("Truncated") : p - k;
   const b = () => u[rd(1)];
   const w = () => dv.getUint16(rd(2), 1);
   const l = () => dv.getUint32(rd(4), 1);
   const q = () => dv.getBigUint64(rd(8), 1);
   const fl = () => dv.getFloat64(rd(8), 1) + 0;
-  const s = (m = 64) => { const k = cap(w(), m), o = rd(k); return TD.decode(u.subarray(o, o + k)); };
-  const y = (m) => { const k = cap(l(), m), o = rd(k); return u.subarray(o, o + k); };
-  const sc = () => { const t = b(); return t ? (t === 1 ? { k: 1, v: b() !== 0 } : t === 2 ? { k: 2, v: s(1024) } : E("InvalidTag")) : { k: 0, v: fl() }; };
+  const z = (k) => u.subarray(rd(k), p);
+  const s = (m = 64) => TD.decode(z(cap(w(), m)));
+  const y = (m) => z(cap(l(), m));
+  const sc = () => { const k = b(); return { k, v: k === 0 ? fl() : k === 1 ? b() !== 0 : k === 2 ? s(1024) : E("InvalidTag") }; };
   const ex = (d, mk, ns) => {
     if (d > 16) E("DepthExceeded");
     const t = b(), sub = () => ex(d + 1, mk, ns);
@@ -48,8 +47,8 @@ export function decodeFrame(bf, mg) {
     if (t === 6) return { t, c: sub(), a: sub(), b: sub() };
     if (t === 7) { const fn = lim(b(), 11), k = b(); if (k !== +"122311121112"[fn]) E("InvalidTag"); return { t, fn, args: rep(k, sub) }; }
     if (t === 8) return { t, fmt: lim(b(), 9), a: sub() };
-    if (t === 9) return { t, parts: rep(cap(b(), 32), () => { const pk = b(); return pk === 0 ? { lit: s(256) } : pk === 1 ? { expr: sub() } : E("InvalidTag"); }) };
-    if (t === 10 || t === 11) {
+    if (t === 9) return { t, parts: rep(cap(b(), 32), () => { const k = b(); return k === 0 ? { lit: s(256) } : k === 1 ? { expr: sub() } : E("InvalidTag"); }) };
+    if (t > 9 && t < 12) {
       const tbl = w(), col = w();
       if (!tb[tbl] || col >= tb[tbl].cols.length) E("InvalidTag");
       if (t === 10) return { t, tbl, col, row: sub() };
@@ -84,8 +83,7 @@ export function decodeFrame(bf, mg) {
       const parent = w(), kind = b(), templateId = l(), styleRule = w();
       if (kind > 17 ? (kind & 254) !== 128 : kind > 9 && kind < 14) E("UnsupportedNodeKind");
       if (sb && kind >= 128) E("ProfileMismatch");
-      const d = parent === 0xffff ? 0 : (parent >= i ? -1 : ds[parent] + 1);
-      if (d < 0) E("CyclicParent");
+      const d = parent === 0xffff ? 0 : parent >= i ? E("CyclicParent") : ds[parent] + 1;
       if (d > md) E("DepthExceeded");
       ds.push(d);
       const attrs = rep(cap(b(), 16), () => {
@@ -151,17 +149,14 @@ export function setSafeStyle(el, pi, vl) {
 }
 
 function mkEl(doc, n, ps) {
-  const k = n.kind, w = n.styleRule ? ps[n.styleRule - 1] || 0 : 0;
-  const fl = k < 4 || k === 5 || (k > 6 && k < 10);
-  const el = doc.createElement(k > 6 && k < 10 ? "label" : TAGS[k] || "div");
-  el._d = fl ? "flex" : "";
+  const k = n.kind, w = ps[n.styleRule - 1] || 0, ct = k > 6 && k < 10, fl = k < 4 || k === 5 || ct;
+  const el = doc.createElement(ct ? "label" : ({ 2: "section", 4: "p", 6: "button", 17: "article" })[k] || "div");
+  el._k = k; el._d = fl ? "flex" : "";
   if (fl && k > 3) {
-    el._l = el.appendChild(doc.createElement("span"));
-    if (k === 5) el._v = el.appendChild(doc.createElement("b"));
-    else {
-      el._i = el.appendChild(doc.createElement("input"));
-      if (k < 9) el._i.type = k === 7 ? "range" : "checkbox";
-    }
+    const mk = (t) => el.appendChild(doc.createElement(t));
+    el._l = mk("span");
+    if (k === 5) el._v = mk("b");
+    else { el._i = mk("input"); if (k < 9) el._i.type = k === 7 ? "range" : "checkbox"; }
   }
   if (!el.style) return el;
   const st = (i, v) => el.style.setProperty(SP[i] || i, v);
@@ -177,28 +172,30 @@ function mkEl(doc, n, ps) {
     st(5, s === 6 ? "transparent" : `var(--x3-${SURF[s === 7 ? 1 : s]})`);
     st(7, "10px");
     if (s === 1 || s > 5) st("border", "1px solid var(--x3-border,#cbd5e1)");
-    if (s === 7) st("box-shadow", "0 4px 12px rgba(15,23,42,.08)");
+    if (s === 7) st("box-shadow", "0 4px 12px #0f172a14");
   }
   if (t) st(6, TONE[t]);
   if (e) {
     st(9, [20, 15, 12, 24, 13, 14][e - 1] + "px");
     st(10, "764756"[e - 1] + "00");
-    if (e === 5) st("font-family", "ui-monospace,monospace");
+    if (e === 5) st("font-family", "monospace");
   }
-  if (p) st(3, SPACE[p] + "px");
-  if (g) st(2, SPACE[g] + "px");
+  const sp = (i) => (i > 4 ? 24 : i * 4) + "px";
+  if (p) st(3, sp(p));
+  if (g) st(2, sp(g));
   if (a) st(a === 4 ? "justify-content" : "align-items", ALIGN[a]);
   return el;
 }
 
 function setTxt(el, sk, x) {
-  const i = el._i, t = sk === 1 ? (el._l || el) : (el._v || el);
-  if (sk < 2) { if (t.textContent !== x) t.textContent = x; }
-  else if (sk === 2) i ? (!i._cp && i.value !== x && (i.value = x)) : (t.textContent !== x && (t.textContent = x));
+  const i = el._i, t = sk === 1 || i ? el._l || el : el._v || el;
+  if (sk < 2 || (sk === 2 && !i)) { if (t.textContent !== x) t.textContent = x; }
+  else if (sk === 2 && !i._cp && i.value !== x) i.value = x;
   else if (sk === 3) (i || el).placeholder = x;
   else if (sk === 4) (i || el).setAttribute("aria-label", x);
   else if (sk === 5) el.title = x;
 }
+const fmtS = (s) => s?.k ? String(s.v ?? "") : isFinite(s?.v) ? String(+s.v.toFixed(2) || 0) : "\u2014";
 
 export function verifyServerAction(a, op) {
   if (!a || a.kind !== 2) E("InvalidTag");
@@ -209,11 +206,12 @@ export function verifyServerAction(a, op) {
 export function patchWidgetDom(rt, sk, g, oe, lv) {
   const doc = rt.ownerDocument || document, els = rt._x3els || (rt._x3els = []);
   const ns = sk.nodes, ps = sk.stylePresets || [], vis = [];
+  if (els.some((e, i) => e._k !== ns[i]?.kind)) { els.length = 0; rt.replaceChildren(); }
   for (let i = 0; i < ns.length; i++) {
     const n = ns[i], rp = n.parent === 0xffff;
     let el = els[i];
-    if (!el) (rp ? rt : els[n.parent] || rt).appendChild(el = els[i] = mkEl(doc, n, ps));
-    let v = rp ? true : vis[n.parent];
+    if (!el) (els[n.parent] || rt).appendChild(el = els[i] = mkEl(doc, n, ps));
+    let v = rp || vis[n.parent];
     if (v) for (const a of n.attrs) if (a.at === 6) v = g.evalBool(a.expr);
     vis[i] = v;
     el.hidden = !v;
@@ -228,12 +226,10 @@ export function patchWidgetDom(rt, sk, g, oe, lv) {
         bid = a.id;
         if (!inp._bd) {
           inp._bd = 1;
-          inp.addEventListener("compositionstart", () => inp._cp = 1);
-          inp.addEventListener("compositionend", () => inp._cp = 0);
+          for (const j of [0, 1]) inp.addEventListener("composition" + (j ? "end" : "start"), () => inp._cp = 1 - j);
           inp.addEventListener("input", () => {
             if (inp._cp) return;
-            const val = n.kind === 8 ? { k: 1, v: inp.checked } : n.kind === 7 ? { k: 0, v: +inp.value } : { k: 2, v: inp.value };
-            try { g.setCell(a.id, val); } catch {}
+            try { g.setCell(a.id, n.kind === 8 ? { k: 1, v: inp.checked } : n.kind === 7 ? { k: 0, v: +inp.value } : { k: 2, v: inp.value }); } catch {}
             patchWidgetDom(rt, sk, g, oe, lv);
           });
         }
@@ -251,7 +247,7 @@ export function patchWidgetDom(rt, sk, g, oe, lv) {
         arenaId: (rt._x3arena || 1) + i,
         mark: cs.mark,
         points: pt,
-        format: (x) => (lv.formatNumber ? lv.formatNumber(x, fmt) : String(x)),
+        format: lv.formatNumber ? (x) => lv.formatNumber(x, fmt) : String,
       });
     }
     if (n.action?.kind === 1 && !el._ac) {
@@ -265,7 +261,7 @@ export function patchWidgetDom(rt, sk, g, oe, lv) {
           if (em) {
             const pl = "{" + em.fields.map(([k, e]) => `${JSON.stringify(k)}:${JSON.stringify(g.evalRaw(e))}`).join(",") + "}";
             cap(new TextEncoder().encode(pl).length, MAX_EVENT_BYTES);
-            if (oe) oe(em.name, pl);
+            oe?.(em.name, pl);
           }
         } catch {
           g.vals = pv;
@@ -278,21 +274,26 @@ export function patchWidgetDom(rt, sk, g, oe, lv) {
   }
 }
 
-export function patchRemoteDom(rt, sk, is, oa, op) {
-  const pv = rt._x3state, sid = sk.skeletonId, same = pv?.hasSkeleton && pv.skeletonId === sid;
-  if (same && sk.version < pv.version) E("InvalidTag");
+export function patchRemoteDom(rt, sk, is = {}, oa, op) {
+  const pv = rt._x3state, sid = sk.skeletonId;
+  if (pv?.hasSkeleton && pv.skeletonId === sid && sk.version < pv.version) E("InvalidTag");
   const pl = rt._x3islands || (rt._x3islands = new Map()), nx = new Map(), nm = new Map(), els = [];
   const doc = rt.ownerDocument || document, fg = doc.createDocumentFragment(), ps = sk.stylePresets || [], hf = new Set();
   const ir = (n) => n.kind === 128 && n.attrs.find((a) => a.at === 7);
   for (const n of sk.nodes) {
     const r = ir(n);
-    if (r && r.fb !== 0xffff && is?.[r.cid]) hf.add(r.fb);
+    if (r && r.fb !== 0xffff && is[r.cid]) hf.add(r.fb);
   }
   for (let i = 0; i < sk.nodes.length; i++) {
-    if (hf.has(i)) continue;
-    const n = sk.nodes[i], r = ir(n);
+    const n = sk.nodes[i];
+    if (hf.has(i) || hf.has(n.parent)) {
+      hf.add(i);
+      nm.set(i, { kind: n.kind });
+      continue;
+    }
+    const r = ir(n);
     let el = null;
-    if (r && is?.[r.cid]) {
+    if (r && is[r.cid]) {
       const k = `${r.cid}:${r.slot}`;
       if (!(el = pl.get(k))) {
         el = doc.createElement("div");
@@ -304,20 +305,20 @@ export function patchRemoteDom(rt, sk, is, oa, op) {
     }
     if (!el) {
       el = mkEl(doc, n, ps);
-      for (const a of n.attrs) if (a.at === 0 && a.expr?.t === 0) setTxt(el, a.sink, String(a.expr.v.v ?? ""));
+      for (const a of n.attrs) if (a.at === 0 && a.expr?.t === 0) setTxt(el, a.sink, fmtS(a.expr.v));
       if (n.action?.kind === 2 && oa) el.addEventListener("click", () => { verifyServerAction(n.action, op); oa(n.action.name, n.action.digest, el); });
     }
     els[i] = el;
     nm.set(i, { el, kind: n.kind });
-    const p = n.parent === 0xffff ? null : els[n.parent];
-    (p ? (p.querySelector?.(ISL) || p) : fg).appendChild(el);
+    const p = els[n.parent];
+    (p?.querySelector?.(ISL) || p || fg).appendChild(el);
   }
   rt._x3islands = nx;
   rt._x3state = {
     hasSkeleton: true,
     skeletonId: sid,
     version: sk.version,
-    lastSeq: same ? pv.lastSeq : 0n,
+    lastSeq: 0n,
     pushEpoch: pv?.pushEpoch ?? 0n,
     digest: op?.envelopeDigest ?? pv?.digest ?? null,
     nodes: nm,
@@ -333,9 +334,9 @@ export function applyRemoteSlotDelta(rt, dl) {
   const tg = dl.patches.map(([i, v]) => {
     const e = st.nodes.get(i);
     if (!e || ![4, 5, 6, 129].includes(e.kind)) E("InvalidTag");
-    return [e.el._v || e.el, String(v?.v ?? "")];
+    return e.el ? [e.el._v || e.el, fmtS(v)] : 0;
   });
   st.lastSeq = dl.seq;
-  for (const [el, x] of tg) if (el.textContent !== x) el.textContent = x;
+  for (const r of tg) if (r && r[0].textContent !== r[1]) r[0].textContent = r[1];
   return true;
 }

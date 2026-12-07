@@ -16,6 +16,10 @@ pub enum SyntaxKind {
     Root,
     /// Top-level or nested block delimited by indentation or `{ ... }`.
     Block,
+    /// Brace-delimited declaration, view, action, or style block `{ ... }`.
+    BraceBlock,
+    /// Indentation-delimited declaration, view, action, or style block.
+    IndentBlock,
     /// Parenthesized argument or expression list `(...)`.
     ParenGroup,
     /// Bracketed list or style array `[...]`.
@@ -24,6 +28,52 @@ pub enum SyntaxKind {
     BraceGroup,
     /// A single logical line / item inside a block.
     Line,
+    /// A slashdash-disabled item (`/- <item>`).
+    SlashdashItem,
+    /// `component ...` declaration.
+    ComponentDecl,
+    /// `style ...` declaration.
+    StyleDecl,
+    /// `api ...` declaration.
+    ApiDecl,
+    /// `assert ...` declaration.
+    AssertDecl,
+    /// `assert Comp(...) { ... }` scenario declaration.
+    AssertScenario,
+    /// `preview ...` declaration.
+    PreviewDecl,
+    /// `app ... uses [...]` declaration.
+    AppDecl,
+    /// `fragment ...` declaration.
+    FragmentDecl,
+    /// `query ...` declaration.
+    QueryDecl,
+    /// `chrome ...` block.
+    ChromeBlock,
+    /// View element node (`tag(...) { ... }`).
+    ElementNode,
+    /// Parenthesized element argument list `(...)`.
+    ParenArgs,
+    /// Named attribute `k=v`.
+    Attr,
+    /// Style property row.
+    StyleRow,
+    /// `:hover` / `&:hover` pseudo-state block.
+    StateBlock,
+    /// `::placeholder` pseudo-element block.
+    PartBlock,
+    /// `@media (...)` block.
+    MediaBlock,
+    /// Postfix optional type `T?`.
+    OptionalType,
+    /// Generic type arguments `<...>`.
+    GenericArgs,
+    /// Physical unit literal (`14px`, `300ms`, `100%`).
+    UnitLiteral,
+    /// Ternary conditional expression `a ? b : c`.
+    TernaryExpr,
+    /// Typed hole expression or node `?`.
+    HoleExpr,
     /// Horizontal spaces or tabs.
     Whitespace,
     /// `\n` or `\r\n` line ending.
@@ -135,7 +185,7 @@ impl CstNode {
     pub fn is_balanced(&self) -> bool {
         fn check(node: &CstNode) -> bool {
             let ok = match node.kind {
-                SyntaxKind::ParenGroup => {
+                SyntaxKind::ParenGroup | SyntaxKind::ParenArgs => {
                     matches!(node.children.first(), Some(CstChild::Token(t)) if t.text == "(")
                         && matches!(node.children.last(), Some(CstChild::Token(t)) if t.text == ")")
                 }
@@ -143,7 +193,7 @@ impl CstNode {
                     matches!(node.children.first(), Some(CstChild::Token(t)) if t.text == "[")
                         && matches!(node.children.last(), Some(CstChild::Token(t)) if t.text == "]")
                 }
-                SyntaxKind::BraceGroup => {
+                SyntaxKind::BraceGroup | SyntaxKind::BraceBlock => {
                     matches!(node.children.first(), Some(CstChild::Token(t)) if t.text == "{")
                         && matches!(node.children.last(), Some(CstChild::Token(t)) if t.text == "}")
                 }
@@ -173,235 +223,49 @@ impl CstNode {
     }
 }
 
-/// Tokenize `src` into a byte-exact stream of lossless [`CstToken`]s.
+/// Tokenize `src` into a byte-exact stream of lossless [`CstToken`]s using the single
+/// shared [`crate::lex_raw::scan_raw`] scanner (`LLP 1223.000` D1, `P11`).
 pub fn lex_cst(src: &str) -> Vec<CstToken> {
-    let bytes = src.as_bytes();
-    let mut out = Vec::new();
-    let mut pos = 0usize;
-    let mut line = 1u32;
-    let mut col = 1u32;
-
-    let advance_pos = |text: &str, line: &mut u32, col: &mut u32| {
-        for ch in text.chars() {
-            if ch == '\n' {
-                *line += 1;
-                *col = 1;
-            } else {
-                *col += ch.len_utf8() as u32;
-            }
-        }
-    };
-
-    while pos < bytes.len() {
-        let start = pos;
-        let s_line = line;
-        let s_col = col;
-        let b = bytes[pos];
-
-        let kind = if b == b'\n' {
-            pos += 1;
-            SyntaxKind::Newline
-        } else if b == b'\r' {
-            pos += if bytes.get(pos + 1) == Some(&b'\n') {
-                2
-            } else {
-                1
+    use crate::lex_raw::{scan_raw, RawKind};
+    scan_raw(src)
+        .into_iter()
+        .map(|rt| {
+            let kind = match rt.kind {
+                RawKind::Bom | RawKind::Whitespace => SyntaxKind::Whitespace,
+                RawKind::Newline => SyntaxKind::Newline,
+                RawKind::Comment => SyntaxKind::Comment,
+                RawKind::Slashdash => SyntaxKind::Slashdash,
+                RawKind::Ident => SyntaxKind::Ident,
+                RawKind::Number => SyntaxKind::Number,
+                RawKind::UnitNumber => SyntaxKind::UnitLiteral,
+                RawKind::Str => SyntaxKind::Str,
+                RawKind::Template => SyntaxKind::Template,
+                RawKind::HexColor => SyntaxKind::HexColor,
+                RawKind::Punct => SyntaxKind::Punct,
+                RawKind::Error => SyntaxKind::Error,
             };
-            SyntaxKind::Newline
-        } else if b == b' ' || b == b'\t' {
-            while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
-                pos += 1;
-            }
-            SyntaxKind::Whitespace
-        } else if b == b'/' && bytes.get(pos + 1) == Some(&b'/') {
-            while pos < bytes.len() && !matches!(bytes[pos], b'\n' | b'\r') {
-                pos += 1;
-            }
-            SyntaxKind::Comment
-        } else if b == b'/' && bytes.get(pos + 1) == Some(&b'-') {
-            pos += 2;
-            SyntaxKind::Slashdash
-        } else if b == b'"' {
-            pos += 1;
-            while pos < bytes.len() {
-                if bytes[pos] == b'\\' && pos + 1 < bytes.len() {
-                    pos += 1 + src[pos + 1..].chars().next().map_or(1, char::len_utf8);
-                } else if bytes[pos] == b'"' {
-                    pos += 1;
-                    break;
-                } else if matches!(bytes[pos], b'\n' | b'\r') {
-                    break;
-                } else {
-                    pos += src[pos..].chars().next().map_or(1, char::len_utf8);
-                }
-            }
-            SyntaxKind::Str
-        } else if b == b'`' {
-            pos = crate::lexer::template_literal_end(src, start).map_or(bytes.len(), |end| end + 1);
-            SyntaxKind::Template
-        } else if b == b'#' {
-            pos += 1;
-            while pos < bytes.len() && bytes[pos].is_ascii_hexdigit() {
-                pos += 1;
-            }
-            SyntaxKind::HexColor
-        } else if b == b'@'
-            && bytes
-                .get(pos + 1)
-                .is_some_and(|n| (*n as char).is_ascii_alphabetic())
-        {
-            pos += 1;
-            while pos < bytes.len()
-                && (bytes[pos].is_ascii_alphanumeric() || matches!(bytes[pos], b'_' | b'-'))
-            {
-                pos += 1;
-            }
-            SyntaxKind::AtIdent
-        } else if b.is_ascii_digit() {
-            while pos < bytes.len() && bytes[pos].is_ascii_digit() {
-                pos += 1;
-            }
-            if bytes.get(pos) == Some(&b'.') && bytes.get(pos + 1).is_some_and(u8::is_ascii_digit) {
-                pos += 1;
-                while pos < bytes.len() && bytes[pos].is_ascii_digit() {
-                    pos += 1;
-                }
-            }
-            if matches!(bytes.get(pos), Some(b'e' | b'E')) {
-                let sign = usize::from(matches!(bytes.get(pos + 1), Some(b'+' | b'-')));
-                if bytes.get(pos + 1 + sign).is_some_and(u8::is_ascii_digit) {
-                    pos += 1 + sign;
-                    while pos < bytes.len() && bytes[pos].is_ascii_digit() {
-                        pos += 1;
-                    }
-                }
-            }
-            // Optional physical unit suffix (`px`, `%`, `ms`, `s`, `deg`, `rem`, `em`, `vh`, `vw`).
-            if bytes.get(pos) == Some(&b'%') {
-                pos += 1;
-            } else if bytes.get(pos).is_some_and(u8::is_ascii_alphabetic) {
-                let unit_start = pos;
-                while pos < bytes.len() && bytes[pos].is_ascii_alphabetic() {
-                    pos += 1;
-                }
-                if !is_known_unit(&src[unit_start..pos]) {
-                    pos = unit_start;
-                }
-            }
-            SyntaxKind::Number
-        } else if b.is_ascii_alphabetic() || b == b'_' {
-            pos += 1;
-            while pos < bytes.len()
-                && (bytes[pos].is_ascii_alphanumeric()
-                    || bytes[pos] == b'_'
-                    || (bytes[pos] == b'-'
-                        && bytes.get(pos + 1).is_some_and(u8::is_ascii_alphabetic)))
-            {
-                pos += 1;
-            }
-            SyntaxKind::Ident
-        } else if let Some(p) = match_cst_punct(&src[pos..]) {
-            pos += p.len();
-            SyntaxKind::Punct
-        } else {
-            pos += src[pos..].chars().next().map_or(1, char::len_utf8);
-            SyntaxKind::Error
-        };
-
-        let slice = &src[start..pos];
-        advance_pos(slice, &mut line, &mut col);
-        out.push(CstToken {
-            kind,
-            text: slice.to_string(),
-            start,
-            end: pos,
-            line: s_line,
-            col: s_col,
-        });
-    }
-
-    out
-}
-
-/// Physical units admitted by Contract vNext (LLP 1218.000 D3).
-pub fn is_known_unit(unit: &str) -> bool {
-    matches!(
-        unit,
-        "px" | "ms" | "s" | "deg" | "rem" | "em" | "vh" | "vw" | "dvh" | "dvw" | "fr" | "ch"
-    )
-}
-
-fn match_cst_punct(rest: &str) -> Option<&'static str> {
-    const OPS: &[&str] = &[
-        "===", "!==", "..=", "..", "??", "?.", "==", "!=", "<=", ">=", "&&", "||", "=>", "->",
-        "::", "(", ")", "{", "}", "[", "]", ",", ":", ";", "?", ".", "=", "+", "-", "*", "/", "%",
-        "<", ">", "!", "&", "|", "@",
-    ];
-    OPS.iter().copied().find(|op| rest.starts_with(op))
-}
-
-/// Parse `src` into a lossless hierarchical [`CstNode`] grouping `()`, `[]`,
-/// and `{}` recursively while preserving every byte of trivia.
-pub fn parse_cst(src: &str) -> CstNode {
-    let tokens = lex_cst(src);
-    let mut idx = 0usize;
-    let children = parse_group(&tokens, &mut idx, None, "root");
-    CstNode {
-        kind: SyntaxKind::Root,
-        address: "root".into(),
-        children,
-        start: 0,
-        end: src.len(),
-    }
-}
-
-fn parse_group(
-    tokens: &[CstToken],
-    idx: &mut usize,
-    close: Option<&str>,
-    prefix: &str,
-) -> Vec<CstChild> {
-    let mut out = Vec::new();
-    let mut group_seq = 0usize;
-    while *idx < tokens.len() {
-        let tok = &tokens[*idx];
-        if let Some(c) = close {
-            if tok.kind == SyntaxKind::Punct && tok.text == c {
-                out.push(CstChild::Token(tok.clone()));
-                *idx += 1;
-                break;
-            }
-        }
-        if tok.kind == SyntaxKind::Punct && matches!(tok.text.as_str(), "(" | "[" | "{") {
-            let (kind, closer) = match tok.text.as_str() {
-                "(" => (SyntaxKind::ParenGroup, ")"),
-                "[" => (SyntaxKind::BracketGroup, "]"),
-                _ => (SyntaxKind::BraceGroup, "}"),
-            };
-            let start = tok.start;
-            let addr = format!("{prefix}/{group_seq}");
-            group_seq += 1;
-            let open = tok.clone();
-            *idx += 1;
-            let mut inner = vec![CstChild::Token(open)];
-            inner.extend(parse_group(tokens, idx, Some(closer), &addr));
-            let end = inner.last().map_or(start, |c| match c {
-                CstChild::Token(t) => t.end,
-                CstChild::Node(n) => n.end,
-            });
-            out.push(CstChild::Node(CstNode {
+            CstToken {
                 kind,
-                address: addr,
-                children: inner,
-                start,
-                end,
-            }));
-            continue;
-        }
-        out.push(CstChild::Token(tok.clone()));
-        *idx += 1;
-    }
-    out
+                text: rt.text(src).to_string(),
+                start: rt.start as usize,
+                end: rt.end as usize,
+                line: rt.line,
+                col: rt.col,
+            }
+        })
+        .collect()
+}
+
+/// Physical units admitted by Contract vNext (`LLP 1223.000` D1).
+pub fn is_known_unit(unit: &str) -> bool {
+    crate::grammar_table::is_known_unit(unit)
+}
+
+/// Parse `src` into a grammar-aware, byte-exact lossless [`CstNode`] driven by the
+/// single shared lexer and parser (`LLP 1223.000` D4, `parse_cst(src).text() == src`).
+pub fn parse_cst(src: &str) -> CstNode {
+    let (raw, events) = crate::parser::parse_cst_events(src);
+    crate::cst_build::build_cst(src, &raw, events)
 }
 
 /// Metrics produced by the Wave 3C edit-geometry comparator (`LLP 1218` §7.3 F1).

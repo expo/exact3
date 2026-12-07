@@ -12,7 +12,7 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple/account-origin", "apple/auth", "apple/tool/src/build/account_origin.rs", "apple/tool/src/build/origin_product.rs", "apple/tool/src/build/delivery.rs", "apple/tool/tests/account_origin.rs", "contract/tests/fixtures/account", "apps/hello"]
+paths = ["apple/account-origin", "apple/auth", "apple/tool/src/build/account_origin.rs", "apple/tool/src/build/origin_product.rs", "apple/tool/src/build/delivery.rs", "apple/tool/tests/account_origin.rs", "apple/tool/tests/account_origin", "contract/tests/fixtures/account", "apps/hello"]
 
 requires = ["xcrun --sdk iphonesimulator --show-sdk-path"]
 

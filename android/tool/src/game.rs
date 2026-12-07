@@ -6,7 +6,7 @@ use crate::activity::compile_classes;
 use crate::build::{cargo, development_key, io, output_directory, resolve, sign_with};
 use crate::sdk::{run, Sdk, RUST_TARGET};
 use crate::verify::{
-    directory, elf, entry, half, inspect, launchable, native_extraction, signature,
+    attribute, directory, elf, entry, half, inspect, launchable, native_extraction, signature,
 };
 use crate::{Result, PAGE};
 use std::ffi::OsString;
@@ -17,7 +17,7 @@ use std::{env, fs, path::Path, path::PathBuf, process::Command};
 const PACKAGE: &str = "com.exact.game";
 const ACTIVITY: &str = "dev.exact.shell.ExactSurfaceActivity";
 const ACTIVITY_SOURCE: &str = "android/shell/java/dev/exact/shell/ExactSurfaceActivity.java";
-const GAME_MANIFEST: &str = "game/Cargo.toml";
+pub(crate) const GAME_MANIFEST: &str = "game/Cargo.toml";
 const APK: &str = "game.apk";
 /// The least API of the game host and the API it targets (N12).
 const MIN_SDK: u32 = 33;
@@ -30,7 +30,7 @@ const LIBRARY: &str = "lib/arm64-v8a/libexact_surface.so";
 /// One bundle for each game `libexact_surface.so` registers, opened as `<game>.shaders`.
 const SHADERS: [&str; 2] = ["assets/drift.shaders", "assets/greybox.shaders"];
 /// The libraries the platform provides; the package carries no other.
-const PLATFORM: [&str; 6] = [
+pub(crate) const PLATFORM: [&str; 6] = [
     "libandroid.so",
     "libc.so",
     "libdl.so",
@@ -55,14 +55,15 @@ pub struct GameSizes {
 }
 
 /// The game package's manifest: the shell's Activity, launched and exported, on a device with
-/// Vulkan 1.1, handling every configuration change, with no permission.
+/// Vulkan 1.1, held in the display's natural orientation, handling every configuration change,
+/// with no permission.
 pub(crate) fn manifest() -> String {
     format!(
         r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{PACKAGE}" android:versionCode="1" android:versionName="1">
     <uses-sdk android:minSdkVersion="{MIN_SDK}" android:targetSdkVersion="{GAME_TARGET_SDK}" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
     <application android:label="@string/app_name" android:extractNativeLibs="false">
-        <activity android:name="{ACTIVITY}" android:exported="true" android:configChanges="{CONFIGURATION}" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <activity android:name="{ACTIVITY}" android:exported="true" android:configChanges="{CONFIGURATION}" android:screenOrientation="nosensor" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -164,7 +165,7 @@ pub fn verify_bundles(paths: &[PathBuf]) -> Result<()> {
     verify_bundles_with(&workspace, &Sdk::resolve(&workspace, false)?, paths)
 }
 
-fn verify_bundles_with(workspace: &Path, sdk: &Sdk, paths: &[PathBuf]) -> Result<()> {
+pub(crate) fn verify_bundles_with(workspace: &Path, sdk: &Sdk, paths: &[PathBuf]) -> Result<()> {
     run(
         bake(workspace, sdk).arg("--verify").args(paths),
         "decode the games' Vulkan bundles as the host registers them",
@@ -435,6 +436,14 @@ pub(crate) fn verify_game(bytes: &[u8], tools: &impl Tools) -> Result<GameSizes>
         ));
     }
     native_extraction(&tree)?;
+    // The display's natural orientation, whatever the sensor or the rotation lock says, as
+    // `nosensor` (5): the executor presents only at the identity transform until it turns
+    // the picture itself, and a turned phone's picture stops (LLP 1183.014 N7, LLP 1187.001
+    // B3, V5). The pinned aapt2 indents the application's children ten spaces.
+    let activity = "          E: activity ";
+    if attribute(&tree, activity, "screenOrientation(0x0101001e)") != Some(vec!["5"]) {
+        return Err("the game's Activity must ask android:screenOrientation=\"nosensor\", the display's natural orientation, which the executor presents at; rebuild the manifest".into());
+    }
     let (exports, dynamic) = tools.links(library)?;
     surface_links(&exports, &dynamic)?;
     tools.bundles([(SHADERS[0], shaders[0]), (SHADERS[1], shaders[1])])?;

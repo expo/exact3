@@ -22,21 +22,37 @@ pub(crate) fn verify(
 
 pub(crate) fn native_extraction(tree: &str) -> Result<()> {
     // The pinned aapt2 indents direct children of the manifest six spaces.
-    let mut lines = tree.lines();
-    let application = lines.find(|line| line.starts_with("      E: application "));
-    let values: Vec<_> = lines
-        .by_ref()
-        .take_while(|line| line.starts_with("        A: "))
-        .filter_map(|line| {
-            line.strip_prefix(
-            "        A: http://schemas.android.com/apk/res/android:extractNativeLibs(0x010104ea)=",
-        )
-        })
-        .collect();
-    if application.is_none() || values != ["false"] {
+    let element = "      E: application ";
+    if attribute(tree, element, "extractNativeLibs(0x010104ea)") != Some(vec!["false"]) {
         return Err("android:extractNativeLibs must be explicitly false on application; rebuild the manifest".into());
     }
     Ok(())
+}
+
+/// The values of the platform attribute `name` (with its resource identifier) among the
+/// attributes of the sole `element` line of the pinned aapt2's manifest tree, its
+/// indentation included, or none when there is no such element or more than one.
+pub(crate) fn attribute<'a>(tree: &'a str, element: &str, name: &str) -> Option<Vec<&'a str>> {
+    let depth = element.len() - element.trim_start().len() + 2;
+    let attributes = format!("{:depth$}A: ", "");
+    let value = format!("{attributes}http://schemas.android.com/apk/res/android:{name}=");
+    let mut lines = tree.lines();
+    lines.find(|line| line.starts_with(element))?;
+    let mut found = Vec::new();
+    for line in lines.by_ref() {
+        if let Some(v) = line.strip_prefix(&value) {
+            found.push(v);
+        } else if !line.starts_with(&attributes) {
+            if line.starts_with(element) {
+                return None;
+            }
+            break;
+        }
+    }
+    if lines.any(|line| line.starts_with(element)) {
+        return None;
+    }
+    Some(found)
 }
 
 fn badging(output: &str, product: Product) -> Result<()> {
@@ -165,13 +181,21 @@ pub(crate) struct Entry<'a> {
 // at most six entries: manifest, resources, dex, library, plan and a delivery bootstrap; the
 // game package six: manifest, resources, dex, library and two shader bundles.
 pub(crate) fn directory(bytes: &[u8]) -> Option<(usize, usize, usize)> {
+    directory_in_range(bytes, 3, 6)
+}
+
+pub(crate) fn directory_in_range(
+    bytes: &[u8],
+    min: usize,
+    max: usize,
+) -> Option<(usize, usize, usize)> {
     let end = bytes.len().checked_sub(22)?;
     let record = &bytes[end..];
     let offset = word(record, 16) as usize;
     let count = half(record, 10) as usize;
     (record.starts_with(b"PK\x05\x06\0\0\0\0")
         && half(record, 8) as usize == count
-        && (3..=6).contains(&count)
+        && (min..=max).contains(&count)
         && half(record, 20) == 0
         && offset.checked_add(word(record, 12) as usize)? == end)
         .then_some((end, offset, count))

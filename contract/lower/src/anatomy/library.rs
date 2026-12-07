@@ -869,6 +869,11 @@ fn texted(nodes: &[Node]) -> bool {
             then, otherwise, ..
         } => texted(then) && texted(otherwise),
         Node::Match { some, none, .. } => texted(&some.1) && texted(none),
+        Node::MatchArms { arms, .. } => !arms.is_empty() && arms.iter().all(|a| texted(&a.body)),
+        Node::Let { body, .. } | Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+            texted(body)
+        }
+        Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => false,
         Node::Use { args, children, .. } => {
             args.iter()
                 .any(|a| matches!(a.name.as_str(), "text" | "label" | "title"))
@@ -922,7 +927,35 @@ fn text_says(nodes: &[Node], cx: &Buttons, state: &str, bound: &mut Vec<String>)
             bound.truncate(mark);
             says && text_says(none, cx, state, bound)
         }
-        Node::Use { .. } | Node::Children { .. } => false,
+        Node::MatchArms { arms, .. } => {
+            !arms.is_empty()
+                && arms.iter().all(|arm| {
+                    let mark = bound.len();
+                    for b in arm.pattern.bindings() {
+                        if b != "_" {
+                            bound.push(b.clone());
+                        }
+                    }
+                    let says = text_says(&arm.body, cx, state, bound);
+                    bound.truncate(mark);
+                    says
+                })
+        }
+        Node::Let { name, body, .. } => {
+            let mark = bound.len();
+            bound.push(name.clone());
+            let says = text_says(body, cx, state, bound);
+            bound.truncate(mark);
+            says
+        }
+        Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+            text_says(body, cx, state, bound)
+        }
+        Node::Use { .. }
+        | Node::Children { .. }
+        | Node::Empty(_)
+        | Node::Hole(_)
+        | Node::Slot { .. } => false,
     })
 }
 

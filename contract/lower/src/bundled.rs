@@ -93,13 +93,7 @@ fn sources(view: &[Node], mut visit: impl FnMut(&str, String, Span)) {
                 }
                 children.iter().collect()
             }
-            Node::When {
-                then, otherwise, ..
-            } => then.iter().chain(otherwise).collect(),
-            Node::Each { body, .. } => body.iter().collect(),
-            Node::Match { some, none, .. } => some.1.iter().chain(none).collect(),
-            Node::Use { children, .. } => children.iter().collect(),
-            Node::Children { .. } => Vec::new(),
+            other => other.child_lists().flatten().collect(),
         };
         stack.extend(children.into_iter().rev());
     }

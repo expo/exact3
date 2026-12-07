@@ -8,6 +8,8 @@ use std::num::NonZeroU32;
 
 pub mod vnext;
 pub use vnext::*;
+mod controls;
+pub use controls::*;
 mod collections;
 pub(crate) use collections::CollectionSyntax;
 pub use collections::{
@@ -259,109 +261,6 @@ pub struct FontFaceDecl {
     /// Where.
     pub span: Span,
 }
-/// A property in a test file (LLP 1148 D1).
-#[derive(Debug, Clone, PartialEq)]
-pub struct PropertyDecl {
-    /// Declaration location.
-    pub span: Span,
-    /// When this property is checked.
-    pub kind: PropertyKind,
-    /// Authored name; for `never refuses`, the action's name.
-    pub name: String,
-    /// Predicates in source order.
-    pub lines: Vec<PropertyLine>,
-}
-/// The observations a property quantifies over.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PropertyKind {
-    /// Every printed configuration.
-    Always,
-    /// An input committing this handler, followed by its landing.
-    After(String),
-    /// A clock advance or an independent landing.
-    Clock,
-    /// Every attempted commit of the named action.
-    NeverRefuses,
-}
-/// One predicate and its authored location.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PropertyLine {
-    /// Line location.
-    pub span: Span,
-    /// Parsed predicate.
-    pub form: PropertyForm,
-}
-/// A property line's parsed form.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PropertyForm {
-    /// A whole root state or derive value.
-    Hold {
-        /// Bare root name.
-        name: String,
-        /// Test of its observation.
-        test: PropertyTest,
-    },
-    /// Generalized boolean expression predicate (`expect <expr>`, LLP 1196 D3b).
-    /// Inside `after`, `old(slot)` reads the pre-state value of `slot`.
-    Expr(Expr),
-    /// Every changed root slot belongs to this set; empty means `writes none`.
-    OnlyWrites(Vec<String>),
-    /// A host command emitted by the step or pair.
-    Command {
-        /// Command name.
-        name: String,
-        /// Literal arguments in order.
-        args: Vec<PropertyValue>,
-    },
-}
-/// An erased `requires <expr>` precondition clause on a component or action (LLP 1196 D3b).
-#[derive(Debug, Clone, PartialEq)]
-pub struct RequiresClause {
-    /// Boolean precondition expression.
-    pub expr: Expr,
-    /// Where.
-    pub span: Span,
-}
-/// A literal in the property vocabulary.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PropertyValue {
-    /// A binary64 number.
-    Number(f64),
-    /// A string.
-    String(String),
-    /// A boolean.
-    Bool(bool),
-    /// An absent option.
-    None,
-    /// Any present option; admitted only in `in`.
-    Some,
-    /// An empty list.
-    EmptyList,
-}
-/// A test of one value, optionally against its previous observation.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PropertyTest {
-    /// Exact printed value.
-    Equal(PropertyValue),
-    /// Exact previous printed value.
-    Old,
-    /// Previous number plus this number, in binary64.
-    Add(f64),
-    /// Previous number minus this number, in binary64.
-    Subtract(f64),
-    /// Negation of the previous boolean.
-    NotOld,
-    /// Membership by value or option kind.
-    In(Vec<PropertyValue>),
-    /// IEEE greater than or equal.
-    AtLeast(f64),
-    /// IEEE less than or equal.
-    AtMost(f64),
-    /// A finite integer.
-    Whole,
-    /// Once this value is seen, the next observation retains it.
-    Stays(PropertyValue),
-}
 /// `fn name(param: type, …): type = expr` — a pure function written in
 /// Contract: one expression over its parameters and the roster, expanded
 /// inline wherever it is called (LLP 1017 P5). No recursion, no loops, no
@@ -436,14 +335,20 @@ impl UseName {
         self.alias.as_deref().unwrap_or(&self.name)
     }
 }
-/// `style Name` with lines of `attr=literal` — a named set of style rows a
-/// node applies with `class=Name`; its own attributes win (LLP 1017 P6).
+/// `style Name`, `style Child = Base with`, or `style name(p: T)` — a named set
+/// of style rows applied via `class=Name` or `style=[...]` (LLP 1017 P6, LLP 1223.001 D1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct StyleDecl {
     /// The name.
     pub name: String,
-    /// The rows, as attributes with literal values.
+    /// Optional base style name for `style Child = Base with ...` inheritance.
+    pub base: Option<String>,
+    /// Optional typed parameters for parameterized `style name(p: T)`.
+    pub params: Vec<Param>,
+    /// The rows, as attributes (literal for static styles; may reference `params` when parameterized).
     pub attrs: Vec<Attr>,
+    /// Optional `@media (prefers-reduced-motion: reduce)` rows.
+    pub reduced_motion: Vec<Attr>,
     /// Where.
     pub span: Span,
 }
@@ -547,8 +452,11 @@ pub enum TypeExpr {
     List(Box<TypeExpr>, Span),
     /// `T[N]`, a list of at most `N` items.
     BoundedList(Box<TypeExpr>, std::num::NonZeroU32, Span),
-    /// A typed action reference, `action(T1, T2)` or `action()` (LLP 1218.000 D1).
-    Action(Vec<TypeExpr>, Span),
+    /// A typed or legacy wildcard action reference: `None` is legacy bare `action`,
+    /// `Some(vec![])` is explicit zero-arg `action()`, `Some(ts)` is `action(T1, T2)` (`LLP 1223.001` D1).
+    Action(Option<Vec<TypeExpr>>, Span),
+    /// Inferred resource shape when `as shape T` is omitted and resolved from `source` (`LLP 1223.001` D1).
+    Infer(Span),
 }
 impl TypeExpr {
     /// Whether this type carries a finite string vocabulary.
@@ -556,8 +464,8 @@ impl TypeExpr {
         match self {
             Self::Enum(..) => true,
             Self::Option(t, _) | Self::List(t, _) | Self::BoundedList(t, _, _) => t.contains_enum(),
-            Self::Action(ps, _) => ps.iter().any(Self::contains_enum),
-            Self::Named(..) | Self::Id(..) => false,
+            Self::Action(Some(ps), _) => ps.iter().any(Self::contains_enum),
+            Self::Action(None, _) | Self::Named(..) | Self::Id(..) | Self::Infer(_) => false,
         }
     }
     /// Where it was written.
@@ -569,7 +477,8 @@ impl TypeExpr {
             | TypeExpr::Option(_, s)
             | TypeExpr::List(_, s)
             | TypeExpr::BoundedList(_, _, s)
-            | TypeExpr::Action(_, s) => *s,
+            | TypeExpr::Action(_, s)
+            | TypeExpr::Infer(s) => *s,
         }
     }
 }
@@ -825,6 +734,11 @@ impl Action {
                         walk(&some.1, call, out);
                         walk(none, call, out);
                     }
+                    Stmt::MatchArms { arms, .. } => {
+                        for arm in arms {
+                            walk(&arm.body, call, out);
+                        }
+                    }
                     Stmt::Call {
                         action, body, span, ..
                     } => walk(body, call.or(Some((action, *span))), out),
@@ -909,6 +823,17 @@ pub enum Stmt {
         /// Where.
         span: Span,
     },
+    /// Multi-arm exhaustive `match` over `Outcome`, tagged `enum`, or string-vocab `enum` (`LLP 1223.001` D1/D6).
+    MatchArms {
+        /// Subject expression.
+        subject: Expr,
+        /// Populated during normalization when matching an unshadowed `resource` or `mutation`.
+        outcome: Option<Box<OutcomeSubject>>,
+        /// Match arms in source order.
+        arms: Vec<StmtMatchArm>,
+        /// Where.
+        span: Span,
+    },
     /// A call of an action, expanded in place (LLP 1089 D2, D8): the
     /// callee's statements, run where the call stands in the caller's one
     /// commit, reading the state the action started with. The parser never
@@ -951,6 +876,7 @@ impl Stmt {
             | Stmt::Refresh { span, .. }
             | Stmt::If { span, .. }
             | Stmt::Match { span, .. }
+            | Stmt::MatchArms { span, .. }
             | Stmt::Call { span, .. } => *span,
         }
     }
@@ -1081,6 +1007,63 @@ pub enum Node {
         /// Where.
         span: Span,
     },
+    /// Multi-arm exhaustive view `match` over `Outcome`, tagged `enum`, or string-vocab `enum` (`LLP 1223.001` D1/D6).
+    MatchArms {
+        /// The inliner's tag (arm `i` owns `Owner::Arm { tag, arm: i as u8 }`).
+        tag: u32,
+        /// Subject expression.
+        subject: Expr,
+        /// Populated during normalization when matching an unshadowed `resource` or `mutation`.
+        outcome: Option<Box<OutcomeSubject>>,
+        /// Match arms in source order.
+        arms: Vec<ViewMatchArm>,
+        /// Where.
+        span: Span,
+    },
+    /// Explicit empty view branch (`empty`, `LLP 1223.001` D1).
+    Empty(Span),
+    /// Dev-only view-position typed hole (`?`, `LLP 1223.001` D1).
+    Hole(Span),
+    /// View-local `let name = value` scoped over trailing sibling nodes (`LLP 1223.001` D1/D5).
+    Let {
+        /// Local binder name.
+        name: String,
+        /// Bound value expression.
+        value: Expr,
+        /// Trailing sibling nodes in scope of `name`.
+        body: Vec<Node>,
+        /// Where.
+        span: Span,
+    },
+    /// Lexical inherited style block `with style(...) { ... }` (`LLP 1223.001` D1/D2).
+    WithStyle {
+        /// Inherited/contextual style rows.
+        attrs: Vec<Attr>,
+        /// Child nodes inheriting these defaults.
+        body: Vec<Node>,
+        /// Where.
+        span: Span,
+    },
+    /// `@section` child block (`@header`, `@sticky`, `@grid`, `@rows`, `@empty`, or named slot fill, `LLP 1223.001` D1).
+    Section {
+        /// Section name without leading `@`.
+        name: String,
+        /// Optional section attributes (e.g. `columns=2, gap=12px` on `@grid`).
+        attrs: Vec<Attr>,
+        /// Optional `when cond` guard.
+        when: Option<Expr>,
+        /// Section body nodes.
+        body: Vec<Node>,
+        /// Where.
+        span: Span,
+    },
+    /// Component-body named slot placeholder `@name` (or default when `None`, `LLP 1223.001` D1).
+    Slot {
+        /// Named slot identifier without leading `@`.
+        name: Option<String>,
+        /// Where.
+        span: Span,
+    },
 }
 
 impl Node {
@@ -1092,136 +1075,15 @@ impl Node {
             | Node::Children { span }
             | Node::When { span, .. }
             | Node::Each { span, .. }
-            | Node::Match { span, .. } => *span,
+            | Node::Match { span, .. }
+            | Node::MatchArms { span, .. }
+            | Node::Empty(span)
+            | Node::Hole(span)
+            | Node::Let { span, .. }
+            | Node::WithStyle { span, .. }
+            | Node::Section { span, .. }
+            | Node::Slot { span, .. } => *span,
         }
-    }
-}
-
-/// Whether `positional` is the word `document` in `scroll document`: the
-/// view's scroll container is the page's (LLP 1048.003 D4). It is a word,
-/// never a name in scope, so checking and lowering read it by spelling.
-pub fn is_scroll_document(tag: &str, positional: &Expr) -> bool {
-    tag == "scroll" && matches!(positional, Expr::Ident(word, _) if word == "document")
-}
-
-/// Whether `positional` is the word `switch` in `input type="checkbox"
-/// switch`: HTML's boolean attribute, a checkbox drawn as a switch (LLP
-/// 1069.001 D1). A word like `scroll document`, never a name in scope.
-pub fn is_input_switch(tag: &str, positional: &Expr) -> bool {
-    tag == "input" && matches!(positional, Expr::Ident(word, _) if word == "switch")
-}
-
-/// Whether `positional` is the word `multiple` in `input type="file"
-/// multiple`: HTML's boolean attribute (LLP 1069.002 D1), a word like
-/// `switch`, never a name in scope. `multiple=true` says the same.
-pub fn is_input_multiple(tag: &str, positional: &Expr) -> bool {
-    tag == "input" && matches!(positional, Expr::Ident(word, _) if word == "multiple")
-}
-
-/// The form control an `input` is, by its literal `type` (LLP 1069.001 D1):
-/// `Some("checkbox")` for a checkbox (a switch is one too), whose `change`
-/// and `input` carry a bool; `Some("radio")` for a radio, whose carry its
-/// `value`; `Some("file")` for a file input (LLP 1069.002
-/// D1), whose `change` carries a `Picked[]`; `Some("select")` for a
-/// `select`, whose `change` and `input` carry the chosen option's value;
-/// `None` for a text field or any other element.
-pub fn input_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
-    if tag == "select" {
-        return Some("select");
-    }
-    if tag != "input" {
-        return None;
-    }
-    attrs
-        .iter()
-        .find(|a| a.name == "type")
-        .and_then(|a| match &a.value {
-            Expr::Str(t, _) => control_type(t),
-            _ => None,
-        })
-}
-
-/// [`input_control`], or `Some("field")` for a text field whose `select`
-/// is HTML's: an `input` that is no control, or a
-/// `textarea` that is not the Markdown editor (no `markup`, or literally
-/// `none`), whose `select` carries the field's `InputEvent`; or
-/// `Some("markdown")` for a textarea that may be the editor, whose `select`
-/// carries its `MarkdownSelection` and whose other field events are a text
-/// field's, over its source (LLP 1045 D6). What a handler's payload is typed by.
-pub fn payload_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
-    match tag {
-        "iframe" => Some("iframe"), // its `navigate=` is the guest's (LLP 1020.002 D2)
-        "input" if input_control(tag, attrs).is_none() => Some("field"),
-        "textarea" => Some(match attrs.iter().find(|a| a.name == "markup") {
-            Some(a) if !matches!(&a.value, Expr::Str(m, _) if m == "none") => "markdown",
-            _ => "field",
-        }),
-        _ => input_control(tag, attrs),
-    }
-}
-
-/// Whether a [`payload_control`] edits text: a text field's or the
-/// Markdown editor's `input`, `selectionchange` and `beforeinput` carry the
-/// field's `InputEvent`.
-pub fn edits_text(control: Option<&str>) -> bool {
-    matches!(control, Some("field" | "markdown"))
-}
-
-/// The control an `input`'s literal `type` names; `None` for a text field's
-/// (`text`, `password`, `email`, …).
-fn control_type(t: &str) -> Option<&'static str> {
-    [
-        "checkbox",
-        "radio",
-        "file",
-        "range",
-        "date",
-        "time",
-        "datetime-local",
-    ]
-    .into_iter()
-    .find(|kind| t.eq_ignore_ascii_case(kind))
-}
-
-/// A non-text HTML `input` kind Exact has not admitted. HTML classifies the
-/// `type` attribute ASCII-case-insensitively; return the authored spelling so
-/// a refusal can name the value that would change the DOM's node kind.
-pub fn unsupported_input_type(value: &Expr) -> Option<&str> {
-    match value {
-        Expr::Str(kind, _)
-            if ["button", "submit", "reset", "image"]
-                .into_iter()
-                .any(|candidate| kind.eq_ignore_ascii_case(candidate)) =>
-        {
-            Some(kind)
-        }
-        Expr::Ternary(_, yes, no, _) => {
-            unsupported_input_type(yes).or_else(|| unsupported_input_type(no))
-        }
-        Expr::Match { some, none, .. } => {
-            unsupported_input_type(some).or_else(|| unsupported_input_type(none))
-        }
-        Expr::EnumMatch { arms, .. } => arms
-            .iter()
-            .find_map(|arm| unsupported_input_type(&arm.body)),
-        Expr::Let { body, .. } => unsupported_input_type(body),
-        _ => None,
-    }
-}
-
-/// Whether `value`, an `input`'s `type`, is a text field's whatever it
-/// evaluates to: a text field's literal, or a choice between such literals
-/// (`shown ? "text" : "password"`, a password's show and hide). The node is
-/// a text field either way, so the choice can be made as the app runs, as
-/// the attribute can be set on the web; any other expression could name a
-/// control the compiler has to know (LLP 1069.001 D1). A `let` around the
-/// choice (a prop read twice, evaluated once) is the same choice.
-pub fn text_input_type(value: &Expr) -> bool {
-    match value {
-        Expr::Str(t, _) => control_type(t).is_none() && unsupported_input_type(value).is_none(),
-        Expr::Ternary(_, a, b, _) => text_input_type(a) && text_input_type(b),
-        Expr::Let { body, .. } => text_input_type(body),
-        _ => false,
     }
 }
 
@@ -1350,12 +1212,26 @@ pub enum Expr {
         /// Where.
         span: Span,
     },
-    /// Exhaustive `match subject { case Variant(a, b) => expr, … }` over a payload enum (LLP 1196 D2b).
+    /// Exhaustive `match subject { case Variant(a, b) => expr, … }` over a payload enum,
+    /// string-vocab enum, or `Outcome` (LLP 1196 D2b, LLP 1223.001 D6).
     EnumMatch {
         /// Subject expression.
         subject: Box<Expr>,
+        /// Populated during normalization when matching an unshadowed `resource` or `mutation`.
+        outcome: Option<Box<OutcomeSubject>>,
         /// Match arms in source order.
         arms: Vec<EnumMatchArm>,
+        /// Where.
+        span: Span,
+    },
+    /// Dev-only typed hole `?` (`LLP 1223.001` D1).
+    Hole(Span),
+    /// First-class `expr is Ok|Pending|Failed|Idle` predicate (`LLP 1223.001` D1/D6).
+    OutcomeIs {
+        /// Subject expression.
+        subject: Box<Expr>,
+        /// Variant tested.
+        variant: OutcomeVariant,
         /// Where.
         span: Span,
     },
@@ -1389,21 +1265,6 @@ pub enum Expr {
     /// `none` or a `[]` in the prop's declared type, so `C(o=none)` for
     /// `o: option<number>` is an `option<number>` wherever the child reads it.
     Typed(Box<Expr>, TypeExpr, Span),
-}
-
-/// One arm of an [`Expr::EnumMatch`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct EnumMatchArm {
-    /// Optional enum qualifier written before `.Variant`.
-    pub qualifier: Option<String>,
-    /// Variant name.
-    pub variant: String,
-    /// Bound payload names in positional order.
-    pub bindings: Vec<String>,
-    /// Arm expression.
-    pub body: Expr,
-    /// Where.
-    pub span: Span,
 }
 
 /// One part of a template string.
@@ -1448,6 +1309,8 @@ impl Expr {
             | Expr::ParseId { span: s, .. }
             | Expr::EnumVariant { span: s, .. }
             | Expr::EnumMatch { span: s, .. }
+            | Expr::Hole(s)
+            | Expr::OutcomeIs { span: s, .. }
             | Expr::Arrow { span: s, .. } => s.expression = Some(id),
             Expr::Let { .. } | Expr::Typed(..) => {
                 unreachable!("the parser emits authored expressions")
@@ -1475,6 +1338,8 @@ impl Expr {
             | Expr::ParseId { span: s, .. }
             | Expr::EnumVariant { span: s, .. }
             | Expr::EnumMatch { span: s, .. }
+            | Expr::Hole(s)
+            | Expr::OutcomeIs { span: s, .. }
             | Expr::Arrow { span: s, .. }
             | Expr::Let { span: s, .. }
             | Expr::Typed(_, _, s) => s,

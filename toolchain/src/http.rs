@@ -329,6 +329,7 @@ fn map_error_ref(err: &ureq::Error, path_label: &str, unavailable: &'static str)
             "toolchain.origin-tls",
             "use an origin with a TLS certificate trusted by this machine",
         ),
+        ureq::Error::Rustls(inner) => tls_client_refusal(inner, path_label),
         ureq::Error::HostNotFound
         | ureq::Error::ConnectionFailed
         | ureq::Error::ConnectProxyFailed(_) => named(
@@ -381,6 +382,53 @@ fn map_error_ref(err: &ureq::Error, path_label: &str, unavailable: &'static str)
     }
 }
 
+/// The TLS client is built before any handshake (a refused certificate arrives as `Io`), and
+/// building it fails with the payload kept in the reason.
+fn tls_client_refusal(err: &rustls::Error, path_label: &str) -> crate::Refusal {
+    #[cfg(target_os = "linux")]
+    if let rustls::Error::General(text) = err {
+        // The platform verifier loads the certificates `SSL_CERT_FILE` and `SSL_CERT_DIR`
+        // name, or the system store's when neither is set, and refuses an empty store.
+        if text.starts_with("No CA certificates were loaded") {
+            let file = std::env::var_os("SSL_CERT_FILE").is_some();
+            let dirs = std::env::var_os("SSL_CERT_DIR").is_some_and(|dirs| {
+                std::env::split_paths(&dirs).any(|dir| !dir.as_os_str().is_empty())
+            });
+            let named: Vec<_> = [("SSL_CERT_FILE", file), ("SSL_CERT_DIR", dirs)]
+                .into_iter()
+                .filter_map(|(name, set)| set.then_some(name))
+                .collect();
+            let reason =
+                format!("{path_label}: this machine's TLS trust store did not load: {err}");
+            return ca_refusal("toolchain.origin-tls", reason, &trust_store_remedy(&named));
+        }
+    }
+    let reason = format!("{path_label}: the TLS client could not be built: {err}");
+    ca_refusal(
+        "toolchain.origin-tls",
+        reason,
+        "repair this machine's TLS configuration and retry",
+    )
+}
+
+/// What clears a Linux trust store that loaded no certificate, given the variables that chose it.
+#[cfg(target_os = "linux")]
+fn trust_store_remedy(set: &[&str]) -> String {
+    match set {
+        [] => {
+            "install this machine's CA certificates, or set SSL_CERT_FILE to a readable PEM bundle"
+                .to_owned()
+        }
+        [one] => {
+            format!("point {one} at readable PEM certificates, or unset it to use the system store")
+        }
+        _ => format!(
+            "point {} at readable PEM certificates, or unset them to use the system store",
+            set.join(" and ")
+        ),
+    }
+}
+
 impl Deadline {
     fn after(timeout: Duration, path_label: &str) -> Result<Self> {
         Instant::now()
@@ -414,6 +462,29 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.code, "toolchain.origin-timeout", "{err}");
         assert!(err.reason.contains("stream/head.json"), "{err}");
+    }
+
+    /// A Linux trust store that loaded nothing names the variables that chose it, or none.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trust_store_remedy_names_the_variables_that_chose_the_store() {
+        let none = trust_store_remedy(&[]);
+        assert!(
+            none.starts_with("install this machine's CA certificates"),
+            "{none}"
+        );
+        assert!(!none.contains("SSL_CERT_DIR"), "{none}");
+        let file = trust_store_remedy(&["SSL_CERT_FILE"]);
+        assert_eq!(
+            file,
+            "point SSL_CERT_FILE at readable PEM certificates, or unset it to use the system store"
+        );
+        let both = trust_store_remedy(&["SSL_CERT_FILE", "SSL_CERT_DIR"]);
+        assert!(
+            both.starts_with("point SSL_CERT_FILE and SSL_CERT_DIR at")
+                && both.contains("unset them"),
+            "{both}"
+        );
     }
 
     /// The reader itself returns by the deadline, so a FIFO leaves no thread behind it.

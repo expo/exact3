@@ -276,64 +276,7 @@ pub(crate) fn sections(
 
 /// `node` with `f` applied to each element it is or holds through `if`,
 /// `for` and `match`.
-fn over(
-    node: &Node,
-    f: &mut dyn FnMut(&Node) -> Result<Node, LowerError>,
-) -> Result<Node, LowerError> {
-    let all = |nodes: &[Node], f: &mut dyn FnMut(&Node) -> Result<Node, LowerError>| {
-        nodes
-            .iter()
-            .map(|n| over(n, f))
-            .collect::<Result<Vec<_>, _>>()
-    };
-    Ok(match node {
-        Node::Element { .. } => f(node)?,
-        Node::When {
-            tag,
-            cond,
-            then,
-            otherwise,
-            span,
-        } => Node::When {
-            tag: *tag,
-            cond: cond.clone(),
-            then: all(then, f)?,
-            otherwise: all(otherwise, f)?,
-            span: *span,
-        },
-        Node::Each {
-            tag,
-            var,
-            index,
-            list,
-            key,
-            body,
-            span,
-        } => Node::Each {
-            tag: *tag,
-            var: var.clone(),
-            index: index.clone(),
-            list: list.clone(),
-            key: key.clone(),
-            body: all(body, f)?,
-            span: *span,
-        },
-        Node::Match {
-            tag,
-            subject,
-            some,
-            none,
-            span,
-        } => Node::Match {
-            tag: *tag,
-            subject: subject.clone(),
-            some: (some.0.clone(), all(&some.1, f)?),
-            none: all(none, f)?,
-            span: *span,
-        },
-        Node::Use { .. } | Node::Children { .. } => node.clone(),
-    })
-}
+use cell::{over, stray_label, Stray};
 
 fn is(node: &Node, name: &str) -> bool {
     matches!(node, Node::Element { tag, .. } if tag == name)
@@ -349,39 +292,6 @@ fn shown_or_hidden(value: &Expr) -> bool {
         Expr::Ternary(_, yes, no, _) => shown_or_hidden(yes) && shown_or_hidden(no),
         Expr::Let { body, .. } => shown_or_hidden(body),
         _ => false,
-    }
-}
-
-/// A `header` or `footer` where a row would be: in the rows, or below control
-/// flow (`if`, `for`, `match`, whichever it is).
-struct Stray {
-    tag: String,
-    span: Span,
-    flow: Option<&'static str>,
-}
-
-/// Whether `node` is or holds a `header` or `footer` among the rows.
-fn stray_label(node: &Node) -> Option<Stray> {
-    let flow = |flow, found: Option<Stray>| {
-        found.map(|s| Stray {
-            flow: s.flow.or(Some(flow)),
-            ..s
-        })
-    };
-    match node {
-        Node::Element { tag, span, .. } if tag == "header" || tag == "footer" => Some(Stray {
-            tag: tag.clone(),
-            span: *span,
-            flow: None,
-        }),
-        Node::Element { .. } | Node::Use { .. } | Node::Children { .. } => None,
-        Node::When {
-            then, otherwise, ..
-        } => flow("if", then.iter().chain(otherwise).find_map(stray_label)),
-        Node::Each { body, .. } => flow("for", body.iter().find_map(stray_label)),
-        Node::Match { some, none, .. } => {
-            flow("match", some.1.iter().chain(none).find_map(stray_label))
-        }
     }
 }
 

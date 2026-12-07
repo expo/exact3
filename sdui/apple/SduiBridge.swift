@@ -376,6 +376,17 @@ public final class ExactSduiSessionBridge {
     }
   }
 
+  public func copyArenaLeafScene(
+    arenaId: UInt32,
+    nodeIndex: UInt32,
+    fontSizePt: Float = 17.0
+  ) -> Data? {
+    guard let raw else { return nil }
+    return copyJsonBuffer { ptr, cap, outLen in
+      exact_sdui_copy_arena_leaf_scene(raw, arenaId, nodeIndex, fontSizePt, ptr, cap, outLen)
+    }
+  }
+
   /// Present one ephemeral jailed `WKWebView` inside a `.medium()` / `.large()` detent sheet
   /// (`LLP 1020` §1–§2, `LLP 1210.000` D7). Never mounts live WebViews inside recycled chat rows.
   public func presentArtifactSheet(

@@ -208,6 +208,32 @@ impl<D: DataSource> Runner<D> {
         self.uploads.at(name, source, self.upload_identity(i, args))
     }
 
+    /// The instances of resources `retired` are unmounted (LLP 1191 S4b):
+    /// every unsent request they queued (including any superseded before the
+    /// host drained the queue), so once the commit stands none is handed out.
+    pub(super) fn note_unmounted(&mut self, retired: &[usize]) {
+        for &i in retired {
+            let name = self.plan.str(self.resource_row(i).name);
+            for r in &self.requests {
+                if r.target == name {
+                    self.unmounted_tickets.push(r.ticket);
+                }
+            }
+        }
+    }
+
+    /// Resource `i`'s instance is unmounted (LLP 1191 S4b): the uploads it
+    /// asked were that instance's, and a new one asks afresh.
+    pub(super) fn forget_uploads(&mut self, i: usize) {
+        let row = self.resource_row(i);
+        let name = self.plan.str(row.name).to_string();
+        let source = self.plan.str(row.source).to_string();
+        let ours = |m: &UploadMark| m.resource == name && m.source == source;
+        if self.uploads.marks.iter().any(ours) {
+            Rc::make_mut(&mut self.uploads.marks).retain(|m| !ours(m));
+        }
+    }
+
     /// Whether an upload is in flight for resource `i` (LLP 1016.000 D10).
     pub(super) fn uploading(&self, i: usize) -> bool {
         (self.pending.iter()).any(|p| p.target == Target::Resource(i) && p.upload)

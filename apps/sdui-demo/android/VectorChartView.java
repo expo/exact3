@@ -74,6 +74,7 @@ public final class VectorChartView extends View {
     private final Path scratchPath = new Path();
     private RectF viewBox = new RectF(0f, 0f, 360f, 200f);
     private float scrubX = -1f;
+    private boolean scrubEnabled = true;
     private ScrubListener scrubListener;
     private LinearGradient cachedGradient;
     private int cachedGradTop;
@@ -92,6 +93,17 @@ public final class VectorChartView extends View {
 
     public void setScrubListener(ScrubListener listener) {
         this.scrubListener = listener;
+    }
+
+    public void setScrubEnabled(boolean enabled) {
+        this.scrubEnabled = enabled;
+        if (!enabled) {
+            this.scrubX = -1f;
+            setBackgroundColor(Color.TRANSPARENT);
+        } else {
+            setBackgroundColor(0xFFF1F5F9);
+        }
+        invalidate();
     }
 
     public boolean setVectorWire(byte[] wire) {
@@ -298,35 +310,42 @@ public final class VectorChartView extends View {
 
             if (node.hasFill) {
                 int alpha = Math.max(0, Math.min(255, Math.round(Color.alpha(node.fillArgb) * node.fillOpacity * node.opacity)));
-                int topColor = Color.argb(Math.max(alpha, 90), Color.red(node.fillArgb), Color.green(node.fillArgb), Color.blue(node.fillArgb));
-                int botColor = Color.argb(12, Color.red(node.fillArgb), Color.green(node.fillArgb), Color.blue(node.fillArgb));
-                if (cachedGradient == null || cachedGradTop != topColor || cachedGradBot != botColor || cachedGradHeight != h) {
-                    cachedGradient = new LinearGradient(0f, 0f, 0f, h, topColor, botColor, Shader.TileMode.CLAMP);
-                    cachedGradTop = topColor;
-                    cachedGradBot = botColor;
-                    cachedGradHeight = h;
+                if (scrubEnabled) {
+                    int topColor = Color.argb(Math.max(alpha, 90), Color.red(node.fillArgb), Color.green(node.fillArgb), Color.blue(node.fillArgb));
+                    int botColor = Color.argb(12, Color.red(node.fillArgb), Color.green(node.fillArgb), Color.blue(node.fillArgb));
+                    if (cachedGradient == null || cachedGradTop != topColor || cachedGradBot != botColor || cachedGradHeight != h) {
+                        cachedGradient = new LinearGradient(0f, 0f, 0f, h, topColor, botColor, Shader.TileMode.CLAMP);
+                        cachedGradTop = topColor;
+                        cachedGradBot = botColor;
+                        cachedGradHeight = h;
+                    }
+                    fillPaint.setShader(cachedGradient);
+                    canvas.drawPath(scratchPath, fillPaint);
+                    fillPaint.setShader(null);
+                } else {
+                    fillPaint.setShader(null);
+                    fillPaint.setColor(Color.argb(alpha, Color.red(node.fillArgb), Color.green(node.fillArgb), Color.blue(node.fillArgb)));
+                    canvas.drawPath(scratchPath, fillPaint);
                 }
-                fillPaint.setShader(cachedGradient);
-                canvas.drawPath(scratchPath, fillPaint);
-                fillPaint.setShader(null);
             }
             if (node.hasStroke) {
                 int alpha = Math.max(0, Math.min(255, Math.round(Color.alpha(node.strokeArgb) * node.strokeOpacity * node.opacity)));
                 strokePaint.setColor(Color.argb(alpha, Color.red(node.strokeArgb), Color.green(node.strokeArgb), Color.blue(node.strokeArgb)));
-                strokePaint.setStrokeWidth(Math.max(2f, node.strokeWidth * Math.min(sx, sy)));
+                strokePaint.setStrokeWidth(Math.max(scrubEnabled ? 2f : 1.5f, node.strokeWidth * Math.min(sx, sy)));
                 strokePaint.setStrokeCap(node.cap);
                 strokePaint.setStrokeJoin(node.join);
                 canvas.drawPath(scratchPath, strokePaint);
             }
         }
 
-        if (scrubX >= 0f && scrubX <= w) {
+        if (scrubEnabled && scrubX >= 0f && scrubX <= w) {
             canvas.drawLine(scrubX, 8f, scrubX, h - 8f, reticlePaint);
         }
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (!scrubEnabled) return super.onTouchEvent(event);
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
             scrubX = Math.max(0f, Math.min(getWidth(), event.getX()));
