@@ -9,7 +9,7 @@ import { input, argumentsShape, tickRate, seed } from './schema.mjs';
 export function serve() {
 let wasm, pointer, device, submitFrame, raw, refusals, names, startRefusal, held = true, suspended = false, failed = false;
 let callback, submission = 0n, heard, pendingLooks, looksReady = false;
-let stopped = false, recovering = false, repaint = false, bridgeHistory = 0, losses = 0;
+let stopped = false, recovering = false, repaint = false, bridgeHistory = 0, losses = 0, originDelta = 0;
 const lifetime = new AbortController();
 const current = () => { if (stopped || failed) throw Error('session stopped or failed; fix: open a new game'); };
 const wait = work => {
@@ -223,6 +223,7 @@ async function dispatch(data) {
     case 'start': {
       if (wasm) throw Error('session exists; fix: start a fresh worker');
       const { canvas, facts, options } = data;
+      originDelta = Number.isFinite(options.origin) && Number.isFinite(performance.timeOrigin) ? options.origin - performance.timeOrigin : 0;
       MARKS && performance.mark('start.start');
       // Only a failed acquisition returns to the recovery queue.
       const request = () => ask(options.allowFallback).catch(error => { error.retry = true; throw error; });
@@ -273,7 +274,7 @@ async function dispatch(data) {
     }
     case 'input':
       if (BRIDGE && data.kind.name === 'Message') { const { topic, payload } = data.kind[0]; try { if (!Object.hasOwn(messagesIn, topic) || !Array.isArray(payload)) throw Error('declare its shape'); if (inputCount >= 64 || inputBytes + payload.length > 65536) throw Error('64 messages or 64 KiB wait for a tick'); decode(Uint8Array.from(payload), messagesIn[topic]); } catch (e) { throw Error(`${topic}: ${e.message}; fix: use the declared shape and wait for a tick`); } }
-      put(encode({ at: wasm.next_tick(pointer), player: 0, kind: data.kind }, input)); invoke('input'); if (BRIDGE) { if (data.kind.name === 'Pressed') levels.add(data.kind[0]); if (data.kind.name === 'Released') levels.delete(data.kind[0]); } if (BRIDGE && data.kind.name === 'Message') { inputCount++; inputBytes += data.kind[0].payload.length; inputThrough = { id: data.id, at: inputThrough.at > wasm.next_tick(pointer) ? inputThrough.at : wasm.next_tick(pointer) }; } schedule(); return;
+      if (Number.isFinite(data.at) && !held) wasm.stamp?.(pointer, data.at + originDelta); put(encode({ at: wasm.next_tick(pointer), player: 0, kind: data.kind }, input)); invoke('input'); if (BRIDGE) { if (data.kind.name === 'Pressed') levels.add(data.kind[0]); if (data.kind.name === 'Released') levels.delete(data.kind[0]); } if (BRIDGE && data.kind.name === 'Message') { inputCount++; inputBytes += data.kind[0].payload.length; inputThrough = { id: data.id, at: inputThrough.at > wasm.next_tick(pointer) ? inputThrough.at : wasm.next_tick(pointer) }; } schedule(); return;
     case 'advance':
       if (suspended) throw Error('session suspended; fix: resume before advancing');
       if (!held) throw Error('clock live; fix: hold it before explicit advance');

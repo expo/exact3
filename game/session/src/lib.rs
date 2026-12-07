@@ -1057,6 +1057,34 @@ impl<V: ViewStorage> Session<V> {
         })
     }
 
+    /// Reads the live clock at `now` nanoseconds without advancing ticks yet,
+    /// returning `(ticks_due, phase, arriving)` and stepping arrival when active.
+    #[inline]
+    pub fn live_due(&mut self, now: u64) -> Result<(u64, f32, bool), Refusal> {
+        call!(self, |s| {
+            s.ready()?;
+            if s.arriving {
+                s.advance_by(0)?;
+                return Ok((0, 1.0, true));
+            }
+            let (ticks, phase) = s.clock.due(now);
+            Ok((ticks, phase, false))
+        })
+    }
+
+    /// Completes a live turn after per-tick advancement with clock `phase`.
+    #[inline]
+    pub fn live_turn(&mut self, ticks: u64, phase: f32) -> Result<Turn, Refusal> {
+        call!(self, |s| {
+            s.ready()?;
+            Ok(Turn {
+                ticks,
+                phase: s.clock.presentation_phase(phase),
+                draw: s.wanting(),
+            })
+        })
+    }
+
     /// Rests the live clock unless something moves: a frame is `owed` (drawn and
     /// not shown), an input waits for its tick, or a view wants a frame. At rest
     /// the time until the next reading is not played. Returns whether it rests.

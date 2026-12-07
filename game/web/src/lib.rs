@@ -40,6 +40,17 @@ pub trait WebGame: Game {
 
 /// One session and its byte buffers. All input and output allocations belong here.
 /// The host serializes calls; the ring consumes or owns a frame before returning.
+type DeferredApply =
+    fn(&mut exact_game_session::Session<()>, Box<dyn std::any::Any>) -> Result<(), Refusal>;
+enum QueuedKind {
+    Input(InputEvent),
+    Deferred(DeferredApply, Box<dyn std::any::Any>),
+}
+struct Queued {
+    at_ms: f64,
+    kind: QueuedKind,
+}
+
 pub struct Session {
     pub bytes: Vec<u8>,
     pub output: Vec<u8>,
@@ -53,6 +64,9 @@ pub struct Session {
     inspect: fn(&Sim) -> String,
     arena: u32,
     staged: bool,
+    pending_stamp: Option<f64>,
+    queued: Vec<Queued>,
+    clamped: u64,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -79,7 +93,71 @@ impl Session {
             inspect: |_| "{}".into(),
             arena: 0,
             staged: false,
+            pending_stamp: None,
+            queued: vec![],
+            clamped: 0,
         }
+    }
+
+    /// Sets the rebased worker-clock capture timestamp (ms) for the next live
+    /// input or device event; nonfinite values clear any pending timestamp.
+    #[inline]
+    pub fn stamp(&mut self, at: f64) {
+        self.pending_stamp = at.is_finite().then_some(at);
+    }
+
+    /// Late live inputs clamped to the next open tick (LLP 1219.000 D3.2).
+    #[inline]
+    pub fn clamped(&self) -> u64 {
+        self.clamped
+    }
+
+    #[doc(hidden)]
+    pub fn take_stamp(&mut self) -> Option<f64> {
+        self.pending_stamp.take()
+    }
+
+    #[doc(hidden)]
+    pub fn enqueue_deferred<T: 'static>(&mut self, at_ms: f64, data: T, apply: DeferredApply) {
+        self.queued.push(Queued {
+            at_ms,
+            kind: QueuedKind::Deferred(apply, Box::new(data)),
+        });
+        self.session.wake();
+    }
+
+    fn deliver_item(&mut self, kind: QueuedKind) -> Result<(), Refusal> {
+        match kind {
+            QueuedKind::Input(mut event) => {
+                if let Some(next) = self.session.next_tick() {
+                    event.at = next;
+                }
+                self.session.input(event)
+            }
+            QueuedKind::Deferred(apply, data) => apply(&mut self.session, data),
+        }
+    }
+
+    fn sort_queued(&mut self) {
+        for i in 1..self.queued.len() {
+            let mut j = i;
+            while j > 0 && self.queued[j - 1].at_ms > self.queued[j].at_ms {
+                self.queued.swap(j - 1, j);
+                j -= 1;
+            }
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn flush_queued(&mut self) -> Result<(), Refusal> {
+        if self.queued.is_empty() {
+            return Ok(());
+        }
+        self.sort_queued();
+        for item in std::mem::take(&mut self.queued) {
+            self.deliver_item(item.kind)?;
+        }
+        Ok(())
     }
 
     /// Installs a baked look part for the compiled description, without a tick.
@@ -174,6 +252,8 @@ impl Session {
         );
         if done.is_ok() {
             self.inspect = G::inspect;
+            self.queued.clear();
+            self.pending_stamp = None;
         }
         self.code(done)
     }
@@ -212,6 +292,8 @@ impl Session {
         );
         if done.is_ok() {
             self.inspect = G::inspect;
+            self.queued.clear();
+            self.pending_stamp = None;
         }
         self.code(done)
     }
@@ -263,18 +345,29 @@ impl Session {
     /// Admits exactly one core event; malformed or past events are refused.
     #[inline]
     pub fn input(&mut self) -> u32 {
+        let stamp = self.pending_stamp.take();
         let event = self.session.healthy().and_then(|()| {
             let event = data::decode::<InputEvent>(&self.bytes);
             event.map_err(|e| refusal::bad_input(refusal::decode_error(e)))
         });
-        let done = event.and_then(|event| self.session.input(event));
+        let done = event.and_then(|event| match stamp {
+            Some(at_ms) if self.session.sim().is_some() => {
+                self.queued.push(Queued {
+                    at_ms,
+                    kind: QueuedKind::Input(event),
+                });
+                self.session.wake();
+                Ok(())
+            }
+            _ => self.session.input(event),
+        });
         self.code(done)
     }
 
     /// Advances logical time only, then delivers; no clock or GPU is read.
     #[inline]
     pub fn advance(&mut self, n: u64) -> u32 {
-        let done = self.session.advance(n);
+        let done = self.flush_queued().and_then(|()| self.session.advance(n));
         self.code(done)
     }
 
@@ -289,18 +382,66 @@ impl Session {
             .and_then(|()| match now.is_finite() && now >= 0.0 {
                 true => {
                     let now = [now, now.trunc()][usize::from(self.session.seeded(TimeTruncated))];
-                    Ok((now * 1e6 + 0.5) as u64)
+                    Ok((now, (now * 1e6 + 0.5) as u64))
                 }
                 false => Err(refusal::invalid_time()),
             });
-        let done = valid.and_then(|now| self.session.live(now)).map(|turn| {
-            let rest = self.session.rest(false);
-            let mut out = [u8::from(turn.draw) | u8::from(rest) << 1; 9];
-            out[1..5].copy_from_slice(&turn.phase.to_le_bytes());
-            out[5..].copy_from_slice(&(turn.ticks as u32).to_le_bytes());
-            self.put(&out);
-        });
+        let done = valid
+            .and_then(|(began_ms, now_ns)| self.live_placed(began_ms, now_ns))
+            .map(|turn| {
+                let waiting =
+                    !self.queued.is_empty() && !self.session.sim().is_some_and(Sim::is_paused);
+                let rest = self.session.rest(waiting);
+                let mut out = [u8::from(turn.draw) | u8::from(rest) << 1; 9];
+                out[1..5].copy_from_slice(&turn.phase.to_le_bytes());
+                out[5..].copy_from_slice(&(turn.ticks as u32).to_le_bytes());
+                self.put(&out);
+            });
         self.code(done)
+    }
+
+    fn live_placed(
+        &mut self,
+        began_ms: f64,
+        now_ns: u64,
+    ) -> Result<exact_game_session::Turn, Refusal> {
+        if self.queued.is_empty() {
+            return self.session.live(now_ns);
+        }
+        let (ticks, phase, arriving) = self.session.live_due(now_ns)?;
+        if arriving || ticks == 0 {
+            return self.session.live_turn(0, phase);
+        }
+        let hz = std::num::NonZeroU32::new(self.session.clock().hz().max(1)).expect("nonzero");
+        let k = ticks.min(u64::from(u8::MAX)) as u8;
+        self.sort_queued();
+        let mut items = std::mem::take(&mut self.queued).into_iter().peekable();
+        let mut ran = 0u64;
+        for offset in 1..=k {
+            while let Some(item) = items.peek() {
+                let age_ns = ((began_ms - item.at_ms).max(0.0) * 1e6 + 0.5) as u64;
+                let placed = exact_game_host::place(
+                    exact_game_host::HostTime(age_ns),
+                    hz,
+                    k,
+                    exact_game_host::HostTime(0),
+                )
+                .expect("k > 0");
+                if placed.offset != offset {
+                    break;
+                }
+                self.clamped += u64::from(placed.clamped);
+                let item = items.next().expect("peeked");
+                self.deliver_item(item.kind)?;
+            }
+            self.session.advance(1)?;
+            ran += 1;
+            if self.session.sim().is_some_and(Sim::is_paused) {
+                break;
+            }
+        }
+        self.queued.extend(items);
+        self.session.live_turn(ran, phase)
     }
 
     /// Stops the live clock (one), so the time since its last reading is not
@@ -308,13 +449,15 @@ impl Session {
     /// does not rest until a tick runs.
     #[inline]
     pub fn clock(&mut self, how: u32) -> u32 {
-        let done = self.session.healthy().map(|()| {
+        let done = self.session.healthy().and_then(|()| {
             if how & 1 != 0 {
+                self.flush_queued()?;
                 self.session.stop();
             }
             if how & 2 != 0 {
                 self.session.wake();
             }
+            Ok(())
         });
         self.code(done)
     }
@@ -345,6 +488,8 @@ impl Session {
     /// Goes back to the held checkpoint and presents it.
     #[inline]
     pub fn rewind(&mut self) -> u32 {
+        self.queued.clear();
+        self.pending_stamp = None;
         let done = self.session.rewind();
         self.code(done)
     }
@@ -407,13 +552,18 @@ impl Session {
     /// Returns canonical save bytes; refuses a poisoned session.
     #[inline]
     pub fn save(&mut self) -> u32 {
-        let done = self.session.save().map(|bytes| self.output = bytes);
+        let done = self
+            .flush_queued()
+            .and_then(|()| self.session.save())
+            .map(|bytes| self.output = bytes);
         self.code(done)
     }
     /// Loads a save of the game the session made, then refreshes the renderer and
     /// every view.
     #[inline]
     pub fn load(&mut self) -> u32 {
+        self.queued.clear();
+        self.pending_stamp = None;
         let done = self.session.load(&self.bytes);
         self.code(done)
     }
@@ -421,6 +571,8 @@ impl Session {
     /// source of the world it replaces, which follows the save.
     #[inline]
     pub fn load_supplied(&mut self) -> u32 {
+        self.queued.clear();
+        self.pending_stamp = None;
         let with = self.session.with_content(&self.bytes);
         let done = self.session.load(&with);
         self.code(done)

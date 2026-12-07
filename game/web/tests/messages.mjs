@@ -80,7 +80,7 @@ export async function splitBundleCase(browser, origin, directory, served) {
 export const messageDrivers = {
   // Run on a page that plays by its game's own bindings (`devices`), as Grey box's check does.
   device: {
-    fields: ['id', 'event'],
+    fields: ['id', 'event', 'at'],
     async run(ctx) {
       await ctx.page.focus('canvas');
       await ctx.page.keyboard.down('KeyW');
@@ -103,7 +103,7 @@ export const messageDrivers = {
         try {
           for (const paused of [1, 0]) {
             // Grey box arguments are the pause bit, the None tag and the extra beacon count.
-            worker.postMessage({type:'input', id:0, kind:{name:'Arguments', 0:[paused,0,0,0,0,0,0]}});
+            worker.postMessage({type:'input', id:0, kind:{name:'Arguments', 0:[paused,0,0,0,0,0,0]}, at:0});
             await game.barrier();
           }
           return values;
@@ -183,7 +183,7 @@ export const messageDrivers = {
     },
   },
   input: {
-    fields: ['id', 'kind'],
+    fields: ['id', 'kind', 'at'],
     async run(ctx) {
       const before = await call(ctx.page, 'state');
       await ctx.page.locator('canvas').focus();

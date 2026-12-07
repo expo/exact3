@@ -54,7 +54,7 @@ async function walk(word, held, seed = {}) {
   const applyTick = () => { if (!paused && future) { paused = true; future = granted = false; } };
   const delivered = [];
   const page = await devicePage({pointerLock:true, held,
-    mutate: source => (seed.host?.(source) ?? source).replace('// Test control seam.', "input: kind => request('input', {kind}),"),
+    mutate: source => (seed.host?.(source) ?? source).replace('// Test control seam.', "input: kind => request('input', {kind, at: performance.now()}),"),
     connect: (built, receive) => gameWorker(seed.worker?.(built['./worker.mjs']) ?? built['./worker.mjs'], {
       refusalSource, receive, wasm: (memory, out) => ({
         devices_epoch: () => epoch, devices_wants: () => +!paused,

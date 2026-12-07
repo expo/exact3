@@ -74,20 +74,20 @@ export async function open(canvas, options = {}) {
   }
   PAGE_KEYS_SETUP
   /* PAGE_KEYS */
-  const postInput = kind => request('input', { kind }).catch(failure);
-  const cancel = id => { const pointer = contacts.get(id); if (!pointer) return; contacts.delete(id); postInput({ name: 'Pointer', 0: { ...pointer, phase: { name: 'Cancel' } } }); };
-  const release = () => { for (const id of contacts.keys()) cancel(id); for (const action of new Set(BRIDGE ? [...held].map(code => keys[code]).concat([...buttons]) : [...held].map(code => keys[code]))) postInput({ name: 'Released', 0: action }); held.clear(); BRIDGE && buttons.clear(); };
+  const postInput = (kind, e) => request('input', { kind, at: Number.isFinite(e?.timeStamp) ? e.timeStamp : performance.now() }).catch(failure);
+  const cancel = (id, e) => { const pointer = contacts.get(id); if (!pointer) return; contacts.delete(id); postInput({ name: 'Pointer', 0: { ...pointer, phase: { name: 'Cancel' } } }, e); };
+  const release = e => { for (const id of contacts.keys()) cancel(id, e); for (const action of new Set(BRIDGE ? [...held].map(code => keys[code]).concat([...buttons]) : [...held].map(code => keys[code]))) postInput({ name: 'Released', 0: action }, e); held.clear(); BRIDGE && buttons.clear(); };
   listen(BRIDGE ? options.keyTarget ?? canvas : canvas, 'keydown', event => {
     if (BRIDGE && (event.defaultPrevented || event.target.isContentEditable || event.target.closest?.('input, textarea, select') || (['Space', 'Enter'].includes(event.code) && event.target.closest?.('button, a[href]')))) return;
     const action = keys[event.code]; if (!action) return; event.preventDefault();
-    if (!held.has(event.code)) { const already = [...held].some(code => keys[code] === action); held.add(event.code); if (BRIDGE) { if (buttons.has(action)) return; } if (!already) postInput({ name: 'Pressed', 0: action }); }
+    if (!held.has(event.code)) { const already = [...held].some(code => keys[code] === action); held.add(event.code); if (BRIDGE) { if (buttons.has(action)) return; } if (!already) postInput({ name: 'Pressed', 0: action }, event); }
   });
   listen(BRIDGE ? options.keyTarget ?? canvas : canvas, 'keyup', event => {
     const action = keys[event.code]; if (!action || !held.delete(event.code)) return; event.preventDefault();
-    if (![...held].some(code => keys[code] === action) && (!BRIDGE || !buttons.has(action))) postInput({ name: 'Released', 0: action });
+    if (![...held].some(code => keys[code] === action) && (!BRIDGE || !buttons.has(action))) postInput({ name: 'Released', 0: action }, event);
   });
-  if (BRIDGE) listen(options.keyTarget ?? canvas, 'focusout', event => { if (!(options.keyTarget ?? canvas).contains(event.relatedTarget)) release(); }); else listen(canvas, 'blur', release); listen(window, 'blur', release);
-  listen(canvas, 'lostpointercapture', e => cancel(e.pointerId));
+  if (BRIDGE) listen(options.keyTarget ?? canvas, 'focusout', event => { if (!(options.keyTarget ?? canvas).contains(event.relatedTarget)) release(event); }); else listen(canvas, 'blur', release); listen(window, 'blur', release);
+  listen(canvas, 'lostpointercapture', e => cancel(e.pointerId, e));
   for (const [event, phase] of [['pointerdown', 'Down'], ['pointermove', 'Move'], ['pointerup', 'Up'], ['pointercancel', 'Cancel']]) listen(canvas, event, e => {
     if (event === 'pointerdown') { canvas.focus(); canvas.setPointerCapture(e.pointerId); }
     if (['Up', 'Cancel'].includes(phase) && !contacts.has(e.pointerId)) return;
@@ -96,13 +96,14 @@ export async function open(canvas, options = {}) {
       view_size: [Math.round(box.width * 64), Math.round(box.height * 64)], view: 0, phase: { name: phase }, ray: null };
     if (phase === 'Down' || (phase === 'Move' && contacts.has(e.pointerId))) contacts.set(e.pointerId, pointer);
     if (['Up', 'Cancel'].includes(phase)) contacts.delete(e.pointerId);
-    postInput({ name: 'Pointer', 0: pointer });
+    postInput({ name: 'Pointer', 0: pointer }, e);
   });
   /* PAGE_KEYS_END */
   const size = () => { const box = canvas.getBoundingClientRect(); return { width: box.width, height: box.height, ratio: devicePixelRatio }; };
   const { onError: _, ...workerOptions } = options;
   if (BRIDGE) { delete workerOptions.onPublish; delete workerOptions.onMessage; delete workerOptions.keyTarget; workerOptions.bridge = [!!(options.onPublish || (EMBED && options.onPacket)), !!options.onMessage, !!(EMBED && options.onPacket)]; }
   if (EMBED) { delete workerOptions.onPacket; delete workerOptions.signal; delete workerOptions.keyTarget; }
+  workerOptions.origin = performance.timeOrigin;
   /* PAGE_STORE_OPTIONS */
   // A start that fails, in the worker or at the canvas's transfer (thrown in its executor), ends its listeners and worker.
   const starting = new Promise(start => { facts = size(); const offscreen = canvas.transferControlToOffscreen(); start(request('start', { canvas: offscreen, facts, options: workerOptions }, [offscreen])); });
@@ -134,7 +135,7 @@ export async function open(canvas, options = {}) {
     if (closing) return Promise.reject(Error('session closed; fix: open a new game'));
     if (!actions.includes(name)) throw Error(`unknown action ${name}; fix: declare the action in the schema`);
     const changed = down ? !buttons.has(name) && buttons.add(name) : buttons.delete(name);
-    return !changed || [...held].some(c => keys[c] === name) ? Promise.resolve() : request('input', { kind: { name: down ? 'Pressed' : 'Released', 0: name } });
+    return !changed || [...held].some(c => keys[c] === name) ? Promise.resolve() : request('input', { kind: { name: down ? 'Pressed' : 'Released', 0: name }, at: performance.now() });
   });
   return {
     ...(BRIDGE ? {
@@ -149,7 +150,7 @@ export async function open(canvas, options = {}) {
           payload = [...encode(value, messagesIn[topic])];
         } catch (error) { throw Error(`${topic}: ${error.message}; fix: use the declared message shape`); }
         sends.set(id, size);
-        return request('input', { kind: { name: 'Message', 0: { topic, payload } } }).catch(error => { sends.delete(id); throw error; });
+        return request('input', { kind: { name: 'Message', 0: { topic, payload } }, at: performance.now() }).catch(error => { sends.delete(id); throw error; });
       },
     } : {}),
     ...(LOOKS ? { looks: bytes => request('looks', { bytes: [...bytes] }) } : {}),

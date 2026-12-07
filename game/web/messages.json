@@ -1,6 +1,6 @@
 {
   "start": { "id": "integer", "canvas": "canvas", "facts": "size", "options": "object" },
-  "input": { "id": "integer", "kind": "object" },
+  "input": { "id": "integer", "kind": "object", "at": "number" },
   "advance": { "id": "integer", "n": "integer" },
   "draw": { "id": "integer", "phase": "number" },
   "resize": { "id": "integer", "facts": "size" },
@@ -12,7 +12,7 @@
   "development": { "id": "integer", "topic": "string", "bytes": "bytes", "@capability": "development" },
   "load": { "id": "integer", "bytes": { "default": "bytes", "away": "any" } },
   "barrier": { "id": "integer" },
-  "device": { "id": "integer", "event": "object", "@capability": "devices" },
+  "device": { "id": "integer", "event": "object", "at": "number", "@capability": "devices" },
   "pointerWanted": { "value": "boolean", "world": "integer", "@capability": "pointerLock" },
   "rebind": { "id": "integer", "rows": "string", "@capability": "devices" },
   "sound": { "id": "integer", "value": "any", "@capability": "sound" },

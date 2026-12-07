@@ -21,12 +21,45 @@ pub fn install_with_wheel<const WHEEL: bool>(s: &mut Session, bindings: Bindings
     s.done(done)
 }
 
+#[inline(always)]
+fn admit<T: 'static>(
+    s: &mut Session,
+    value: T,
+    apply: fn(&mut exact_game_session::Session<()>, T) -> Result<(), exact_game_session::Refusal>,
+) -> Result<(), exact_game_session::Refusal> {
+    s.shared().healthy()?;
+    match s.take_stamp() {
+        Some(at_ms) if s.world().is_some() => {
+            type Pair<T> = (
+                T,
+                fn(
+                    &mut exact_game_session::Session<()>,
+                    T,
+                ) -> Result<(), exact_game_session::Refusal>,
+            );
+            s.enqueue_deferred(at_ms, (value, apply), |session, data| {
+                let (v, f) = *data.downcast::<Pair<T>>().expect("device payload");
+                f(session, v)
+            });
+            Ok(())
+        }
+        _ => apply(s.shared(), value),
+    }
+}
+
 /// A key, by the W3C `code` the input bytes hold, went down or up.
 pub fn key(s: &mut Session, down: bool) -> u32 {
     let code = String::from_utf8(std::mem::take(&mut s.bytes));
     let done = code
-        .map_err(|_| refusal::decode_error(invalid(0, "a key's code")))
-        .and_then(|code| s.shared().device(DeviceEvent::Key(code, down)));
+        .map_err(|_| {
+            s.take_stamp();
+            refusal::decode_error(invalid(0, "a key's code"))
+        })
+        .and_then(|code| {
+            admit(s, (code, down), |sh, (c, d)| {
+                sh.device(DeviceEvent::Key(c, d))
+            })
+        });
     s.done(done)
 }
 
@@ -35,8 +68,13 @@ pub fn key(s: &mut Session, down: bool) -> u32 {
 pub fn button(s: &mut Session, button: u32, down: bool) -> u32 {
     use PointerButton::{Back, Forward, Left, Middle, Right};
     let done = match [Left, Middle, Right, Back, Forward].get(button as usize) {
-        Some(&button) => s.shared().device(DeviceEvent::Button(button, down)),
-        None => Err(refusal::decode_error(invalid(0, "a pointer button"))),
+        Some(&button) => admit(s, (button, down), |sh, (b, d)| {
+            sh.device(DeviceEvent::Button(b, d))
+        }),
+        None => {
+            s.take_stamp();
+            Err(refusal::decode_error(invalid(0, "a pointer button")))
+        }
     };
     s.done(done)
 }
@@ -54,9 +92,12 @@ pub fn pointer(s: &mut Session, at: [f64; 2], origin: [f64; 2], phase: u32) -> u
                 ratio: 1.0,
                 phase,
             };
-            s.shared().device(DeviceEvent::Pointer(at))
+            admit(s, at, |sh, at| sh.device(DeviceEvent::Pointer(at)))
         }
-        None => Err(refusal::decode_error(invalid(0, "a pointer's phase"))),
+        None => {
+            s.take_stamp();
+            Err(refusal::decode_error(invalid(0, "a pointer's phase")))
+        }
     };
     s.done(done)
 }
@@ -67,14 +108,21 @@ pub fn pointer(s: &mut Session, at: [f64; 2], origin: [f64; 2], phase: u32) -> u
 pub fn action(s: &mut Session, down: bool) -> u32 {
     let name = String::from_utf8(std::mem::take(&mut s.bytes));
     let done = name
-        .map_err(|_| refusal::decode_error(invalid(0, "an action's name")))
-        .and_then(|name| s.shared().device(DeviceEvent::Action(name, down)));
+        .map_err(|_| {
+            s.take_stamp();
+            refusal::decode_error(invalid(0, "an action's name"))
+        })
+        .and_then(|name| {
+            admit(s, (name, down), |sh, (n, d)| {
+                sh.device(DeviceEvent::Action(n, d))
+            })
+        });
     s.done(done)
 }
 
 /// The page gained or lost focus: a loss releases everything held.
 pub fn focus(s: &mut Session, focused: bool) -> u32 {
-    let done = s.shared().device(DeviceEvent::Focus(focused));
+    let done = admit(s, focused, |sh, f| sh.device(DeviceEvent::Focus(f)));
     s.done(done)
 }
 
@@ -98,7 +146,9 @@ fn available<const WHEEL: bool>(
 /// Rebinds the controls that the page's exports admit.
 pub fn rebind_with_wheel<const WHEEL: bool>(s: &mut Session) -> u32 {
     let text = std::mem::take(&mut s.bytes);
-    let done = rows_with(&text, s.shared().device_bindings())
+    let done = s
+        .flush_queued()
+        .and_then(|()| rows_with(&text, s.shared().device_bindings()))
         .and_then(available::<WHEEL>)
         .and_then(|b| s.shared().rebind(b));
     s.done(done)
@@ -185,22 +235,22 @@ macro_rules! export_devices {
 
 /// Confirms the host grant, or releases the pointer and its pending travel.
 pub fn lock(s: &mut Session, on: bool) -> u32 {
-    let done = s.shared().device(DeviceEvent::PointerLock(on));
+    let done = admit(s, on, |sh, on| sh.device(DeviceEvent::PointerLock(on)));
     s.done(done)
 }
 /// Admits relative motion in device units while the session owns capture.
 pub fn motion(s: &mut Session, delta: [f64; 2]) -> u32 {
-    let done = s.shared().device(DeviceEvent::Motion(delta));
+    let done = admit(s, delta, |sh, d| sh.device(DeviceEvent::Motion(d)));
     s.done(done)
 }
 /// Admits rightward and downward wheel travel in lines.
 pub fn wheel(s: &mut Session, delta: [f64; 2]) -> u32 {
-    let done = s.shared().device(DeviceEvent::Wheel(delta));
+    let done = admit(s, delta, |sh, d| sh.device(DeviceEvent::Wheel(d)));
     s.done(done)
 }
 
 /// Accumulates a wheel callback in its source units against each axis’s CSS extent.
 pub fn wheel_scaled(s: &mut Session, delta: [f64; 2], factors: [f64; 2]) -> u32 {
-    let done = s.shared().wheel_scaled(delta, factors);
+    let done = admit(s, (delta, factors), |sh, (d, f)| sh.wheel_scaled(d, f));
     s.done(done)
 }

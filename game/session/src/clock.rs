@@ -109,6 +109,11 @@ impl Clock {
         Duration::from_nanos((SECOND - self.owed.min(SECOND)).div_ceil(hz))
     }
 
+    /// The simulation rate in ticks a second.
+    pub fn hz(&self) -> u32 {
+        self.hz
+    }
+
     /// The time one tick takes.
     pub fn period(&self) -> Duration {
         Duration::from_nanos(SECOND / u64::from(self.hz.max(1)))

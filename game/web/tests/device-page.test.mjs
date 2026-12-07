@@ -99,7 +99,7 @@ const seeds = {
   chord: [': touch && phase && !(event.buttons & 31) ? pressed : event.buttons & 31;', ': phase ? pressed : event.buttons & 31;'],
   touch: ['const now = phase > 1 ? 0 : touch && phase && !(event.buttons & 31) ? pressed : event.buttons & 31;', 'const now = phase > 1 ? 0 : event.buttons & 31;'],
   another: ["else if (owner !== event.pointerId) {", 'else if (owner !== event.pointerId && !phase) {'],
-  controls: ["BRIDGE && buttons.clear(); device({ name: 'Focus', 0: false })", "device({ name: 'Focus', 0: false })"],
+  controls: ["BRIDGE && buttons.clear(); device({ name: 'Focus', 0: false }, e)", "device({ name: 'Focus', 0: false })"],
   keyTarget: ['const { onError: _, keyTarget: __, ...workerOptions } = options;', 'const { onError: _, ...workerOptions } = options;'],
   control: ["    if (ours(event)) event.preventDefault();\n    if (owed.delete(", "    if (!event.ctrlKey) event.preventDefault();\n    if (owed.delete("],
 };
@@ -177,8 +177,8 @@ async function unlockedScripts(change = s => s) {
   const {readPage} = await import('../pages.mjs');
   const {createHash} = await import('node:crypto');
   for (const [game, expected] of [
-    [await readPage('game/web/fixture'), ['9b091267940940aa5b4f67a8513713889b012cd35529a17120a80f64f200958d','87e1d8007fb5fdfe9eaf9ec33d5a503a2ead9a2f48cc2efe66f2c5162f91100d']],
-    [{devices:true,startText:'{}'}, ['57cf9bd1bf78cf6d80b51990b26b4c11652f7cb2832361c4034dc51855342b44','6693e9fb538086b0f505e4ea4e8513e8271a6a2d9116402e30839f280c382b9e']]
+    [await readPage('game/web/fixture'), ['9b49c4bef1ac16aba98b0a20aa78d103ba74247e7ee7b79388e5b20ebc86e551','b92d4315cb4dea7a168808e55c8671ed12820357e4477c6c3e7a671d2f109870']],
+    [{devices:true,startText:'{}'}, ['1b1be6444c7e8f1c751429986ebbe1819d878be23493642af792d4b64b0e26d0','67f6607868a8df85e1cc3d773f5b1461cb92871c97dbc3dbc2b17d31fc7a2290']]
   ]) {
     const emitted = {'./host.mjs':sources.host,'./worker.mjs':sources.worker};
     pageSeams(emitted,game);

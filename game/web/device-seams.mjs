@@ -1,39 +1,39 @@
 import assert from 'node:assert/strict';
 
-export const DEVICE_PAGE = game => `const keys = {}, target = options.keyTarget ?? canvas, device = event => request('device', { ${game.pointerLock ? 'event: {...event, world}' : 'event'} }).catch(failure);
+export const DEVICE_PAGE = game => `const keys = {}, target = options.keyTarget ?? canvas, device = (event, e) => request('device', { ${game.pointerLock ? 'event: {...event, world}' : 'event'}, at: Number.isFinite(e?.timeStamp) ? e.timeStamp : performance.now() }).catch(failure);
   // The keys whose down was sent, each owed its up; the one pointer whose contact is admitted, from its down on the canvas to its
   // up, cancel or lost capture, its last position and the buttons it holds (\`buttons\`' bits, which a chord changes with no down
   // or up of its own, and a touch's move reporting none does not change). Another pointer is not sent until that contact ends.
 ${game.pointerLock ? pointerPage(game.wheel) : ''}  const owed = new Set();
   let owner = null, last = [0, 0], pressed = 0, touch = false;
-  const release = () => { ${game.pointerLock ? 'settle(suspended ? "suspend" : "loss"); absolute = false; ' : ''}owed.clear(); owner = null; pressed = 0; BRIDGE && buttons.clear(); device({ name: 'Focus', 0: false }); };
+  const release = e => { ${game.pointerLock ? 'settle(suspended ? "suspend" : "loss"); absolute = false; ' : ''}owed.clear(); owner = null; pressed = 0; BRIDGE && buttons.clear(); device({ name: 'Focus', 0: false }, e); };
   const outside = event => event.defaultPrevented || event.target.isContentEditable || event.target.closest?.('input, textarea, select') || (['Space', 'Enter'].includes(event.code) && event.target.closest?.('button, a[href]'));
   const ours = event => !outside(event) && !event.ctrlKey && !event.metaKey && !event.altKey && !/^(Tab|F\\d+)$/.test(event.code);
   listen(target, 'keydown', event => {
     if (outside(event)) return;
     if (ours(event)) event.preventDefault();
-    if (!event.repeat && !owed.has(event.code)) { owed.add(event.code); device({ name: 'Key', 0: event.code, 1: true }); }
+    if (!event.repeat && !owed.has(event.code)) { owed.add(event.code); device({ name: 'Key', 0: event.code, 1: true }, event); }
   });
   // A control outside the canvas keeps its default (a button activates on Space's up); a key up still ends what its down began.
   listen(target, 'keyup', event => {
     if (ours(event)) event.preventDefault();
-    if (owed.delete(event.code)) device({ name: 'Key', 0: event.code, 1: false });
+    if (owed.delete(event.code)) device({ name: 'Key', 0: event.code, 1: false }, event);
   });
-  listen(target, 'focusout', event => { if (!target.contains(event.relatedTarget)) release(); });
-  listen(target, 'focusin', () => device({ name: 'Focus', 0: true }));
+  listen(target, 'focusout', event => { if (!target.contains(event.relatedTarget)) release(event); });
+  listen(target, 'focusin', event => device({ name: 'Focus', 0: true }, event));
   listen(window, 'blur', release);
   // The page's button number of each of \`buttons\`' bits; a contact that ends lets go of every button it held.
-  const BUTTONS = [0, 2, 1, 3, 4], point = (at, phase) => { const box = canvas.getBoundingClientRect(); device({ name: 'Pointer', 0: [...at, box.left, box.top, phase] }); };
+  const BUTTONS = [0, 2, 1, 3, 4], point = (at, phase, e) => { const box = canvas.getBoundingClientRect(); device({ name: 'Pointer', 0: [...at, box.left, box.top, phase] }, e); };
   for (const [name, phase] of [['pointerdown', 0], ['pointermove', 1], ['pointerup', 2], ['pointercancel', 3], ['lostpointercapture', 3]]) {
     const handle = event => {
       if (owner === null && !phase) { owner = event.pointerId; touch = event.pointerType === 'touch'; canvas.focus(); ${game.pointerLock ? 'if (!owns()) ' : ''}canvas.setPointerCapture(event.pointerId); }
-      else if (owner !== event.pointerId) { if (${game.pointerLock ? '!owns() && ' : ''}owner === null && phase === 1) point([event.clientX, event.clientY], 1); return; }
+      else if (owner !== event.pointerId) { if (${game.pointerLock ? '!owns() && ' : ''}owner === null && phase === 1) point([event.clientX, event.clientY], 1, event); return; }
       if (phase < 3) last = [event.clientX, event.clientY];
       ${game.pointerLock ? `if (!phase) absolute = !owns();
-      if (absolute) point(last, phase);
-      if (phase > 1) absolute = false;` : 'point(last, phase);'}
+      if (absolute) point(last, phase, event);
+      if (phase > 1) absolute = false;` : 'point(last, phase, event);'}
       const now = phase > 1 ? 0 : touch && phase && !(event.buttons & 31) ? pressed : event.buttons & 31;
-      for (let bit = 0; bit < 5; bit++) if ((now ^ pressed) >> bit & 1) device({ name: 'Button', 0: BUTTONS[bit], 1: !!(now >> bit & 1), ...(touch ? {touch:true} : {}) });
+      for (let bit = 0; bit < 5; bit++) if ((now ^ pressed) >> bit & 1) device({ name: 'Button', 0: BUTTONS[bit], 1: !!(now >> bit & 1), ...(touch ? {touch:true} : {}) }, event);
       pressed = now; if (phase > 1) owner = null;
     };
     listen(canvas, name, handle);${game.pointerLock ? `
@@ -46,7 +46,7 @@ const WHEEL_PAGE = `  const wheel = event => {
     event.preventDefault();
     const box = canvas.getBoundingClientRect(), mode = event.deltaMode;
     const factor = size => mode === 1 ? 1 : (mode === 2 ? size : 1) / 16;
-    device({name:'Wheel', 0:[event.deltaX,event.deltaY,factor(box.width),factor(box.height)]});
+    device({name:'Wheel', 0:[event.deltaX,event.deltaY,factor(box.width),factor(box.height)]}, event);
   };
 `;
 const pointerPage = withWheel => `  let world = 0, wanted = false, requesting, captured = false, absolute = false;
@@ -103,7 +103,7 @@ ${withWheel ? "      if (captured) canvas.addEventListener('wheel', wheel, {pass
   };
   listen(canvas, 'click', grab);
   listen(canvas, 'mousemove', e => {
-    if (captured && owns()) device({name:'Motion', 0:[e.movementX,e.movementY]});
+    if (captured && owns()) device({name:'Motion', 0:[e.movementX,e.movementY]}, e);
   });
 `;
 // Device generations belong to the world. Physical levels belong to this worker
@@ -116,21 +116,22 @@ const forwardControl = (name, code, down) => {
   invoke(name === 'Key' ? 'devices_key' : 'devices_action', +down);
 };`;
 const DEVICE_CASES = game => `case 'device': {
-      const event = data.event, name = event.name;
+      const event = data.event, name = event.name, at = Number.isFinite(data.at) && !held ? data.at + originDelta : NaN;
       if (Object.hasOwn(physical, name)) {
         ${game.deviceSeed ? "if (name === 'Key') return;" : ''}
         ${game.pointerLock ? 'if (event.touch && event.world !== world) return;' : ''}
+        wasm.stamp?.(pointer, at);
         if (!event.touch) { if (event[1]) physical[name].add(event[0]); else physical[name].delete(event[0]); }
         forwardControl(name, event[0], event[1]);
       } else if (name === 'Focus') {
-        invoke('devices_focus', +event[0]);
+        wasm.stamp?.(pointer, at); invoke('devices_focus', +event[0]);
         if (!event[0]) for (const held of Object.values(physical)) held.clear();
       } else {
         ${game.pointerLock ? `if (event.world !== world) return;
-        if (name === 'PointerLock') { if (event[0]) invoke('devices_focus', 1); invoke('devices_lock', +event[0]); }
-        else if (name === 'Motion') invoke('devices_motion', ...event[0]);
-        ${game.wheel ? "else if (name === 'Wheel') invoke('devices_wheel', ...event[0]);" : ''}
-        else ` : ''}if (name === 'Pointer') invoke('devices_pointer', ...event[0]);
+        if (name === 'PointerLock') { if (event[0]) { wasm.stamp?.(pointer, at); invoke('devices_focus', 1); } wasm.stamp?.(pointer, at); invoke('devices_lock', +event[0]); }
+        else if (name === 'Motion') { wasm.stamp?.(pointer, at); invoke('devices_motion', ...event[0]); }
+        ${game.wheel ? "else if (name === 'Wheel') { wasm.stamp?.(pointer, at); invoke('devices_wheel', ...event[0]); }" : ''}
+        else ` : ''}if (name === 'Pointer') { wasm.stamp?.(pointer, at); invoke('devices_pointer', ...event[0]); }
         else throw Error('unknown device event; fix: send a key, a button, a pointer, focus or an action');
       }
       schedule(); return;
@@ -141,7 +142,7 @@ export function deviceSeams(sources, game) {
   assert(from > 0 && to > from, './host.mjs holds no single PAGE_KEYS block; fix: write the block\'s two seams once');
   if (game.devices) sources['./host.mjs'] = host.slice(0, from + '  /* PAGE_KEYS */'.length) + '\n' + host.slice(to);
   const own = game.devices ? [
-    ['./host.mjs', "request('input', { kind: { name: down ? 'Pressed' : 'Released', 0: name } })", `request('device', { event: { ${game.pointerLock ? 'world, ' : ''}name: 'Action', 0: name, 1: down } })`],
+    ['./host.mjs', "request('input', { kind: { name: down ? 'Pressed' : 'Released', 0: name }, at: performance.now() })", `request('device', { event: { ${game.pointerLock ? 'world, ' : ''}name: 'Action', 0: name, 1: down }, at: performance.now() })`],
     ['./host.mjs', 'const { onError: _, ...workerOptions } = options;', 'const { onError: _, keyTarget: __, ...workerOptions } = options;'],
   ] : [];
   const whole = ([id, seam, text]) => [id, game.devices ? seam : sources[id].match(new RegExp(`^ *${seam.replaceAll('*', '\\*')}\\n`, 'm'))?.[0] ?? seam, text];

@@ -36,6 +36,7 @@ macro_rules! export {
             attach(s, id: u32, width: f32, height: f32, scale: f32) -> u32 = s.attach(id, width, height, scale);
             resize(s, id: u32, width: f32, height: f32, scale: f32) -> u32 = s.resize(id, width, height, scale);
             detach(s, id: u32) -> u32 = s.detach(id);
+            stamp(s, at: f64) -> () = s.stamp(at);
             input(s) -> u32 = s.input();
             advance(s, n: u64) -> u32 = s.advance(n);
             live(s, now: f64) -> u32 = s.live(now);
