@@ -5,18 +5,18 @@
 //! calls it needs; this crate holds no unsafe code.
 
 use crate::host::{AndroidFrameHost, PlatformClocks};
-use crate::hosted::{chosen, Registered};
+use crate::hosted::{Registered, chosen};
 use crate::keys::android_keycode_to_physical;
 use crate::pump::{Lease, Pump};
 #[cfg(debug_assertions)]
 use crate::readings::DevelopmentReadings;
 use crate::save::AtomicSaveWriter;
-use crate::vulkan::{Owner, VulkanSurface, CAPABILITIES};
-use exact_android_shell::android::{Boot, NativeWindow, Product};
+use crate::vulkan::{CAPABILITIES, Owner, VulkanSurface};
 use exact_android_shell::FrameHandle;
+use exact_android_shell::android::{Boot, NativeWindow, Product};
 use exact_game_host::Refusal;
 use exact_game_hosted::DeviceEvent;
-use exact_game_mount::{channel, FrameExecutor, Launch, Mount};
+use exact_game_mount::{FrameExecutor, Launch, Mount, channel};
 use exact_gpu_vulkan::{AndroidWindow, VulkanFrameExecutor};
 use std::ffi::CString;
 use std::io::Read;
@@ -72,7 +72,9 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
     if mounted.kept.is_some() {
         pump = pump.restoring();
     }
-    pump.register_wake(frame, notices.wake());
+    let wake = pump.shell_wake(notices.wake());
+    frame.register_wake(wake.clone());
+    boot.posts.set_wake(wake);
     // Edges and inputs before the first window wait in the pump for the mount.
     let (window, facts, at) = loop {
         pump.clear_wake();
@@ -116,7 +118,14 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
         return Ok(());
     };
     let report = boot.report.clone();
-    let ran = pump.drive(&mut mount, frame, &mut handle, |_| report(Ok(())));
+    let ran = pump.drive_with_surface(
+        &mut mount,
+        frame,
+        &mut handle,
+        |_| report(Ok(())),
+        &boot.posts,
+        boot.record.as_deref(),
+    );
     #[cfg(debug_assertions)]
     let ran = ran.and(readings.write(&boot.files_dir, game.name));
     ran

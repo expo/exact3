@@ -11,10 +11,10 @@ fn main() {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn bake_contract(target_name: &str, out: &std::path::Path) {
     use exact_game_host::{Frame, FrameClock, HostTime, Made, ViewFacts, WallTime};
-    use exact_game_plant_life::contract_hud::{contract_producers, hosted_with_bundle};
     use exact_game_plant_life::Args;
+    use exact_game_plant_life::contract_hud::{contract_producers, hosted_with_bundle};
     use exact_game_render_core::Renderer;
-    use exact_gpu_bake::{bake_game, shader_key, GameShaderLedger, GameTarget, ShaderRequest};
+    use exact_gpu_bake::{GameShaderLedger, GameTarget, ShaderRequest, bake_game, shader_key};
     use exact_gpu_device::{Capabilities, Command as GpuCmd, VertexLayout};
     use exact_gpu_manifest::sha256;
     #[cfg(target_os = "macos")]
@@ -44,7 +44,7 @@ fn bake_contract(target_name: &str, out: &std::path::Path) {
     let (caps, format, bake_target) = match target_name {
         "vulkan" => (
             Capabilities::BASE_INSTANCE,
-            exact_gpu_device::Format::Rgba8Srgb,
+            exact_gpu_device::Format::Rgba8Unorm,
             GameTarget::Vulkan(
                 exact_gpu_bake::SpirvValidator::open(
                     std::env::var_os("EXACT_SPIRV_VAL").unwrap_or_else(|| "spirv-val".into()),
@@ -165,6 +165,13 @@ fn bake_contract(target_name: &str, out: &std::path::Path) {
         std::fs::create_dir_all(parent).expect("create shader output dir");
     }
     std::fs::write(out, &bundle).expect("write contract shader bundle");
+    let digest = sha256(&manifest);
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    println!("manifest_sha256={hex}");
     eprintln!(
         "baked contract plant-life ({target_name}): {} modules ({} layouts) -> {} ({} bytes)",
         modules.len(),
@@ -189,13 +196,13 @@ fn main() {
         return;
     }
     use exact_game_core::{
-        data, Inbound, InputEvent, InputKind, Player, Settings, Sim, Size, View, ViewId,
+        Inbound, InputEvent, InputKind, Player, Settings, Sim, Size, View, ViewId, data,
     };
-    use exact_game_plant_life::drawn::{ViewStyle, VisualLook, STYLE};
+    use exact_game_plant_life::drawn::{STYLE, ViewStyle, VisualLook};
     use exact_game_plant_life::window::{self, Windowed};
-    use exact_game_plant_life::{Args, Command, COMMAND, IDENTITY, SEED};
+    use exact_game_plant_life::{Args, COMMAND, Command, IDENTITY, SEED};
     use exact_game_render_core::Renderer;
-    use exact_gpu_bake::{bake_game, shader_key, GameShaderLedger, GameTarget, ShaderRequest};
+    use exact_gpu_bake::{GameShaderLedger, GameTarget, ShaderRequest, bake_game, shader_key};
     use exact_gpu_device::{
         Capabilities, Command as GpuCmd, Handle, PresentTarget, SurfaceId, VertexLayout,
     };

@@ -33,7 +33,7 @@ use crate::pressure::PressureTracker;
 use exact_android_shell::{
     Batch, FrameHandle, Input, KeySample, Lifecycle, PointerSample, StampedLifecycle, Window,
 };
-use exact_game_host::{HostTime, Level, Next, Refusal, ViewFacts, WallTime, MAX_INPUTS};
+use exact_game_host::{HostTime, Level, MAX_INPUTS, Next, Refusal, ViewFacts, WallTime};
 use exact_game_hosted::DeviceEvent;
 use exact_game_mount::{
     FrameHost, Handle, Mount, NoticeWake, Posted, Reading, Turn, Unsent, WindowId,
@@ -41,8 +41,8 @@ use exact_game_mount::{
 use exact_gpu_device::{Device, Presentation, SubmissionId};
 use std::collections::VecDeque;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
 
@@ -569,18 +569,61 @@ impl<W: Send + Clone + 'static> Pump<W> {
         mount: &mut Mount<DeviceEvent, D, H>,
         frame: &mut FrameHandle<W>,
         handle: &mut Handle<DeviceEvent, Lease<W>>,
+        pictured: impl FnMut(Pictured),
+    ) -> Result<(), Refusal> {
+        let empty = exact_android_shell::PostInbox::new();
+        self.drive_with_surface(mount, frame, handle, pictured, &empty, None)
+    }
+
+    pub fn drive_with_surface<D: Device, H: FrameHost<D, Window = Lease<W>> + Pictures>(
+        &mut self,
+        mount: &mut Mount<DeviceEvent, D, H>,
+        frame: &mut FrameHandle<W>,
+        handle: &mut Handle<DeviceEvent, Lease<W>>,
         mut pictured: impl FnMut(Pictured),
+        posts: &exact_android_shell::PostInbox,
+        on_record: Option<&(dyn Fn(&str) + Send + Sync)>,
     ) -> Result<(), Refusal> {
         let mut reported = false;
+        let mut pending_posts: Vec<(u64, Box<str>)> = Vec::new();
+        if let Some(cb) = on_record {
+            if let Some(snap) = handle.take_record() {
+                cb(&snap.text);
+            }
+        }
         loop {
             self.clear_wake();
             if self.destroyed {
                 self.flush(handle)?;
             } else {
                 self.apply(frame.drain(), handle)?.refuse_overflow()?;
+                pending_posts.clear();
+                posts.drain(&mut pending_posts);
+                let mut iter = pending_posts.drain(..);
+                while let Some((at_ns, text)) = iter.next() {
+                    if let Err(Unsent { value, .. }) = handle.input(Posted::Post {
+                        at: HostTime(at_ns),
+                        text,
+                    }) {
+                        let Posted::Post { at, text } = value else {
+                            unreachable!()
+                        };
+                        let rest: Vec<_> = iter.collect();
+                        for (t, s) in rest.into_iter().rev() {
+                            posts.push_front(t, s);
+                        }
+                        posts.push_front(at.0, text);
+                        break;
+                    }
+                }
             }
             self.settle(handle)?;
             let turn = mount.turn(BOUND).map_err(|failed| failed.why)?;
+            if let Some(cb) = on_record {
+                if let Some(snap) = handle.take_record() {
+                    cb(&snap.text);
+                }
+            }
             let asked = self.settle(handle)?;
             let unsettled = mount.unsettled_picture();
             if let Some(first) = mount.host().first_picture(unsettled).filter(|_| !reported) {

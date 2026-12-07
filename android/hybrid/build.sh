@@ -29,30 +29,75 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-if [ -z "$pkg" ] && [ -f "$app_dir/app.json" ]; then
-    pkg=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("app",{}).get("id") or d.get("id") or "org.exact.app")' "$app_dir/app.json")
+world_crate=""
+if [ -f "$app_dir/app.json" ]; then
+    if [ -z "$pkg" ]; then
+        pkg=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("app",{}).get("id") or d.get("id") or "org.exact.app")' "$app_dir/app.json")
+    fi
+    if [ -z "$app_name" ]; then
+        app_name=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("app",{}).get("name") or d.get("name") or "Exact")' "$app_dir/app.json")
+    fi
+    world_crate=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); w=d.get("worlds") or {}; print(w.get("world","") if isinstance(w,dict) else "")' "$app_dir/app.json")
 fi
-if [ -z "$app_name" ] && [ -f "$app_dir/app.json" ]; then
-    app_name=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("app",{}).get("name") or d.get("name") or "Exact")' "$app_dir/app.json")
-fi
-pkg="${pkg:-org.exact.app}"
+pkg=$(printf '%s' "${pkg:-org.exact.app}" | tr '-' '_')
 app_name="${app_name:-Exact}"
 out_apk="${out_apk:-$root/target/android/$pkg.apk}"
 
-sdk="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+world_game=""
+if [ -n "$world_crate" ]; then
+    case "$world_crate" in
+        exact-game-plant-life) world_game="plant-life" ;;
+        exact-game-drift) world_game="drift" ;;
+        exact-game-greybox) world_game="greybox" ;;
+        *) echo "unsupported Android world crate: $world_crate" >&2; exit 2 ;;
+    esac
+fi
+
+host_os=$(uname -s)
+case "$host_os" in
+    Linux)
+        ndk_host="linux-x86_64"
+        default_sdk="$HOME/Android/Sdk"
+        ;;
+    Darwin)
+        ndk_host="darwin-x86_64"
+        default_sdk="$HOME/Library/Android/sdk"
+        ;;
+    *)
+        echo "unsupported build host OS: $host_os" >&2
+        exit 2
+        ;;
+esac
+
+sdk="${ANDROID_HOME:-$default_sdk}"
 build_tools=$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)
 platform=$(ls -d "$sdk"/platforms/android-* | sort -V | tail -1)
 ndk=$(ls -d "$sdk"/ndk/* | sort -V | tail -1)
-clang="$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android29-clang"
+api_level="29"
+if [ -n "$world_game" ]; then
+    api_level="33"
+fi
+clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
+strip_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-strip"
+
 kotlinc="${KOTLINC:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc}"
-kotlin_compiler_jar=""
+if [ ! -x "$kotlinc" ] && [ -x "$HOME/.local/kotlinc/bin/kotlinc" ]; then
+    kotlinc="$HOME/.local/kotlinc/bin/kotlinc"
+fi
 if [ ! -x "$kotlinc" ] && command -v kotlinc >/dev/null 2>&1; then
     kotlinc=$(command -v kotlinc)
 fi
+kotlin_compiler_jar=""
 if [ ! -x "$kotlinc" ] && [ -d "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-compiler-embeddable" ]; then
     kotlin_compiler_jar=$(ls -1 "$HOME"/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-compiler-embeddable/*/*/kotlin-compiler-embeddable-*.jar 2>/dev/null | sort -V | tail -1)
 fi
 kotlin_stdlib="${KOTLIN_STDLIB:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/lib/kotlin-stdlib.jar}"
+if [ ! -f "$kotlin_stdlib" ] && [ -x "$kotlinc" ]; then
+    kdir=$(CDPATH= cd -- "$(dirname -- "$kotlinc")/.." && pwd)
+    if [ -f "$kdir/lib/kotlin-stdlib.jar" ]; then
+        kotlin_stdlib="$kdir/lib/kotlin-stdlib.jar"
+    fi
+fi
 if [ ! -f "$kotlin_stdlib" ] && [ -d "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib" ]; then
     kotlin_stdlib=$(ls -1 "$HOME"/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/*/*/kotlin-stdlib-*.jar 2>/dev/null | grep -v -- "-sources\|-javadoc" | sort -V | tail -1)
 fi
@@ -85,15 +130,18 @@ cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev -p contr
     build "$app_dir/app.contract" -o "$stage/assets/app.plan"
 
 echo "[2/5] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
-cat > "$root/target/android/jni.map" <<'EOF'
+cat > "$root/target/android/jni.map" <<'MAP'
 {
   global:
     Java_exact_android_Native_*;
   local:
     *;
 };
-EOF
+MAP
 rustflags="--cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,--version-script=$root/target/android/jni.map -C link-arg=-Wl,-z,max-page-size=16384"
+if [ -n "$world_game" ]; then
+    rustflags="--cfg exact_typography --cfg exact_canvas_images $rustflags"
+fi
 if [ "$use_core" = "1" ]; then
     echo "      Emitting incremental core links -> $stage/core-links.rs..."
     cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
@@ -118,54 +166,116 @@ else
 fi
 
 so_path="$root/target/aarch64-linux-android/$profile/libexact_android.so"
-strip_bin="$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip"
 if [ -x "$strip_bin" ]; then
     "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_android.so" "$so_path"
 else
     cp "$so_path" "$stage/lib/arm64-v8a/libexact_android.so"
 fi
 
-echo "[3/5] Compiling Kotlin sources..."
+if [ -n "$world_game" ]; then
+    echo "[2b/5] Baking Vulkan shaders and building libexact_surface.so for world=$world_game..."
+    printf '%s' "$world_game" > "$stage/assets/world.name"
+    if [ -z "${EXACT_SPIRV_VAL:-}" ] && command -v bun >/dev/null 2>&1; then
+        eval "$(bun "$root/gpu/scripts/vulkan-environment.mjs")"
+    fi
+    manifest_sha=""
+    if [ "$world_game" = "plant-life" ]; then
+        manifest_sha=$(cargo run --offline --manifest-path "$root/game/Cargo.toml" \
+            -p exact-game-plant-life --example bake_shaders -- \
+            --contract vulkan "$stage/assets/plant-life.shaders" | sed -n 's/^manifest_sha256=//p')
+        surface_features="--features plant-life"
+    else
+        cargo run --offline --manifest-path "$root/game/Cargo.toml" \
+            -p exact-game-android --example bake_shaders -- "$stage/assets"
+        surface_features=""
+    fi
+    if [ -n "$manifest_sha" ]; then
+        export EXACT_VULKAN_MANIFEST_SHA256="$manifest_sha"
+    fi
+    CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
+    CC_aarch64_linux_android="$clang" \
+    RUSTFLAGS="--cfg exact_baked_shaders -C link-arg=-Wl,-z,max-page-size=16384" \
+    cargo build --offline --manifest-path "$root/game/Cargo.toml" \
+        -p exact-game-android-surface $surface_features --release \
+        --target aarch64-linux-android \
+        --config "$root/toolchain/device/release.toml" \
+        --config 'profile.release.overflow-checks=true' \
+        --config 'profile.release.panic="unwind"'
+    surf_so="$root/game/target/aarch64-linux-android/release/libexact_surface.so"
+    if [ -x "$strip_bin" ]; then
+        "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_surface.so" "$surf_so"
+    else
+        cp "$surf_so" "$stage/lib/arm64-v8a/libexact_surface.so"
+    fi
+fi
+
+echo "[3/5] Compiling Kotlin/Java sources..."
+kt_sources=""
+for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
+    base=$(basename "$f")
+    if [ -n "$world_game" ] && [ "$base" = "ExactWorldHostStub.kt" ]; then
+        continue
+    fi
+    kt_sources="$kt_sources $f"
+done
+if [ -n "$world_game" ]; then
+    javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" \
+        "$root/android/shell/java/dev/exact/shell/ExactWorldSurface.java"
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/world/ExactWorldHost.kt"
+fi
+compile_cp="$android_jar:$kotlin_stdlib:$stage/classes"
 if [ -n "$kotlin_compiler_jar" ]; then
+    # shellcheck disable=SC2086
     java -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
         -jvm-target 17 \
         -no-stdlib \
         -no-reflect \
-        -classpath "$android_jar:$kotlin_stdlib" \
+        -classpath "$compile_cp" \
         -d "$stage/classes" \
-        "$root"/android/hybrid/app/src/main/java/exact/android/*.kt
+        $kt_sources
 else
+    # shellcheck disable=SC2086
     "$kotlinc" \
         -jvm-target 17 \
         -no-reflect \
-        -classpath "$android_jar:$kotlin_stdlib" \
+        -classpath "$compile_cp" \
         -d "$stage/classes" \
-        "$root"/android/hybrid/app/src/main/java/exact/android/*.kt
+        $kt_sources
 fi
 
 echo "[4/5] Packaging DEX & APK..."
+class_files=$(find "$stage/classes" -name '*.class' | sort)
 if [ -f "$r8_jar" ]; then
     (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
     java -cp "$r8_jar" com.android.tools.r8.R8 \
         --release \
-        --min-api 29 \
+        --min-api "$api_level" \
         --lib "$android_jar" \
         --pg-conf "$root/android/hybrid/app/proguard-rules.pro" \
         --output "$stage/dex" \
         "$stage/app-classes.jar" \
         "$kotlin_stdlib"
 else
+    # shellcheck disable=SC2086
     "$build_tools/d8" \
         --release \
-        --min-api 29 \
+        --min-api "$api_level" \
         --lib "$android_jar" \
         --output "$stage/dex" \
-        "$stage"/classes/exact/android/*.class \
+        $class_files \
         "$kotlin_stdlib"
 fi
 
-sed -e "s/EXACT_PACKAGE/$pkg/g" -e "s/EXACT_APP_NAME/$app_name/g" \
-    "$root/android/hybrid/app/src/main/AndroidManifest.xml" > "$stage/AndroidManifest.xml"
+if [ -n "$world_game" ]; then
+    sed -e "s/EXACT_PACKAGE/$pkg/g" \
+        -e "s/EXACT_APP_NAME/$app_name/g" \
+        -e 's/android:minSdkVersion="29"/android:minSdkVersion="33"/' \
+        -e 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />|' \
+        "$root/android/hybrid/app/src/main/AndroidManifest.xml" > "$stage/AndroidManifest.xml"
+else
+    sed -e "s/EXACT_PACKAGE/$pkg/g" -e "s/EXACT_APP_NAME/$app_name/g" \
+        "$root/android/hybrid/app/src/main/AndroidManifest.xml" > "$stage/AndroidManifest.xml"
+fi
 
 "$build_tools/aapt2" link \
     -I "$android_jar" \
@@ -178,6 +288,9 @@ sed -e "s/EXACT_PACKAGE/$pkg/g" -e "s/EXACT_APP_NAME/$app_name/g" \
     cp dex/classes*.dex .
     zip -q -u unsigned.apk classes*.dex
     zip -q -0 -u unsigned.apk lib/arm64-v8a/libexact_android.so
+    if [ -f lib/arm64-v8a/libexact_surface.so ]; then
+        zip -q -0 -u unsigned.apk lib/arm64-v8a/libexact_surface.so
+    fi
 )
 
 "$build_tools/zipalign" -f -P 16 4 "$stage/unsigned.apk" "$stage/aligned.apk"
@@ -198,4 +311,4 @@ echo "[5/5] Signing APK -> $out_apk..."
     --out "$out_apk" \
     "$stage/aligned.apk"
 
-ls -lh "$out_apk" "$stage/lib/arm64-v8a/libexact_android.so" "$stage/dex/classes.dex"
+ls -lh "$out_apk" "$stage/lib/arm64-v8a/"*.so "$stage/dex/classes.dex"

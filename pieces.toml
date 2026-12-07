@@ -810,6 +810,7 @@ grow = [
     [107, "Place each input among a batch's edges on the wall clock by one reading of the shell's two clocks, latch the first picture as the earliest submission the display took, and keep named tick hashes apart from the tick ring, each with its unit checks and seeds (LLP 1183.014 N5, N14)"],
     [45, "Write each in-tree game's Vulkan bundle for the game package from the bake the hosted checks register, and decode a packaged bundle as the host registers it (LLP 1183.014 N11)"],
     [13, "Use safe rustix::fs::flock in AtomicSaveWriter::lock on Android and Linux because std::fs::File::lock returns Unsupported on Android 16 (LLP 1221.000 D4.4)"],
+  [61, "Wire embedded surface PostInbox/RecordSink loop and opt-in plant-life surface feature (LLP 1221.000 D4.3)."],
 ]
 
 [[piece]]
@@ -1095,6 +1096,7 @@ grow = [
   [972, "Add Android hybrid ExactApp multi-window lifecycle, NavSnapshot restoration, WindowWaker auth-fence, zero-AAR foldable hinge bridge, optional entries delta tail, and per-column occlusion and Predictive Back (LLP 1212.003 D3)."],
   [539, "Add Android hybrid Table::Reorder delta encoding, JNI reorder exports, private RenderNode overlay, edge auto-scroll, and TalkBack reorder actions (LLP 1215.004)."],
   [-215, "Delete interim/images/kernel fallback paths from android/hybrid and make CoreEngine unconditional (Wave 5D-1)."],
+  [42, "Expose Native surface record/postMessage JNI, opt-in ExactWorldHost, and plant-life HUD W1 test (LLP 1221.000 D4.3)."],
 ]
 
 [[piece]]
@@ -1177,6 +1179,7 @@ interface = "android/shell/src/lib.rs"
 ceiling = 3496
 grow = [
   [11, "Catch frame-thread panics at start_frame and report terminal refusal (LLP 1221.000 D3.3)."],
+  [456, "Add PostInbox, RecordSink, and ExactWorldSurface JNI bridge for embedded Android Contract HUDs (LLP 1221.000 D4.3)."],
 ]
 
 [[piece]]

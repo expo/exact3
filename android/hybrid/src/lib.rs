@@ -546,6 +546,22 @@ impl Session {
             .map(|(lo, hi)| (lo as f32, hi as f32))
     }
 
+    /// Publish a newer bounded JSON snapshot for a named embedded surface
+    /// (e.g. `exactSurface("world")` in `apps/plant-life`, LLP 1221.000 D4.3).
+    pub fn set_surface_record(&mut self, name: &str, json: &str) -> bool {
+        matches!(
+            self.engine.set_surface_record(name, Some(json)),
+            Verdict::Accepted
+        )
+    }
+
+    /// Pop the next queued Contract `postMessage(text, target)` command in FIFO order.
+    pub fn take_surface_message(&mut self) -> Option<(String, String)> {
+        self.engine
+            .pop_surface_message()
+            .map(|msg| (msg.target, msg.text))
+    }
+
     /// Take the next pending scene revision, apply it in place, acknowledge it, and encode the
     /// incremental binary delta for Android's HWUI canvas renderer.
     pub fn take_delta(&mut self) -> Option<&[u8]> {

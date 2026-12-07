@@ -785,6 +785,7 @@ class ImageStore(private val onBatchReady: () -> Unit) {
     }
 
     fun getOrFetch(url: String, reqWidthPx: Int, reqHeightPx: Int): Bitmap? {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return null
         cache.get(url)?.let { return it }
         if (!inFlight.add(url)) return null
         val targetW = reqWidthPx.coerceIn(32, 1080)

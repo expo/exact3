@@ -56,6 +56,7 @@ class ExactActivity : Activity() {
     private var isPrimaryWindow: Boolean = true
     private var isRootedWindow: Boolean = false
     private var foldBridge: ExactFoldBridge? = null
+    private val worldHost = ExactWorldHost()
     private var backCallback: OnBackInvokedCallback? = null
     private var backCallbackRegistered: Boolean = false
     private var bootStartMs: Long = 0L
@@ -216,6 +217,13 @@ class ExactActivity : Activity() {
                 if (bootDark) {
                     Native.setDark(h, true)
                 }
+                val initialWorld = worldHost.latestRecord()
+                if (initialWorld != null) {
+                    try {
+                        Native.setSurfaceRecord(h, "world", initialWorld)
+                    } catch (_: UnsatisfiedLinkError) {
+                    }
+                }
                 sessionHandle = h
                 drainOwner()
             }
@@ -274,6 +282,19 @@ class ExactActivity : Activity() {
             },
         )
         canvasView.isDarkMode = darkMode
+        worldHost.attach(this, rootLayout, canvasView) { target, json ->
+            owner.execute {
+                val h = sessionHandle
+                if (h != 0L) {
+                    try {
+                        if (Native.setSurfaceRecord(h, target, json)) {
+                            drainOwner()
+                        }
+                    } catch (_: UnsatisfiedLinkError) {
+                    }
+                }
+            }
+        }
         rootLayout.addView(
             canvasView,
             FrameLayout.LayoutParams(
@@ -330,12 +351,38 @@ class ExactActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        worldHost.onStart()
         syncAuthFenceAsync()
+    }
+
+    override fun onStop() {
+        worldHost.onStop()
+        super.onStop()
+    }
+
+    override fun onPause() {
+        worldHost.onPause()
+        super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        worldHost.onResume()
         syncAuthFenceAsync()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        worldHost.onWindowFocusChanged(hasFocus)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        worldHost.onTrimMemory(level)
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        return worldHost.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -577,6 +624,16 @@ class ExactActivity : Activity() {
         }
         if (intents != null) {
             handleWindowIntents(intents)
+        }
+        while (true) {
+            val msg = try {
+                Native.takeSurfaceMessage(h)
+            } catch (_: UnsatisfiedLinkError) {
+                null
+            } ?: break
+            if (msg.size >= 2) {
+                worldHost.postMessage(msg[0], msg[1])
+            }
         }
         if (delta != null) {
             val settled = pendingHttp.get() == 0 && (!sawInitialHttp || reqs == null)
@@ -881,6 +938,7 @@ class ExactActivity : Activity() {
     private fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
 
     override fun onDestroy() {
+        worldHost.onDestroy()
         foldBridge?.stop()
         foldBridge = null
         if (Build.VERSION.SDK_INT >= 33 && backCallbackRegistered) {

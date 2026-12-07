@@ -181,3 +181,62 @@ component App
         "expected encoded delta to carry Table::Gesture spec"
     );
 }
+
+#[cfg(all(exact_native, exact_canvas_images))]
+#[test]
+fn plant_life_contract_hud_surface_record_and_post_message_round_trip() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let src = std::fs::read_to_string(manifest_dir.join("../../apps/plant-life/app.contract"))
+        .expect("read apps/plant-life/app.contract");
+    let plan = contract::compile(&src)
+        .expect("compile plant-life")
+        .encode();
+    let viewport = Viewport {
+        width: 412.0,
+        height: 915.0,
+        font: 16.0,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let _ = session.take_delta().expect("initial plant-life delta");
+
+    // Seeded check: an unknown surface target must not emit HUD state changes.
+    let _ = session.set_surface_record("other", r#"{"coins":999}"#);
+    assert!(
+        session.take_delta().is_none(),
+        "unknown surface target must emit no HUD delta"
+    );
+    assert!(session.take_surface_message().is_none());
+
+    // Push a live HUD JSON snapshot for exactSurface("world") and confirm coins text updates.
+    let hud_json = r#"{"coins":77,"heldName":"Tulip","heldCount":3,"water":2,"waterMax":3,"food":1,"foodMax":3,"bag":0,"bagValue":0,"timeLabel":"04:15","sky":"Clear","lookName":"Art pass","overview":false,"closeup":false,"note":"","promptTitle":"Plant Tulip","promptHint":"Tap Act","actLabel":"Act (E)","actReady":true,"waterLabel":"Water (R)","feedLabel":"Feed (F)","harvestLabel":"Harvest All","harvestReady":false,"shop":[],"bagItems":[],"market":[],"garden":[],"restockS":45}"#;
+    assert!(session.set_surface_record("world", hud_json));
+    let delta = session
+        .take_delta()
+        .expect("delta after surface record")
+        .to_vec();
+    assert!(
+        delta.windows(b"77c".len()).any(|w| w == b"77c"),
+        "expected updated HUD delta to carry 77c from surface record"
+    );
+
+    // Press the Overview button (testId="btn-overview") and confirm postMessage("overview", "world").
+    let overview_id = session
+        .test_ids
+        .iter()
+        .find_map(|(&id, name)| (name == "btn-overview").then_some(id))
+        .expect("btn-overview testId");
+    let gen = session
+        .snapshot()
+        .item(overview_id)
+        .unwrap()
+        .node
+        .generation;
+    let rev = session.snapshot().header.revision;
+    assert!(session.press(rev, overview_id, gen, 50));
+    let msg = session
+        .take_surface_message()
+        .expect("surface message emitted by btn-overview");
+    assert_eq!(msg, ("world".to_string(), "overview".to_string()));
+    assert!(session.take_surface_message().is_none());
+}

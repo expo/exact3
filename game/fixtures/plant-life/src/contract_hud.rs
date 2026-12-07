@@ -2,8 +2,8 @@
 //! plain-value JSON snapshots for `exactSurface("world")` and text commands
 //! delivered from `postMessage(text, "world")`.
 
-use crate::balance::{self, crop, CROPS, KINDS, MUTATIONS, ORDERS};
-use crate::drawn::{self, shown, view_style, VisualLook};
+use crate::balance::{self, CROPS, KINDS, MUTATIONS, ORDERS, crop};
+use crate::drawn::{self, VisualLook, shown, view_style};
 use crate::farm::{self, Farm, Plots, Shop};
 use crate::garden::{Bagged, Census, Sky, Weather};
 use crate::gardener::{self, Gardener};
@@ -11,7 +11,7 @@ use crate::hud::{self, Dir, Hint, Note, Prompt, What};
 use crate::published;
 use crate::{Args, Command, Drawn, GardenClock, Rules};
 use exact_game_core::*;
-use exact_game_host::{Origin, MAX_RECORD_BYTES};
+use exact_game_host::{MAX_RECORD_BYTES, Origin};
 use std::fmt::Write as _;
 
 /// Inbound topic carrying a Contract `postMessage(text, "world")` command.
@@ -870,10 +870,20 @@ pub fn hosted_with_bundle(
     session
         .devices(crate::drawn::bindings())
         .map_err(|why| exact_game_host::Refusal(why.to_string()))?;
+    let mut last_json = String::new();
     Ok(
         exact_game_hosted::HostedWorld::new(session, bundle.map(<[u8]>::to_vec))?
             .with_posts(plant_life_post)
-            .with_absence(plant_life_absence),
+            .with_absence(plant_life_absence)
+            .with_record(move |sim| {
+                let json = hud_json_from_sim(sim, "");
+                if json != last_json {
+                    last_json = json.clone();
+                    Some(json)
+                } else {
+                    None
+                }
+            }),
     )
 }
 

@@ -24,3 +24,8 @@
 -dontwarn kotlin.**
 -dontwarn org.jetbrains.**
 -dontobfuscate
+-keep class dev.exact.shell.ExactWorldSurface {
+    private static native <methods>;
+    private void onNativeStatus(java.lang.String);
+    private void onNativeRecord(java.lang.String);
+}

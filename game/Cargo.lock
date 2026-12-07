@@ -587,6 +587,7 @@ dependencies = [
  "exact-game-android",
  "exact-game-drift",
  "exact-game-greybox",
+ "exact-game-plant-life",
  "exact-gpu-vulkan",
  "libc",
 ]

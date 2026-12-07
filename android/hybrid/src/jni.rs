@@ -626,6 +626,39 @@ pub unsafe extern "C" fn Java_exact_android_Native_lastError(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_setSurfaceRecord(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    name: JString,
+    json: JString,
+) -> JBoolean {
+    if handle == 0 || name.is_null() || json.is_null() {
+        return 0;
+    }
+    let session = &mut *(handle as *mut Session);
+    let target = read_jstring(env, name);
+    let payload = read_jstring(env, json);
+    u8::from(session.set_surface_record(&target, &payload))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_takeSurfaceMessage(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) -> JObjectArray {
+    if handle == 0 {
+        return ptr::null_mut();
+    }
+    let session = &mut *(handle as *mut Session);
+    let Some((target, text)) = session.take_surface_message() else {
+        return ptr::null_mut();
+    };
+    new_string_array(env, &[target, text])
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_Native_destroy(
     _env: JNIEnv,
     _class: JClass,

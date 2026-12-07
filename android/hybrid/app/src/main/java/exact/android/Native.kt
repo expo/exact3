@@ -57,6 +57,8 @@ object Native {
         nowMs: Long,
     ): Boolean
     @JvmStatic external fun setDark(handle: Long, dark: Boolean): Boolean
+    @JvmStatic external fun setSurfaceRecord(handle: Long, name: String, json: String): Boolean
+    @JvmStatic external fun takeSurfaceMessage(handle: Long): Array<String>?
     @JvmStatic external fun lastError(handle: Long): String
     @JvmStatic external fun destroy(handle: Long)
 

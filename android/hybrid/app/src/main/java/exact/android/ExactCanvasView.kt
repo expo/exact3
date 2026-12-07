@@ -237,6 +237,7 @@ class ExactCanvasView(
     private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     var isDarkMode: Boolean = false
+    var passThroughUnclaimedTouches: Boolean = false
 
     override fun onDraw(canvas: Canvas) {
         for (rootId in scene.roots) {
@@ -814,6 +815,9 @@ class ExactCanvasView(
                 downTargetGen = hits.pressableGen
                 downTargetRev = scene.revision
                 activeScrollId = hits.scrollId
+                if (passThroughUnclaimedTouches && downTargetId == 0 && activeScrollId == 0 && hits.gestureChain().isEmpty()) {
+                    return false
+                }
                 if (gestures.hasGestures()) {
                     gestures.onTouchEvent(event, hits.gestureChain(), hits.scrollId)
                 }
