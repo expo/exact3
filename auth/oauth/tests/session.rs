@@ -162,7 +162,7 @@ fn oauth_sign_in_and_sign_out_against_real_loopback_idp() {
     let counters = log(&idp);
     assert_eq!(
         counters,
-        json!({"authorize_count":1,"token_count":1,"me_count":1,"last_error":null})
+        json!({"authorize_count":1,"token_count":1,"refresh_count":0,"me_count":1,"last_error":null})
     );
     let secret_store = open();
     let refresh = secret_store
@@ -320,6 +320,10 @@ impl LeasedBackend for Store {
             store: self,
             memory: self.memory.try_lease()?,
         })
+    }
+
+    fn try_flight(&self, name: &str) -> Result<exact_secrets::Flight, SecretError> {
+        self.memory.try_flight(name)
     }
 }
 
@@ -1388,7 +1392,7 @@ fn absent_issuer_allows_sign_in_but_a_consumed_code_is_refused() {
         .append_pair("state", &next.state);
     assert_eq!(
         live.complete_callback(next.nonce_generation, replay.as_str()),
-        Err(AuthError::TokenHttp(400))
+        Err(AuthError::InvalidGrant)
     );
     assert_eq!(live.snapshot(), &before);
     assert!(

@@ -49,10 +49,21 @@ class ExactCanvasView(
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val minFlingVel = ViewConfiguration.get(context).scaledMinimumFlingVelocity
     private val maxFlingVel = ViewConfiguration.get(context).scaledMaximumFlingVelocity
-    private val gestures = GestureController(this, scene, density, touchSlop / density) { nodeId, wireKind, payload ->
-        val node = scene.nodes[nodeId] ?: return@GestureController
-        onGestureCommit(scene.revision, nodeId, node.generation, wireKind, payload)
-    }
+    private val gestures = GestureController(
+        this,
+        scene,
+        density,
+        touchSlop / density,
+        onCommit = { nodeId, wireKind, payload ->
+            val node = scene.nodes[nodeId]
+            if (node == null) {
+                if (wireKind == 17) rejectReorderHold()
+                return@GestureController
+            }
+            onGestureCommit(scene.revision, nodeId, node.generation, wireKind, payload)
+        },
+        onAutoScroll = { node, force -> maybeReportScroll(node, force = force) },
+    )
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val rectFillPaint = Paint().apply { style = Paint.Style.FILL }
@@ -104,6 +115,10 @@ class ExactCanvasView(
         gestures.destroy()
     }
 
+    fun rejectReorderHold() {
+        gestures.rejectReorderHold()
+    }
+
     fun onScrollReportComplete(nodeId: Int, hasDelta: Boolean, quietLo: Float, quietHi: Float) {
         scrollReportInFlight = false
         if (!hasDelta) {
@@ -122,7 +137,7 @@ class ExactCanvasView(
             } else {
                 val y = node.scrollY
                 val outside = y < node.quietLo || y > node.quietHi
-                val settled = !dragging && !flinging
+                val settled = !dragging && !flinging && !gestures.isReorderAutoScrolling()
                 if (outside || settled) {
                     maybeReportScroll(node, force = settled)
                 }
@@ -228,6 +243,18 @@ class ExactCanvasView(
             val root = scene.nodes[rootId] ?: continue
             drawNode(canvas, root, canCache = true, cacheDepth = 0, clipTopDp = Float.NEGATIVE_INFINITY, clipBottomDp = Float.POSITIVE_INFINITY)
         }
+        gestures.drawReorderOverlay(canvas) { rec, row ->
+            drawNodeBody(
+                rec,
+                row,
+                row.width * density,
+                row.height * density,
+                childrenCanCache = false,
+                childCacheDepth = 1,
+                clipTopDp = Float.NEGATIVE_INFINITY,
+                clipBottomDp = Float.POSITIVE_INFINITY,
+            )
+        }
         drawPressRipple(canvas)
     }
 
@@ -301,7 +328,7 @@ class ExactCanvasView(
         clipTopDp: Float = Float.NEGATIVE_INFINITY,
         clipBottomDp: Float = Float.POSITIVE_INFINITY,
     ) {
-        if (node.inert || node.opacity <= 0f || isInvisibleLeaf(node)) return
+        if (node.inert || node.opacity <= 0f || node.id == gestures.hiddenReorderRowId || isInvisibleLeaf(node)) return
         val gt = gestures.transformFor(node.id)
         val colEntry = scene.entryByNode[node.id]?.takeIf { it.colW > 0f && it.modalGroup == 0 }
         val colOffsetXPx = (colEntry?.colX ?: 0f) * density
@@ -317,6 +344,7 @@ class ExactCanvasView(
             canvas.isHardwareAccelerated &&
             !node.isScrollable &&
             !scene.scrollAncestors.contains(node.id) &&
+            !scene.gestureAncestors.contains(node.id) &&
             node.children.isNotEmpty() &&
             wPx >= 1f &&
             hPx >= 1f &&
@@ -454,14 +482,17 @@ class ExactCanvasView(
             for (cid in node.children) {
                 val child = scene.nodes[cid] ?: continue
                 if (child.inert) continue
-                if (child.y + child.height < visTop || child.y > visBottom) continue
+                val cgt = gestures.transformFor(child.id)
+                val cdy = cgt?.ty ?: 0f
+                val ch = if (cgt != null && !cgt.heightOverride.isNaN() && cgt.heightOverride > 0f) cgt.heightOverride else child.height
+                if (child.y + cdy + ch < visTop || child.y + cdy > visBottom) continue
                 drawNode(
                     canvas,
                     child,
                     canCache = true,
                     cacheDepth = 0,
-                    clipTopDp = visTop - child.y,
-                    clipBottomDp = visBottom - child.y,
+                    clipTopDp = visTop - (child.y + cdy),
+                    clipBottomDp = visBottom - (child.y + cdy),
                 )
             }
             canvas.restoreToCount(scSave)
@@ -498,14 +529,17 @@ class ExactCanvasView(
             val culling = clipTopDp.isFinite() && clipBottomDp.isFinite()
             for (cid in node.children) {
                 val child = scene.nodes[cid] ?: continue
-                if (culling && (child.y + child.height < clipTopDp || child.y > clipBottomDp)) continue
+                val cgt = gestures.transformFor(child.id)
+                val cdy = cgt?.ty ?: 0f
+                val ch = if (cgt != null && !cgt.heightOverride.isNaN() && cgt.heightOverride > 0f) cgt.heightOverride else child.height
+                if (culling && (child.y + cdy + ch < clipTopDp || child.y + cdy > clipBottomDp)) continue
                 drawNode(
                     canvas,
                     child,
                     canCache = childrenCanCache,
                     cacheDepth = childCacheDepth,
-                    clipTopDp = if (culling) clipTopDp - child.y else Float.NEGATIVE_INFINITY,
-                    clipBottomDp = if (culling) clipBottomDp - child.y else Float.POSITIVE_INFINITY,
+                    clipTopDp = if (culling) clipTopDp - (child.y + cdy) else Float.NEGATIVE_INFINITY,
+                    clipBottomDp = if (culling) clipBottomDp - (child.y + cdy) else Float.POSITIVE_INFINITY,
                 )
             }
             if (clipSave >= 0) canvas.restoreToCount(clipSave)
@@ -986,7 +1020,7 @@ class ExactCanvasView(
         for (i in node.children.size - 1 downTo 0) {
             val child = scene.nodes[node.children[i]] ?: continue
             if (hitNode(child, nx, childY, sx, childSy, out)) {
-                if (node.gestureSpec.isNotEmpty()) out.gestures.add(node.id)
+                if (node.gestureSpec.isNotEmpty() || node.isReorderHandle) out.gestures.add(node.id)
                 if (out.scrollId == 0 && node.isScrollable) out.scrollId = node.id
                 if (out.pressableId == 0 && node.isPressable && !node.isDisabled) {
                     out.pressableId = node.id
@@ -1000,7 +1034,7 @@ class ExactCanvasView(
                 return true
             }
         }
-        if (node.gestureSpec.isNotEmpty()) out.gestures.add(node.id)
+        if (node.gestureSpec.isNotEmpty() || node.isReorderHandle) out.gestures.add(node.id)
         if (node.isScrollable && out.scrollId == 0) out.scrollId = node.id
         if (node.isPressable && !node.isDisabled && out.pressableId == 0) {
             out.pressableId = node.id
@@ -1012,18 +1046,22 @@ class ExactCanvasView(
             out.pressableRadius = node.radiusTL
             return true
         }
-        return node.gestureSpec.isNotEmpty() || node.isScrollable || node.bgColor != 0
+        return node.gestureSpec.isNotEmpty() || node.isReorderHandle || node.isScrollable || node.bgColor != 0
     }
 
     private val axProvider = object : AccessibilityNodeProvider() {
         private val visibleIds = ArrayList<Int>(256)
         private val absRects = HashMap<Int, Rect>(256)
         private val childIds = HashMap<Int, ArrayList<Int>>(256)
+        private val reorderTargets = HashMap<Int, ArrayList<Pair<Long, String>>>(16)
+        private var lastAxRevision = -1L
 
         private fun rebuildVisibleIndex() {
+            lastAxRevision = scene.revision
             visibleIds.clear()
             absRects.clear()
             childIds.clear()
+            reorderTargets.clear()
             getLocationOnScreen(screenLoc)
             val baseX = screenLoc[0]
             val baseY = screenLoc[1]
@@ -1060,6 +1098,7 @@ class ExactCanvasView(
                 node.isPressable ||
                 node.isScrollable ||
                 node.isEditable ||
+                node.isReorderHandle ||
                 node.kind == KIND_TEXT
 
             val nextAxParent = if (expose) {
@@ -1098,6 +1137,9 @@ class ExactCanvasView(
                 }
                 return info
             }
+            if (virtualViewId != HOST_VIEW_ID && lastAxRevision != scene.revision) {
+                rebuildVisibleIndex()
+            }
             val node = scene.nodes[virtualViewId] ?: return null
             val rect = absRects[virtualViewId] ?: return null
             val info = AccessibilityNodeInfo.obtain(this@ExactCanvasView, virtualViewId)
@@ -1134,6 +1176,37 @@ class ExactCanvasView(
             if (info.isClickable) {
                 info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
             }
+            if (node.isReorderHandle && !node.reorderHandleDisabled) {
+                val raw = gestures.reorderAvailableActions(node.id)
+                if (raw != null && raw.isNotEmpty()) {
+                    val bits = raw[0].toIntOrNull() ?: 0
+                    if ((bits and 1) != 0) {
+                        info.addAction(AccessibilityNodeInfo.AccessibilityAction(AX_REORDER_UP, "Move up"))
+                    }
+                    if ((bits and 2) != 0) {
+                        info.addAction(AccessibilityNodeInfo.AccessibilityAction(AX_REORDER_DOWN, "Move down"))
+                    }
+                    val targets = ArrayList<Pair<Long, String>>()
+                    var idx = 1
+                    var slot = 0
+                    while (idx + 1 < raw.size) {
+                        val lid = raw[idx].toLongOrNull()
+                        val lidName = raw[idx + 1]
+                        if (lid != null) {
+                            targets.add(lid to lidName)
+                            info.addAction(
+                                AccessibilityNodeInfo.AccessibilityAction(
+                                    AX_REORDER_LIST_BASE + slot,
+                                    "Move to $lidName",
+                                ),
+                            )
+                            slot++
+                        }
+                        idx += 2
+                    }
+                    if (targets.isNotEmpty()) reorderTargets[node.id] = targets
+                }
+            }
             for (cid in childIds[virtualViewId].orEmpty()) {
                 info.addChild(this@ExactCanvasView, cid)
             }
@@ -1147,6 +1220,24 @@ class ExactCanvasView(
                 sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_CLICKED)
                 return true
             }
+            if (virtualViewId != HOST_VIEW_ID) {
+                if (action == AX_REORDER_UP && gestures.performReorderAction(virtualViewId, 0, 0L)) {
+                    announceForAccessibility("Moved up")
+                    return true
+                }
+                if (action == AX_REORDER_DOWN && gestures.performReorderAction(virtualViewId, 1, 0L)) {
+                    announceForAccessibility("Moved down")
+                    return true
+                }
+                if (action >= AX_REORDER_LIST_BASE) {
+                    val idx = action - AX_REORDER_LIST_BASE
+                    val target = reorderTargets[virtualViewId]?.getOrNull(idx)
+                    if (target != null && gestures.performReorderAction(virtualViewId, 2, target.first)) {
+                        announceForAccessibility("Moved to ${target.second}")
+                        return true
+                    }
+                }
+            }
             return false
         }
     }
@@ -1155,5 +1246,8 @@ class ExactCanvasView(
 
     companion object {
         private const val MAX_RENDER_NODE_PX = 4096f
+        private const val AX_REORDER_UP = 0x1001
+        private const val AX_REORDER_DOWN = 0x1002
+        private const val AX_REORDER_LIST_BASE = 0x1100
     }
 }

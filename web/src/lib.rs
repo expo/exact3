@@ -1389,10 +1389,6 @@ fn prepare_inner(
             bytes.extend_from_slice(output::DOCUMENT_END.as_bytes());
         }
     }
-    if options.fragment.is_none() {
-        sdui::publish::attach_if_used(&plan, &document_files, &mut files)
-            .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
-    }
     let static_route_reasons = native_route::settle_reasons(
         &plan,
         map,
@@ -1404,6 +1400,10 @@ fn prepare_inner(
     );
     regions::record_policies(&plan, census, &split, &files, &import_map)
         .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
+    if options.fragment.is_none() {
+        sdui::publish::attach_if_used(&plan, &document_files, &mut files)
+            .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
+    }
     if !census.edit_only && census.embed.is_none() {
         files.entry("404.html".into()).or_insert_with(|| {
             let mut page = projection::Page::default();

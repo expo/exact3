@@ -68,17 +68,24 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
     })
 }
 
-pub fn serve(mut stream: TcpStream, respond: impl FnOnce(Request) -> Response) {
+/// Read one request from `stream`: `None` when the stream cannot be given its timeouts, and
+/// `Some(None)` when what arrived is not a request the fixture reads.
+pub fn read(stream: &TcpStream) -> Option<Option<Request>> {
     let timeout = Some(Duration::from_secs(2));
     if stream.set_read_timeout(timeout).is_err() || stream.set_write_timeout(timeout).is_err() {
-        return;
+        return None;
     }
-    let response = read_request(&stream).map(respond).unwrap_or_else(|| {
-        Response::json(
-            "400 Bad Request",
-            serde_json::json!({"error":"invalid_request"}),
-        )
-    });
+    Some(read_request(stream))
+}
+
+pub fn bad_request() -> Response {
+    Response::json(
+        "400 Bad Request",
+        serde_json::json!({"error":"invalid_request"}),
+    )
+}
+
+pub fn write(mut stream: TcpStream, response: Response) {
     let (status, header, body) = match response {
         Response::Content(status, kind, body) => (status, format!("Content-Type: {kind}"), body),
         Response::Redirect(url) => ("302 Found", format!("Location: {url}"), String::new()),

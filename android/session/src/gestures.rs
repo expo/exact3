@@ -261,7 +261,7 @@ impl AndroidGestureSession {
         for ev in &evs {
             match ev {
                 GestureProgramEvent::Haptic(cue) => self.pending_haptics.push(*cue),
-                GestureProgramEvent::Commit(commit) => self.pending_commits.push(*commit),
+                GestureProgramEvent::Commit(commit) => self.pending_commits.push(commit.clone()),
                 _ => {}
             }
         }

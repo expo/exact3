@@ -36,7 +36,7 @@ xcrun --sdk iphonesimulator swiftc \
   "$ROOT/apple/vectors/swift/VectorView.swift" \
   -o "$OUT/libExactVectors.a"
 
-echo "[3/5] Compiling SduiBridge.swift + SduiDemoViewController.swift + DemoApp.swift..."
+echo "[3/5] Compiling SduiBridge.swift + ExactSduiTreeView.swift + SduiDemoViewController.swift + DemoApp.swift..."
 xcrun --sdk iphonesimulator swiftc \
   -parse-as-library -O -swift-version 5 \
   -module-name SduiDemo \
@@ -44,6 +44,7 @@ xcrun --sdk iphonesimulator swiftc \
   -import-objc-header "$ROOT/sdui/include/exact_sdui.h" \
   -I "$OUT" \
   "$ROOT/sdui/apple/SduiBridge.swift" \
+  "$ROOT/sdui/apple/ExactSduiTreeView.swift" \
   "$ROOT/apps/sdui-demo/ios/SduiDemoViewController.swift" \
   "$ROOT/apps/sdui-demo/ios/DemoApp.swift" \
   "$OUT/libExactVectors.a" \

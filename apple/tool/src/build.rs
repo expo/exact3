@@ -55,6 +55,7 @@ pub fn catalogue_archive(simulator: bool, directory: &str, piece: &str) -> Resul
 
 include!("build/archive_recipes.rs");
 
+mod auth;
 mod canvas;
 mod delivery;
 mod sdui;
@@ -289,10 +290,9 @@ fn build_at(
         || origin.is_some()
         || resident.is_some()
         || !standalone_drawers.is_empty()
-        || compiled
-            .as_ref()
-            .is_some_and(|((plan, _), _, _)| swift_hooks::plan_uses_gestures(plan))
-    {
+        || compiled.as_ref().is_some_and(|((plan, _), _, _)| {
+            swift_hooks::plan_uses_gestures(plan) || swift_hooks::plan_uses_reorder(plan)
+        }) {
         root().join("target/skelios")
     } else if let Some(directory) = prepared {
         directory
@@ -365,7 +365,7 @@ fn build_at(
         false, false, false, false, false, false, false, false, false, false, false,
     );
     let (mut test_identifiers, mut accessibility_hidden, mut prompt_fields) = (false, false, false);
-    let (mut vectors, mut delivery_json, mut sdui) = (false, None, false);
+    let (mut vectors, mut delivery_json, mut sdui, mut auth) = (false, None, false, None);
     let (mut field_policy, mut field_input, mut field_keys, mut hover) =
         (false, false, false, false);
     let mut field_change = false;
@@ -536,7 +536,7 @@ fn build_at(
         field_input = resident.is_some()
             || field_change
             || crate::selection::field_handles(&plan, exact_plan::EventKind::Input);
-        gestures = swift_hooks::plan_uses_gestures(&plan);
+        gestures = swift_hooks::plan_uses_gestures(&plan) || swift_hooks::plan_uses_reorder(&plan);
         let gesture_commits = swift_hooks::plan_uses_gesture_commits(&plan);
         if alerts || hrefs || canvas_field_events || field_keys || hover || gesture_commits {
             sources.push(root().join("apple/swift/NativeInput.swift"));
@@ -830,6 +830,7 @@ fn build_at(
             &mut sources,
         );
         delivery_json = delivery::prepare(app_dir, &mut header, &mut sources)?;
+        auth = auth::prepare(&manifest, &mut header, &mut sources)?;
         if test_identifiers {
             sources.push(root().join("apple/swift/TestIdentifiers.swift"));
         }
@@ -898,6 +899,7 @@ fn build_at(
             gestures,
             gesture_commits,
             delivery: delivery::hooks(&delivery_json, &origin, probe),
+            auth: auth.as_deref().map(auth::hooks),
             ..Default::default()
         };
         hooks.configure_window_hosts(
@@ -1342,6 +1344,7 @@ fn build_at(
     }
     args.extend(strings(SWIFT_FRAMEWORKS));
     delivery::link(&mut args, delivery_json.is_some(), simulator)?;
+    auth::link(&mut args, auth.is_some(), simulator)?;
     if !app_worlds.is_empty() {
         let rust_target = if simulator {
             "aarch64-apple-ios-sim"

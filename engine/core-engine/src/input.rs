@@ -23,6 +23,12 @@ pub(super) fn refused_at_posting(event: &Event) -> Option<Verdict> {
             ..
         } => Some(Verdict::WrongSession),
         #[cfg(exact_native)]
+        Event::Native {
+            kind: exact_scene::NativeEvent::ReorderDrop,
+            value,
+            ..
+        } if exact_scene::parse_reorder_drop_payload(value).is_none() => Some(Verdict::AppRefused),
+        #[cfg(exact_native)]
         Event::Submit { .. } => Some(Verdict::AppRefused),
         _ => None,
     }
@@ -192,9 +198,10 @@ where
                     let kind = Input;
                     #[cfg(exact_native)]
                     let kind = if self.sites.field_policy
-                        && session.handler(id, Input).is_none()
-                        && session.handler(id, exact_plan::EventKind::Change).is_some()
-                    {
+                        && self.session.as_ref().is_some_and(|s| {
+                            s.handler(id, Input).is_none()
+                                && s.handler(id, exact_plan::EventKind::Change).is_some()
+                        }) {
                         exact_plan::EventKind::Change
                     } else {
                         kind
@@ -350,6 +357,13 @@ where
                 self.deliver_action_args(id, event_kind, &args, writes)
             }
             #[cfg(exact_native)]
+            Event::Native {
+                target,
+                kind: exact_scene::NativeEvent::ReorderDrop,
+                value,
+                ..
+            } => self.dispatch_native_reorder_drop(*target, value, writes),
+            #[cfg(exact_native)]
             Event::Native { .. } => Verdict::Dropped,
             #[cfg(exact_native)]
             Event::Submit { .. } => Verdict::AppRefused,
@@ -380,13 +394,31 @@ where
                 return Verdict::CommitRefused;
             }
         };
+        let mut did_route_change = false;
         for slot in changed {
             writes.push(journal::write(
                 &self.plan,
                 slot,
                 session.slot(slot).unwrap(),
             ));
+            if Some(slot) == self.plan.router {
+                routing::reproject::<DATA, ROUTES, SELECT>(
+                    &self.plan,
+                    session,
+                    self.viewport,
+                    self.dual_screen,
+                    &mut self.url,
+                    &mut self.entries,
+                    &self.covered,
+                );
+                self.publication.changed(true);
+                did_route_change = true;
+            }
         }
+        let (did_reset, opened_windows) =
+            Self::collect_window_commit(session, self.webpage_origin.as_deref());
+        self.publication.changed(false);
+        self.apply_window_commit(did_route_change, did_reset, opened_windows);
         Verdict::Accepted
     }
 

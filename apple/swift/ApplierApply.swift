@@ -590,6 +590,7 @@ extension SessionView {
     #if ROUTED_PAINT && OBSERVATION && DEVELOPMENT && !RESIDENT
       observePaintCommit()
     #endif
+    syncReorderScene()
   }
   func accessibleContent(_ root: UInt32?, forAutomation: Bool = false) -> [Any] {
     #if ACCESSIBILITY

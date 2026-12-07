@@ -10,15 +10,18 @@ pub mod arena;
 pub mod commit;
 pub mod dsl;
 pub mod program;
+pub mod reorder;
 pub mod runtime;
 pub mod script;
 pub mod types;
 
 pub use arena::GestureArena;
 pub use commit::{
-    GestureCommit, GestureCommitKind, COMMIT_WIRE_DETENT_RELEASE, COMMIT_WIRE_DOUBLE_TAP,
-    COMMIT_WIRE_HEIGHT_RELEASE, COMMIT_WIRE_LONG_PRESS, COMMIT_WIRE_PAN_RELEASE,
+    format_reorder_drop_payload, GestureCommit, GestureCommitKind, ReorderDropCommit,
+    COMMIT_WIRE_DETENT_RELEASE, COMMIT_WIRE_DOUBLE_TAP, COMMIT_WIRE_HEIGHT_RELEASE,
+    COMMIT_WIRE_LONG_PRESS, COMMIT_WIRE_PAN_RELEASE, COMMIT_WIRE_REORDER_DROP,
     COMMIT_WIRE_SWIPE_LEFT, COMMIT_WIRE_SWIPE_RIGHT, COMMIT_WIRE_TRANSFORM_RELEASE,
+    REORDER_DROP_MAX_PAYLOAD_BYTES,
 };
 pub use dsl::{parse_gesture_dsl, DslRelation, GestureClause, GestureDsl};
 pub use program::{
@@ -26,6 +29,13 @@ pub use program::{
     CompanionBinding, CrossingDirection, GestureProgram, GestureProgramEvent, HapticCue,
     HapticKind, HapticThreshold, InputChannel, RangeMap, ReleaseRule, SingleProgram,
     TransferBounds, TransformProgram,
+};
+pub use reorder::{
+    AutoScrollHint, LiftedVisual, ReorderAvailableActions, ReorderHandleDesc, ReorderKeyDir,
+    ReorderListDesc, ReorderPhase, ReorderSession, ReorderSlot, ReorderStepAction,
+    REORDER_AUTOSCROLL_BAND, REORDER_AUTOSCROLL_MAX_DT, REORDER_AUTOSCROLL_SPEED,
+    REORDER_HEIGHT_NOISE, REORDER_HOLD_TIMEOUT_S, REORDER_LIFT_SCALE, REORDER_OFFSET_NODE_BIT,
+    REORDER_OVERLAY_NODE, REORDER_SLOP_MIN,
 };
 pub use runtime::GestureRuntime;
 pub use script::{GestureScript, ScriptAction};

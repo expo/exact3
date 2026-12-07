@@ -473,6 +473,29 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             s.invoke(action, &args, context, |_, _| Ok(()))
         })
     }
+
+    /// Dispatches `reorderdrop`, appending `(item, before)` and optionally `ReorderEvent`
+    /// only when the handler action declares the trailing record parameter (`LLP 1215.004` D3).
+    pub fn dispatch_reorder_drop(
+        &mut self,
+        target: SlotId,
+        item: Value,
+        before: Value,
+        record: Value,
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        let missing = ActionError::Event(EventError::UnknownTarget(target));
+        self.sampled(now, missing, |s| {
+            let (action, mut args, context) = s.invocation(target, EventKind::Reorderdrop, None)?;
+            args.push(item);
+            args.push(before);
+            let declared = s.plan.action(action).params.len as usize;
+            if declared > args.len() {
+                args.push(record);
+            }
+            s.invoke(action, &args, context, |_, _| Ok(()))
+        })
+    }
     /// Run one turn at the sampled live time; a refused turn keeps the earlier time.
     fn sampled<T>(
         &mut self,

@@ -75,6 +75,7 @@ pub(crate) fn record<S: Sink>(
             )?;
         }
     }
+    record_reorder(kernel, n, sink)?;
     if let Some(value) = n.props.str(PropId::ViewportFit) {
         let cover = match value {
             "cover" => 1,
@@ -224,6 +225,107 @@ pub(crate) fn metadata<S: Sink>(n: &NodeRef<'_>, sink: &mut S) -> Refused<Item> 
     }
     let node = Node::new(n.id, n.key.generation, Kind::Head as u32, 0, 0., 0., 0., 0.);
     Ok(Item { node, children: Vec::new() })
+}
+
+fn record_reorder<S: Sink>(kernel: &Kernel, n: &NodeRef<'_>, sink: &mut S) -> Refusal {
+    use exact_kernel::NodeType;
+    if !kernel.has_prop(PropId::ReorderFor) && !kernel.has_prop(PropId::ReorderGroup) {
+        return Ok(());
+    }
+    if n.node_type == NodeType::List {
+        if let Some(id) = n.props.str(PropId::Id).filter(|s| !s.is_empty()) {
+            let group = n.props.str(PropId::ReorderGroup).unwrap_or("");
+            if !group.is_empty() || list_has_reorder_handle(kernel, n.id, id) {
+                let total_count = n
+                    .children()
+                    .iter()
+                    .find_map(|&cid| {
+                        match kernel.node(cid)?.props.get(PropId::AccessibilitySetSize) {
+                            Some(exact_kernel::PropValue::Int(v)) => u32::try_from(*v).ok(),
+                            _ => None,
+                        }
+                    })
+                    .unwrap_or(0);
+                let id_len = u32::try_from(id.len()).unwrap_or(u32::MAX);
+                let mut text = String::with_capacity(id.len() + group.len());
+                text.push_str(id);
+                text.push_str(group);
+                return row(sink, Reorder::new(n.id, 0, 0, 0, 0, total_count, id_len), || text);
+            }
+        }
+    }
+    if let Some(raw_key) = n.props.str(PropId::ListItemKey).and_then(|s| s.strip_prefix("s:")) {
+        if let Some(list) = n.parent.and_then(|p| kernel.node(p)).filter(|p| {
+            p.node_type == NodeType::List
+                && p.props.str(PropId::Id).is_some_and(|id| {
+                    !id.is_empty()
+                        && (p.props.str(PropId::ReorderGroup).is_some_and(|g| !g.is_empty())
+                            || list_has_reorder_handle(kernel, p.id, id))
+                })
+        }) {
+            let logical_index = match n.props.get(PropId::AccessibilityPosInSet) {
+                Some(exact_kernel::PropValue::Int(v)) => u32::try_from(*v - 1).ok(),
+                _ => None,
+            }
+            .unwrap_or(0);
+            return row(sink, Reorder::new(n.id, 1, list.id, n.id, 0, logical_index, 0), || {
+                raw_key.to_owned()
+            });
+        }
+    }
+    if let Some(target_id) = n.props.str(PropId::ReorderFor).filter(|s| !s.is_empty()) {
+        let mut cur = Some(*n);
+        let mut row_node = 0u32;
+        let mut list_node = 0u32;
+        let mut disabled = false;
+        while let Some(node) = cur {
+            if node.props.bool(PropId::Disabled) == Some(true)
+                || node.props.bool(PropId::Inert) == Some(true)
+            {
+                disabled = true;
+            }
+            if row_node == 0
+                && node.props.str(PropId::ListItemKey).is_some_and(|s| s.starts_with("s:"))
+            {
+                row_node = node.id;
+            }
+            if node.id != n.id
+                && node.node_type == NodeType::List
+                && node.props.str(PropId::Id) == Some(target_id)
+            {
+                list_node = node.id;
+                break;
+            }
+            cur = node.parent.and_then(|p| kernel.node(p));
+        }
+        if list_node != 0 && row_node != 0 {
+            return row(
+                sink,
+                Reorder::new(n.id, 2, list_node, row_node, u32::from(disabled), 0, 0),
+                || target_id.to_owned(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn list_has_reorder_handle(kernel: &Kernel, list_id: u32, authored_id: &str) -> bool {
+    let Some(list) = kernel.node(list_id) else {
+        return false;
+    };
+    let mut stack: Vec<u32> = list.children().to_vec();
+    while let Some(cid) = stack.pop() {
+        let Some(node) = kernel.node(cid) else {
+            continue;
+        };
+        if node.props.str(PropId::ReorderFor) == Some(authored_id) {
+            return true;
+        }
+        if node.node_type != exact_kernel::NodeType::List {
+            stack.extend(node.children());
+        }
+    }
+    false
 }
 
 #[cfg(test)]

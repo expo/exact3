@@ -1,5 +1,6 @@
-// Native iOS UIKit showcase driving `ExactSduiSessionBridge` + `ExactVectors` against
-// `sdui_demo_server` (`LLP 1210.000`, `LLP 1020`).
+// Native iOS UIKit showcase driving `ExactSduiSessionBridge` + `ExactSduiTreeView` + `ExactVectors`
+// against `sdui_demo_server` (`LLP 1210.000`, `LLP 1219.002`, `LLP 1020`).
+// Zero hardcoded sliders or quiz buttons: Tab 1 (X3RS) and Tab 2 (X3WD) are 100% server-driven.
 import ExactVectors
 import Foundation
 import UIKit
@@ -10,16 +11,13 @@ public final class SduiDemoViewController: UIViewController {
   private let tabs = UISegmentedControl(items: ["X3RS Feed", "X3WD Widgets", "Tier 2b Jail"])
   private let contentStack = UIStackView()
   private let statusLabel = UILabel()
-  private var localIslandClicks: Double = 0
-  private var localIslandDraft: String = ""
   private var currentSection: String = "overview"
-  private var loanValue: Double = 400_000
-  private var aprValue: Double = 6.5
-  private var yearsValue: Double = 30
-  private weak var chartHost: UIView?
-  private weak var scrubLabel: UILabel?
-  private weak var mortgageSummaryLabel: UILabel?
-  private weak var quizStack: UIStackView?
+  private var streamId: UInt64 = 0
+  private var localIslandClicks: Double = 0
+
+  private var remoteTreeView: ExactSduiTreeView?
+  private var mortgageTreeView: ExactSduiTreeView?
+  private var quizTreeView: ExactSduiTreeView?
 
   public init(baseURL: URL = URL(string: "http://127.0.0.1:8787")!) {
     self.baseURL = baseURL
@@ -89,14 +87,56 @@ public final class SduiDemoViewController: UIViewController {
       _ = b.registerAction("refresh_feed")
       _ = b.registerAction("toggle_unknown")
       self.bridge = b
-      self.loadRemoteFeed(section: self.currentSection)
+
+      let remote = ExactSduiTreeView(profile: .firstParty, bridge: b, arenaId: 1)
+      remote.registerIsland(component: "NoteScratchpad", slot: "scratch") { [weak self] in
+        self?.buildNoteScratchpadIsland() ?? ExactSduiIslandHost(rootView: UIView())
+      }
+      remote.onServerAction = { [weak self] actionName, button in
+        self?.triggerServerAction(actionName, button: button)
+      }
+      self.remoteTreeView = remote
+
+      self.mortgageTreeView = ExactSduiTreeView(profile: .sandboxed, bridge: b, arenaId: 2)
+      self.quizTreeView = ExactSduiTreeView(profile: .sandboxed, bridge: b, arenaId: 3)
+
+      self.mountRemoteTab()
     }
+  }
+
+  private func buildNoteScratchpadIsland() -> ExactSduiIslandHost {
+    let card = makeCard(title: "Client Island: NoteScratchpad (survives X3RS refreshes)")
+    let slotBox = UIStackView()
+    slotBox.axis = .vertical
+    slotBox.spacing = 6
+    let field = UITextField()
+    field.borderStyle = .roundedRect
+    field.placeholder = "Type local note — survives server refresh..."
+    let btn = makeButton("Local Island Clicks: 0", filled: false) {}
+    btn.addAction(
+      UIAction { [weak self, weak btn] _ in
+        guard let self, let bridge = self.bridge else { return }
+        self.localIslandClicks += 1
+        _ = bridge.setRemoteIslandNumber(
+          arenaId: 1, component: "NoteScratchpad", slot: "scratch", key: "clicks",
+          value: self.localIslandClicks
+        )
+        var cfg = btn?.configuration ?? UIButton.Configuration.tinted()
+        cfg.title = "Local Island Clicks: \(Int(self.localIslandClicks))"
+        btn?.configuration = cfg
+      },
+      for: .touchUpInside
+    )
+    card.addArrangedSubview(slotBox)
+    card.addArrangedSubview(field)
+    card.addArrangedSubview(btn)
+    return ExactSduiIslandHost(rootView: card, slotContainer: slotBox)
   }
 
   @objc private func tabChanged() {
     switch tabs.selectedSegmentIndex {
-    case 0: loadRemoteFeed(section: currentSection)
-    case 1: loadWidgets()
+    case 0: mountRemoteTab()
+    case 1: loadWidgetsTab()
     default: showArtifactPreview()
     }
   }
@@ -108,119 +148,72 @@ public final class SduiDemoViewController: UIViewController {
     }
   }
 
-  private func loadRemoteFeed(section: String) {
-    currentSection = section
-    statusLabel.text = "Fetching FirstParty X3RS frame (\(section))..."
-    var comps = URLComponents(
-      url: baseURL.appendingPathComponent("api/screen"),
-      resolvingAgainstBaseURL: false
-    )!
-    comps.queryItems = [URLQueryItem(name: "section", value: section)]
-    var req = URLRequest(url: comps.url!)
-    req.setValue("application/vnd.exact.x3rs+bin", forHTTPHeaderField: "Accept")
-    fetchBinary(req) { [weak self] data in
-      guard let self, let bridge = self.bridge else { return }
-      let rc = bridge.deliverRemoteFrame(arenaId: 1, streamId: 1, frame: data)
-      self.statusLabel.text = "X3RS binary frame delivered (\(data.count) B, rc=\(rc))"
-      self.renderRemoteProjection(section: section)
-    }
-  }
-
-  private func triggerServerAction(_ name: String, section: String) {
-    var comps = URLComponents(
-      url: baseURL.appendingPathComponent("api/action"),
-      resolvingAgainstBaseURL: false
-    )!
-    comps.queryItems = [
-      URLQueryItem(name: "name", value: name),
-      URLQueryItem(name: "section", value: section),
-    ]
-    var req = URLRequest(url: comps.url!)
-    req.httpMethod = "POST"
-    req.setValue("application/vnd.exact.x3rs+bin", forHTTPHeaderField: "Accept")
-    fetchBinary(req) { [weak self] data in
-      guard let self, let bridge = self.bridge else { return }
-      let rc = bridge.deliverRemoteFrame(arenaId: 1, streamId: 1, frame: data)
-      self.statusLabel.text = "Server Action '\(name)' -> X3RS (\(data.count) B, rc=\(rc))"
-      self.renderRemoteProjection(section: section)
-    }
-  }
-
-  private func renderRemoteProjection(section: String) {
-    guard let bridge else { return }
+  private func mountRemoteTab() {
     clearContent()
-
     let sectionBar = UIStackView()
     sectionBar.axis = .horizontal
     sectionBar.spacing = 8
     sectionBar.distribution = .fillEqually
     for s in ["overview", "finance", "study"] {
       sectionBar.addArrangedSubview(
-        makeButton(s.capitalized, filled: s == section) { [weak self] in
-          self?.loadRemoteFeed(section: s)
+        makeButton(s.capitalized, filled: s == currentSection) { [weak self] in
+          self?.currentSection = s
+          self?.mountRemoteTab()
         }
       )
     }
     contentStack.addArrangedSubview(sectionBar)
-
-    let saved =
-      bridge.getRemoteIslandNumber(
-        arenaId: 1, component: "NoteScratchpad", slot: "scratch", key: "clicks"
-      ) ?? localIslandClicks
-    localIslandClicks = saved
-
-    if let textsData = bridge.copyLastTextsJson(),
-      let texts = try? JSONSerialization.jsonObject(with: textsData) as? [String]
-    {
-      let card = makeCard(title: "Server-Driven X3RS Nodes (CoreSession)")
-      for line in texts {
-        let lbl = UILabel()
-        lbl.numberOfLines = 0
-        lbl.font = .systemFont(ofSize: 14)
-        lbl.text = line
-        card.addArrangedSubview(lbl)
-      }
-      contentStack.addArrangedSubview(card)
+    if let remoteTreeView {
+      contentStack.addArrangedSubview(remoteTreeView)
     }
-
-    let islandCard = makeCard(title: "Client Island: NoteScratchpad (survives X3RS refresh)")
-    let field = UITextField()
-    field.borderStyle = .roundedRect
-    field.placeholder = "Type local note — survives server refresh..."
-    field.text = localIslandDraft
-    field.addAction(
-      UIAction { [weak self, weak field] _ in
-        self?.localIslandDraft = field?.text ?? ""
-      },
-      for: .editingChanged
-    )
-    let islandBtn = makeButton("Local Island Clicks: \(Int(localIslandClicks))", filled: false) {
-      [weak self] in
-      guard let self, let bridge = self.bridge else { return }
-      self.localIslandClicks += 1
-      _ = bridge.setRemoteIslandNumber(
-        arenaId: 1, component: "NoteScratchpad", slot: "scratch", key: "clicks",
-        value: self.localIslandClicks
-      )
-      self.renderRemoteProjection(section: section)
-    }
-    islandCard.addArrangedSubview(field)
-    islandCard.addArrangedSubview(islandBtn)
-    contentStack.addArrangedSubview(islandCard)
-
-    contentStack.addArrangedSubview(
-      makeButton("Dispatch Server Action (+1)", filled: true) { [weak self] in
-        self?.triggerServerAction("bump_counter", section: section)
-      }
-    )
-    contentStack.addArrangedSubview(
-      makeButton("Toggle Unknown Component Fallback", filled: false) { [weak self] in
-        self?.triggerServerAction("toggle_unknown", section: section)
-      }
-    )
+    loadRemoteFeed(section: currentSection)
   }
 
-  private func loadWidgets() {
+  private func loadRemoteFeed(section: String) {
+    statusLabel.text = "Streaming FirstParty X3RS (\(section))..."
+    var comps = URLComponents(
+      url: baseURL.appendingPathComponent("api/screen"),
+      resolvingAgainstBaseURL: false
+    )!
+    comps.queryItems = [URLQueryItem(name: "section", value: section)]
+    var req = URLRequest(url: comps.url!)
+    req.setValue("application/vnd.exact.x3rs+stream", forHTTPHeaderField: "Accept")
+    fetchBinary(req) { [weak self] data in
+      guard let self, let bridge = self.bridge, let tree = self.remoteTreeView else { return }
+      self.streamId += 1
+      let rc = bridge.deliverRemoteStream(arenaId: 1, streamId: self.streamId, stream: data)
+      self.statusLabel.text = "X3RS stream delivered (\(data.count) B, rc=\(rc))"
+      tree.refreshFromBridge()
+    }
+  }
+
+  private func triggerServerAction(_ name: String, button: UIButton) {
+    button.isEnabled = false
+    var comps = URLComponents(
+      url: baseURL.appendingPathComponent("api/action"),
+      resolvingAgainstBaseURL: false
+    )!
+    comps.queryItems = [
+      URLQueryItem(name: "name", value: name),
+      URLQueryItem(name: "section", value: currentSection),
+    ]
+    var req = URLRequest(url: comps.url!)
+    req.httpMethod = "POST"
+    req.setValue("application/vnd.exact.x3rs+stream", forHTTPHeaderField: "Accept")
+    if let skel = remoteTreeView?.skeletonId, !skel.isEmpty {
+      req.setValue(skel, forHTTPHeaderField: "X-Exact-Skeleton-Id")
+    }
+    fetchBinary(req) { [weak self, weak button] data in
+      defer { button?.isEnabled = true }
+      guard let self, let bridge = self.bridge, let tree = self.remoteTreeView else { return }
+      self.streamId += 1
+      let rc = bridge.deliverRemoteStream(arenaId: 1, streamId: self.streamId, stream: data)
+      self.statusLabel.text = "Server Action '\(name)' -> X3RS stream (\(data.count) B, rc=\(rc))"
+      tree.refreshFromBridge()
+    }
+  }
+
+  private func loadWidgetsTab() {
     clearContent()
     statusLabel.text = "Fetching Sandboxed X3WD Mortgage + Quiz frames..."
     let req1 = URLRequest(url: baseURL.appendingPathComponent("api/widget/mortgage"))
@@ -238,148 +231,22 @@ public final class SduiDemoViewController: UIViewController {
           fallback: "Quiz unavailable"
         )
         self.statusLabel.text =
-          "X3WD mounted: Mortgage (\(mortgageData.count) B, rc=\(rc1)) + Quiz (\(quizData.count) B, rc=\(rc2)) — 0 fetches on interaction"
-        self.renderWidgets()
-      }
-    }
-  }
-
-  private func renderWidgets() {
-    clearContent()
-
-    let calcCard = makeCard(title: "Mortgage Calculator + 120 Hz VectorScene Chart (X3WD)")
-    let summary = UILabel()
-    summary.numberOfLines = 0
-    summary.font = .monospacedSystemFont(ofSize: 13, weight: .semibold)
-    mortgageSummaryLabel = summary
-    calcCard.addArrangedSubview(summary)
-
-    let loanSlider = makeSlider(min: 50_000, max: 1_000_000, value: Float(loanValue)) {
-      [weak self] val in
-      guard let self, let bridge = self.bridge else { return }
-      self.loanValue = (Double(val) / 10_000).rounded() * 10_000
-      _ = bridge.setWidgetNumberCell(arenaId: 2, cellIndex: 0, value: self.loanValue)
-      self.refreshMortgageUI()
-    }
-    let aprSlider = makeSlider(min: 3.0, max: 10.0, value: Float(aprValue)) { [weak self] val in
-      guard let self, let bridge = self.bridge else { return }
-      self.aprValue = (Double(val) * 4).rounded() / 4
-      _ = bridge.setWidgetNumberCell(arenaId: 2, cellIndex: 1, value: self.aprValue)
-      self.refreshMortgageUI()
-    }
-    let yearsSlider = makeSlider(min: 10, max: 30, value: Float(yearsValue)) { [weak self] val in
-      guard let self, let bridge = self.bridge else { return }
-      self.yearsValue = (Double(val) / 5).rounded() * 5
-      _ = bridge.setWidgetNumberCell(arenaId: 2, cellIndex: 2, value: self.yearsValue)
-      self.refreshMortgageUI()
-    }
-    calcCard.addArrangedSubview(loanSlider)
-    calcCard.addArrangedSubview(aprSlider)
-    calcCard.addArrangedSubview(yearsSlider)
-
-    let scrub = UILabel()
-    scrub.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-    scrub.textColor = .secondaryLabel
-    scrub.text = "Touch & drag chart below for 120 Hz Core Animation scrub reticle."
-    scrubLabel = scrub
-    calcCard.addArrangedSubview(scrub)
-
-    let host = UIView()
-    host.heightAnchor.constraint(equalToConstant: 210).isActive = true
-    host.layer.cornerRadius = 10
-    host.backgroundColor = .tertiarySystemBackground
-    chartHost = host
-    calcCard.addArrangedSubview(host)
-    contentStack.addArrangedSubview(calcCard)
-
-    let quizCard = makeCard(title: "Interactive SDUI Quiz (X3WD State Cells)")
-    quizStack = quizCard
-    contentStack.addArrangedSubview(quizCard)
-
-    refreshMortgageUI()
-    refreshQuizUI()
-  }
-
-  private func refreshMortgageUI() {
-    guard let bridge else { return }
-    _ = bridge.setWidgetNumberCell(arenaId: 2, cellIndex: 0, value: loanValue)
-    if let textsData = bridge.copyLastTextsJson(),
-      let texts = try? JSONSerialization.jsonObject(with: textsData) as? [String]
-    {
-      mortgageSummaryLabel?.text = texts.joined(separator: "\n")
-    }
-    guard let host = chartHost else { return }
-    for subview in host.subviews {
-      subview.removeFromSuperview()
-    }
-    if let record = try? bridge.lowerChartVector(
-      arenaId: 2, chartIndex: 0, size: CGSize(width: 340, height: 200)
-    ) {
-      let vectorView = VectorView(record: record)
-      vectorView.frame = host.bounds
-      vectorView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-      vectorView.onScrub = { [weak self] target in
-        if let target {
-          self?.scrubLabel?.text = "Scrubbing \(target.label) (0 engine wakes)"
+          "X3WD mounted via ExactSduiTreeView: Mortgage (\(mortgageData.count) B, rc=\(rc1)) + Quiz (\(quizData.count) B, rc=\(rc2))"
+        self.clearContent()
+        if let mortgageTree = self.mortgageTreeView {
+          let card = self.makeCard(title: "Mortgage Calculator + 120 Hz Chart (Server-Driven X3WD)")
+          card.addArrangedSubview(mortgageTree)
+          self.contentStack.addArrangedSubview(card)
+          mortgageTree.refreshFromBridge()
+        }
+        if let quizTree = self.quizTreeView {
+          let card = self.makeCard(title: "Interactive SDUI Quiz (Server-Driven X3WD)")
+          card.addArrangedSubview(quizTree)
+          self.contentStack.addArrangedSubview(card)
+          quizTree.refreshFromBridge()
         }
       }
-      host.addSubview(vectorView)
     }
-  }
-
-  private func refreshQuizUI() {
-    guard let bridge, let card = quizStack else { return }
-    for sub in card.arrangedSubviews.dropFirst() {
-      card.removeArrangedSubview(sub)
-      sub.removeFromSuperview()
-    }
-    // Read quiz state via press or projected scene JSON.
-    let status = UILabel()
-    status.numberOfLines = 0
-    status.font = .systemFont(ofSize: 14)
-    if let sceneData = bridge.copyProjectedSceneJson(),
-      let obj = try? JSONSerialization.jsonObject(with: sceneData) as? [String: Any],
-      let nodes = obj["nodes"] as? [[String: Any]]
-    {
-      let visibleTexts = nodes.compactMap { node -> String? in
-        guard (node["visible"] as? Bool) != false else { return nil }
-        return (node["text"] as? String) ?? (node["label"] as? String)
-      }
-      if !visibleTexts.isEmpty {
-        status.text = visibleTexts.joined(separator: "\n")
-      }
-    }
-    if (status.text ?? "").isEmpty {
-      status.text = "Tap Choice A or B to advance the zero-JS X3WD quiz."
-    }
-    card.addArrangedSubview(status)
-
-    let row = UIStackView()
-    row.axis = .horizontal
-    row.spacing = 8
-    row.distribution = .fillEqually
-    row.addArrangedSubview(
-      makeButton("Choose A", filled: true) { [weak self] in
-        guard let self, let bridge = self.bridge else { return }
-        _ = bridge.pressWidgetNode(arenaId: 3, nodeIndex: 2, userGesture: true)
-        self.refreshQuizUI()
-      }
-    )
-    row.addArrangedSubview(
-      makeButton("Choose B", filled: true) { [weak self] in
-        guard let self, let bridge = self.bridge else { return }
-        _ = bridge.pressWidgetNode(arenaId: 3, nodeIndex: 3, userGesture: true)
-        self.refreshQuizUI()
-      }
-    )
-    row.addArrangedSubview(
-      makeButton("Reset", filled: false) { [weak self] in
-        guard let self, let bridge = self.bridge else { return }
-        _ = bridge.pressWidgetNode(arenaId: 3, nodeIndex: 6, userGesture: true)
-        self.refreshQuizUI()
-      }
-    )
-    card.addArrangedSubview(row)
   }
 
   private func showArtifactPreview() {
@@ -425,22 +292,6 @@ public final class SduiDemoViewController: UIViewController {
     heading.text = title
     stack.addArrangedSubview(heading)
     return stack
-  }
-
-  private func makeSlider(
-    min: Float, max: Float, value: Float, onChange: @escaping (Float) -> Void
-  ) -> UISlider {
-    let slider = UISlider()
-    slider.minimumValue = min
-    slider.maximumValue = max
-    slider.value = value
-    slider.addAction(
-      UIAction { [weak slider] _ in
-        if let slider { onChange(slider.value) }
-      },
-      for: .valueChanged
-    )
-    return slider
   }
 
   private func makeButton(

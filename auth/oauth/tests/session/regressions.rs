@@ -330,6 +330,10 @@ impl LeasedBackend for ObservedFile {
             lease: (!self.release_early).then_some(self.file.try_lease()?),
         })
     }
+
+    fn try_flight(&self, name: &str) -> Result<exact_secrets::Flight, SecretError> {
+        self.file.try_flight(name)
+    }
 }
 
 #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android"))))]

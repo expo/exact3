@@ -101,6 +101,8 @@ grow = [
   [882, "Add @container + ResizeObserver Web splits with zero-CLS cold SSR and opt-in minPane/maxPane resizing, link target/window rel=noopener parity, and first-class --embed ES-module builder (LLP 1212.002 D2-D4)."],
   [1, "Add EventKind::Longpress disposition arm in web/src/events.rs (LLP 1215.003)."],
   [1146, "Split routed apps that send data, or read data their route addresses, into content-addressed route modules behind an inline boot and import-map integrity: the runtime module publishes the code every route repeats once, each route's module carries every branch of the view only it selects by name, a deferred visit yields to a later one, and held presses keep their order with edits (LLP 1191 D2.3)."],
+  [527, "Add SPT1 closed style preset decoding, StreamDecoder, in-place SlotDelta patching, ServerAction digest/allowlist guards, and CSSOM sanitization (LLP 1219.000/1219.001)."],
+  [154, "Add persistent binary X3RS push subscriber with 4-byte keepalives, resumable X-Exact-Last-Seq headers, and bounded reconnect backoff in surface-host.mjs (LLP 1220.000 D2)."],
 ]
 
 [[piece]]
@@ -137,6 +139,7 @@ grow = [
   [27, "Project authored transform and opacity fields through Table::Gesture for native two-way sync (LLP 1215.003)."],
   [11, "Project authored height in points through Table::Gesture for native height-drag presentation (LLP 1215.003)."],
   [11, "Omit opt-in SDUI scene tables on Android builds unless exact_sdui is selected (P9, LLP 1210.000)."],
+  [267, "Add Table::Reorder side table, strict RFC 8259 reorder-drop payload parser, and native reorder projection (LLP 1215.004)."],
 ]
 
 [[piece]]
@@ -210,6 +213,9 @@ grow = [
   [120, "Reconcile apple ceiling after merging main (base headroom shared with main; LLP 1210.000)."],
   [42, "Wire DoubleTap, LongPress, and PanRelease gesture commits and deadline timer scheduling in AppleGestureSession and GestureBridge (LLP 1215.003)."],
   [549, "Complete ExactApp RAII wake/links C ABI, AppDelegate/SceneDelegate multi-window lifecycle, SplitHost authored widths and secondary-column navigation, WindowHost fixes, and gated multi-scene publication (LLP 1212.003 D1-D2)."],
+  [58, "Add in-place VectorView.update(record:) sublayer reuse and opt-in ExactSduiTreeView.swift attachment in apple/tool (LLP 1219.002)."],
+  [906, "Add opt-in Apple native drag-to-reorder FFI, ExactReorderRecognizer, elevated overlay, VoiceOver actions, Links.swift hooks, and live XCUITest coverage (LLP 1215.004)."],
+  [1031, "Add the opt-in Apple sign-in link unit (apple/auth): the Keychain credential store with its per-namespace locked lease directory, inter-step write fencing, sibling named flights, and session-aware pre-first-unlock classification, the sheet's redirect check and C entries, AuthHost.swift, its Links.swift hooks and the session view's close fallback, with its store, sheet, Swift harness, a Simulator run of the door's C entry and P9 live-symbol link checks and seeds (LLP 1172.009 E5, E11; LLP 1172.026.006 §8)."],
 ]
 
 [[piece]]
@@ -325,6 +331,7 @@ grow = [
   [1841, "Admit Canvas/WebView boxes, synchronous host-owned facts (exactTime/exactDelivery/exactActivities/exactSurface), activity mutations, gesture transforms, ColourScope, and live time elements with width reservation in Core, closing all remaining workspace admission gaps."],
   [539, "Add pre-flush per-column split layout styles, native empty= placeholder admission and projection, foldable hinge geometry, and Router::launch_rooted secondary window boot (LLP 1212.003 D1)."],
   [26, "Admit Svg region containers, select IMAGES region templates on boot, accept XST component-use/contract-revision records, and enforce declared tabs in CoreEngine routing (Wave 5A)."],
+  [958, "Add native ReorderDrop intake, validation, single-list and cross-list dispatch, Table::Reorder Core publication, and end-to-end tests in engine/interim and engine/core (LLP 1215.004)."],
   [929, "Add CoreEngine armed-deadline clock arm, Lifecycle wrapper, non-native composition observations, standard exactViewport defaults, and ordinary submit admission (Wave 5B)."],
 ]
 
@@ -676,6 +683,7 @@ grow = [
     [242, "Implement surface-scoped rate and generation-end FrameExecutor hooks on MetalFrameExecutor and reconcile gpu ceiling after merging Vulkan pacing work."],
     [190, "Batch consecutive render and compute passes onto one command encoder and compile native render pipeline batches in parallel in exact-gpu-wgpu"],
     [4, "Materialize lazy pipelines in gpu/census fixture capture so all registered shader pipeline variants stay covered."],
+    [147, "Add capability-gated ASTC 4x4, ASTC 8x8, and BC7 block-compressed texture formats across gpu/device, gpu/ring, gpu/web, and native backends."],
 ]
 
 [[piece]]
@@ -718,6 +726,9 @@ grow = [
     [50, "Export exact_game_plant_life::apple_world and reconcile game ceiling after merging mount presentation work."],
     [50, "Add ModelLook::cast_shadows(bool) per-instance sun shadow opt-out across static, stand-in, and animated models (LLP 1183.007 L3)."],
     [22, "Add Renderer::materialize_pipelines and register non-representative Solids 3D pipelines lazily on first draw (LLP 1183.007)."],
+    [44, "Add Renderer::frame_lit_scheduled, Renderer::view_matrix, and Renderer::pass_target_view for scheduled lit-depth frames."],
+    [182, "Support block-compressed (ASTC 4x4, ASTC 8x8, BC7) mip arrays and model picture pools across render-core, game/asset, and game/3d."],
+    [271, "Add opt-in EnvironmentMap/Solids::ibl image-based lighting, Solids::mip_lod_bias texture sharpening, and Solids::translucency/ModelLook::translucency backlit foliage shading."],
 ]
 
 [[piece]]
@@ -939,7 +950,7 @@ check = "cargo test -p exact-secrets"
 seeded = "cargo test -p exact-secrets seeded_"
 interface = "secrets/src/lib.rs"
 ceiling = 1500
-grow = [[132, "Confirm directory attachments on each lease and guard staged credential installation"], [149, "Pin ordinary reads, confirm ancestor links on deletion, and repair credential directories without trusting exposed entries"], [150, "Validate opened credential directories and confirm missing-store ancestry"], [144, "Persist credential directory refusals, validate leaf descriptors, and confirm write ancestry"], [286, "Fence held credentials by directory birth, permissions, and durable attachment, and preserve search-only reads"], [100, "Verify credential attachment and staged files through installation, and recover private directory permissions"], [222, "Persist credential exposure across moves and confirm readiness and ordinary writes durably"], [63, "Keep exposure markers from other writers and flush new Windows store directories durably"], [13, "Treat a sticky credential directory as exposed and skip refused Windows flushes of directories the store did not create"], [9, "Report a refused flush of a directory given a new entry as unknown durability"], [17, "Refuse trailing parent steps before path collapse and avoid Instant::now() on wasm32 memory leases"], [19, "Ask for the OAuth lease without waiting in every store, so a pump never stalls on another holder's lease (LLP 1172.009 E15)"]]
+grow = [[132, "Confirm directory attachments on each lease and guard staged credential installation"], [149, "Pin ordinary reads, confirm ancestor links on deletion, and repair credential directories without trusting exposed entries"], [150, "Validate opened credential directories and confirm missing-store ancestry"], [144, "Persist credential directory refusals, validate leaf descriptors, and confirm write ancestry"], [286, "Fence held credentials by directory birth, permissions, and durable attachment, and preserve search-only reads"], [100, "Verify credential attachment and staged files through installation, and recover private directory permissions"], [222, "Persist credential exposure across moves and confirm readiness and ordinary writes durably"], [63, "Keep exposure markers from other writers and flush new Windows store directories durably"], [13, "Treat a sticky credential directory as exposed and skip refused Windows flushes of directories the store did not create"], [9, "Report a refused flush of a directory given a new entry as unknown durability"], [17, "Refuse trailing parent steps before path collapse and avoid Instant::now() on wasm32 memory leases"], [19, "Ask for the OAuth lease without waiting in every store, so a pump never stalls on another holder's lease (LLP 1172.009 E15)"], [49, "Hold a named flight over the OAuth store apart from its lease, which the platform lets go with its process, so one refresh of a token is out across every handle however long it takes (LLP 1146 D2)"], [-131, "Move the Apple Keychain store to the opt-in sign-in unit apple/auth (P9) and share the lease wait"]]
 
 [[piece]]
 path = "process"
@@ -1053,6 +1064,7 @@ grow = [
   [10, "Project and sample Property::Height in Android hybrid gesture deltas, GestureController, and ExactCanvasView (LLP 1215.003)."],
   [15, "Expose gestureNextDeadline across Android hybrid Rust FFI and JNI for long-press deadline scheduling (LLP 1215.003)."],
   [972, "Add Android hybrid ExactApp multi-window lifecycle, NavSnapshot restoration, WindowWaker auth-fence, zero-AAR foldable hinge bridge, optional entries delta tail, and per-column occlusion and Predictive Back (LLP 1212.003 D3)."],
+  [539, "Add Android hybrid Table::Reorder delta encoding, JNI reorder exports, private RenderNode overlay, edge auto-scroll, and TalkBack reorder actions (LLP 1215.004)."],
 ]
 
 [[piece]]
@@ -1089,6 +1101,9 @@ check = "cargo test -p exact-auth-test-idp"
 seeded = "cargo test -p exact-auth-test-idp --test protocol seeded_"
 interface = "auth/test-idp/src/lib.rs"
 ceiling = 642
+grow = [
+  [179, "Count refresh grants, set the access lifetime, expire access and revoke refresh tokens, refuse every bearer, hold a refresh answer after its rotation until released, and answer the token endpoint with a chosen status and body without spending a grant (LLP 1146 D2)."],
+]
 
 [[piece]]
 path = "auth/oauth"
@@ -1098,6 +1113,8 @@ interface = "auth/oauth/src/lib.rs"
 ceiling = 1338
 grow = [
   [43, "Let a session follow another session's sign-out or sign-in over the same credential store without waiting for its lease, publish an unreadable store's state, read the committed login's persisted revision under a lease, read a header's credential without waiting for the lease, and count a deferred token's lifetime from its answer (LLP 1172.009 E11, E15)."],
+  [438, "Refresh the committed login: prepare under the lease holding the store's flight for the login's revision until the answer is committed, send once with none held, commit the rotated pair only over the login it began under in the store it began in whatever became of its caller and again while the store does not take it, keep such an answer on the controller for its next refresh of that login's revision, keep a rotated token beside an expired access token, sign out only on an error object naming invalid_grant as its one error, and follow a refresh without a change of login (LLP 1146 D2, LLP 1172.009 E5, E15)."],
+  [6, "Name the scheme a system sign-in sheet waits on by the callback rule the configuration applies, for the Apple sheet's launch check (LLP 1172.009 E5)."],
 ]
 
 [[piece]]
@@ -1106,6 +1123,9 @@ check = "cargo test -p exact-auth-door"
 seeded = "cargo test -p exact-auth-door seeded_"
 interface = "auth/door/src/lib.rs"
 ceiling = 1750
+grow = [
+  [480, "Park bearer requests answered 401 or expired behind one ticketed refresh step without a scan while their engine admits them, give each one shared second chance that a duplicate answer, a cancel before or after it is handed out again, or a retirement ends, send each again once under a newer token whoever committed it, keep a completion landing under a held lease until the record reads, hand any refusal but invalid_grant a retryable failure for the requests of its turn, and keep an answer the store did not take for the next refresh (LLP 1146 D2, LLP 1172.009 E5, E15)."],
+]
 
 [[piece]]
 path = "auth"
@@ -1140,3 +1160,7 @@ check = "cargo test -p exact-sdui-wire -p exact-sdui-host -p exact-sdui-server"
 seeded = "cargo test -p exact-sdui-wire -p exact-sdui-host -p exact-sdui-server seeded_"
 interface = "sdui/wire/src/lib.rs"
 ceiling = 8950
+grow = [
+  [4037, "Add SPT1 style presets, bounded binary StreamDecoder, declarative ScreenTemplate/ScreenSession, plan-derived EnvelopeManifest, structured JSONL diagnostics/patch/dry_run_widget, hardened per-arena ProjectedScene, 19/19 FFI/JNI parity, and profile-split ExactSduiTreeView (LLP 1219.000-1219.002)."],
+  [2408, "Add PRJ1 binary full/delta native projection (20/20 C-ABI/JNI parity), PushStreamDecoder + session-owned PushHub, direct .contract Plan->ScreenTemplate lowering, empirical LLM schema tuning, and single canonical sdui/android/ExactSduiTreeView.java (LLP 1220.000 D1-D5)."],
+]

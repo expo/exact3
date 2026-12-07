@@ -374,6 +374,11 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
             .row::<exact_scene::Gesture>(node as u32)
             .map(|(_, s)| s.as_str()),
         #[cfg(exact_native)]
+        Some(exact_scene::Table::Reorder) => (*raw.cast::<Held>())
+            .scene
+            .row::<exact_scene::Reorder>(node as u32)
+            .map(|(_, s)| s.as_str()),
+        #[cfg(exact_native)]
         Some(exact_scene::Table::Chrome) => (*raw.cast::<Held>())
             .scene
             .row::<exact_scene::Chrome>(node as u32)

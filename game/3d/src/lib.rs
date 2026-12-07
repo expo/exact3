@@ -34,6 +34,8 @@ mod glow;
 #[doc(hidden)]
 pub use glow::{drawn as glow_drawn, encode as glow_words};
 pub use glow::{list as glow_list, Glow};
+mod ibl;
+pub use ibl::EnvironmentMap;
 mod lamps;
 pub use lamps::{list as lamp_list, Lamp, Spot};
 #[cfg(debug_assertions)]

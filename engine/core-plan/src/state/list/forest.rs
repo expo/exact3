@@ -1113,6 +1113,11 @@ impl Windows {
         self.owner(core, id)?.list.mounts.live.get(&id).copied()
     }
 
+    pub(crate) fn total_count(&self, id: SlotId) -> Option<u32> {
+        self.get(id)
+            .map(|w| u32::try_from(w.list.len()).unwrap_or(u32::MAX))
+    }
+
     pub(in crate::state) fn instances(
         &self,
         core: &CoreSession,

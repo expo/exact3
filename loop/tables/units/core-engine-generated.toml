@@ -81,6 +81,7 @@ paths = [
     "android/shell/Cargo.toml",
     "android/tool/Cargo.toml",
     "apple/Cargo.toml",
+    "apple/auth/Cargo.toml",
     "apple/delivery/Cargo.toml",
     "apple/development/Cargo.toml",
     "apple/image-reports/Cargo.toml",

@@ -34,6 +34,10 @@ int32_t exact_sdui_mount_x3wd_widget(ExactSduiHost *host, uint32_t arena_id, uin
                                      size_t fallback_len);
 int32_t exact_sdui_widget_set_number_cell(ExactSduiHost *host, uint32_t arena_id, uint16_t cell_idx,
                                           double value);
+int32_t exact_sdui_widget_set_bool_cell(ExactSduiHost *host, uint32_t arena_id, uint16_t cell_idx,
+                                        bool value);
+int32_t exact_sdui_widget_set_string_cell(ExactSduiHost *host, uint32_t arena_id, uint16_t cell_idx,
+                                          const uint8_t *value_ptr, size_t value_len);
 int32_t exact_sdui_widget_press_node(ExactSduiHost *host, uint32_t arena_id, uint32_t node_idx,
                                      bool user_gesture);
 int32_t exact_sdui_widget_lower_chart(ExactSduiHost *host, uint32_t arena_id, uint32_t chart_idx,
@@ -42,6 +46,8 @@ int32_t exact_sdui_widget_lower_chart(ExactSduiHost *host, uint32_t arena_id, ui
 
 int32_t exact_sdui_deliver_x3rs_frame(ExactSduiHost *host, uint32_t arena_id, uint64_t stream_id,
                                       const uint8_t *frame_ptr, size_t frame_len);
+int32_t exact_sdui_deliver_x3rs_stream(ExactSduiHost *host, uint32_t arena_id, uint64_t stream_id,
+                                       const uint8_t *stream_ptr, size_t stream_len);
 int32_t exact_sdui_remote_set_island_number(ExactSduiHost *host, uint32_t arena_id,
                                             const uint8_t *comp_ptr, size_t comp_len,
                                             const uint8_t *slot_ptr, size_t slot_len,
@@ -59,6 +65,12 @@ int32_t exact_sdui_copy_last_texts_json(const ExactSduiHost *host, uint8_t *out_
                                         size_t *out_len);
 int32_t exact_sdui_copy_projected_scene_json(const ExactSduiHost *host, uint8_t *out_ptr,
                                              size_t out_cap, size_t *out_len);
+int32_t exact_sdui_copy_arena_projected_scene_json(const ExactSduiHost *host, uint32_t arena_id,
+                                                   uint8_t *out_ptr, size_t out_cap,
+                                                   size_t *out_len);
+int32_t exact_sdui_copy_arena_projected_scene_bin(const ExactSduiHost *host, uint32_t arena_id,
+                                                  uint32_t since_revision, uint8_t *out_ptr,
+                                                  size_t out_cap, size_t *out_len);
 
 #ifdef __cplusplus
 }

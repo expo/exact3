@@ -26,6 +26,12 @@ pub(crate) fn view_format(format: Format) -> DXGI_FORMAT {
         Format::Rg16Float => DXGI_FORMAT_R16G16_FLOAT,
         Format::R32Uint => DXGI_FORMAT_R32_UINT,
         Format::R32Float => DXGI_FORMAT_R32_FLOAT,
+        Format::Bc7RgbaUnorm => DXGI_FORMAT_BC7_UNORM,
+        Format::Bc7RgbaUnormSrgb => DXGI_FORMAT_BC7_UNORM_SRGB,
+        Format::Astc4x4Unorm
+        | Format::Astc4x4UnormSrgb
+        | Format::Astc8x8Unorm
+        | Format::Astc8x8UnormSrgb => DXGI_FORMAT_UNKNOWN,
     }
 }
 

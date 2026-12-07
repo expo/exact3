@@ -139,18 +139,20 @@ impl<D: DataSource> Host<D> {
             generation: (commit.node >> 32) as u32,
         };
         let view = self.runner.kernel().node_by_key(key)?.id;
-        let event = match commit.kind {
+        let event = match &commit.kind {
             GestureCommitKind::SwipeRight => Event::Swiperight,
             GestureCommitKind::SwipeLeft => Event::Swipeleft,
             GestureCommitKind::DoubleTap => Event::Dblclick,
             GestureCommitKind::LongPress => Event::LongPress,
-            GestureCommitKind::PanRelease { vx, vy } => Event::PanRelease(vx, vy),
-            GestureCommitKind::DetentRelease { target, velocity } => {
-                Event::DetentRelease { target, velocity }
-            }
-            GestureCommitKind::HeightRelease { height, velocity } => {
-                Event::HeightRelease { height, velocity }
-            }
+            GestureCommitKind::PanRelease { vx, vy } => Event::PanRelease(*vx, *vy),
+            GestureCommitKind::DetentRelease { target, velocity } => Event::DetentRelease {
+                target: *target,
+                velocity: *velocity,
+            },
+            GestureCommitKind::HeightRelease { height, velocity } => Event::HeightRelease {
+                height: *height,
+                velocity: *velocity,
+            },
             GestureCommitKind::TransformRelease {
                 x,
                 y,
@@ -159,12 +161,16 @@ impl<D: DataSource> Host<D> {
                 vy,
                 vscale,
             } => Event::TransformRelease {
-                x,
-                y,
-                scale,
-                vx,
-                vy,
-                vscale,
+                x: *x,
+                y: *y,
+                scale: *scale,
+                vx: *vx,
+                vy: *vy,
+                vscale: *vscale,
+            },
+            GestureCommitKind::ReorderDrop(drop) => Event::ReorderDrop {
+                item: drop.item_key.clone(),
+                before: drop.before_key.clone(),
             },
         };
         Some((view, event))

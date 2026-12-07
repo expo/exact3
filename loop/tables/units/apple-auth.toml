@@ -1,0 +1,12 @@
+check = "cargo test -p exact-apple-auth"
+measured_ms = 250
+budget_ms = 500
+readings_ms = [246, 250, 207, 243, 205]
+
+gate = true
+
+package = "exact-apple-auth"
+
+paths = ["auth/oauth", "auth/test-idp", "secrets"]
+
+reason = "The opt-in Apple sign-in unit's Keychain store over a Security double (absence, locked reads, kept values on a failed write, scoping, the file lease, no value in a refusal) and its sheet checks against the OAuth controller's own sign-in, with their seeds, run in the blocking tier. The Swift host's swiftc harness runs hourly."

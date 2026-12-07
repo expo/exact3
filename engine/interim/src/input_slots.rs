@@ -287,7 +287,8 @@ impl<S: Answering> Interim<S> {
             | NativeEvent::TransformRelease
             | NativeEvent::DoubleTap
             | NativeEvent::LongPress
-            | NativeEvent::PanRelease => self.input_slots.gesture_commit.is_some(),
+            | NativeEvent::PanRelease
+            | NativeEvent::ReorderDrop => self.input_slots.gesture_commit.is_some(),
             _ => false,
         }
     }
@@ -365,7 +366,8 @@ impl<S: Answering> Interim<S> {
             | NativeEvent::TransformRelease
             | NativeEvent::DoubleTap
             | NativeEvent::LongPress
-            | NativeEvent::PanRelease => {
+            | NativeEvent::PanRelease
+            | NativeEvent::ReorderDrop => {
                 let Some(receive) = self.input_slots.gesture_commit else {
                     return Verdict::AppRefused;
                 };
@@ -491,6 +493,24 @@ impl<S: Answering> Interim<S> {
     }
 
     fn gesture_commit(&mut self, target: Target, kind: NativeEvent, value: String) -> Verdict {
+        if kind == NativeEvent::ReorderDrop {
+            let Some(p) = exact_scene::parse_reorder_drop_payload(&value) else {
+                self.at.refusal = Some("reorder drop payload is invalid or out of domain".into());
+                return Verdict::AppRefused;
+            };
+            let runner = self.runner.as_mut().expect("reader target is live");
+            return match runner.dispatch_native_reorder_drop(
+                target.node,
+                p.item_key,
+                p.before_key,
+                &p.from_list_id,
+                &p.to_list_id,
+            ) {
+                Ok(Some(receipt)) => committed(&mut self.at.refusal, Ok(receipt)),
+                Ok(None) => Verdict::Dropped,
+                Err(e) => committed::<()>(&mut self.at.refusal, Err(e)),
+            };
+        }
         let parsed = match kind {
             NativeEvent::SwipeRight => value.is_empty().then_some(Raw::Swiperight),
             NativeEvent::SwipeLeft => value.is_empty().then_some(Raw::Swipeleft),
@@ -525,6 +545,7 @@ fn gesture_event_kind(kind: NativeEvent) -> EventKind {
         NativeEvent::DoubleTap => EventKind::Dblclick,
         NativeEvent::LongPress => EventKind::Longpress,
         NativeEvent::PanRelease => EventKind::Panrelease,
+        NativeEvent::ReorderDrop => EventKind::Reorderdrop,
         _ => unreachable!("not a gesture commit event"),
     }
 }
@@ -543,6 +564,7 @@ pub(super) fn reader(kind: NativeEvent) -> bool {
             | NativeEvent::DoubleTap
             | NativeEvent::LongPress
             | NativeEvent::PanRelease
+            | NativeEvent::ReorderDrop
     )
 }
 
@@ -735,6 +757,306 @@ mod gesture_commit_tests {
             Verdict::Queued
         );
         assert_eq!(engine.run(), Verdict::Dropped);
+    }
+
+    #[test]
+    fn reorder_drop_intake_validates_payload_single_and_cross_list_in_interim() {
+        let src = r#"component App
+  state left = ["a", "b", "c"]
+  state right = ["d"]
+  state solo = ["z"]
+  state log = ""
+  action onDrop(item: string, before: option<string>, ev: ReorderEvent)
+    let b = match before { case some(v) => v, case none => "end" }
+    log = `${item}->${b}:${ev.from}->${ev.to}`
+  action onSolo(item: string, before: option<string>)
+    let b = match before { case some(v) => v, case none => "end" }
+    log = `solo:${item}->${b}`
+  view
+    column
+      list id="left" testId="left" virtualized=true reorderGroup="board" reorderdrop=onDrop estimated-item-height=40 height=200
+        for row in left key=row
+          column height=40
+            box reorderFor="left" width=24 height=24
+            text row
+      list id="right" testId="right" virtualized=true reorderGroup="board" reorderdrop=onDrop estimated-item-height=40 height=200
+        for row in right key=row
+          column height=40
+            box reorderFor="right" width=24 height=24
+            text row
+      list id="solo" testId="solo" virtualized=true reorderdrop=onSolo estimated-item-height=40 height=120
+        for row in solo key=row
+          column height=40
+            box reorderFor="solo" width=24 height=24
+            text row
+      text log testId="log"
+"#;
+        let plan = contract::compile(src).expect("compile").encode();
+        let vp = Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        };
+        let mut engine = Interim::<CapturedInputs<false, true>>::from_captured_plan::<false>(
+            &plan,
+            1,
+            Box::new(Fixed),
+            vp,
+            Links::ALL,
+        )
+        .expect("from_captured_plan");
+        assert!(engine.open("/").is_ok());
+        let rev = engine.take_revision().expect("take").expect("rev");
+        assert_eq!(
+            engine.acknowledge(Acknowledgement::new(
+                1,
+                rev.header.revision,
+                rev.header.generation,
+            )),
+            Verdict::Accepted
+        );
+        assert!(rev.reorders.iter().any(|r| r.role == 0 && r.index == 3));
+        assert!(rev.reorders.iter().any(|r| r.role == 1));
+        assert!(rev.reorders.iter().any(|r| r.role == 2));
+
+        let mut snap = exact_scene::Snapshot::default();
+        snap.apply(&rev).unwrap();
+        engine.install_gesture_receiver();
+        let find =
+            |e: &Interim<CapturedInputs<false, true>>, s: &exact_scene::Snapshot, tid: &str| {
+                let id = (1..=64u32)
+                    .find(|&id| {
+                        e.kernel()
+                            .and_then(|k| k.node(id))
+                            .and_then(|n| n.props.str(PropId::TestId))
+                            == Some(tid)
+                    })
+                    .expect(tid);
+                Target::new(s.header.revision, id, s.item(id).unwrap().node.generation)
+            };
+        let post_drop =
+            |e: &mut Interim<CapturedInputs<false, true>>, target: Target, value: &str| {
+                let identity = e.shown_identity();
+                e.post_shown(
+                    identity,
+                    target.revision,
+                    target.generation,
+                    Event::Native {
+                        target,
+                        kind: NativeEvent::ReorderDrop,
+                        request: 0,
+                        value: value.into(),
+                    },
+                )
+            };
+        let left = find(&engine, &snap, "left");
+        let solo = find(&engine, &snap, "solo");
+
+        // Oversized (>1024 B) & empty list id -> AppRefused pre-queue.
+        let huge = format!(r#"["{}",null,"left","left"]"#, "x".repeat(1024));
+        assert_eq!(post_drop(&mut engine, left, &huge), Verdict::AppRefused);
+        assert_eq!(
+            post_drop(&mut engine, left, r#"["a","b","","left"]"#),
+            Verdict::AppRefused
+        );
+        // Cross-group mismatch ("left" -> "solo" which has no group) -> Dropped.
+        assert_eq!(
+            post_drop(&mut engine, solo, r#"["a",null,"left","solo"]"#),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Dropped);
+        // Valid single-list reorder: move "c" before "a".
+        assert_eq!(
+            post_drop(&mut engine, left, r#"["c","a","left","left"]"#),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let rev2 = engine.take_revision().unwrap().unwrap();
+        engine.acknowledge(Acknowledgement::new(
+            1,
+            rev2.header.revision,
+            rev2.header.generation,
+        ));
+        snap.apply(&rev2).unwrap();
+        let log = find(&engine, &snap, "log");
+        assert_eq!(
+            snap.tables()
+                .sides
+                .texts
+                .get(&u64::from(log.node))
+                .map(|(_, s)| s.as_str()),
+            Some("c->a:left->left")
+        );
+
+        // Valid cross-list move ("a" from "left" before "d" in "right").
+        let right = find(&engine, &snap, "right");
+        assert_eq!(
+            post_drop(&mut engine, right, r#"["a","d","left","right"]"#),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let rev3 = engine.take_revision().unwrap().unwrap();
+        engine.acknowledge(Acknowledgement::new(
+            1,
+            rev3.header.revision,
+            rev3.header.generation,
+        ));
+        snap.apply(&rev3).unwrap();
+        assert_eq!(
+            snap.tables()
+                .sides
+                .texts
+                .get(&u64::from(log.node))
+                .map(|(_, s)| s.as_str()),
+            Some("a->d:left->right")
+        );
+    }
+
+    #[test]
+    fn apple_gestures_reorder_tab_end_to_end() {
+        let src = include_str!("../../../apps/apple-gestures/app.contract");
+        let plan = contract::compile(src).expect("compile").encode();
+        let vp = Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        };
+        let mut engine = Interim::<CapturedInputs<false, true>>::from_captured_plan::<false>(
+            &plan,
+            1,
+            Box::new(Fixed),
+            vp,
+            Links::ALL,
+        )
+        .expect("from_captured_plan");
+        engine.install_gesture_receiver();
+        assert!(engine.open("/").is_ok());
+        let rev0 = engine.take_revision().expect("take").expect("rev0");
+        assert_eq!(
+            engine.acknowledge(Acknowledgement::new(
+                1,
+                rev0.header.revision,
+                rev0.header.generation,
+            )),
+            Verdict::Accepted
+        );
+        let mut snap = exact_scene::Snapshot::default();
+        snap.apply(&rev0).unwrap();
+
+        let find =
+            |e: &Interim<CapturedInputs<false, true>>, s: &exact_scene::Snapshot, tid: &str| {
+                let id = (1..=512u32)
+                    .find(|&id| {
+                        e.kernel()
+                            .and_then(|k| k.node(id))
+                            .and_then(|n| n.props.str(PropId::TestId))
+                            == Some(tid)
+                    })
+                    .unwrap_or_else(|| panic!("missing testId {tid}"));
+                Target::new(s.header.revision, id, s.item(id).unwrap().node.generation)
+            };
+        let tab_btn = find(&engine, &snap, "tab-reorder");
+        let id0 = engine.shown_identity();
+        assert_eq!(
+            engine.post_shown(
+                id0,
+                tab_btn.revision,
+                tab_btn.generation,
+                Event::Press { node: tab_btn.node },
+            ),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let rev1 = engine.take_revision().expect("take1").expect("rev1");
+        engine.acknowledge(Acknowledgement::new(
+            1,
+            rev1.header.revision,
+            rev1.header.generation,
+        ));
+        snap.apply(&rev1).unwrap();
+
+        let reorders = &snap.tables().sides.reorders;
+        assert!(reorders
+            .values()
+            .any(|(r, t)| r.role == 0 && t.starts_with("single-list")));
+        assert!(reorders
+            .values()
+            .any(|(r, t)| r.role == 0 && t == "col-todoboard"));
+        assert!(reorders
+            .values()
+            .any(|(r, t)| r.role == 0 && t == "col-doneboard"));
+        assert!(reorders.values().any(|(r, t)| r.role == 1 && t == "t1"));
+        assert!(reorders.values().any(|(r, _)| r.role == 2));
+
+        let single = find(&engine, &snap, "single-list");
+        let col_done = find(&engine, &snap, "col-done");
+        let id1 = engine.shown_identity();
+        assert_eq!(
+            engine.post_shown(
+                id1,
+                single.revision,
+                single.generation,
+                Event::Native {
+                    target: single,
+                    kind: NativeEvent::ReorderDrop,
+                    request: 0,
+                    value: r#"["t1","t3","single-list","single-list"]"#.into(),
+                },
+            ),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let rev2 = engine.take_revision().expect("take2").expect("rev2");
+        engine.acknowledge(Acknowledgement::new(
+            1,
+            rev2.header.revision,
+            rev2.header.generation,
+        ));
+        snap.apply(&rev2).unwrap();
+        let status = find(&engine, &snap, "reorder-status");
+        assert_eq!(
+            snap.tables()
+                .sides
+                .texts
+                .get(&u64::from(status.node))
+                .map(|(_, s)| s.as_str()),
+            Some("Drops: 1 · t1->t3")
+        );
+
+        let id2 = engine.shown_identity();
+        let col_done2 = find(&engine, &snap, "col-done");
+        assert_eq!(
+            engine.post_shown(
+                id2,
+                col_done2.revision,
+                col_done2.generation,
+                Event::Native {
+                    target: col_done2,
+                    kind: NativeEvent::ReorderDrop,
+                    request: 0,
+                    value: r#"["c1",null,"col-todo","col-done"]"#.into(),
+                },
+            ),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let rev3 = engine.take_revision().expect("take3").expect("rev3");
+        engine.acknowledge(Acknowledgement::new(
+            1,
+            rev3.header.revision,
+            rev3.header.generation,
+        ));
+        snap.apply(&rev3).unwrap();
+        let status3 = find(&engine, &snap, "reorder-status");
+        assert_eq!(
+            snap.tables()
+                .sides
+                .texts
+                .get(&u64::from(status3.node))
+                .map(|(_, s)| s.as_str()),
+            Some("Drops: 2 · c1:col-todo->col-done@end")
+        );
+        let _ = col_done;
     }
 }
 

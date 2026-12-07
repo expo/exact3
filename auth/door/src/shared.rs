@@ -1,13 +1,15 @@
 //! The credential store as every session over it shares it (LLP 1172.009 E7, E15). The
-//! committed login is the record itself: its revision is persisted with it and rises at every
-//! write of the login, and every write holds the store's lease, whichever handle or process
-//! writes it. A partition's commit and a request's hand-off to its carrier read that revision
+//! committed login is the record itself: its revision is persisted with it, a sign-in or a
+//! sign-out raises it and a refresh keeps it, and every write holds the store's lease,
+//! whichever handle or process writes it. A partition's commit and a request's hand-off to its carrier read that revision
 //! under the same lease and hold the lease while they go on ([`Committed`]). A sign-out
 //! through any handle over the same backing store, in this process or another, therefore
 //! waits for them or stops them. A host wraps its store once in a [`SharedStore`] and hands
 //! that one value to every door in the process; it holds the process's one open sign-in, so
 //! two doors over it never run two at once.
-use exact_auth_oauth::committed_revision;
+use exact_auth_oauth::Refreshed;
+use exact_auth_oauth::{committed_revision, AuthError, Commit, Refresh, RefreshCompletion};
+use exact_auth_oauth::{TokenResponse, TokenTransport};
 use exact_secrets::{CredentialLease, LeasedBackend, SecretError, TypedBackend};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -57,6 +59,81 @@ fn hold(
     }
     drop(lease);
     Ok(())
+}
+
+/// A refresh of the committed login, run against the backing store from any thread.
+pub(crate) trait Rotation: Send + Sync {
+    fn run(
+        &self,
+        refresh: &Refresh,
+        transport: &dyn TokenTransport,
+    ) -> Result<Refreshed, AuthError>;
+}
+
+/// Refreshes over the backing store, and the answers it did not take. An answer the store
+/// would not take is kept here, whatever became of the door that asked, holding its flight,
+/// and the next refresh over the store commits it before it prepares another.
+struct Rotating<B> {
+    backend: Arc<B>,
+    pending: Arc<Mutex<Vec<RefreshCompletion>>>,
+}
+
+impl<B: LeasedBackend + 'static> Rotation for Rotating<B> {
+    fn run(
+        &self,
+        refresh: &Refresh,
+        transport: &dyn TokenTransport,
+    ) -> Result<Refreshed, AuthError> {
+        let pending = std::mem::take(&mut *self.pending());
+        if pending.is_empty() {
+            return self.keep(refresh.run(&*self.backend, &Dyn(transport)));
+        }
+        let mut done = Ok(Refreshed::Superseded);
+        for completion in pending {
+            done = self.keep(completion.commit(&*self.backend));
+        }
+        done
+    }
+}
+
+impl<B> Rotating<B> {
+    fn pending(&self) -> MutexGuard<'_, Vec<RefreshCompletion>> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What `commit` did, keeping an answer the store did not take for the next refresh.
+    fn keep(&self, commit: Commit) -> Result<Refreshed, AuthError> {
+        match commit {
+            Commit::Done(done) => done,
+            Commit::Again(error, completion) => {
+                if unstored(error) {
+                    self.pending().push(completion);
+                }
+                Err(error)
+            }
+        }
+    }
+}
+
+/// Whether `error` says the store did not take a write that it may take later.
+fn unstored(error: AuthError) -> bool {
+    matches!(
+        error,
+        AuthError::StorageBusy
+            | AuthError::Storage
+            | AuthError::StorageUnavailable
+            | AuthError::StorageIndeterminate
+            | AuthError::Locked
+    )
+}
+
+/// A transport as a trait object.
+struct Dyn<'a>(&'a dyn TokenTransport);
+
+impl TokenTransport for Dyn<'_> {
+    fn exchange(&self, endpoint: &url::Url, form: &str) -> Result<TokenResponse, AuthError> {
+        self.0.exchange(endpoint, form)
+    }
 }
 
 /// The process's one open sign-in over a store.
@@ -113,13 +190,20 @@ impl Logins {
 pub struct SharedStore<B> {
     backend: Arc<B>,
     logins: Arc<Logins>,
+    /// Refresh answers the store did not take, to commit at the next refresh over it.
+    pending: Arc<Mutex<Vec<RefreshCompletion>>>,
 }
 
 impl<B> SharedStore<B> {
     pub fn new(backend: B) -> Self {
         let logins = Arc::default();
         let backend = Arc::new(backend);
-        Self { backend, logins }
+        let pending = Arc::default();
+        Self {
+            backend,
+            logins,
+            pending,
+        }
     }
 
     /// The store itself.
@@ -137,6 +221,14 @@ impl<B: LeasedBackend + 'static> SharedStore<B> {
     /// read it, on any thread.
     pub fn committed(&self) -> Arc<dyn Committed> {
         Arc::new(Backing(self.backend.clone()))
+    }
+
+    /// The committed login's refresh, as a host's thread runs it.
+    pub(crate) fn rotation(&self) -> Arc<dyn Rotation> {
+        Arc::new(Rotating {
+            backend: self.backend.clone(),
+            pending: self.pending.clone(),
+        })
     }
 }
 
@@ -157,5 +249,9 @@ impl<B: LeasedBackend> LeasedBackend for SharedStore<B> {
 
     fn try_lease(&self) -> Result<impl CredentialLease + '_, SecretError> {
         self.backend.try_lease()
+    }
+
+    fn try_flight(&self, name: &str) -> Result<exact_secrets::Flight, SecretError> {
+        self.backend.try_flight(name)
     }
 }

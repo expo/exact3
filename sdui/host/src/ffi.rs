@@ -31,7 +31,8 @@ pub struct ExactSduiHost {
     remotes: BTreeMap<u32, RemoteRegion>,
     artifact_ctl: ArtifactSessionController,
     last_texts_json: Vec<u8>,
-    last_projected_scene_json: Vec<u8>,
+    projected_scenes: BTreeMap<u32, (ProjectedScene, Option<ProjectedScene>)>,
+    last_arena_id: Option<u32>,
 }
 
 impl ExactSduiHost {
@@ -45,13 +46,17 @@ impl ExactSduiHost {
             remotes: BTreeMap::new(),
             artifact_ctl: ArtifactSessionController::new(viewport_height_px, []),
             last_texts_json: b"[]".to_vec(),
-            last_projected_scene_json: b"{}".to_vec(),
+            projected_scenes: BTreeMap::new(),
+            last_arena_id: None,
         }
     }
 
-    fn record_projection(&mut self, texts: &[String], scene: &ProjectedScene) {
+    fn record_projection(&mut self, arena_id: u32, texts: &[String], scene: &ProjectedScene) {
         self.last_texts_json = serde_json::to_vec(texts).unwrap_or_else(|_| b"[]".to_vec());
-        self.last_projected_scene_json = scene.to_json_bytes();
+        let prev = self.projected_scenes.remove(&arena_id).map(|(cur, _)| cur);
+        self.projected_scenes
+            .insert(arena_id, (scene.clone(), prev));
+        self.last_arena_id = Some(arena_id);
     }
 }
 
@@ -184,7 +189,7 @@ pub unsafe extern "C" fn exact_sdui_mount_x3wd_widget(
     match region.mount_skeleton_frame(&mut h.host, frame, SubArenaQuota::SANDBOXED_DEFAULT) {
         Ok(outcome) => {
             let _ = h.host.acknowledge_and_bless(message_id, widget_hash);
-            h.record_projection(&outcome.rendered_texts, &outcome.projected);
+            h.record_projection(arena_id, &outcome.rendered_texts, &outcome.projected);
             h.widgets.insert(arena_id, region);
             SDUI_OK
         }
@@ -211,7 +216,63 @@ pub unsafe extern "C" fn exact_sdui_widget_set_number_cell(
     };
     match region.set_cell(&mut h.host, cell_idx, ScalarValue::Number(value)) {
         Ok(outcome) => {
-            h.record_projection(&outcome.rendered_texts, &outcome.projected);
+            h.record_projection(arena_id, &outcome.rendered_texts, &outcome.projected);
+            SDUI_OK
+        }
+        Err(e) => wire_err_code(e),
+    }
+}
+
+/// Update a boolean scalar State Cell on a mounted `X3WD` widget (e.g., native switch).
+///
+/// # Safety
+/// `host` must be a valid `ExactSduiHost` pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_sdui_widget_set_bool_cell(
+    host: *mut ExactSduiHost,
+    arena_id: u32,
+    cell_idx: u16,
+    value: bool,
+) -> i32 {
+    let Some(h) = (unsafe { host.as_mut() }) else {
+        return SDUI_ERR_INVALID_ARG;
+    };
+    let Some(region) = h.widgets.get_mut(&arena_id) else {
+        return SDUI_ERR_INVALID_ARG;
+    };
+    match region.set_bool_cell(&mut h.host, cell_idx, value) {
+        Ok(outcome) => {
+            h.record_projection(arena_id, &outcome.rendered_texts, &outcome.projected);
+            SDUI_OK
+        }
+        Err(e) => wire_err_code(e),
+    }
+}
+
+/// Update a bounded (`<= 1,024 B` UTF-8) string State Cell on a mounted `X3WD` widget (e.g., input).
+///
+/// # Safety
+/// `host` must be a valid `ExactSduiHost` pointer; `value_ptr..value_ptr+value_len` must be readable UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_sdui_widget_set_string_cell(
+    host: *mut ExactSduiHost,
+    arena_id: u32,
+    cell_idx: u16,
+    value_ptr: *const u8,
+    value_len: usize,
+) -> i32 {
+    let Some(h) = (unsafe { host.as_mut() }) else {
+        return SDUI_ERR_INVALID_ARG;
+    };
+    let Some(value) = (unsafe { read_str(value_ptr, value_len) }) else {
+        return SDUI_ERR_INVALID_ARG;
+    };
+    let Some(region) = h.widgets.get_mut(&arena_id) else {
+        return SDUI_ERR_INVALID_ARG;
+    };
+    match region.set_string_cell(&mut h.host, cell_idx, value) {
+        Ok(outcome) => {
+            h.record_projection(arena_id, &outcome.rendered_texts, &outcome.projected);
             SDUI_OK
         }
         Err(e) => wire_err_code(e),
@@ -237,7 +298,7 @@ pub unsafe extern "C" fn exact_sdui_widget_press_node(
     };
     match region.press_node(&mut h.host, node_idx as usize, user_gesture) {
         Ok(outcome) => {
-            h.record_projection(&outcome.rendered_texts, &outcome.projected);
+            h.record_projection(arena_id, &outcome.rendered_texts, &outcome.projected);
             SDUI_OK
         }
         Err(e) => wire_err_code(e),
@@ -316,7 +377,42 @@ pub unsafe extern "C" fn exact_sdui_deliver_x3rs_frame(
     match remote.deliver_frame(&mut h.host.session, &mut h.host.arenas, stream_id, frame) {
         Ok(texts) => {
             let scene = remote.projected.clone();
-            h.record_projection(&texts, &scene);
+            h.record_projection(arena_id, &texts, &scene);
+            SDUI_OK
+        }
+        Err(e) => wire_err_code(e),
+    }
+}
+
+/// Decode and apply a bounded finite length-prefixed `[u32_le len][frame]` `X3RS` stream into `arena_id`.
+///
+/// # Safety
+/// `host` must be valid; `stream_ptr..stream_ptr+stream_len` must be readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_sdui_deliver_x3rs_stream(
+    host: *mut ExactSduiHost,
+    arena_id: u32,
+    stream_id: u64,
+    stream_ptr: *const u8,
+    stream_len: usize,
+) -> i32 {
+    let Some(h) = (unsafe { host.as_mut() }) else {
+        return SDUI_ERR_INVALID_ARG;
+    };
+    let Some(stream) = (unsafe { read_bytes(stream_ptr, stream_len) }) else {
+        return SDUI_ERR_INVALID_ARG;
+    };
+    let digest = h.envelope_digest;
+    let comps = h.registered_components.clone();
+    let actions = h.allowed_actions.clone();
+    let remote = h
+        .remotes
+        .entry(arena_id)
+        .or_insert_with(|| RemoteRegion::new(SubArenaId(arena_id), digest, comps, actions));
+    match remote.feed_stream_bytes(&mut h.host.session, &mut h.host.arenas, stream_id, stream) {
+        Ok(texts) => {
+            let scene = remote.projected.clone();
+            h.record_projection(arena_id, &texts, &scene);
             SDUI_OK
         }
         Err(e) => wire_err_code(e),
@@ -486,20 +582,96 @@ pub unsafe extern "C" fn exact_sdui_copy_projected_scene_json(
     let (Some(h), Some(len_ref)) = (unsafe { host.as_ref() }, unsafe { out_len.as_mut() }) else {
         return SDUI_ERR_INVALID_ARG;
     };
-    *len_ref = h.last_projected_scene_json.len();
-    if h.last_projected_scene_json.len() > out_cap {
+    let bytes = h
+        .last_arena_id
+        .and_then(|id| {
+            h.projected_scenes
+                .get(&id)
+                .map(|(cur, _)| cur.to_json_bytes())
+        })
+        .unwrap_or_else(|| b"{}".to_vec());
+    *len_ref = bytes.len();
+    if bytes.len() > out_cap {
         return SDUI_ERR_BUFFER_TOO_SMALL;
     }
-    if !h.last_projected_scene_json.is_empty() {
+    if !bytes.is_empty() {
         if out_ptr.is_null() {
             return SDUI_ERR_INVALID_ARG;
         }
         unsafe {
-            std::ptr::copy_nonoverlapping(
-                h.last_projected_scene_json.as_ptr(),
-                out_ptr,
-                h.last_projected_scene_json.len(),
-            );
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_ptr, bytes.len());
+        }
+    }
+    SDUI_OK
+}
+
+/// Copy the UTF-8 JSON `ProjectedScene` tree for a specific `arena_id` without cross-arena clobbering
+/// (`LLP 1219.002` D1).
+///
+/// # Safety
+/// `host` and `out_len` must be valid; `out_ptr..out_ptr+out_cap` must be writable when `out_cap > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_sdui_copy_arena_projected_scene_json(
+    host: *const ExactSduiHost,
+    arena_id: u32,
+    out_ptr: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    let (Some(h), Some(len_ref)) = (unsafe { host.as_ref() }, unsafe { out_len.as_mut() }) else {
+        return SDUI_ERR_INVALID_ARG;
+    };
+    let Some((cur, _)) = h.projected_scenes.get(&arena_id) else {
+        return SDUI_ERR_INVALID_ARG;
+    };
+    let bytes = cur.to_json_bytes();
+    *len_ref = bytes.len();
+    if bytes.len() > out_cap {
+        return SDUI_ERR_BUFFER_TOO_SMALL;
+    }
+    if !bytes.is_empty() {
+        if out_ptr.is_null() {
+            return SDUI_ERR_INVALID_ARG;
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_ptr, bytes.len());
+        }
+    }
+    SDUI_OK
+}
+
+/// Copy compact binary `PRJ1` projection bytes for `arena_id` (`LLP 1220.000` D1).
+/// When `since_revision` matches the arena's previous revision with identical topology, emits a
+/// compact `Delta` (`frame_kind = 2`) carrying only changed nodes; otherwise emits `Full` (`1`).
+///
+/// # Safety
+/// `host` and `out_len` must be valid; `out_ptr..out_ptr+out_cap` must be writable when `out_cap > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_sdui_copy_arena_projected_scene_bin(
+    host: *const ExactSduiHost,
+    arena_id: u32,
+    since_revision: u32,
+    out_ptr: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    let (Some(h), Some(len_ref)) = (unsafe { host.as_ref() }, unsafe { out_len.as_mut() }) else {
+        return SDUI_ERR_INVALID_ARG;
+    };
+    let Some((cur, prev)) = h.projected_scenes.get(&arena_id) else {
+        return SDUI_ERR_INVALID_ARG;
+    };
+    let bytes = cur.to_prj1_bytes(prev.as_ref(), since_revision);
+    *len_ref = bytes.len();
+    if bytes.len() > out_cap {
+        return SDUI_ERR_BUFFER_TOO_SMALL;
+    }
+    if !bytes.is_empty() {
+        if out_ptr.is_null() {
+            return SDUI_ERR_INVALID_ARG;
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_ptr, bytes.len());
         }
     }
     SDUI_OK

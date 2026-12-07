@@ -44,6 +44,7 @@ impl CapturedInputs {
                         | EventKind::Longpress
                         | EventKind::Dblclick
                         | EventKind::Panrelease
+                        | EventKind::Reorderdrop
                 )
             });
         (clock || shown || scroll || companion).then_some(Self { clock, shown })

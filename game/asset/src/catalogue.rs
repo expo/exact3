@@ -321,14 +321,17 @@ fn check_row(c: &Catalogue, row: &[u8], next: u64, seeds: Seeded) -> Result<u64,
     }
     let ([x, y], [width, height], [a, b]) = ([w(40), w(44)], [w(48), w(52)], [w(56), w(60)]);
     if kind == 6 {
-        let valid = [place, sampling, form, keepers] == [3, 1, 0, 0]
+        let Some(enc) = crate::model_picture::Encoding::from_byte(keepers) else {
+            return Err(Refused::Field);
+        };
+        let valid = [place, sampling, form] == [3, 1, 0]
             && [x, y] == [0; 2]
             && width == height
             && crate::model_picture::CLASSES.contains(&width)
             && a == u32::BITS - width.leading_zeros()
             && b == 1
             && border <= 1
-            && w(24) == 16 + (width * width * 4 - 1) / 3 * 4;
+            && w(24) as usize == 16 + enc.chain_bytes(width);
         return if valid { Ok(next) } else { Err(Refused::Field) };
     }
     if kind == 5 {

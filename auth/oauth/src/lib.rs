@@ -7,10 +7,11 @@ mod error;
 mod session;
 mod transport;
 
-pub use config::AuthConfig;
+pub use config::{callback_scheme, AuthConfig};
 pub use error::{AuthError, AuthOutcome};
 pub use session::committed_revision;
 pub use session::{AccountSnapshot, AccountState, AuthSessionController, PendingAuthRequest};
+pub use session::{Commit, Prepared, Refresh, RefreshCompletion, RefreshRequest, Refreshed};
 pub use transport::{HttpsTokenTransport, LoopbackHttpTransport, TokenResponse, TokenTransport};
 
 use sha2::{Digest, Sha256};

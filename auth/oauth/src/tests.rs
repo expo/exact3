@@ -51,3 +51,6 @@ fn seeded_skips_state_check() {
 
 #[path = "tests/expiry.rs"]
 mod expiry;
+
+#[path = "tests/refresh.rs"]
+mod refresh;

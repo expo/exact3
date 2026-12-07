@@ -127,6 +127,71 @@ final class Observe: XCTestCase {
       16,
       "Two-way state sync did not spring sheet back to Peek (initial=\(initialSheetMinY), closed=\(closedMinY), \(flavor))"
     )
+
+    // 7. Switch to Reorder tab and verify single-list + cross-list reorderGroup board (LLP 1215.004).
+    let reorderTab = app.buttons["Reorder"]
+    XCTAssertTrue(reorderTab.waitForExistence(timeout: 5), "Reorder tab missing (\(flavor))")
+    reorderTab.tap()
+    XCTAssertTrue(
+      app.staticTexts["Drops: 0 · none"].waitForExistence(timeout: 5),
+      "Reorder status did not render (\(flavor))"
+    )
+
+    // 8. Negative check: horizontal drag on single-list grip must NOT reorder!
+    let grip1 = app.descendants(matching: .any).matching(identifier: "single-grip-t1").firstMatch
+    XCTAssertTrue(grip1.waitForExistence(timeout: 5), "single-grip-t1 missing (\(flavor))")
+    let g1Center = grip1.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    g1Center.press(forDuration: 0.05, thenDragTo: g1Center.withOffset(CGVector(dx: 120, dy: 0)))
+    Thread.sleep(forTimeInterval: 0.25)
+    XCTAssertTrue(
+      app.staticTexts["Drops: 0 · none"].exists,
+      "Horizontal drag on single-list grip unexpectedly triggered reorder (\(flavor))"
+    )
+
+    // 9. Single-list vertical reorder: drag t1 down past t2 & t3.
+    let sRow1 = app.descendants(matching: .any).matching(identifier: "single-row-t1").firstMatch
+    let sRow2 = app.descendants(matching: .any).matching(identifier: "single-row-t2").firstMatch
+    XCTAssertTrue(sRow1.waitForExistence(timeout: 5) && sRow2.waitForExistence(timeout: 5))
+    XCTAssertLessThan(sRow1.frame.minY, sRow2.frame.minY, "t1 should start above t2 (\(flavor))")
+    g1Center.press(forDuration: 0.05, thenDragTo: g1Center.withOffset(CGVector(dx: 0, dy: 110)))
+    let drop1 = app.descendants(matching: .any).matching(identifier: "reorder-status").firstMatch
+    XCTAssertTrue(
+      NSPredicate(format: "label BEGINSWITH 'Drops: 1'").evaluate(with: drop1)
+        || app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Drops: 1'")).firstMatch
+          .waitForExistence(timeout: 5),
+      "Single-list reorder drop did not commit (\(flavor))"
+    )
+    Thread.sleep(forTimeInterval: 0.45)
+    XCTAssertGreaterThan(
+      sRow1.frame.minY,
+      sRow2.frame.minY,
+      "t1 did not visually land below t2 after reorder (\(flavor))"
+    )
+    XCTAssertTrue(sRow1.isHittable, "t1 should be hittable after settle (\(flavor))")
+
+    // 10. Cross-list reorderGroup drop into EMPTY col-done column.
+    let cardGrip1 = app.descendants(matching: .any).matching(identifier: "board-grip-c1").firstMatch
+    let doneCol = app.descendants(matching: .any).matching(identifier: "col-done").firstMatch
+    XCTAssertTrue(cardGrip1.waitForExistence(timeout: 5), "board-grip-c1 missing (\(flavor))")
+    XCTAssertTrue(doneCol.waitForExistence(timeout: 5), "col-done missing (\(flavor))")
+    let c1Grab = cardGrip1.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let doneCenter = doneCol.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+    c1Grab.press(forDuration: 0.05, thenDragTo: doneCenter)
+    XCTAssertTrue(
+      app.staticTexts["Drops: 2 · c1:col-todo->col-done@end"].waitForExistence(timeout: 5),
+      "Cross-list drop into empty col-done did not commit (\(flavor))"
+    )
+    XCTAssertTrue(
+      app.staticTexts["Done (1)"].waitForExistence(timeout: 5),
+      "Done column header did not update to 1 (\(flavor))"
+    )
+    Thread.sleep(forTimeInterval: 0.45)
+    let card1Row = app.descendants(matching: .any).matching(identifier: "board-row-c1").firstMatch
+    XCTAssertGreaterThan(
+      card1Row.frame.minX,
+      doneCol.frame.minX - 8,
+      "c1 did not visually move into col-done (\(flavor))"
+    )
   }
 
   func testDevelopment() { driveGestures("development") }

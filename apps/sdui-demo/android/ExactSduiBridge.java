@@ -51,12 +51,24 @@ public final class ExactSduiBridge implements AutoCloseable {
         return nativeSetNumberCell(handle, arenaId, cellIdx, value);
     }
 
+    public int setWidgetBoolCell(int arenaId, int cellIdx, boolean value) {
+        return nativeSetBoolCell(handle, arenaId, cellIdx, value);
+    }
+
+    public int setWidgetStringCell(int arenaId, int cellIdx, String value) {
+        return nativeSetStringCell(handle, arenaId, cellIdx, value);
+    }
+
     public int pressWidgetNode(int arenaId, int nodeIdx, boolean userGesture) {
         return nativePressNode(handle, arenaId, nodeIdx, userGesture);
     }
 
     public int deliverRemoteFrame(int arenaId, long streamId, byte[] frame) {
         return nativeDeliverX3rsFrame(handle, arenaId, streamId, frame);
+    }
+
+    public int deliverRemoteStream(int arenaId, long streamId, byte[] stream) {
+        return nativeDeliverX3rsStream(handle, arenaId, streamId, stream);
     }
 
     public int setRemoteIslandNumber(
@@ -80,6 +92,14 @@ public final class ExactSduiBridge implements AutoCloseable {
 
     public byte[] copyProjectedSceneJson() {
         return nativeCopyProjectedSceneJson(handle);
+    }
+
+    public byte[] copyArenaProjectedSceneJson(int arenaId) {
+        return nativeCopyArenaProjectedSceneJson(handle, arenaId);
+    }
+
+    public byte[] copyArenaProjectedSceneBin(int arenaId, int sinceRevision) {
+        return nativeCopyArenaProjectedSceneBin(handle, arenaId, sinceRevision);
     }
 
     public void openArtifactSheet(Context context, String artifactId, final String htmlDocument) {
@@ -178,11 +198,20 @@ public final class ExactSduiBridge implements AutoCloseable {
     public static native int nativeSetNumberCell(
         long handle, int arenaId, int cellIdx, double value
     );
+    public static native int nativeSetBoolCell(
+        long handle, int arenaId, int cellIdx, boolean value
+    );
+    public static native int nativeSetStringCell(
+        long handle, int arenaId, int cellIdx, String value
+    );
     public static native int nativePressNode(
         long handle, int arenaId, int nodeIdx, boolean userGesture
     );
     public static native int nativeDeliverX3rsFrame(
         long handle, int arenaId, long streamId, byte[] frame
+    );
+    public static native int nativeDeliverX3rsStream(
+        long handle, int arenaId, long streamId, byte[] stream
     );
     public static native int nativeSetRemoteIslandNumber(
         long handle, int arenaId, String component, String slot, String key, double value
@@ -199,4 +228,8 @@ public final class ExactSduiBridge implements AutoCloseable {
     public static native int nativeDismissArtifactSheet(long handle);
     public static native byte[] nativeCopyLastTextsJson(long handle);
     public static native byte[] nativeCopyProjectedSceneJson(long handle);
+    public static native byte[] nativeCopyArenaProjectedSceneJson(long handle, int arenaId);
+    public static native byte[] nativeCopyArenaProjectedSceneBin(
+        long handle, int arenaId, int sinceRevision
+    );
 }

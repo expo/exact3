@@ -322,6 +322,7 @@ admission! {
         ("prop.initialItemCount", Metadata),
         ("prop.reachMargin", Metadata),
         ("handlers.event.reachend", Metadata),
+        ("handlers.event.reorderdrop", Metadata),
     }
     mutation_work {
         "mutations.then",

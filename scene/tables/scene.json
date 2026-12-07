@@ -1,5 +1,5 @@
 {
-  "version": 9,
+  "version": 21,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -2366,6 +2366,59 @@
       }
     },
     {
+      "name": "Reorder",
+      "rows": "reorders",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "role",
+          "u32",
+          [
+            0,
+            2
+          ]
+        ],
+        [
+          "parent_list",
+          "u32"
+        ],
+        [
+          "row_node",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32"
+        ],
+        [
+          "index",
+          "u32"
+        ],
+        [
+          "id_len",
+          "u32"
+        ],
+        [
+          "text",
+          "str"
+        ]
+      ],
+      "raises": {
+        "uikit": "View",
+        "appkit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      }
+    },
+    {
       "name": "Chrome",
       "rows": "chrome",
       "feature": "native",
@@ -2727,6 +2780,10 @@
           "u64"
         ],
         [
+          "tables",
+          "u64"
+        ],
+        [
           "schema",
           "u32"
         ],
@@ -2736,10 +2793,6 @@
         ],
         [
           "whole",
-          "u32"
-        ],
-        [
-          "tables",
           "u32"
         ],
         [
@@ -3054,8 +3107,8 @@
       ]
     }
   ],
-  "core_version": 8,
-  "typography_version": 13,
+  "core_version": 20,
+  "typography_version": 22,
   "uikit_decoration": {
     "none": [],
     "underline": [
@@ -3069,8 +3122,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 18,
-  "admission_version": 19,
+  "native_version": 23,
+  "admission_version": 24,
   "field_traits": {
     "content": [
       [
@@ -3373,7 +3426,8 @@
     ["transform-release", 13],
     ["double-tap", 14],
     ["long-press", 15],
-    ["pan-release", 16]
+    ["pan-release", 16],
+    ["reorder-drop", 17]
   ],
   "native_field_events": [["focus", 4], ["blur", 5]],
   "native_commands": {
@@ -3443,10 +3497,10 @@
       {"name": "FocusMember", "fields": [["key", "u64"]]}
     ]
   },
-  "vector_version": 100,
-  "typography_vector_version": 104,
-  "native_vector_version": 105,
-  "admission_vector_version": 106,
+  "vector_version": 107,
+  "typography_vector_version": 108,
+  "native_vector_version": 109,
+  "admission_vector_version": 110,
   "vector_kinds": [
     {
       "name": "Svg",

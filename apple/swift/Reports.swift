@@ -65,6 +65,9 @@ extension SessionView: UIScrollViewDelegate {
       enqueueScroll(scroll, allowQuiet: false)
     }
   }
+  func enqueueReorderAutoScroll(_ scroll: UIScrollView, interactive: Bool) {
+    enqueueScroll(scroll, allowQuiet: interactive)
+  }
   private func enqueueScroll(_ scroll: UIScrollView, allowQuiet: Bool) {
     let id = UInt32(clamping: scroll.tag)
     guard views[id] === scroll, let snapshot, let node = snapshot.node(id) else { return }

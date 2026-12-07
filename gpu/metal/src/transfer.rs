@@ -327,7 +327,8 @@ impl Transfers {
                         &mut device.count,
                     )?;
                     let raw = t.raw.clone();
-                    let row = rect.width as usize * t.desc.format.bytes_per_pixel() as usize;
+                    let (_, bh) = t.desc.format.block_size();
+                    let row = t.desc.format.row_bytes(rect.width) as usize;
                     let pitch = row.next_multiple_of(256);
                     let data = arena(frame, *bytes)?;
                     let level = if let Command::WriteTextureMip(_, _, _, _, _, level) = c {
@@ -335,23 +336,25 @@ impl Transfers {
                     } else {
                         0
                     };
-                    let height = rect.height as usize;
-                    let rows = RUN / pitch;
-                    for first in (0..height).step_by(rows) {
-                        let count = rows.min(height - first);
+                    let block_rows = t.desc.format.block_rows(rect.height) as usize;
+                    let rows = (RUN / pitch).max(1);
+                    for first in (0..block_rows).step_by(rows) {
+                        let count = rows.min(block_rows - first);
                         let (buffer, offset) = self.reserve(device, pitch * count, 256)?;
                         for y in 0..count {
                             let source = (first + y) * *source_pitch as usize;
                             ffi::write(&buffer, offset + y * pitch, &data[source..source + row])?;
                         }
+                        let y_off = (first * bh as usize) as u32;
+                        let h_px = (rect.height - y_off).min((count * bh as usize) as u32);
                         ffi::TextureCopy {
                             buffer: &buffer,
                             offset,
                             pitch,
                             texture: &raw,
                             rect: Rect {
-                                y: rect.y + first as u32,
-                                height: count as u32,
+                                y: rect.y + y_off,
+                                height: h_px,
                                 ..*rect
                             },
                             layer: *layer,
@@ -359,9 +362,7 @@ impl Transfers {
                         }
                         .encode(blit.get(scope, &mut device.count)?, false);
                     }
-                    device
-                        .count
-                        .upload_bytes_logical((row * rect.height as usize) as u64);
+                    device.count.upload_bytes_logical((row * block_rows) as u64);
                 }
                 Command::Present {
                     target: PresentTarget::Surface { surface, texture },
@@ -697,19 +698,22 @@ fn clear_texture(
     zeros: &ProtocolObject<dyn MTLBuffer>,
     t: &TextureData,
 ) {
+    let (_, bh) = t.desc.format.block_size();
     for level in 0..t.levels {
         let width = (t.desc.size.width >> level).max(1);
         let height = (t.desc.size.height >> level).max(1);
-        let pitch =
-            (width as usize * t.desc.format.bytes_per_pixel() as usize).next_multiple_of(256);
-        let rows = zeros.length() / pitch;
+        let pitch = (t.desc.format.row_bytes(width) as usize).next_multiple_of(256);
+        let block_rows = t.desc.format.block_rows(height) as usize;
+        let rows = (zeros.length() / pitch).max(1);
         for layer in 0..t.desc.layers.max(1) {
-            for y in (0..height).step_by(rows) {
+            for first in (0..block_rows).step_by(rows) {
+                let count = rows.min(block_rows - first);
+                let y = (first * bh as usize) as u32;
                 let rect = Rect {
                     x: 0,
                     y,
                     width,
-                    height: (height - y).min(rows as u32),
+                    height: (height - y).min((count * bh as usize) as u32),
                 };
                 ffi::TextureCopy {
                     buffer: zeros,

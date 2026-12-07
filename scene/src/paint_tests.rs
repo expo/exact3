@@ -8,7 +8,7 @@ struct Count<const REPEAT: bool> {
 }
 
 impl<const REPEAT: bool> Sink for Count<REPEAT> {
-    const TABLES: u32 = !0;
+    const TABLES: u64 = !0;
     fn read_colour(&mut self, read: impl Fn() -> ColorValue) -> ColorValue {
         if REPEAT {
             std::hint::black_box(read());

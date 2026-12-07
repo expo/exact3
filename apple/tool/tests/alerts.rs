@@ -354,7 +354,7 @@ struct NativeTarget { var target: ExactSceneTarget }
 final class Snapshot {
     let raw = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
     deinit { raw.deallocate() }
-    var header = ExactSceneHeader(session: 1, revision: 1, base: 0, schema: 1, generation: 2, whole: 1, tables: 0, roots: 0)
+    var header = ExactSceneHeader(session: 1, revision: 1, base: 0, tables: 0, schema: 1, generation: 2, whole: 1, roots: 0)
     var activeNodes: Set<UInt32> = [1, 2]
     var generations: [UInt32: UInt32] = [1: 1, 2: 1, 3: 1]
     var all: [UInt32] { Array(activeNodes).sorted() }

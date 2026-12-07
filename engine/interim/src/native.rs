@@ -441,7 +441,8 @@ impl<S: Answering> Interim<S> {
             | NativeEvent::TransformRelease
             | NativeEvent::DoubleTap
             | NativeEvent::LongPress
-            | NativeEvent::PanRelease => {
+            | NativeEvent::PanRelease
+            | NativeEvent::ReorderDrop => {
                 unreachable!("a captured input selects its reader before legacy dispatch")
             }
             NativeEvent::Activate => dispatch(exact_plan::EventKind::Press, Raw::Press),

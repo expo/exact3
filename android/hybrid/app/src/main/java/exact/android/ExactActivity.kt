@@ -264,7 +264,10 @@ class ExactActivity : Activity() {
                 owner.execute {
                     val h = sessionHandle
                     if (h != 0L) {
-                        Native.nativeEvent(h, rev, node, gen, wireKind, payload, nowMs())
+                        val ok = Native.nativeEvent(h, rev, node, gen, wireKind, payload, nowMs())
+                        if (wireKind == 17 && !ok) {
+                            runOnUiThread { canvasView.rejectReorderHold() }
+                        }
                         drainOwner()
                     }
                 }

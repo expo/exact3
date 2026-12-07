@@ -136,6 +136,7 @@ fn notes_assistant_ffi_streams_x3wd_chart_and_x3rs_islands_end_to_end() {
         forma_tokens: vec!["surface.primary".into()],
         components: vec![],
         server_actions: vec!["save_note".into()],
+        server_action_params: Default::default(),
     };
     let digest = manifest.envelope_digest();
 

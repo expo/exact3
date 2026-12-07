@@ -94,6 +94,10 @@ impl LeasedBackend for Store<'_> {
         let lease = self.file.try_lease()?;
         Ok(Lease { store: self, lease })
     }
+
+    fn try_flight(&self, name: &str) -> Result<exact_secrets::Flight, SecretError> {
+        self.file.try_flight(name)
+    }
 }
 
 #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android"))))]

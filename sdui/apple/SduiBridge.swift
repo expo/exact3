@@ -109,6 +109,18 @@ public final class ExactSduiSessionBridge {
     return exact_sdui_widget_set_number_cell(raw, arenaId, cellIndex, value)
   }
 
+  public func setWidgetBoolCell(arenaId: UInt32, cellIndex: UInt16, value: Bool) -> Int32 {
+    guard let raw else { return -1 }
+    return exact_sdui_widget_set_bool_cell(raw, arenaId, cellIndex, value)
+  }
+
+  public func setWidgetStringCell(arenaId: UInt32, cellIndex: UInt16, value: String) -> Int32 {
+    guard let raw else { return -1 }
+    return withUtf8Bytes(value) { ptr, count in
+      exact_sdui_widget_set_string_cell(raw, arenaId, cellIndex, ptr, count)
+    }
+  }
+
   public func pressWidgetNode(arenaId: UInt32, nodeIndex: UInt32, userGesture: Bool) -> Int32 {
     guard let raw else { return -1 }
     return exact_sdui_widget_press_node(raw, arenaId, nodeIndex, userGesture)
@@ -119,6 +131,14 @@ public final class ExactSduiSessionBridge {
     return frame.withUnsafeBytes { buf in
       let ptr = buf.bindMemory(to: UInt8.self).baseAddress
       return exact_sdui_deliver_x3rs_frame(raw, arenaId, streamId, ptr, frame.count)
+    }
+  }
+
+  public func deliverRemoteStream(arenaId: UInt32, streamId: UInt64, stream: Data) -> Int32 {
+    guard let raw else { return -1 }
+    return stream.withUnsafeBytes { buf in
+      let ptr = buf.bindMemory(to: UInt8.self).baseAddress
+      return exact_sdui_deliver_x3rs_stream(raw, arenaId, streamId, ptr, stream.count)
     }
   }
 
@@ -198,6 +218,20 @@ public final class ExactSduiSessionBridge {
     guard let raw else { return nil }
     return copyJsonBuffer { ptr, cap, outLen in
       exact_sdui_copy_projected_scene_json(raw, ptr, cap, outLen)
+    }
+  }
+
+  public func copyArenaProjectedSceneJson(arenaId: UInt32) -> Data? {
+    guard let raw else { return nil }
+    return copyJsonBuffer { ptr, cap, outLen in
+      exact_sdui_copy_arena_projected_scene_json(raw, arenaId, ptr, cap, outLen)
+    }
+  }
+
+  public func copyArenaProjectedSceneBin(arenaId: UInt32, sinceRevision: UInt32 = 0) -> Data? {
+    guard let raw else { return nil }
+    return copyJsonBuffer { ptr, cap, outLen in
+      exact_sdui_copy_arena_projected_scene_bin(raw, arenaId, sinceRevision, ptr, cap, outLen)
     }
   }
 

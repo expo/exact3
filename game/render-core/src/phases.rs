@@ -354,6 +354,65 @@ fn merge(
     Some(merged)
 }
 
+impl Renderer {
+    /// As [`Renderer::frame_scheduled`], also merging any producer-declared
+    /// depth passes (such as sun cascades) ahead of the first linear colour
+    /// pass while preserving each pass's explicit camera matrix.
+    ///
+    /// # Panics
+    /// As [`Renderer::frame_scheduled`]; and when a producer fits only a subset
+    /// of its declared depth passes or the first linear colour pass already
+    /// declares `reads` while depth passes are fitted.
+    pub fn frame_lit_scheduled(
+        &mut self,
+        sim: &Sim,
+        view: &View,
+        phase: f32,
+        target: PresentTarget,
+        passes: &[ScheduledPass],
+    ) -> Frame {
+        if !(0.0..=1.0).contains(&phase) {
+            crate::refusal::frame_phase(phase);
+        }
+        view.check_scene(
+            self.post.is_some_and(|(_, hooks)| hooks.filter.is_some()),
+            crate::refusal::lit_missing,
+        );
+        let _ = self.seat(sim, view);
+        let merged = if self.fault(RenderFault::ScheduledSkipsDepthMerge) {
+            None
+        } else {
+            merge(self, view, phase, passes)
+        };
+        let passes = merged.as_deref().unwrap_or(passes);
+        self.frame_scheduled(sim, view, phase, target, passes)
+    }
+
+    /// Returns the unjittered world-to-clip matrix for `view` at `phase`,
+    /// matching what [`Renderer::frame`] uses for `PassCamera::View`.
+    ///
+    /// # Panics
+    /// When the simulation presented or the view ran since the last sync, when
+    /// `phase` is outside `0..=1`, or when the view has no size or no camera.
+    pub fn view_matrix(&self, sim: &Sim, view: &View, phase: f32) -> [f32; 16] {
+        if !(0.0..=1.0).contains(&phase) {
+            crate::refusal::frame_phase(phase);
+        }
+        let (_, facts) = self.seat(sim, view);
+        *self.view_math(&facts, phase).matrix()
+    }
+
+    /// Returns the device [`exact_gpu_device::TextureView`] handle of a named
+    /// pass target created for `view` during a prior scheduled frame.
+    pub fn pass_target_view(
+        &self,
+        view: exact_game_core::ViewId,
+        name: &'static str,
+    ) -> Option<exact_gpu_device::Handle<exact_gpu_device::TextureView>> {
+        self.gpu.texture_view(view.0, name)
+    }
+}
+
 /// A pass as a frame draws it: the view, the pass's place in the schedule, its
 /// camera, the frame's phase and the generation drawn.
 pub(crate) type At<'a> = (u32, usize, &'a [f32; 16], f32, usize);

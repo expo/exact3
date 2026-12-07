@@ -784,6 +784,28 @@ impl Engine {
         Ok(())
     }
 
+    /// Snap an unheld property immediately to `value`, cancelling any active
+    /// running curve (even if `target` already equals `value`) without
+    /// mutating global stillness (`LLP 1215.004`).
+    pub fn snap(&mut self, node: u64, property: Property, value: Value) -> Result<(), EngineError> {
+        validate_value(property, value)?;
+        let key = (node, property);
+        if let Some(slot) = self.slots.get_mut(&key) {
+            if slot.owner().is_some() {
+                return Ok(());
+            }
+            slot.set_running(None);
+            slot.set_target(value);
+            slot.set_presented(value);
+            self.running.remove(&key);
+            self.pending.remove(&key);
+            self.played.remove(&key);
+            self.dirty.insert(key);
+            self.slots.compact(&key);
+        }
+        Ok(())
+    }
+
     /// Move the clock to `now` and sample every running transition there.
     /// Seeking is the only operation: the result depends on `now`, never on
     /// how many calls it took to get there.

@@ -75,6 +75,10 @@ public final class VectorChartView extends View {
     private RectF viewBox = new RectF(0f, 0f, 360f, 200f);
     private float scrubX = -1f;
     private ScrubListener scrubListener;
+    private LinearGradient cachedGradient;
+    private int cachedGradTop;
+    private int cachedGradBot;
+    private int cachedGradHeight;
 
     public VectorChartView(Context context) {
         super(context);
@@ -296,7 +300,13 @@ public final class VectorChartView extends View {
                 int alpha = Math.max(0, Math.min(255, Math.round(Color.alpha(node.fillArgb) * node.fillOpacity * node.opacity)));
                 int topColor = Color.argb(Math.max(alpha, 90), Color.red(node.fillArgb), Color.green(node.fillArgb), Color.blue(node.fillArgb));
                 int botColor = Color.argb(12, Color.red(node.fillArgb), Color.green(node.fillArgb), Color.blue(node.fillArgb));
-                fillPaint.setShader(new LinearGradient(0f, 0f, 0f, h, topColor, botColor, Shader.TileMode.CLAMP));
+                if (cachedGradient == null || cachedGradTop != topColor || cachedGradBot != botColor || cachedGradHeight != h) {
+                    cachedGradient = new LinearGradient(0f, 0f, 0f, h, topColor, botColor, Shader.TileMode.CLAMP);
+                    cachedGradTop = topColor;
+                    cachedGradBot = botColor;
+                    cachedGradHeight = h;
+                }
+                fillPaint.setShader(cachedGradient);
                 canvas.drawPath(scratchPath, fillPaint);
                 fillPaint.setShader(null);
             }

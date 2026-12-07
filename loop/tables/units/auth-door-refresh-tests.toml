@@ -1,0 +1,14 @@
+check = "cargo test -p exact-auth-door --test refresh"
+measured_ms = 2843
+budget_ms = 5700
+readings_ms = [2843, 2769, 2770, 2810, 2804]
+
+gate = true
+
+package = "exact-auth-door"
+
+paths = [
+  "contract/tests/fixtures/account",
+]
+
+reason = "The account link's refresh suite, whose bearer requests a 401 parks behind one refresh, runs as a bounded blocking unit beside auth-door-seeds-tests."

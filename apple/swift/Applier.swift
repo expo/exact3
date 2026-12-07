@@ -541,6 +541,8 @@ final class SessionView: UIView {
     #if ALERTS
       dialogues.resetRequests()
     #endif
+    // The open sign-in sheet ends while the session it answers still exists.
+    closeAuthHost(self)
     if let session { exact_session_free(session) }
     session = nil
     closeDeliveryHost(self)
@@ -587,3 +589,8 @@ private func loadDeliveryPlan<T: UIView>(_: T) -> Data? { nil }
 
 @inline(__always)
 private func closeDeliveryHost<T: UIView>(_: T) {}
+
+// The sign-in host's close for an app that does not sign in; an app that does gets the
+// non-generic hook in `Links.swift`, which ends the view's open sheet.
+@inline(__always)
+private func closeAuthHost<T: UIView>(_: T) {}

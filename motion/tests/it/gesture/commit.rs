@@ -39,7 +39,7 @@ fn seed_all(engine: &mut Engine, node: u64, height: Option<f64>) {
 fn commits(evs: &[GestureProgramEvent]) -> Vec<GestureCommit> {
     evs.iter()
         .filter_map(|e| match e {
-            GestureProgramEvent::Commit(c) => Some(*c),
+            GestureProgramEvent::Commit(c) => Some(c.clone()),
             _ => None,
         })
         .collect()
@@ -212,9 +212,9 @@ fn seeded_gesture_commit_projection_and_cancel_refusal() {
     let dc = commits(&detent_end);
     assert_eq!(dc.len(), 1);
     assert_eq!(dc[0].wire_id(), COMMIT_WIRE_DETENT_RELEASE);
-    match dc[0].kind {
+    match &dc[0].kind {
         GestureCommitKind::DetentRelease { target, velocity } => {
-            assert!((target - (-240.0)).abs() < 1e-6, "target={target}");
+            assert!((*target - (-240.0)).abs() < 1e-6, "target={target}");
             assert!(velocity.is_finite());
         }
         other => panic!("expected DetentRelease, got {other:?}"),
@@ -301,7 +301,7 @@ fn seeded_gesture_commit_projection_and_cancel_refusal() {
         "photo-transform must coalesce Translate+Scale into exactly ONE commit"
     );
     assert_eq!(tc[0].wire_id(), COMMIT_WIRE_TRANSFORM_RELEASE);
-    match tc[0].kind {
+    match &tc[0].kind {
         GestureCommitKind::TransformRelease {
             x,
             y,
@@ -311,14 +311,14 @@ fn seeded_gesture_commit_projection_and_cancel_refusal() {
             vscale,
         } => {
             assert!(x.is_finite() && y.is_finite());
-            assert!(scale > 1.2 && scale <= 3.0, "scale={scale}");
+            assert!(*scale > 1.2 && *scale <= 3.0, "scale={scale}");
             assert!(vx.is_finite() && vy.is_finite() && vscale.is_finite());
             let parts: Vec<f64> = tc[0]
                 .format_payload()
                 .split(',')
                 .map(|p| p.parse().unwrap())
                 .collect();
-            assert_eq!(parts, vec![x, y, scale, vx, vy, vscale]);
+            assert_eq!(parts, vec![*x, *y, *scale, *vx, *vy, *vscale]);
         }
         other => panic!("expected TransformRelease, got {other:?}"),
     }

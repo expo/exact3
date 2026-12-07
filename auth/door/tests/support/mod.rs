@@ -10,9 +10,9 @@ mod file;
 pub use file::FileStore;
 
 use exact_auth_door::{AccountDoor, AccountEngine, DoorConfig, DoorWork, SharedStore};
-use exact_auth_door::{Outgoing, Phase, Product, SignInStep};
+use exact_auth_door::{Outgoing, Phase, Product, RefreshWork, SignInStep};
 use exact_auth_oauth::{AuthConfig, AuthError, LoopbackHttpTransport, TokenResponse};
-use exact_auth_oauth::{AuthSessionController, TokenTransport};
+use exact_auth_oauth::{AuthSessionController, Refreshed, TokenTransport};
 use exact_auth_test_idp::{IdpConfig, TestIdp};
 use exact_engine_api::{Acknowledgement, Answered, Call, Calls as _, Engine as _, Event};
 use exact_engine_api::{CallFailure, CallFailureKind, FailureKind, Metrics, Platform, Question};
@@ -116,6 +116,8 @@ pub struct Hooked {
     busy: AtomicUsize,
     fail: Mutex<Option<(&'static str, Fail)>>,
     unconfirmed: AtomicBool,
+    /// Every flight is granted, as a store that keeps none would.
+    pub flightless: AtomicBool,
 }
 
 /// A test's hook into the store, run once: an error fails the read or lease it runs in.
@@ -140,6 +142,7 @@ impl Hooked {
             busy: AtomicUsize::new(0),
             fail: Mutex::default(),
             unconfirmed: AtomicBool::new(false),
+            flightless: AtomicBool::new(false),
         }
     }
 
@@ -237,6 +240,13 @@ impl LeasedBackend for Hooked {
         let inner = self.inner.try_lease()?;
         Ok(HookedLease { inner, store: self })
     }
+
+    fn try_flight(&self, name: &str) -> Result<exact_secrets::Flight, SecretError> {
+        match self.flightless.load(Ordering::SeqCst) {
+            true => Ok(exact_secrets::Flight::new(())),
+            false => self.inner.try_flight(name),
+        }
+    }
 }
 
 /// A lease of a [`Hooked`] store, which fails a credential write when asked to.
@@ -318,6 +328,22 @@ impl World {
         let first = idp(0);
         let port = port_of(first.issuer());
         let envelope = envelope(port, &edit, grants);
+        Self::at(port, Some(first), envelope)
+    }
+
+    /// A world whose provider's access tokens last `access_ttl`.
+    pub fn lasting(access_ttl: Duration) -> Self {
+        let first = TestIdp::listen(
+            0,
+            IdpConfig {
+                allowed_callback_schemes: vec!["com.exact.notebook".into()],
+                access_ttl: Some(access_ttl),
+                ..IdpConfig::default()
+            },
+        )
+        .unwrap();
+        let port = port_of(first.issuer());
+        let envelope = envelope(port, &|source| source, None);
         Self::at(port, Some(first), envelope)
     }
 
@@ -407,6 +433,10 @@ impl World {
             sent: Vec::new(),
             held: Vec::new(),
             hold: false,
+            refresh_held: Vec::new(),
+            hold_refresh: false,
+            refreshed: 0,
+            results: Vec::new(),
         }
     }
 
@@ -713,6 +743,12 @@ pub struct Host<'a> {
     /// Work held instead of dispatched while `hold` is set.
     pub held: Vec<DoorWork>,
     pub hold: bool,
+    /// Refresh steps held instead of run while `hold_refresh` is set.
+    pub refresh_held: Vec<RefreshWork>,
+    pub hold_refresh: bool,
+    /// How many refresh steps the host ran, and what each did.
+    pub refreshed: usize,
+    pub results: Vec<Result<Refreshed, AuthError>>,
 }
 
 impl Host<'_> {
@@ -732,10 +768,11 @@ impl Host<'_> {
             self.door.pump();
             self.present();
             let stepped = self.run_sign_in();
+            let refreshing = self.run_refresh();
             let work = self.door.take_work();
             let calls = self.door.take_calls();
             assert!(calls.is_empty(), "the fixture has no app calls");
-            let idle = work.is_empty() && !stepped;
+            let idle = work.is_empty() && !stepped && !refreshing;
             for work in work {
                 if self.hold {
                     self.held.push(work);
@@ -812,6 +849,40 @@ impl Host<'_> {
             }
         }
         any
+    }
+
+    /// Run the door's refresh steps as a host does off its pumping thread, or hold them while
+    /// `hold_refresh` is set. Whether there were any.
+    pub fn run_refresh(&mut self) -> bool {
+        let steps = self.door.take_refresh();
+        let any = !steps.is_empty();
+        for step in steps {
+            if self.hold_refresh {
+                self.refresh_held.push(step);
+                continue;
+            }
+            self.refreshed += 1;
+            let done = step.refresh_with(&LoopbackHttpTransport);
+            self.results.push(done.result());
+            self.door.refreshed(step.ticket(), done);
+        }
+        any
+    }
+
+    /// Dispatch every one of `works` before any answer is delivered, as concurrent requests
+    /// leave, then deliver each answer: the verdicts, in order.
+    pub fn dispatch_all(&mut self, works: &[DoorWork]) -> Vec<Result<Verdict, Verdict>> {
+        let sent = &mut self.sent;
+        let pending: Vec<_> = works
+            .iter()
+            .map(|work| self.door.dispatch(work, |out| send(sent, out)))
+            .collect();
+        let replies: Vec<_> = pending.into_iter().map(|p| p.map(Pending::reply)).collect();
+        works
+            .iter()
+            .zip(replies)
+            .map(|(work, reply)| reply.map(|reply| self.door.deliver(work.capability(), reply)))
+            .collect()
     }
 
     fn present(&mut self) {

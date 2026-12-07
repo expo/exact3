@@ -27,6 +27,9 @@ pub enum AuthError {
     InvalidTokenResponse,
     ExpiredToken,
     GenerationExhausted,
+    NoRefreshToken,
+    /// The provider refused the grant itself, with an OAuth `invalid_grant` answer.
+    InvalidGrant,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -65,6 +68,8 @@ impl AuthError {
             Self::InvalidTokenResponse => ("invalid_token_response", "Configure the token endpoint to return a bearer credential and its account identity.", false),
             Self::ExpiredToken => ("expired_token", "Sign in again to obtain an unexpired credential.", true),
             Self::GenerationExhausted => ("generation_exhausted", "Reopen the auth session.", false),
+            Self::NoRefreshToken => ("no_refresh_token", "Sign in again: this login keeps no refresh token.", false),
+            Self::InvalidGrant => ("invalid_grant", "Sign in again: the provider refused the grant.", false),
         }
     }
 }

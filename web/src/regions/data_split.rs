@@ -184,7 +184,10 @@ pub(crate) fn split(
         let route = plan.str(plan.routes[index].name);
         let activation =
             std::str::from_utf8(&files[file][range.clone()]).map_err(|e| e.to_string())?;
-        let module = route_module(activation, census)?;
+        let mut module = route_module(activation, census)?;
+        if crate::sdui::publish::plan_uses_sdui(plan) {
+            module = crate::sdui::publish::rewrite_dynamic_styles_to_cssom(&module);
+        }
         let (shared, agrees) = routes.entry(route).or_insert((None, true));
         *agrees &= shared.as_ref().is_none_or(|first| *first == module);
         shared.get_or_insert(module);

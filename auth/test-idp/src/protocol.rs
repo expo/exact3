@@ -31,6 +31,7 @@ struct Code {
 struct Log {
     authorize_count: u64,
     token_count: u64,
+    refresh_count: u64,
     me_count: u64,
     last_error: Option<&'static str>,
 }
@@ -47,6 +48,7 @@ pub struct Provider {
     expires: BTreeSet<(Instant, Grant)>,
     log: Log,
     code_ttl: Duration,
+    access_ttl: Duration,
     #[cfg(test)]
     inspected: usize,
     #[cfg(test)]
@@ -70,6 +72,7 @@ impl Provider {
             default_account,
             allowed_callback_schemes: config.allowed_callback_schemes,
             code_ttl: config.code_ttl.unwrap_or(Duration::from_secs(60)),
+            access_ttl: config.access_ttl.unwrap_or(Duration::from_secs(3600)),
             ..Self::default()
         })
     }
@@ -85,6 +88,7 @@ impl Provider {
                 self.log.me_count += 1;
                 let access = request.bearer.and_then(|token| self.access.get(&token));
                 access
+                    .filter(|_| !faults.reject_bearer)
                     .filter(|(_, expires)| Instant::now() < *expires)
                     .map(|(subject, _)| Response::json("200 OK", json!({"subject":subject})))
                     .unwrap_or_else(|| self.error("401 Unauthorized", "invalid_token"))
@@ -92,6 +96,20 @@ impl Provider {
             ("GET", "/fixture/log") => Response::json("200 OK", &self.log),
             _ => self.error("404 Not Found", "not_found"),
         }
+    }
+
+    pub fn refreshes(&self) -> u64 {
+        self.log.refresh_count
+    }
+
+    /// Every access token issued so far is refused from now on.
+    pub fn expire_access(&mut self) {
+        self.access.clear();
+    }
+
+    /// Every refresh token issued so far is an invalid grant from now on.
+    pub fn revoke_refresh(&mut self) {
+        self.refresh.clear();
     }
 
     fn prune(&mut self, now: Instant) {
@@ -204,6 +222,19 @@ impl Provider {
             return self.error("400 Bad Request", "invalid_request");
         };
         let grant = value(&params, "grant_type");
+        if grant == "refresh_token" {
+            self.log.refresh_count += 1;
+        }
+        match faults.token_status {
+            Some(status) if status.starts_with("302") => {
+                return Response::Redirect(format!("{}/oauth/moved", self.issuer));
+            }
+            Some(status) => match faults.token_body {
+                Some(body) => return Response::Content(status, "application/json", body.into()),
+                None => return self.error(status, "invalid_grant"),
+            },
+            None => {}
+        }
         let Some((client, subject)) = (match grant {
             "authorization_code" => self.redeem(&params),
             "refresh_token" => self
@@ -225,7 +256,10 @@ impl Provider {
         let (Ok(access), Ok(refresh)) = (opaque(), opaque()) else {
             return self.error("500 Internal Server Error", "server_error");
         };
-        let expires = if faults.expired_token { 0 } else { 3600 };
+        let expires = match faults.expired_token {
+            true => 0,
+            false => self.access_ttl.as_secs(),
+        };
         if grant == "refresh_token" {
             self.refresh.remove(value(&params, "refresh_token"));
         }
@@ -272,6 +306,14 @@ impl Provider {
             && URL_SAFE_NO_PAD.encode(Sha256::digest(verifier)) == code.challenge)
             .then_some((code.client, code.subject))
     }
+}
+
+/// Whether `request` asks the token endpoint for a `refresh_token` grant.
+pub fn is_refresh(request: &Request) -> bool {
+    let grant = request.form.as_deref().and_then(fields);
+    request.method == "POST"
+        && request.target.split('?').next() == Some("/oauth/token")
+        && grant.is_some_and(|fields| value(&fields, "grant_type") == "refresh_token")
 }
 
 fn redirect_url(raw: &str, native_schemes: &[String]) -> Option<Url> {
@@ -470,4 +512,53 @@ fn seeded_expired_code_redemption_leaves_the_ninth_grant_for_maintenance() {
     provider.respond(request("/oauth/token", None), FaultConfig::default());
     assert!(provider.codes.is_empty());
     assert!(provider.expires.is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn a_token_status_fault_answers_its_status_and_spends_nothing() {
+    let mut provider = Provider::default();
+    provider
+        .refresh
+        .insert("fixture".into(), ("client".into(), "alice".into()));
+    let mut grant = |status| {
+        let faults = FaultConfig {
+            token_status: status,
+            ..FaultConfig::default()
+        };
+        let form = b"grant_type=refresh_token&refresh_token=fixture".to_vec();
+        provider.token(Some(form), faults)
+    };
+    let refusal = r#"{"error":"invalid_grant"}"#;
+    for status in [
+        "408 Request Timeout",
+        "404 Not Found",
+        "503 Service Unavailable",
+    ] {
+        let answered = grant(Some(status));
+        assert!(
+            matches!(answered, Response::Content(s, _, body) if s == status && body == refusal)
+        );
+    }
+    assert!(
+        matches!(grant(Some("302 Found")), Response::Redirect(to) if to.ends_with("/oauth/moved"))
+    );
+    // The refresh token was never spent: the same grant is answered once the fault clears.
+    assert!(matches!(grant(None), Response::Content("200 OK", ..)));
+    assert!(matches!(
+        grant(None),
+        Response::Content("400 Bad Request", ..)
+    ));
+    // A chosen body is answered as it is, under the chosen status.
+    let faults = FaultConfig {
+        token_status: Some("400 Bad Request"),
+        token_body: Some(r#"["invalid_grant"]"#),
+        ..FaultConfig::default()
+    };
+    let form = b"grant_type=refresh_token&refresh_token=fixture".to_vec();
+    let answered = provider.token(Some(form), faults);
+    assert!(
+        matches!(answered, Response::Content("400 Bad Request", _, body)
+        if body == r#"["invalid_grant"]"#)
+    );
 }

@@ -4,7 +4,7 @@ use super::{
     FileIdentity, LoggedFileBackend,
 };
 use crate::{
-    check_name, lock_store, wait_for_lease, CredentialLease, LeasedBackend, SecretError,
+    check_name, lock_store, wait_for_lease, CredentialLease, Flight, LeasedBackend, SecretError,
     TypedBackend, LEASE_WAIT,
 };
 use std::cell::Cell;
@@ -20,6 +20,9 @@ const OAUTH_DIR: &str = ".oauth~";
 const LEASE_FILE: &str = ".lease~";
 const LEASE_STAGE: &str = ".lease-next~";
 const STAGING_FILE: &str = ".staging~";
+/// A flight's lock file, in the store's root beside the credential directory: no secret's
+/// name holds a `~`.
+const FLIGHT_FILE: [&str; 2] = [".flight-", "~"];
 
 /// Opt-in file store for OAuth credentials. Clones share exclusion and the directory pin.
 #[derive(Clone)]
@@ -237,6 +240,24 @@ impl LeasedBackend for OAuthFileStore {
 
     fn try_lease(&self) -> Result<impl CredentialLease + '_, SecretError> {
         self.lease_until(Instant::now(), lock_file, Directory::open, File::sync_all)
+    }
+
+    /// An exclusive lock on the flight's own file, taken once: the platform lets it go with
+    /// the file, or with its process. The file stays, so every holder locks one file.
+    fn try_flight(&self, name: &str) -> Result<Flight, SecretError> {
+        check_name(name)?;
+        let [prefix, suffix] = FLIGHT_FILE;
+        let path = self.backend.dir.join(format!("{prefix}{name}{suffix}"));
+        let mut options = File::options();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        let file = options.open(path)?;
+        lock_file(&file, Instant::now())?;
+        Ok(Flight::new(file))
     }
 }
 

@@ -399,6 +399,25 @@ impl Collection {
         self.settle_drop_anchors(None);
     }
 
+    /// Records a scroll-anchor exclusion for a native `ReorderDrop` (`LLP 1215.004`).
+    pub(crate) fn remember_native_drop(
+        &mut self,
+        list: NodeKey,
+        source: String,
+        before: Option<String>,
+        now_ms: f64,
+    ) {
+        let drop = PendingDrop {
+            token: ReorderToken { list, serial: 0 },
+            source,
+            before,
+            deadline_ms: now_ms + HOLD_MS,
+        };
+        self.expire_drop_anchors(now_ms);
+        self.pending_drops.push(drop);
+        self.settle_drop_anchors(None);
+    }
+
     pub(crate) fn cancel_drop_anchor(&mut self, token: ReorderToken) {
         if !self
             .preview

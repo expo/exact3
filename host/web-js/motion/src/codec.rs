@@ -173,18 +173,19 @@ pub fn encode_program_events(events: &[GestureProgramEvent], out: &mut Vec<f64>)
                 out.extend_from_slice(&[TAG_HAPTIC, cue.node as f64, haptic_kind_to_f64(cue.kind)]);
             }
             GestureProgramEvent::Commit(commit) => {
-                let (v0, v1, v2, v3, v4, v5) = match commit.kind {
+                let (v0, v1, v2, v3, v4, v5) = match &commit.kind {
                     GestureCommitKind::SwipeRight
                     | GestureCommitKind::SwipeLeft
                     | GestureCommitKind::DoubleTap
-                    | GestureCommitKind::LongPress => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+                    | GestureCommitKind::LongPress
+                    | GestureCommitKind::ReorderDrop(_) => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
                     GestureCommitKind::DetentRelease { target, velocity } => {
-                        (target, velocity, 0.0, 0.0, 0.0, 0.0)
+                        (*target, *velocity, 0.0, 0.0, 0.0, 0.0)
                     }
                     GestureCommitKind::HeightRelease { height, velocity } => {
-                        (height, velocity, 0.0, 0.0, 0.0, 0.0)
+                        (*height, *velocity, 0.0, 0.0, 0.0, 0.0)
                     }
-                    GestureCommitKind::PanRelease { vx, vy } => (vx, vy, 0.0, 0.0, 0.0, 0.0),
+                    GestureCommitKind::PanRelease { vx, vy } => (*vx, *vy, 0.0, 0.0, 0.0, 0.0),
                     GestureCommitKind::TransformRelease {
                         x,
                         y,
@@ -192,7 +193,7 @@ pub fn encode_program_events(events: &[GestureProgramEvent], out: &mut Vec<f64>)
                         vx,
                         vy,
                         vscale,
-                    } => (x, y, scale, vx, vy, vscale),
+                    } => (*x, *y, *scale, *vx, *vy, *vscale),
                 };
                 out.extend_from_slice(&[
                     TAG_COMMIT,

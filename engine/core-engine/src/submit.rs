@@ -233,6 +233,15 @@ where
                         | exact_scene::NativeEvent::Activate
                         | exact_scene::NativeEvent::Close
                         | exact_scene::NativeEvent::RequestClose
+                        | exact_scene::NativeEvent::SwipeRight
+                        | exact_scene::NativeEvent::SwipeLeft
+                        | exact_scene::NativeEvent::DetentRelease
+                        | exact_scene::NativeEvent::HeightRelease
+                        | exact_scene::NativeEvent::TransformRelease
+                        | exact_scene::NativeEvent::DoubleTap
+                        | exact_scene::NativeEvent::LongPress
+                        | exact_scene::NativeEvent::PanRelease
+                        | exact_scene::NativeEvent::ReorderDrop
                 ) || field_event(kind);
                 if revision != target.revision
                     || generation != target.generation

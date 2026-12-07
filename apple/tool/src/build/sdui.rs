@@ -12,6 +12,10 @@ pub(super) fn swift_source(root: &Path) -> PathBuf {
     root.join("sdui/apple/SduiBridge.swift")
 }
 
+pub(super) fn tree_view_swift_source(root: &Path) -> PathBuf {
+    root.join("sdui/apple/ExactSduiTreeView.swift")
+}
+
 /// Builds `libexact_sdui_host.a` for the requested Apple target triple into an
 /// isolated target directory under `out_dir` (never touching shared `target/`).
 pub(super) fn build_archive(root: &Path, target: &str, out_dir: &Path) -> Result<PathBuf> {
@@ -61,6 +65,7 @@ pub(super) fn attach(root: &Path, enabled: bool, bridge: &mut String, sources: &
     if enabled {
         *bridge += &bridge_include(root);
         sources.push(swift_source(root));
+        sources.push(tree_view_swift_source(root));
     }
 }
 
@@ -124,5 +129,6 @@ mod tests {
         assert!(include_line.contains("sdui/include/exact_sdui.h"));
         assert!(root().join("sdui/include/exact_sdui.h").is_file());
         assert!(swift_source(&root()).is_file());
+        assert!(tree_view_swift_source(&root()).is_file());
     }
 }

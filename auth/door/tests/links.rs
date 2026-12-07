@@ -5,11 +5,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-const ACCOUNT: [&str; 3] = ["exact-auth-door", "exact-auth-oauth", "exact-secrets"];
+const ACCOUNT: [&str; 4] = [
+    "exact-apple-auth",
+    "exact-auth-door",
+    "exact-auth-oauth",
+    "exact-secrets",
+];
 
 /// The crates every other plan's hosts link: the runner, the engines, the origin start, the
-/// session and its hosts.
-const HOSTS: [&str; 10] = [
+/// session and its hosts, the Apple session and its opt-in delivery unit among them.
+const HOSTS: [&str; 12] = [
     "runner",
     "engine/calls",
     "engine/interim",
@@ -20,6 +25,8 @@ const HOSTS: [&str; 10] = [
     "session/web",
     "session/ios",
     "apple/origin",
+    "apple",
+    "apple/delivery",
 ];
 
 fn root() -> PathBuf {
@@ -105,5 +112,29 @@ fn seeded_a_host_that_links_the_account_link_is_seen() {
     let seeded = tempfile::tempdir().unwrap();
     std::fs::write(seeded.path().join("Cargo.toml"), text).unwrap();
     assert!(account_code(&calls).is_empty());
-    assert_eq!(account_code(seeded.path()), ACCOUNT);
+    assert_eq!(account_code(seeded.path()), ACCOUNT[1..]);
+}
+
+#[test]
+fn seeded_an_apple_session_that_links_the_sign_in_unit_is_seen() {
+    let session = root().join("apple");
+    let text = std::fs::read_to_string(session.join("Cargo.toml")).unwrap();
+    let unit = root().join("apple/auth");
+    let text = text
+        .replace("path = \"", &format!("path = \"{}/", session.display()))
+        .replace(
+            "[dependencies]\n",
+            &format!(
+                "[dependencies]\nexact-apple-auth = {{ path = \"{}\" }}\n",
+                unit.display()
+            ),
+        );
+    let seeded = tempfile::tempdir().unwrap();
+    std::fs::write(seeded.path().join("Cargo.toml"), text).unwrap();
+    assert!(account_code(&session).is_empty());
+    let linked = account_code(seeded.path());
+    assert_eq!(
+        linked,
+        ["exact-apple-auth", "exact-auth-oauth", "exact-secrets"]
+    );
 }

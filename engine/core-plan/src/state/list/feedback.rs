@@ -35,6 +35,40 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         window(self.state.as_ref(), id).map(|(list, _)| list)
     }
 
+    /// Returns whether `ident` (e.g. `"s:card-1"`) exists in the list's full logical index.
+    pub fn list_reorder_has_key(&self, id: SlotId, ident: &str) -> bool {
+        self.list(id)
+            .is_some_and(|l| l.index.borrow().position(ident).is_some())
+    }
+
+    /// Returns the immediate logical successor identity of `ident` in the list, if `ident` exists.
+    pub fn list_reorder_next_key(&self, id: SlotId, ident: &str) -> Option<Option<String>> {
+        let list = self.list(id)?;
+        let idx = list.index.borrow();
+        let pos = idx.position(ident)?;
+        Some(idx.key(pos + 1).map(str::to_owned))
+    }
+
+    /// Records a pending native reorder drop so `List::replace` holds the viewport anchor cleanly.
+    pub fn list_remember_reorder_drop(
+        &mut self,
+        id: SlotId,
+        source_ident: String,
+        before_ident: Option<String>,
+    ) {
+        if const { SELECT & crate::WINDOWS == 0 } {
+            return;
+        }
+        if let Some((list, _)) = self.window_mut(id) {
+            list.pending_reorder_drop = Some((source_ident, before_ident));
+        }
+    }
+
+    /// Returns the total logical row count of a virtualized list (`LLP 1215.004`).
+    pub fn list_total_count(&self, id: SlotId) -> Option<usize> {
+        self.list(id).map(List::len)
+    }
+
     fn window_mut(&mut self, id: SlotId) -> Option<(&mut List, &mut Instances<Value>)> {
         let region = self.state.as_mut()?.region.as_mut()?;
         if let Some(payload) = region.program.downcast_mut::<forest::Payload>() {

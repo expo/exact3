@@ -155,7 +155,7 @@ impl Stored {
     }
 }
 
-#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Login {
     v: u8,
@@ -168,6 +168,13 @@ struct Login {
     client_id: Option<String>,
     expires_at: Option<Deadline>,
     refresh_hash: Option<String>,
+    /// How many refreshes this login committed. A refresh keeps the login's revision.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    turn: u64,
+}
+
+fn is_zero(turn: &u64) -> bool {
+    *turn == 0
 }
 
 impl Login {
@@ -225,6 +232,8 @@ pub struct AuthSessionController<'a, B: LeasedBackend, T: TokenTransport> {
     recovery: Option<Stored>,
     load_error: Option<AuthError>,
     fence: Option<Fence>,
+    /// A refresh's answer the store would not take, committed by the next refresh.
+    unsettled: Option<RefreshCompletion>,
     #[cfg(test)]
     test_clock: Option<&'a (dyn Fn() -> Duration + Sync)>,
 }
@@ -243,6 +252,7 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
             recovery: None,
             load_error: None,
             fence: None,
+            unsettled: None,
             #[cfg(test)]
             test_clock: None,
         })
@@ -296,7 +306,8 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
     fn restore(&mut self, lease: &impl CredentialLease) -> Result<(), AuthError> {
         lease.confirm_durability()?;
         let stored = read_record(lease)?;
-        let changed = self.stored != stored;
+        // A refresh rewrites the record under the same login: no change of login.
+        let changed = self.stored != stored && !refreshed(self.stored.as_ref(), stored.as_ref());
         let had_login = self.stored.as_ref().and_then(Stored::login).is_some();
         let login = stored.as_ref().and_then(Stored::login);
         let revision = stored.as_ref().map_or(0, Stored::revision);
@@ -388,7 +399,8 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
     }
 
     /// The persisted revision of the committed record as this controller last read or wrote
-    /// it: it rises at every write of the login, whichever handle or process writes it.
+    /// it: a sign-in or a sign-out raises it, whichever handle or process writes it, and a
+    /// refresh keeps it.
     pub fn committed(&self) -> u64 {
         self.revision()
     }
@@ -601,6 +613,9 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
         let TokenResponse(tokens, received) =
             self.transport.exchange(&self.endpoints.token, &form)?;
         let started_at = received.map_or(started_at, Ok);
+        if tokens.expires_in == Some(0) {
+            return Err(AuthError::ExpiredToken);
+        }
         let expires_at = tokens
             .expires_in
             .map(|seconds| {
@@ -651,6 +666,7 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
             subject: tokens.subject.clone(),
             client_id: Some(self.config.client_id.clone()),
             refresh_hash: tokens.refresh_token.as_deref().map(token_hash),
+            turn: 0,
         };
         let [access_key, refresh_key] = slot_keys(&login.access_secret, login.slot);
         let inactive_access = lease.read_credential(&access_key)?;
@@ -848,7 +864,8 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
         if let Some(login) = stored.as_ref().and_then(Stored::login) {
             self.check_binding(login)?;
         }
-        if stored.as_ref() != self.recovery.as_ref().or(self.stored.as_ref()) {
+        let known = self.recovery.as_ref().or(self.stored.as_ref());
+        if stored.as_ref() != known && !refreshed(known, stored.as_ref()) {
             return Err(AuthError::StaleGeneration);
         }
         let rev = match attempted {
@@ -930,6 +947,17 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether `next` is `previous` refreshed: the same login, under the same revision.
+fn refreshed(previous: Option<&Stored>, next: Option<&Stored>) -> bool {
+    match (
+        previous.and_then(Stored::login),
+        next.and_then(Stored::login),
+    ) {
+        (Some(previous), Some(next)) => refresh::same_login(previous, next),
+        _ => false,
     }
 }
 
@@ -1071,6 +1099,10 @@ fn callback_code(
 fn next_generation(current: u64) -> Result<u64, AuthError> {
     current.checked_add(1).ok_or(AuthError::GenerationExhausted)
 }
+
+#[path = "refresh.rs"]
+mod refresh;
+pub use refresh::{Commit, Prepared, Refresh, RefreshCompletion, RefreshRequest, Refreshed};
 
 #[cfg(test)]
 #[path = "tests.rs"]

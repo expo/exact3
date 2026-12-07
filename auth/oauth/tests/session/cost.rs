@@ -57,6 +57,10 @@ impl LeasedBackend for CostStore {
             lease: self.memory.try_lease()?,
         })
     }
+
+    fn try_flight(&self, name: &str) -> Result<exact_secrets::Flight, SecretError> {
+        self.memory.try_flight(name)
+    }
 }
 
 struct CostLease<'a, L> {

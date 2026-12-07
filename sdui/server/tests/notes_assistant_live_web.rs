@@ -119,6 +119,7 @@ fn hello_build_emits_zero_sdui_bytes_and_notes_assistant_runs_live_in_chromium()
         forma_tokens: vec!["surface.primary".into()],
         components: vec![],
         server_actions: vec!["save_note".into()],
+        server_action_params: Default::default(),
     };
     let digest = manifest.envelope_digest();
 

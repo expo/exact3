@@ -5,10 +5,14 @@
 //! compose screens from `.contract` `ComponentDef` signatures, Forma tokens, and Server Actions,
 //! negotiating capabilities via `envelope_digest` (`Accept-Exact-Envelope`).
 
+use crate::template::NamedSlotMap;
+use exact_kernel::NodeType;
+use exact_plan::{Plan, TypeKind, TypesId};
 use exact_sdui_wire::{
     compute_skeleton_id, encode_frame, FormulaExpr, Frame, NodeAction, NodeAttr, NodeKind, Profile,
-    ScalarValue, WireNode,
+    ScalarValue, WireNode, ALIGN_NAMES, EMPHASIS_NAMES, SPACING_NAMES, SURFACE_NAMES, TONE_NAMES,
 };
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Signature of a pre-compiled `.contract` Client `ComponentDef` island.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,16 +23,102 @@ pub struct ComponentSignature {
     pub schema_hash: u64,
 }
 
-/// Client capability manifest hashed into `envelope_digest` (`LLP 1210.000` D1.4).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Client capability manifest hashed into `envelope_digest` (`LLP 1210.000` D1.4, `LLP 1219.000` D3).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EnvelopeManifest {
     pub linked_primitives: Vec<String>,
     pub forma_tokens: Vec<String>,
     pub components: Vec<ComponentSignature>,
     pub server_actions: Vec<String>,
+    pub server_action_params: BTreeMap<String, Vec<(String, String)>>,
 }
 
 impl EnvelopeManifest {
+    /// Derive a deterministic `EnvelopeManifest` directly from a compiled `.contract` `Plan` (`P15`).
+    pub fn from_plan(plan: &Plan) -> Self {
+        let mut prim_set = BTreeSet::new();
+        for node in plan.nodes.iter() {
+            if let Some(nt) = NodeType::from_wire(node.node_type) {
+                prim_set.insert(nt.name().to_ascii_lowercase());
+            }
+        }
+        let linked_primitives: Vec<String> = prim_set.into_iter().collect();
+
+        let mut token_set = BTreeSet::new();
+        for entry in plan.theme.iter() {
+            let name = plan.str(entry.name);
+            if !name.is_empty() {
+                token_set.insert(name.to_owned());
+            }
+        }
+        let forma_tokens: Vec<String> = token_set.into_iter().collect();
+
+        let mut components = Vec::with_capacity(plan.component_defs.len());
+        for def in plan.component_defs.iter() {
+            let name = plan.str(def.name).to_owned();
+            let prefix = format!("{name}::");
+            let mut props = Vec::new();
+            for prop_id in def.props.iter() {
+                let drv = plan.derive(prop_id);
+                let raw_name = plan.str(drv.name);
+                let pname = raw_name
+                    .strip_prefix(&prefix)
+                    .unwrap_or(raw_name)
+                    .to_owned();
+                let pty = plan_type_name(plan, drv.ty);
+                props.push((pname, pty));
+            }
+            let mut hash_buf = Vec::new();
+            hash_buf.extend_from_slice(b"COMP:");
+            hash_buf.extend_from_slice(name.as_bytes());
+            hash_buf.push(0);
+            for (pn, pt) in &props {
+                hash_buf.extend_from_slice(pn.as_bytes());
+                hash_buf.push(b':');
+                hash_buf.extend_from_slice(pt.as_bytes());
+                hash_buf.push(b';');
+            }
+            let schema_hash = compute_skeleton_id(&hash_buf);
+            components.push(ComponentSignature {
+                name,
+                props,
+                slots: Vec::new(),
+                schema_hash,
+            });
+        }
+        components.sort_by(|a, b| a.name.cmp(&b.name));
+
+        let mut action_set = BTreeSet::new();
+        let mut server_action_params = BTreeMap::new();
+        for action in plan.actions.iter() {
+            let name = plan.str(action.name).to_owned();
+            if name.is_empty() {
+                continue;
+            }
+            action_set.insert(name.clone());
+            let mut params = Vec::new();
+            for param_id in action.params.iter() {
+                let param = plan.param(param_id);
+                params.push((
+                    plan.str(param.name).to_owned(),
+                    plan_type_name(plan, param.ty),
+                ));
+            }
+            if !params.is_empty() {
+                server_action_params.insert(name, params);
+            }
+        }
+        let server_actions: Vec<String> = action_set.into_iter().collect();
+
+        Self {
+            linked_primitives,
+            forma_tokens,
+            components,
+            server_actions,
+            server_action_params,
+        }
+    }
+
     /// Deterministic 64-bit capability envelope digest sent via `Accept-Exact-Envelope`.
     pub fn envelope_digest(&self) -> u64 {
         let mut buf = Vec::new();
@@ -63,12 +153,30 @@ impl EnvelopeManifest {
             buf.extend_from_slice(a.as_bytes());
             buf.push(0);
         }
+        for (a, params) in &self.server_action_params {
+            buf.extend_from_slice(b"AP:");
+            buf.extend_from_slice(a.as_bytes());
+            buf.push(b':');
+            for (pn, pt) in params {
+                buf.extend_from_slice(pn.as_bytes());
+                buf.push(b'=');
+                buf.extend_from_slice(pt.as_bytes());
+                buf.push(b';');
+            }
+            buf.push(0);
+        }
         compute_skeleton_id(&buf)
     }
 
     /// Generate typed TypeScript constructors referencing `.contract` islands, Forma tokens,
-    /// and Server Actions (`P15`: edit the contract/manifest, never generated code).
+    /// `SPT1` `StylePreset`, and typed Server Actions (`P15`).
     pub fn generate_typescript_sdk(&self) -> String {
+        self.generate_typescript_sdk_with_slots(None)
+    }
+
+    /// Generate typed TypeScript SDK definitions optionally including a compiled screen's
+    /// `SlotName` union (`LLP 1219.000` D3).
+    pub fn generate_typescript_sdk_with_slots(&self, slots: Option<&NamedSlotMap>) -> String {
         let digest = self.envelope_digest();
         let mut out = String::new();
         out.push_str("// Generated by exact-sdui-server from .contract EnvelopeManifest.\n");
@@ -82,6 +190,22 @@ impl EnvelopeManifest {
                 .join(" | ");
             out.push_str(&format!("export type FormaToken = {union};\n"));
         }
+        let ts_union = |names: &[&str]| {
+            names
+                .iter()
+                .map(|n| format!("\"{n}\""))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        };
+        out.push_str(&format!(
+            "export interface StylePreset {{ surface?: {}; tone?: {}; emphasis?: {}; padding?: {}; gap?: {}; align?: {}; }}\n",
+            ts_union(SURFACE_NAMES),
+            ts_union(TONE_NAMES),
+            ts_union(EMPHASIS_NAMES),
+            ts_union(SPACING_NAMES),
+            ts_union(SPACING_NAMES),
+            ts_union(ALIGN_NAMES),
+        ));
         if !self.server_actions.is_empty() {
             let union = self
                 .server_actions
@@ -90,6 +214,30 @@ impl EnvelopeManifest {
                 .collect::<Vec<_>>()
                 .join(" | ");
             out.push_str(&format!("export type ServerActionName = {union};\n"));
+            out.push_str("export interface ActionPayloads {\n");
+            for action in &self.server_actions {
+                if let Some(params) = self.server_action_params.get(action) {
+                    let fields = params
+                        .iter()
+                        .map(|(k, ty)| format!("{k}: {}", map_ts_type(ty)))
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    out.push_str(&format!("  \"{action}\": {{ {fields} }};\n"));
+                } else {
+                    out.push_str(&format!("  \"{action}\": Record<string, never>;\n"));
+                }
+            }
+            out.push_str("}\n");
+        }
+        if let Some(slot_map) = slots {
+            if !slot_map.is_empty() {
+                let union = slot_map
+                    .keys()
+                    .map(|k| format!("\"{k}\""))
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                out.push_str(&format!("export type SlotName = {union};\n"));
+            }
         }
         for c in &self.components {
             let fields = c
@@ -119,6 +267,32 @@ impl EnvelopeManifest {
             ));
         }
         out
+    }
+}
+
+fn plan_type_name(plan: &Plan, ty: TypesId) -> String {
+    let row = plan.type_(ty);
+    match row.kind {
+        TypeKind::Number => "number".into(),
+        TypeKind::Bool => "bool".into(),
+        TypeKind::String => "string".into(),
+        TypeKind::Unit => "unit".into(),
+        TypeKind::Option => row
+            .elem
+            .map(|e| format!("option<{}>", plan_type_name(plan, e)))
+            .unwrap_or_else(|| "option".into()),
+        TypeKind::List => row
+            .elem
+            .map(|e| format!("list<{}>", plan_type_name(plan, e)))
+            .unwrap_or_else(|| "list".into()),
+        TypeKind::Record => {
+            let name = plan.str(row.name);
+            if name.is_empty() {
+                "record".into()
+            } else {
+                name.to_owned()
+            }
+        }
     }
 }
 

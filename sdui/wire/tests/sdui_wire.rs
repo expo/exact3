@@ -2,9 +2,11 @@
 
 use exact_engine_wire::DecodeBudget;
 use exact_sdui_wire::{
-    compute_skeleton_id, decode_x3rs, decode_x3wd, encode_frame, format_number, AssignOp, BinaryOp,
-    CalcDef, CellDef, FormulaExpr, Frame, MathFn, NodeAction, NodeAttr, NodeKind, NumFmt, Profile,
-    ScalarValue, SeriesDef, StaticTable, WidgetCellGraph, WireError, WireNode,
+    compute_skeleton_id, decode_x3rs, decode_x3wd, encode_frame, encode_stream,
+    encode_stream_frame, format_number, AssignOp, BinaryOp, CalcDef, CellDef, FormulaExpr, Frame,
+    MathFn, NodeAction, NodeAttr, NodeKind, NumFmt, Profile, ScalarValue, SeriesDef, StaticTable,
+    StreamDecoder, StylePreset, StylePresetTable, WidgetCellGraph, WireError, WireNode,
+    MAX_SLOT_DELTA_PATCHES, MAX_STYLE_PRESETS, SPT1_MAGIC,
 };
 
 #[test]
@@ -297,4 +299,277 @@ fn seeded_nan_formatting_migration_and_skeleton_id_are_deterministic() {
     assert_eq!(g2.cell_value(0), Some(&ScalarValue::Number(500_000.0)));
     assert_eq!(compute_skeleton_id(b"abc"), compute_skeleton_id(b"abc"));
     assert_ne!(compute_skeleton_id(b"abc"), compute_skeleton_id(b"abd"));
+}
+
+#[test]
+fn seeded_spt1_preset_table_roundtrip_and_raw_sir1_banned_in_x3wd() {
+    let mut table = StylePresetTable::new();
+    let card_preset = StylePreset {
+        surface: StylePreset::surface_from_name("card").unwrap(),
+        tone: StylePreset::tone_from_name("accent").unwrap(),
+        emphasis: StylePreset::emphasis_from_name("strong").unwrap(),
+        padding: StylePreset::spacing_from_name("lg").unwrap(),
+        gap: StylePreset::spacing_from_name("md").unwrap(),
+        align: StylePreset::align_from_name("start").unwrap(),
+    };
+    let rule = table.intern(card_preset).unwrap();
+    assert_eq!(rule, 1);
+    assert_eq!(table.intern(card_preset).unwrap(), 1);
+    let encoded = table.encode();
+    assert_eq!(&encoded[..4], &SPT1_MAGIC);
+    let decoded = StylePresetTable::decode(&encoded).unwrap();
+    assert_eq!(
+        StylePreset::unpack(decoded.get_word(1)).unwrap(),
+        card_preset
+    );
+    assert_eq!(decoded.get_word(0), 0);
+    assert_eq!(decoded.get_word(2), 0);
+
+    // Valid SPT1 inside X3WD decodes cleanly.
+    let ok_frame = encode_frame(
+        Profile::Sandboxed,
+        &Frame::Skeleton {
+            skeleton_id: 10,
+            version: 1,
+            cells: vec![],
+            tables: vec![],
+            calcs: vec![],
+            series: vec![],
+            nodes: vec![WireNode {
+                parent: u16::MAX,
+                kind: NodeKind::Card,
+                template_id: 0,
+                style_rule: 1,
+                attrs: vec![],
+                action: NodeAction::None,
+            }],
+            style_ir: encoded.clone(),
+        },
+    );
+    let mut b = DecodeBudget::sandboxed_widget().track();
+    assert!(decode_x3wd(&ok_frame, &mut b).is_ok());
+
+    // Seeded 1: raw SIR1 inside X3WD MUST be refused with ProfileMismatch.
+    let raw_sir1 = encode_frame(
+        Profile::Sandboxed,
+        &Frame::Skeleton {
+            skeleton_id: 11,
+            version: 1,
+            cells: vec![],
+            tables: vec![],
+            calcs: vec![],
+            series: vec![],
+            nodes: vec![],
+            style_ir: b"SIR1\x01\x00\x00\x00".to_vec(),
+        },
+    );
+    let mut b2 = DecodeBudget::sandboxed_widget().track();
+    assert_eq!(
+        decode_x3wd(&raw_sir1, &mut b2),
+        Err(WireError::ProfileMismatch)
+    );
+
+    // Seeded 2: non-zero high byte in SPT1 entry MUST be refused.
+    let mut bad_high = encoded.clone();
+    bad_high[8] = 0x01;
+    assert_eq!(
+        StylePresetTable::decode(&bad_high),
+        Err(WireError::InvalidTag)
+    );
+
+    // Seeded 3: out-of-range nibble (surface=15) MUST be refused.
+    let mut bad_nibble = encoded.clone();
+    bad_nibble[5] = 0x0F;
+    assert_eq!(
+        StylePresetTable::decode(&bad_nibble),
+        Err(WireError::InvalidTag)
+    );
+
+    // Seeded 4: style_rule exceeding SPT1 preset count MUST be refused on decode.
+    let bad_rule = encode_frame(
+        Profile::Sandboxed,
+        &Frame::Skeleton {
+            skeleton_id: 12,
+            version: 1,
+            cells: vec![],
+            tables: vec![],
+            calcs: vec![],
+            series: vec![],
+            nodes: vec![WireNode {
+                parent: u16::MAX,
+                kind: NodeKind::Card,
+                template_id: 0,
+                style_rule: 2,
+                attrs: vec![],
+                action: NodeAction::None,
+            }],
+            style_ir: encoded,
+        },
+    );
+    let mut b3 = DecodeBudget::sandboxed_widget().track();
+    assert_eq!(decode_x3wd(&bad_rule, &mut b3), Err(WireError::InvalidTag));
+
+    // Seeded 5: > 64 presets refused.
+    let mut oversized = Vec::new();
+    oversized.extend_from_slice(&SPT1_MAGIC);
+    oversized.push((MAX_STYLE_PRESETS + 1) as u8);
+    oversized.resize(5 + (MAX_STYLE_PRESETS + 1) * 4, 0);
+    assert_eq!(
+        StylePresetTable::decode(&oversized),
+        Err(WireError::BudgetExceeded)
+    );
+}
+
+#[test]
+fn seeded_stream_decoder_and_slot_delta_bounds_fail_closed() {
+    let init = encode_frame(
+        Profile::FirstParty,
+        &Frame::Init {
+            id: "notes".into(),
+            title: "Notes".into(),
+            envelope_digest: 0xAA55,
+        },
+    );
+    let skel = encode_frame(
+        Profile::FirstParty,
+        &Frame::Skeleton {
+            skeleton_id: 77,
+            version: 1,
+            cells: vec![],
+            tables: vec![],
+            calcs: vec![],
+            series: vec![],
+            nodes: vec![WireNode {
+                parent: u16::MAX,
+                kind: NodeKind::Text,
+                template_id: 0,
+                style_rule: 0,
+                attrs: vec![],
+                action: NodeAction::None,
+            }],
+            style_ir: vec![],
+        },
+    );
+    let delta = encode_frame(
+        Profile::FirstParty,
+        &Frame::SlotDelta {
+            skeleton_id: 77,
+            seq: 1,
+            patches: vec![(0, ScalarValue::Str("Updated".into()))],
+        },
+    );
+    let done = encode_frame(Profile::FirstParty, &Frame::Done { skeleton_id: 77 });
+    let wire = encode_stream([
+        init.as_slice(),
+        skel.as_slice(),
+        delta.as_slice(),
+        done.as_slice(),
+    ]);
+
+    // Byte-by-byte feeding handles arbitrary chunk boundaries across 4-byte headers.
+    let mut dec = StreamDecoder::new(Profile::FirstParty);
+    let mut frames = Vec::new();
+    for byte in wire.chunks(1) {
+        frames.extend(dec.push(byte).unwrap());
+    }
+    dec.finish().unwrap();
+    assert_eq!(frames.len(), 4);
+    assert!(dec.saw_done());
+
+    // Seeded 1: zero-length record fails with InvalidTag.
+    let mut dec_zero = StreamDecoder::new(Profile::FirstParty);
+    assert_eq!(
+        dec_zero.push(&0u32.to_le_bytes()),
+        Err(WireError::InvalidTag)
+    );
+
+    // Seeded 2: 0xFFFF_FFFF header fails immediately with BudgetExceeded before allocating.
+    let mut dec_giant = StreamDecoder::new(Profile::FirstParty);
+    assert_eq!(
+        dec_giant.push(&u32::MAX.to_le_bytes()),
+        Err(WireError::BudgetExceeded)
+    );
+
+    // Seeded 3: mid-stream X3WD frame inside X3RS stream fails with ProfileMismatch.
+    let bad_wd = encode_frame(Profile::Sandboxed, &Frame::Done { skeleton_id: 1 });
+    let mixed = encode_stream([init.as_slice(), bad_wd.as_slice()]);
+    let mut dec_mixed = StreamDecoder::new(Profile::FirstParty);
+    assert_eq!(dec_mixed.push(&mixed), Err(WireError::ProfileMismatch));
+
+    // Seeded 4: 500 small frames hit MAX_STREAM_FRAMES budget cap cleanly.
+    let mut dec_flood = StreamDecoder::new(Profile::FirstParty);
+    let small = encode_stream_frame(&delta);
+    let mut hit_budget = false;
+    for _ in 0..500 {
+        if dec_flood.push(&small) == Err(WireError::BudgetExceeded) {
+            hit_budget = true;
+            break;
+        }
+    }
+    assert!(hit_budget);
+
+    // Seeded 5: stream ending without Done or with trailing truncated bytes returns Truncated.
+    let mut dec_no_done = StreamDecoder::new(Profile::FirstParty);
+    dec_no_done
+        .push(&encode_stream([init.as_slice(), skel.as_slice()]))
+        .unwrap();
+    assert_eq!(dec_no_done.finish(), Err(WireError::Truncated));
+
+    let mut dec_trunc = StreamDecoder::new(Profile::FirstParty);
+    dec_trunc.push(&wire[..wire.len() - 1]).unwrap();
+    assert_eq!(dec_trunc.finish(), Err(WireError::Truncated));
+
+    // Seeded 6: SlotDelta with > 64 patches fails with BudgetExceeded.
+    let too_many_patches: Vec<(u16, ScalarValue)> = (0..=(MAX_SLOT_DELTA_PATCHES as u16))
+        .map(|i| (i, ScalarValue::Number(i as f64)))
+        .collect();
+    let bad_delta = encode_frame(
+        Profile::FirstParty,
+        &Frame::SlotDelta {
+            skeleton_id: 77,
+            seq: 2,
+            patches: too_many_patches,
+        },
+    );
+    let mut b = DecodeBudget::first_party_remote().track();
+    assert_eq!(
+        decode_x3rs(&bad_delta, &mut b),
+        Err(WireError::BudgetExceeded)
+    );
+
+    // Seeded 7: PushStreamDecoder accepts 4-byte KEEPALIVE_PING, splits across arbitrary chunk
+    // boundaries, enforces per-frame 1 MiB ceiling, and refuses X3WD frames on persistent push.
+    use exact_sdui_wire::{
+        PushEvent, PushStreamDecoder, KEEPALIVE_PING, MAX_FIRST_PARTY_FRAME_BYTES,
+    };
+    let mut pdec = PushStreamDecoder::new();
+    let mut push_wire = Vec::new();
+    push_wire.extend_from_slice(&KEEPALIVE_PING);
+    push_wire.extend_from_slice(&encode_stream_frame(&init));
+    push_wire.extend_from_slice(&KEEPALIVE_PING);
+    push_wire.extend_from_slice(&encode_stream_frame(&delta));
+    let mut events = Vec::new();
+    for ch in push_wire.chunks(3) {
+        events.extend(pdec.push(ch).unwrap());
+    }
+    assert_eq!(pdec.keepalives_received(), 2);
+    assert_eq!(pdec.frames_decoded(), 2);
+    assert!(matches!(events[0], PushEvent::Keepalive));
+    assert!(matches!(events[1], PushEvent::Frame(Frame::Init { .. }, _)));
+    assert!(matches!(events[2], PushEvent::Keepalive));
+    assert!(matches!(
+        events[3],
+        PushEvent::Frame(Frame::SlotDelta { seq: 1, .. }, _)
+    ));
+    let mut pdec_oversize = PushStreamDecoder::new();
+    assert_eq!(
+        pdec_oversize.push(&(MAX_FIRST_PARTY_FRAME_BYTES as u32 + 1).to_le_bytes()),
+        Err(WireError::BudgetExceeded)
+    );
+    let x3wd_bad = encode_frame(Profile::Sandboxed, &Frame::Done { skeleton_id: 77 });
+    let mut pdec_prof = PushStreamDecoder::new();
+    assert_eq!(
+        pdec_prof.push(&encode_stream_frame(&x3wd_bad)),
+        Err(WireError::ProfileMismatch)
+    );
 }

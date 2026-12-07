@@ -107,6 +107,7 @@ grow = [
   [22, "The Apple, Android and Web delivery rows extend the cold replay to 18,193.5 s."],
   [1, "The account door's blocking units, with the sign-in completion and per-delivery lease checks, extend the cold replay to 18,194.1 s."],
   [1, "The apple-tool-gestures-ignored simulator row extends the cold replay to 18,194.5 s."],
+  [1, "The Apple sign-in unit's blocking row and its two hourly macOS rows extend the cold replay to 18,196.1 s."],
 ]
 
 [shared_writers]

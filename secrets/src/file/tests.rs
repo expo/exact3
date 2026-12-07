@@ -1359,3 +1359,37 @@ fn seeded_parent_step_store_paths_fail_before_creating_anything() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_file_flight_excludes_every_handle_apart_from_the_lease_until_it_drops() {
+    let temp = private_tempdir();
+    let root = temp.path().join("secrets");
+    let (first, second) = (open(&root), open(&root));
+    first
+        .lease()
+        .unwrap()
+        .write_credential("auth.session", Some("x"))
+        .unwrap();
+    let flight = first.try_flight("auth.flight.a").unwrap();
+    // A handle opened on its own over the same directory finds the flight held.
+    assert_eq!(
+        second.try_flight("auth.flight.a").err(),
+        Some(SecretError::Busy)
+    );
+    assert!(second.try_flight("auth.flight.b").is_ok());
+    // The lease and the flight never wait for each other.
+    let lease = second.try_lease().unwrap();
+    assert_eq!(
+        first.try_flight("auth.flight.a").err(),
+        Some(SecretError::Busy)
+    );
+    drop(flight);
+    let again = second.try_flight("auth.flight.a").unwrap();
+    drop((lease, again));
+    assert!(first.try_flight("auth.flight.a").is_ok());
+    assert_eq!(
+        second.try_flight("../escape").err().map(|e| e.prefix()),
+        Some("secret EINVAL: ")
+    );
+}

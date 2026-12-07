@@ -1,0 +1,23 @@
+[package]
+name = "exact-apple-auth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Opt-in Apple sign-in link unit: the Keychain credential store and the system sign-in sheet's checks, linked only by an app whose manifest signs in (LLP 1172.009 E5, E11)"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+# The crate has no doc tests; its checks are its unit and integration tests.
+doctest = false
+
+[dependencies]
+exact-auth-oauth = { path = "../../auth/oauth" }
+exact-secrets = { path = "../../secrets" }
+libc = "0.2"
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+exact-auth-test-idp = { path = "../../auth/test-idp" }
+ureq = { version = "=3.4.0", default-features = false }

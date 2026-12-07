@@ -78,12 +78,12 @@ impl<'a> Recording<'a> {
                     let texture = r.texture(h.index);
                     let range = texture.range(mip, 1, *layer, 1);
                     self.access.define(encoder, count, h.index, texture, range);
-                    let pixel = texture.desc.format.bytes_per_pixel() as usize;
-                    let row = area.width as usize * pixel;
-                    let len = row * area.height as usize;
+                    let align = texture.desc.format.bytes_per_block() as usize;
+                    let row = texture.desc.format.row_bytes(area.width) as usize;
+                    let len = row * texture.desc.format.block_rows(area.height) as usize;
                     let span = self
                         .transfers
-                        .reserve(&encoder.cx, belt, len, pixel.max(4), count)
+                        .reserve(&encoder.cx, belt, len, align.max(4), count)
                         .map_err(fail)?;
                     let data = arena(frame, *bytes).map_err(|e| fail(e.into()))?;
                     for (y, dst) in self.transfers.write(span).chunks_exact_mut(row).enumerate() {

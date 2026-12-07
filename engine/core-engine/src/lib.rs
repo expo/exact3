@@ -43,6 +43,8 @@ mod publication;
 #[cfg(not(exact_native))]
 mod publisher;
 mod refusal;
+#[cfg(exact_native)]
+mod reorder;
 #[cfg_attr(exact_core_no_std, path = "stacking_absent.rs")]
 mod stacking;
 mod viewport;
@@ -1085,7 +1087,7 @@ where
         #[cfg(test)]
         let allowed = allowed && self.seed != Seed::FullProjection;
         #[cfg(exact_native)]
-        if self.sites.snap {
+        if self.sites.snap || self.sites.reorder {
             return false;
         }
         allowed && !self.publication.recovering()
