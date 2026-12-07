@@ -1005,6 +1005,10 @@ where
     }
 }
 
+pub(super) fn is_secure_control(control: Option<&str>) -> bool {
+    secure(control)
+}
+
 fn secure(control: Option<&str>) -> bool {
     control.is_some_and(|c| c.eq_ignore_ascii_case("password"))
 }

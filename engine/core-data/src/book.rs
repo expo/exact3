@@ -31,6 +31,12 @@ pub trait Book {
     fn host_facts(&self) -> Option<&host_facts::HostFacts>;
     fn replace_host_facts(&mut self, facts: host_facts::HostFacts)
         -> Option<host_facts::HostFacts>;
+    #[cfg(not(exact_core_no_std))]
+    fn enable_accounts(&mut self) -> String;
+    #[cfg(not(exact_core_no_std))]
+    fn account_seal(&self) -> Option<&str>;
+    #[cfg(not(exact_core_no_std))]
+    fn note_account_answer(&mut self, resource: usize, value: &Value);
     fn due(&self) -> Option<(f64, Due)>;
     fn step_poll(
         &mut self,
@@ -218,6 +224,29 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
         let host = self.host_facts.as_mut()?;
         (host.facts != facts).then(|| core::mem::replace(&mut host.facts, facts))
     }
+    #[cfg(not(exact_core_no_std))]
+    fn enable_accounts(&mut self) -> String {
+        let acc = self
+            .account
+            .get_or_insert_with(|| Box::new(AccountState::fresh()));
+        acc.seal.clone()
+    }
+    #[cfg(not(exact_core_no_std))]
+    fn account_seal(&self) -> Option<&str> {
+        self.account.as_deref().map(|a| a.seal.as_str())
+    }
+    #[cfg(not(exact_core_no_std))]
+    fn note_account_answer(&mut self, resource: usize, value: &Value) {
+        if let Some(acc) = self.account.as_deref_mut() {
+            if self
+                .resources
+                .get(resource)
+                .is_some_and(|r| r.source == "exactAccount")
+            {
+                acc.cached = Some(value.clone());
+            }
+        }
+    }
 
     fn stand_in(&self, index: usize) -> &Value {
         &self.resources[index].placeholder
@@ -281,7 +310,20 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
                     .and_then(|h| (h.project)(plan, &plan.resources[index], &h.facts))
             })
             .or_else(|| self.polls.as_ref().and_then(|p| p.value(index).cloned()));
-        self.resources[index].ask::<MEMBERS>(plan, run, scope, force, prior, sample)
+        #[cfg(not(exact_core_no_std))]
+        let (sample, seal) = {
+            let sample = sample.or_else(|| {
+                self.account
+                    .as_deref()
+                    .filter(|_| self.resources[index].source == "exactAccount")
+                    .and_then(|a| a.cached.clone())
+            });
+            let seal = self.account.as_deref().map(|a| a.seal.as_str());
+            (sample, seal)
+        };
+        #[cfg(exact_core_no_std)]
+        let seal: Option<&str> = None;
+        self.resources[index].ask::<MEMBERS>(plan, run, scope, force, prior, sample, seal)
     }
 
     fn state(&self, cap: Capability) -> TicketState {

@@ -16,6 +16,7 @@ use std::fmt::Write;
 
 pub const FETCHES: FetchLink = FetchLink {
     request,
+    sealed_request: Some(request_sealed),
     reply,
     failure: None,
 };
@@ -36,6 +37,26 @@ fn failure(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> exact_cor
 }
 
 fn request(plan: &Plan, row: &FetchesRow, args: &[Value]) -> Result<HttpRequest, Failure> {
+    request_with_secrets(plan, row, args, |_| None)
+}
+
+fn request_sealed(
+    plan: &Plan,
+    row: &FetchesRow,
+    args: &[Value],
+    seal: &str,
+) -> Result<HttpRequest, Failure> {
+    request_with_secrets(plan, row, args, |name| {
+        Some(format!("\u{1}{seal}{name}\u{1}"))
+    })
+}
+
+fn request_with_secrets(
+    plan: &Plan,
+    row: &FetchesRow,
+    args: &[Value],
+    secret: impl Fn(&str) -> Option<String>,
+) -> Result<HttpRequest, Failure> {
     let source = plan.str(plan.sources[row.source.0 as usize].name);
     let fields: Vec<_> = plan.fetch_parts(row.params).map(|(n, _)| n).collect();
     let argument = |name: &str| {
@@ -56,7 +77,11 @@ fn request(plan: &Plan, row: &FetchesRow, args: &[Value]) -> Result<HttpRequest,
         })?;
     let mut headers = Vec::new();
     for (name, expression) in plan.fetch_parts(row.headers) {
-        let value = expand(expression, argument).ok_or_else(|| Failure::new("refused", &format!("{source}: the kept secret `` its header `{name}` names is absent or not granted, so nothing was sent"), ""))?;
+        let value = expand(expression, |part| match part.strip_prefix("secret:") {
+            Some(secret_name) => secret(secret_name),
+            None => argument(part),
+        })
+        .ok_or_else(|| Failure::new("refused", &format!("{source}: the kept secret `` its header `{name}` names is absent or not granted, so nothing was sent"), ""))?;
         if value.contains(['\r', '\n', '\0']) {
             return Err(Failure::new(
                 "error",

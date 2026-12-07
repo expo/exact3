@@ -32,6 +32,7 @@ pub use data::{Capability, DataPath};
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{
     app_sources, back_guards_required, dialog_commands_required, has_app_sources, never_wakes,
+    ActionHook,
 };
 pub use exact_engine_api::DEFAULT_VIEWPORT;
 #[cfg(feature = "ibex-carrier")]
@@ -44,6 +45,8 @@ mod lifecycle;
 pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
 #[cfg(exact_native)]
 mod native;
+#[cfg(not(exact_core_no_std))]
+mod origin_hooks;
 mod publication;
 #[cfg(not(exact_native))]
 mod publisher;

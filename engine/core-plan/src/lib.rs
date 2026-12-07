@@ -49,6 +49,8 @@ mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use sites::{button_box, needs_clips, Site};
+#[cfg(not(exact_core_no_std))]
+pub use state::hooks::ActionHook;
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, needs_session, ActionError, Admitted,
     Session, TabGuardVerdict, WindowFeedback, MAX_CLOCK,
@@ -106,6 +108,7 @@ pub struct SourceLinks {
     viewport: Option<exact_core_data::viewport::Project>,
     terminal_surface: Option<exact_core_data::terminal_surface::Project>,
     host_facts: Option<exact_core_data::host_facts::Project>,
+    accounts: bool,
     members: bool,
     lower: exact_core_data::DataLink,
     sends: bool,
@@ -140,6 +143,15 @@ impl SourceLinks {
         }
     }
 
+    /// Select account partition sources (`exactAccount`, `exactSignIn`, `exactSignOut`)
+    /// and sealed credential header handles.
+    pub const fn with_accounts(&self) -> Self {
+        Self {
+            accounts: true,
+            ..*self
+        }
+    }
+
     /// Select member reconciliation only for a product that declares a family.
     pub const fn with_members(&self) -> Self {
         Self {
@@ -161,6 +173,7 @@ pub const READS: &SourceLinks = &SourceLinks {
     viewport: None,
     terminal_surface: None,
     host_facts: None,
+    accounts: false,
     members: false,
     lower: exact_core_data::READS,
     sends: false,
@@ -171,6 +184,7 @@ pub const CALL_SENDS: &SourceLinks = &SourceLinks {
     viewport: None,
     terminal_surface: None,
     host_facts: None,
+    accounts: false,
     members: false,
     lower: exact_core_data::SOURCES,
     sends: true,
@@ -181,6 +195,7 @@ pub const HTTP_SENDS: &SourceLinks = &SourceLinks {
     viewport: None,
     terminal_surface: None,
     host_facts: None,
+    accounts: false,
     members: false,
     lower: exact_core_data::HTTP_SENDS,
     sends: true,
@@ -714,6 +729,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         viewport: DATA && viewport.is_some(),
         terminal_surface: DATA && terminal_surface.is_some(),
         host_facts: DATA && host_facts.is_some(),
+        accounts: DATA && links.data.is_some_and(|d| d.accounts),
         routed: p.router.is_some(),
     };
     let mut mapped = |key: String, n| rows.count(key, n);

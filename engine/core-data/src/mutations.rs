@@ -279,7 +279,14 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
                 if args.len() != plan.sources[decl.source.0 as usize].params.len as usize {
                     return Err(CoreFault::InvalidPlan);
                 }
-                (link.request)(plan, decl, &args).map(|request| {
+                #[cfg(not(exact_core_no_std))]
+                let built = match (self.account.as_deref(), link.sealed_request) {
+                    (Some(acc), Some(req)) => req(plan, decl, &args, &acc.seal),
+                    _ => (link.request)(plan, decl, &args),
+                };
+                #[cfg(exact_core_no_std)]
+                let built = (link.request)(plan, decl, &args);
+                built.map(|request| {
                     Work::Http(HttpWork {
                         target: plan.str(row.name).into(),
                         request,

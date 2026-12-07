@@ -21,6 +21,8 @@ pub(crate) struct Rows<'a, L> {
     pub(crate) terminal_surface: bool,
     /// Host-owned fact resources and activity mutations have rows.
     pub(crate) host_facts: bool,
+    /// Account sources (`exactAccount`, `exactSignIn`, `exactSignOut`) have rows.
+    pub(crate) accounts: bool,
     /// Plan declares `routes`, admitting routed commands like `openWindow` (`LLP 1212.000` D3).
     pub(crate) routed: bool,
 }
@@ -70,6 +72,16 @@ impl<L: Fn(&str) -> Option<Lower>> Rows<'_, L> {
                                 | "completion.updateActivity"
                                 | "send.endActivity"
                                 | "completion.endActivity"
+                        ))
+                    || (self.accounts
+                        && matches!(
+                            key.as_str(),
+                            "resource.exactAccount"
+                                | "completion.exactAccount"
+                                | "send.exactSignIn"
+                                | "completion.exactSignIn"
+                                | "send.exactSignOut"
+                                | "completion.exactSignOut"
                         ))
             }
         };

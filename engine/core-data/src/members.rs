@@ -193,6 +193,7 @@ impl Family {
         scope: &mut dyn Scope,
         force: bool,
         prior: Option<&Land>,
+        seal: Option<&str>,
     ) -> Result<Option<Question>, Trap> {
         let Value::List(items) =
             run(&self.list, plan, scope).map_err(|t| t.asking(QuestionSite::List))?
@@ -269,6 +270,7 @@ impl Family {
                 &mut Element(scope, item),
                 force,
                 None,
+                seal,
             )?;
             if let Some(reads) = self.join_reads(scope) {
                 core::mem::swap(reads, &mut argument_reads);

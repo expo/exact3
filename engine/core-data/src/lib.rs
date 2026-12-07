@@ -92,6 +92,8 @@ pub const HTTP_SENDS: DataLink = lower::<true, false, false>;
 pub const MEMBER_HTTP_SENDS: DataLink = lower::<true, false, true>;
 
 pub type FetchRequest = fn(&Plan, &FetchesRow, &[Value]) -> Result<HttpRequest, Failure>;
+pub type SealedFetchRequest =
+    fn(&Plan, &FetchesRow, &[Value], &str) -> Result<HttpRequest, Failure>;
 /// A reply decoded against the value its target holds: what the reply leaves equal is the
 /// held value's own allocation.
 pub type FetchReply = fn(&Plan, &FetchesRow, TypesId, &[u8], Option<&Value>) -> Option<Value>;
@@ -99,6 +101,7 @@ pub type FetchReply = fn(&Plan, &FetchesRow, TypesId, &[u8], Option<&Value>) -> 
 #[derive(Clone, Copy)]
 pub struct FetchLink {
     pub request: FetchRequest,
+    pub sealed_request: Option<SealedFetchRequest>,
     pub reply: FetchReply,
     pub failure: Option<fn(&Plan, &FetchesRow, TypesId, &[u8]) -> Failure>,
 }
@@ -205,15 +208,16 @@ impl Resource {
         force: bool,
         prior: Option<&Question>,
         sample: Option<Value>,
+        seal: Option<&str>,
     ) -> Result<Option<Question>, Trap> {
         if let Some(family) = MEMBERS.then(|| self.family()).flatten() {
             let reply = match prior {
                 Some(Question::Family(update)) => update.get::<members::Land>(),
                 _ => None,
             };
-            return family.ask(self, plan, run, scope, force, reply);
+            return family.ask(self, plan, run, scope, force, reply, seal);
         }
-        self.ask_one(&self.held, plan, run, scope, force, sample)
+        self.ask_one(&self.held, plan, run, scope, force, sample, seal)
     }
     fn ask_one(
         &self,
@@ -223,6 +227,7 @@ impl Resource {
         scope: &mut dyn Scope,
         force: bool,
         sample: Option<Value>,
+        seal: Option<&str>,
     ) -> Result<Option<Question>, Trap> {
         if let Some(gate) = self.gate.as_deref() {
             if run(gate, plan, scope).map_err(|t| t.asking(QuestionSite::Gate))?
@@ -248,7 +253,11 @@ impl Resource {
             return Ok(None);
         }
         let work = if let Some((row, fetch)) = &self.fetch {
-            let request = match (fetch.request)(plan, row, &args) {
+            let built = match (seal, fetch.sealed_request) {
+                (Some(seal), Some(req)) => req(plan, row, &args, seal),
+                _ => (fetch.request)(plan, row, &args),
+            };
+            let request = match built {
                 Ok(request) => request,
                 Err(cause) => return Ok(Some(Question::Rejected { args, cause })),
             };
@@ -378,6 +387,30 @@ struct Data<const SENDS: bool = true, const CALLS: bool = true, const MEMBERS: b
     refresh_reads: core::cell::Cell<usize>,
     fetch_by_source: BTreeMap<u32, usize>,
     fetch_link: Option<FetchLink>,
+    #[cfg(not(exact_core_no_std))]
+    account: Option<Box<AccountState>>,
+}
+
+#[cfg(not(exact_core_no_std))]
+struct AccountState {
+    seal: String,
+    cached: Option<Value>,
+}
+
+#[cfg(not(exact_core_no_std))]
+impl AccountState {
+    fn fresh() -> Self {
+        use std::hash::{BuildHasher, Hasher};
+        let draw = || {
+            let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+            hasher.write_u8(1);
+            hasher.finish()
+        };
+        Self {
+            seal: format!("{:016x}{:016x}", draw(), draw()),
+            cached: None,
+        }
+    }
 }
 
 pub enum TicketState {
@@ -930,6 +963,8 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
             .map(|(index, row)| (plan.sources[row.source.0 as usize].name.0, index))
             .collect(),
         fetch_link: fetch,
+        #[cfg(not(exact_core_no_std))]
+        account: None,
     }))
 }
 

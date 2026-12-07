@@ -142,6 +142,11 @@ pub enum Trap {
         slot: usize,
         typed: bool,
     },
+    /// A marked action write site refused capture (e.g. draw mismatch, row/set shape, bound).
+    MissingCapability {
+        pc: usize,
+        capability: &'static str,
+    },
 }
 
 impl Trap {
@@ -273,6 +278,9 @@ impl Trap {
                     "a value of the wrong type"
                 };
                 format!("slot `{name}` initialized with {held}")
+            }
+            Self::MissingCapability { pc, capability } => {
+                format!("{capability} at byte {pc}")
             }
             e => format!("{e:?}"),
         }
@@ -443,6 +451,105 @@ impl Frame<'_> {
 
 pub fn run(steps: &[Step], plan: &Plan, scope: &mut dyn Scope) -> Result<Value, Trap> {
     evaluate(steps, plan, scope, &mut Fuel::default(), 0, 0)
+}
+
+/// Evaluate an expression unit with pre-populated outer locals (used for marked write arguments).
+pub fn run_with_locals(
+    steps: &[Step],
+    plan: &Plan,
+    scope: &mut dyn Scope,
+    locals: &[Value],
+) -> Result<Value, Trap> {
+    let mut fuel = Fuel::default();
+    let mut f = Frame {
+        steps,
+        callbacks: Vec::new(),
+        locals: locals.to_vec(),
+        plan,
+        scope,
+        stack: Vec::new(),
+        next: 0,
+        fuel: &mut fuel,
+        depth: 0,
+        cut: 0,
+        result: None,
+    };
+    loop {
+        if let Some(c) = f.callbacks.last() {
+            if f.next == c.end {
+                let pc = f.wire(c.end) as usize;
+                (c.resume)(&mut f, pc)?;
+                continue;
+            }
+        }
+        let Some(step) = steps.get(f.next) else {
+            return Err(Trap::NoResult);
+        };
+        f.next += 1;
+        (step.run)(&mut f, step)?;
+        if let Some(result) = f.result.take() {
+            return Ok(result);
+        }
+    }
+}
+
+/// Run `steps` while observing marked bytecode offsets (`markers`, ascending) in the outer frame.
+/// When a marker binds a local (`code[pc + 1] == BindLocal`), `at` returns the bound key which
+/// is pushed in place of the marker's `None` step.
+pub fn run_marked<F>(
+    steps: &[Step],
+    code: &[u8],
+    plan: &Plan,
+    scope: &mut dyn Scope,
+    markers: &[u32],
+    mut at: F,
+) -> Result<Value, Trap>
+where
+    F: FnMut(usize, &mut dyn Scope, &[Value], bool) -> Result<Option<Value>, Trap>,
+{
+    let mut fuel = Fuel::default();
+    let mut f = Frame {
+        steps,
+        callbacks: Vec::new(),
+        locals: Vec::new(),
+        plan,
+        scope,
+        stack: Vec::new(),
+        next: 0,
+        fuel: &mut fuel,
+        depth: 0,
+        cut: 0,
+        result: None,
+    };
+    loop {
+        if let Some(c) = f.callbacks.last() {
+            if f.next == c.end {
+                let pc = f.wire(c.end) as usize;
+                (c.resume)(&mut f, pc)?;
+                continue;
+            }
+        }
+        let Some(step) = steps.get(f.next) else {
+            return Err(Trap::NoResult);
+        };
+        if f.callbacks.is_empty() {
+            if let Ok(index) = markers.binary_search(&(step.pc as u32)) {
+                let binds_id = code.get(step.pc + 1) == Some(&(Opcode::BindLocal as u8));
+                let made = at(index, f.scope, &f.locals, binds_id)?;
+                if binds_id {
+                    let key = made.ok_or(Trap::Malformed { pc: step.pc })?;
+                    f.stack.push(key);
+                    f.next += 1;
+                    continue;
+                }
+            }
+        }
+        f.next += 1;
+        (step.run)(&mut f, step)?;
+        if let Some(result) = f.result.take() {
+            return Ok(result);
+        }
+    }
 }
 #[derive(Default)]
 struct Fuel {

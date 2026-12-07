@@ -41,6 +41,41 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             scope.context = context.clone();
             scope.params = params;
             scope.allowed = Some((plan, row.writes));
+            #[cfg(not(exact_core_no_std))]
+            let hooked = state
+                .action_hook
+                .as_ref()
+                .filter(|h| h.borrow().markers(id).is_some())
+                .cloned();
+            #[cfg(not(exact_core_no_std))]
+            if let Some(hook) = hooked {
+                let slot_values: Vec<Value> = state
+                    .graph
+                    .slots
+                    .iter()
+                    .take(plan.slots.len())
+                    .map(|cell| cell.value.clone())
+                    .collect();
+                let mut extra_writes = Vec::new();
+                let mut extra_journal = Vec::new();
+                hook.borrow_mut()
+                    .eval_marked(
+                        plan,
+                        id,
+                        &state.actions[id.0 as usize],
+                        &mut scope,
+                        &slot_values,
+                        &mut extra_writes,
+                        &mut extra_journal,
+                    )
+                    .map_err(ActionError::Trap)?;
+                scope.writes.extend(extra_writes);
+                scope.journal.extend(extra_journal);
+            } else {
+                eval(state.run, &state.actions[id.0 as usize], plan, &mut scope)
+                    .map_err(ActionError::Trap)?;
+            }
+            #[cfg(exact_core_no_std)]
             eval(state.run, &state.actions[id.0 as usize], plan, &mut scope)
                 .map_err(ActionError::Trap)?;
             if DATA {

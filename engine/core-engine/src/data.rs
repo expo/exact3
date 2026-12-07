@@ -23,6 +23,7 @@ impl Capability {
 /// product without sources answers each with nothing, so it links none of them.
 pub trait DataPath {
     fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict;
+    fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict>;
     #[cfg(not(exact_core_no_std))]
     fn replay_delivered(
         &mut self,
@@ -51,6 +52,13 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
 {
     fn deliver_reply(&mut self, _: &Capability, _: Reply) -> Verdict {
         Verdict::UnknownCapability
+    }
+    fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
+        Err(if cap.info.session != self.scene.session() {
+            Verdict::WrongSession
+        } else {
+            Verdict::UnknownCapability
+        })
     }
     #[cfg(not(exact_core_no_std))]
     fn replay_delivered(&mut self, _: &Capability, _: Reply, _: Option<Arrival>) -> Verdict {
@@ -107,6 +115,9 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
 {
     fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict {
         CoreEngine::deliver_reply(self, cap, reply)
+    }
+    fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
+        CoreEngine::check_reply_admitted_data(self, cap)
     }
     #[cfg(not(exact_core_no_std))]
     fn replay_delivered(
@@ -505,6 +516,29 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             record,
             info,
             stamp,
+        }
+    }
+
+    fn check_reply_admitted_data(&self, cap: &Capability) -> Result<(), Verdict> {
+        if cap.info.session != self.scene.session() {
+            return Err(Verdict::WrongSession);
+        }
+        let (Some(session), Some(epoch)) = (&self.session, &self.reply_epoch) else {
+            return Err(Verdict::StaleGeneration);
+        };
+        let verdict = epoch.admit(self.scene.session(), &cap.info, &cap.stamp, |ticket| {
+            let verdict = match session.work_state(cap.record) {
+                TicketState::Live => Verdict::Queued,
+                TicketState::Consumed => Verdict::Consumed,
+                TicketState::Cancelled => Verdict::Cancelled,
+                TicketState::Unknown => return None,
+            };
+            Some((ticket, verdict))
+        });
+        if verdict == Verdict::Queued {
+            Ok(())
+        } else {
+            Err(verdict)
         }
     }
 

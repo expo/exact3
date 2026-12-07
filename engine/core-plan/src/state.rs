@@ -102,6 +102,10 @@ struct State {
     split_geometry: Option<exact_core_eval::routes::ViewportGeometry>,
     split_saved_styles: BTreeMap<SlotId, [Option<exact_core::style_ir::StyleOperand>; 6]>,
     live_times: Option<Box<crate::live_time::LiveTimes>>,
+    #[cfg(not(exact_core_no_std))]
+    action_hook: Option<alloc::rc::Rc<core::cell::RefCell<dyn hooks::ActionHook>>>,
+    #[cfg(not(exact_core_no_std))]
+    pending_direct_slots: Vec<(SlotsId, Value)>,
 }
 impl State {
     fn columns<const SELECT: u32>(&self) -> Option<&'static crate::ColumnLink> {
@@ -150,6 +154,8 @@ mod actions;
 mod columns;
 mod data;
 mod guards;
+#[cfg(not(exact_core_no_std))]
+pub mod hooks;
 pub use guards::TabGuardVerdict;
 pub(crate) mod rows;
 pub(crate) mod scheduled;

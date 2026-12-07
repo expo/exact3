@@ -98,6 +98,12 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     if let (true, Some(facts), Some(data)) = (DATA, host_facts, state.data.as_mut()) {
         data.replace_host_facts(facts);
     }
+    #[cfg(not(exact_core_no_std))]
+    if DATA && links.data.is_some_and(|d| d.accounts) {
+        if let Some(data) = state.data.as_mut() {
+            let _ = data.enable_accounts();
+        }
+    }
     let changes = BTreeMap::new();
     for (i, row) in p.derives.iter().enumerate().filter(|(_, r)| r.unsettled) {
         state
