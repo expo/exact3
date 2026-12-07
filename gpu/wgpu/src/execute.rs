@@ -235,6 +235,22 @@ impl WgpuDevice {
                     }),
                 );
             }
+            CreateAnisotropicSampler(h, d, anisotropy) => {
+                self.resources.samplers.insert(
+                    h.index,
+                    self.raw.create_sampler(&wgpu::SamplerDescriptor {
+                        address_mode_u: cv::address(d.address),
+                        address_mode_v: cv::address(d.address),
+                        address_mode_w: cv::address(d.address),
+                        mag_filter: cv::filter(d.mag),
+                        min_filter: cv::filter(d.min),
+                        mipmap_filter: cv::mipmap(d.mipmap),
+                        compare: d.compare.map(cv::compare),
+                        anisotropy_clamp: u16::from(*anisotropy),
+                        ..Default::default()
+                    }),
+                );
+            }
             CreateShaderModule(h, r, _) => {
                 self.resources.shaders.insert(
                     h.index,

@@ -228,7 +228,14 @@ impl MetalDevice {
                 Command::CreateSampler(_, d) => {
                     self.count.allocations(1);
                     Object::Sampler(
-                        sampler(&self.raw, d)
+                        sampler(&self.raw, d, 1)
+                            .ok_or_else(|| fail("Metal sampler allocation failed".into()))?,
+                    )
+                }
+                Command::CreateAnisotropicSampler(_, d, anisotropy) => {
+                    self.count.allocations(1);
+                    Object::Sampler(
+                        sampler(&self.raw, d, *anisotropy)
                             .ok_or_else(|| fail("Metal sampler allocation failed".into()))?,
                     )
                 }
@@ -363,6 +370,7 @@ impl MetalDevice {
 fn sampler(
     device: &ProtocolObject<dyn MTLDevice>,
     d: &SamplerDesc,
+    anisotropy: u8,
 ) -> Option<Obj<dyn MTLSamplerState>> {
     let s = ffi::sampler_descriptor().ok()?;
     let address = match d.address {
@@ -383,6 +391,7 @@ fn sampler(
         Filter::Linear => MTLSamplerMipFilter::Linear,
         Filter::Nearest => MTLSamplerMipFilter::Nearest,
     });
+    s.setMaxAnisotropy(usize::from(anisotropy));
     s.setCompareFunction(compare(d.compare.unwrap_or(Compare::Never)));
     device.newSamplerStateWithDescriptor(&s)
 }

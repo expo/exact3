@@ -441,7 +441,7 @@ impl<'a> Preflight<'a> {
             }
             CreateTexture(_, d) => self.texture(d, 1)?,
             CreateMipTexture(_, d, levels) => self.texture(d, *levels)?,
-            CreateSampler(h, d) => {
+            CreateSampler(h, d) | CreateAnisotropicSampler(h, d, _) => {
                 let linear = [d.min, d.mag, d.mipmap].contains(&Filter::Linear);
                 self.samplers.insert(h.index, (d.compare.is_some(), linear));
             }

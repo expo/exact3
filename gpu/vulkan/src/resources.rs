@@ -221,8 +221,9 @@ pub(super) struct Sampler {
 }
 
 impl Sampler {
-    fn new(cx: &Rc<ffi::Context>, d: &SamplerDesc) -> Result<Self, ffi::Error> {
+    fn new(cx: &Rc<ffi::Context>, d: &SamplerDesc, anisotropy: u8) -> Result<Self, ffi::Error> {
         let address = cv::address(d.address);
+        let effective = cx.profile.clamp_anisotropy(anisotropy);
         let info = vk::SamplerCreateInfo::default()
             .min_filter(cv::filter(d.min))
             .mag_filter(cv::filter(d.mag))
@@ -231,6 +232,8 @@ impl Sampler {
             .address_mode_u(address)
             .address_mode_v(address)
             .address_mode_w(address)
+            .anisotropy_enable(effective > 1)
+            .max_anisotropy(f32::from(effective))
             .compare_enable(d.compare.is_some())
             .compare_op(cv::compare(d.compare.unwrap_or(Compare::Never)));
         Ok(Self {
@@ -780,7 +783,12 @@ impl<M: Mode> GraphicsQueue<M> {
                     let view = View::new(cx, texture, h.index, self.view_ids, &mut self.counters);
                     Object::TextureView(Rc::new(view.map_err(fail)?))
                 }
-                CreateSampler(_, d) => Object::Sampler(Rc::new(Sampler::new(cx, d).map_err(fail)?)),
+                CreateSampler(_, d) => {
+                    Object::Sampler(Rc::new(Sampler::new(cx, d, 1).map_err(fail)?))
+                }
+                CreateAnisotropicSampler(_, d, anisotropy) => {
+                    Object::Sampler(Rc::new(Sampler::new(cx, d, *anisotropy).map_err(fail)?))
+                }
                 CreateBakedShaderModule(_, key, _) => {
                     Object::ShaderModule(self.shaders[key].clone())
                 }

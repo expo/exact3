@@ -240,6 +240,13 @@ fn opt_in_shaders_preserve_baseline_and_select_distinct_text() {
     };
 
     let (base, base_sel) = shader_of(&|_| {});
+    let (aniso, aniso_sel) = shader_of(&|s| s.anisotropy(8));
+    assert_eq!(
+        base, aniso,
+        "anisotropy(8) must preserve baseline WGSL byte-for-byte"
+    );
+    assert_eq!(base_sel, aniso_sel);
+
     let (zero_bias, zero_sel) = shader_of(&|s| s.mip_lod_bias(0.0));
     assert_eq!(
         base, zero_bias,
@@ -513,4 +520,214 @@ fn ibl_sky_and_surface_shader_compile_and_render_on_gpu() {
             && lit_leaf[2] > opaque_leaf[2],
         "backlit ModelLook::translucency should brighten leaf: lit={lit_leaf:?}, opaque={opaque_leaf:?}"
     );
+}
+
+#[test]
+fn solids_anisotropy_emits_anisotropic_model_samplers_and_validates_bounds() {
+    struct AnisoScene;
+    impl Game for AnisoScene {
+        type Args = ();
+        fn registration() -> Registration {
+            Registration::new()
+                .list(exact_game_3d::list())
+                .list(exact_game_render_core::list())
+        }
+        fn setup(_w: &mut World, _args: &()) {}
+        fn tick(_w: &mut World, _i: &Input, _args: &()) {}
+        fn view(_: &Read, v: &mut ViewTick) {
+            v.camera(Camera::new(Pose::IDENTITY, Lens::perspective(1.0, 0.1)));
+        }
+    }
+
+    let emitted =
+        |aniso: Option<u8>, animated: bool| -> Vec<(Option<u8>, exact_gpu_device::AddressMode)> {
+            let mut solids = Solids::new();
+            solids.shape(unit_quad());
+            solids.material(Material::new([1.0; 3]));
+            if let Some(a) = aniso {
+                solids.anisotropy(a);
+            }
+            let mut r = Renderer::new(Capabilities::default(), 1, 1);
+            if animated {
+                let (anim, _) = solids
+                    .animated_models(minimal_model_assets().0, 2, 2)
+                    .unwrap();
+                r.add(anim);
+            } else {
+                solids.models(minimal_model_assets().0);
+                r.add(solids);
+            }
+            let mut sim = Sim::new::<AnisoScene>(
+                (),
+                0,
+                Identity {
+                    logic: 1,
+                    content: 1,
+                },
+            )
+            .unwrap();
+            let mut view = View::new(
+                ViewId(0),
+                Size {
+                    width: 8.0,
+                    height: 8.0,
+                },
+                1.0,
+            );
+            r.advance(&mut sim, &mut [&mut view], 1, &Settings::default());
+            let frame = r.frame(
+                &sim,
+                &view,
+                1.0,
+                exact_gpu_device::PresentTarget::SharedTexture(exact_gpu_device::Handle::new(0, 1)),
+            );
+            frame
+                .commands
+                .into_iter()
+                .filter_map(|c| match c {
+                    exact_gpu_device::Command::CreateSampler(_, d) => Some((None, d.address)),
+                    exact_gpu_device::Command::CreateAnisotropicSampler(_, d, a) => {
+                        Some((Some(a), d.address))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+
+    // Default isotropic Solids and explicit anisotropy(1) both emit exact plain CreateSampler pair.
+    let expected_plain = vec![
+        (None, exact_gpu_device::AddressMode::Repeat),
+        (None, exact_gpu_device::AddressMode::ClampToEdge),
+    ];
+    assert_eq!(
+        emitted(None, false),
+        expected_plain,
+        "default Solids must emit Repeat + ClampToEdge plain CreateSampler"
+    );
+    assert_eq!(
+        emitted(Some(1), false),
+        expected_plain,
+        "anisotropy(1) must emit Repeat + ClampToEdge plain CreateSampler"
+    );
+
+    // Explicit anisotropy(8) and anisotropy(16) emit anisotropic model samplers (Repeat + ClampToEdge)
+    // for both rigid and animated Solids.
+    for (level, animated) in [(8, false), (8, true), (16, false)] {
+        let aniso_samplers: Vec<_> = emitted(Some(level), animated)
+            .into_iter()
+            .filter(|(a, _)| a.is_some())
+            .collect();
+        assert_eq!(
+            aniso_samplers,
+            vec![
+                (Some(level), exact_gpu_device::AddressMode::Repeat),
+                (Some(level), exact_gpu_device::AddressMode::ClampToEdge),
+            ],
+            "level={level} animated={animated} should emit Repeat + ClampToEdge anisotropic samplers"
+        );
+    }
+
+    // Calling anisotropy() directly on Solids<Animated> (after animated_models) also works.
+    {
+        let mut solids = Solids::new();
+        solids.shape(unit_quad());
+        solids.material(Material::new([1.0; 3]));
+        let (mut anim, _) = solids
+            .animated_models(minimal_model_assets().0, 2, 2)
+            .unwrap();
+        anim.anisotropy(4);
+        let mut r = Renderer::new(Capabilities::default(), 1, 1);
+        r.add(anim);
+        let mut sim = Sim::new::<AnisoScene>(
+            (),
+            0,
+            Identity {
+                logic: 1,
+                content: 1,
+            },
+        )
+        .unwrap();
+        let mut view = View::new(
+            ViewId(0),
+            Size {
+                width: 8.0,
+                height: 8.0,
+            },
+            1.0,
+        );
+        r.advance(&mut sim, &mut [&mut view], 1, &Settings::default());
+        let frame = r.frame(
+            &sim,
+            &view,
+            1.0,
+            exact_gpu_device::PresentTarget::SharedTexture(exact_gpu_device::Handle::new(0, 1)),
+        );
+        let aniso_samplers: Vec<_> = frame
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                exact_gpu_device::Command::CreateAnisotropicSampler(_, d, a) => {
+                    Some((*a, d.address))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            aniso_samplers,
+            vec![
+                (4, exact_gpu_device::AddressMode::Repeat),
+                (4, exact_gpu_device::AddressMode::ClampToEdge),
+            ]
+        );
+    }
+
+    // Seeded invalid values (0 and 17) must panic.
+    for bad in [0u8, 17u8] {
+        assert!(
+            std::panic::catch_unwind(|| {
+                let mut s = Solids::new();
+                s.anisotropy(bad);
+            })
+            .is_err(),
+            "Solids::anisotropy({bad}) must panic"
+        );
+    }
+
+    // Calling anisotropy() after registration must panic via unregistered().
+    {
+        use exact_game_render_core::{
+            Changes, Pass, Producer, Records, Registrar, Reported, Role, ViewMath,
+        };
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        struct Shared(Rc<RefCell<Solids>>);
+        impl Producer for Shared {
+            fn register(&mut self, r: &mut Registrar<'_>) {
+                self.0.borrow_mut().register(r);
+            }
+            fn sync(&mut self, c: &Changes<'_>, out: &mut Records<'_>) {
+                self.0.borrow_mut().sync(c, out);
+            }
+            fn draw(&self, role: Role, pass: &mut Pass<'_>) {
+                self.0.borrow().draw(role, pass);
+            }
+            fn report(&self, view: &ViewMath, out: &mut Reported<'_>) {
+                self.0.borrow().report(view, out);
+            }
+        }
+        let mut s = Solids::new();
+        s.shape(unit_quad());
+        s.material(Material::new([1.0; 3]));
+        let shared = Rc::new(RefCell::new(s));
+        let mut r = Renderer::new(Capabilities::default(), 1, 1);
+        r.add(Shared(Rc::clone(&shared)));
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                shared.borrow_mut().anisotropy(8);
+            }))
+            .is_err(),
+            "Solids::anisotropy after registration must panic"
+        );
+    }
 }

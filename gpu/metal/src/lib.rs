@@ -652,6 +652,7 @@ impl MetalDevice {
                 }
                 Command::CreateTextureView(..)
                 | Command::CreateSampler(..)
+                | Command::CreateAnisotropicSampler(..)
                 | Command::CreateBakedShaderModule(..) => {
                     scan.has_create = true;
                 }

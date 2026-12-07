@@ -57,3 +57,96 @@ fn has_colour(frame: &exact_gpu_device::Frame, colour: &[u8]) -> bool {
         _ => false,
     })
 }
+
+#[test]
+fn sampler_anisotropic_emits_and_replays_anisotropy_and_panics_on_invalid() {
+    struct AnisoProducer {
+        filter: Filter,
+        mipmap: Filter,
+        anisotropy: u8,
+        pixels: Vec<u8>,
+    }
+    impl Producer for AnisoProducer {
+        fn register(&mut self, r: &mut Registrar<'_>) {
+            r.name("aniso-test");
+            r.shader("@vertex fn v(@builtin(vertex_index) i:u32)->@builtin(position) vec4f{return vec4f(f32(i),0,0,1);}@fragment fn f()->@location(0) vec4f{return vec4f(1);}");
+            r.pipeline(Pipeline::new(Role::Color, "v", &[]).fragment("f"));
+            r.mip_array(2, "aniso-pool", [2, 2], 1, Format::Rgba8UnormSrgb, 1);
+            r.sampler_anisotropic(
+                1,
+                self.filter,
+                AddressMode::Repeat,
+                self.mipmap,
+                self.anisotropy,
+            );
+        }
+        fn sync(&mut self, _: &Changes<'_>, _: &mut Records<'_>) {}
+        fn draw(&self, _: Role, _: &mut Pass<'_>) {}
+        fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {}
+        fn layer(&mut self, _: u32, _: u32) -> &mut [u8] {
+            &mut self.pixels
+        }
+    }
+
+    // anisotropy == 1 emits plain CreateSampler (even with Nearest).
+    let mut r1 = Renderer::new(Capabilities::default(), 1, 1);
+    r1.add(AnisoProducer {
+        filter: Filter::Nearest,
+        mipmap: Filter::Nearest,
+        anisotropy: 1,
+        pixels: vec![0; 16],
+    });
+    r1.write_layer_mip("aniso-pool", 0, 0, [0, 0, 2, 2], &[255; 16]);
+    let f1 = r1.upload();
+    assert!(f1
+        .commands
+        .iter()
+        .any(|c| matches!(c, Command::CreateSampler(_, d) if d.address == AddressMode::Repeat)));
+    assert!(!f1
+        .commands
+        .iter()
+        .any(|c| matches!(c, Command::CreateAnisotropicSampler(..))));
+
+    // anisotropy == 8 emits CreateAnisotropicSampler and survives rebuild().
+    let mut r8 = Renderer::new(Capabilities::default(), 1, 1);
+    r8.add(AnisoProducer {
+        filter: Filter::Linear,
+        mipmap: Filter::Linear,
+        anisotropy: 8,
+        pixels: vec![0; 16],
+    });
+    r8.write_layer_mip("aniso-pool", 0, 0, [0, 0, 2, 2], &[255; 16]);
+    let f8 = r8.upload();
+    assert!(f8.commands.iter().any(|c| matches!(
+        c,
+        Command::CreateAnisotropicSampler(_, d, 8) if d.address == AddressMode::Repeat
+    )));
+    r8.rebuild(2);
+    let replay = r8.upload();
+    assert!(replay.commands.iter().any(|c| matches!(
+        c,
+        Command::CreateAnisotropicSampler(_, d, 8) if d.address == AddressMode::Repeat
+    )));
+
+    // Seeded invalid registrations panic eagerly.
+    for (filter, mipmap, aniso) in [
+        (Filter::Linear, Filter::Linear, 0),
+        (Filter::Linear, Filter::Linear, 17),
+        (Filter::Nearest, Filter::Linear, 4),
+        (Filter::Linear, Filter::Nearest, 4),
+    ] {
+        assert!(
+            std::panic::catch_unwind(|| {
+                let mut r = Renderer::new(Capabilities::default(), 1, 1);
+                r.add(AnisoProducer {
+                    filter,
+                    mipmap,
+                    anisotropy: aniso,
+                    pixels: vec![0; 16],
+                });
+            })
+            .is_err(),
+            "expected panic for ({filter:?}, {mipmap:?}, {aniso})"
+        );
+    }
+}

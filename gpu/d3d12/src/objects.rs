@@ -338,7 +338,10 @@ fn create(
                 slots: device.slots.clone(),
             }))
         }
-        CreateSampler(_, d) => Object::Sampler(convert::sampler(d), d.compare.is_some()),
+        CreateSampler(_, d) => Object::Sampler(convert::sampler(d, 1), d.compare.is_some()),
+        CreateAnisotropicSampler(_, d, anisotropy) => {
+            Object::Sampler(convert::sampler(d, *anisotropy), d.compare.is_some())
+        }
         CreateBakedShaderModule(_, key, _) => Object::Shader(device.shaders[key].clone()),
         CreateShaderModule(..) => unreachable!("refused by preflight"),
         CreateBindGroupLayout(_, entries) => {

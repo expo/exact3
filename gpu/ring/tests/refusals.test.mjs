@@ -1,6 +1,8 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { frameSchema } from '../frame-schema.mjs';
+import { encodeWire } from '../ring.mjs';
 import { fixture, implementation } from './upload-fixture.mjs';
 
 // The refusal corpus the shared validator, the reference and Metal answer
@@ -73,5 +75,50 @@ test('a reader without the blend constant and the copy refuses them as unknown',
       assert.equal(reply.body.name, 'Refused');
       assert.equal(named(reply.body.refusal.reason), 'unknown wire tag', c.name);
     }
+  } finally { s.device.free(); }
+});
+
+test('ring forwards CreateAnisotropicSampler maxAnisotropy and refuses invalid anisotropy before GPU calls', async () => {
+  const s = await fixture();
+  const seen = [];
+  const orig = s.raw.createSampler?.bind(s.raw);
+  s.raw.createSampler = desc => { seen.push(desc); return orig ? orig(desc) : {}; };
+  const samplerFrame = (index, filter, mipmap, anisotropy) => encodeWire({
+    commands: [{
+      name: 'CreateAnisotropicSampler',
+      handle: { index, generation: 1 },
+      desc: {
+        address: { name: 'Repeat' },
+        mag: { name: filter },
+        min: { name: filter },
+        mipmap: { name: mipmap },
+        compare: null,
+      },
+      anisotropy,
+    }],
+    bytes: new Uint8Array(),
+  }, frameSchema, frameSchema.record);
+  try {
+    s.device.submit_bytes(1n, samplerFrame(0, 'Linear', 'Linear', 8));
+    await s.microtasks();
+    const ok = s.replies().find(r => r.submission === 1n);
+    assert.equal(ok?.body.name, 'Committed');
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].maxAnisotropy, 8);
+
+    const before = seen.length;
+    for (const [sub, filter, mipmap, aniso, expectName] of [
+      [2n, 'Linear', 'Linear', 0, 'sampler anisotropy'],
+      [3n, 'Linear', 'Linear', 17, 'sampler anisotropy'],
+      [4n, 'Nearest', 'Linear', 8, 'anisotropic filter'],
+      [5n, 'Linear', 'Nearest', 8, 'anisotropic filter'],
+    ]) {
+      s.device.submit_bytes(sub, samplerFrame(Number(sub), filter, mipmap, aniso));
+      await s.microtasks();
+      const reply = s.replies().find(r => r.submission === sub);
+      assert.equal(reply?.body.name, 'Refused', `sub ${sub}`);
+      assert.equal(named(reply.body.refusal.reason), expectName, `sub ${sub}`);
+    }
+    assert.equal(seen.length, before, 'refused frames must make zero createSampler calls');
   } finally { s.device.free(); }
 });

@@ -79,7 +79,7 @@ const blockBytes=name=>blockSize(name)>1?16:name==='R8Unorm'?1:name==='Rgba16Flo
 const scalar=v=>{const b=new ArrayBuffer(4),d=new DataView(b);d.setUint32(0,v,true);return d.getFloat32(0,true);};
 const blend=b=>({srcFactor:choice(b.src),dstFactor:choice(b.dst),operation:choice(b.operation)});
 const stencil=f=>({compare:choice(f.compare),failOp:choice(f.fail),depthFailOp:choice(f.depth_fail),passOp:choice(f.pass)});
-const createKind=c=>mipCommands&&c?.name==='CreateMipTexture'?'Texture':c?.name.startsWith('Create')?c.name.slice(6):null;
+const createKind=c=>mipCommands&&c?.name==='CreateMipTexture'?'Texture':c?.name==='CreateAnisotropicSampler'?'Sampler':c?.name.startsWith('Create')?c.name.slice(6):null;
 
 /** Instantiates a compiled encoder and creates its session. Captured exports read
  * frames in place; draw consumes or owns them before returning to the caller.
@@ -286,6 +286,11 @@ export class RingDevice {
       if(c.bytes)this.#arena(frame,c.bytes);
       if(c.source)this.#arena(frame,c.source);
       if(c.name==='CreateRenderPipeline'){this.#arena(frame,c.desc.vertex_entry);if(c.desc.fragment_entry)this.#arena(frame,c.desc.fragment_entry);}
+      if(c.name==='CreateAnisotropicSampler'){
+        const d=c.desc;
+        if(c.anisotropy<1||c.anisotropy>16)fail('sampler anisotropy; fix: use 1..=16');
+        if(c.anisotropy>1&&(d.min.name!=='Linear'||d.mag.name!=='Linear'||d.mipmap.name!=='Linear'))fail('anisotropic filter; fix: use linear min, mag, and mipmap filters');
+      }
       if(c.name==='CreateBuffer'&&number(c.desc.size)>limits.maxBufferSize)fail('buffer exceeds device limit');
       if(c.name==='CreateTexture'||mipCommands&&c.name==='CreateMipTexture') {
         if(mipCommands) { c.desc.mips=c.levels??1;
@@ -521,6 +526,7 @@ export class RingDevice {
       case 'CreateTexture':case mipCommands&&'CreateMipTexture':return this.#raw.createTexture({size:{...d.size,depthOrArrayLayers:d.layers||1},...(mipCommands?{mipLevelCount:c.levels??1}:{}),format:format(d.format),sampleCount:d.samples.tag,usage:textureUsage(d.usage,globalThis.GPUTextureUsage)});
       case 'CreateTextureView':{const t=this.#lookup('Texture',c.texture,staged);return t.value.createView(t.desc.layers?{dimension:'2d-array'}:undefined);}
       case 'CreateSampler':return this.#raw.createSampler({addressModeU:choice(d.address),addressModeV:choice(d.address),addressModeW:choice(d.address),magFilter:choice(d.mag),minFilter:choice(d.min),mipmapFilter:choice(d.mipmap),compare:d.compare?choice(d.compare):undefined});
+      case 'CreateAnisotropicSampler':return this.#raw.createSampler({addressModeU:choice(d.address),addressModeV:choice(d.address),addressModeW:choice(d.address),magFilter:choice(d.mag),minFilter:choice(d.min),mipmapFilter:choice(d.mipmap),compare:d.compare?choice(d.compare):undefined,maxAnisotropy:c.anisotropy});
       case 'CreateShaderModule':return this.#raw.createShaderModule({code:text(c.source)});
       case 'CreateBindGroupLayout':return this.#raw.createBindGroupLayout({entries:c.entries.map(e=>{
         const b={binding:e.binding,visibility:e.visibility.name==='VertexFragment'?3:e.visibility.name==='Vertex'?1:2};
