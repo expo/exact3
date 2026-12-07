@@ -716,6 +716,7 @@ grow = [
     [50, "Export exact_game_plant_life::apple_world and reconcile game ceiling after merging mount presentation work."],
     [50, "Add ModelLook::cast_shadows(bool) per-instance sun shadow opt-out across static, stand-in, and animated models (LLP 1183.007 L3)."],
     [22, "Add Renderer::materialize_pipelines and register non-representative Solids 3D pipelines lazily on first draw (LLP 1183.007)."],
+    [44, "Add Renderer::frame_lit_scheduled, Renderer::view_matrix, and Renderer::pass_target_view for scheduled lit-depth frames."],
 ]
 
 [[piece]]
