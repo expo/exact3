@@ -1,4 +1,7 @@
 use std::fmt::Write;
+#[path = "window_hooks.rs"]
+mod window_hooks;
+pub(super) use window_hooks::{attach_development_sources, attach_navigation_hosts};
 
 /// C header declarations for the opt-in `ibex3` app carrier (`exact-apple-session --features ibex-carrier`).
 pub const IBEX_CARRIER_C_HEADER: &str = "\
@@ -63,19 +66,21 @@ pub(super) fn plan_uses_gesture_commits(plan: &exact_plan::Plan) -> bool {
     })
 }
 
-/// Attaches `WindowHost.swift` (all routed apps) and `SplitHost.swift` (split-route apps only, `P9`).
-pub(super) fn attach_navigation_hosts(
-    navigation: bool,
-    route_split: bool,
-    root: &std::path::Path,
-    sources: &mut Vec<std::path::PathBuf>,
-) {
-    if navigation {
-        sources.push(root.join("apple/swift/Navigation.swift"));
-        sources.push(root.join("apple/swift/WindowHost.swift"));
-    }
-    if navigation && route_split {
-        sources.push(root.join("apple/swift/SplitHost.swift"));
+impl SwiftHooks {
+    pub(super) fn configure_window_hosts(
+        &mut self,
+        plan: &exact_plan::Plan,
+        navigation: bool,
+        in_app_abi: bool,
+        styled: bool,
+        development: bool,
+    ) {
+        self.window_host = navigation;
+        self.in_app_abi = in_app_abi;
+        self.in_app_styled = styled;
+        self.route_split = !plan.route_splits.is_empty();
+        self.route_splits = window_hooks::route_split_specs(plan);
+        self.window_split_acceptance = navigation && development && self.route_split;
     }
 }
 
@@ -261,7 +266,11 @@ pub(super) struct SwiftHooks {
     pub gestures: bool,
     pub gesture_commits: bool,
     pub window_host: bool,
+    pub in_app_abi: bool,
+    pub in_app_styled: bool,
     pub route_split: bool,
+    pub route_splits: Vec<(u32, u32, u32, u32)>,
+    pub window_split_acceptance: bool,
 }
 
 /// The Swift function a host calls to create its session. A session keeps its turn
@@ -337,6 +346,7 @@ impl SwiftHooks {
             || self.dialog_access_fixture
             || self.nav_pop_acceptance
             || self.native_callback_acceptance
+            || self.window_split_acceptance
     }
 
     pub(super) fn emit(&self, out: &mut String) {
@@ -536,30 +546,15 @@ impl SwiftHooks {
             out.push_str("  @inline(__always) func presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil) {}\n");
             out.push_str("  @inline(__always) func announceModal() {}\n");
         }
-        if self.window_host {
-            out.push_str("  private func ensureWindowHost() -> WindowHost { if let h = windowHost as? WindowHost { return h }; let h = WindowHost(); windowHost = h; return h }\n");
-            out.push_str(
-                "  func publishWindowActivity() { ensureWindowHost().publishActivity(self) }\n",
-            );
-            out.push_str("  func drainWindowIntents() { ensureWindowHost().drainIntents(self) }\n");
-            out.push_str(
-                "  func syncWindowAuthFence() { ensureWindowHost().syncAuthFence(self) }\n",
-            );
-            out.push_str("  func exportWindowRestorationActivity() -> NSUserActivity? { ensureWindowHost().exportRestorationActivity(self) }\n");
-            out.push_str("  func restoreWindowActivity(_ activity: NSUserActivity) -> Bool { ensureWindowHost().restoreActivity(self, activity) }\n");
-        } else {
-            out.push_str("  @inline(__always) func publishWindowActivity() {}\n");
-            out.push_str("  @inline(__always) func drainWindowIntents() {}\n");
-            out.push_str("  @inline(__always) func syncWindowAuthFence() {}\n");
-            out.push_str("  @inline(__always) func exportWindowRestorationActivity() -> NSUserActivity? { nil }\n");
-            out.push_str("  @inline(__always) func restoreWindowActivity(_ activity: NSUserActivity) -> Bool { false }\n");
-        }
-        if self.window_host && self.route_split {
-            out.push_str("  private func ensureSplitHost() -> SplitHost { if let h = splitHost as? SplitHost { return h }; let h = SplitHost(); splitHost = h; return h }\n");
-            out.push_str("  func syncSplitColumns(_ outlet: UInt32, _ entries: [ExactSceneEntry], _ build: (ExactSceneEntry) -> UIViewController) -> Bool { ensureSplitHost().syncColumns(self, outlet: outlet, entries: entries, buildController: build) }\n");
-        } else {
-            out.push_str("  @inline(__always) func syncSplitColumns(_ outlet: UInt32, _ entries: [ExactSceneEntry], _ build: (ExactSceneEntry) -> UIViewController) -> Bool { false }\n");
-        }
+        window_hooks::emit_session_hooks(
+            out,
+            self.window_host,
+            self.in_app_abi,
+            self.in_app_styled,
+            self.resident,
+            self.route_split,
+            &self.route_splits,
+        );
         self.emit_row_recycle_hooks(out);
         if !(self.scroll && self.viewport) {
             out.push_str("  @inline(__always) func locateScrollInset(_ id: UInt32, under parent: UIView) {}\n");
@@ -633,6 +628,11 @@ impl SwiftHooks {
                 self.accessibility_acceptance,
                 "--accessibility-suite",
                 "AccessibilityChecks",
+            ),
+            (
+                self.window_split_acceptance,
+                "--window-split-suite",
+                "WindowSplitChecks",
             ),
         ];
         if suites.iter().any(|(enabled, _, _)| *enabled) {
@@ -808,6 +808,7 @@ impl SwiftHooks {
         if self.delivery == DeliveryHooks::Origin {
             out.push_str(ORIGIN_DELIVERY_HOOKS);
         }
+        window_hooks::emit_app_hooks(out, self.window_host, self.in_app_abi);
         out.push_str("extension ScreenController {\n");
         if self.ibex_carrier {
             out.push_str("  func prepareIbexCarrier() -> AnyObject? { (try? loadBundledPlan()).flatMap { IbexCarrierHost.loadBundled(plan: $0) } }\n");

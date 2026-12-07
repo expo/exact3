@@ -31,6 +31,28 @@ pub(crate) struct PublicationWork {
     pub(crate) url_bytes: std::cell::Cell<usize>,
     pub(crate) url_writes: std::cell::Cell<usize>,
     pub(crate) max_single_write_bytes: std::cell::Cell<usize>,
+    /// Seed: the data split excludes apps with resources or mutations again.
+    pub(crate) exclude_data_regions: bool,
+    /// Seed: a data split import map omits a module's integrity.
+    pub(crate) omit_data_integrity: bool,
+    /// Seed: a data split route module evaluates text.
+    pub(crate) evaluate_in_data_module: bool,
+    /// Seed: each data split route module carries the shared library again.
+    pub(crate) duplicate_data_runtime: bool,
+    /// Seed: the data split leaves every route's view in the shared library.
+    pub(crate) keep_data_views: bool,
+    /// Seed: the data split counts documents, not authored routes, as what it shares.
+    pub(crate) count_data_documents: bool,
+    /// Seed: the data split admits a read whose request reads only local state.
+    pub(crate) admit_local_reads: bool,
+    /// Seed: a view's comparison of any value with a route's name selects that route.
+    pub(crate) any_route_test: bool,
+    /// Seed: the data split moves only the first arm a route selects.
+    pub(crate) one_data_arm: bool,
+    /// Seed: the `notfound` route the compiler wrote counts as an authored route.
+    pub(crate) count_written_notfound: bool,
+    /// Seed: a stack view's route test reads its entry only from the `each` it stands in.
+    pub(crate) item_frame_zero: bool,
 }
 
 #[cfg(test)]
@@ -73,6 +95,12 @@ pub(crate) struct Census {
     pub(crate) list_windows: crate::list_window::Selection,
     pub regions: Option<serde_json::Value>,
     pub split_regions: bool,
+    /// Every document's activation runs as a route module its inline boot opens
+    /// (LLP 1191 D2.3, the data split).
+    pub(crate) data_regions: bool,
+    /// Each conditional the view emitted that selects a route by name, as its test's text and
+    /// the arm it calls, with the route: what alone the data split moves a view by.
+    pub(crate) route_selectors: BTreeMap<(String, String), String>,
     pub(crate) shared_region_url: bool,
     pub(crate) region_template: bool,
     #[cfg(test)]

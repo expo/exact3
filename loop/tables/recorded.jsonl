@@ -1288,6 +1288,7 @@
 {"command":"bun test modules/packages/keyboard/web/keyboard-host.test.mjs","seconds":0.275,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-pkg-background --lib swift_tests:: -- --ignored --nocapture","seconds":2.19,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test --locked -p exact-android-tool --test game -- --include-ignored --nocapture","seconds":900.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"prepare: bun install --frozen-lockfile && env CARGO_INCREMENTAL=0 cargo test --locked -p exact-static-web --test cold-entries --no-run\ncheck: CHROME_NO_SANDBOX=1 bun test web/tests/route-loading/data-split.test.mjs --test-name-pattern '^(?!webkit )'","seconds":40.161,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-pkg-auth-session -p exact-pkg-sign-in -p exact-pkg-webview -p exact-pkg-notifications --lib swift -- --ignored --nocapture","seconds":9.69,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test -p exact-apple-tool --test gestures -- --ignored --nocapture","seconds":124.2,"build_seconds":0.3,"evidence":"apportioned"}
 {"command":"cargo test --locked -p exact-js-ibex --test sdk_matrix_15","seconds":1.434,"build_seconds":0.0,"evidence":"measured"}

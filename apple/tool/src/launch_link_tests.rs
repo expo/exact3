@@ -116,4 +116,26 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
         ..swift_hooks::SwiftHooks::default()
     });
     assert!(world_hooks.contains("func canvasViewType() -> UIView.Type? { WorldView.self }"));
+
+    // LLP 1212.003 D2 / P9: UIApplicationSupportsMultipleScenes flips true ONLY on multi-window plans.
+    assert!(hello_plist.contains("<key>UIApplicationSupportsMultipleScenes</key><false/>"));
+    let multi_plist = publication::plist_for_app("org.exact.notes", false, false, true);
+    assert!(multi_plist.contains("<key>UIApplicationSupportsMultipleScenes</key><true/>"));
+
+    let hello_plan = contract::compile("component App\n  view\n    text \"Hello\"\n").unwrap();
+    assert!(!publication::supports_multiple_scenes(&hello_plan));
+    let multi_plan = contract::compile(
+        "routes nav\n  home \"/\" Home\n    note \"/notes/:id: uint\" Note window=reuse\n  notfound NotFound\ncomponent App\n  view\n    main\n      outlet\ncomponent Home\n  view\n    text \"Home\"\ncomponent Note\n  props\n    id: number\n  view\n    text `${id}`\ncomponent NotFound\n  props\n    url: string\n  view\n    text url\n",
+    )
+    .unwrap();
+    assert!(publication::supports_multiple_scenes(&multi_plan));
+    let mut split_hooks = swift_hooks::SwiftHooks::default();
+    split_hooks.configure_window_hosts(&multi_plan, true, true, false, false);
+    let emitted = emit(split_hooks);
+    assert!(emitted.contains("exact_session_create_in_app"));
+    assert!(emitted.contains("WeakSessionBox"));
+    assert!(emitted.contains("exactDropSessionBox"));
+    assert!(!hello_hooks.contains("exact_app_create"));
+    assert!(!hello_hooks.contains("ensureSplitHost"));
+    assert!(!hello_hooks.contains("ensureWindowHost"));
 }

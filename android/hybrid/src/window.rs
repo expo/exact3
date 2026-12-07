@@ -1,0 +1,512 @@
+//! Platform-agnostic Android multi-window `ExactApp`, `NavSnapshot`, `WindowIntent`,
+//! lock-free `WindowWaker` `auth-fence`, and foldable hinge integration (`LLP 1212.003` D3).
+//!
+//! Hostless unit tests below run directly via `cargo test -p exact-android` on macOS/Linux
+//! without requiring the Android NDK or `EXACT_CORE_LINKS`.
+
+#[cfg(exact_core_product)]
+use crate::{AndroidMeasure, Session};
+#[cfg(exact_core_product)]
+use exact_engine_api::{Engine, SafeAreaInsets, Viewport, WindowIntent};
+#[cfg(exact_core_product)]
+use std::sync::Arc;
+
+#[cfg(exact_core_product)]
+pub struct AndroidApp {
+    pub app: Arc<exact_core_engine::ExactApp>,
+}
+
+#[cfg(exact_core_product)]
+impl AndroidApp {
+    pub fn from_bytes(plan_bytes: &[u8]) -> Result<Self, String> {
+        let plan = exact_plan::Plan::decode(plan_bytes).map_err(|e| e.to_string())?;
+        Ok(Self {
+            app: exact_core_engine::ExactApp::new(plan),
+        })
+    }
+
+    pub fn auth_epoch(&self) -> u64 {
+        self.app.auth_epoch()
+    }
+
+    pub fn find_window_by_target(&self, target: &str) -> Option<u64> {
+        self.app.find_window_by_target(target)
+    }
+}
+
+#[cfg(exact_core_product)]
+impl Session {
+    /// Boot a multi-window session attached to a shared `AndroidApp` instance (`LLP 1212.003` D3).
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_in_app<M: AndroidMeasure>(
+        app: &AndroidApp,
+        session_id: u64,
+        is_primary: bool,
+        rooted: bool,
+        initial_url: &str,
+        saved_nav: Option<&[u8]>,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+        measure: M,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, String> {
+        let mut engine = crate::core_engine::boot_in_app(
+            app.app.clone(),
+            session_id,
+            is_primary,
+            rooted,
+            Box::new(crate::CachedMeasure::new(measure)),
+            viewport,
+            wake,
+        )?;
+        let url = if initial_url.is_empty() {
+            "/"
+        } else {
+            initial_url
+        };
+        #[cfg(exact_native)]
+        if insets != SafeAreaInsets::default() {
+            let _ =
+                exact_engine_api::InsetViewport::resize_with_insets(&mut engine, viewport, insets);
+        }
+        #[cfg(not(exact_native))]
+        let _ = insets;
+        engine.open(url).map_err(|r| format!("{r:?}"))?;
+        if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
+            let _ = engine.restore_nav_snapshot(bytes);
+        }
+        let mut session = Self {
+            engine,
+            loader: exact_loader::Loader::new(crate::BODY_CEILING),
+            transport: crate::QueueTransport::new(),
+            snapshot: exact_scene::Snapshot::default(),
+            roots: Vec::new(),
+            prev_inert: std::collections::BTreeSet::new(),
+            prev_quiet: std::collections::HashMap::new(),
+            sent_nodes: std::collections::HashMap::with_capacity(512),
+            sent_children: std::collections::HashMap::with_capacity(256),
+            gesture_nodes: std::collections::BTreeSet::new(),
+            prev_gesture_styles: std::collections::HashMap::new(),
+            test_id_cursor: None,
+            test_ids: std::collections::HashMap::with_capacity(256),
+            scrollables: std::collections::BTreeSet::new(),
+            delta_buf: Vec::with_capacity(16 * 1024),
+            dark: false,
+            pending_theme_refresh: false,
+            error: String::new(),
+            #[cfg(test)]
+            seed_drop_quiet_interval: false,
+            #[cfg(test)]
+            seed_ignore_dark: false,
+            #[cfg(test)]
+            seed_force_full_delta: false,
+        };
+        session.pump_loader(0);
+        Ok(session)
+    }
+
+    /// Navigate this window to `url` on its single-writer owner thread.
+    pub fn open_url(&mut self, url: &str) -> bool {
+        match self.engine.open(url) {
+            Ok(_) => true,
+            Err(e) => {
+                self.error = format!("open failed: {e:?}");
+                false
+            }
+        }
+    }
+
+    /// Export a fenced `NavSnapshot` for `Activity.onSaveInstanceState`.
+    pub fn export_nav_snapshot(&self) -> Option<Vec<u8>> {
+        self.engine.export_nav_snapshot()
+    }
+
+    /// Restore a fenced `NavSnapshot` validating schema, route digest, `auth_epoch`, and guards.
+    pub fn restore_nav_snapshot(&mut self, bytes: &[u8]) -> bool {
+        match self.engine.restore_nav_snapshot(bytes) {
+            Ok(()) => true,
+            Err(e) => {
+                self.error = e;
+                false
+            }
+        }
+    }
+
+    /// Apply any sibling `auth-fence` broadcast before draining input or presenting frames.
+    pub fn sync_auth_fence(&mut self) -> bool {
+        self.engine.sync_auth_fence()
+    }
+
+    /// Drain pending outbound multi-window intents (`Open` / `Close`).
+    pub fn take_window_intents(&mut self) -> Vec<WindowIntent> {
+        self.engine.take_window_intents()
+    }
+
+    /// Update foldable dual-screen posture and physical vertical hinge rectangle in dp.
+    pub fn set_fold_geometry(&mut self, dual_screen: bool, hinge_x: u32, hinge_w: u32) {
+        self.engine.set_fold_geometry(dual_screen, hinge_x, hinge_w);
+    }
+
+    /// Active outlet-local split column rectangles for `entries_delta` publication.
+    pub(crate) fn column_rects(&self) -> Vec<exact_route::ColumnRect> {
+        self.engine.column_rects()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::entries_delta::{
+        columns_disjoint_for_occlusion, decode_entries_tail, encode_entries_tail,
+        extract_core_entries as extract_entries, predictive_back_enabled, EntryDeltaRow,
+    };
+    use exact_core_engine::{CoreEngine, ExactApp, HostInputs};
+    use exact_core_plan::StyleColumn;
+    use exact_engine_api::{
+        Acknowledgement, Answered, Engine, Event, Metrics, Question, StyledPlatform, Verdict,
+        Viewport, WindowIntent,
+    };
+    use exact_plan::Plan;
+    use exact_route::PLACEHOLDER_VISIT_BIT;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct FixedPlatform;
+    impl StyledPlatform for FixedPlatform {
+        fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+            let size = r.runs.first().map_or(16.0, |run| run.style.font_size);
+            let chars: usize = r.runs.iter().map(|run| run.text.chars().count()).sum();
+            Metrics::new(chars as f32 * size * 0.5, size * 1.2, size * 0.8)
+        }
+    }
+
+    fn host(width: f32) -> HostInputs {
+        HostInputs {
+            viewport: Viewport {
+                width,
+                height: 800.0,
+                font: 16.0,
+            },
+            platform: Box::new(FixedPlatform),
+            column: StyleColumn::Web,
+        }
+    }
+
+    fn take_and_apply(engine: &mut CoreEngine, snap: &mut exact_scene::Snapshot) {
+        let rev = engine
+            .take_revision()
+            .expect("take ok")
+            .expect("expected revision");
+        snap.apply(&rev).expect("apply ok");
+        let ack = Acknowledgement::new(
+            rev.header.session,
+            rev.header.revision,
+            rev.header.generation,
+        );
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    }
+
+    const ANDROID_MULTI_WINDOW_APP: &str = r#"
+routes nav
+  home "/" Home
+    secret "/secret" Secret window=reuse
+      when signedIn else redirect login
+  login "/login" Login
+  notfound NotFound
+
+component App
+  state signedIn = true
+  action signOut
+    signedIn = false
+    nav = reset(nav, "/login")
+  provide
+    signOut = signOut
+  view
+    main width="100%" height="100%"
+      outlet
+
+component Home
+  inject
+    signOut: action
+  view
+    column
+      text "Home"
+      button press=signOut testId="sign-out"
+        text "Sign Out"
+
+component Secret
+  view
+    text "Protected Secret"
+
+component Login
+  view
+    text "Please Sign In"
+
+component NotFound
+  props
+    url: string
+  view
+    text url
+"#;
+
+    const ANDROID_SPLIT_APP: &str = r#"
+routes nav
+  inbox "/" split Inbox width=280 minWidth=600 empty=NoMessage
+    thread "/inbox/:id: uint" Thread
+  notfound NotFound
+
+component App
+  view
+    main width="100%" height="100%"
+      outlet
+
+component Inbox
+  view
+    column
+      input value="" placeholder="Filter" aria-label="Filter" testId="filter-field"
+      text "Inbox"
+
+component Thread
+  props
+    id: number
+  view
+    text `Thread ${id}`
+
+component NoMessage
+  view
+    text "Pick a message"
+
+component NotFound
+  props
+    url: string
+  view
+    text url
+"#;
+
+    const ANDROID_TABBED_APP: &str = r#"
+routes nav
+  tab inbox "/"
+    thread "/inbox/:id: uint"
+  tab settings "/settings"
+  notfound
+
+component App
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      for t in nav.tabs key=t.name
+        for e in t.stack key=e.id
+          column navigationKey=`${e.id}`
+            if e.name == "inbox"
+              text "Inbox"
+            if e.name == "thread"
+              text "Thread"
+            if e.name == "settings"
+              text "Settings"
+"#;
+
+    #[test]
+    fn stale_nav_snapshot_rejected_and_sibling_activity_receives_auth_fence_waker_1212_003() {
+        let plan = contract::compile(ANDROID_MULTI_WINDOW_APP).expect("compiles");
+        let app = ExactApp::new(Plan::decode(&plan.encode()).expect("decodes"));
+
+        let mut primary = CoreEngine::new(app.plan(), 1, host(412.0)).expect("primary");
+        primary.attach_app(app.clone(), true, || {});
+        primary.open("/secret").expect("open primary /secret");
+        let mut snap1 = exact_scene::Snapshot::default();
+        take_and_apply(&mut primary, &mut snap1);
+
+        // Export `onSaveInstanceState` NavSnapshot while signed in at epoch 0.
+        let saved_nav = primary.export_nav_snapshot().expect("export nav snapshot");
+        assert_eq!(app.auth_epoch(), 0);
+
+        // Open secondary Activity rooted at `/secret` with a WindowWaker.
+        let sibling_wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_cb = sibling_wakes.clone();
+        let mut secondary = CoreEngine::new(app.plan(), 2, host(412.0)).expect("secondary");
+        secondary.attach_app(app.clone(), false, move || {
+            wakes_cb.fetch_add(1, Ordering::SeqCst);
+        });
+        secondary
+            .open_rooted("/secret")
+            .expect("open rooted secondary");
+        let mut snap2 = exact_scene::Snapshot::default();
+        take_and_apply(&mut secondary, &mut snap2);
+        assert_eq!(
+            app.find_window_by_target("exact:entity:secret:/secret"),
+            Some(1)
+        );
+
+        // Sign out on primary: advances auth_epoch and wakes sibling Activity lock-free.
+        primary.open("/").expect("go home");
+        let _ = primary.take_revision();
+        let sign_out_btn = match primary
+            .sync(Question::Find {
+                test_id: "sign-out".into(),
+            })
+            .expect("find")
+        {
+            Answered::Node(Some(id)) => id,
+            other => panic!("missing sign-out button: {other:?}"),
+        };
+        assert_eq!(
+            primary.post(Event::Press { node: sign_out_btn }),
+            Verdict::Queued
+        );
+        assert_eq!(primary.run(), Verdict::Accepted);
+        assert_eq!(app.auth_epoch(), 1);
+        assert_eq!(
+            sibling_wakes.load(Ordering::SeqCst),
+            1,
+            "sibling Activity must receive WindowWaker auth-fence wake"
+        );
+
+        // Sibling Activity handles wake on its owner executor: resets to `/login` and emits Close.
+        assert!(secondary.sync_auth_fence());
+        assert_eq!(secondary.url(), "/login");
+        let intents = secondary.take_window_intents();
+        assert!(matches!(
+            intents.as_slice(),
+            [WindowIntent::Close { force: true, .. }]
+        ));
+
+        // Stale pre-signout `onSaveInstanceState` NavSnapshot MUST be refused at epoch 1!
+        let mut recreated = CoreEngine::new(app.plan(), 3, host(412.0)).expect("recreated");
+        recreated.attach_app(app.clone(), true, || {});
+        recreated.open("/login").expect("open recreated");
+        assert!(
+            recreated.restore_nav_snapshot(&saved_nav).is_err(),
+            "stale NavSnapshot from epoch 0 must be refused after auth_epoch advanced to 1"
+        );
+        assert_eq!(recreated.url(), "/login");
+    }
+
+    #[test]
+    fn android_entries_delta_foldable_occlusion_and_selected_tab_predictive_back_1212_003() {
+        // Unrouted empty entries serialize to 0 bytes (P9).
+        let mut empty_buf = Vec::new();
+        encode_entries_tail(&mut empty_buf, &[]);
+        assert!(empty_buf.is_empty());
+
+        let plan = contract::compile(ANDROID_SPLIT_APP).expect("compiles");
+        let app = ExactApp::new(Plan::decode(&plan.encode()).expect("decodes"));
+
+        // Boot split app on foldable 832dp with hinge [400, 432) at root `/`.
+        let mut engine = CoreEngine::new(app.plan(), 10, host(832.0)).expect("engine");
+        engine.attach_app(app.clone(), true, || {});
+        engine.set_fold_geometry(true, 400, 32);
+        engine.open("/").expect("open split root");
+        let mut snap = exact_scene::Snapshot::default();
+        take_and_apply(&mut engine, &mut snap);
+
+        let rects = engine.column_rects();
+        assert_eq!(rects.len(), 2);
+        assert_eq!((rects[0].x_px, rects[0].width_px), (0, 400));
+        assert_eq!((rects[1].x_px, rects[1].width_px), (432, 400));
+
+        let entries = extract_entries(&snap, &rects, engine.selected_tab_orders());
+        // Roundtrip binary delta tail encoding.
+        let mut tail = Vec::new();
+        encode_entries_tail(&mut tail, &entries);
+        let decoded = decode_entries_tail(&tail).expect("decodes tail");
+        assert_eq!(decoded, entries);
+
+        // Depth 1 (`inbox`) + active `empty=NoMessage` placeholder sentinel: Predictive Back
+        // MUST be disabled so Back exits cleanly to Launcher instead of trapping the user!
+        let col0 = entries
+            .iter()
+            .find(|e| e.selected && !e.is_placeholder())
+            .expect("col 0 inbox");
+        let col1_ph = entries
+            .iter()
+            .find(|e| e.selected && e.is_placeholder())
+            .expect("col 1 placeholder");
+        assert_eq!((col0.col_x, col0.col_w), (0.0, 400.0));
+        assert_eq!((col1_ph.col_x, col1_ph.col_w), (432.0, 400.0));
+        assert!(
+            columns_disjoint_for_occlusion(Some(col0), Some(col1_ph)),
+            "column 0 EditText must not be treated as occluded by column 1"
+        );
+        assert!(
+            !predictive_back_enabled(&entries),
+            "API 33+ Predictive Back must be disabled at root depth 1 on open split app"
+        );
+
+        // Navigating to `/inbox/42` pushes depth 2 -> Predictive Back enables!
+        engine.open("/inbox/42").expect("open /inbox/42");
+        take_and_apply(&mut engine, &mut snap);
+        let deep_entries =
+            extract_entries(&snap, &engine.column_rects(), engine.selected_tab_orders());
+        assert!(
+            predictive_back_enabled(&deep_entries),
+            "Predictive Back must enable at depth > 1"
+        );
+
+        // Multi-tab app at root depth 1: inactive tab (`settings`) must not enable Back.
+        let tab_plan = contract::compile(ANDROID_TABBED_APP).expect("tabbed compiles");
+        let tab_app = ExactApp::new(Plan::decode(&tab_plan.encode()).expect("tabbed decodes"));
+        let mut tab_engine = CoreEngine::new(tab_app.plan(), 11, host(412.0)).expect("tab engine");
+        tab_engine.open("/").expect("open tabbed root");
+        let mut tab_snap = exact_scene::Snapshot::default();
+        take_and_apply(&mut tab_engine, &mut tab_snap);
+        let tab_entries = extract_entries(
+            &tab_snap,
+            &tab_engine.column_rects(),
+            tab_engine.selected_tab_orders(),
+        );
+        assert!(
+            !predictive_back_enabled(&tab_entries),
+            "API 33+ Predictive Back must ignore inactive tabs at root depth 1"
+        );
+        tab_engine.open("/inbox/7").expect("open tabbed child");
+        take_and_apply(&mut tab_engine, &mut tab_snap);
+        let tab_deep = extract_entries(
+            &tab_snap,
+            &tab_engine.column_rects(),
+            tab_engine.selected_tab_orders(),
+        );
+        assert!(predictive_back_enabled(&tab_deep));
+
+        // Seeded check: a standalone placeholder entry alone never enables Predictive Back.
+        let only_root_and_ph = vec![
+            EntryDeltaRow {
+                visit: 1,
+                node_id: 10,
+                outlet: 2,
+                col_x: 0.0,
+                col_w: 400.0,
+                order: 0,
+                modal_group: 0,
+                column: 0,
+                presentation: 0,
+                selected: true,
+                back_guarded: false,
+            },
+            EntryDeltaRow {
+                visit: PLACEHOLDER_VISIT_BIT | 1,
+                node_id: 11,
+                outlet: 2,
+                col_x: 432.0,
+                col_w: 400.0,
+                order: 0,
+                modal_group: 0,
+                column: 1,
+                presentation: 0,
+                selected: true,
+                back_guarded: false,
+            },
+            EntryDeltaRow {
+                visit: 2,
+                node_id: 12,
+                outlet: 2,
+                col_x: 0.0,
+                col_w: 400.0,
+                order: 0,
+                modal_group: 0,
+                column: 0,
+                presentation: 0,
+                selected: false,
+                back_guarded: false,
+            },
+        ];
+        assert!(!predictive_back_enabled(&only_root_and_ph));
+    }
+}

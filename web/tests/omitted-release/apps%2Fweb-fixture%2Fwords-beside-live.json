@@ -2,24 +2,40 @@
   "apps/web-fixture/words-beside-live": {
     "files": {
       "404.html": {
-        "raw": 37142,
-        "sha256": "a8ec9edc233e66ee04d72ea03b6e3edae0c17e44fcc5bea36f95868c0100d5cc"
+        "raw": 2003,
+        "sha256": "0acda3b617559bc505d74f82de55b73157054c3b1b967ab5a9eefa236fe23539"
       },
       "about/index.html": {
-        "raw": 37153,
-        "sha256": "ea5ed18719da8ee6ea16cec407763d1f4ee5a5a8d46e3d9aef615d276cc51e43"
+        "raw": 2011,
+        "sha256": "3ec6b22726c88f81b5899ab2fe139f09b7e2517a487e3e56a5a542e0173f2ccb"
       },
       "index.html": {
-        "raw": 39049,
-        "sha256": "8ca1b23ad4d45ab5206e32f485bd249146cc65dd1985633a002ff4d3f3e2fb40"
+        "raw": 7766,
+        "sha256": "632650550c41179bb6c75ae407b112af978bb807946aa0c0d478033443dfb752"
+      },
+      "regions/2cp3A-J_imwk2N3fi_KnaqYnE1Lz1BJcPc8qQbI8CQk.js": {
+        "raw": 25864,
+        "sha256": "d9ca7703e27f8a6c24d8dddf8bf2a76aa6271352f3d4125c3dcf2a41b23c0909"
+      },
+      "regions/6zUiKKx7nuyyE2INJlirG9ycZUYcEJ1CoHgDhIQ_-p4.js": {
+        "raw": 10417,
+        "sha256": "eb352228ac7b9eecb213620d2658ab1bdc9c65461c109d42a0780384843ffa9e"
+      },
+      "regions/YvMHTGkH-igBiTVcJH0eARQUzt6pDXDSDHkQaoz97vk.js": {
+        "raw": 9608,
+        "sha256": "62f3074c6907fa280189355c247d1e011414cedea90d70d20c79106a8cfdeef9"
+      },
+      "regions/_4Y8-IiMXbh_60MVRuKZL8FTfEbA0_uRPk601Xb_2KI.js": {
+        "raw": 9662,
+        "sha256": "ff863cf8888c5db87feb431546e2992fc1537c46c0d3fb913e4eb4d576ffd8a2"
       },
       "routes.json": {
         "raw": 238,
         "sha256": "bb3a2cdf46299dbbf21af1c7682db8d2417c3aa19b61bbd5bb73196bfa85b726"
       },
       "routes/2.html": {
-        "raw": 40003,
-        "sha256": "721f777c24d4de187e8a7002e1bf47e2775a892843573dc7b31ce4d04405604e"
+        "raw": 8515,
+        "sha256": "1513818d497f009fe0386ada242622419698fed4d3e7a0772eb699df32cb261a"
       }
     },
     "inputs_sha256": "d11810389f4a2e6779e591eb6c40ac60b6f3c6b23bffbbef4c72b29b35dfb3ba"

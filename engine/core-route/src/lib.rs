@@ -20,8 +20,10 @@ use core::cell::RefCell;
 use exact_plan::{Plan, RoutePresentation, Value};
 use exact_route::Tab;
 pub use exact_route::{
-    encode_uri_component, open, replace_entity, reset, top, Entry, Router, SplitSpec,
-    StackPresentation, Table, ViewportGeometry, WidthClass,
+    active_split_layout, compute_column_rects, encode_uri_component, open,
+    project_stacks_for_viewport, replace_entity, reset, top, ActiveSplitLayout, ColumnRect, Entry,
+    HingeRect, Router, SplitSpec, StackPresentation, Table, ViewportGeometry, WidthClass,
+    PLACEHOLDER_VISIT_BIT,
 };
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -58,6 +60,7 @@ pub struct Routes {
     identity_queries: Vec<String>,
     redirects: Vec<StoredRedirect>,
     refused: Option<String>,
+    rooted: bool,
     /// The router value last read, one allocation, and what it read as. A turn reads its
     /// router once for the step, once for each admission, once for each `top` or `stack`
     /// a binding calls and once for the projection, and matches every visit each time.
@@ -208,6 +211,7 @@ impl Routes {
             identity_queries,
             redirects,
             refused: None,
+            rooted: false,
             last: RefCell::new(None),
         };
         routes.check_shape(p)?;
@@ -504,12 +508,31 @@ impl Routes {
         })?;
         Ok((routes, initial))
     }
+    /// Boot a secondary window rooted solely at `location`, without ancestor or sibling
+    /// tab history (`LLP 1212.000` D3, `LLP 1212.003` D1).
+    pub fn from_launch_rooted(p: &Plan, location: &str) -> Result<(Self, Value), String> {
+        let mut routes = Self::new(p)?;
+        routes.rooted = true;
+        let initial = routes.launch_rooted(location).or_else(|message| {
+            routes.refused = Some(format!("router launch refused: {message}"));
+            routes.launch_rooted("/")
+        })?;
+        Ok((routes, initial))
+    }
     pub fn launch_refusal(&self) -> Option<&str> {
         self.refused.as_deref()
     }
     pub fn launch(&self, location: &str) -> Result<Value, String> {
         let resolved = self.resolve_redirect(location);
         let (router, refusal) = Router::launch(&self.table, &resolved);
+        match refusal {
+            None => Ok(self.value(&router)),
+            Some(e) => Err(e.message),
+        }
+    }
+    pub fn launch_rooted(&self, location: &str) -> Result<Value, String> {
+        let resolved = self.resolve_redirect(location);
+        let (router, refusal) = Router::launch_rooted(&self.table, &resolved);
         match refusal {
             None => Ok(self.value(&router)),
             Some(e) => Err(e.message),
@@ -670,10 +693,13 @@ impl Routes {
                             .then_some(e)
                     })
                     .collect::<Option<_>>()?;
-                (stack.first()?.name == name).then(|| Tab {
-                    name: name.into(),
-                    stack,
-                })
+                stack
+                    .first()
+                    .is_some_and(|e| e.name == name || self.rooted)
+                    .then(|| Tab {
+                        name: name.into(),
+                        stack,
+                    })
             })
             .collect::<Option<_>>()?;
         let r = Router {

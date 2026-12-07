@@ -32,34 +32,41 @@ extension SessionView {
   func applyNavigationChrome(changed: Bool, coverage: Set<UInt32>) {
     guard let s = snapshot else { return }
     for (outlet, group) in changed ? entryGroups() : [:] {
-      guard let nav = navigation[outlet] else { continue }
-      nav.navigationBar.prefersLargeTitles =
-        !seeded("chrome-large") && group.contains { chrome($0.node)?.large == 1 }
-      for entry in group {
-        guard let c = controllers[entry.visit] else { continue }
-        worked("chrome", entry.node)
-        let r = chrome(entry.node)
-        c.title = chromeTitle(entry.node)
-        c.navigationItem.largeTitleDisplayMode =
-          r?.large == 1 && !seeded("chrome-large") ? .always : .never
-        let zeroIsView = allowZeroScrollSeed()
-        let scroll = r.flatMap {
-          $0.scroll != 0 || zeroIsView ? views[$0.scroll] as? UIScrollView : nil
+      var byColumn: [UInt32: [ExactSceneEntry]] = [:]
+      for entry in group { byColumn[entry.column, default: []].append(entry) }
+      for (col, colGroup) in byColumn {
+        guard let nav = (col == 0 ? navigation[outlet] : splitColumnNav(outlet, col)) else {
+          continue
         }
-        c.setContentScrollView(seeded("chrome-scroll") ? nil : scroll, for: .top)
-        if r?.mode == 2 {
-          let clear = UINavigationBarAppearance()
-          clear.configureWithTransparentBackground()
-          c.navigationItem.scrollEdgeAppearance = clear
-          c.navigationItem.compactScrollEdgeAppearance = clear
-        } else {
-          c.navigationItem.scrollEdgeAppearance = nil
-          c.navigationItem.compactScrollEdgeAppearance = nil
+        nav.navigationBar.prefersLargeTitles =
+          !seeded("chrome-large") && colGroup.contains { chrome($0.node)?.large == 1 }
+        for entry in colGroup {
+          guard let c = controllers[entry.visit] else { continue }
+          worked("chrome", entry.node)
+          let r = chrome(entry.node)
+          c.title = chromeTitle(entry.node)
+          c.navigationItem.largeTitleDisplayMode =
+            r?.large == 1 && !seeded("chrome-large") ? .always : .never
+          let zeroIsView = allowZeroScrollSeed()
+          let scroll = r.flatMap {
+            $0.scroll != 0 || zeroIsView ? views[$0.scroll] as? UIScrollView : nil
+          }
+          c.setContentScrollView(seeded("chrome-scroll") ? nil : scroll, for: .top)
+          if r?.mode == 2 {
+            let clear = UINavigationBarAppearance()
+            clear.configureWithTransparentBackground()
+            c.navigationItem.scrollEdgeAppearance = clear
+            c.navigationItem.compactScrollEdgeAppearance = clear
+          } else {
+            c.navigationItem.scrollEdgeAppearance = nil
+            c.navigationItem.compactScrollEdgeAppearance = nil
+          }
         }
+        let hidden =
+          colGroup.last.flatMap { chrome($0.node) }.map { $0.bar == 2 } ?? (colGroup.count <= 1)
+        nav.setNavigationBarHidden(seeded("chrome-bar") ? !hidden : hidden, animated: false)
+        nav.view.layoutIfNeeded()
       }
-      let hidden = group.last.flatMap { chrome($0.node) }.map { $0.bar == 2 } ?? (group.count <= 1)
-      nav.setNavigationBarHidden(seeded("chrome-bar") ? !hidden : hidden, animated: false)
-      nav.view.layoutIfNeeded()
     }
     let visibility = seeded("tab-visits-all") ? Set(s.all) : coverage
     for id in visibility {

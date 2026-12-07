@@ -24,7 +24,15 @@ fn build_contract_source(name: &str, src: &str) -> (tempfile::TempDir, String) {
         "build failed for {name}: {:?}",
         env.findings
     );
-    let html = std::fs::read_to_string(out.join("index.html")).expect("read index.html");
+    let mut html = std::fs::read_to_string(out.join("index.html")).expect("read index.html");
+    // A split publication carries its activation in its route modules.
+    if let Ok(modules) = std::fs::read_dir(out.join("regions")) {
+        let mut paths: Vec<_> = modules.map(|entry| entry.unwrap().path()).collect();
+        paths.sort();
+        for path in paths {
+            html.push_str(&std::fs::read_to_string(path).expect("read route module"));
+        }
+    }
     (dir, html)
 }
 

@@ -77,8 +77,8 @@
 "web-fixture/turn-startup/8/collection/index.html-dev" = [100, 20461]
 "web-fixture/turn-startup/8/index.html-dev" = [100, 20461]
 "web-fixture/turn-startup/8/search/index.html-dev" = [100, 20461]
-"notes/404.html-release" = [10565]
-"notes/routes/1.html-release" = [2222, 10565]
+"notes/404.html-release" = [229, 336]
+"notes/routes/1.html-release" = [2222, 229, 339]
 "web-fixture/turn-startup/8/404.html-release" = [100, 12412]
 "web-fixture/turn-startup/8/cart/index.html-release" = [100, 12412]
 "web-fixture/turn-startup/8/collection/index.html-release" = [100, 12412]
@@ -204,10 +204,12 @@
 "member-window-release" = [294, 13604] # The script checks arguments in bytecode order and settles cancelled edits.
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 "members-release" = [11781]
-# The note editor settles cancelled composition and keeps ordered argument checks.
-"notes/404.html-release" = [11826]
-# The note editor settles cancelled composition and keeps ordered argument checks.
-"notes/routes/1.html-release" = [2222, 11826]
+# Notes shares the data split's modules (LLP 1191 D2.3): each document keeps its import map and
+# boot, and its route script moves to the route modules and the runtime. The boot holds each
+# press with the values its fields held, and the map's integrity names new module digests,
+# which the runtime's visit counter and its write-back of later edits move again.
+"notes/404.html-release" = [247, 408]
+"notes/routes/1.html-release" = [2222, 247, 401]
 # The start-up fixture publishes the full list with no window helper.
 # Range and indexed reads are checked at their bytecode positions.
 "web-fixture/turn-startup/8/404.html-release" = [101, 13521]

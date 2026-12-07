@@ -710,6 +710,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             };
             // Every write, reader, ticket, cancellation and writer count is staged here.
             before_settlement(turn, state)?;
+            if !self.plan.route_splits.is_empty() {
+                if let Some(geom) = state.split_geometry {
+                    let staged_router = self
+                        .plan
+                        .router
+                        .and_then(|slot| candidate.changes.get(&(slot.0 as usize)));
+                    splits::apply_column_styles(&self.plan, state, staged_router, turn, geom)?;
+                }
+            }
             let effects = (!commands.is_empty()
                 || !timer_updates.is_empty()
                 || live_times.is_some())

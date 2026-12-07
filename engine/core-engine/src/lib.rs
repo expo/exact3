@@ -118,6 +118,8 @@ pub struct CoreEngine<
     plan: exact_core_plan::PlanRef,
     viewport: Constraints,
     dual_screen: bool,
+    hinge: Option<exact_route::HingeRect>,
+    rooted: bool,
     webpage_origin: Option<String>,
     window_intents: Vec<WindowIntent>,
     #[cfg(not(exact_core_no_std))]
@@ -373,6 +375,8 @@ where
                 .then_some([host.viewport.width, host.viewport.height]),
             viewport: sample.0,
             dual_screen: false,
+            hinge: None,
+            rooted: false,
             webpage_origin: None,
             window_intents: Vec::new(),
             #[cfg(not(exact_core_no_std))]
@@ -469,6 +473,19 @@ where
             captured: _captured,
         });
         Verdict::Queued
+    }
+
+    /// Configure whether initial `open()` boots via `Router::launch_rooted` (secondary
+    /// windows without parent or sibling tab history, `LLP 1212.003` D1).
+    pub fn set_rooted(&mut self, rooted: bool) {
+        self.rooted = rooted;
+    }
+
+    /// Boot a secondary window rooted solely at `url` via `Router::launch_rooted`
+    /// (`LLP 1212.003` D1).
+    pub fn open_rooted(&mut self, url: &str) -> Result<String, Refusal> {
+        self.rooted = true;
+        self.open(url)
     }
 
     /// Enable dynamic `Entry.backGuarded` computation on route entries (LLP 1212 D3).
@@ -839,11 +856,15 @@ where
         inputs.body = self.body;
         inputs.viewport_points = self.viewport_points;
         inputs.insets = self.insets;
-        let opened = self.admitted.boot_with_facts(
+        let launch_rooted = (ROUTES && self.rooted).then_some(exact_core_plan::LAUNCH_ROOTED);
+        let split_geom = routing::viewport_geometry(self.viewport, self.dual_screen, self.hinge);
+        let opened = self.admitted.boot_with_options(
             inputs,
             self.viewport,
             &canonical,
             0.,
+            launch_rooted,
+            split_geom,
             self.host_facts.as_deref().cloned(),
         );
         let mut session = opened.map_err(|detail| {
@@ -865,6 +886,7 @@ where
             &session,
             self.viewport,
             self.dual_screen,
+            self.hinge,
         ) else {
             // The refused session's layout is the closing host's to release in steps.
             self.closed = after(self.closed.take(), session.take_layout_retirement());

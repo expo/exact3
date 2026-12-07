@@ -422,6 +422,41 @@ impl Turn<'_> {
             )
         })
     }
+    pub fn layout_parent(&self, id: SlotId) -> Option<SlotId> {
+        self.session.layout.row(id).ok().and_then(|r| r.parent)
+    }
+    pub fn is_rtl(&self, id: SlotId) -> bool {
+        self.session
+            .layout
+            .style(id)
+            .is_some_and(|s| s.direction == crate::style_ir::Direction::Rtl)
+    }
+    pub fn layout_fills_root(&self, id: SlotId) -> bool {
+        let Ok(row) = self.session.layout.row(id) else {
+            return false;
+        };
+        let Some(parent) = row.parent else {
+            return true;
+        };
+        if row.prev.is_some() || row.next.is_some() {
+            return false;
+        }
+        self.session
+            .layout
+            .row(parent)
+            .ok()
+            .is_some_and(|p| p.parent.is_none())
+    }
+    /// Flush layout in the current turn and read `id`'s settled bounding box (`LLP 1212.003` D1).
+    pub fn layout_rect(&mut self, id: SlotId) -> Result<Rect, CoreFault> {
+        self.guarded(|s| {
+            s.flush_layout()?;
+            s.layout
+                .output(id)
+                .map(|o| o.rect)
+                .ok_or(CoreFault::StaleSlot)
+        })
+    }
     pub fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault> {
         self.stage(|s| {
             let space = space.validate()?;

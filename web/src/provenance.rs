@@ -247,6 +247,32 @@ pub(crate) fn sites(
     Ok((sites, programs))
 }
 
+/// An input's name within the app directory, which holds every static input.
+pub(crate) fn input<'a>(
+    app: &Path,
+    path: &'a Path,
+) -> Result<&'a Path, Box<exact_diag::Diagnostic>> {
+    path.strip_prefix(app).map_err(|_| {
+        crate::diagnostic::refusal(
+            crate::diagnostic::INPUT,
+            "A static input is outside the app directory",
+            "Keep this static app's sources inside its directory",
+        )
+        .into()
+    })
+}
+
+pub(crate) fn read_input(path: &Path, name: &str) -> Result<Vec<u8>, Box<exact_diag::Diagnostic>> {
+    std::fs::read(path).map_err(|e| {
+        crate::diagnostic::refusal(
+            crate::diagnostic::IO,
+            format!("Cannot read input {name}: {e}"),
+            "Restore the named input",
+        )
+        .into()
+    })
+}
+
 #[cfg(test)]
 #[path = "provenance_tests.rs"]
 mod tests;

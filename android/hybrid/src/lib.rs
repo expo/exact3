@@ -40,9 +40,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[cfg(exact_core_product)]
 mod core_engine;
+pub mod entries_delta;
 pub mod gestures;
 #[cfg(target_os = "android")]
 mod jni;
+pub mod window;
 
 /// Maximum accepted HTTP response body size (16 MiB).
 pub const BODY_CEILING: usize = 16 * 1024 * 1024;
@@ -1414,6 +1416,12 @@ impl Session {
             &mut self.prev_gesture_styles,
             &self.snapshot,
         );
+        #[cfg(exact_core_product)]
+        let col_rects = self.column_rects();
+        #[cfg(not(exact_core_product))]
+        let col_rects: Vec<exact_route::ColumnRect> = Vec::new();
+        let entry_rows = crate::entries_delta::extract_entries(&self.snapshot, &col_rects);
+        crate::entries_delta::encode_entries_tail(&mut buf, &entry_rows);
 
         self.delta_buf = buf;
     }

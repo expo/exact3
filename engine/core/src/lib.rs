@@ -43,6 +43,17 @@ pub use slot::SlotId;
 use slot::{PagedColumn, SlotAllocator};
 use vm::{MiniPlan, OpcodeTable, PlanLoader, VmBudget};
 
+/// Mounted and staged navigation-split sites inspected pre-flush (`LLP 1212.003` D1).
+#[derive(Default, Debug, Clone)]
+pub struct SplitSites {
+    /// `(slot, visit_id)` for every mounted or staged node with a numeric `NavigationKey`.
+    pub keyed: Vec<(SlotId, u64)>,
+    /// Every mounted or staged node carrying `navigationSplit="placeholder"`.
+    pub placeholders: Vec<SlotId>,
+    /// Every mounted or staged node carrying `NavigationBack`.
+    pub outlets: Vec<SlotId>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoreFault {
     DivByZero,
@@ -779,6 +790,90 @@ impl Turn<'_> {
             if let Write::Property(_, scene_delta::PropertyWrite::Section(staged)) = write {
                 lines.extend(staged.refused());
             }
+        }
+    }
+    /// Collect mounted and in-turn staged split-pane sites (`NavigationKey` panes,
+    /// `navigationSplit="placeholder"` boxes, and `NavigationBack` outlets) before
+    /// `flush_layout()` so per-column width constraints apply in one layout turn
+    /// (`LLP 1212.003` D1, `P1`).
+    pub fn split_sites(&self, split_prop: u16) -> SplitSites {
+        use alloc::collections::{BTreeMap, BTreeSet};
+        use scene_delta::{columns::Value as ColValue, PropertyWrite, StringProperty};
+        let mut keyed = BTreeMap::<SlotId, u64>::new();
+        let mut placeholders = BTreeSet::<SlotId>::new();
+        let mut outlets = BTreeSet::<SlotId>::new();
+        let reader = &self.session.scene.reader;
+        for index in 0..reader.len() {
+            let Some(node) = reader.node_at(index) else {
+                continue;
+            };
+            if let Ok(Some(raw)) = node.properties.owned(StringProperty::NavigationKey) {
+                if let Ok(visit) = raw.parse::<u64>() {
+                    keyed.insert(node.id, visit);
+                }
+            }
+            if node
+                .properties
+                .string(StringProperty::NavigationBack)
+                .is_some()
+            {
+                outlets.insert(node.id);
+            }
+            if node.properties.carried().is_some_and(
+                |set| matches!(set.get(split_prop), Some(ColValue::Str(t)) if *t == "placeholder"),
+            ) {
+                placeholders.insert(node.id);
+            }
+        }
+        for write in &self.session.scratch.writes {
+            match write {
+                Write::Remove(id) => {
+                    keyed.remove(id);
+                    placeholders.remove(id);
+                    outlets.remove(id);
+                }
+                Write::Property(id, PropertyWrite::String(StringProperty::NavigationKey, text)) => {
+                    match text
+                        .as_ref()
+                        .and_then(|t| t.try_string().ok())
+                        .and_then(|s| s.parse::<u64>().ok())
+                    {
+                        Some(visit) => {
+                            keyed.insert(*id, visit);
+                        }
+                        None => {
+                            keyed.remove(id);
+                        }
+                    }
+                }
+                Write::Property(
+                    id,
+                    PropertyWrite::String(StringProperty::NavigationBack, text),
+                ) => {
+                    if text.is_some() {
+                        outlets.insert(*id);
+                    } else {
+                        outlets.remove(id);
+                    }
+                }
+                Write::Property(id, PropertyWrite::Section(change)) => {
+                    if let Some((col, value)) = change.column() {
+                        if col == split_prop {
+                            if matches!(value, Some(ColValue::Str(t)) if *t == "placeholder") {
+                                placeholders.insert(*id);
+                            } else {
+                                placeholders.remove(id);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        SplitSites {
+            keyed: keyed.into_iter().collect(),
+            placeholders: placeholders.into_iter().collect(),
+            outlets: outlets.into_iter().collect(),
         }
     }
     /// Whether `id` is live and has not been removed in this open turn.

@@ -284,6 +284,9 @@ pub const ROUTES: RouteLinks = RouteLinks {
     router: |_, routes, value| routes.router(value).is_some(),
     location: None,
 };
+/// Secondary-window launcher booting solely at the target route without ancestor or
+/// sibling tab history (`LLP 1212.003` D1).
+pub const LAUNCH_ROOTED: LaunchRoute = exact_core_eval::routes::Routes::from_launch_rooted;
 impl RouteLinks {
     fn admits(
         &self,

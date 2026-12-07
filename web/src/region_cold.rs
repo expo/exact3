@@ -75,7 +75,7 @@ impl Map {
         Self { markup, digest }
     }
 
-    fn attach(&self, maps: &mut crate::chunk_api::ImportMap, file: &str, start: usize) {
+    pub(super) fn attach(&self, maps: &mut crate::chunk_api::ImportMap, file: &str, start: usize) {
         maps.insert(
             file.to_owned(),
             (start..start + self.markup.len(), self.digest.clone()),

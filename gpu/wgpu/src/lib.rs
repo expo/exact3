@@ -95,6 +95,14 @@ pub struct WgpuDevice {
     test_windows: std::collections::BTreeSet<SurfaceId>,
     #[cfg(debug_assertions)]
     uploaded: u64,
+    #[cfg(debug_assertions)]
+    pass_submits: u64,
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    parallel_pipeline_batches: u64,
+    #[cfg(debug_assertions)]
+    seed_unbatched_passes: bool,
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    seed_serial_pipelines: bool,
 }
 impl WgpuDevice {
     /// Requests one headless adapter and exactly the requested capabilities; absence is an error.
@@ -195,6 +203,14 @@ impl WgpuDevice {
             test_windows: std::collections::BTreeSet::new(),
             #[cfg(debug_assertions)]
             uploaded: 0,
+            #[cfg(debug_assertions)]
+            pass_submits: 0,
+            #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+            parallel_pipeline_batches: 0,
+            #[cfg(debug_assertions)]
+            seed_unbatched_passes: false,
+            #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+            seed_serial_pipelines: false,
         };
         let identity = out.adapter_identity();
         out.table = out.table.with_adapter(identity);
@@ -257,6 +273,16 @@ impl WgpuDevice {
     #[cfg(debug_assertions)]
     pub fn staging_allocations(&self) -> u64 {
         self.uploads.stats.allocations
+    }
+    /// Development-only count of command encoders submitted for render and compute passes.
+    #[cfg(debug_assertions)]
+    pub fn pass_submits(&self) -> u64 {
+        self.pass_submits
+    }
+    /// Development-only count of multi-pipeline batches compiled concurrently.
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    pub fn parallel_pipeline_batches(&self) -> u64 {
+        self.parallel_pipeline_batches
     }
     /// Development-only count of command encoders created for buffer uploads.
     #[cfg(debug_assertions)]
@@ -335,6 +361,14 @@ impl WgpuDevice {
     #[cfg(debug_assertions)]
     pub fn fail_recovery_once(&mut self) {
         self.fail_recovery = true;
+    }
+    #[cfg(debug_assertions)]
+    pub fn seed_unbatched_passes(&mut self, enabled: bool) {
+        self.seed_unbatched_passes = enabled;
+    }
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    pub fn seed_serial_pipelines(&mut self, enabled: bool) {
+        self.seed_serial_pipelines = enabled;
     }
     /// Ends the generation without destroying the physical device, for host recovery checks.
     pub fn simulate_loss(&mut self) {

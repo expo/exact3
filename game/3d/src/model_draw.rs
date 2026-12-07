@@ -165,8 +165,22 @@ pub(super) fn draw(
                         0,
                     )
                 };
-                for (c, class) in [CLASS, CLASS | STOOD].into_iter().enumerate() {
-                    if !every && (m.drawn[c][w] == 0 || c == 1 && !stood) {
+                let declined_casts = a.seeded(SolidsFault::DeclinedCasts);
+                for (c, class) in [
+                    CLASS,
+                    CLASS | STOOD,
+                    CLASS | MODEL_NO_CAST,
+                    CLASS | STOOD | MODEL_NO_CAST,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let is_stood = (c & 1) != 0;
+                    let no_cast = (c & 2) != 0;
+                    if !colour && sun == 1 && no_cast && !declined_casts {
+                        continue;
+                    }
+                    if !every && (m.drawn[c][w] == 0 || is_stood && !stood) {
                         continue;
                     }
                     let first = (class | mirrored) << 56 | u64::from(m.first + part as u32) << 32;
@@ -261,7 +275,7 @@ pub(super) fn report(a: &Attached<()>, solids: &Solids, view: &ViewMath, out: &m
             let shown = (!m.ready || kept) && !a.seeded(SolidsFault::StandInUnreported);
             return solids.place(view, posed).filter(|_| shown);
         }
-        if class & !(MIRRORED | STOOD) != CLASS {
+        if class & !(MIRRORED | STOOD | MODEL_NO_CAST) != CLASS {
             return None;
         }
         let m = &s.models[(posed.record.words[1] & SHAPE) as usize];
@@ -474,7 +488,9 @@ pub(super) mod animated {
                 } else {
                     let drawn = solids.drawn.as_ref().expect("registered producer");
                     for &((class, shape), _) in &m.stands {
-                        if !colour && (class & (BLENDED | NO_CAST) != 0) {
+                        let declined =
+                            class & NO_CAST != 0 && !a.seeded(SolidsFault::DeclinedCasts);
+                        if !colour && (class & BLENDED != 0 || sun == 1 && declined) {
                             continue;
                         }
                         let kind = if class & BLENDED != 0 {
@@ -548,8 +564,22 @@ pub(super) mod animated {
                             0,
                         )
                     };
-                    for (c, class) in [CLASS, CLASS | STOOD].into_iter().enumerate() {
-                        if !every && (m.drawn[c][w] == 0 || c == 1 && !stood) {
+                    let declined_casts = a.seeded(SolidsFault::DeclinedCasts);
+                    for (c, class) in [
+                        CLASS,
+                        CLASS | STOOD,
+                        CLASS | MODEL_NO_CAST,
+                        CLASS | STOOD | MODEL_NO_CAST,
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let is_stood = (c & 1) != 0;
+                        let no_cast = (c & 2) != 0;
+                        if !colour && sun == 1 && no_cast && !declined_casts {
+                            continue;
+                        }
+                        if !every && (m.drawn[c][w] == 0 || is_stood && !stood) {
                             continue;
                         }
                         let first =
@@ -614,7 +644,7 @@ pub(super) mod animated {
                 }
                 return solids.place(view, posed);
             }
-            if class & !(MIRRORED | STOOD) != CLASS {
+            if class & !(MIRRORED | STOOD | MODEL_NO_CAST) != CLASS {
                 return None;
             }
             let m = &s.models[(posed.record.words[1] & SHAPE) as usize];

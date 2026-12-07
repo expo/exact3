@@ -821,7 +821,7 @@ impl LayoutSeam {
         }
         Ok(())
     }
-    fn row(&self, id: SlotId) -> Result<&LayoutRow, CoreFault> {
+    pub(crate) fn row(&self, id: SlotId) -> Result<&LayoutRow, CoreFault> {
         self.rows.get(id).ok_or(CoreFault::StaleSlot)
     }
     fn log(&mut self, id: SlotId, j: &mut TxnJournal) -> Result<(), CoreFault> {

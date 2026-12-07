@@ -6,24 +6,36 @@
         "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
       },
       "about/index.html": {
-        "raw": 38614,
-        "sha256": "294ac7e4791e92819d48262d5421a51e3c68445c8be265dfd5572c6a13c84940"
+        "raw": 2951,
+        "sha256": "f79501099129e6445b9d7ba49502ee80ab9a24bf315f6580ad78c5e9b8bd73d9"
       },
       "index.html": {
-        "raw": 38608,
-        "sha256": "3dd5f0dfdf5f65387a2f73b62c2cafde50bc4178c616224d1a14dd517b1e1f62"
+        "raw": 2944,
+        "sha256": "4dcc1b002afda68c173097cb101c144397786912d8b1b43ad458011a94f7d308"
+      },
+      "regions/VJgkIRvvRBA-W3BJowk4sKv3664w6e_Q31U3OfTPmRo.js": {
+        "raw": 9489,
+        "sha256": "549824211bef44103e5b7049a30938b0abf7ebae30e9efd0df553739f4cf991a"
+      },
+      "regions/tbVfrLYGwG4uWPp6ozQdaM3wubrkRZud6vd05bZIJL0.js": {
+        "raw": 8443,
+        "sha256": "b5b55facb606c06e2e58fa7aa3341d68cdf0b9bae4459b9deaf774e5b64824bd"
+      },
+      "regions/th8QzNVg2E2w7L4BXyl1LEe-7yVUBlKgGKwtRi9X8V8.js": {
+        "raw": 29758,
+        "sha256": "b61f10ccd560d84db0ecbe015f29752c47beef25540652a018ac2d462f57f15f"
       },
       "routes.json": {
         "raw": 295,
         "sha256": "9d68374dcd343ec9e500c5158797cc832c9cdaf87246f729ff20d045bb173420"
       },
       "routes/2.html": {
-        "raw": 41658,
-        "sha256": "f7d45738123d710e1189defacecdd7e104d6b9ba5d29a1c398e22522f74e6daa"
+        "raw": 10038,
+        "sha256": "265c47be62f00e19c5434fcc0fc1e7ecd01a236ef82236f0275fb9ed525b44a1"
       },
       "routes/3.html": {
-        "raw": 38637,
-        "sha256": "dc2721435c7bdf0e4ae087759deb44eb6a19f5230d0fba063edb2743191cdf45"
+        "raw": 2975,
+        "sha256": "e950e515683b15fdad52b35959fc1c32ad20a6f37cb74d8307708ee18a8a059c"
       }
     },
     "inputs_sha256": "b164a55aa713ac7c5cd979b0718ce0c8467556122a2d94db1d9de64f0cf159a7"

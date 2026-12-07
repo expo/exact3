@@ -83,6 +83,43 @@ object Native {
     @JvmStatic external fun gestureTakeHaptics(handle: Long): IntArray?
     @JvmStatic external fun gestureTakeCommits(handle: Long): Array<String>?
     @JvmStatic external fun gestureObserveStyle(handle: Long, nodeId: Long, propCode: Int, x: Double, y: Double, nowS: Double): Boolean
+
+    // Multi-window ExactApp, NavSnapshot, WindowIntent, auth-fence, and foldable hinge bindings (LLP 1212.003 D3).
+    @JvmStatic external fun appCreate(planBytes: ByteArray): Long
+    @JvmStatic external fun appDestroy(appHandle: Long)
+    @JvmStatic external fun appFindWindowByTarget(appHandle: Long, target: String): Long
+    @JvmStatic external fun appAuthEpoch(appHandle: Long): Long
+    @JvmStatic external fun createInApp(
+        appHandle: Long,
+        sessionId: Long,
+        isPrimary: Boolean,
+        rooted: Boolean,
+        initialUrl: String,
+        savedNav: ByteArray?,
+        width: Float,
+        height: Float,
+        font: Float,
+        insetTop: Float,
+        insetRight: Float,
+        insetBottom: Float,
+        insetLeft: Float,
+        measurer: TextMeasurer,
+        waker: AuthFenceWaker,
+    ): Long
+    @JvmStatic external fun open(handle: Long, url: String, nowMs: Long): Boolean
+    @JvmStatic external fun exportNav(handle: Long): ByteArray?
+    @JvmStatic external fun restoreNav(handle: Long, bytes: ByteArray): Boolean
+    @JvmStatic external fun syncAuthFence(handle: Long): Boolean
+    @JvmStatic external fun takeWindowIntents(handle: Long): Array<String>?
+    @JvmStatic external fun setFoldGeometry(handle: Long, dualScreen: Boolean, hingeXDp: Int, hingeWDp: Int)
+}
+
+/**
+ * Callback target held behind a JNI GlobalRef inside `WindowWaker` for lock-free in-process
+ * cross-window `auth-fence` wakes (`LLP 1212.003` D3).
+ */
+interface AuthFenceWaker {
+    fun onAuthFenceWake()
 }
 
 /**

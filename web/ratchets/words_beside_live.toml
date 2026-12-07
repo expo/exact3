@@ -2,8 +2,15 @@
 # Each document keeps its exact raw and Brotli bytes at quality 11 and window 22.
 # The live routes send their launch rows from their documents.
 # Compiled route codec #fragment support (LLP 1212 D4): +59 B raw.
+# The app sends a mutation, so its documents share the data split's modules (LLP 1191 D2.3):
+# each keeps its launch script, import map and boot, and its activation moves to the route
+# modules and the runtime, which the release archive records byte for byte. Each boot holds a
+# press with the values its fields held, so an edit made after it reaches no earlier press:
+# +130 B raw each.
+# A later held press gets back only the edits made since the press before it, which moves the
+# runtime's integrity digest in each import map: raw unchanged, Brotli 0 B, -1 B, +3 B, +1 B.
 [words_beside_live]
-"404.html" = { raw = 37142, brotli = 10207 }
-"about/index.html" = { raw = 37153, brotli = 10227 }
-"index.html" = { raw = 39049, brotli = 10754 }
-"routes/2.html" = { raw = 40003, brotli = 11027 }
+"404.html" = { raw = 2003, brotli = 801 }
+"about/index.html" = { raw = 2011, brotli = 797 }
+"index.html" = { raw = 7766, brotli = 2854 }
+"routes/2.html" = { raw = 8515, brotli = 3097 }

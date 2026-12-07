@@ -84,6 +84,8 @@ mod material_maps;
 mod measure;
 #[path = "metal.rs"]
 mod metal;
+#[path = "model_cast_shadows.rs"]
+mod model_cast_shadows;
 #[path = "model_corpus.rs"]
 mod model_corpus;
 #[path = "model_lifecycle.rs"]

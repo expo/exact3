@@ -128,6 +128,23 @@ impl Publication {
     }
 }
 
+/// Whether `plan` uses multi-window routing (`route_windows`, `openWindow`, `link window=`,
+/// or `target="_blank"`), gating `UIApplicationSupportsMultipleScenes` (`LLP 1212.003` D2, `P9`).
+pub(super) fn supports_multiple_scenes(plan: &exact_plan::Plan) -> bool {
+    if !plan.route_windows.is_empty() {
+        return true;
+    }
+    if plan.router.is_some()
+        && (0..plan.strings.len()).any(|i| plan.str(exact_plan::StrId(i as u32)) == "openWindow")
+    {
+        return true;
+    }
+    let target_prop = exact_kernel::PropId::Target as u16;
+    plan.bindings
+        .iter()
+        .any(|b| b.kind == exact_plan::BindingKind::Prop && b.id == target_prop)
+}
+
 pub(super) fn plist(identifier: &str, images: bool) -> String {
     plist_for_world(identifier, images, false)
 }
@@ -141,6 +158,25 @@ pub(super) fn plist_for_world(identifier: &str, images: bool, high_refresh: bool
         None,
         None,
         high_refresh,
+        false,
+    )
+}
+pub(super) fn plist_for_app(
+    identifier: &str,
+    images: bool,
+    high_refresh: bool,
+    multiple_scenes: bool,
+) -> String {
+    plist_with_network(
+        identifier,
+        "Hello",
+        images,
+        false,
+        false,
+        None,
+        None,
+        high_refresh,
+        multiple_scenes,
     )
 }
 #[allow(clippy::too_many_arguments)]
@@ -153,6 +189,7 @@ pub(super) fn plist_with_network(
     dialog_features: Option<(bool, bool, bool)>,
     authored_inert: Option<bool>,
     high_refresh: bool,
+    multiple_scenes: bool,
 ) -> String {
     let network = if images {
         "<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>"
@@ -187,6 +224,11 @@ pub(super) fn plist_with_network(
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
+    let multiple_scenes = if multiple_scenes {
+        "<true/>"
+    } else {
+        "<false/>"
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -198,7 +240,7 @@ pub(super) fn plist_with_network(
 <key>MinimumOSVersion</key><string>16.0</string><key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 <key>UILaunchScreen</key><dict/><key>UIStatusBarHidden</key><true/><key>UIViewControllerBasedStatusBarAppearance</key><false/>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>exact3</string></array></dict></array>
-<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/>
+<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key>{multiple_scenes}
 <key>UISceneConfigurations</key><dict><key>UIWindowSceneSessionRoleApplication</key><array><dict>
 <key>UISceneConfigurationName</key><string>Exact</string><key>UISceneClassName</key><string>UIWindowScene</string>
 <key>UISceneDelegateClassName</key><string>ExactHello.SceneDelegate</string></dict></array></dict></dict>

@@ -65,13 +65,30 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       return (group: group, outlet: resolvedOutlet, presentation: pres, entries: rows)
     }
   }
-  func entriesForPop(_ outlet: UInt32) -> [ExactSceneEntry] {
+  private static let placeholderVisitBit: UInt64 = 1 << 63
+
+  private func makeNavigationController(outlet: UInt32) -> UINavigationController {
+    #if BACK_GUARDS && RESIDENT
+      return usesBackGuards
+        ? GuardedNavigationController(outlet: outlet) : UINavigationController()
+    #elseif BACK_GUARDS
+      return GuardedNavigationController(outlet: outlet)
+    #else
+      return UINavigationController()
+    #endif
+  }
+
+  func entriesForPop(_ outlet: UInt32, column: UInt32? = nil) -> [ExactSceneEntry] {
     #if DEVELOPMENT
       if seed == "mixes-outlets" {
-        return snapshot!.entries.filter { $0.outlet == viewportOutlet || $0.node == 0 }
+        return snapshot!.entries.filter {
+          ($0.outlet == viewportOutlet || $0.node == 0) && $0.visit < Self.placeholderVisitBit
+        }
       }
     #endif
-    return entryGroups()[outlet] ?? []
+    let rows = (entryGroups()[outlet] ?? []).filter { $0.visit < Self.placeholderVisitBit }
+    if let column { return rows.filter { $0.column == column } }
+    return rows
   }
   func entryContent(_ entry: ExactSceneEntry) -> CGRect {
     #if NAV_CHROME
@@ -100,6 +117,8 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
     #endif
     installing = true
     defer { installing = false }
+    let desiredModals = modalEntryGroups()
+    dismissRetiredModals(desiredGroups: Set(desiredModals.map(\.group)))
     let groups = entryGroups()
     var stacks: [UInt32: [UIViewController]] = [:]
     for (outlet, group) in groups {
@@ -150,6 +169,7 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       #if DEVELOPMENT
         if seed == "keeps-outlet" { continue }
       #endif
+      teardownSplitColumns(outlet)
       let nav = navigation.removeValue(forKey: outlet)!
       #if ROUTED_PAINT
         navigationAncestors.removeValue(forKey: outlet)
@@ -162,16 +182,7 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
     for (outlet, stack) in stacks.sorted(by: {
       (snapshot.all.firstIndex(of: $0.key) ?? 0) < (snapshot.all.firstIndex(of: $1.key) ?? 0)
     }) {
-      #if BACK_GUARDS && RESIDENT
-        let nav =
-          navigation[outlet]
-          ?? (usesBackGuards
-            ? GuardedNavigationController(outlet: outlet) : UINavigationController())
-      #elseif BACK_GUARDS
-        let nav = navigation[outlet] ?? GuardedNavigationController(outlet: outlet)
-      #else
-        let nav = navigation[outlet] ?? UINavigationController()
-      #endif
+      let nav = navigation[outlet] ?? makeNavigationController(outlet: outlet)
       if navigation[outlet] == nil {
         nav.delegate = self
         #if !BACK_GUARDS
@@ -190,7 +201,9 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
         if pendingGuardedPops[outlet] != nil { continue }
       #endif
       if let group = groups[outlet],
-        syncSplitColumns(outlet, group, { self.modalEntryController($0) })
+        syncSplitColumns(
+          outlet, group, { self.modalEntryController($0) },
+          { self.makeNavigationController(outlet: $0) })
       {
         continue
       }
@@ -203,7 +216,7 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       nav.view.layoutIfNeeded()
     }
     layoutEntries()
-    presentModals(entries)
+    presentModals(desiredModals)
     publishWindowActivity()
     drainWindowIntents()
     for visit in Array(controllers.keys) where !entries.contains(where: { $0.visit == visit }) {
@@ -238,31 +251,34 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       return modalController
     #endif
   }
-  private func presentModals(_ entries: [ExactSceneEntry]) {
-    let desired = modalEntryGroups()
-    let desiredGroups = Set(desired.map(\.group))
+  private func dismissRetiredModals(desiredGroups: Set<UInt32>) {
     for group in modalOrder.reversed() where !desiredGroups.contains(group) {
       if let nav = modalNavigation.removeValue(forKey: group) {
+        nav.setViewControllers([], animated: false)
         if nav.presentingViewController != nil {
           nav.dismiss(animated: false)
         }
       }
       modalGroupOutlet.removeValue(forKey: group)
     }
+    modalOrder.removeAll { !desiredGroups.contains($0) }
+  }
+  private func presentModals(
+    _ desired: [(
+      group: UInt32, outlet: UInt32, presentation: ScenePresentation, entries: [ExactSceneEntry]
+    )]
+  ) {
+    dismissRetiredModals(desiredGroups: Set(desired.map(\.group)))
     var nextOrder: [UInt32] = []
     var presenter: UIViewController? = hostViewController()
+    while let next = presenter?.presentedViewController, !next.isBeingDismissed,
+      !modalNavigation.values.contains(where: { $0 === next })
+    {
+      presenter = next
+    }
     for item in desired {
       let stack = item.entries.map(modalEntryController)
-      #if BACK_GUARDS && RESIDENT
-        let nav =
-          modalNavigation[item.group]
-          ?? (usesBackGuards
-            ? GuardedNavigationController(outlet: item.outlet) : UINavigationController())
-      #elseif BACK_GUARDS
-        let nav = modalNavigation[item.group] ?? GuardedNavigationController(outlet: item.outlet)
-      #else
-        let nav = modalNavigation[item.group] ?? UINavigationController()
-      #endif
+      let nav = modalNavigation[item.group] ?? makeNavigationController(outlet: item.outlet)
       nav.delegate = self
       if nav.viewControllers != stack {
         nav.setViewControllers(stack, animated: false)
@@ -285,9 +301,18 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       }
       modalGroupOutlet[item.group] = item.outlet
       if nav.presentingViewController == nil, let host = presenter,
-        host.viewIfLoaded?.window != nil, host.presentedViewController == nil
+        host.viewIfLoaded?.window != nil
       {
-        host.present(nav, animated: false)
+        if host.presentedViewController == nil {
+          host.present(nav, animated: false)
+        } else if host.presentedViewController?.isBeingDismissed == true {
+          DispatchQueue.main.async { [weak host, weak nav] in
+            guard let host, let nav, nav.presentingViewController == nil,
+              host.presentedViewController == nil, host.viewIfLoaded?.window != nil
+            else { return }
+            host.present(nav, animated: false)
+          }
+        }
       }
       presenter = nav
       nextOrder.append(item.group)
@@ -437,11 +462,14 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       #if DEVELOPMENT
         worked("back-guard-check", entry.node)
       #endif
+      guard entry.visit < Self.placeholderVisitBit else { return }
+      let ownerNav: UINavigationController? =
+        entry.modal_group != 0
+        ? modalNavigation[entry.modal_group]
+        : (entry.column > 0
+          ? splitColumnNav(entry.outlet, entry.column) : navigation[entry.outlet])
       guard let controller = controllers[entry.visit],
-        let nav =
-          (entry.modal_group != 0
-          ? modalNavigation[entry.modal_group] : navigation[entry.outlet])
-          as? GuardedNavigationController
+        let nav = ownerNav as? GuardedNavigationController
       else { return }
       if entry.modal_group != 0 {
         nav.isModalInPresentation = entry.backGuarded
@@ -509,6 +537,10 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       var orderParents: Set<ObjectIdentifier> = []
     #endif
     for (outlet, nav) in navigation {
+      if splitColumnCount(outlet) > 1 {
+        layoutSplitColumns(outlet)
+        continue
+      }
       let placed =
         snapshot?.entries.contains(where: { $0.node == outlet }) == true
           && !seeded("stack-in-own-entry") ? nil : placement(outlet)
@@ -640,7 +672,9 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
           if navigation[id]?.view.superview != nil { worked("ordered", id) }
           if views[id]?.superview != nil { worked("ordered", id) }
         #endif
-        if let view = navigation[id]?.view { view.superview?.bringSubviewToFront(view) }
+        if splitColumnCount(id) <= 1, let view = navigation[id]?.view {
+          view.superview?.bringSubviewToFront(view)
+        }
         if let view = views[id] {
           view.superview?.bringSubviewToFront(view)
           #if APPEARANCE
@@ -696,6 +730,7 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       return l.sublayers?.contains(where: moving) ?? false
     }
     return navigation.values.contains { moving($0.navigationBar.layer) }
+      || splitColumnNavs().contains { moving($0.navigationBar.layer) }
   }
   #if BACK_GUARDS
     func navigationController(
@@ -734,12 +769,15 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       postBack(modalOutlet)
       return
     }
-    guard !installing,
-      let outlet = navigation.first(where: {
+    guard !installing else { return }
+    let matched: (outlet: UInt32, column: UInt32?)? =
+      navigation.first(where: {
         $0.value === navigationController || seeded("ignores-pop-outlet")
-      })?.key
-    else { return }
-    let entries = entriesForPop(outlet)
+      }).map { (outlet: $0.key, column: splitColumnCount($0.key) > 1 ? 0 : nil) }
+      ?? splitColumnOwner(navigationController).map { (outlet: $0.outlet, column: $0.column) }
+    guard let matched else { return }
+    let outlet = matched.outlet
+    let entries = entriesForPop(outlet, column: matched.column)
     // Compare the shown platform destination with the entries; the native array is never the stack.
     guard let top = entries.last, controllers[top.visit] !== viewController else { return }
     guard entries.dropLast().last.map({ controllers[$0.visit] === viewController }) == true else {

@@ -34,6 +34,7 @@ pub struct SourceMap {
     sites: std::sync::Arc<Sites>,
     sources: std::sync::Arc<Sources>,
     snapshot_input: Option<std::sync::Arc<(std::path::PathBuf, contract_syntax::File)>>,
+    wrote_notfound: bool,
 }
 
 /// The declarations and combined data plan for a publication build.
@@ -117,6 +118,7 @@ impl SourceMap {
         Self {
             sites: sites.into(),
             sources: sources.into(),
+            wrote_notfound: contract_syntax::implicit_notfound(&file),
             snapshot_input: has_entries.then(|| std::sync::Arc::new((root.to_path_buf(), file))),
         }
     }
@@ -170,6 +172,12 @@ impl SourceMap {
             .manifest
             .as_ref()
             .map(|manifest| (manifest, self.sources.manifest_bytes.as_slice()))
+    }
+
+    /// Whether the compiler wrote the app's `notfound` route (LLP 1116.009 D2), as it decided
+    /// over the app's files merged.
+    pub fn wrote_notfound(&self) -> bool {
+        self.wrote_notfound
     }
 
     /// The source files and their bytes as the compiler read them, in load order.

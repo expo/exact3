@@ -1,0 +1,321 @@
+//! The data split (LLP 1191 D2.3): the documents of a routed app that sends data, or reads data
+//! its route addresses (`data_eligible`), share content-addressed modules in place of each
+//! carrying its whole activation inline.
+//!
+//! A document keeps an import map and a small inline boot where its activation was. The boot
+//! fetches the shared runtime module and the modules of its document's routes at once, holds
+//! the presses that arrive before activation, and leaves typing to the fields, whose text the
+//! activation adopts (LLP 1177.022 I2). The runtime names each route's module first (`const
+//! regionPaths=`, as a continuation does, so the host checks it the same way), runs the
+//! document's, and delivers the held presses in order, once, to the controls still present.
+//! A route's module also holds its view (`data_arms`), which a later navigation fetches when
+//! it first shows the route. Every module is authenticated by the import map's integrity
+//! before it runs (I8). A failed fetch refuses the presses held for it, and the next press
+//! fetches again (I1).
+use super::{chunk, cold, Files};
+use crate::{census::Census, plan::Plan, resource};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+
+/// The end of an inline activation; its opening is `crate::expr::SCRIPT_START`.
+const SCRIPT_END: &str = "})();</script>";
+
+/// The shared runtime's loader: everything after the route manifest and the shared library.
+/// `regionModule` fetches a route's module once, sharing a pending fetch and forgetting a
+/// failed one so a later need fetches again. The loader opens the document's routes, and the
+/// routes of the visit history restores, then runs the first, handing it the library. The
+/// import map, already applied, and the launch script, which the activation reads through its
+/// root, leave the document first, so the activation adopts the cold markup, and the text
+/// typed into it, as the root's only content. Edits and presses keep their order: the first held
+/// press gets back the values its fields held when it was pressed, a later one only the edits made
+/// since the press before it, and after the last a field edited since gets what it holds now, each
+/// change delivered as the input it was. Any other field keeps what the presses left in it.
+fn runtime(library: Option<&str>) -> String {
+    format!(
+        concat!(
+            "{library}const regionLoaded=new Map(),regionLoads=new Map();",
+            "function regionModule(name){{let load=regionLoads.get(name);if(!load){{",
+            "load=import(regionPaths[name]).then(m=>{{regionLoaded.set(name,m);return m}},",
+            "e=>{{regionLoads.delete(name);throw e}});regionLoads.set(name,load);}}return load}}",
+            "let regionOpening=null;",
+            "export default function(regionScript,routes,door){{",
+            "const stack=(globalThis.navigation?navigation.currentEntry?.getState():history.state)?.router?.stack;",
+            "if(Array.isArray(stack))for(const e of stack)",
+            "if(Object.hasOwn(regionPaths,e?.[1])&&!routes.includes(e[1]))routes.push(e[1]);",
+            "return regionOpening??=Promise.all(routes.map(regionModule)).then(([m])=>{{",
+            "const r=regionScript.parentElement,held=door.held,map=regionScript.previousElementSibling,",
+            "now=door.values(),put=(values,was)=>{{for(const[i,[n,value,checked]]of values.entries())",
+            "if(n.isConnected&&(n.value!==value||n.checked!==checked)&&!(was?.[i]?.[1]===value&&was[i][2]===checked)){{",
+            "n.value=value;n.checked=checked;",
+            "for(const type of['input','change'])n.dispatchEvent(new Event(type,{{bubbles:true}}));}}}};",
+            "r.removeEventListener('click',door,true);door.held=null;",
+            "if(map?.type==='importmap')map.remove();r.exactLaunchScript?.remove();",
+            "m.default(regionScript{argument});",
+            "let last;for(const[n,values]of held){{put(values,last);last=values;if(n.isConnected&&r.contains(n))n.click();}}",
+            "if(last)put(now,last);}},error=>{{regionOpening=null;throw error;}});}}"
+        ),
+        library = library.unwrap_or_default(),
+        argument = if library.is_some() { ",regionLibrary" } else { "" },
+    )
+}
+
+/// The runtime module's own bindings, which shared code may not read as globals.
+const RUNTIME_NAMES: [&str; 5] = [
+    "regionPaths",
+    "regionOpening",
+    "regionLoaded",
+    "regionLoads",
+    "regionModule",
+];
+
+/// The inline boot, around the runtime's address and the document's routes, each with its
+/// module, the document's own first. It fetches them all at once. A press on a link navigates
+/// natively; any other press is held for the activation with the values its fields held when
+/// it was pressed, and a failed fetch refuses the presses held until then.
+fn boot(runtime: &str, routes: &[(&str, &str)]) -> String {
+    let imports: String = routes
+        .iter()
+        .map(|(_, path)| format!(",import({})", resource::quote(path)))
+        .collect();
+    let names: Vec<_> = routes.iter().map(|(route, _)| *route).collect();
+    format!(
+        concat!(
+            "<script>{{const s=document.currentScript,r=s.parentElement,",
+            "open=()=>Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},door))",
+            ".catch(e=>{{door.held?.splice(0);console.error(e)}}),",
+            "door=e=>{{if(!door.held||e.target.closest('a[href]'))return;",
+            "e.preventDefault();e.stopImmediatePropagation();door.held.push([e.target,door.values()]);open();}};",
+            "door.values=()=>Array.from(r.querySelectorAll('input:not([type=file]),select,textarea'),",
+            "n=>[n,n.value,n.checked]);",
+            "door.held=[];r.addEventListener('click',door,true);open();}}",
+            "</script>"
+        ),
+        runtime = resource::quote(runtime),
+        names = serde_json::to_string(&names).unwrap(),
+        imports = imports,
+    )
+}
+
+/// The routes a cold entry of `route` stands on, itself first: its parents, and the root under
+/// a not-found route, as the router opens it.
+fn chain<'p>(plan: &'p Plan, route: usize) -> Vec<&'p str> {
+    let row = &plan.routes[route];
+    let mut chain = vec![plan.str(row.name)];
+    let mut parent = match row.notfound {
+        true => (route != 0).then_some(0),
+        false => row.parent.map(|p| p.0 as usize),
+    };
+    while let Some(at) = parent {
+        chain.push(plan.str(plan.routes[at].name));
+        parent = plan.routes[at].parent.map(|p| p.0 as usize);
+    }
+    chain
+}
+
+/// Whether a routed app's documents share modules: the data rule admits it, and they serve
+/// more than one authored route, so that a split has something to share. The compiler says
+/// whether it wrote the `notfound` route, having merged every file the app loads.
+pub(crate) fn admitted(
+    plan: &Plan,
+    documents: &[(String, String)],
+    map: &contract::SourceMap,
+) -> bool {
+    let written = map.wrote_notfound();
+    #[cfg(test)]
+    let written = written && !plan.facts.publication_work.count_written_notfound;
+    shares(plan, documents, written) && super::data_eligible(plan)
+}
+
+/// Whether documents serve more than one authored route. Concrete entries of one route are
+/// documents of that route, and the `notfound` route the compiler wrote when `written`
+/// (LLP 1116.009 D2) is no route of the author's.
+fn shares(plan: &Plan, documents: &[(String, String)], written: bool) -> bool {
+    #[cfg(test)]
+    if plan.facts.publication_work.count_data_documents {
+        return documents.len() > 1;
+    }
+    let fallback = plan.route_index().fallback();
+    let mut routes = documents
+        .iter()
+        .filter_map(|(url, _)| plan.route_pattern(url).or(fallback))
+        .filter(|&route| !(written && plan.routes[route].notfound));
+    routes
+        .next()
+        .is_some_and(|first| routes.any(|route| route != first))
+}
+
+/// The module form of an emitted activation: its body, run with the boot that opens it.
+fn route_module(activation: &str, _census: &Census) -> Result<String, String> {
+    let body = activation
+        .strip_prefix(crate::expr::SCRIPT_START)
+        .and_then(|rest| rest.strip_suffix(SCRIPT_END))
+        .ok_or("A data split activation is not one emitted script")?;
+    #[cfg(test)]
+    if _census.publication_work.evaluate_in_data_module {
+        return Ok(format!(
+            "export default function(regionScript){{{body}eval('0');}}"
+        ));
+    }
+    Ok(format!("export default function(regionScript){{{body}}}"))
+}
+
+/// Splits every document whose activation was emitted in module form. A route whose
+/// documents emitted different activations keeps them inline, bound to their own script.
+pub(crate) fn split(
+    plan: &Plan,
+    documents: &[(String, String)],
+    activations: &BTreeMap<String, Range<usize>>,
+    files: &mut Files,
+    census: &mut Census,
+    import_map: &mut crate::chunk_api::ImportMap,
+) -> Result<crate::native_route::SplitOutcome, String> {
+    let mut outcome = crate::native_route::SplitOutcome::default();
+    let fallback = plan.route_index().fallback();
+    let mut routes: BTreeMap<&str, (Option<String>, bool)> = BTreeMap::new();
+    let mut placed = Vec::new();
+    for (url, file) in documents {
+        let Some(range) = activations.get(file) else {
+            continue;
+        };
+        let index = plan
+            .route_pattern(url)
+            .or(fallback)
+            .ok_or_else(|| format!("{file} serves no route"))?;
+        let route = plan.str(plan.routes[index].name);
+        let activation =
+            std::str::from_utf8(&files[file][range.clone()]).map_err(|e| e.to_string())?;
+        let module = route_module(activation, census)?;
+        let (shared, agrees) = routes.entry(route).or_insert((None, true));
+        *agrees &= shared.as_ref().is_none_or(|first| *first == module);
+        shared.get_or_insert(module);
+        placed.push((file.clone(), index, range.clone()));
+    }
+    let mut modules: BTreeMap<&str, String> = routes
+        .into_iter()
+        .filter_map(|(route, (module, agrees))| Some((route, module.filter(|_| agrees)?)))
+        .collect();
+    let library = match super::data_library::share(&modules, &RUNTIME_NAMES)? {
+        Some((library, split)) => {
+            modules.extend(split);
+            let selectors = &census.route_selectors;
+            #[cfg(test)]
+            let selectors = &seeded(selectors, &census.publication_work);
+            let library = super::data_arms::split(&library, &mut modules, selectors)?;
+            #[cfg(test)]
+            if census.publication_work.duplicate_data_runtime {
+                modules.values_mut().for_each(|m| m.push_str(&library));
+            }
+            Some(library)
+        }
+        None => None,
+    };
+    let armed: BTreeSet<&str> = modules
+        .iter()
+        .filter(|(_, module)| module.contains(super::data_arms::ARM_EXPORT))
+        .map(|(route, _)| *route)
+        .collect();
+    let mut region_files = Files::new();
+    let mut templates = BTreeMap::new();
+    for (route, module) in &modules {
+        templates.insert(*route, chunk(&mut region_files, module));
+    }
+    let manifest = serde_json::to_string(&templates).unwrap();
+    let runtime = chunk(
+        &mut region_files,
+        &format!(
+            "const regionPaths={manifest};{}",
+            runtime(library.as_deref())
+        ),
+    );
+    let integrity: BTreeMap<_, _> = region_files
+        .keys()
+        .map(|path| (format!("/{path}"), format!("sha256-{}", cold::digest(path))))
+        .collect();
+    #[cfg(test)]
+    let integrity = {
+        let mut integrity = integrity;
+        if census.publication_work.omit_data_integrity {
+            integrity.remove(&format!("/{}", templates.values().next().unwrap()));
+        }
+        integrity
+    };
+    let map = cold::Map::new(integrity, None);
+    let mut entries = serde_json::Map::new();
+    for (file, index, range) in placed {
+        let html = files.get_mut(&file).ok_or("Missing data split document")?;
+        let route = plan.str(plan.routes[index].name);
+        let Some(template) = templates.get(route) else {
+            // Its own script stands in for the boot the activation names.
+            let inline = format!(
+                "{}const regionScript=document.currentScript;",
+                crate::expr::SCRIPT_START
+            );
+            html.splice(
+                range.start..range.start + crate::expr::SCRIPT_START.len(),
+                inline.bytes(),
+            );
+            continue;
+        };
+        // Its own module, and the module of each route below it that holds a view of its own.
+        let mut routes: Vec<(&str, &str)> = vec![];
+        for name in chain(plan, index) {
+            let Some(path) = templates.get(name) else {
+                continue;
+            };
+            if routes.is_empty() || armed.contains(name) {
+                routes.push((name, path));
+            }
+        }
+        let boot = boot(&runtime, &routes);
+        map.attach(import_map, &file, range.start);
+        html.splice(range, map.markup.bytes().chain(boot.bytes()));
+        entries.insert(
+            file.clone(),
+            serde_json::json!({"template": format!("/{template}"), "press": false, "route": route}),
+        );
+        outcome.scripted.push(file);
+    }
+    if outcome.scripted.is_empty() {
+        return Ok(outcome);
+    }
+    let urls: BTreeMap<_, _> = templates
+        .iter()
+        .map(|(route, path)| (*route, format!("/{path}")))
+        .collect();
+    let patterns: BTreeMap<_, _> = plan
+        .routes
+        .iter()
+        .map(|row| (plan.str(row.name), plan.str(row.pattern)))
+        .collect();
+    census.regions = Some(serde_json::json!({
+        "templates": urls,
+        "patterns": patterns,
+        "continuation": format!("/{runtime}"),
+        "press": null,
+        "shared_url": null,
+        "entries": entries,
+        "data": true,
+    }));
+    files.append(&mut region_files);
+    Ok(outcome)
+}
+
+/// The selectors as a seed leaves them: none when every view stays in the library, or only
+/// each route's first.
+#[cfg(test)]
+fn seeded(
+    selectors: &BTreeMap<(String, String), String>,
+    work: &crate::census::PublicationWork,
+) -> BTreeMap<(String, String), String> {
+    let mut seen = BTreeSet::new();
+    selectors
+        .iter()
+        .filter(|_| !work.keep_data_views)
+        .filter(|(_, route)| !work.one_data_arm || seen.insert(route.as_str()))
+        .map(|(test, route)| (test.clone(), route.clone()))
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "data_split_tests.rs"]
+mod tests;

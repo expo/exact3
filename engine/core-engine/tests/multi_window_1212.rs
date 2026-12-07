@@ -339,8 +339,20 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
     let rev_after = take_and_ack(&mut win_a);
     apply_entries(&mut live_a, &rev_after);
     let after = sorted_entries(&live_a);
-    assert_eq!(after.len(), 1);
-    assert_eq!(after[0].modal_group, 0);
+    let real_after: Vec<_> = after
+        .iter()
+        .filter(|e| e.visit & exact_route::PLACEHOLDER_VISIT_BIT == 0)
+        .collect();
+    assert_eq!(real_after.len(), 1);
+    assert_eq!(real_after[0].modal_group, 0);
+    // Wide 1024px open split at depth 1 restores the active `empty=NoFolder` placeholder entry.
+    let placeholders: Vec<_> = after
+        .iter()
+        .filter(|e| e.visit & exact_route::PLACEHOLDER_VISIT_BIT != 0)
+        .collect();
+    assert_eq!(placeholders.len(), 1);
+    assert_eq!(placeholders[0].column, 1);
+    assert_ne!(placeholders[0].node, 0);
 }
 
 const GUARDED_MULTI_WINDOW_APP: &str = r#"
@@ -728,4 +740,177 @@ component NotFound
             ..
         } if url == "https://example.com/docs"
     ));
+}
+
+#[test]
+fn per_column_layout_foldable_hinge_native_placeholder_and_rooted_launch_1212_003() {
+    let plan = contract::compile(SPLIT_AND_WINDOW_APP).expect("compiles");
+    let app = ExactApp::new(Plan::decode(&plan.encode()).expect("decodes"));
+
+    // 1. Open split at depth 1 on 1024px viewport: column 0 lays out at authored 240px (NOT 1024px)
+    // and active `empty=NoFolder` placeholder lays out at 784px in column 1 on the VERY FIRST
+    // boot layout pass (zero second layout turn, P1).
+    let mut engine = CoreEngine::new(app.plan(), 10, host(1024.0)).expect("engine");
+    engine.attach_app(app.clone(), true, || {});
+    engine.open("/").expect("open split root");
+    let boot_pass = engine.viewport_layout_pass();
+    assert_eq!(
+        boot_pass, 1,
+        "column constraints must apply before first layout.flush() (P1)"
+    );
+
+    let mut live = exact_scene::Snapshot::default();
+    let rev = take_and_ack(&mut engine);
+    apply_entries(&mut live, &rev);
+    let entries = sorted_entries(&live);
+    assert_eq!(
+        entries.len(),
+        2,
+        "root visit + active empty=NoFolder placeholder"
+    );
+    let col0 = entries.iter().find(|e| e.column == 0).expect("col 0");
+    let ph = entries
+        .iter()
+        .find(|e| e.column == 1)
+        .expect("placeholder col 1");
+    assert_eq!(col0.visit & exact_route::PLACEHOLDER_VISIT_BIT, 0);
+    assert_ne!(ph.visit & exact_route::PLACEHOLDER_VISIT_BIT, 0);
+    assert_ne!(col0.node, 0);
+    assert_ne!(ph.node, 0);
+    assert_eq!(col0.outlet, ph.outlet);
+
+    let col0_box = live.item(col0.node).expect("col0 item").node;
+    let ph_box = live.item(ph.node).expect("placeholder item").node;
+    assert_eq!(col0_box.x, 0.0, "column-local origin x=0");
+    assert_eq!(
+        col0_box.width, 240.0,
+        "col 0 constrained to authored 240px pre-flush"
+    );
+    assert_eq!(ph_box.x, 0.0, "placeholder column-local origin x=0");
+    assert_eq!(
+        ph_box.width, 784.0,
+        "placeholder constrained to remaining 1024-240=784px"
+    );
+
+    // 2. Collapse viewport to 390px (< 600): single layout turn restores col 0 to 390px and
+    // hides empty=NoFolder (no placeholder entry, zero width).
+    let before_collapse = engine.viewport_layout_pass();
+    assert_eq!(engine.resize(host(390.0).viewport), Verdict::Accepted);
+    assert_eq!(engine.viewport_layout_pass(), before_collapse + 1);
+    let rev_compact = take_and_ack(&mut engine);
+    apply_entries(&mut live, &rev_compact);
+    let compact_entries = sorted_entries(&live);
+    assert_eq!(
+        compact_entries.len(),
+        1,
+        "collapsed split emits no placeholder entry"
+    );
+    assert_eq!(compact_entries[0].column, 0);
+    let compact_box = live
+        .item(compact_entries[0].node)
+        .expect("col0 compact")
+        .node;
+    assert_eq!(
+        compact_box.width, 390.0,
+        "collapsed col 0 restores full 390px viewport width"
+    );
+
+    // 3. Foldable hinge at 832px with hinge=[400, 432): col 0 lays out at 400px, col 1 at 400px,
+    // zero overlap with [400, 432); degenerate (true, 0, 0) normalizes to hinge=None (authored 240px).
+    assert_eq!(engine.resize(host(832.0).viewport), Verdict::Accepted);
+    let rev_832 = take_and_ack(&mut engine);
+    apply_entries(&mut live, &rev_832);
+    engine.set_fold_geometry(true, 400, 32);
+    let rects = engine.column_rects();
+    assert_eq!(rects.len(), 2);
+    assert_eq!((rects[0].x_px, rects[0].width_px), (0, 400));
+    assert_eq!((rects[1].x_px, rects[1].width_px), (432, 400));
+    let rev_fold = take_and_ack(&mut engine);
+    apply_entries(&mut live, &rev_fold);
+    let fold_entries = sorted_entries(&live);
+    let fold_col0 = fold_entries
+        .iter()
+        .find(|e| e.column == 0)
+        .expect("fold col0");
+    let fold_ph = fold_entries
+        .iter()
+        .find(|e| e.column == 1)
+        .expect("fold placeholder");
+    assert_eq!(live.item(fold_col0.node).unwrap().node.width, 400.0);
+    assert_eq!(live.item(fold_ph.node).unwrap().node.width, 400.0);
+
+    // Degenerate (true, 0, 0) normalizes to hinge=None (authored width 240px, never width 0).
+    engine.set_fold_geometry(true, 0, 0);
+    let norm_rects = engine.column_rects();
+    assert_eq!((norm_rects[0].x_px, norm_rects[0].width_px), (0, 240));
+    assert_eq!((norm_rects[1].x_px, norm_rects[1].width_px), (240, 592));
+
+    // 4. Secondary window booted with `open_rooted` retains ONLY the target route (no ancestors).
+    let mut secondary = CoreEngine::new(app.plan(), 11, host(1024.0)).expect("secondary");
+    secondary.attach_app(app.clone(), false, || {});
+    let url = secondary
+        .open_rooted("/folders/1/notes/2")
+        .expect("open_rooted secondary");
+    assert_eq!(url, "/folders/1/notes/2");
+    let mut sec_live = exact_scene::Snapshot::default();
+    let rev_sec = take_and_ack(&mut secondary);
+    apply_entries(&mut sec_live, &rev_sec);
+    let sec_entries = sorted_entries(&sec_live);
+    assert_eq!(
+        sec_entries.len(),
+        1,
+        "rooted secondary window must not retain ancestor folders/folder visits"
+    );
+    assert_eq!(sec_entries[0].column, 0);
+
+    // 5. Concurrent `broadcast_fence` vs `unregister_window` with RAII drop guard:
+    // drop runs *exactly once*, strictly after any in-flight `WindowWaker::wake()` finishes.
+    struct Guard(Arc<AtomicUsize>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    let drop_count = Arc::new(AtomicUsize::new(0));
+    let entered = Arc::new(std::sync::Barrier::new(2));
+    let release = Arc::new(std::sync::Barrier::new(2));
+    let entered_cb = entered.clone();
+    let release_cb = release.clone();
+    let guard = Guard(drop_count.clone());
+    app.register_window(
+        99,
+        Some("exact:entity:note:/folders/1/notes/99".into()),
+        move || {
+            let _keep = &guard;
+            entered_cb.wait();
+            release_cb.wait();
+        },
+    );
+    assert_eq!(
+        app.find_window_by_target("exact:entity:note:/folders/1/notes/99"),
+        Some(99)
+    );
+    let app_b = app.clone();
+    let broadcaster = std::thread::spawn(move || {
+        app_b.broadcast_fence(10, "/".into());
+    });
+    entered.wait();
+    // Unregister while `broadcast_fence` holds a cloned `Arc<WindowWaker>` mid-callback!
+    app.unregister_window(99);
+    assert_eq!(
+        drop_count.load(Ordering::SeqCst),
+        0,
+        "RAII wake guard must not drop while broadcast_fence holds an in-flight Arc clone"
+    );
+    assert_eq!(
+        app.find_window_by_target("exact:entity:note:/folders/1/notes/99"),
+        None
+    );
+    release.wait();
+    broadcaster.join().expect("broadcaster joins cleanly");
+    assert_eq!(
+        drop_count.load(Ordering::SeqCst),
+        1,
+        "RAII wake guard must drop exactly once after in-flight broadcast completes"
+    );
 }

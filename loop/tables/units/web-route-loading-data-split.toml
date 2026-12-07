@@ -1,0 +1,16 @@
+prepare = "bun install --frozen-lockfile && env CARGO_INCREMENTAL=0 cargo test --locked -p exact-static-web --test cold-entries --no-run"
+check = "CHROME_NO_SANDBOX=1 bun test web/tests/route-loading/data-split.test.mjs --test-name-pattern '^(?!webkit )'"
+measured_ms = 40161
+budget_ms = 80400
+linux_budget_ms = 80400
+readings_ms = [19076, 40161, 19516, 18179, 18805]
+
+builds = "Preparation builds the publisher before the browser tests start their hook and case timers."
+exclusive = ["browser", "build-directory", "bun-install"]
+
+gate = false
+platform = "linux"
+
+paths = ["web/src", "web/tests/route-loading", "apps/notes", "apps/web-fixture/routes", "host/web", "tools/browser/launch.mjs", "package.json", "bun.lock"]
+
+reason = "Chromium and Firefox drive the data split of routed data apps under their recorded policies: each route's module fetched when first shown, typed text kept, a tampered module refused, a failed fetch's presses refused, cold query entries, and the loader's manifest work at 8, 64 and 512 units with its seeds. WebKit requires Linux runtime libraries absent on the hourly host."

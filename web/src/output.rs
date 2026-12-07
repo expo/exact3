@@ -348,7 +348,8 @@ mod tests {
             });
             assert_eq!(result.exit_code, 0, "{app}: {:?}", result.findings);
             let files = result.result["files"].as_array().unwrap();
-            assert_eq!(files.len(), if app == "hello" { 2 } else { 4 });
+            // Notes publishes three documents, its route table and four shared modules.
+            assert_eq!(files.len(), if app == "hello" { 2 } else { 8 });
             for file in files {
                 assert!(file["brotli"].as_u64().unwrap() > 0, "{app}: {file}");
             }

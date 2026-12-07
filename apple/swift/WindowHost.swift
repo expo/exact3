@@ -1,19 +1,29 @@
 import UIKit
 
-/// Instance-owned Apple multi-window host (`LLP 1212.000` D1, D3, D4; `P12`).
+/// Instance-owned Apple multi-window host (`LLP 1212.000` D1, D3, D4, `LLP 1212.003` D2; `P12`).
 @MainActor
 final class WindowHost {
   static let restoreActivityType = "exact.window.restore"
+  static let openActivityType = "exact.window.open"
+  static let newTargetPrefix = "exact:new:"
   var webpageOrigin: URL? =
     (Bundle.main.object(forInfoDictionaryKey: "ExactWebpageOrigin") as? String)
     .flatMap(URL.init(string:))
   var committedWebpageURL: String?
   var committedTargetId: String?
+  private var committedScene: ObjectIdentifier?
   private var originSynced = false
 
   private func decodeUTF8(_ ptr: UnsafePointer<UInt8>?, _ len: Int) -> String? {
     guard let ptr, len > 0 else { return nil }
     return String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+  }
+
+  private func httpURL(for canonical: String) -> URL? {
+    guard let url = URL(string: canonical, relativeTo: webpageOrigin)?.absoluteURL,
+      let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https"
+    else { return nil }
+    return url
   }
 
   func publishActivity(_ view: SessionView) {
@@ -27,21 +37,25 @@ final class WindowHost {
     let canonical = view.stringBytes { exact_session_url(session, $0) }
     let targetId = view.stringBytes { exact_session_target_id(session, $0) }
     let target = targetId.isEmpty ? nil : targetId
-    guard !canonical.isEmpty, canonical != committedWebpageURL || target != committedTargetId
+    let scene = view.window?.windowScene
+    let sceneId = scene.map(ObjectIdentifier.init)
+    guard !canonical.isEmpty,
+      canonical != committedWebpageURL || target != committedTargetId || sceneId != committedScene
     else { return }
     committedWebpageURL = canonical
     committedTargetId = target
-    if let scene = view.window?.windowScene {
+    committedScene = sceneId
+    if let scene {
       let conditions = UISceneActivationConditions()
+      conditions.canActivateForTargetContentIdentifierPredicate = NSPredicate(
+        format: "NOT (self BEGINSWITH %@)", Self.newTargetPrefix)
       if let target {
         conditions.prefersToActivateForTargetContentIdentifierPredicate = NSPredicate(
           format: "self == %@", target)
       }
       scene.activationConditions = conditions
     }
-    guard let url = URL(string: canonical, relativeTo: webpageOrigin)?.absoluteURL,
-      let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https"
-    else { return }
+    guard let url = httpURL(for: canonical) else { return }
     let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
     activity.webpageURL = url
     if let target { activity.targetContentIdentifier = target }
@@ -62,17 +76,31 @@ final class WindowHost {
       if kind == 0 { break }
       if kind == 1, let url = decodeUTF8(uPtr, uLen) {
         if UIApplication.shared.supportsMultipleScenes {
-          let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
-          activity.userInfo = ["exactUrl": url, "reuse": flag, "epoch": epoch]
-          activity.webpageURL = URL(string: url, relativeTo: webpageOrigin)?.absoluteURL
-          if flag, let target = decodeUTF8(tPtr, tLen) { activity.targetContentIdentifier = target }
+          let webURL = httpURL(for: url)
+          let activityType =
+            webURL != nil ? NSUserActivityTypeBrowsingWeb : Self.openActivityType
+          let activity = NSUserActivity(activityType: activityType)
+          let info: [AnyHashable: Any] = [
+            "exactUrl": url, "reuse": flag, "rooted": true, "epoch": epoch,
+          ]
+          activity.userInfo = info
+          activity.requiredUserInfoKeys = Set(info.keys.compactMap { $0 as? String })
+          activity.webpageURL = webURL
+          if flag, let target = decodeUTF8(tPtr, tLen) {
+            activity.targetContentIdentifier = target
+          } else if !flag {
+            activity.targetContentIdentifier = "\(Self.newTargetPrefix)\(UUID().uuidString)"
+          }
           UIApplication.shared.requestSceneSessionActivation(
             nil, userActivity: activity, options: nil, errorHandler: nil)
         } else {
-          url.utf8.withContiguousStorageIfAvailable {
-            _ = exact_session_open(session, $0.baseAddress, $0.count)
+          DispatchQueue.main.async { [weak view] in
+            guard let view, let live = view.session else { return }
+            url.utf8.withContiguousStorageIfAvailable {
+              _ = exact_session_open(live, $0.baseAddress, $0.count)
+            }
+            view.take()
           }
-          view.take()
         }
       } else if kind == 2, UIApplication.shared.supportsMultipleScenes,
         let sceneSession = view.window?.windowScene?.session
@@ -95,6 +123,7 @@ final class WindowHost {
     guard let ptr = exact_session_export_nav(session, &len), len > 0 else { return nil }
     let activity = NSUserActivity(activityType: Self.restoreActivityType)
     activity.userInfo = ["nav": Data(bytes: ptr, count: len)]
+    activity.requiredUserInfoKeys = ["nav"]
     if let target = committedTargetId { activity.targetContentIdentifier = target }
     return activity
   }

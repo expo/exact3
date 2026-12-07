@@ -39,13 +39,69 @@ fn spelled(plan: &Plan, router: &exact_route::Router) -> Option<String> {
 pub(super) fn viewport_geometry(
     viewport: Constraints,
     dual_screen: bool,
+    hinge: Option<exact_route::HingeRect>,
 ) -> exact_route::ViewportGeometry {
     let width_px = u32::try_from((viewport.width / 64).max(0)).unwrap_or(0);
-    exact_route::ViewportGeometry::new(width_px, dual_screen)
+    match hinge {
+        Some(h) => {
+            exact_route::ViewportGeometry::with_hinge(width_px, dual_screen, h.x_px, h.width_px)
+        }
+        None => exact_route::ViewportGeometry::new(width_px, dual_screen),
+    }
+}
+
+pub(super) fn viewport_geometry_with_hinge(
+    viewport: Constraints,
+    dual_screen: bool,
+    hinge_x: u32,
+    hinge_w: u32,
+) -> exact_route::ViewportGeometry {
+    let width_px = u32::try_from((viewport.width / 64).max(0)).unwrap_or(0);
+    exact_route::ViewportGeometry::with_hinge(width_px, dual_screen, hinge_x, hinge_w)
 }
 
 pub(super) fn width_class(viewport: Constraints) -> exact_route::WidthClass {
-    viewport_geometry(viewport, false).width_class()
+    viewport_geometry(viewport, false, None).width_class()
+}
+
+/// Inspect the committed scene reader for outlet `(x_px, width_px, rtl)` and whether any
+/// `navigationSplit="placeholder"` box is mounted (`LLP 1212.003` D1).
+pub(super) fn outlet_geometry<const DATA: bool, const SELECT: u32>(
+    session: &Session<DATA, SELECT>,
+    fallback_width: u32,
+) -> (u32, u32, bool, bool) {
+    let reader = session.reader();
+    let mut outlet_x = 0u32;
+    let mut outlet_w = fallback_width;
+    let mut rtl = false;
+    let mut found_outlet = false;
+    let mut has_placeholder = false;
+    for i in 0..reader.len() {
+        let Some(node) = reader.node_at(i) else {
+            continue;
+        };
+        if !found_outlet
+            && node
+                .properties
+                .string(exact_core::scene_delta::StringProperty::NavigationBack)
+                .is_some()
+        {
+            if let Some(layout) = node.layout {
+                let w = u32::try_from((layout.rect.width / 64).max(0)).unwrap_or(0);
+                let x = u32::try_from((layout.rect.x / 64).max(0)).unwrap_or(0);
+                if w > 0 {
+                    outlet_x = x;
+                    outlet_w = w;
+                }
+                rtl = layout.direction == exact_core::style_ir::Direction::Rtl;
+                found_outlet = true;
+            }
+        }
+        if !has_placeholder && publication::is_split_placeholder(&node) {
+            has_placeholder = true;
+        }
+    }
+    (outlet_x, outlet_w, rtl, has_placeholder)
 }
 
 /// True iff resizing between `old` and `next` crosses any `plan.route_splits` `min_width`
@@ -54,8 +110,8 @@ pub(super) fn split_thresholds_crossed(plan: &Plan, old: Constraints, next: Cons
     if plan.route_splits.is_empty() {
         return false;
     }
-    let old_px = viewport_geometry(old, false).width_px;
-    let next_px = viewport_geometry(next, false).width_px;
+    let old_px = viewport_geometry(old, false, None).width_px;
+    let next_px = viewport_geometry(next, false, None).width_px;
     plan.route_splits
         .iter()
         .any(|s| (old_px >= s.min_width) != (next_px >= s.min_width))
@@ -80,6 +136,7 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
     session: &Session<DATA, SELECT>,
     viewport: Constraints,
     dual_screen: bool,
+    hinge: Option<exact_route::HingeRect>,
 ) -> Option<(String, Entries)> {
     let route = if ROUTES { session.route() } else { None };
     let Some((routes, value)) = route else {
@@ -94,15 +151,16 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         .routes
         .iter()
         .position(|r| r.tab && r.name == router.tab);
+    let geom = viewport_geometry(viewport, dual_screen, hinge);
     let projected = exact_route::project_stacks_for_viewport(
         &routes.table,
         &router,
         routes.presentations(),
         routes.splits(),
-        viewport_geometry(viewport, dual_screen),
+        geom,
     );
     let visits = router.tabs.iter().flat_map(|t| t.stack.iter());
-    for (order, (item, visit)) in projected.into_iter().zip(visits).enumerate() {
+    for (order, (item, visit)) in projected.iter().zip(visits).enumerate() {
         let presentation = scene_presentation(item.presentation) as u32;
         let modal_group = item.modal_group.map_or(0, |g| {
             u32::try_from(g.saturating_add(1)).unwrap_or(u32::MAX)
@@ -134,12 +192,49 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         }
         entries.rows.insert(item.visit_id, (row, visit.url.clone()));
     }
+    // Emit an active native `empty=` split placeholder `Entry` keyed by
+    // `PLACEHOLDER_VISIT_BIT | route` when an open split is topmost without a modal
+    // and its `navigationSplit="placeholder"` box is mounted (`LLP 1212.003` D1).
+    if !plan.route_splits.is_empty() {
+        let (outlet_x, outlet_w, rtl, has_placeholder) = outlet_geometry(session, geom.width_px);
+        if has_placeholder {
+            let active = exact_route::active_split_layout(
+                &router,
+                &projected,
+                routes.splits(),
+                geom,
+                outlet_x,
+                outlet_w,
+                rtl,
+                true,
+            );
+            if let Some((ph_route, ph_col)) = active.placeholder {
+                let placeholder_visit = exact_route::PLACEHOLDER_VISIT_BIT | u64::from(ph_route);
+                #[allow(unused_mut)]
+                let mut row = Entry::new(
+                    placeholder_visit,
+                    0,
+                    0,
+                    0,
+                    Presentation::Push as u32,
+                    ph_route,
+                    0,
+                    u32::from(ph_col),
+                );
+                #[cfg(exact_native)]
+                if let Some(tab_idx) = selected {
+                    row.presented_stack = tab_idx as u32 + 1;
+                    row.order = 0;
+                }
+                entries.rows.insert(placeholder_visit, (row, String::new()));
+            }
+        }
+    }
     Some((url, entries))
 }
 
 /// The orders of the selected tab's visits, where the tab is a declared one: such a stack
 /// holds a visit, and an empty range is none.
-#[cfg(not(exact_native))]
 pub(super) fn seat<const DATA: bool, const SELECT: u32>(
     session: &Session<DATA, SELECT>,
 ) -> core::ops::Range<u32> {
@@ -170,6 +265,7 @@ pub(super) fn reproject<const DATA: bool, const ROUTES: bool, const SELECT: u32>
     session: &Session<DATA, SELECT>,
     viewport: Constraints,
     dual_screen: bool,
+    hinge: Option<exact_route::HingeRect>,
     url: &mut String,
     entries: &mut Entries,
     covered: &covered::Covered,
@@ -178,7 +274,7 @@ pub(super) fn reproject<const DATA: bool, const ROUTES: bool, const SELECT: u32>
         covered.clear();
     }
     if let Some(projected) =
-        projection::<DATA, ROUTES, SELECT>(plan, session, viewport, dual_screen)
+        projection::<DATA, ROUTES, SELECT>(plan, session, viewport, dual_screen, hinge)
     {
         (*url, *entries) = projected;
     }
@@ -359,6 +455,7 @@ where
                 session,
                 self.viewport,
                 self.dual_screen,
+                self.hinge,
                 &mut self.url,
                 &mut self.entries,
                 &self.covered,
@@ -401,6 +498,7 @@ where
                     session,
                     self.viewport,
                     self.dual_screen,
+                    self.hinge,
                     &mut self.url,
                     &mut self.entries,
                     &self.covered,
@@ -426,6 +524,13 @@ where
         );
         self.record(Cause::Open(self.url.clone()), verdict, writes);
         verdict
+    }
+
+    /// Selected tab's entry-order range for tabbed routers (`None` when untabbed).
+    pub fn selected_tab_orders(&self) -> Option<core::ops::Range<u32>> {
+        let session = self.session.as_ref()?;
+        let range = seat(session);
+        (!range.is_empty()).then_some(range)
     }
 
     #[cfg(exact_core_no_std)]

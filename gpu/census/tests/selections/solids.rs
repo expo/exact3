@@ -11,7 +11,7 @@ use exact_game_render_core::{
     Changes, Pass, Producer, Records, Registrar, Renderer, Reported, Role, Selection, ViewMath,
 };
 
-pub const FAULTS: [SolidsFault; 47] = {
+pub const FAULTS: [SolidsFault; 48] = {
     use SolidsFault::*;
     [
         RewriteEachSync,
@@ -61,6 +61,7 @@ pub const FAULTS: [SolidsFault; 47] = {
         EmptyBatches,
         GlowPhaseIgnored,
         GlowTickLow,
+        EagerPipelines,
     ]
 };
 
@@ -116,7 +117,8 @@ fn every_fault(f: SolidsFault) -> bool {
             | SolidsFault::StandInOnSpot
             | SolidsFault::EmptyBatches
             | SolidsFault::GlowPhaseIgnored
-            | SolidsFault::GlowTickLow => false,
+            | SolidsFault::GlowTickLow
+            | SolidsFault::EagerPipelines => false,
         }
 }
 

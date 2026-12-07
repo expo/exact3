@@ -352,18 +352,35 @@ where
 {
     /// Set dual-screen foldable posture (`horizontal-viewport-segments: 2`), reprojecting
     /// adaptive `split` columns without mutating `Router` or minting `VisitId`s (`LLP 1212.000` D2).
+    /// Thin delegate to [`Self::set_fold_geometry`] with `(0, 0)` hinge normalized to `None`.
     pub fn set_dual_screen(&mut self, dual_screen: bool) {
-        if self.dual_screen == dual_screen {
+        self.set_fold_geometry(dual_screen, 0, 0);
+    }
+
+    /// Set dual-screen foldable posture and optional vertical hinge bounds in logical px/pt
+    /// (`LLP 1212.003` D1). Degenerate bounds (`hinge_w == 0`, `hinge_x == 0`, or out-of-range)
+    /// normalize to `hinge: None` so no host ever produces a zero-width column.
+    pub fn set_fold_geometry(&mut self, dual_screen: bool, hinge_x: u32, hinge_w: u32) {
+        let geom = crate::routing::viewport_geometry_with_hinge(
+            self.viewport,
+            dual_screen,
+            hinge_x,
+            hinge_w,
+        );
+        if self.dual_screen == geom.dual_screen && self.hinge == geom.hinge {
             return;
         }
-        self.dual_screen = dual_screen;
-        if ROUTES {
-            if let Some(session) = &self.session {
+        self.dual_screen = geom.dual_screen;
+        self.hinge = geom.hinge;
+        if let Some(session) = &mut self.session {
+            let _ = session.set_split_geometry(geom);
+            if ROUTES {
                 crate::routing::reproject::<DATA, ROUTES, SELECT>(
                     &self.plan,
                     session,
                     self.viewport,
                     self.dual_screen,
+                    self.hinge,
                     &mut self.url,
                     &mut self.entries,
                     &self.covered,
@@ -371,6 +388,64 @@ where
                 self.publication.changed(true);
             }
         }
+    }
+
+    /// Compute the settled outlet-local split column rectangles for the current committed
+    /// router and viewport/fold geometry (`LLP 1212.003` D1, D3).
+    pub fn column_rects(&self) -> Vec<exact_route::ColumnRect> {
+        let geom = crate::routing::viewport_geometry(self.viewport, self.dual_screen, self.hinge);
+        if !ROUTES || self.plan.route_splits.is_empty() {
+            return vec![exact_route::ColumnRect {
+                column: 0,
+                x_px: 0,
+                width_px: geom.width_px,
+                visible: true,
+            }];
+        }
+        let Some(session) = self.session.as_ref() else {
+            return vec![exact_route::ColumnRect {
+                column: 0,
+                x_px: 0,
+                width_px: geom.width_px,
+                visible: true,
+            }];
+        };
+        let Some((routes, value)) = session.route() else {
+            return vec![exact_route::ColumnRect {
+                column: 0,
+                x_px: 0,
+                width_px: geom.width_px,
+                visible: true,
+            }];
+        };
+        let Some(router) = routes.router(value) else {
+            return vec![exact_route::ColumnRect {
+                column: 0,
+                x_px: 0,
+                width_px: geom.width_px,
+                visible: true,
+            }];
+        };
+        let projected = exact_route::project_stacks_for_viewport(
+            &routes.table,
+            &router,
+            routes.presentations(),
+            routes.splits(),
+            geom,
+        );
+        let (outlet_x, outlet_w, rtl, has_placeholder) =
+            crate::routing::outlet_geometry(session, geom.width_px);
+        exact_route::active_split_layout(
+            &router,
+            &projected,
+            routes.splits(),
+            geom,
+            outlet_x,
+            outlet_w,
+            rtl,
+            has_placeholder,
+        )
+        .columns
     }
 
     /// Configure the optional origin prefix used when deriving `targetContentIdentifier`

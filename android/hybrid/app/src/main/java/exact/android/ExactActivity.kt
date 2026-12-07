@@ -1,6 +1,9 @@
 package exact.android
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -48,6 +51,13 @@ class ExactActivity : Activity() {
     private val fieldBindings = HashMap<Int, FieldBinding>(4)
 
     @Volatile private var sessionHandle: Long = 0L
+    @Volatile private var appHandle: Long = 0L
+    private var windowSessionId: Long = 0L
+    private var isPrimaryWindow: Boolean = true
+    private var isRootedWindow: Boolean = false
+    private var foldBridge: ExactFoldBridge? = null
+    private var backCallback: OnBackInvokedCallback? = null
+    private var backCallbackRegistered: Boolean = false
     private var bootStartMs: Long = 0L
     private var windowBgCleared: Boolean = false
     private var reportedFullyDrawn: Boolean = false
@@ -138,17 +148,70 @@ class ExactActivity : Activity() {
         val bootBottom = insetBottomDp
         val bootLeft = insetLeftDp
         val bootDark = darkMode
+        val appHost = application as? ExactAppHost
+        isPrimaryWindow = savedInstanceState?.getBoolean("exact_primary")
+            ?: !intent.getBooleanExtra("exact_rooted", false)
+        isRootedWindow = savedInstanceState?.getBoolean("exact_rooted")
+            ?: intent.getBooleanExtra("exact_rooted", false)
+        val initialUrl = intent.getStringExtra("exact_url") ?: "/"
+        val savedNav = savedInstanceState?.getByteArray("exact_nav")
+        if (appHost != null) {
+            windowSessionId = appHost.nextSessionId()
+            appHost.registerActivity(windowSessionId, this)
+        }
+        val primaryArg = isPrimaryWindow
+        val rootedArg = isRootedWindow
+        val sidArg = windowSessionId
+        val waker = object : AuthFenceWaker {
+            override fun onAuthFenceWake() {
+                owner.execute {
+                    val h = sessionHandle
+                    if (h != 0L && Native.syncAuthFence(h)) {
+                        drainOwner()
+                    }
+                }
+            }
+        }
 
         owner.execute {
             Native.ensureLoaded()
             val plan = assets.open("app.plan").use { it.readBytes() }
-            val urls = Native.launchUrls(plan, "/")
+            val urls = Native.launchUrls(plan, initialUrl)
             for (url in urls) {
                 preloads.computeIfAbsent(url) {
                     CompletableFuture.supplyAsync({ fetchHttp("GET", url) }, httpPool)
                 }
             }
-            val h = Native.create(plan, initW, initH, 16f, bootTop, bootRight, bootBottom, bootLeft, measurer)
+            val sharedApp = appHost?.sharedAppHandle(plan) ?: 0L
+            appHandle = sharedApp
+            val h = if (sharedApp != 0L) {
+                try {
+                    Native.createInApp(
+                        sharedApp,
+                        sidArg,
+                        primaryArg,
+                        rootedArg,
+                        initialUrl,
+                        savedNav,
+                        initW,
+                        initH,
+                        16f,
+                        bootTop,
+                        bootRight,
+                        bootBottom,
+                        bootLeft,
+                        measurer,
+                        waker,
+                    )
+                } catch (_: UnsatisfiedLinkError) {
+                    0L
+                }
+            } else {
+                0L
+            }.let { created ->
+                if (created != 0L) created
+                else Native.create(plan, initW, initH, 16f, bootTop, bootRight, bootBottom, bootLeft, measurer)
+            }
             if (h != 0L) {
                 if (bootDark) {
                     Native.setDark(h, true)
@@ -219,19 +282,28 @@ class ExactActivity : Activity() {
         canvasView.requestFocus()
 
         if (Build.VERSION.SDK_INT >= 33) {
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                OnBackInvokedCallback {
-                    owner.execute {
-                        val h = sessionHandle
-                        if (h != 0L) {
-                            Native.back(h, nowMs())
-                            drainOwner()
-                        }
+            backCallback = OnBackInvokedCallback {
+                owner.execute {
+                    val h = sessionHandle
+                    if (h != 0L) {
+                        Native.back(h, nowMs())
+                        drainOwner()
                     }
-                },
-            )
+                }
+            }
         }
+        foldBridge = ExactFoldBridge(this) { dual, hx, hw ->
+            owner.execute {
+                val h = sessionHandle
+                if (h != 0L) {
+                    try {
+                        Native.setFoldGeometry(h, dual, hx, hw)
+                        drainOwner()
+                    } catch (_: UnsatisfiedLinkError) {
+                    }
+                }
+            }
+        }.also { it.start() }
 
         rootLayout.setOnApplyWindowInsetsListener { v, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars())
@@ -251,6 +323,147 @@ class ExactActivity : Activity() {
             }
         }
         applySystemBarAppearance(darkMode)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        syncAuthFenceAsync()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        syncAuthFenceAsync()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val url = intent.getStringExtra("exact_url") ?: return
+        deliverReuseUrl(url)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("exact_primary", isPrimaryWindow)
+        outState.putBoolean("exact_rooted", isRootedWindow)
+        val h = sessionHandle
+        if (h != 0L) {
+            try {
+                val bytes = owner.submit<ByteArray?> {
+                    try {
+                        Native.exportNav(h)
+                    } catch (_: UnsatisfiedLinkError) {
+                        null
+                    }
+                }.get()
+                if (bytes != null && bytes.isNotEmpty()) {
+                    outState.putByteArray("exact_nav", bytes)
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun deliverReuseUrl(url: String) {
+        owner.execute {
+            val h = sessionHandle
+            if (h != 0L) {
+                try {
+                    Native.open(h, url, nowMs())
+                    drainOwner()
+                } catch (_: UnsatisfiedLinkError) {
+                }
+            }
+        }
+    }
+
+    private fun syncAuthFenceAsync() {
+        owner.execute {
+            val h = sessionHandle
+            if (h != 0L) {
+                try {
+                    if (Native.syncAuthFence(h)) {
+                        drainOwner()
+                    }
+                } catch (_: UnsatisfiedLinkError) {
+                }
+            }
+        }
+    }
+
+    private fun syncBackCallback() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val cb = backCallback ?: return
+        val shouldIntercept = scene.predictiveBackEnabled()
+        if (shouldIntercept && !backCallbackRegistered) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb,
+            )
+            backCallbackRegistered = true
+        } else if (!shouldIntercept && backCallbackRegistered) {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb)
+            backCallbackRegistered = false
+        }
+    }
+
+    private fun handleWindowIntents(intents: Array<String>) {
+        var i = 0
+        while (i + 3 < intents.size) {
+            val kind = intents[i]
+            val url = intents[i + 1]
+            val target = intents[i + 2]
+            val flag = intents[i + 3] == "1"
+            i += 4
+            if (kind == "open" && url.isNotEmpty()) {
+                val sharedApp = appHandle
+                val appHost = application as? ExactAppHost
+                var reused = false
+                if (flag && target.isNotEmpty() && sharedApp != 0L && appHost != null) {
+                    val existingSid = try {
+                        Native.appFindWindowByTarget(sharedApp, target)
+                    } catch (_: UnsatisfiedLinkError) {
+                        0L
+                    }
+                    val sibling = if (existingSid != 0L) appHost.findActivity(existingSid) else null
+                    if (sibling != null) {
+                        reused = true
+                        runOnUiThread {
+                            raiseTaskToFront(sibling.taskId)
+                            sibling.deliverReuseUrl(url)
+                        }
+                    }
+                }
+                if (!reused) {
+                    runOnUiThread { launchSecondaryWindow(url) }
+                }
+            } else if (kind == "close" && !isPrimaryWindow) {
+                runOnUiThread { finishAndRemoveTask() }
+            }
+        }
+    }
+
+    private fun raiseTaskToFront(targetTaskId: Int) {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+        for (task in am.appTasks) {
+            if (task.taskInfo?.taskId == targetTaskId) {
+                task.moveToFront()
+                return
+            }
+        }
+    }
+
+    private fun launchSecondaryWindow(url: String) {
+        val launch = Intent(this, ExactActivity::class.java).apply {
+            putExtra("exact_url", url)
+            putExtra("exact_rooted", true)
+            var flags = Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+            if (isInMultiWindowMode || resources.configuration.smallestScreenWidthDp >= 600) {
+                flags = flags or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
+            }
+            addFlags(flags)
+        }
+        startActivity(launch)
     }
 
     private fun isNightMode(config: Configuration): Boolean =
@@ -354,10 +567,22 @@ class ExactActivity : Activity() {
                 dispatchHttp(id, method, url)
             }
         }
+        val intents = try {
+            Native.takeWindowIntents(h)
+        } catch (_: UnsatisfiedLinkError) {
+            null
+        }
+        if (intents != null) {
+            handleWindowIntents(intents)
+        }
         if (delta != null) {
             val settled = pendingHttp.get() == 0 && (!sawInitialHttp || reqs == null)
             runOnUiThread {
                 scene.applyDelta(delta)
+                if (scene.entriesChanged) {
+                    scene.entriesChanged = false
+                    syncBackCallback()
+                }
                 if (scene.editableChanged) {
                     syncNativeFields()
                 }
@@ -453,10 +678,22 @@ class ExactActivity : Activity() {
                     seen = true
                     continue
                 }
-                if (seen && subtreeCovers(sib, ox, oy, l, t, r, b, 0)) return true
+                val myEntry = scene.entryByNode[childId]
+                val sibEntry = scene.entryByNode[sib]
+                if (myEntry != null && sibEntry != null &&
+                    myEntry.modalGroup == 0 && sibEntry.modalGroup == 0 &&
+                    myEntry.outlet != 0 && myEntry.outlet == sibEntry.outlet &&
+                    myEntry.column != sibEntry.column
+                ) {
+                    continue
+                }
+                val sibColX = if (sibEntry != null && sibEntry.colW > 0f && sibEntry.modalGroup == 0) sibEntry.colX else 0f
+                if (seen && subtreeCovers(sib, ox + sibColX, oy, l, t, r, b, 0)) return true
             }
             val cur = scene.nodes[childId] ?: return false
-            ox += cur.x
+            val curEntry = scene.entryByNode[childId]
+            val curColX = if (curEntry != null && curEntry.colW > 0f && curEntry.modalGroup == 0) curEntry.colX else 0f
+            ox += cur.x + curColX
             oy += cur.y - if (cur.isScrollable) cur.scrollY else 0f
         }
         return false
@@ -522,7 +759,9 @@ class ExactActivity : Activity() {
                     hidden = true
                     break
                 }
-                absX += p.x
+                val pEntry = scene.entryByNode[pid]
+                val pColX = if (pEntry != null && pEntry.colW > 0f && pEntry.modalGroup == 0) pEntry.colX else 0f
+                absX += p.x + pColX
                 absY += p.y - if (p.isScrollable) p.scrollY else 0f
                 chain[depth++] = pid
                 pid = p.parentId
@@ -639,6 +878,15 @@ class ExactActivity : Activity() {
     private fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
 
     override fun onDestroy() {
+        foldBridge?.stop()
+        foldBridge = null
+        if (Build.VERSION.SDK_INT >= 33 && backCallbackRegistered) {
+            backCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+            backCallbackRegistered = false
+        }
+        if (windowSessionId != 0L) {
+            (application as? ExactAppHost)?.unregisterActivity(windowSessionId)
+        }
         canvasView.destroyGestures()
         val h = sessionHandle
         sessionHandle = 0L

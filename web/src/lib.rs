@@ -410,28 +410,6 @@ fn compile_publication(
     Ok((plan, map))
 }
 
-fn publication_input<'a>(app: &Path, path: &'a Path) -> Result<&'a Path, Box<Diagnostic>> {
-    path.strip_prefix(app).map_err(|_| {
-        diagnostic::refusal(
-            diagnostic::INPUT,
-            "A static input is outside the app directory",
-            "Keep this static app's sources inside its directory",
-        )
-        .into()
-    })
-}
-
-fn read_publication_input(path: &Path, name: &str) -> Result<Vec<u8>, Box<Diagnostic>> {
-    std::fs::read(path).map_err(|e| {
-        diagnostic::refusal(
-            diagnostic::IO,
-            format!("Cannot read input {name}: {e}"),
-            "Restore the named input",
-        )
-        .into()
-    })
-}
-
 fn prepare_inner(
     options: &Build,
     census: &mut census::Census,
@@ -588,7 +566,7 @@ fn prepare_inner(
         .chain(compiled_text.keys().copied())
         .filter(|path| !pinned.contains(path))
     {
-        let name = publication_input(&app, path)?;
+        let name = provenance::input(&app, path)?;
         if editable
             && (path.extension().is_some_and(|ext| ext == "contract")
                 || Some(path) == selected_design)
@@ -599,19 +577,19 @@ fn prepare_inner(
         if let std::collections::btree_map::Entry::Vacant(input) = inputs.entry(name) {
             let bytes = match compiled_text.get(path) {
                 Some(text) => text.as_bytes().to_vec(),
-                None => read_publication_input(path, input.key())?,
+                None => provenance::read_input(path, input.key())?,
             };
             input.insert(bytes);
         }
     }
     for path in &graph.consulted {
-        let name = publication_input(&app, path)?;
+        let name = provenance::input(&app, path)?;
         if !compiled_text.contains_key(path.as_path()) {
             editable_inputs.remove(name);
         }
         let name = name.to_string_lossy().into_owned();
         if let std::collections::btree_map::Entry::Vacant(input) = inputs.entry(name) {
-            let bytes = read_publication_input(path, input.key())?;
+            let bytes = provenance::read_input(path, input.key())?;
             input.insert(bytes);
         }
     }
@@ -956,6 +934,11 @@ fn prepare_inner(
             ColdEntries::CompareDeferred => regions::eligible(&plan),
         };
     census.split_regions = !options.development && (request_regions || literal_regions);
+    census.data_regions = supports_regions
+        && routed
+        && !(options.development || census.split_regions || census.edit_only)
+        && matches!(cold_entries, ColdEntries::Automatic)
+        && regions::data_split::admitted(&plan, &routes, map);
     census.shared_region_url = census.split_regions
         && request_regions
         && !census.edit_only
@@ -979,6 +962,7 @@ fn prepare_inner(
     let mut readonly_sites = std::collections::BTreeSet::new();
     let mut region_links = BTreeMap::new();
     let mut region_scripts = BTreeMap::new();
+    let mut data_activations = BTreeMap::new();
     for (url, file) in &routes {
         census.mode_css.clear();
         let pattern_shell = shells.contains(file) || file == "404.html";
@@ -1295,6 +1279,9 @@ fn prepare_inner(
         if !page.region_links.is_empty() {
             region_links.insert(file.clone(), page.region_links);
         }
+        if page.activation_module {
+            data_activations.insert(file.clone(), html.len() - page.activation.len()..html.len());
+        }
         if census.split_regions {
             if let Some(view) = page.activation_view {
                 region_scripts.insert(
@@ -1379,6 +1366,17 @@ fn prepare_inner(
             );
         }
         document_files.extend(split.shells.iter().map(|(_, file)| file.clone()));
+    }
+    if census.data_regions {
+        split = regions::data_split::split(
+            &plan,
+            &routes,
+            &data_activations,
+            &mut files,
+            census,
+            &mut import_map,
+        )
+        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the data split boundary"))?;
     }
     let mut tab_scripted = std::collections::BTreeSet::new();
     for file in &document_files {

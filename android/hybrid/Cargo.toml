@@ -13,6 +13,7 @@ exact-engine-api = { path = "../../engine/api" }
 exact-loader = { path = "../../loader" }
 exact-motion = { path = "../../motion" }
 exact-plan = { path = "../../plan" }
+exact-route = { path = "../../route" }
 exact-scene = { path = "../../scene" }
 
 [target.'cfg(not(exact_core_product))'.dependencies]
@@ -31,6 +32,8 @@ exact-core-fetch = { path = "../../engine/core-fetch" }
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
+exact-core-engine = { path = "../../engine/core-engine" }
+exact-core-plan = { path = "../../engine/core-plan" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [

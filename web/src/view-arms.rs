@@ -62,15 +62,29 @@ pub(super) fn emit(
             .declare(&params.join(","), &format!("return {expr}"));
         format!("{name}(k{args})")
     };
+    // A conditional that selects a route by name is recorded, so the data split moves the
+    // arm it calls, and only that, with the route.
+    let selects = |census: &mut Census, yes: &str| {
+        if !census.data_regions {
+            return;
+        }
+        let route = crate::regions::route_test(plan, id);
+        if let (Some(route), Some((arm, _))) = (route, yes.split_once('(')) {
+            let test = (subject.to_owned(), arm.to_owned());
+            census.route_selectors.insert(test, route.to_owned());
+        }
+    };
     let got = match (kind, arms) {
         (RegionKind::When, [(yes, yes_scope)]) => {
             let yes = render(yes, yes_scope, &frame("undefined", "undefined"));
+            selects(census, &yes);
             format!("({subject}?{yes}:[])")
         }
         (RegionKind::When, [(yes, yes_scope), (no, no_scope)]) => {
             let args = frame("undefined", "undefined");
             let yes = render(yes, yes_scope, &args);
             let no = render(no, no_scope, &args);
+            selects(census, &yes);
             format!("({subject}?{yes}:{no})")
         }
         (RegionKind::Match, [(some, some_scope), (none, none_scope)]) => {

@@ -37,6 +37,9 @@ pub(crate) struct Page {
     pub scheme_head: String,
     pub activation: String,
     pub activation_view: Option<std::ops::Range<usize>>,
+    /// The activation was emitted as the body of a route module: it binds its root
+    /// through `regionScript`, the boot that opens it, not `document.currentScript`.
+    pub activation_module: bool,
     pub edit_activation: Option<String>,
     pub region_edits: Vec<crate::regions::Edit>,
     pub(crate) region_draft: Option<crate::regions::Draft>,

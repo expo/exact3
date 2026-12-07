@@ -1196,6 +1196,7 @@ pub(super) fn stamp_with<'a>(
         }),
         (!kind.draws()).then(|| authored_inert(&plan)),
         false,
+        publication::supports_multiple_scenes(&plan),
     );
     fs::write(bundle.join("Info.plist"), &plist).map_err(|e| e.to_string())?;
     fs::write(bundle.join("hello.plan"), &bytes).map_err(|e| e.to_string())?;

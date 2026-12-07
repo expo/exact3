@@ -350,3 +350,45 @@ fn chat_list_recycling_ime_keyboard_and_live_region_guards_hold() {
         );
     }
 }
+
+#[test]
+fn apple_multi_window_and_split_host_w1_invariants_hold_1212_003() {
+    let nav = include_str!("../swift/Navigation.swift");
+    let split = include_str!("../swift/SplitHost.swift");
+    let window = include_str!("../swift/WindowHost.swift");
+    let app = include_str!("../swift/App.swift");
+
+    // 1. layoutEntries() must not clobber active split column 0 frames.
+    assert!(nav.contains("if splitColumnCount(outlet) > 1 {"));
+    assert!(nav.contains("layoutSplitColumns(outlet)"));
+
+    // 2. Secondary-column swipe-back scopes entriesForPop to column & excludes placeholder sentinels.
+    assert!(nav.contains("placeholderVisitBit: UInt64 = 1 << 63"));
+    assert!(nav.contains("splitColumnOwner(navigationController)"));
+    assert!(nav.contains("splitColumnNav(entry.outlet, entry.column)"));
+    assert!(split.contains("makeNavController: (UInt32) -> UINavigationController"));
+    assert!(!split.contains("defaultSidebarWidth"));
+
+    // 3. Retired ModalOnCompact groups are dismissed & cleared before column sync.
+    let dismiss_pos = nav
+        .find("dismissRetiredModals(desiredGroups:")
+        .expect("dismissRetiredModals call in presentEntries");
+    let sync_pos = nav
+        .find("syncSplitColumns(")
+        .expect("syncSplitColumns call in presentEntries");
+    assert!(dismiss_pos < sync_pos);
+
+    // 4. WindowHost tracks committedScene, rejects exact:new:*, uses exact.window.open, and
+    // defers single-window fallback via DispatchQueue.main.async.
+    assert!(window.contains("committedScene"));
+    assert!(window.contains("NOT (self BEGINSWITH %@)"));
+    assert!(window.contains("exact.window.open"));
+    assert!(window.contains("DispatchQueue.main.async"));
+
+    // 5. AppDelegate owns exactApp per-instance; SceneDelegate wires restoration & lifecycle.
+    assert!(app.contains("private var exactApp: UnsafeMutableRawPointer?"));
+    assert!(app.contains("func stateRestorationActivity(for scene: UIScene)"));
+    assert!(app.contains("func scene(_ scene: UIScene, continue userActivity: NSUserActivity)"));
+    assert!(app.contains("func sceneDidDisconnect(_ scene: UIScene)"));
+    assert!(app.contains("func sceneWillEnterForeground(_ scene: UIScene)"));
+}

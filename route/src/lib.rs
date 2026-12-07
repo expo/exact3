@@ -37,8 +37,9 @@ pub use location::{
     search_param,
 };
 pub use project::{
-    project_stacks, project_stacks_for_viewport, project_stacks_for_width, ProjectedVisit,
-    SplitSpec, StackPresentation, ViewportGeometry, WidthClass,
+    active_split_layout, compute_column_rects, project_stacks, project_stacks_for_viewport,
+    project_stacks_for_width, ActiveSplitLayout, ColumnRect, HingeRect, ProjectedVisit, SplitSpec,
+    StackPresentation, ViewportGeometry, WidthClass, PLACEHOLDER_VISIT_BIT,
 };
 #[cfg(debug_assertions)]
 pub use router::TableWork;

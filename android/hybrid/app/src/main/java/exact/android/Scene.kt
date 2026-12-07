@@ -46,6 +46,23 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
+const val ENTRIES_TAIL_MAGIC = 0x454E5452
+
+data class SceneEntry(
+    val visit: Long,
+    val nodeId: Int,
+    val outlet: Int,
+    val colX: Float,
+    val colW: Float,
+    val order: Int,
+    val modalGroup: Int,
+    val column: Int,
+    val presentation: Int,
+    val selected: Boolean,
+    val backGuarded: Boolean,
+    val isPlaceholder: Boolean,
+)
+
 class SceneNode(var id: Int) {
     var generation: Int = 0
     var kind: Int = KIND_BOX
@@ -169,8 +186,11 @@ class SceneState {
     val scrollableIds = HashSet<Int>(8)
     val scrollAncestors = HashSet<Int>(32)
     val gestureNodeIds = HashSet<Int>(8)
+    val entries = ArrayList<SceneEntry>(8)
+    val entryByNode = HashMap<Int, SceneEntry>(8)
     var editableChanged: Boolean = true
     var gesturesChanged: Boolean = true
+    var entriesChanged: Boolean = true
 
     private val dirtyVisual = ArrayList<Int>(64)
     private val dirtyPos = ArrayList<Int>(64)
@@ -535,6 +555,65 @@ class SceneState {
                 }
             }
         }
+        entries.clear()
+        entryByNode.clear()
+        if (buf.remaining() >= 8) {
+            val pos = buf.position()
+            val magic = buf.int
+            if (magic == ENTRIES_TAIL_MAGIC) {
+                val count = buf.int
+                for (i in 0 until count) {
+                    if (buf.remaining() < 36) break
+                    val visit = buf.long
+                    val nodeId = buf.int
+                    val outlet = buf.int
+                    val colX = buf.float
+                    val colW = buf.float
+                    val order = buf.int
+                    val modalGroup = buf.int
+                    val column = buf.get().toInt() and 0xFF
+                    val presentation = buf.get().toInt() and 0xFF
+                    val flags = buf.get().toInt() and 0xFF
+                    buf.get() // pad
+                    val entry = SceneEntry(
+                        visit = visit,
+                        nodeId = nodeId,
+                        outlet = outlet,
+                        colX = colX,
+                        colW = colW,
+                        order = order,
+                        modalGroup = modalGroup,
+                        column = column,
+                        presentation = presentation,
+                        selected = (flags and 1) != 0,
+                        backGuarded = (flags and 2) != 0,
+                        isPlaceholder = (flags and 4) != 0,
+                    )
+                    entries.add(entry)
+                    if (nodeId != 0) entryByNode[nodeId] = entry
+                }
+            } else {
+                buf.position(pos)
+            }
+        }
+        entriesChanged = true
+    }
+
+    /**
+     * Selected-tab root-aware API 33+ Predictive Back predicate (`LLP 1212.003` D3):
+     * enables interception only when the selected tab has depth > 1 real visits or an active
+     * modal, excluding inactive tabs (`!selected`) and `empty=` placeholder sentinels.
+     */
+    fun predictiveBackEnabled(): Boolean {
+        var selectedReal = 0
+        for (i in 0 until entries.size) {
+            val e = entries[i]
+            if (!e.selected || e.isPlaceholder) continue
+            if (e.modalGroup != 0) return true
+            selectedReal++
+            if (selectedReal > 1) return true
+        }
+        return false
     }
 
     fun markEnclosingRowDirty(startId: Int) {

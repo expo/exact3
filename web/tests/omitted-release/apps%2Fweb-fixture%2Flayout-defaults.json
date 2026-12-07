@@ -2,16 +2,16 @@
   "apps/web-fixture/layout-defaults": {
     "files": {
       "404.html": {
-        "raw": 35809,
-        "sha256": "b55d6f7af9df8f956da3630bea1e80beb5f029e3aac552b56eb70f6ff3e5947d"
+        "raw": 37085,
+        "sha256": "965f6fa1b4814a7b2dacb439f8611642fe38a08592597355507e32b6437ad69d"
       },
       "index.html": {
-        "raw": 35809,
-        "sha256": "b55d6f7af9df8f956da3630bea1e80beb5f029e3aac552b56eb70f6ff3e5947d"
+        "raw": 37085,
+        "sha256": "965f6fa1b4814a7b2dacb439f8611642fe38a08592597355507e32b6437ad69d"
       },
       "rebuilt/index.html": {
-        "raw": 37554,
-        "sha256": "7d4a1c045b920c64a76c885e3e61cd9e0aa5d2e99dca2057dd6e6fa52b396219"
+        "raw": 38830,
+        "sha256": "a21c742e1087f83e4401ebc263314f06e8a28ec1ef716cdbda38a32d8f9b6744"
       },
       "routes.json": {
         "raw": 200,

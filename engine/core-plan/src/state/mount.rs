@@ -15,6 +15,8 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     location: &str,
     points: [f32; 2],
     links: crate::Links,
+    launch_rooted: Option<crate::LaunchRoute>,
+    split_geom: exact_core_eval::routes::ViewportGeometry,
     host_facts: Option<exact_core_data::host_facts::HostFacts>,
 ) -> Result<Session<DATA, SELECT>, String> {
     let plan = session.plan.clone();
@@ -23,7 +25,8 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     let core = &mut session.core;
     let (routes, router) = if p.router.is_some() {
         let link = links.routes.ok_or("link the declared router")?;
-        let (routes, initial) = (link.launch)(p, location)?;
+        let launch = launch_rooted.unwrap_or(link.launch);
+        let (routes, initial) = launch(p, location)?;
         // The launch router is installed by the check every later router passes.
         if !link.admits(p, &routes, &initial) {
             return Err("the route link refuses the launch router".into());
@@ -60,6 +63,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
         now_ms,
         routes,
         router: check,
+        split_geometry: (!p.route_splits.is_empty()).then_some(split_geom),
         run: Some(evaluator),
         theme: links.theme,
         columns: links.selected_columns::<SELECT>(),
@@ -642,6 +646,9 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
         }
         if let Some(columns) = links.selected_columns::<SELECT>() {
             (columns.store.lines)(turn, &mut journal);
+        }
+        if !p.route_splits.is_empty() {
+            splits::apply_column_styles(p, &state, router.as_ref(), turn, split_geom)?;
         }
         let live_times = if let Some(lt) = state.live_times.as_deref() {
             let (next, _) = lt.stage(turn, &mut mounted.names, state.now_ms, &lt.context)?;

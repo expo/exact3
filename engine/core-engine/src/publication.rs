@@ -315,17 +315,26 @@ impl<const SELECT: u32> Sites<SELECT> {
         let mut snap_nodes: Vec<(SlotId, u32, u8, [f32; 4], Option<SlotId>)> = Vec::new();
         for record in numbers.walk(&reader, &self.roots, !entries.rows.is_empty()) {
             let host = record.map_err(fault)?;
+            let row_key = host.key.or_else(|| {
+                is_split_placeholder(&host.row).then_some(exact_route::PLACEHOLDER_VISIT_BIT)
+            });
             if KEYED {
-                keyed.walked(&host);
+                keyed.walked_with_key(&host, row_key);
             }
             rows.insert(&host.row, tables.items.len(), core.host_frame(&host.row));
-            if let Some((outlet, (entry, _))) = host
-                .outlet
-                .zip(host.key.and_then(|key| tables.sides.entries.get_mut(&key)))
-            {
-                if entry.node == 0 {
-                    entry.node = host.node;
-                    entry.outlet = outlet;
+            if let Some((outlet, key)) = host.outlet.zip(row_key) {
+                if key == exact_route::PLACEHOLDER_VISIT_BIT {
+                    for (&visit, (entry, _)) in tables.sides.entries.iter_mut() {
+                        if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 && entry.node == 0 {
+                            entry.node = host.node;
+                            entry.outlet = outlet;
+                        }
+                    }
+                } else if let Some((entry, _)) = tables.sides.entries.get_mut(&key) {
+                    if entry.node == 0 {
+                        entry.node = host.node;
+                        entry.outlet = outlet;
+                    }
                 }
             }
             #[cfg(exact_native)]
@@ -1181,7 +1190,7 @@ impl Keyed {
     pub fn holds(&self, node: u32) -> bool {
         self.nodes.contains_key(&node) || self.backs.contains(&node)
     }
-    fn walked(&mut self, host: &HostRow) {
+    fn walked_with_key(&mut self, host: &HostRow, key: Option<u64>) {
         if host
             .row
             .properties
@@ -1190,7 +1199,7 @@ impl Keyed {
         {
             self.backs.insert(host.node);
         }
-        if let (Some(key), Some(outlet)) = (host.key, host.outlet) {
+        if let (Some(key), Some(outlet)) = (key, host.outlet) {
             self.put(host.node, Some((key, outlet)));
         }
     }
@@ -1213,7 +1222,17 @@ impl Keyed {
     }
 }
 
-/// Whether a row carries a navigation key or a back action.
+/// Whether a row carries `navigationSplit="placeholder"` (`LLP 1212.003` D1).
+pub(super) fn is_split_placeholder(row: &exact_core::scene_delta::TextNode) -> bool {
+    row.properties.carried().is_some_and(|set| {
+        matches!(
+            set.get(exact_core_plan::vocab::PropId::NavigationSplit as u16),
+            Some(exact_core::scene_delta::columns::Value::Str(text)) if *text == "placeholder"
+        )
+    })
+}
+
+/// Whether a row carries a navigation key, a back action, or a split placeholder.
 pub(super) fn navigates(row: &exact_core::scene_delta::TextNode) -> bool {
     [
         StringProperty::NavigationKey,
@@ -1221,6 +1240,7 @@ pub(super) fn navigates(row: &exact_core::scene_delta::TextNode) -> bool {
     ]
     .iter()
     .any(|&p| row.properties.string(p).is_some())
+        || is_split_placeholder(row)
 }
 
 /// A scene's node items and side rows, and the bytes they hold: what comparing or copying
@@ -1305,7 +1325,10 @@ pub(super) fn apply_back_guards(
     slot_of: impl Fn(u32) -> Option<SlotId>,
     entries: &mut exact_scene::Rows<exact_scene::Entry>,
 ) {
-    for (entry, _) in entries.values_mut() {
+    for (&visit, (entry, _)) in entries.iter_mut() {
+        if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 {
+            continue;
+        }
         let guarded = entry_back_guarded(reader, &slot_of, entry.node, entry.outlet);
         *entry = entry.with_back_guarded(guarded);
     }
@@ -1389,7 +1412,7 @@ fn raster_tint(
         Tint::Current => match row.layout {
             Some(layout) if layout.text.role_ink() => layout.color as u8,
             Some(layout) if layout.text.colour() => {
-                return Ok(layout.text.ink(layout.color, layout.dark))
+                return Ok(layout.text.ink(layout.color, layout.dark));
             }
             _ => {
                 #[cfg(not(target_os = "ios"))]

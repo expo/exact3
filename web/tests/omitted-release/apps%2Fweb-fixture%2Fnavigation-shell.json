@@ -2,20 +2,20 @@
   "apps/web-fixture/navigation-shell": {
     "files": {
       "404.html": {
-        "raw": 34290,
-        "sha256": "7dd3add8751ad6b4b71dff04f4ca1038aeba55815d996e55e995b6828e76ac1b"
+        "raw": 35566,
+        "sha256": "ef65d56e6cd0095bf637a1c906e7e1a5d6beec9be1ba29da5380d5290c8c05f4"
       },
       "index.html": {
-        "raw": 36017,
-        "sha256": "3f297e6a18145a990bd72b11babd44dbe5586f4ec5f27f2604ecdc6f08990dd2"
+        "raw": 37332,
+        "sha256": "8d31a89a6a3052f004045b6a2dfb11815619db3204a2ca3341b1ae74f13b9c8b"
       },
       "routes.json": {
         "raw": 193,
         "sha256": "0ed4b364c20c97d060c51b05c6256fd4efe67e8e119a6a0a14d98b817f51adf0"
       },
       "second/index.html": {
-        "raw": 36277,
-        "sha256": "9daecfbff57ce01e6d1007a6b1e041cd8468864cf5af1d67af583a65c948a365"
+        "raw": 37592,
+        "sha256": "9af86f76d0cebe00b9f4c4da99b83c6bd080aa34da0a52182ec32829879eefd6"
       }
     },
     "inputs_sha256": "038383f6a7b43316ce2d8ecd740f3bc0076efbf4e0f58ca17d9b01e2b7796aca"

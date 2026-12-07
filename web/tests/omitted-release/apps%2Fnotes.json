@@ -2,22 +2,38 @@
   "apps/notes": {
     "files": {
       "404.html": {
-        "raw": 41953,
-        "sha256": "4ec98e73f7e1de9a9a67573f742a79fd8f7e90183c9f9eb0adfbd5583b43f789"
+        "raw": 2559,
+        "sha256": "c1678fc979f8fda52d626ba605dcbc4ba0360c8b9a43e1e64d81fa86ff2d9fd4"
       },
       "index.html": {
-        "raw": 43367,
-        "sha256": "d8b7fcb9105a8ae73abbb155e2ffe2cd39fc7bed3ee13adb03442eb8c5388d4d"
+        "raw": 7648,
+        "sha256": "e63edcb4cae9bd8728a7a61d5135a77447c2631369276f6a5a5df8fc226c2170"
+      },
+      "regions/P6v99GQkpiXi5Csj7SC0Xqxh2Pd8GAWSzXj5oySPdOY.js": {
+        "raw": 15767,
+        "sha256": "3fabfdf46424a625e2e42b23ed20b45eac61d8f77c180592cd78f9a3248f74e6"
+      },
+      "regions/W1T9FcuUKU5iGvT-S1TV7Mv0OqE38o4SA6bqkrk2YEg.js": {
+        "raw": 13035,
+        "sha256": "5b54fd15cb94294e621af4fe4b54d5eccbf43aa137f28e1203a6ea92b9366048"
+      },
+      "regions/XorT_gZhQKW7HtPIPFdiyM3jDEVar99ZA0Pal9bPJhk.js": {
+        "raw": 14833,
+        "sha256": "5e8ad3fe066140a5bb1ed3c83c5762c8cde30c455aafdf590343da97d6cf2619"
+      },
+      "regions/lEB0ChfPqARBXm5DRdkbW27tu1hZoR42ZfPEx0hzfew.js": {
+        "raw": 25190,
+        "sha256": "9440740a17cfa804415e6e4345d91b5b6eedbb5859a11e3665f3c4c748737dec"
       },
       "routes.json": {
         "raw": 93,
         "sha256": "6245e74a9b66704fa1d908488b520305ef7b5e4636217bdded1a487b440ac627"
       },
       "routes/1.html": {
-        "raw": 45164,
-        "sha256": "9ec49d411bd39bbb329e96021026112e5611b957040758503151b1045e59e721"
+        "raw": 8484,
+        "sha256": "7c22e2d464ec46b2d6f7e2ac854d268a8a770f9ef49fe5a4544bf09275141099"
       }
     },
-    "inputs_sha256": "e6cc9959fe5dade0fe71b7ab7ba0ad233a399d133aba63a72ef829e1e69d1250"
+    "inputs_sha256": "a9b16d3ccaac151acec156a855ff9063cdc7c52ecbd45712bca345e4fce3dfc3"
   }
 }

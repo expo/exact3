@@ -26,3 +26,24 @@ pub(crate) fn boot(
     };
     CoreEngine::product(plan, session_id, host, LINKS)
 }
+
+/// Share `app.plan()` across multiple Android Activities in one process (`LLP 1212.003` D3).
+pub(crate) fn boot_in_app(
+    app: std::sync::Arc<exact_core_engine::ExactApp>,
+    session_id: u64,
+    is_primary: bool,
+    rooted: bool,
+    platform: Box<dyn StyledPlatform>,
+    viewport: Viewport,
+    wake: impl Fn() + Send + Sync + 'static,
+) -> Result<CoreEngine, String> {
+    let host = HostInputs {
+        viewport,
+        platform,
+        column: StyleColumn::Web,
+    };
+    let mut engine = CoreEngine::product(app.plan().clone(), session_id, host, LINKS)?;
+    engine.set_rooted(rooted);
+    engine.attach_app(app, is_primary, wake);
+    Ok(engine)
+}

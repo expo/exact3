@@ -132,11 +132,14 @@ pub(crate) fn script(
     use crate::regions::Edit;
     let mut js = crate::expr::SCRIPT_START.to_owned();
     const ROOT: &str = "const r=document.currentScript.parentElement;";
-    let module_url = plan
-        .facts
-        .cold_region
-        .as_ref()
-        .is_some_and(|cold| cold.module_url);
+    // A data split activation runs as a module, which has no current script.
+    let data_module = census.data_regions && !cold;
+    let module_url = data_module
+        || plan
+            .facts
+            .cold_region
+            .as_ref()
+            .is_some_and(|cold| cold.module_url);
     let remove = if module_url {
         "regionScript.remove();"
     } else {
@@ -1236,9 +1239,10 @@ pub(crate) fn script(
     }
     page.activation = activation;
     page.control_hooks = Some(controls);
-    if !detached {
+    if !detached && !data_module {
         page.shape_data = shapes.data();
     }
+    page.activation_module = data_module;
     Ok(())
 }
 

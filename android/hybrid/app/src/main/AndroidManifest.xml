@@ -4,15 +4,18 @@
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />
     <application
+        android:name="exact.android.ExactApplication"
         android:label="EXACT_APP_NAME"
         android:hardwareAccelerated="true"
         android:extractNativeLibs="false"
         android:usesCleartextTraffic="true"
+        android:resizeableActivity="true"
         android:enableOnBackInvokedCallback="true"
         android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
         <activity
             android:name="exact.android.ExactActivity"
             android:exported="true"
+            android:resizeableActivity="true"
             android:windowSoftInputMode="stateHidden|adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode">
             <intent-filter>

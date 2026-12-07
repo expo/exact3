@@ -943,9 +943,18 @@ impl<const SELECT: u32> Sites<SELECT> {
         let mut inspected = 0;
         let mut filled = Vec::new();
         for (&visit, (row, _)) in &built.entries {
-            let held = last.keyed.by_key.get(&visit).into_iter().flatten();
+            let lookup_key = if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 {
+                exact_route::PLACEHOLDER_VISIT_BIT
+            } else {
+                visit
+            };
+            let held = last.keyed.by_key.get(&lookup_key).into_iter().flatten();
             let staying = held.filter(|n| !built.keyed.contains_key(n));
-            let changed = changed_by_key.get(&visit).into_iter().flatten().copied();
+            let changed = changed_by_key
+                .get(&lookup_key)
+                .into_iter()
+                .flatten()
+                .copied();
             let mut first: Option<((usize, usize, usize), u32, u32)> = None;
             for (node, outlet) in staying.map(|&n| (n, last.keyed.nodes[&n].1)).chain(changed) {
                 inspected += 1;
@@ -997,10 +1006,14 @@ impl<const SELECT: u32> Sites<SELECT> {
     }
 }
 
-/// A row's navigation key, as the walk reads it.
+/// A row's navigation key, as the walk reads it (including `navigationSplit="placeholder"`
+/// sentinels per `LLP 1212.003` D1).
 fn key_of(row: &TextNode) -> Result<Option<u64>, String> {
     let key = row.properties.owned(StringProperty::NavigationKey);
-    Ok(key.map_err(fault)?.and_then(|s| s.parse().ok()))
+    if let Some(id) = key.map_err(fault)?.and_then(|s| s.parse().ok()) {
+        return Ok(Some(id));
+    }
+    Ok(super::is_split_placeholder(row).then_some(exact_route::PLACEHOLDER_VISIT_BIT))
 }
 
 /// The number of the nearest strict ancestor of `row` with a back action.

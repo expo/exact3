@@ -2,20 +2,36 @@
   "apps/web-fixture/pages": {
     "files": {
       "404.html": {
-        "raw": 38245,
-        "sha256": "d0308f1ad9f7b45552079a66341cbfc31eef9e52867b3058a01844f845e419de"
+        "raw": 2558,
+        "sha256": "670ba2b8c9d15ee631ec1c1ad09c17eac9225306636f159514cc353499be05e9"
       },
       "index.html": {
-        "raw": 39660,
-        "sha256": "6cedc0e4981f41c271fdaa4c9ac63a22f2c78aa719ec05d44222088e551b85fc"
+        "raw": 7648,
+        "sha256": "44bf392c1e94c0981bce10e70556654c88851a775291803d3267d614c9ac89e8"
+      },
+      "regions/R8676fl94j7hdTYSH7Rgetk4pO-6IwcF8R8q5ee0Ejo.js": {
+        "raw": 27434,
+        "sha256": "47cebbe9f97de23ee17536121fb4607ad938a4efba230705f11f2ae5e7b4123a"
+      },
+      "regions/aoIhgE5QdnuxULT_V_MgK-BG4NScbEysxfL2B-lUB30.js": {
+        "raw": 8536,
+        "sha256": "6a8221804e50767bb150b4ff57f3202be046e0d49c6c4cacc5f2f607e954077d"
+      },
+      "regions/ixMR8KGyfiOW6hSQbfUy2OOAeJ7UJ5zm6xAXJdZXgYk.js": {
+        "raw": 7613,
+        "sha256": "8b1311f0a1b27e2396ea14906df532d8e380789ed4279ce6eb101725d6578189"
+      },
+      "regions/pjjggnHj_M4mRM8sKBWvLSS0oH9QwKWPU2zQZWxXiE8.js": {
+        "raw": 11732,
+        "sha256": "a638e08271e3fcce2644cf2c2815af2d24b4a07f50c0a58f536cd0656c57884f"
       },
       "routes.json": {
         "raw": 93,
         "sha256": "6245e74a9b66704fa1d908488b520305ef7b5e4636217bdded1a487b440ac627"
       },
       "routes/1.html": {
-        "raw": 40253,
-        "sha256": "90b2a1989f4cc047360e27986d8e0337d0bcfa1dcbeed2f07a1902be95304c36"
+        "raw": 8551,
+        "sha256": "1f7a21ee830324759bbe19bf7d60b541e4a85f175a6df8208821a47055078370"
       }
     },
     "inputs_sha256": "5a675279a9c31c4447e639aae2927ef966a4489dc9b3bbb7d51060389a31926f"

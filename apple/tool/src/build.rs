@@ -85,7 +85,9 @@ pub use publication::build_app_with_launch_audit;
 mod swift_hooks;
 pub use paths::build_scroll_only_automation_seed;
 pub use publication::outcome;
-use publication::{directory_bytes, launch_link, plist, plist_for_world, worlds};
+use publication::{directory_bytes, launch_link, worlds};
+#[cfg(test)]
+use publication::{plist, plist_for_world};
 pub mod resident;
 mod vectors;
 const SWIFT_OPTIMIZATION: &str = "-Osize";
@@ -432,6 +434,7 @@ fn build_at(
     }
     let mut sources = vec![root().join("apple/swift/App.swift")];
     let mut launch_marks = false;
+    let mut multiple_scenes = false;
     let audit_launch = match action {
         BuildAction::LinkWithLaunchAudit(source) => Some(source),
         _ => None,
@@ -572,6 +575,7 @@ fn build_at(
             &mut registry,
         )?;
         navigation = router;
+        multiple_scenes = publication::supports_multiple_scenes(&plan);
         appearance = canvas || colour_scopes || hover || crate::selection::appearance(&plan);
         let plan_paints = crate::selection::emits_paint(&plan);
         box_paint = plan_paints || resident.is_some() || notes_checks;
@@ -830,7 +834,7 @@ fn build_at(
             sources.push(root().join("apple/swift/TestIdentifiers.swift"));
         }
         let ordinary_resident = resident.is_some_and(|(_, _, kind)| !kind.draws());
-        let hooks = swift_hooks::SwiftHooks {
+        let mut hooks = swift_hooks::SwiftHooks {
             appearance,
             heading,
             text_styles,
@@ -893,10 +897,16 @@ fn build_at(
             ibex_carrier,
             gestures,
             gesture_commits,
-            window_host: navigation,
-            route_split: !plan.route_splits.is_empty(),
             delivery: delivery::hooks(&delivery_json, &origin, probe),
+            ..Default::default()
         };
+        hooks.configure_window_hosts(
+            &plan,
+            navigation,
+            navigation && selected_inputs.is_none() && canvas_product.is_none() && origin.is_none(),
+            text_styles,
+            development,
+        );
         has_acceptance = hooks.has_acceptance();
         hooks.emit(&mut registry);
         let launch_transport = transport && resident.is_none() && !plan.fetches.is_empty();
@@ -965,42 +975,19 @@ fn build_at(
         swift_hooks::attach_navigation_hosts(
             navigation,
             !plan.route_splits.is_empty(),
+            development,
             &root(),
             &mut sources,
         );
-        if resident.is_some()
-            || navigation_acceptance
-            || development && matches!(app, "notes" | "apple-tabs")
-        {
-            sources.push(root().join("apple/development/Visibility.swift"));
-        }
-        if resident.is_some() {
-            sources.extend(
-                ["Input", "Listener"]
-                    .map(|name| root().join(format!("apple/development/{name}.swift"))),
-            );
-        }
-        if development && app == "apple-tabs" {
-            sources.push(root().join("apple/development/Input.swift"));
-        }
-        if notes_checks {
-            sources.push(root().join("apple/development/Input.swift"));
-            sources.extend(
-                [
-                    "Notes",
-                    "Comparison",
-                    "Fixtures",
-                    "Drawing",
-                    "SceneChecks",
-                    "Buttons",
-                    "Fields",
-                    "Timing",
-                    "Back",
-                    "WireNotes",
-                ]
-                .map(|name| root().join(format!("apple/tests/swift/{name}.swift"))),
-            );
-        }
+        swift_hooks::attach_development_sources(
+            resident.is_some(),
+            navigation_acceptance,
+            development,
+            notes_checks,
+            app,
+            &root(),
+            &mut sources,
+        );
     } else {
         sources.push(root().join("apple/swift/Reference.swift"));
     }
@@ -1463,7 +1450,12 @@ fn build_at(
     ];
     publication::check_executable_markers(flavor, platform, &markers)?;
     run("xcrun", &["strip".into(), executable.display().to_string()])?;
-    let plist = own.named(plist_for_world(&identifier, images, !app_worlds.is_empty()));
+    let plist = own.named(publication::plist_for_app(
+        &identifier,
+        images,
+        !app_worlds.is_empty(),
+        multiple_scenes,
+    ));
     fs::write(bundle.join("Info.plist"), plist).map_err(|e| e.to_string())?;
     if simulator {
         run(

@@ -303,12 +303,15 @@ class ExactCanvasView(
     ) {
         if (node.inert || node.opacity <= 0f || isInvisibleLeaf(node)) return
         val gt = gestures.transformFor(node.id)
-        val xPx = node.x * density
+        val colEntry = scene.entryByNode[node.id]?.takeIf { it.colW > 0f && it.modalGroup == 0 }
+        val colOffsetXPx = (colEntry?.colX ?: 0f) * density
+        val xPx = node.x * density + colOffsetXPx
         val yPx = node.y * density
         val wPx = node.width * density
         val effHeightDp = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else node.height
         val hPx = effHeightDp * density
         if (wPx <= 0f && hPx <= 0f && node.children.isEmpty()) return
+        val colClipWPx = if (colEntry != null) colEntry.colW * density else 0f
 
         val shouldCache = canCache &&
             canvas.isHardwareAccelerated &&
@@ -354,6 +357,9 @@ class ExactCanvasView(
             } else {
                 canvas.translate(xPx.roundToInt().toFloat(), yPx.roundToInt().toFloat())
             }
+            if (colClipWPx > 0f) {
+                canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
+            }
             canvas.drawRenderNode(rn)
             canvas.restoreToCount(save)
             return
@@ -369,6 +375,9 @@ class ExactCanvasView(
             }
         } else {
             canvas.translate(xPx, yPx)
+        }
+        if (colClipWPx > 0f) {
+            canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
         }
         drawNodeBody(
             canvas,

@@ -6,7 +6,46 @@
 
 use crate::{read, Measure, PlatformMeasure, Session, StyledMeasure};
 use core::{ffi::c_void, ptr, slice};
-use exact_engine_api::Viewport;
+use exact_engine_api::{Engine, Viewport};
+
+/// `Send + Sync` RAII guard wrapping a host C wake callback (`wake_ctx`, `wake_fn`, `wake_drop`)
+/// stored inside `Arc<WindowWaker>` so `wake_drop` runs *exactly once* when the last clone
+/// (including any in-flight `broadcast_fence` wake) drops (`LLP 1212.003` D1).
+pub(crate) struct WakeBox {
+    ctx: usize,
+    #[cfg_attr(not(exact_core_product), allow(dead_code))]
+    wake: Option<unsafe extern "C" fn(*mut c_void)>,
+    drop_fn: Option<unsafe extern "C" fn(*mut c_void)>,
+}
+
+impl WakeBox {
+    fn new(
+        ctx: *mut c_void,
+        wake: Option<unsafe extern "C" fn(*mut c_void)>,
+        drop_fn: Option<unsafe extern "C" fn(*mut c_void)>,
+    ) -> Self {
+        Self {
+            ctx: ctx as usize,
+            wake,
+            drop_fn,
+        }
+    }
+
+    #[cfg(exact_core_product)]
+    fn call(&self) {
+        if let Some(f) = self.wake {
+            unsafe { f(self.ctx as *mut c_void) };
+        }
+    }
+}
+
+impl Drop for WakeBox {
+    fn drop(&mut self) {
+        if let Some(d) = self.drop_fn {
+            unsafe { d(self.ctx as *mut c_void) };
+        }
+    }
+}
 
 #[derive(Default)]
 #[cfg_attr(not(exact_core_product), allow(dead_code))]
@@ -14,6 +53,8 @@ pub(crate) struct WindowIo {
     pub(crate) intent_url: String,
     pub(crate) intent_target: String,
     pub(crate) nav_bytes: Vec<u8>,
+    #[cfg(not(exact_core_product))]
+    pub(crate) wake_guard: Option<WakeBox>,
 }
 
 /// # Safety
@@ -40,15 +81,31 @@ pub unsafe extern "C" fn exact_session_set_webpage_origin(
 
 /// # Safety
 /// `raw` is a live exclusive `Session` pointer.
+/// Delegates to `exact_session_set_fold_geometry(raw, dual_screen, 0, 0)` (normalizing to `hinge: None`).
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_set_dual_screen(raw: *mut c_void, dual_screen: bool) {
+    exact_session_set_fold_geometry(raw, dual_screen, 0, 0);
+}
+
+/// # Safety
+/// `raw` is a live exclusive `Session` pointer.
+/// Configures dual-screen foldable posture and optional vertical hinge bounds (`LLP 1212.003` D1).
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+pub unsafe extern "C" fn exact_session_set_fold_geometry(
+    raw: *mut c_void,
+    dual_screen: bool,
+    hinge_x: u32,
+    hinge_w: u32,
+) {
     let s = &mut *raw.cast::<Session>();
     #[cfg(exact_core_product)]
     if let Some(loaded) = s.engine.as_mut() {
-        loaded.engine.set_dual_screen(dual_screen);
+        loaded
+            .engine
+            .set_fold_geometry(dual_screen, hinge_x, hinge_w);
     }
     #[cfg(not(exact_core_product))]
-    let _ = (s, dual_screen);
+    let _ = (s, dual_screen, hinge_x, hinge_w);
 }
 
 /// # Safety
@@ -276,23 +333,95 @@ pub unsafe extern "C" fn exact_app_destroy(raw: *mut c_void) {
 }
 
 /// # Safety
-/// `app_raw` was returned by `exact_app_create`; `measure` and optional `wake_fn(wake_ctx)`
-/// remain valid until the returned `Session` is freed.
+/// `raw` was returned by `exact_app_create`; `target_ptr` is readable for `target_len`.
+/// Returns the matching live session ID, or `0` when no live window matches `target`.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+pub unsafe extern "C" fn exact_app_find_window_by_target(
+    raw: *mut c_void,
+    target_ptr: *const u8,
+    target_len: usize,
+) -> u64 {
+    if raw.is_null() || target_ptr.is_null() || target_len == 0 {
+        return 0;
+    }
+    let Ok(target) = read(target_ptr, target_len) else {
+        return 0;
+    };
+    let handle = &*raw.cast::<AppHandle>();
+    #[cfg(exact_core_product)]
+    {
+        handle.app.find_window_by_target(target).unwrap_or(0)
+    }
+    #[cfg(not(exact_core_product))]
+    {
+        let _ = (handle, target);
+        0
+    }
+}
+
+/// # Safety
+/// `raw` was returned by `exact_app_create`. Returns the monotonic auth-fence epoch, or `0` if null.
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+pub unsafe extern "C" fn exact_app_auth_epoch(raw: *mut c_void) -> u64 {
+    if raw.is_null() {
+        return 0;
+    }
+    let handle = &*raw.cast::<AppHandle>();
+    #[cfg(exact_core_product)]
+    {
+        handle.app.auth_epoch()
+    }
+    #[cfg(not(exact_core_product))]
+    {
+        let _ = handle;
+        0
+    }
+}
+
+/// # Safety
+/// `app_raw` was returned by `exact_app_create`; `links` is transferred once (matching
+/// `exact_session_create`); `initial_url` (when non-null) is readable for `initial_url_len`;
+/// `wake_drop(wake_ctx)` is invoked exactly once when the last `Arc<WindowWaker>` drops.
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn exact_session_create_in_app(
     app_raw: *mut c_void,
     id: u64,
     primary: bool,
+    rooted: bool,
     width: f32,
     height: f32,
     font: f32,
     measure: Option<Measure>,
+    links: *mut c_void,
+    initial_url: *const u8,
+    initial_url_len: usize,
     wake_ctx: *mut c_void,
     wake_fn: Option<unsafe extern "C" fn(*mut c_void)>,
+    wake_drop: Option<unsafe extern "C" fn(*mut c_void)>,
 ) -> *mut c_void {
-    let result: Result<Session, String> = if app_raw.is_null() {
-        Err("missing ExactApp handle".into())
-    } else if let Some(m) = measure {
+    let wake_box = WakeBox::new(wake_ctx, wake_fn, wake_drop);
+    #[cfg(not(exact_core_product))]
+    let links = if links.is_null() {
+        crate::links::Registry::core()
+    } else {
+        crate::links::Registry::take(links)
+    };
+    #[cfg(exact_core_product)]
+    let _ = links;
+    let url = if initial_url.is_null() || initial_url_len == 0 {
+        Ok(None)
+    } else {
+        read(initial_url, initial_url_len).map(Some)
+    };
+    let result: Result<Session, String> = (|| {
+        let initial = url?;
+        if app_raw.is_null() {
+            return Err("missing ExactApp handle".into());
+        }
+        let Some(m) = measure else {
+            return Err("missing text measurer; supply the platform callback".into());
+        };
         let handle = &*app_raw.cast::<AppHandle>();
         let viewport = Viewport {
             width,
@@ -301,7 +430,6 @@ pub unsafe extern "C" fn exact_session_create_in_app(
         };
         #[cfg(exact_core_product)]
         {
-            let ctx_bits = wake_ctx as usize;
             let mut engine = crate::exact_engine_selected::engine_in_app(
                 handle.app.clone(),
                 id,
@@ -309,48 +437,79 @@ pub unsafe extern "C" fn exact_session_create_in_app(
                 viewport,
                 crate::exact_engine_selected::COLUMN,
             )?;
-            engine.attach_app(handle.app.clone(), primary, move || {
-                if let Some(f) = wake_fn {
-                    unsafe { f(ctx_bits as *mut c_void) };
-                }
-            });
+            engine.set_rooted(rooted);
+            engine.attach_app(handle.app.clone(), primary, move || wake_box.call());
+            if let Some(u) = initial {
+                use exact_engine_api::Engine;
+                engine.open(u).map_err(|e| format!("{e:?}"))?;
+            }
             Session::prepared::<false>(engine)
         }
         #[cfg(not(exact_core_product))]
         {
-            let _ = (primary, wake_ctx, wake_fn);
-            Session::boot_selected::<true>(
+            let _ = (primary, rooted);
+            let mut links = links;
+            if initial.is_some() {
+                links.open_at_creation = false;
+            }
+            let mut session = Session::boot_selected::<true>(
                 &handle.plan_bytes,
                 id,
                 viewport,
                 Box::new(PlatformMeasure(m)),
-                crate::links::Registry::take(ptr::null_mut()),
-            )
+                links,
+            )?;
+            session.window_io.wake_guard = Some(wake_box);
+            if let Some(u) = initial {
+                session.engine()?.open(u).map_err(|e| format!("{e:?}"))?;
+            }
+            Ok(session)
         }
-    } else {
-        Err("missing text measurer; supply the platform callback".into())
-    };
+    })();
     Box::into_raw(Box::new(result.unwrap_or_else(Session::failed))).cast()
 }
 
 /// # Safety
-/// `app_raw` was returned by `exact_app_create`; `measure` and optional `wake_fn(wake_ctx)`
-/// remain valid until the returned `Session` is freed.
+/// `app_raw` was returned by `exact_app_create`; `links` is transferred once (matching
+/// `exact_session_create_styled`); `initial_url` (when non-null) is readable for `initial_url_len`;
+/// `wake_drop(wake_ctx)` is invoked exactly once when the last `Arc<WindowWaker>` drops.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn exact_session_create_styled_in_app(
     app_raw: *mut c_void,
     id: u64,
     primary: bool,
+    rooted: bool,
     width: f32,
     height: f32,
     font: f32,
     measure: StyledMeasure,
+    links: *mut c_void,
+    initial_url: *const u8,
+    initial_url_len: usize,
     wake_ctx: *mut c_void,
     wake_fn: Option<unsafe extern "C" fn(*mut c_void)>,
+    wake_drop: Option<unsafe extern "C" fn(*mut c_void)>,
 ) -> *mut c_void {
-    let result: Result<Session, String> = if app_raw.is_null() {
-        Err("missing ExactApp handle".into())
+    let wake_box = WakeBox::new(wake_ctx, wake_fn, wake_drop);
+    #[cfg(not(exact_core_product))]
+    let links = if links.is_null() {
+        crate::links::Registry::core()
     } else {
+        crate::links::Registry::take(links)
+    };
+    #[cfg(exact_core_product)]
+    let _ = links;
+    let url = if initial_url.is_null() || initial_url_len == 0 {
+        Ok(None)
+    } else {
+        read(initial_url, initial_url_len).map(Some)
+    };
+    let result: Result<Session, String> = (|| {
+        let initial = url?;
+        if app_raw.is_null() {
+            return Err("missing ExactApp handle".into());
+        }
         let handle = &*app_raw.cast::<AppHandle>();
         let viewport = Viewport {
             width,
@@ -359,7 +518,6 @@ pub unsafe extern "C" fn exact_session_create_styled_in_app(
         };
         #[cfg(exact_core_product)]
         {
-            let ctx_bits = wake_ctx as usize;
             let mut engine = crate::exact_engine_selected::engine_styled_in_app(
                 handle.app.clone(),
                 id,
@@ -367,24 +525,34 @@ pub unsafe extern "C" fn exact_session_create_styled_in_app(
                 viewport,
                 crate::exact_engine_selected::COLUMN,
             )?;
-            engine.attach_app(handle.app.clone(), primary, move || {
-                if let Some(f) = wake_fn {
-                    unsafe { f(ctx_bits as *mut c_void) };
-                }
-            });
+            engine.set_rooted(rooted);
+            engine.attach_app(handle.app.clone(), primary, move || wake_box.call());
+            if let Some(u) = initial {
+                use exact_engine_api::Engine;
+                engine.open(u).map_err(|e| format!("{e:?}"))?;
+            }
             Session::prepared::<false>(engine)
         }
         #[cfg(not(exact_core_product))]
         {
-            let _ = (primary, wake_ctx, wake_fn);
-            Session::boot_styled_selected::<true>(
+            let _ = (primary, rooted);
+            let mut links = links;
+            if initial.is_some() {
+                links.open_at_creation = false;
+            }
+            let mut session = Session::boot_styled_selected::<true>(
                 &handle.plan_bytes,
                 id,
                 viewport,
                 Box::new(crate::PlatformStyledMeasure(measure)),
-                crate::links::Registry::take(ptr::null_mut()),
-            )
+                links,
+            )?;
+            session.window_io.wake_guard = Some(wake_box);
+            if let Some(u) = initial {
+                session.engine()?.open(u).map_err(|e| format!("{e:?}"))?;
+            }
+            Ok(session)
         }
-    };
+    })();
     Box::into_raw(Box::new(result.unwrap_or_else(Session::failed))).cast()
 }

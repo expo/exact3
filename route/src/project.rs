@@ -27,14 +27,46 @@ pub enum WidthClass {
     Regular,
 }
 
+/// Reserved high bit marking an active native `empty=` split placeholder `Entry`
+/// (`LLP 1212.003` D1). Guaranteed strictly above `Router`'s `2^53 - 1` `VisitId` space
+/// so real visits and placeholder sentinels never collide.
+pub const PLACEHOLDER_VISIT_BIT: u64 = 1u64 << 63;
+
+/// Physical vertical hinge bounding rectangle on a dual-screen foldable in logical px/pt
+/// (`LLP 1212.003` D1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HingeRect {
+    /// Leading (physical left) X coordinate of the hinge in window coordinates.
+    pub x_px: u32,
+    /// Horizontal thickness of the hinge/fold seam in logical px/pt.
+    pub width_px: u32,
+}
+
+/// Settled outlet-local column layout rectangle emitted by [`compute_column_rects`]
+/// (`LLP 1212.003` D1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColumnRect {
+    /// Zero-based column ordinal (`0..=2`).
+    pub column: u8,
+    /// Outlet-local X offset of this column's frame.
+    pub x_px: u32,
+    /// Logical width of this column's containing block.
+    pub width_px: u32,
+    /// False when hidden on a 2-segment foldable showing columns 1 and 2 of a 3-pane split.
+    pub visible: bool,
+}
+
 /// Continuous viewport geometry governing responsive modal and adaptive split projection
-/// (`LLP 1212.000` D2).
+/// (`LLP 1212.000` D2, `LLP 1212.003` D1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ViewportGeometry {
     /// Logical viewport width in px/pt.
     pub width_px: u32,
     /// True on dual-screen foldables (`horizontal-viewport-segments: 2`).
     pub dual_screen: bool,
+    /// Optional physical vertical hinge rectangle in window coordinates (`None` when single-screen
+    /// or normalized away from degenerate bounds).
+    pub hinge: Option<HingeRect>,
 }
 
 impl Default for ViewportGeometry {
@@ -47,11 +79,35 @@ impl ViewportGeometry {
     /// Logical width threshold separating [`WidthClass::Compact`] and [`WidthClass::Regular`].
     pub const COMPACT_MAX_PX: u32 = 600;
 
-    /// Construct viewport geometry from logical width and foldable posture.
+    /// Construct viewport geometry from logical width and foldable posture (`hinge: None`).
     pub const fn new(width_px: u32, dual_screen: bool) -> Self {
         Self {
             width_px,
             dual_screen,
+            hinge: None,
+        }
+    }
+
+    /// Construct viewport geometry with optional physical hinge bounds (`LLP 1212.003` D1).
+    /// Degenerate inputs (`hinge_w == 0`, `hinge_x == 0`, or `hinge_x + hinge_w >= width_px`)
+    /// normalize cleanly to `hinge: None` so no host ever produces a zero-width column.
+    pub const fn with_hinge(width_px: u32, dual_screen: bool, hinge_x: u32, hinge_w: u32) -> Self {
+        let hinge = if dual_screen
+            && hinge_w > 0
+            && hinge_x > 0
+            && hinge_x.saturating_add(hinge_w) < width_px
+        {
+            Some(HingeRect {
+                x_px: hinge_x,
+                width_px: hinge_w,
+            })
+        } else {
+            None
+        };
+        Self {
+            width_px,
+            dual_screen,
+            hinge,
         }
     }
 
@@ -70,12 +126,233 @@ impl ViewportGeometry {
             WidthClass::Compact => Self {
                 width_px: 390,
                 dual_screen: false,
+                hinge: None,
             },
             WidthClass::Regular => Self {
                 width_px: 1024,
                 dual_screen: false,
+                hinge: None,
             },
         }
+    }
+}
+
+/// Compute outlet-local `(x_px, width_px, visible)` rectangles for `1..=3` active split
+/// columns (`LLP 1212.003` D1).
+///
+/// - `col_specs` contains one entry per active column (`Some(preferred_width)` for a split list
+///   column, `None` for the trailing detail/placeholder column).
+/// - On a 2-segment foldable with a valid vertical `hinge` intersecting `[outlet_x, outlet_x + outlet_width)`:
+///   - 2 columns occupy the two physical segments (`col 0` leading, `col 1` trailing; RTL swaps
+///     column-to-segment assignment without mirroring `hinge.x_px`).
+///   - 3 columns hide column 0 (`visible: false`, matching Web `routeSplitFoldHide`) and assign
+///     columns 1 and 2 to the two segments (swapped in RTL).
+/// - On non-foldables (or degenerate hinge), each split list column takes its preferred width
+///   (clamped so trailing columns keep positive width), and the trailing column takes the remainder
+///   (mirrored in RTL).
+pub fn compute_column_rects(
+    outlet_x: u32,
+    outlet_width: u32,
+    col_specs: &[Option<u32>],
+    geom: ViewportGeometry,
+    rtl: bool,
+) -> Vec<ColumnRect> {
+    let n = col_specs.len().min(3);
+    if n == 0 {
+        return Vec::new();
+    }
+    if n == 1 {
+        return alloc::vec![ColumnRect {
+            column: 0,
+            x_px: 0,
+            width_px: outlet_width,
+            visible: true,
+        }];
+    }
+    // Intersect physical hinge into outlet-local coordinates.
+    let local_hinge = geom.hinge.and_then(|h| {
+        let outlet_end = outlet_x.saturating_add(outlet_width);
+        let hinge_end = h.x_px.saturating_add(h.width_px);
+        if h.width_px > 0 && h.x_px > outlet_x && hinge_end < outlet_end {
+            let left_w = h.x_px - outlet_x;
+            let right_x = hinge_end - outlet_x;
+            let right_w = outlet_width - right_x;
+            (left_w > 0 && right_w > 0).then_some((left_w, right_x, right_w))
+        } else {
+            None
+        }
+    });
+    if let Some((left_w, right_x, right_w)) = local_hinge {
+        let (lead_x, lead_w, trail_x, trail_w) = if rtl {
+            (right_x, right_w, 0, left_w)
+        } else {
+            (0, left_w, right_x, right_w)
+        };
+        if n == 2 {
+            return alloc::vec![
+                ColumnRect {
+                    column: 0,
+                    x_px: lead_x,
+                    width_px: lead_w,
+                    visible: true,
+                },
+                ColumnRect {
+                    column: 1,
+                    x_px: trail_x,
+                    width_px: trail_w,
+                    visible: true,
+                },
+            ];
+        }
+        return alloc::vec![
+            ColumnRect {
+                column: 0,
+                x_px: 0,
+                width_px: 0,
+                visible: false,
+            },
+            ColumnRect {
+                column: 1,
+                x_px: lead_x,
+                width_px: lead_w,
+                visible: true,
+            },
+            ColumnRect {
+                column: 2,
+                x_px: trail_x,
+                width_px: trail_w,
+                visible: true,
+            },
+        ];
+    }
+    // Non-foldable multi-column allocation.
+    let mut widths = [0u32; 3];
+    let mut used = 0u32;
+    for i in 0..n {
+        if i + 1 == n {
+            widths[i] = outlet_width.saturating_sub(used);
+        } else {
+            let remaining_after = (n - 1 - i) as u32;
+            let max_for_col = outlet_width
+                .saturating_sub(used)
+                .saturating_sub(remaining_after);
+            let preferred = col_specs[i].unwrap_or(320);
+            let w = preferred.min(max_for_col);
+            widths[i] = w;
+            used = used.saturating_add(w);
+        }
+    }
+    let mut out = Vec::with_capacity(n);
+    let mut cursor = 0u32;
+    for i in 0..n {
+        let w = widths[i];
+        let x = if rtl {
+            outlet_width.saturating_sub(cursor.saturating_add(w))
+        } else {
+            cursor
+        };
+        out.push(ColumnRect {
+            column: i as u8,
+            x_px: x,
+            width_px: w,
+            visible: true,
+        });
+        cursor = cursor.saturating_add(w);
+    }
+    out
+}
+
+/// Active split column rectangles and optional `empty=` placeholder placement for the
+/// selected tab (`LLP 1212.003` D1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveSplitLayout {
+    /// Active column rectangles in outlet-local coordinates (`1..=3` entries).
+    pub columns: Vec<ColumnRect>,
+    /// Active `empty=` placeholder `(route_one_based, column_ordinal)` when the selected tab's
+    /// topmost non-modal visit is an open split route at `column < 2` and no modal is presented.
+    pub placeholder: Option<(u32, u8)>,
+    /// Zero-based index into `projected` where the selected tab's visits start.
+    pub active_start: usize,
+    /// Exclusive index into `projected` where the selected tab's visits end.
+    pub active_end: usize,
+}
+
+/// Derive active split column rectangles and placeholder placement from projected visits
+/// (`LLP 1212.003` D1). Shared by pre-flush layout constraints, native `empty=` `Entry`
+/// projection, and host multi-pane frame publication so all three agree identically.
+#[allow(clippy::too_many_arguments)]
+pub fn active_split_layout(
+    router: &Router,
+    projected: &[ProjectedVisit],
+    splits: &[SplitSpec],
+    geom: ViewportGeometry,
+    outlet_x: u32,
+    outlet_width: u32,
+    rtl: bool,
+    has_placeholder: bool,
+) -> ActiveSplitLayout {
+    let mut start = 0usize;
+    let mut end = 0usize;
+    for tab in &router.tabs {
+        let len = tab.stack.len();
+        if tab.name == router.tab {
+            end = (start + len).min(projected.len());
+            break;
+        }
+        start = start.saturating_add(len);
+    }
+    let active = if start < end {
+        &projected[start..end]
+    } else {
+        &[]
+    };
+    let has_modal = active.iter().any(|p| p.modal_group.is_some());
+    let mut max_col = 0u8;
+    let mut col_specs: [Option<u32>; 3] = [None; 3];
+    let mut top_base: Option<&ProjectedVisit> = None;
+    for item in active {
+        if item.modal_group.is_some() {
+            continue;
+        }
+        top_base = Some(item);
+        let col = item.column.min(2);
+        max_col = max_col.max(col);
+        if let Some(route_idx) = item.route.checked_sub(1) {
+            if let Some(spec) = splits
+                .iter()
+                .find(|s| s.route == route_idx as usize && s.is_open(geom))
+            {
+                col_specs[col as usize] = Some(spec.width);
+            }
+        }
+    }
+    let mut placeholder = None;
+    if !has_modal {
+        if let Some(top) = top_base {
+            if top.column < 2 {
+                if let Some(route_idx) = top.route.checked_sub(1) {
+                    if let Some(spec) = splits
+                        .iter()
+                        .find(|s| s.route == route_idx as usize && s.is_open(geom))
+                    {
+                        col_specs[top.column as usize] = Some(spec.width);
+                        let next_col = top.column + 1;
+                        max_col = max_col.max(next_col);
+                        if has_placeholder {
+                            placeholder = Some((top.route, next_col));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let num_cols = (usize::from(max_col) + 1).min(3);
+    let columns = compute_column_rects(outlet_x, outlet_width, &col_specs[..num_cols], geom, rtl);
+    ActiveSplitLayout {
+        columns,
+        placeholder,
+        active_start: start,
+        active_end: end,
     }
 }
 
@@ -726,5 +1003,125 @@ mod tests {
         let mut bad_name = r.clone();
         bad_name.tabs[0].stack[1].name = "settings".into();
         assert!(crate::validate_restored(&t, &bad_name).is_err());
+    }
+
+    #[test]
+    fn column_rects_respect_foldable_hinge_rtl_swap_3pane_hide_and_degenerate_normalization_1212_003(
+    ) {
+        // Degenerate (0, 0) or out-of-bounds hinge normalizes to None (never width-0 col 0!).
+        let deg0 = ViewportGeometry::with_hinge(800, true, 0, 0);
+        assert_eq!(deg0.hinge, None);
+        let deg_end = ViewportGeometry::with_hinge(800, true, 780, 32);
+        assert_eq!(deg_end.hinge, None);
+        let rects_deg = compute_column_rects(0, 800, &[Some(260), None], deg0, false);
+        assert_eq!(
+            rects_deg,
+            alloc::vec![
+                ColumnRect {
+                    column: 0,
+                    x_px: 0,
+                    width_px: 260,
+                    visible: true
+                },
+                ColumnRect {
+                    column: 1,
+                    x_px: 260,
+                    width_px: 540,
+                    visible: true
+                },
+            ]
+        );
+
+        // Asymmetric vertical hinge at [400, 432) on an 860px foldable:
+        // LTR: col 0 -> [0, 400), col 1 -> [432, 860) (width 428). Never overlaps [400, 432)!
+        let fold = ViewportGeometry::with_hinge(860, true, 400, 32);
+        assert_eq!(
+            fold.hinge,
+            Some(HingeRect {
+                x_px: 400,
+                width_px: 32
+            })
+        );
+        let ltr2 = compute_column_rects(0, 860, &[Some(260), None], fold, false);
+        assert_eq!(
+            ltr2,
+            alloc::vec![
+                ColumnRect {
+                    column: 0,
+                    x_px: 0,
+                    width_px: 400,
+                    visible: true
+                },
+                ColumnRect {
+                    column: 1,
+                    x_px: 432,
+                    width_px: 428,
+                    visible: true
+                },
+            ]
+        );
+        // RTL swaps column-to-segment assignment WITHOUT mirroring hinge.x!
+        let rtl2 = compute_column_rects(0, 860, &[Some(260), None], fold, true);
+        assert_eq!(
+            rtl2,
+            alloc::vec![
+                ColumnRect {
+                    column: 0,
+                    x_px: 432,
+                    width_px: 428,
+                    visible: true
+                },
+                ColumnRect {
+                    column: 1,
+                    x_px: 0,
+                    width_px: 400,
+                    visible: true
+                },
+            ]
+        );
+        // 3-pane split on 2-segment foldable hides col 0 and places col 1 & col 2 on segments.
+        let ltr3 = compute_column_rects(0, 860, &[Some(240), Some(300), None], fold, false);
+        assert_eq!(
+            ltr3,
+            alloc::vec![
+                ColumnRect {
+                    column: 0,
+                    x_px: 0,
+                    width_px: 0,
+                    visible: false
+                },
+                ColumnRect {
+                    column: 1,
+                    x_px: 0,
+                    width_px: 400,
+                    visible: true
+                },
+                ColumnRect {
+                    column: 2,
+                    x_px: 432,
+                    width_px: 428,
+                    visible: true
+                },
+            ]
+        );
+        // Outlet offset (e.g., 60px shell sidebar): hinge intersects into outlet-local coords.
+        let shell_ltr = compute_column_rects(60, 800, &[Some(240), None], fold, false);
+        assert_eq!(
+            shell_ltr,
+            alloc::vec![
+                ColumnRect {
+                    column: 0,
+                    x_px: 0,
+                    width_px: 340,
+                    visible: true
+                },
+                ColumnRect {
+                    column: 1,
+                    x_px: 372,
+                    width_px: 428,
+                    visible: true
+                },
+            ]
+        );
     }
 }

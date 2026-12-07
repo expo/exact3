@@ -199,7 +199,10 @@ final class SessionView: UIView {
       return false
     #endif
   }
-  init(frame: CGRect, identity: UInt64, openAtCreation: Bool = true) {
+  init(
+    frame: CGRect, identity: UInt64, openAtCreation: Bool = true,
+    exactApp: UnsafeMutableRawPointer? = nil, isPrimary: Bool = true, rooted: Bool = false
+  ) {
     self.identity = identity
     super.init(frame: frame)
     (backgroundColor, viewport) = (.systemBackground, frame.size)
@@ -224,17 +227,26 @@ final class SessionView: UIView {
           dialogFeatures = seeded("runs-unselected-dialog-features") ? features | 3 : features
         #endif
         prepareDeliveryHost(self)
-        let bytes = try loadDeliveryPlan(self) ?? loadBundledPlan()
         #if RESIDENT
           let identity = UInt64.random(in: 1...UInt64.max)
         #endif
-        guard
-          let raw = bytes.withUnsafeBytes({
+        let inAppRaw = exactApp.flatMap {
+          createSessionInApp(
+            $0, identity, isPrimary, rooted, Float(viewport.width), Float(viewport.height), font,
+            openAtCreation)
+        }
+        let raw: UnsafeMutableRawPointer?
+        if let inAppRaw {
+          raw = inAppRaw
+        } else {
+          let bytes = try loadDeliveryPlan(self) ?? loadBundledPlan()
+          raw = bytes.withUnsafeBytes({
             createAppSession(
               $0.bindMemory(to: UInt8.self).baseAddress, $0.count, identity,
               Float(viewport.width), Float(viewport.height), font, openAtCreation)
           })
-        else {
+        }
+        guard let raw else {
           throw NSError(domain: "session creation refused; inspect the app log", code: 1)
         }
         var committed = false
@@ -312,6 +324,7 @@ final class SessionView: UIView {
             nav.didMove(toParent: owner)
           }
         }
+        publishWindowActivity()
       #endif
     }
   #endif
@@ -550,6 +563,7 @@ final class SessionView: UIView {
       (layers, paintCache) = ([:], [:])
     #endif
     #if NAVIGATION
+      disposeSplitHost()
       navigation.values.forEach {
         $0.willMove(toParent: nil)
         $0.view.removeFromSuperview()

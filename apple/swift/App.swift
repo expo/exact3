@@ -25,6 +25,11 @@ func afterFrameCommit(_ action: @escaping () -> Void) -> CFRunLoopObserver? {
 // With a scene manifest, UIKit sends URLs only to the scene delegate.
 @main
 final class AppDelegate: LaunchAppDelegate, UIApplicationDelegate {
+  private var exactApp: UnsafeMutableRawPointer?
+  func sharedExactApp() -> UnsafeMutableRawPointer? {
+    ensureSharedExactApp(self, &exactApp)
+  }
+  deinit { destroySharedExactApp(self, &exactApp) }
   func application(
     _ application: UIApplication, configurationForConnecting session: UISceneSession,
     options: UIScene.ConnectionOptions
@@ -36,17 +41,33 @@ final class AppDelegate: LaunchAppDelegate, UIApplicationDelegate {
 }
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
+  private func activityLocation(_ activity: NSUserActivity) -> String? {
+    if let raw = activity.userInfo?["exactUrl"] as? String, !raw.isEmpty { return raw }
+    if let web = activity.webpageURL {
+      let path = web.path.isEmpty ? "/" : web.path
+      if let query = web.query, !query.isEmpty { return "\(path)?\(query)" }
+      return path
+    }
+    return nil
+  }
   // A launch by URL carries it here, never to scene(_:openURLContexts:).
   func scene(
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
-    let url = options.urlContexts.first?.url.absoluteString
+    let activity = options.userActivities.first
+    let url =
+      options.urlContexts.first?.url.absoluteString ?? activity.flatMap(activityLocation)
     #if OBSERVATION
       logEvent(["event": "entry", "via": "willConnectTo", "url": url ?? ""])
     #endif
     guard let scene = scene as? UIWindowScene else { return }
     let controller = ScreenController()
     controller.location = url ?? argument("--url") ?? "exact3:///"
+    let rooted =
+      (activity?.userInfo?["rooted"] as? Bool) ?? (activity?.userInfo?["exactUrl"] != nil)
+    controller.rootedLaunch = rooted
+    controller.isPrimaryScene = !rooted && UIApplication.shared.connectedScenes.count <= 1
+    controller.restorationActivity = session.stateRestorationActivity
     prepareAppTransport(controller)
     #if FIELD_KEYS
       let window = KeyWindow(windowScene: scene)
@@ -59,6 +80,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     window.rootViewController = controller
     self.window = window
     window.makeKeyAndVisible()
+  }
+  func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
+    (window?.rootViewController as? ScreenController)?.sessions.first?
+      .exportWindowRestorationActivity()
+  }
+  func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+    guard let controller = window?.rootViewController as? ScreenController else { return }
+    controller.sessions.forEach { $0.syncWindowAuthFence() }
+    if let target = activityLocation(userActivity) { controller.open(target) }
+  }
+  func sceneWillEnterForeground(_ scene: UIScene) {
+    (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.syncWindowAuthFence() }
+  }
+  func sceneDidDisconnect(_ scene: UIScene) {
+    (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }
   }
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
     guard let url = contexts.first?.url else { return }
@@ -106,6 +142,9 @@ func argument(_ name: String) -> String? {
 }
 final class ScreenController: LaunchScreen {
   var location = "exact3:///"
+  var isPrimaryScene = true
+  var rootedLaunch = false
+  var restorationActivity: NSUserActivity?
   var sessions: [SessionView] = []
   #if RESIDENT
     var listener: ResidentListener?
@@ -152,9 +191,11 @@ final class ScreenController: LaunchScreen {
       #endif
     }
     count = CommandLine.arguments.contains("--two") ? 2 : 1
+    let sharedApp = (UIApplication.shared.delegate as? AppDelegate)?.sharedExactApp()
     for i in 0..<count {
       let session = SessionView(
-        frame: slot(i, of: area), identity: UInt64(i + 1), openAtCreation: false)
+        frame: slot(i, of: area), identity: UInt64(i + 1), openAtCreation: false,
+        exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch)
       sessions.append(session)
       #if ACCEPTANCE
         session.prepareAcceptanceTraitsOnMount()
@@ -163,6 +204,10 @@ final class ScreenController: LaunchScreen {
       installAppTransport(self, session)
       #if !RESIDENT
         session.open(location, launching: true)
+        if i == 0, let activity = restorationActivity {
+          restorationActivity = nil
+          _ = session.restoreWindowActivity(activity)
+        }
       #endif
     }
     #if RESIDENT
@@ -254,7 +299,9 @@ final class ScreenController: LaunchScreen {
       #endif
       #if NAVIGATION
         if !navigation.isEmpty, let snapshot {
-          let bars = mountOrder(snapshot.all).compactMap { navigation[$0]?.navigationBar }
+          let bars =
+            mountOrder(snapshot.all).compactMap { navigation[$0]?.navigationBar }
+            + splitColumnNavs().map(\.navigationBar)
           return seeded("back-reads-last") ? content() + bars : bars + content()
         }
       #endif
@@ -338,3 +385,9 @@ final class ScreenController: LaunchScreen {
 
 @inline(__always)
 private func appSceneDelegate<T: UIResponder>(_ ordinary: T.Type) -> AnyClass { ordinary }
+@inline(__always)
+private func ensureSharedExactApp<T: UIResponder>(
+  _: T, _ slot: inout UnsafeMutableRawPointer?
+) -> UnsafeMutableRawPointer? { nil }
+@inline(__always)
+private func destroySharedExactApp<T: UIResponder>(_: T, _ slot: inout UnsafeMutableRawPointer?) {}

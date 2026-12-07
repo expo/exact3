@@ -23,6 +23,7 @@ impl Game for Empty {
 }
 
 pub fn capture(renderer: &mut Renderer, linear_clear: bool) -> Frame {
+    renderer.materialize_pipelines();
     let mut world = Sim::new::<Empty>((), 1, Identity::default()).unwrap();
     let mut view = View::new(
         ViewId(0),
@@ -114,7 +115,10 @@ pub fn record(out: &std::path::Path, case: &str, r: &mut Renderer, linear: bool,
     }
     let frame = creations(capture(r, linear));
     // The format the mount states for the frame's target (LLP 1187.000 A13).
-    write("mount", format!("{:?}", exact_game_render_core::TARGET_FORMAT).as_bytes());
+    write(
+        "mount",
+        format!("{:?}", exact_game_render_core::TARGET_FORMAT).as_bytes(),
+    );
     write("names", names.join("\n").as_bytes());
     write("frame", &exact_gpu_device::encode(&frame));
 }

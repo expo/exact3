@@ -72,6 +72,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .iter()
                 .try_for_each(|&id| turn.constrain_root(id, space))
         };
+        let next_width_px = u32::try_from((space.width / 64).max(0)).unwrap_or(0);
+        let prev_split_geom = if !self.plan.route_splits.is_empty() {
+            self.state.as_mut().and_then(|s| {
+                let prev = s.split_geometry?;
+                let next_geom = match prev.hinge {
+                    Some(h) => exact_core_eval::routes::ViewportGeometry::with_hinge(
+                        next_width_px,
+                        prev.dual_screen,
+                        h.x_px,
+                        h.width_px,
+                    ),
+                    None => exact_core_eval::routes::ViewportGeometry::new(
+                        next_width_px,
+                        prev.dual_screen,
+                    ),
+                };
+                s.split_geometry = Some(next_geom);
+                Some((prev, next_geom))
+            })
+        } else {
+            None
+        };
         let previous = if DATA {
             self.state
                 .as_mut()
@@ -81,7 +103,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             None
         };
         let Some(previous) = previous else {
-            return self.core.turn(edit).map_err(super::ActionError::Core);
+            let plan = &self.plan;
+            let state_ref = self.state.as_ref();
+            let result = self
+                .core
+                .turn(|turn| {
+                    edit(turn)?;
+                    if let (Some(state), Some((_, geom))) = (state_ref, prev_split_geom) {
+                        super::splits::apply_column_styles(plan, state, None, turn, geom)?;
+                    }
+                    Ok(())
+                })
+                .map_err(super::ActionError::Core);
+            if result.is_err() {
+                if let (Some(state), Some((prev, _))) = (self.state.as_mut(), prev_split_geom) {
+                    state.split_geometry = Some(prev);
+                }
+            }
+            return result;
         };
         let result = self.settle(
             &Default::default(),
@@ -101,9 +140,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             |turn, _| edit(turn),
         );
         if result.is_err() {
-            self.state
-                .as_mut()
-                .expect("sampled viewport")
+            let state = self.state.as_mut().expect("sampled viewport");
+            if let Some((prev, _)) = prev_split_geom {
+                state.split_geometry = Some(prev);
+            }
+            state
                 .data
                 .as_mut()
                 .expect("viewport source")

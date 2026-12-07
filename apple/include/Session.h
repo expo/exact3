@@ -19,9 +19,12 @@ bool exact_session_back(void *);
 bool exact_session_dismiss_modal(void *, uint64_t, uint32_t);
 void *exact_app_create(const uint8_t *, size_t);
 void exact_app_destroy(void *);
-void *exact_session_create_in_app(void *, uint64_t, bool, float, float, float, ExactMeasure, void *, void (*)(void *));
+uint64_t exact_app_find_window_by_target(void *, const uint8_t *, size_t);
+uint64_t exact_app_auth_epoch(void *);
+void *exact_session_create_in_app(void *, uint64_t, bool, bool, float, float, float, ExactMeasure, void *, const uint8_t *, size_t, void *, void (*)(void *), void (*)(void *));
 void exact_session_set_webpage_origin(void *, const uint8_t *, size_t);
 void exact_session_set_dual_screen(void *, bool);
+void exact_session_set_fold_geometry(void *, bool, uint32_t, uint32_t);
 const uint8_t *exact_session_target_id(void *, size_t *);
 bool exact_session_sync_auth_fence(void *);
 uint32_t exact_session_take_window_intent(void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *);
@@ -80,7 +83,7 @@ const void *exact_snapshot_row(const void *, uint32_t, uint64_t);
 
 typedef void (*ExactStyledMeasure)(const ExactSceneMeasureRun *, size_t, const ExactSceneMeasureParagraph *, const uint8_t *, size_t, float, ExactSceneMetrics *);
 void *exact_session_create_styled(const uint8_t *, size_t, uint64_t, float, float, float, ExactStyledMeasure, void *);
-void *exact_session_create_styled_in_app(void *, uint64_t, bool, float, float, float, ExactStyledMeasure, void *, void (*)(void *));
+void *exact_session_create_styled_in_app(void *, uint64_t, bool, bool, float, float, float, ExactStyledMeasure, void *, const uint8_t *, size_t, void *, void (*)(void *), void (*)(void *));
 
 #if defined(IMAGES) || defined(VECTORS)
 bool exact_images_sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);

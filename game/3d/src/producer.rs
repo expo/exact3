@@ -215,6 +215,8 @@ pub enum SolidsFault {
     GlowPhaseIgnored,
     /// A glow's displayed tick is read as its low word alone: a 32-bit tick.
     GlowTickLow,
+    /// Pipelines are created eagerly on the first frame instead of lazily on first draw.
+    EagerPipelines,
 }
 
 /// A shape as it is drawn: where its indices, as given and reversed, and its
@@ -519,10 +521,27 @@ impl $($generic)* Solids<$mode> {
         self.faults |= 1 << fault as u64;
     }
 
+    /// Marks a pipeline lazy unless `SolidsFault::EagerPipelines` is seeded.
+    fn lazy(&self, pipeline: Pipeline) -> Pipeline {
+        match self.fault(SolidsFault::EagerPipelines) {
+            true => pipeline,
+            false => pipeline.lazy(),
+        }
+    }
+
     /// A colour pipeline of a kind, drawing with the fragment stage `entry`.
+    /// The default opaque pipeline (`kind == 0`, `"lit_opaque"`) stays eager so each
+    /// vertex layout (`shapes`, `models`) appears on frame 0 for shader baking; all
+    /// other variants compile lazily on first draw.
     pub(crate) fn colour(&self, kind: usize, entry: &'static str) -> Pipeline {
-        let pipeline = Pipeline::new(Role::Color, "lit_vertex", &LAYOUT);
-        self.face_cull(pipeline.fragment(entry).linear(), kind)
+        let pipeline = Pipeline::new(Role::Color, "lit_vertex", &LAYOUT)
+            .fragment(entry)
+            .linear();
+        let pipeline = match kind == 0 && entry == "lit_opaque" {
+            true => pipeline,
+            false => self.lazy(pipeline),
+        };
+        self.face_cull(pipeline, kind)
     }
 
     /// A depth-only pipeline of one of the first four kinds: a cut-out's
@@ -532,7 +551,7 @@ impl $($generic)* Solids<$mode> {
         if kind >= 2 && !self.fault(SolidsFault::CutOutWholeInDepth) {
             pipeline = pipeline.fragment("lit_cutout_depth");
         }
-        self.face_cull(pipeline, kind)
+        self.face_cull(self.lazy(pipeline), kind)
     }
 
     /// A pipeline of a kind that culls its back faces unless the kind is

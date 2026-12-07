@@ -511,6 +511,7 @@ where
                     session,
                     self.viewport,
                     self.dual_screen,
+                    self.hinge,
                     &mut self.url,
                     &mut self.entries,
                     &self.covered,

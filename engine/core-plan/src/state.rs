@@ -98,6 +98,7 @@ struct State {
     commands: Vec<(String, Vec<Value>)>,
     last_turn_reset: bool,
     timers: Vec<timers::TimerSlot>,
+    split_geometry: Option<exact_core_eval::routes::ViewportGeometry>,
     live_times: Option<Box<crate::live_time::LiveTimes>>,
 }
 impl State {
@@ -151,6 +152,7 @@ pub use guards::TabGuardVerdict;
 pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;
+mod splits;
 mod timers;
 mod turns;
 
@@ -331,6 +333,33 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Result<(), exact_core::CoreVerdict> {
         self.core.turn(|t| t.set_intrinsic_size(id, size))?;
         Ok(())
+    }
+    /// Update adaptive split viewport/hinge geometry and re-apply per-column layout
+    /// constraints in a single layout turn (`LLP 1212.003` D1, `P1`). No-op when the plan
+    /// declares no `route_splits` or the geometry is unchanged.
+    pub fn set_split_geometry(
+        &mut self,
+        geom: exact_core_eval::routes::ViewportGeometry,
+    ) -> Result<(), exact_core::CoreVerdict> {
+        if self.plan.route_splits.is_empty() {
+            return Ok(());
+        }
+        let Some(state) = self.state.as_mut() else {
+            return Ok(());
+        };
+        if state.split_geometry == Some(geom) {
+            return Ok(());
+        }
+        let prev = state.split_geometry;
+        state.split_geometry = Some(geom);
+        let plan = &self.plan;
+        let result = self
+            .core
+            .turn(|turn| splits::apply_column_styles(plan, state, None, turn, geom));
+        if result.is_err() {
+            state.split_geometry = prev;
+        }
+        result
     }
     /// Cover or uncover native route headers in layout without mutating authored styles.
     pub fn set_covered_headers(
@@ -1174,6 +1203,30 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         now_ms: f64,
         host_facts: Option<exact_core_data::host_facts::HostFacts>,
     ) -> Result<Session<DATA, SELECT>, String> {
+        let width_px = u32::try_from((space.width / 64).max(0)).unwrap_or(0);
+        self.boot_with_options(
+            id,
+            space,
+            location,
+            now_ms,
+            None,
+            exact_core_eval::routes::ViewportGeometry::new(width_px, false),
+            host_facts,
+        )
+    }
+
+    /// Boot the admitted plan with optional rooted secondary-window launcher, initial
+    /// adaptive split/foldable geometry (`LLP 1212.003` D1), and host-owned facts.
+    pub fn boot_with_options(
+        &self,
+        id: impl Into<exact_core::layout_seam::SessionInputs>,
+        space: Constraints,
+        location: &str,
+        now_ms: f64,
+        launch_rooted: Option<crate::LaunchRoute>,
+        split_geom: exact_core_eval::routes::ViewportGeometry,
+        host_facts: Option<exact_core_data::host_facts::HostFacts>,
+    ) -> Result<Session<DATA, SELECT>, String> {
         let (p, links, used) = (&*self.plan, self.links, &self.used);
         launchable(now_ms, links)?;
         let inputs = id.into();
@@ -1245,7 +1298,17 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
             return Ok(session);
         }
         mount::stateful(
-            session, used, &order, marker, &layout, location, points, links, host_facts,
+            session,
+            used,
+            &order,
+            marker,
+            &layout,
+            location,
+            points,
+            links,
+            launch_rooted,
+            split_geom,
+            host_facts,
         )
     }
 }

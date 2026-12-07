@@ -2,16 +2,16 @@
   "apps/web-fixture/turn-startup/independent": {
     "files": {
       "404.html": {
-        "raw": 40809,
-        "sha256": "247b16ab8e620523a33d00e1dcc755b9f117c57d53755d0b9ab89fa915defa02"
+        "raw": 42085,
+        "sha256": "bed85e0a72663d210b1d0b55eb190df9bf9f7a6419fbeed08d7d8571b7865186"
       },
       "away/index.html": {
-        "raw": 40702,
-        "sha256": "296ec3f5a5400d1fb4901a4d10bb38b50b03544e5a5ed83e16eb1b843953b656"
+        "raw": 41978,
+        "sha256": "9e3cf420b5ab446b444145910216b93b6b6935e06aa40e14bc61df2b6126679b"
       },
       "index.html": {
-        "raw": 40702,
-        "sha256": "f13217aabe7e19f1f5e60de2669324b5e718d4793ddc5b03fb9dcb0c8800b91e"
+        "raw": 41978,
+        "sha256": "551c9874246c088d764495046c1df5cb592c199221e32e0b92753c4774eb8461"
       },
       "routes.json": {
         "raw": 179,

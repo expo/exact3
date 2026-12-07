@@ -4,10 +4,20 @@
 //! device between the two, so a refusal by either leaves both as they were.
 #[cfg(not(target_arch = "wasm32"))]
 use crate::renderer::{key_of, pixel_clear};
+use crate::Renderer;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::{Renderer, ShaderKeys};
+use crate::ShaderKeys;
 #[cfg(not(target_arch = "wasm32"))]
 use exact_gpu_device::ShaderKey;
+
+impl Renderer {
+    /// Materializes every registered pipeline (including lazy ones) on the first frame.
+    /// Used by shader census and offline bundle capture so every registered pipeline
+    /// variant appears without needing to draw each one.
+    pub fn materialize_pipelines(&mut self) {
+        self.gpu.eager_pipelines = true;
+    }
+}
 
 /// What adding a producer gives: on a native host, the refusal of a shader the
 /// installed keys refuse; a page installs none.

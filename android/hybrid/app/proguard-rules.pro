@@ -1,3 +1,15 @@
+-keep class exact.android.ExactApplication {
+    public *;
+}
+-keep interface exact.android.ExactAppHost {
+    public *;
+}
+-keep interface exact.android.AuthFenceWaker {
+    public void onAuthFenceWake();
+}
+-keep class exact.android.ExactFoldBridge {
+    public *;
+}
 -keep class exact.android.ExactActivity {
     public *;
 }
@@ -8,6 +20,7 @@
 -keep class exact.android.TextMeasurer {
     public void measure(java.lang.String, float, int, float, boolean, float, float[]);
 }
+-dontwarn androidx.window.extensions.**
 -dontwarn kotlin.**
 -dontwarn org.jetbrains.**
 -dontobfuscate
